@@ -21,6 +21,7 @@ import type { DerivedFacts, FieldDerived, MutatorName, RequestContract } from '@
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption';
+import { hasRequestUserToken } from '@/middleware/decryptionMiddleware';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
 import { measureEncTransform, recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 import { logger } from '@/utils/logger';
@@ -240,19 +241,18 @@ async function transformMutationArgs(
   workspaceId: string,
 ): Promise<{ body: Record<string, unknown>; derived?: DerivedFacts }> {
   const labels = { kind: 'mutator', name } as const;
-  // The encryption service finds the client's key from the access token's session; no fallback key.
-  if (!enc?.authToken) {
+  // The client's key is the one registered for the login of the request's access token (sent as
+  // x-scope-token); no fallback key.
+  if (!enc || enc.proxyClient || enc.recipient || !hasRequestUserToken()) {
     recordEncTransformRefused({ ...labels, stage: 'before', code: 'TRANSIT_KEY_REQUIRED' });
     throw new MutationEncryptionError('TRANSIT_KEY_REQUIRED', 'Client-encrypted mutation without an access token');
   }
-  const authToken = enc.authToken;
   const contract = mutatorContracts[name];
 
   let transformed: { body: unknown; derived?: unknown };
   try {
     transformed = await measureEncTransform(labels, () => getEncryptionProvider().transformRequest({
       body: args,
-      authToken,
       mutator: name,
       contractDerived: derivedNames(contract),
       entityId: workspaceId,

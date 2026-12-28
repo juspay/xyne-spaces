@@ -5,6 +5,8 @@ import type { DbCall } from '@/database/db';
 import { currentWorkspaceScope, type WorkspaceScope } from '@/database/tenant/context';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { inWorkspace } from './base';
+import { pinCallEncryptionKeyVersion } from './callServices';
+import { callEncryptionService } from '@/services/callEncryptionService';
 import { forEachWorkspace } from './tenantUtils';
 
 /**
@@ -85,6 +87,20 @@ export async function findCalendarMeetsStarting(from: Date, to: Date): Promise<M
       }),
   );
   return perWorkspace.flat();
+}
+
+/** A synced Google Calendar meet by its external id, in its workspace: the pass's auto-join job re-reads it. */
+export function findCalendarMeetByExternalId(externalId: string, workspaceId: string): Promise<MeetBotCalendarCall | null> {
+  return inWorkspace(
+    ['Call'],
+    'meet bot: loads the calendar meet an auto-join job is for',
+    botScope(workspaceId),
+    async () =>
+      await db.call.findFirst({
+        where: { externalId, workspaceId, callOrigin: CallOrigin.GOOGLE_CALENDAR },
+        select: CALENDAR_CALL_FIELDS,
+      }),
+  );
 }
 
 /** Every synced Google Calendar copy (one per attendee who synced) of a meeting occurrence. */
@@ -218,6 +234,12 @@ export async function mirrorMeetBotOnLinkCalls(
       }
     },
   );
+}
+
+/** The session's call key for the bot, fetched in the carrier's workspace (its encryption call is made in that scope). */
+export function meetBotCallCredentials(carrier: DbCall, transitKeyVersion: number | undefined) {
+  return inWorkspace(['Call'], "meet bot: the session's call key, in the carrier's workspace", botScope(carrier.workspaceId), async () =>
+    await callEncryptionService.credentialsForMeetBot(carrier, pinCallEncryptionKeyVersion, transitKeyVersion));
 }
 
 /** A carrier Call by its external id (the LiveKit room and the bot's session id), in its workspace. */

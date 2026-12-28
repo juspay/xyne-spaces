@@ -6,6 +6,7 @@ import { sendLivekit, type ExternalResponse } from '@/services/encryption/egress
 import { answerFact, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 import type { LivekitOperation } from '@/services/encryption/types';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { runWithScopeParent } from '@/services/scopeContext';
 
 /** The livekit-server-sdk default, in seconds. */
 const DEFAULT_TIMEOUT_SECONDS = 10;
@@ -28,14 +29,17 @@ type Raw = Record<string, unknown>;
 const SIGNING_TIMEOUT_MS = 5_000;
 const WEBHOOK_ATTEMPTS = 3;
 
-async function livekitAnswer(operation: LivekitOperation): Promise<Raw> {
-  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS });
+async function livekitAnswer(operation: LivekitOperation, workspaceId?: string): Promise<Raw> {
+  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS, ...(workspaceId ? { workspaceId } : {}) });
   return rawOf(answer.body);
 }
 
-/** A signed LiveKit token; its permissions are livekitToken's (@xyne/transform), not the caller's. */
-export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
-  const { token } = await livekitAnswer(operation);
+/**
+ * A signed LiveKit token; its permissions are livekitToken's (@xyne/transform), not the caller's. `workspaceId`:
+ * the call's workspace, for a caller with no request or workspace context (the meet bot's callbacks).
+ */
+export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>, workspaceId?: string): Promise<string> {
+  const { token } = await livekitAnswer(operation, workspaceId);
   if (typeof token !== 'string' || !token) throw new Error(`No ${operation.type} in the answer`);
   return token;
 }
@@ -43,12 +47,14 @@ export async function gatewayToken(operation: Extract<LivekitOperation, { type: 
 /**
  * Whether LiveKit signed this webhook: the encryption service checks the token, and the body must have
  * the hash LiveKit signed in it. Throws when it can't be asked, after a few tries: the event is then
- * neither valid nor forged.
+ * neither valid nor forged. `call`: the call the (not yet checked) body names, in its workspace: the check
+ * is asked for that call.
  */
-export async function gatewayVerifiesWebhook(body: Buffer, token: string): Promise<boolean> {
+export async function gatewayVerifiesWebhook(body: Buffer, token: string, call: { room: string; workspaceId: string }): Promise<boolean> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const { signedBodySha256 } = await livekitAnswer({ type: 'verify-webhook', token });
+      const { signedBodySha256 } = await runWithScopeParent({ kind: 'call', id: call.room }, () =>
+        livekitAnswer({ type: 'verify-webhook', token }, call.workspaceId));
       if (signedBodySha256 === null) return false;
       if (typeof signedBodySha256 !== 'string' || !signedBodySha256) throw new Error('No webhook check in the answer');
       return signedBodySha256 === createHash('sha256').update(body).digest('base64');

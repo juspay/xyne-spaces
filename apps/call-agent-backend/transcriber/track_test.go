@@ -13,7 +13,7 @@ import (
 )
 
 func testTrack(s *services) *track {
-	c := &call{id: "room", services: s, ctx: context.Background()}
+	c := &call{id: "room", services: s, ctx: context.Background(), auth: testAuth("room")}
 	c.enabled.Store(true)
 	return &track{call: c, quiet: true, speaker: func() speakerRef { return speakerRef{} }}
 }

@@ -2,6 +2,7 @@ import '@/services/redisFactory'
 import { registerQueueMetrics } from '@/services/otel/queueMetrics'
 import { config } from 'dotenv'
 import { config as appConfig } from '@/config/env'
+import '@/queues/jobScopeHooks'
 // Disabled (LLM)
 // import { startDoclingSchedulerRole } from '@/services/ingestion/docling/workers/scheduler'
 // import { startRuntimeConfigPolling } from '@/services/ingestion/docling/runtime/config'
@@ -30,7 +31,7 @@ import type Bull from 'bull';
 import {
   removeRetiredQueues,
   schedulerRedisConfig,
-  startPersonalizationSyncQueue,
+  startPersonalizationSyncUserWorker,
 } from './workers/personalizationSchedule';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
@@ -42,7 +43,6 @@ import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 // import { stageEtaDeadlineWorker } from '@/workers/stageEtaDeadlineWorker';
 // import { etaDeadlineWorker } from '@/workers/etaDeadlineWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
-import { gmailPubSubPullWorker } from '@/workers/gmailPubSubPullWorker';
 import { gmailPollWorker } from '@/workers/gmailPollWorker';
 import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
@@ -123,7 +123,8 @@ class WorkerService {
         await vespaWorker.start()
         if (workerSchedulerEnabled) {
           const redis = schedulerRedisConfig()
-          this.personalizationQueue = await startPersonalizationSyncQueue(redis)
+          // The hourly sweep runs in the API; the per-user syncs it queues run here.
+          this.personalizationQueue = startPersonalizationSyncUserWorker(redis)
           await removeRetiredQueues(redis)
         } else {
           logger.info('Worker scheduler is disabled (ENABLE_WORKER_SCHEDULER=false)')
@@ -230,14 +231,15 @@ class WorkerService {
 
       // Opted-in people's Google Meet transcripts (every minute): from Xyne Automatic, the
       // Meet bot, when it is configured (MEET_BOT_URL); else from Meet's own transcripts.
+      // The minute's pass runs in the API; the per-call jobs it queues run here.
       if (appConfig.meetBot.enabled) {
-        logger.info('Initializing Meet bot queue...');
+        logger.info('Starting Meet bot call worker...');
         const { meetBotQueue } = await import('@/queues/meetBotQueue');
-        await meetBotQueue.initialize();
+        meetBotQueue.startProcessing();
       } else if (appConfig.meetTranscripts.enabled) {
-        logger.info('Initializing Meet transcript queue...');
+        logger.info('Starting Meet transcript call worker...');
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
-        await meetTranscriptQueue.initialize();
+        meetTranscriptQueue.startProcessing();
       }
 
       // HLS → MP4 stitch worker. Queue-based and CPU/disk-heavy (ffmpeg), so it
@@ -337,19 +339,10 @@ class WorkerService {
         await emailFetchWorker.start();
       }
 
-      // Gmail notifications over Pub/Sub StreamingPull (no public push endpoint).
-      if (appConfig.enableGmailPullWorker) {
-        if (appConfig.google.pubsubDeliveryMode === 'pull') {
-          logger.info('Initializing notification service for Gmail pull worker...');
-          await notificationService.initialize();
-          logger.info('Starting Gmail Pub/Sub pull worker...');
-          await gmailPubSubPullWorker.start();
-        } else {
-          logger.warn(`ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is ${appConfig.google.pubsubDeliveryMode}; not starting the Gmail pull worker`);
-        }
-      }
+      // Gmail notifications over Pub/Sub StreamingPull run in the API (app.ts, ENABLE_GMAIL_PULL_WORKER): each
+      // ingest runs in the mailbox's workspace and queues its follow-up jobs from there.
 
-      // Gmail polled over the Gmail API (no Pub/Sub).
+      // Gmail polled over the Gmail API (no Pub/Sub). The tick runs in the API; the mailbox polls it queues run here.
       if (appConfig.enableGmailPollWorker) {
         if (appConfig.google.pubsubDeliveryMode === 'poll') {
           logger.info('Initializing notification service for Gmail poll worker...');
@@ -562,7 +555,6 @@ class WorkerService {
         await emailFetchWorker.shutdown();
       }
 
-      await gmailPubSubPullWorker.shutdown();
       await gmailPollWorker.shutdown();
 
       if (appConfig.enableXStreamWorker) {

@@ -239,6 +239,23 @@ export async function findWorkspaceLoginsOfSessions(
 }
 
 /**
+ * Of these workspace logins, the ones whose row exists (in any state) and is of a workspace other than
+ * `workspaceId`. Rows deleted on revoke are not returned. Asked without a tenant context.
+ */
+export async function findWorkspaceAccessRowsOutsideWorkspace(
+  workspaceAccessIds: string[],
+  workspaceId: string,
+): Promise<Array<{ id: string }>> {
+  if (workspaceAccessIds.length === 0) return [];
+  return asSystem(['AuthSessionWorkspaceAccess'], 'dead transit key owners: which of these workspace logins are of another workspace', async () =>
+    await db.authSessionWorkspaceAccess.findMany({
+      where: { id: { in: workspaceAccessIds }, workspaceId: { not: workspaceId } },
+      select: { id: true },
+    }),
+  );
+}
+
+/**
  * Relocated from services/authSessionService.ts's isLiveWorkspaceLogin. The workspace login's row, when it is
  * active, of `workspaceId`, and on a live session. Asked by the encryption service, so no tenant context is open.
  */

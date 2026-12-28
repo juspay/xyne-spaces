@@ -3,7 +3,7 @@ import { OrgRole, UserStatus, WorkspaceRole } from '@xyne/shared';
 import { createHash } from 'crypto';
 import { logger as baseLogger, loggerContext, type LogContext } from '@/utils/logger';
 import { jwtService, type JwtPayload } from '../services/jwtService';
-import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '../services/accessTokenService';
+import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE, setWorkspaceTokenCookie } from '../services/accessTokenService';
 import { authSessionService } from '../services/authSessionService';
 import { bearerToken, isSessionJwt } from './bearerToken';
 import { CLAW_SESSION_HEADER, clawSessionClaims } from '@/claw/sessionToken';
@@ -148,7 +148,7 @@ export class AuthMiddleware {
         this.reject(res, 'TOKEN_INVALID', 'Token payload is invalid');
         return;
       }
-      await this.admit(req, res, next, payload, token);
+      await this.admit(req, res, next, payload, this.reissueLegacy(req, res, payload, token, !!bearer));
     } catch (error) {
       logger.error(`${logPrefix} Authentication error`, {
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -159,6 +159,23 @@ export class AuthMiddleware {
         message: 'Internal server error during authentication',
       });
     }
+  }
+
+  /**
+   * `token` as it is, or, for an HS256 access token from before the switch to EdDSA, one signed with the
+   * token key for the same claims and expiring when it does: the request goes on with it, and a
+   * cookie login gets it as its new token cookie (set as /auth/refresh-session sets it). A Bearer client keeps its
+   * token until it refreshes. Remove once every HS256 access token has expired: an access token lives at
+   * most JWT_EXPIRATION_SECONDS (jwtService.getAccessTokenLifetimeSeconds; default 15 minutes).
+   */
+  private reissueLegacy(req: Request, res: Response, payload: JwtPayload, token: string, bearer: boolean): string {
+    if (!jwtService.isLegacyAccessToken(token)) return token;
+    const reissued = jwtService.reissueLegacyToken(payload);
+    if (!bearer) {
+      const lifetimeSeconds = Math.max(1, (payload.exp ?? 0) - Math.floor(Date.now() / 1000));
+      setWorkspaceTokenCookie(req, res, payload.workspaceId, { token: reissued, lifetimeSeconds });
+    }
+    return reissued;
   }
 
   /**

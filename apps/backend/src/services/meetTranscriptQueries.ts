@@ -57,6 +57,14 @@ export function findCalendarMeetCallsLive(from: Date, to: Date): Promise<MeetTra
   });
 }
 
+/** A synced Google Calendar event with a Meet link, by its external id (the pass's job re-reads it). */
+export function findCalendarMeetCallByExternalId(externalId: string): Promise<MeetTranscriptCall | null> {
+  return db.call.findFirst({
+    where: { externalId, callOrigin: CallOrigin.GOOGLE_CALENDAR, roomLink: { contains: 'meet.google.com/' } },
+    select: CALL_FIELDS,
+  });
+}
+
 /** Which of these users turned "Google Meet transcripts" on. */
 export async function findMeetTranscriptUserIds(userIds: string[]): Promise<Set<string>> {
   if (userIds.length === 0) return new Set();

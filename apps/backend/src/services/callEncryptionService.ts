@@ -54,7 +54,8 @@ type KeyedCall = Pick<DbCall, 'id' | 'externalId' | 'metadata' | 'status' | 'wor
  * holds; the service only accepts versions ops pinned, so the bot can roll keys one pod at a time. Guests have neither, so they are refused one for now.
  */
 type KeyRecipient =
-  | { authToken: string | undefined }
+  /** The user of the current request, whose access token the call carries (x-scope-token). */
+  | { signedIn: boolean | undefined }
   | { meetBotKeyVersion: number | undefined };
 
 const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
@@ -62,8 +63,8 @@ const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
     if (recipient.meetBotKeyVersion === undefined) throw new Error('The Meet bot has no transit key for a service-issued call key');
     return { proxyClient: { role: 'meet-bot', version: recipient.meetBotKeyVersion } };
   }
-  if (!recipient.authToken) throw new Error('A service-issued call key needs a signed-in recipient');
-  return { authToken: recipient.authToken };
+  if (!recipient.signedIn) throw new Error('A service-issued call key needs a signed-in recipient');
+  return {};
 };
 
 export type { CallEncryptionCredentials };
@@ -165,7 +166,7 @@ class CallEncryptionService {
   }
 
   /**
-   * Key for a join response, for the user of `authToken`. A row not activated yet (a SCHEDULED call, or a
+   * Key for a join response, for the request's user when `signedIn`. A row not activated yet (a SCHEDULED call, or a
    * PENDING one written before /initiate pinned versions) has the current version pinned on it
    * now, so every participant and the later activation use one version even if the key source
    * or master key changes in between. `pinKeyVersion` writes only when no version is stored and
@@ -174,10 +175,10 @@ class CallEncryptionService {
   async credentialsForJoin(
     call: KeyedCall,
     pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
-    authToken?: string,
+    signedIn?: boolean,
   ): Promise<CallEncryptionCredentials | undefined> {
     const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
-    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { authToken });
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { signedIn });
   }
 
   /**
@@ -221,10 +222,10 @@ class CallEncryptionService {
   async credentialsForState(
     call: Pick<DbCall, 'externalId' | 'workspaceId'>,
     state: CallEncryptionState | undefined,
-    authToken: string | undefined,
+    signedIn: boolean,
   ): Promise<CallEncryptionCredentials | undefined> {
     if (state?.enabled !== true) return undefined;
-    return this.credentials(call, state.keyVersion ?? this.currentKeyVersion(), { authToken });
+    return this.credentials(call, state.keyVersion ?? this.currentKeyVersion(), { signedIn });
   }
 
   /**
@@ -290,7 +291,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'meetBotKeyVersion' in recipient ? 'meet-bot' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'meetBotKeyVersion' in recipient ? 'meet-bot' : recipient.signedIn ? 'user' : 'none'}`, error);
       throw error;
     }
   }

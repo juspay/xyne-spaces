@@ -298,27 +298,20 @@ export async function processMobilePushJobInRecipientWorkspaceData(job: Bull.Job
 // ─── pubsub/queues/WatchRenewalQueue.ts ────────────────────────────────────────
 
 /**
- * Relocated from pubsub/queues/WatchRenewalQueue.ts. Renews expiring watches one workspace at a
- * time, each in its own scope (finding them, renewing them and deactivating failures all stay
- * inside that workspace), and sums the results.
+ * One workspace's watch renewal for `providerType`, queued per workspace by the provider's sweep: finds its
+ * expiring watches, renews them and deactivates failures, all in that workspace's scope.
  */
-export async function renewExpiringWatchesInEveryWorkspaceData(
+export function renewExpiringWatchesInWorkspace(
   providerType: string,
   withinMs: number,
+  workspaceId: string,
 ): Promise<{ renewed: number; failed: number; deactivated: number }> {
-  const perWorkspace = await forEachWorkspace(
+  return asService(
     ['ExternalSource'],
-    `calendar watch renewal (${providerType}): renew expiring watches, one workspace at a time`,
+    `watch renewal (${providerType}): renew this workspace's expiring watches`,
     'watch-renewal',
+    workspaceId,
     async () => await pubSubWatchService.renewAllExpiring(providerType, withinMs),
-  );
-  return perWorkspace.reduce(
-    (total, r) => ({
-      renewed: total.renewed + r.renewed,
-      failed: total.failed + r.failed,
-      deactivated: total.deactivated + r.deactivated,
-    }),
-    { renewed: 0, failed: 0, deactivated: 0 },
   );
 }
 

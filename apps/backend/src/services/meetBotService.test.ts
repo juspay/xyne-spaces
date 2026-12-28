@@ -12,6 +12,11 @@ jest.mock('@/config/env', () => ({
 jest.mock('@/bypassAcl/meetBotServices', () => ({
   createMeetBotCarrier: jest.fn(),
   findCalendarCopiesOfMeeting: jest.fn(),
+  // The auto-join job re-reads its calendar meet: here, from the meets the pass found.
+  findCalendarMeetByExternalId: jest.fn(async (externalId: string) => {
+    const starting = (await jest.requireMock('@/bypassAcl/meetBotServices').findCalendarMeetsStarting()) ?? [];
+    return starting.find((call: { externalId: string }) => call.externalId === externalId) ?? null;
+  }),
   findCalendarMeetsStarting: jest.fn(),
   findLiveMeetBotCarrierForMeeting: jest.fn(),
   findMeetBotCarrier: jest.fn(),
@@ -112,7 +117,7 @@ const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000);
 function calendarCall(overrides: Partial<MeetBotCalendarCall> = {}): MeetBotCalendarCall {
   return {
     id: 'cal-1',
-    externalId: 'gcal__u1__e1',
+    externalId: overrides.id ? `gcal__${overrides.id}` : 'gcal__u1__e1',
     workspaceId: 'ws',
     createdByUserId: 'u1',
     title: null as never,
@@ -153,6 +158,11 @@ function carrier(status: string, bot: Partial<MeetBotMetadata> = {}): DbCall {
     callOrigin: 'MEET_BOT',
     metadata: { meetBot: meetBot(bot) },
   } as unknown as DbCall;
+}
+
+/** The minute's pass as the queues run it: plan the per-call jobs, then run each. */
+async function runPass(now: Date): Promise<void> {
+  for (const job of await meetBotService.planPass(now)) await meetBotService.runJob(job, now);
 }
 
 const fetchMock = jest.fn();
@@ -331,7 +341,7 @@ describe('sending the bot', () => {
     (createMeetBotCarrier as jest.Mock).mockImplementation(async (data) => ({ ...data, status: 'PENDING' }));
     fetchMock.mockResolvedValue(new Response('{}', { status: 202 }));
 
-    await meetBotService.runOnce(NOW);
+    await runPass(NOW);
 
     expect(createMeetBotCarrier).toHaveBeenCalledTimes(1);
     expect((createMeetBotCarrier as jest.Mock).mock.calls[0][0].metadata.meetBot.requestedBy).toEqual([]);
@@ -353,7 +363,7 @@ describe('sending the bot', () => {
     (createMeetBotCarrier as jest.Mock).mockImplementation(async (data) => ({ ...data, status: 'PENDING' }));
     fetchMock.mockResolvedValue(new Response('{}', { status: 202 }));
 
-    await meetBotService.runOnce(NOW);
+    await runPass(NOW);
 
     expect((createMeetBotCarrier as jest.Mock).mock.calls[0][0].metadata.meetBot.invited).toEqual(['u2@x.com', 'u1@x.com']);
   });
@@ -740,6 +750,25 @@ describe('the sweep', () => {
     (findOpenMeetBotCarriers as jest.Mock).mockResolvedValue([]);
   });
 
+  it('only plans: one job per call by its room name, and nothing sent or changed', async () => {
+    const live = carrier('ACTIVE', { status: 'in_call' });
+    const done = { ...carrier('ACTIVE', { status: 'ended' }), externalId: 'room-done' } as DbCall;
+    const closed = { ...carrier('ENDED', { status: 'in_call' }), externalId: 'room-closed' } as DbCall;
+    (findCalendarMeetsStarting as jest.Mock).mockResolvedValue([calendarCall({ id: 'a' })]);
+    (findMeetTranscriptUserIds as jest.Mock).mockResolvedValue(new Set(['u1']));
+    (findOpenMeetBotCarriers as jest.Mock).mockResolvedValue([live, done]);
+    (findClosedCarriersWithLiveBot as jest.Mock).mockResolvedValue([closed]);
+
+    await expect(meetBotService.planPass(NOW)).resolves.toEqual([
+      { action: 'auto-join', callId: 'gcal__a', workspaceId: 'ws' },
+      { action: 'lost', callId: 'room-1', workspaceId: 'ws' },
+      { action: 'closed', callId: 'room-closed', workspaceId: 'ws' },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(createMeetBotCarrier).not.toHaveBeenCalled();
+    expect(updateMeetBotCarrier).not.toHaveBeenCalled();
+  });
+
   it("finishes carriers closed while their bot still looked live, and the senders' calls with them", async () => {
     const inCall = { ...carrier('ENDED', { status: 'in_call' }), externalId: 'room-a' } as DbCall;
     const neverIn = { ...carrier('CANCELLED', { status: 'waiting_room' }), externalId: 'room-b' } as DbCall;
@@ -748,7 +777,7 @@ describe('the sweep', () => {
       id === 'room-a' ? inCall : neverIn,
     );
 
-    await meetBotService.runOnce(NOW);
+    await runPass(NOW);
 
     expect((mirrorMeetBotOnLinkCalls as jest.Mock).mock.calls.map(([, state]) => state)).toEqual([
       { status: 'ended', reason: null },
@@ -764,7 +793,7 @@ describe('the sweep', () => {
     (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(live);
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ sessionId: 'room-1', status: 'ended' }), { status: 200 }));
 
-    await meetBotService.runOnce(NOW);
+    await runPass(NOW);
 
     expect(mirrorMeetBotOnLinkCalls).toHaveBeenCalledWith(expect.anything(), { status: 'ended', reason: null });
   });
@@ -772,9 +801,10 @@ describe('the sweep', () => {
   it('leaves a session the bot is still running', async () => {
     const live = carrier('ACTIVE', { status: 'in_call' });
     (findOpenMeetBotCarriers as jest.Mock).mockResolvedValue([live]);
+    (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(live);
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ sessionId: 'room-1', status: 'in_call' }), { status: 200 }));
 
-    await meetBotService.runOnce(NOW);
+    await runPass(NOW);
 
     expect(mirrorMeetBotOnLinkCalls).not.toHaveBeenCalled();
     expect(updateMeetBotCarrier).not.toHaveBeenCalled();

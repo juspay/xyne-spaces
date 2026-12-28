@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { logger } from '@/utils/logger';
 import { getEncryptionProvider } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption/types';
+import { currentRequest } from '@/database/tenant/context';
 import type { MutationEncryptionContext } from '@/zero/encryptedMutation';
 
 export function sanitizeForLog(value: unknown): string {
@@ -9,29 +10,34 @@ export function sanitizeForLog(value: unknown): string {
 }
 
 /**
- * Whom the request's transit operations are for: the encryption service reads the `sid` of the
- * forwarded access token and uses the transit key registered for that session.
+ * Whom the request's transit operations are for: the proxy, or else (`{}`) the request's user, whose
+ * access token every call made in the request sends as `x-scope-token` (services/scopeHeaders.ts).
  */
 export function transitCaller(req: Request): TransitCaller {
-  // Proxy traffic names only the proxy: never a session token.
-  if (req.proxyClient) {
-    return { proxyClient: req.proxyClient };
-  }
-  return req.authToken ? { authToken: req.authToken } : {};
+  return req.proxyClient ? { proxyClient: req.proxyClient } : {};
 }
 
 /**
- * Whom a request's client-encrypted mutations are for (transitCaller: the access token, whose
- * session's registered transit key the encryption service uses). Shared by Zero pushes and
+ * Whom a request's client-encrypted mutations are for (transitCaller: the request's user, whose
+ * login's registered transit key is used). Shared by Zero pushes and
  * the SDK's /mutate.
  */
 export function mutationEncryptionContext(req: Request): MutationEncryptionContext {
   return transitCaller(req);
 }
 
-/** Whether the request names a transit key at all (the proxy or an access token). */
+/**
+ * Whether `caller` names a transit key at all: the proxy, another login (`recipient`), or the user of the
+ * current request (its access token).
+ */
 export function hasTransitCaller(caller: TransitCaller): boolean {
-  return Boolean(caller.proxyClient || caller.authToken);
+  return Boolean(caller.proxyClient || caller.recipient || hasRequestUserToken());
+}
+
+/** Whether the current request has a user's access token (sent as `x-scope-token`), outside proxy traffic. */
+export function hasRequestUserToken(): boolean {
+  const req = currentRequest();
+  return Boolean(req?.authToken && !req.proxyClient);
 }
 
 /** Requests whose answer the typed framework already re-encrypted for the caller (framework/answerEncryption.ts). */

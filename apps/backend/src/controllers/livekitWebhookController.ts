@@ -29,6 +29,17 @@ import { userActivityStatusService } from '@/services/userActivityStatusService'
 import { handleParticipantJoinedTx } from '@/bypassAcl/transactions/livekitWebhookController';
 import type { DbCall } from '@/database/db';
 
+/** The room a webhook body names (`room.name`), read before its signature is checked; undefined when there is none. */
+function unverifiedRoomName(body: Buffer): string | undefined {
+  try {
+    const parsed = JSON.parse(body.toString('utf8')) as { room?: { name?: unknown } };
+    const name = parsed?.room?.name;
+    return typeof name === 'string' && name ? name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class LiveKitWebhookController {
   private receiver: WebhookReceiver;
 
@@ -100,12 +111,23 @@ export class LiveKitWebhookController {
 
     logger.info('[LiveKit Webhook] webhook_received', { body_bytes: body.length });
 
+    // The call the room names lives in one workspace; its events are handled in that workspace only, and
+    // the signature is checked for that call. The room is read from the body before the check: a body that
+    // names another room than LiveKit signed fails the check anyway. No such call (or no room): nothing is
+    // checked or handled, answered as a handled event always is.
+    const roomName = unverifiedRoomName(body);
+    const workspaceId = roomName ? await resolveWorkspaceIdFromModel(db, 'call', { externalId: roomName }).catch(() => null) : null;
+    if (!roomName || !workspaceId) {
+      logger.warn('[LiveKit Webhook] No call for the room; event not handled', { room: roomName ?? 'none' });
+      return { status: 200, body: { success: true } };
+    }
+
     // The encryption service checks the signature. An event nobody could check is refused as unavailable, not as
     // forged, and never handled.
     let signed = false;
     if (authorization) {
       try {
-        signed = await gatewayVerifiesWebhook(body, authorization);
+        signed = await gatewayVerifiesWebhook(body, authorization, { room: roomName, workspaceId });
       } catch (error) {
         logger.error('[LiveKit Webhook] webhook_check_unavailable', { error });
         return { status: 503, body: { error: 'Webhook signature could not be checked' } };
@@ -129,14 +151,9 @@ export class LiveKitWebhookController {
     }
 
     logger.info('[LiveKit Webhook] webhook_parsed', { event: event.event, room: event.room?.name ?? 'none' });
-
-    // The call the room names lives in one workspace; its events are handled in that workspace only.
-    // No such call (or no room): nothing is handled, answered as a handled event always is.
-    const roomName = event.room?.name;
-    const workspaceId = roomName ? await resolveWorkspaceIdFromModel(db, 'call', { externalId: roomName }).catch(() => null) : null;
-    if (!workspaceId) {
-      logger.warn('[LiveKit Webhook] No call for the room; event not handled', { event: event.event, room: roomName ?? 'none' });
-      return { status: 200, body: { success: true } };
+    if (event.room?.name !== roomName) {
+      logger.error('[LiveKit Webhook] webhook_room_mismatch', { event: event.event });
+      return { status: 400, body: { error: 'Webhook signature verification failed' } };
     }
 
     return await handleLivekitWebhookEventInCallWorkspaceData(workspaceId, event);

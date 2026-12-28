@@ -65,6 +65,8 @@ const envSchema = Joi.object({
   EMAIL_FROM_NAME: Joi.string().allow('').default('Xyne Spaces'),
   // Optional HTTP proxy for system email (e.g. http://proxy.internal:3128). Empty = direct.
   EMAIL_PROXY_URL: Joi.string().uri({ scheme: ['http'] }).allow('').default(''),
+  // Signs the backend's own HS256 tokens (agent sessions, CSAT links, guests, flows, pending logins...),
+  // never users' access tokens.
   JWT_SECRET: Joi.string().allow('').default(''),
   JWT_EXPIRATION_SECONDS: Joi.number().default(900), // 15 minutes; clients renew via /auth/refresh-session
   FORCE_LOGOUT_BEFORE: Joi.number().optional(), // Unix timestamp (seconds) - reject tokens issued before this time
@@ -668,6 +670,11 @@ const envSchema = Joi.object({
   ENCRYPTION_SIGNING_KEY_ID: Joi.string().allow('').default(''),
   // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
+  // 64 hex Ed25519 seed, the backend's one token key: signs scope tokens on internal service calls, users'
+  // access tokens and Claw user tokens (EdDSA); the backend verifies the last two with its public half. Set on
+  // the backend (API) deployment only: workers carry the token their job was queued with, or one the backend
+  // derives from it (/internal/scope-token/derive), and never get it.
+  TOKEN_SIGN_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The transit proxies (and the encryption service) are deployed. true:
@@ -692,15 +699,12 @@ const envSchema = Joi.object({
   // The egress proxy's key version as pinned in the encryption service (`egress` row of service_keys).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
-  // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
-  // mints for an agent run (empty: none is minted); the backend verifies it with the same secret in
-  // clawUserTokenClaims once the encryption service opens a call's envelope. It expires after
+  // Claw calling as a user (/internal/claw/user/...). The backend mints a token for an agent run with
+  // TOKEN_SIGN_KEY (unset: none is minted) and verifies it in clawUserTokenClaims. It expires after
   // CLAW_USER_JWT_TTL_SECONDS and isn't refreshed: keep that above the 6 hours claw-auth uses a run's
-  // token for (its CLAW_USER_TOKEN_TTL_SECONDS); the default adds 30 minutes for the run to start. Each call's
-  // envelope (encrypted to Claw's pinned key in the encryption service's
-  // `claw` row of service_keys) carries when it was made, and is refused once older
-  // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
-  CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
+  // token for (its CLAW_USER_TOKEN_TTL_SECONDS); the default adds 30 minutes for the run to start. Each call
+  // carries when it was made, and is refused once older than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the
+  // backend run in one cluster on synced clocks.
   CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(6.5 * 60 * 60),
   CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
@@ -1669,6 +1673,7 @@ export const config = {
     encryptionSigningPrivateKey: envVars.ENCRYPTION_SIGNING_PRIVATE_KEY as string,
     encryptionSigningKeyId: (envVars.ENCRYPTION_SIGNING_KEY_ID as string).trim(),
     encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
+    tokenSignKey: envVars.TOKEN_SIGN_KEY as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
@@ -1678,7 +1683,6 @@ export const config = {
     encryptionRequestTimeoutMs: envVars.ENCRYPTION_REQUEST_TIMEOUT_MS as number,
   },
   clawUser: {
-    jwtSecret: envVars.CLAW_USER_JWT_SECRET as string,
     jwtTtlSeconds: envVars.CLAW_USER_JWT_TTL_SECONDS as number,
     requestMaxAgeSeconds: envVars.CLAW_USER_REQUEST_MAX_AGE_SECONDS as number,
   },

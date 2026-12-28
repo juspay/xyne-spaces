@@ -4,7 +4,7 @@
  * Opens an outbound StreamingPull connection to pubsub.googleapis.com and feeds
  * each notification into the same google adapter ingest the push webhook uses,
  * so a stack needs no public endpoint. Messages arrive as Gmail publishes them;
- * there is no polling interval. Started by worker.ts when ENABLE_GMAIL_PULL_WORKER
+ * there is no polling interval. Started by the API (app.ts) when ENABLE_GMAIL_PULL_WORKER
  * is set; several replicas can share the subscription.
  */
 

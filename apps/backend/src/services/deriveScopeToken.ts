@@ -1,0 +1,36 @@
+import { config } from '@/config/env';
+import { SCOPE_TOKEN_HEADER } from '@/services/encryption/scopeToken';
+import { formatParent, type Parent } from '@/services/scopeParent';
+
+/** The backend's route that derives a child record's scope token from a running job's (api/internal-api/scope-token). */
+export const DERIVE_SCOPE_TOKEN_PATH = '/internal/scope-token/derive';
+
+const DERIVE_TIMEOUT_MS = 10_000;
+
+/**
+ * A scope token for `parent`, derived by the backend from `runningToken` (the scope token of the job being run):
+ * for a worker, which holds no signing key, queuing a job for another record than its own. The backend checks
+ * that `parent` is in the running token's workspace. Called with the internal service key (`x-s2s-key`,
+ * INTERNAL_S2S_KEY) at BACKEND_URL. Throws when the backend refuses or cannot be reached.
+ */
+export async function deriveScopeToken(runningToken: string, parent: Parent): Promise<string> {
+  const url = `${config.backendUrl.replace(/\/$/, '')}${DERIVE_SCOPE_TOKEN_PATH}`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-s2s-key': config.internalS2sKey,
+      [SCOPE_TOKEN_HEADER]: runningToken,
+    },
+    body: JSON.stringify({ parent: formatParent(parent) }),
+    signal: AbortSignal.timeout(DERIVE_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Deriving a scope token for ${formatParent(parent)} failed: HTTP ${response.status}`);
+  }
+  const body = (await response.json()) as { scopeToken?: unknown };
+  if (typeof body.scopeToken !== 'string' || !body.scopeToken) {
+    throw new Error(`Deriving a scope token for ${formatParent(parent)} gave no token`);
+  }
+  return body.scopeToken;
+}

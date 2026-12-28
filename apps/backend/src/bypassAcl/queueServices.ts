@@ -29,7 +29,8 @@ import {
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { classifyAndTagThread } from '@/services/messageClassification';
-import { meetBotService } from '@/services/meetBotService';
+import { meetBotService, type MeetBotJob } from '@/services/meetBotService';
+import { personalizationSyncWorker } from '@/workers/personalizationSyncWorker';
 import {
   fetchAllMicrosoftEventsForBaseline,
   fetchMicrosoftDeltaChanges,
@@ -918,17 +919,29 @@ export function runMicrosoftCalendarIncrementalSyncJob(
   });
 }
 
+/** Personalization sync job: one user's pending signals into their Vespa document, in the user's workspace. */
+export function syncPersonalizationOfUserInWorkspace(userId: string, workspaceId: string): Promise<void> {
+  return asService(
+    [],
+    "personalization sync: one user's pending signals, in the user's workspace",
+    'personalization-sync',
+    workspaceId,
+    async () => await personalizationSyncWorker.syncUser(userId),
+  );
+}
+
 /**
- * Moved from queues/meetBotQueue.ts. Meet bot sweep: auto-join starting meets and sweep lost bots,
- * one workspace at a time.
+ * Moved from queues/meetBotQueue.ts. One job of the meet bot's pass (auto-join a meet, finish a
+ * lost or closed carrier), in the workspace of the Call it is for.
  */
-export function runMeetBotPassAcrossWorkspaces(): Promise<void> {
-  return forEachWorkspace(
+export function runMeetBotJobInWorkspace(job: MeetBotJob): Promise<void> {
+  return asService(
     ['Call', 'CallParticipant', 'User', 'UserPreference'],
-    'meet bot sweep: auto-join starting meets and sweep lost bots, one workspace at a time',
+    "meet bot: one call's auto-join or lost-bot sweep, in the call's workspace",
     'meet-bot-queue',
-    async () => await meetBotService.runOnce(),
-  ).then(() => undefined);
+    job.workspaceId,
+    async () => await meetBotService.runJob(job),
+  );
 }
 
 /**
