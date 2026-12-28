@@ -1,11 +1,14 @@
 import { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { ChannelType } from '@xyne/shared';
 import {
   ArrowLeft,
   NotificationBellOn,
   InboxDefault,
   SparkleAi01,
   BubbleChart,
+  ClipboardCheck,
   Notebook,
   PhoneDefault,
   LightningThunderElectricOn,
@@ -13,6 +16,8 @@ import {
 import { Tooltip } from '../ui/Tooltip/Tooltip';
 import { ShortcutHint } from '../ui/ShortcutHint';
 import { cn } from '../../utils/classNames';
+import { useAllChannels } from '../../hooks/useChannels';
+import { CALL_AUDIT_QUERY_KEYS, listAuditDesks } from '../../services/clients/callAuditApi';
 import { useShortcutById } from '../../shortcuts';
 import type { PikaIcon } from './navigationConfig';
 import {
@@ -32,6 +37,8 @@ interface SupportRailItem {
   icon: PikaIcon;
   path: string;
   gatedPath?: string;
+  /** Shown only to people who manage a call desk. */
+  callDeskManagersOnly?: boolean;
   isActive: (ctx: RailContext) => boolean;
 }
 
@@ -49,6 +56,7 @@ interface SupportRailProps {
 //  - Automations -> /automations (existing Automations; gated)
 //  - Dashboards  -> /analytics-dashboard (existing analytics dashboards)
 //  - Help Center -> /knowledge-base (existing Knowledge Base; gated)
+//  - Call Audit  -> /call-audit (for whoever manages a call desk)
 // Active state is derived from the live route on every render — never a toggle.
 const SUPPORT_RAIL_ITEMS: SupportRailItem[] = [
   {
@@ -110,7 +118,27 @@ const SUPPORT_RAIL_ITEMS: SupportRailItem[] = [
     gatedPath: '/knowledge-base',
     isActive: ctx => ctx.activeRoute === '/knowledge-base',
   },
+  {
+    key: 'call-audit',
+    label: 'Call Audit',
+    description: 'Check recorded desk calls against a rule book',
+    icon: ClipboardCheck,
+    path: '/call-audit',
+    callDeskManagersOnly: true,
+    isActive: ctx => ctx.activeRoute === '/call-audit',
+  },
 ];
+
+/** Whether the user manages a call desk. Asks the server only when the workspace has one. */
+const useManagesCallDesk = (): boolean => {
+  const hasCallDesk = useAllChannels().some(channel => channel.type === ChannelType.CALL);
+  const { data: desks } = useQuery({
+    queryKey: CALL_AUDIT_QUERY_KEYS.desks,
+    queryFn: listAuditDesks,
+    enabled: hasCallDesk,
+  });
+  return !!desks?.length;
+};
 
 /**
  * Support context rail. Replaces the global navigation icons while inside the
@@ -128,8 +156,11 @@ export const SupportRail = ({
 
   const handleBack = (): void => onNavigationClick('Support: Back');
 
+  const managesCallDesk = useManagesCallDesk();
   const items = SUPPORT_RAIL_ITEMS.filter(
-    item => !item.gatedPath || permittedGlobalPaths.has(item.gatedPath),
+    item =>
+      (!item.gatedPath || permittedGlobalPaths.has(item.gatedPath)) &&
+      (!item.callDeskManagersOnly || managesCallDesk),
   );
 
   const railShortcuts = railShortcutsAvailable();

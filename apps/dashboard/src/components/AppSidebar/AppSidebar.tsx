@@ -180,7 +180,7 @@ const quickMenuFor = (path: string): ((props: QuickMenuProps) => ReactElement) |
   return null;
 };
 
-const SUPPORT_HOME_ROUTES = ['/support'];
+const SUPPORT_HOME_ROUTES = ['/support', '/call-audit'];
 const SUPPORT_REUSED_ROUTES = [
   '/ai',
   '/chat/activity',

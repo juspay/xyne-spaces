@@ -1,15 +1,19 @@
 import { route } from '../../../core/api-route.js';
 import { derive } from '../../../core/extractors.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
-import { CALL_AUDIT_LIMITS } from '../../types.js';
+import { CALL_AUDIT_LIMITS, CALL_AUDIT_RUN_LIMITS } from '../../types.js';
 import { z } from 'zod';
 
-// Call audit (dashboard login, Support admins only). So far its rule books: named lists of rules
-// that calls will be checked against, shared by the whole workspace. A rule's content is sealed
-// (CallAuditRule): the controller checks it on facts, item by item (required, length cap).
+// Call audit (dashboard login): recorded calls checked against a rule book. So far the parts a run
+// is put together from:
+// - Rule books: named lists of rules, shared by the whole workspace. Support admins write them;
+//   whoever manages a call desk may list them, to pick one. A rule's content is sealed
+//   (CallAuditRule): the controller checks it on facts, item by item (required, length cap).
+// - A call desk's recorded calls, for the desk's creator, owner and admins.
 
 const dateish = z.union([z.date(), z.string()]);
 const ruleBookId = z.object({ ruleBookId: z.string().min(1) });
+const deskId = z.object({ channelId: z.string().min(1) });
 
 const ruleBook = z.object({
   id: z.string(),
@@ -39,8 +43,55 @@ const ruleBookBody = z.object({
 /** Filed per rule: `rules[0].content`, `rules[1].content`, ... */
 const ruleContentFacts = { 'rules[].content': { textIsEmpty: derive.textIsEmpty, rawLength: derive.rawLength } } as const;
 
+const deskCall = z.object({
+  id: z.string(),
+  /** Its agent: a user id, or UNMATCHED_AGENT. */
+  agentId: z.string(),
+  /** The agent as the telephony provider names them. */
+  providerAgent: z.string().nullable(),
+  customerNumber: z.string().nullable(),
+  startedAt: dateish,
+  /** HH:MM:SS */
+  duration: z.string().nullable(),
+});
+
 /** `/call-audit`. Key order is the mount order. */
 export const callAudit = route('/call-audit', {
+  /** The call desks the caller manages, by name. */
+  desks: {
+    method: 'GET',
+    path: '/desks',
+    response: z.object({ desks: z.array(z.object({ id: z.string(), name: z.string() })) }),
+  },
+  /** Who took calls on the desk in the last CALL_AUDIT_RUN_LIMITS.days: user ids, and UNMATCHED_AGENT. */
+  deskAgents: {
+    method: 'GET',
+    path: '/desks/:channelId/agents',
+    params: deskId,
+    response: z.object({ agentIds: z.array(z.string()) }),
+  },
+  /**
+   * The calls a run can take, newest first: answered, with a recording. `last` 10 `calls` is ten
+   * per agent, `last` 30 `days` is every call since then.
+   */
+  deskCalls: {
+    method: 'GET',
+    path: '/desks/:channelId/calls',
+    params: deskId,
+    query: z.object({
+      /** Comma-separated, as `deskAgents` answers them. */
+      agentIds: z.string().min(1),
+      last: z.coerce.number().int().min(1).max(CALL_AUDIT_RUN_LIMITS.days),
+      unit: z.enum(['calls', 'days']),
+    }),
+    response: z.object({
+      calls: z.array(deskCall),
+      /** Calls passed over: missed, or without a recording. */
+      skipped: z.number(),
+      /** There are more calls than one run takes; these are the newest. */
+      hasMore: z.boolean(),
+    }),
+  },
   /** Every rule book that is not deleted, by name. */
   ruleBooks: {
     method: 'GET',
