@@ -55,6 +55,7 @@ import {
 } from './warmZeroFromNotification';
 import { getString, withMmkvCaller } from '@/src/services/localStorage';
 import { mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
+import { isStoredAuthTokenSignedOut } from '@/src/services/protectedAuthTokenStore';
 import {
   configureIosForegroundDelivery,
   subscribeToForegroundMessages,
@@ -566,6 +567,15 @@ class NotificationService {
         await flushNotificationDeliveryObservability();
         return;
       }
+    }
+
+    // The server keeps sending when it never heard of the sign-out.
+    if (isStoredAuthTokenSignedOut()) {
+      if (!iosApnsOwnsBanner) {
+        emitNotificationDisplaySkipped({ ...fields, reason: 'signed_out' });
+      }
+      await flushNotificationDeliveryObservability();
+      return;
     }
 
     try {

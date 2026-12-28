@@ -286,6 +286,7 @@ type AppLogEvents = {
       | 'native_call_pipeline'
       | 'os_presented_ticket'
       | 'notifications_paused'
+      | 'signed_out'
       | 'unsupported_or_invalid_payload';
   }>;
 
