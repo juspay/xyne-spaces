@@ -413,8 +413,9 @@ class WebSocketService {
     socket.join(`user:${userId}`);
 
     // Inbound-event budget of one socket. Over it, the first event of a window writes one log line.
-    // With NEW_RATE_LIMIT_ENFORCE=true its events are then ignored until the window ends; the
-    // socket stays connected.
+    // With NEW_RATE_LIMIT_ENFORCE=true its events are then refused until the window ends, and the
+    // client is told once how long to wait: a refused subscribe is lost, so it reconnects after that.
+    // (An error passed to next() stays on the server; socket.io does not send it to the client.)
     let evtCount = 0;
     let evtWindowStart = Date.now();
     let evtWindowLogged = false;
@@ -432,9 +433,15 @@ class WebSocketService {
       const enforce = config.rateLimit.enforceNew;
       if (!evtWindowLogged) {
         evtWindowLogged = true;
-        logger.warn(`[WS-EVT-OBSERVE] Socket ${socket.id} (user ${userId}) exceeded ${SOCKET_EVT_LIMIT} events in ${SOCKET_EVT_WINDOW_MS}ms (${enforce ? 'enforced' : 'not enforced'})`);
+        const message = `[WS-EVT-OBSERVE] Socket ${socket.id} (user ${userId}) exceeded ${SOCKET_EVT_LIMIT} events in ${SOCKET_EVT_WINDOW_MS}ms (${enforce ? 'enforced' : 'not enforced'})`;
+        if (enforce) {
+          logger.error(message);
+          this.gate.sendRateLimited(socket, evtWindowStart + SOCKET_EVT_WINDOW_MS - now);
+        } else {
+          logger.warn(message);
+        }
       }
-      if (!enforce) next();
+      next(enforce ? new Error('rate_limited') : undefined);
     });
 
     // Debug: Check connections after adding
