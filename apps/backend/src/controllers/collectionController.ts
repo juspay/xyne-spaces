@@ -6,7 +6,6 @@ import { CollectionRepository } from '../database/repositories/collectionReposit
 import { ContractError, controller, file as fileAnswer, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { internal } from '@/api/settings.helpers';
-import { brainUploadLimiter } from '@/middleware/rateLimiters';
 import { brainUpload, collectionUpload, versionUpload } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
 import { z } from 'zod';
@@ -148,7 +147,7 @@ export class CollectionController {
 uploadFiles = controller(api.collections.upload, { upload: collectionUpload.array('files', 50) }, (input) => this.storeUploads(input, false));
 
     /** POST /collections/:collectionId/brain-upload: files into the caller's own Brain, as the browser encrypted them (middleware brainUpload). */
-    uploadToBrain = controller(api.collections.uploadToBrain, { upload: brainUpload, rateLimit: brainUploadLimiter }, (input) => this.storeUploads(input, true));
+    uploadToBrain = controller(api.collections.uploadToBrain, { upload: brainUpload, rateLimit: 'brainUpload' }, (input) => this.storeUploads(input, true));
 
     private async storeUploads(input: UploadInput, toBrain: boolean) {
         try {

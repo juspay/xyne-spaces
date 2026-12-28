@@ -922,6 +922,8 @@ const envSchema = Joi.object({
   ZERO_UPSTREAM_DB: Joi.string().allow('').default(''),
   ZERO_MAX_REQUESTS: Joi.number().integer().empty('').default(300),
   ZERO_REQUEST_WINDOW: Joi.number().integer().empty('').default(60),
+  // true: the new rate limits (middleware/rateLimiters.ts) block. false: they only log, and only the earlier limits block.
+  NEW_RATE_LIMIT_ENFORCE: Joi.boolean().empty('').default(false),
   ALERT_BLACKLISTED_LABELS: Joi.string().allow('').default(''),
   SNS_BLACKLISTED_LABELS: Joi.string().allow('').default(''),
   NOTIFICATION_TRACE_USER_IDS: Joi.string().allow('').default(''),
@@ -1054,6 +1056,7 @@ export const config = {
   rateLimit: {
     windowMs: envVars.RATE_LIMIT_WINDOW_MS,
     max: envVars.RATE_LIMIT_MAX_REQUESTS,
+    enforceNew: envVars.NEW_RATE_LIMIT_ENFORCE as boolean,
   },
   logging: {
     level: envVars.LOG_LEVEL,
