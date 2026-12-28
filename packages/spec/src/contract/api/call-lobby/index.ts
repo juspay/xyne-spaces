@@ -64,10 +64,7 @@ export const callLobby = route('/call-lobby', {
     }),
     cookies: [guestCookie],
   },
-  /**
-   * Ask to join (201 `{ participantId }` and the guest cookie), or restore an existing session.
-   * `publicKey`: the guest's P-256 public key (base64 raw) the host locks the call key to.
-   */
+  /** Ask to join (201 `{ participantId }` and the guest cookie), or restore an existing session. */
   request: {
     method: 'POST',
     path: '/:externalId/request',
@@ -88,10 +85,7 @@ export const callLobby = route('/call-lobby', {
     response: z.object({ response: z.string().nullable() }),
     cookies: [guestCookie],
   },
-  /**
-   * Join as an admitted guest: a LiveKit token and, on encrypted calls, the media key
-   * (`keyBox` on service-keyed calls: only the guest's private key opens it).
-   */
+  /** Join as an admitted guest: a LiveKit token (and the media key on encrypted calls). */
   join: {
     method: 'POST',
     path: '/:externalId/join',

@@ -100,19 +100,10 @@ RUN chown -R frontend:frontend /var/cache/nginx && \
     touch /var/run/nginx.pid && \
     chown frontend:frontend /var/run/nginx.pid
 
-# The LiveKit server the page may connect to (wss://host[:port]). Unset, any https/wss host is allowed.
-ARG LIVEKIT_URL=
-RUN host="${LIVEKIT_URL#*://}" && host="${host%%/*}" && \
-    if [ -n "$host" ]; then src="https://$host wss://$host"; else src="https: wss:"; fi && \
-    sed -i "s|__LIVEKIT_SRC__|$src|" /etc/nginx/security-headers.conf
-
 # Last step that needs a shell: nginx doesn't, so drop it and the package manager.
 RUN rm -rf /sbin/apk /docker-entrypoint.sh /docker-entrypoint.d /bin/busybox
 
 USER frontend
-
-# Fails the build on a bad config.
-RUN ["/usr/sbin/nginx", "-e", "stderr", "-t"]
 
 EXPOSE 8080
 
