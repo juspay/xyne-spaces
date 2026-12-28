@@ -402,7 +402,6 @@ export class AppDeskRefetch extends BaseRefetch {
             signingSecret,
             buildVars(cursor, offset),
             deadline,
-            installedApp.webhookUrl,
             source.workspaceId,
           );
         } catch (error) {
@@ -581,7 +580,6 @@ export class AppDeskRefetch extends BaseRefetch {
     signingSecret: string,
     vars: AppFetchVariables,
     deadline: number,
-    ownWebhookUrl: string | null,
     workspaceId: string,
   ): Promise<AppDeskExportPage> {
     for (let attempt = 0; ; attempt += 1) {
@@ -602,7 +600,6 @@ export class AppDeskRefetch extends BaseRefetch {
         ({ response, sealed } = await dispatchSealedAppFetch(
           request,
           Math.max(1_000, Math.min(fetchConfig.timeoutMs, remainingMs)),
-          { ownWebhookUrl },
         ));
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
@@ -964,7 +961,7 @@ export class AppDeskRefetch extends BaseRefetch {
    * One attachment's bytes and served content type, or null if it must not or
    * cannot be fetched.
    *
-   * `safeWebhookFetch` is the same guard `dispatchAppFetch` applies to the export
+   * `safeWebhookFetch` is the same guard the export request's dispatch applies to the export
    * URL: it DNS-pins against private, loopback, link-local and cloud-metadata
    * addresses so a second DNS answer cannot swing the connection after the check.
    * `redirect: 'manual'` is mandatory with it — a 3xx target is a fresh URL it has

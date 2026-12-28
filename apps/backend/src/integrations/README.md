@@ -367,8 +367,9 @@ These two exist so a **pulled** ticket lands the same way a **pushed** one does 
 
 ##### Limits when the call goes through the egress gateway
 
-An `https` app outside the cluster is called through the egress gateway, which seals every text of
-the answer before Xyne reads it. Xyne then reads only what has a safe shape:
+The fetch URL must be `https` and outside the cluster: `http` URLs and internal service hosts are
+refused. The call goes through the egress gateway, which seals every text of the answer before Xyne
+reads it. Xyne then reads only what has a safe shape:
 
 - A page is at most 16MB (32MB otherwise). Send a smaller page size if needed.
 - `externalId`, `externalThreadId`, the cursor, recipients, attachment URLs and MIME types hold no spaces or line breaks.

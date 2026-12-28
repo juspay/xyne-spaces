@@ -8,7 +8,7 @@ import { appResourceAccessService } from '@/services/appResourceAccessService';
 import type { AuthenticatedUser } from '@/types/express';
 import { isValidUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
-import { isInstallWebhookHostAllowed, isInternalMappedHost } from '../../../apps/core/appUrlResolver';
+import { isInstallWebhookHostAllowed } from '../../../apps/core/appUrlResolver';
 import {
   AppFetchConfigSchema,
   buildDefaultFetchConfig,
@@ -17,6 +17,7 @@ import {
   redactFetchConfig,
   serializeFetchConfig,
 } from '../../../apps/core/appFetchConfig';
+import { fetchUrlProblem } from '../../../apps/core/appFetchDispatch';
 import { attachableResourceFor, type AttachableResource } from '../../../apps/core/attachableResources';
 import { appCommandRepository, internal, permissionsFailure } from '../dashboard.helpers';
 
@@ -253,24 +254,6 @@ const invalidFetchConfig = (issues: ReadonlyArray<{ path: PropertyKey[] | string
   });
 
 /**
- * The internally mapped host in a fetch URL, if any. A templated URL that will
- * not parse yet is allowed through here — dispatchAppFetch re-checks the URL
- * once its variables are resolved.
- */
-function internalHostInUrl(url: string, ownWebhookUrl: string | null): string | null {
-  const hostOf = (value: string | null): string => {
-    try {
-      return value ? new URL(value).hostname.toLowerCase() : '';
-    } catch {
-      return '';
-    }
-  };
-  const host = hostOf(url);
-  if (!host || !isInternalMappedHost(host)) return null;
-  return host === hostOf(ownWebhookUrl) ? null : host;
-}
-
-/**
  * PUT /app-management/installed/:installedAppId/fetch-config: the body is the config itself,
  * validated by the shared schema. Secret header values arrive redacted unless the admin retyped
  * them (preserveRedactedSecrets).
@@ -284,22 +267,10 @@ export const putFetchConfig = controller(api.appManagement.installed.fetchConfig
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
     if (!install) throw installNotFound();
 
-    // Rejected on save as well as at dispatch, so the admin is told now rather
-    // than by a failed run later. dispatchAppFetch stays the real enforcement:
-    // the host map can change after a config is stored. The install's own
-    // webhook host is allowed through — that is how a first-party app running
-    // in-cluster is reached.
-    const forbiddenHost = internalHostInUrl(parsed.data.url, install.webhookUrl);
-    if (forbiddenHost) {
-      throw invalidFetchConfig([
-        {
-          path: 'url',
-          message:
-            `"${forbiddenHost}" is an internal service host and is not this app's own webhook host. ` +
-            'A history fetch may only reach the app it belongs to.',
-        },
-      ]);
-    }
+    // Rejected on save as well as at dispatch, so the admin is told now rather than by a failed
+    // run later. The dispatch stays the real enforcement: the host map can change.
+    const problem = fetchUrlProblem(parsed.data.url);
+    if (problem) throw invalidFetchConfig([{ path: 'url', message: problem }]);
 
     const toStore = preserveRedactedSecrets(parsed.data, install.fetchConfig);
     await repositories.installedApps.update(install.id, { fetchConfig: serializeFetchConfig(toStore) });

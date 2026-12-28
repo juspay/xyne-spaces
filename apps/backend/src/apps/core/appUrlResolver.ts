@@ -17,7 +17,7 @@ export interface ResolvedAppWebhook {
 /**
  * True when this host is rewritten to an in-cluster pod URL, which also means
  * the SSRF guard is skipped for it. Callers that accept a URL from anyone other
- * than the app itself must check this — see dispatchAppFetch.
+ * than the app itself must check this — see fetchUrlProblem.
  */
 export function isInternalMappedHost(host: string): boolean {
   return Boolean(config.apps.internalHostMap[host.trim().toLowerCase()]);

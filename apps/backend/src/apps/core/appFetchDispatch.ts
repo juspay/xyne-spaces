@@ -58,32 +58,47 @@ export async function readCappedText(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export class AppFetchForbiddenHostError extends Error {
-  constructor(host: string) {
-    super(
-      `"${host}" is an internal service host and is not this app's own webhook host — ` +
-        'a history fetch may only reach the app it belongs to',
-    );
-    this.name = 'AppFetchForbiddenHostError';
+/**
+ * Why a history fetch may not call `url`, or null. Only an external https app is called: not an
+ * internal service host, not plain http. A URL that does not parse yet (a template) is null.
+ */
+export function fetchUrlProblem(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return 'The fetch URL must be https';
+  const host = parsed.hostname.toLowerCase();
+  return isInternalMappedHost(host) ? `"${host}" is an internal service host: a history fetch cannot call it` : null;
+}
+
+export class AppFetchForbiddenUrlError extends Error {
+  constructor(problem: string) {
+    super(problem);
+    this.name = 'AppFetchForbiddenUrlError';
   }
 }
 
 /**
- * The same fetch for a caller that must not read the answer: an external https app is called
- * through the egress gateway, which seals every string of what it answers (`sealed`). Internal
- * pods, http URLs and deployments without the gateway are fetched directly, as dispatchAppFetch.
+ * One export request. It goes through the egress gateway, which seals every string of what the
+ * app answers (`sealed`); only a deployment without the gateway calls the app directly.
  */
 export async function dispatchSealedAppFetch(
   request: SignedFetchRequest,
   timeoutMs: number,
-  options: { ownWebhookUrl?: string | null } = {},
 ): Promise<{ response: Response; sealed: boolean }> {
+  const problem = fetchUrlProblem(request.url);
+  if (problem) throw new AppFetchForbiddenUrlError(problem);
+  // Also the SSRF guard; a URL that does not parse fails here.
   const dispatch = await prepareAppWebhookDispatch(
     request.url,
     request.init.headers as Record<string, string>,
   );
-  if (dispatch.isInternal || !isEgressGatewayOn() || new URL(dispatch.url).protocol !== 'https:') {
-    return { response: await dispatchAppFetch(request, timeoutMs, options), sealed: false };
+  if (!isEgressGatewayOn()) {
+    const init = { ...request.init, headers: dispatch.headers, signal: AbortSignal.timeout(timeoutMs) };
+    return { response: await safeWebhookFetch(dispatch.url, init), sealed: false };
   }
   const answer = await sendExternal({
     direct: { url: dispatch.url, method: request.init.method, headers: dispatch.headers },
@@ -102,45 +117,4 @@ export async function dispatchSealedAppFetch(
     }),
     sealed: true,
   };
-}
-
-export async function dispatchAppFetch(
-  request: SignedFetchRequest,
-  timeoutMs: number,
-  options: { ownWebhookUrl?: string | null } = {},
-): Promise<Response> {
-  const requestHost = (() => {
-    try {
-      return new URL(request.url).hostname.toLowerCase();
-    } catch {
-      return '';
-    }
-  })();
-  if (requestHost && isInternalMappedHost(requestHost)) {
-    const ownHost = (() => {
-      try {
-        return options.ownWebhookUrl ? new URL(options.ownWebhookUrl).hostname.toLowerCase() : '';
-      } catch {
-        return '';
-      }
-    })();
-    if (requestHost !== ownHost) {
-      throw new AppFetchForbiddenHostError(requestHost);
-    }
-  }
-
-  const dispatch = await prepareAppWebhookDispatch(
-    request.url,
-    request.init.headers as Record<string, string>,
-  );
-  const init: RequestInit = {
-    ...request.init,
-    headers: dispatch.headers,
-    signal: AbortSignal.timeout(timeoutMs),
-  };
-  // Internal pod hosts resolve to private addresses by design, so they bypass
-  // the guard that exists to keep external URLs off the internal network.
-  return dispatch.isInternal
-    ? await fetch(dispatch.url, init)
-    : await safeWebhookFetch(dispatch.url, init);
 }
