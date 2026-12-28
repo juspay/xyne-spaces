@@ -1,11 +1,21 @@
 import Bull from 'bull';
-import { continueAfterCallAuditJob, giveUpCallAuditJob, runCallAuditJob, unfinishedCallAuditIds } from '@/bypassAcl/callAuditServices';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { runInRequestContext } from '@/database/tenant/context';
+import { failCallAudit, runCallAudit } from '@/services/callAudit/callAuditService';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 
-export interface CallAuditJobData {
+/** Whose access a job has: an owner of the workflow that asked for the audits. */
+export interface AuditsRunAs {
+  workspaceId: string;
+  userId: string;
+}
+
+interface CallAuditJobData extends AuditsRunAs {
   /** call_audits.id: everything else is read from the row. */
   auditId: string;
+  /** Set once the check failed for the last time, for the job that lets the run go on. */
+  gaveUp?: boolean;
 }
 
 const CHECK_QUEUE = 'call-audit';
@@ -15,6 +25,13 @@ const IN_PROGRESS = ['waiting', 'active', 'delayed', 'paused'];
 
 /** Calls checked at once by one worker. What a model takes at once is up to the method. */
 const CONCURRENCY = 2;
+
+/** Runs `fn` with the person's access, as one of their own requests would. */
+async function asPerson<T>({ workspaceId, userId }: AuditsRunAs, fn: () => Promise<T>): Promise<T> {
+  const identity = await getUserIdentityData(userId, workspaceId);
+  if (!identity) throw new Error(`${TAG} The workflow's owner ${userId} can no longer act in the workspace`);
+  return runInRequestContext(identityRequest(identity), fn);
+}
 
 /**
  * Checks calls for the "Audit calls" and "Audit call" workflow steps, which wait meanwhile without
@@ -27,6 +44,7 @@ const CONCURRENCY = 2;
  *   are done doesn't wait for the calls of others.
  *
  * Both read the audit first and do nothing when their work is done, so running a job twice is safe.
+ * Both run as a person, under the same access checks as that person's own requests.
  * The API only adds jobs; the consumer runs with the workflows worker (worker.ts).
  */
 class CallAuditQueue {
@@ -50,7 +68,8 @@ class CallAuditQueue {
   }
 
   /** Adds the audit's job, unless one is already waiting or running. */
-  private async add(name: string, auditId: string, options: Bull.JobOptions): Promise<void> {
+  private async add(name: string, data: CallAuditJobData, options: Bull.JobOptions): Promise<void> {
+    const { auditId } = data;
     const queue = this.queue(name);
     const existing = await queue.getJob(auditId);
     if (existing) {
@@ -58,35 +77,45 @@ class CallAuditQueue {
       // Bull refuses an id that a failed job still has.
       await existing.remove();
     }
-    await queue.add({ auditId }, { ...options, jobId: auditId });
+    await queue.add(data, { ...options, jobId: auditId });
   }
 
   /**
    * One job for each audit of a step. The first call of every run goes before the second call of any, so
    * a run of a few calls doesn't wait for a run of many.
    */
-  async enqueue(auditIds: readonly string[]): Promise<void> {
+  async enqueue(auditIds: readonly string[], runAs: AuditsRunAs): Promise<void> {
     for (const [index, auditId] of auditIds.entries()) {
-      await this.add(CHECK_QUEUE, auditId, { priority: index + 1, attempts: 3, backoff: { type: 'exponential', delay: 15_000 } });
+      await this.add(CHECK_QUEUE, { auditId, ...runAs }, { priority: index + 1, attempts: 3, backoff: { type: 'exponential', delay: 15_000 } });
     }
   }
 
-  private async enqueueContinue(auditId: string): Promise<void> {
+  private async enqueueContinue(data: CallAuditJobData): Promise<void> {
     // The run may still be saving that it waits, so the first tries can come too early.
-    await this.add(CONTINUE_QUEUE, auditId, { attempts: 10, backoff: { type: 'exponential', delay: 1_000 } });
+    await this.add(CONTINUE_QUEUE, data, { attempts: 10, backoff: { type: 'exponential', delay: 1_000 } });
   }
 
-  /** Starts working on the jobs (once, from worker.ts), and picks up audits whose job was lost. */
-  async startConsumer(): Promise<void> {
+  /** Starts working on the jobs (once, from worker.ts). */
+  startConsumer(): void {
     if (this.consuming) return;
     this.consuming = true;
     const checks = this.queue(CHECK_QUEUE);
     const continues = this.queue(CONTINUE_QUEUE);
 
-    void checks.process(CONCURRENCY, async ({ data: { auditId } }) => {
-      if (await runCallAuditJob(auditId)) await this.enqueueContinue(auditId);
+    void checks.process(CONCURRENCY, async ({ data }) => {
+      await asPerson(data, () => runCallAudit(data.auditId));
+      await this.enqueueContinue(data);
     });
-    void continues.process(({ data: { auditId } }) => continueAfterCallAuditJob(auditId));
+    void continues.process(async ({ data }) => {
+      const { auditId, gaveUp } = data;
+      // Loaded here: the workflow runtime loads the steps, and they load this queue.
+      const { continueRunAfterAudit } = await import('@/services/callAudit/continueRun');
+      await asPerson(data, async () => {
+        // The error itself can name internal addresses: it stays in the log.
+        if (gaveUp) await failCallAudit(auditId, 'The call could not be checked. Please try again.');
+        await continueRunAfterAudit(auditId);
+      });
+    });
     checks.on('failed', (job, error) => {
       logger.error(`${TAG} The check of audit ${job.data.auditId} failed (attempt ${job.attemptsMade}):`, error);
       void this.giveUpWhenFailed(job);
@@ -95,20 +124,16 @@ class CallAuditQueue {
       logger.error(`${TAG} The run of audit ${job.data.auditId} did not go on (attempt ${job.attemptsMade}):`, error);
     });
 
-    await this.enqueue(await unfinishedCallAuditIds());
     logger.info(`${TAG} Consumer started (concurrency=${CONCURRENCY})`);
   }
 
-  /** After the last try: the audit is marked failed and the run goes on. */
+  /** After the last try: has the audit marked failed, and the run go on. */
   private async giveUpWhenFailed(job: Bull.Job<CallAuditJobData>): Promise<void> {
-    const { auditId } = job.data;
     try {
       // A job with tries left is `delayed`. One that stalled too often is failed without its tries being used up.
-      if (!(await job.isFailed())) return;
-      await giveUpCallAuditJob(auditId);
-      await this.enqueueContinue(auditId);
+      if (await job.isFailed()) await this.enqueueContinue({ ...job.data, gaveUp: true });
     } catch (error) {
-      logger.error(`${TAG} Could not record that audit ${auditId} failed:`, error);
+      logger.error(`${TAG} Could not record that audit ${job.data.auditId} failed:`, error);
     }
   }
 

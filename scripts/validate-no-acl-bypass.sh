@@ -94,7 +94,7 @@ CASE_INSENSITIVE_PATTERN='\.(query|execute|unsafe)\('
 # bypassAcl/ only these files may call it: each one passes a real request or an identity resolved
 # through bypassAcl (getUserIdentityData + identityRequest). authSessionService passes a verified
 # token's user, to look up that user's own session.
-REQUEST_CONTEXT_ALLOWED='apps/backend/src/(middleware/upload|queues/callCalendarPushQueue|services/authSessionService|services/meetTranscriptService|services/websocketService|workflowsV2/agents/callback)\.ts:'
+REQUEST_CONTEXT_ALLOWED='apps/backend/src/(middleware/upload|queues/callAuditQueue|queues/callCalendarPushQueue|services/authSessionService|services/meetTranscriptService|services/websocketService|workflowsV2/agents/callback)\.ts:'
 
 violations=0
 

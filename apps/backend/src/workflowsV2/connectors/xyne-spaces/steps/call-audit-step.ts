@@ -1,13 +1,15 @@
 import { BaseActionStep, GateCategory, variableRef, withOptions } from '@xyne/workflow-sdk';
 import type { FieldOptionsContext, FieldOptionsPage, StepExecutionContext } from '@xyne/workflow-sdk';
 import { z } from 'zod/v3';
-import type { CallToAudit } from '@/bypassAcl/transactions/callAudits';
+import { getUserIdentityData } from '@/bypassAcl/userServices';
+import { db } from '@/database/client';
 import { callAuditQueue } from '@/queues/callAuditQueue';
-import { startCallAudits } from '@/services/callAudit/callAuditService';
+import { startCallAudits, type CallToAudit } from '@/services/callAudit/callAuditService';
 import { AUDIT_METHODS } from '@/services/callAudit/methods';
 import { AGENT_SIDES } from '@/services/callAudit/types';
+import { WorkflowResourceRole, WorkflowResourceType } from '@/workflowsV2/rolePolicy';
 import type { XyneCtx } from '@/workflowsV2/types';
-import { workspaceOf } from '../context';
+import { workflowIdOf, workspaceOf } from '../context';
 import { noOptions, optionsQuery, ruleBookOptions } from '../options';
 import { ruleBookIssues } from '../validation';
 import type { Checked, ConfigIssue } from '../validation';
@@ -55,13 +57,31 @@ export abstract class CallAuditStep<C extends z.ZodType<AuditSettings, z.ZodType
     };
   }
 
-  /** Puts the calls in the queue and pauses the run until all of them are done. */
-  protected async checkCalls(calls: readonly CallToAudit[], { ruleBookId, agentSide, method }: AuditSettings, ctx: StepExecutionContext): Promise<never> {
-    const auditIds = await startCallAudits(
-      { workspaceId: workspaceOf(ctx, this.type), ruleBookId: ruleBookId as string, method, agentSide, ...stepOf(ctx) },
-      calls,
-    );
-    await callAuditQueue.enqueue(auditIds);
+  /** The people who own the workflow and can still act in the workspace. */
+  protected async activeOwners(ctx: StepExecutionContext): Promise<string[]> {
+    const workspaceId = workspaceOf(ctx, this.type);
+    const owners = await db.workflowResourcePermission.findMany({
+      where: { workspaceId, resourceType: WorkflowResourceType.Workflow, resourceId: workflowIdOf(ctx), role: WorkflowResourceRole.Owner },
+      select: { userId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const identities = await Promise.all(owners.map(({ userId }) => getUserIdentityData(userId, workspaceId)));
+    return identities.flatMap((identity) => identity?.id ?? []);
+  }
+
+  /**
+   * Puts the calls in the queue and pauses the run until all of them are done. No person stands behind a
+   * run, so they are checked with the access of `userId`, an owner of the workflow.
+   */
+  protected async checkCalls(
+    calls: readonly CallToAudit[],
+    { ruleBookId, agentSide, method }: AuditSettings,
+    userId: string,
+    ctx: StepExecutionContext,
+  ): Promise<never> {
+    const workspaceId = workspaceOf(ctx, this.type);
+    const auditIds = await startCallAudits({ workspaceId, ruleBookId: ruleBookId as string, method, agentSide, ...stepOf(ctx) }, calls);
+    await callAuditQueue.enqueue(auditIds, { workspaceId, userId });
     return this.wait(ctx);
   }
 

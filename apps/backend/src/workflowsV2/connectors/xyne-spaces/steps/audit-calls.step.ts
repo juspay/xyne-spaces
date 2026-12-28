@@ -6,8 +6,7 @@ import { db } from '@/database/client';
 import { isFinished, usableMethod } from '@/services/callAudit/callAuditService';
 import { findCallDetails } from '@/services/callAudit/deskCalls';
 import { listManagedDesks } from '@/utils/channelMembership';
-import { WorkflowResourceRole, WorkflowResourceType } from '@/workflowsV2/rolePolicy';
-import { workflowIdOf, workspaceOf } from '../context';
+import { workspaceOf } from '../context';
 import type { Checked, ConfigIssue } from '../validation';
 import { CallAuditStep, MomentsSchema, auditSettings, auditSettingsIssues, stepOf } from './call-audit-step';
 
@@ -45,16 +44,6 @@ const AuditCallsOutputSchema = z.object({
 });
 type AuditCallsOutput = z.infer<typeof AuditCallsOutputSchema>;
 
-/** The desks the workflow's owners manage. No person stands behind a run, so it gets what its owners may hear. */
-async function ownersDesks(workflowId: string, workspaceId: string): Promise<Set<string>> {
-  const owners = await db.workflowResourcePermission.findMany({
-    where: { workspaceId, resourceType: WorkflowResourceType.Workflow, resourceId: workflowId, role: WorkflowResourceRole.Owner },
-    select: { userId: true },
-  });
-  const desks = await Promise.all(owners.map(({ userId }) => listManagedDesks(userId, workspaceId, ChannelType.CALL)));
-  return new Set(desks.flat().map(({ id }) => id));
-}
-
 /**
  * Checks many desk calls in one run, each as a job of its own in the call audit queue. A call that can't
  * be checked is listed with its reason and doesn't stop the others.
@@ -77,11 +66,11 @@ export class AuditCallsStep extends CallAuditStep<typeof AuditCallsConfigSchema,
     if (callIds.length === 0) throw new Error('Give at least one call');
     if (callIds.length > CALL_AUDIT_RUN_LIMITS.calls) throw new Error(`A run checks ${CALL_AUDIT_RUN_LIMITS.calls} calls at most`);
 
-    const [found, desks] = await Promise.all([findCallDetails(callIds, workspaceId), ownersDesks(workflowIdOf(ctx), workspaceId)]);
-    if ([...found.values()].some(({ deskId }) => !desks.has(deskId))) {
-      throw new Error("The workflow's owner does not manage the desk of these calls");
-    }
-    return this.checkCalls(callIds.map((callId) => ({ callId })), config, ctx);
+    const [found, owners] = await Promise.all([findCallDetails(callIds, workspaceId), this.activeOwners(ctx)]);
+    const managed = await Promise.all(owners.map((userId) => listManagedDesks(userId, workspaceId, ChannelType.CALL)));
+    const owner = owners.find((_, index) => [...found.values()].every(({ deskId }) => managed[index]!.some(({ id }) => id === deskId)));
+    if (!owner) throw new Error("The workflow's owner does not manage the desk of these calls");
+    return this.checkCalls(callIds.map((callId) => ({ callId })), config, owner, ctx);
   }
 
   override async onResume(_row: Record<string, unknown>, _config: AuditCallsConfig, ctx: StepExecutionContext): Promise<AuditCallsOutput> {

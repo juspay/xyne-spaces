@@ -2,9 +2,8 @@ import path from 'node:path';
 import { AttachmentSchema, markAttachmentFields, variableRef } from '@xyne/workflow-sdk';
 import type { StepExecutionContext } from '@xyne/workflow-sdk';
 import { z } from 'zod/v3';
-import { withResults } from '@/bypassAcl/transactions/callAudits';
 import { db } from '@/database/client';
-import { checkRecording, isFinished, usableMethod } from '@/services/callAudit/callAuditService';
+import { checkRecording, isFinished, usableMethod, withResults } from '@/services/callAudit/callAuditService';
 import type { Checked, ConfigIssue } from '../validation';
 import { CallAuditStep, MomentsSchema, auditSettings, auditSettingsIssues, stepOf } from './call-audit-step';
 
@@ -56,7 +55,9 @@ export class AuditCallStep extends CallAuditStep<typeof AuditCallConfigSchema, A
     const file = await ctx.files.info(recording);
     if (!file) throw new Error('The recording was not found');
     checkRecording(method, path.extname(recording.handle).slice(1).toLowerCase(), file.size);
-    return this.checkCalls([{ recordingKey: recording.handle }], config, ctx);
+    const [owner] = await this.activeOwners(ctx);
+    if (!owner) throw new Error('The workflow has no active owner');
+    return this.checkCalls([{ recordingKey: recording.handle }], config, owner, ctx);
   }
 
   override async onResume(_row: Record<string, unknown>, _config: AuditCallConfig, ctx: StepExecutionContext): Promise<AuditCallOutput> {

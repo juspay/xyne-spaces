@@ -197,7 +197,7 @@ class WorkerService {
         logger.info('Starting workflows worker...');
         await workflowsWorker.start();
         // Checks the calls of the "Audit calls" and "Audit call" steps while their workflows wait.
-        await callAuditQueue.startConsumer();
+        callAuditQueue.startConsumer();
       }
 
       if (appConfig.workflows.conversationalFlow.workerEnabled) {

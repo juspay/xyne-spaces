@@ -55,6 +55,9 @@ export interface AuditRule extends RuleTags {
   content: UnreadableString;
 }
 
+/** The statuses of an audit that is not `done` or `failed` yet. */
+export const UNFINISHED = ['pending', 'running'];
+
 /** One call to check. */
 export interface AuditInput {
   workspaceId: string;

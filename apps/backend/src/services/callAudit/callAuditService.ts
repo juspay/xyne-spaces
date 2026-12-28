@@ -1,6 +1,7 @@
+import { createId } from '@paralleldrive/cuid2';
+import type { Prisma } from '@prisma/client';
 import { createFileAccess } from '@xyne/workflow-sdk';
 import type { UnreadableString } from '@xyne/spec';
-import { createCallAuditsTx, finishCallAuditTx, withResults, type CallToAudit, type NewCallAudits } from '@/bypassAcl/transactions/callAudits';
 import { db } from '@/database/client';
 import type { DbCallAudit } from '@/database/db';
 import { logger } from '@/utils/logger';
@@ -11,10 +12,30 @@ import { findRecording } from './deskCalls';
 import { downloadRecording } from './download';
 import { auditMethod } from './methods';
 import { withRules } from './ruleBooks';
-import { PermanentAuditError, type AgentSide, type AuditMethod, type AuditMoment, type RuleCheck, type RulePart, type RuleVoice } from './types';
+import {
+  PermanentAuditError,
+  UNFINISHED,
+  type AgentSide,
+  type AuditMethod,
+  type AuditMoment,
+  type RuleCheck,
+  type RuleFinding,
+  type RulePart,
+  type RuleVoice,
+} from './types';
 
 const TAG = '[CALL-AUDIT]';
-const UNFINISHED = ['pending', 'running'];
+
+/** An audit with its results in the rule book's order, and the moments of each in call order. */
+export const withResults = {
+  results: { orderBy: { position: 'asc' }, include: { moments: { orderBy: { startSeconds: 'asc' } } } },
+} satisfies Prisma.CallAuditInclude;
+type CallAuditWithResults = DbCallAudit<{ include: typeof withResults }>;
+
+/** What a step asks for: how to check its calls, and the run that waits for them. */
+type NewCallAudits = Pick<DbCallAudit, 'workspaceId' | 'method' | 'agentSide' | 'workflowExecutionId' | 'workflowStepName'>;
+/** One of its calls: a desk call, or a recording given as a file. */
+export type CallToAudit = { callId: string } | { recordingKey: string };
 
 export const isFinished = (status: string): boolean => !UNFINISHED.includes(status);
 
@@ -34,7 +55,11 @@ export function checkRecording({ name, recordings }: AuditMethod, extension: str
   if (bytes > maxBytes) throw new PermanentAuditError(`The recording is larger than ${Math.floor(maxBytes / 1024 / 1024)} MB`);
 }
 
-/** Creates an audit for each call of a workflow step, or finds those it already created. Returns their ids. */
+/**
+ * Creates an audit for each call of a workflow step, or finds those it already created. Returns their
+ * ids. Each gets a copy of the book's rules, so a later edit of the book doesn't change it. All or none
+ * are created, so a step that runs again never finds half of them.
+ */
 export async function startCallAudits(asked: NewCallAudits & { ruleBookId: string }, calls: readonly CallToAudit[]): Promise<string[]> {
   const { ruleBookId, ...audits } = asked;
   const { workspaceId, workflowExecutionId, workflowStepName } = audits;
@@ -46,7 +71,26 @@ export async function startCallAudits(asked: NewCallAudits & { ruleBookId: strin
   if (existing.length > 0) return existing.map(({ id }) => id);
   const book = await db.callAuditRuleBook.findFirst({ where: { id: ruleBookId, workspaceId, archivedAt: null }, include: withRules });
   if (!book) throw new Error('The rule book was not found. It may have been deleted.');
-  return createCallAuditsTx(audits, calls, book);
+  const ids = calls.map(() => createId());
+  await db.$transaction([
+    db.callAudit.createMany({ data: calls.map((call, position) => ({ ...audits, ...call, id: ids[position], ruleBookId, position })) }),
+    db.callAuditResult.createMany({
+      data: ids.flatMap((auditId) =>
+        book.rules.map(({ id, name, content, part, checkedIn, voice, position }) => ({
+          workspaceId,
+          auditId,
+          ruleId: id,
+          ruleName: name,
+          ruleContent: content,
+          rulePart: part,
+          ruleCheckedIn: checkedIn,
+          ruleVoice: voice,
+          position,
+        })),
+      ),
+    }),
+  ]);
+  return ids;
 }
 
 type Recorded = Pick<DbCallAudit, 'workspaceId' | 'callId' | 'recordingKey'>;
@@ -99,21 +143,48 @@ export async function runCallAudit(auditId: string): Promise<void> {
       })),
     });
     if (findings.every(({ result }) => result === 'unchecked')) throw new Error(`${method.name} checked none of the rules`);
-    const sealed = (moment: AuditMoment) => (moment.quote ? sealWorkspaceText(moment.quote, workspaceId) : null);
-    await finishCallAuditTx(
-      { id: auditId, workspaceId },
-      await Promise.all(
-        findings.map(async (finding) => ({
-          ...finding,
-          moments: await Promise.all(finding.moments.map(async (moment) => ({ ...moment, quote: await sealed(moment) }))),
-        })),
-      ),
-    );
+    await finishCallAudit(audit, findings);
     logger.info(`${TAG} audit ${auditId} done | method=${method.id} | rules=${audit.results.length}`);
   } catch (error) {
     if (!(error instanceof PermanentAuditError)) throw error;
     logger.warn(`${TAG} audit ${auditId} can't be done: ${error.message}`);
     await failCallAudit(auditId, error.message);
+  }
+}
+
+/** Saves what was found, with its quotes sealed, and finishes the audit. Nothing is written when it has finished already. */
+async function finishCallAudit({ id, workspaceId, results }: CallAuditWithResults, findings: RuleFinding[]): Promise<void> {
+  const resultIds = new Map(results.map((row) => [row.ruleId, row.id]));
+  const found = findings.flatMap((finding) => {
+    const resultId = resultIds.get(finding.ruleId);
+    return resultId ? [{ ...finding, resultId }] : [];
+  });
+  const sealed = async ({ quote, ...moment }: AuditMoment, resultId: string) => ({
+    ...moment,
+    workspaceId,
+    resultId,
+    quote: quote ? await sealWorkspaceText(quote, workspaceId) : null,
+  });
+  const moments = await Promise.all(found.flatMap(({ resultId, ...finding }) => finding.moments.map((moment) => sealed(moment, resultId))));
+  try {
+    await db.$transaction(
+      [
+        // Throws, and so undoes the rest, when the audit has finished already.
+        db.callAudit.update({
+          where: { id, status: { in: UNFINISHED } },
+          data: { status: 'done', error: null, finishedAt: new Date() },
+        }),
+        ...found.map(({ resultId, result, probability }) =>
+          db.callAuditResult.update({ where: { id: resultId }, data: { result, probability } }),
+        ),
+        db.callAuditMoment.createMany({ data: moments }),
+      ],
+      // Two saves at the same moment can both find it unfinished. At this level Postgres refuses the later one.
+      { isolationLevel: 'RepeatableRead' },
+    );
+  } catch (error) {
+    const now = await db.callAudit.findUnique({ where: { id }, select: { status: true } });
+    if (now && !isFinished(now.status)) throw error;
   }
 }
 

@@ -1,4 +1,5 @@
 import type { StepExecutionContext } from '@xyne/workflow-sdk';
+import { getUserIdentityData } from '@/bypassAcl/userServices';
 import { db } from '@/database/client';
 import { callAuditQueue } from '@/queues/callAuditQueue';
 import { startCallAudits } from '@/services/callAudit/callAuditService';
@@ -23,6 +24,7 @@ jest.mock('@xyne/workflow-sdk', () => {
     withOptions: same,
   };
 }, { virtual: true });
+jest.mock('@/bypassAcl/userServices', () => ({ getUserIdentityData: jest.fn() }));
 jest.mock('@/database/client', () => ({
   db: { workflowResourcePermission: { findMany: jest.fn() }, callAudit: { findMany: jest.fn() } },
 }));
@@ -70,17 +72,18 @@ describe('Audit calls', () => {
     (callAuditQueue.enqueue as jest.Mock).mockClear();
     (startCallAudits as jest.Mock).mockReset().mockResolvedValue(['audit-1', 'audit-2']);
     (findCallDetails as jest.Mock).mockResolvedValue(new Map([['call-1', { deskId: 'sales', agentName: 'Asha', startedAt }]]));
-    (db.workflowResourcePermission.findMany as jest.Mock).mockResolvedValue([{ userId: 'owner' }]);
-    (listManagedDesks as jest.Mock).mockResolvedValue([{ id: 'sales', name: 'Sales' }]);
+    (db.workflowResourcePermission.findMany as jest.Mock).mockResolvedValue([{ userId: 'left' }, { userId: 'support' }, { userId: 'owner' }]);
+    (getUserIdentityData as jest.Mock).mockImplementation(async (id: string) => (id === 'left' ? null : { id }));
+    (listManagedDesks as jest.Mock).mockImplementation(async (id: string) => [id === 'support' ? { id: 'support' } : { id: 'sales' }]);
   });
 
-  it('puts every call in the queue as a job of its own, and waits', async () => {
+  it('puts every call in the queue as a job of its own, with the access of an active owner who manages the desk, and waits', async () => {
     await expect(step.execute(config(['call-1', 'call-2', 'call-1']), ctx)).rejects.toBe(paused);
     expect(startCallAudits).toHaveBeenCalledWith(
       { workspaceId: 'workspace', ruleBookId: 'book', method: 'method', agentSide: 'right', workflowExecutionId: 'run', workflowStepName: 'audit_calls' },
       [{ callId: 'call-1' }, { callId: 'call-2' }],
     );
-    expect(callAuditQueue.enqueue).toHaveBeenCalledWith(['audit-1', 'audit-2']);
+    expect(callAuditQueue.enqueue).toHaveBeenCalledWith(['audit-1', 'audit-2'], { workspaceId: 'workspace', userId: 'owner' });
   });
 
   it('does not check calls of a desk that no owner of the workflow manages', async () => {
