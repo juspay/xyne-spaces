@@ -37,6 +37,12 @@ jest.mock('@/services/callAudit/callAuditService', () => ({
 }));
 jest.mock('@/services/callAudit/methods', () => ({ AUDIT_METHODS: [{ id: 'method' }] }));
 jest.mock('@/services/callAudit/deskCalls', () => ({ findCallDetails: jest.fn() }));
+// The step also looks up uploaded recordings among its calls. There are none in these tests.
+jest.mock('@/services/callAudit/recordings', () => ({
+  findRecordingDetails: jest.fn(async () => new Map()),
+  recordingIdOf: (ref: string) => (ref.startsWith('recording:') ? ref.slice('recording:'.length) : null),
+  recordingRef: (id: string) => `recording:${id}`,
+}));
 jest.mock('@/utils/channelMembership', () => ({ listManagedDesks: jest.fn() }));
 jest.mock('@/workflowsV2/rolePolicy', () => ({ WorkflowResourceRole: { Owner: 'owner' }, WorkflowResourceType: { Workflow: 'workflow' } }));
 jest.mock('./context', () => ({ workspaceOf: () => 'workspace', workflowIdOf: () => 'workflow' }));
@@ -121,6 +127,7 @@ describe('Audit calls', () => {
           auditId: 'audit-1',
           agentName: 'Asha',
           startedAt: startedAt.toISOString(),
+          fileName: null,
           status: 'done',
           error: null,
           brokenCount: 1,
@@ -132,6 +139,7 @@ describe('Audit calls', () => {
           auditId: 'audit-2',
           agentName: 'Unknown agent',
           startedAt: null,
+          fileName: null,
           status: 'failed',
           error: 'The call has no recording',
           brokenCount: 0,

@@ -3468,6 +3468,32 @@ export const callAuditRuleTable = table("call_audit_rules")
   })
   .primaryKey("id");
 
+export const callAuditRunTable = table("call_audit_runs")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    deskId: string(),
+    ruleBookId: string(),
+    callCount: number(),
+    requestedBy: string(),
+    createdAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditRecordingTable = table("call_audit_recordings")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    deskId: string(),
+    fileName: string(),
+    storageKey: string(),
+    sizeBytes: number(),
+    uploadedBy: string(),
+    deletedAt: number().optional(),
+    createdAt: number(),
+  })
+  .primaryKey("id");
+
 export const callAuditTable = table("call_audits")
   .columns({
     id: string(),
@@ -3475,6 +3501,7 @@ export const callAuditTable = table("call_audits")
     ruleBookId: string(),
     method: string(),
     callId: string().optional(),
+    recordingId: string().optional(),
     recordingKey: string().optional(),
     agentSide: string(),
     status: string(),
@@ -5970,6 +5997,8 @@ export const schema = createSchema(
       brainPageTable,
       callAuditRuleBookTable,
       callAuditRuleTable,
+      callAuditRunTable,
+      callAuditRecordingTable,
       callAuditTable,
       callAuditResultTable,
       callAuditMomentTable,
@@ -6314,6 +6343,8 @@ export type BrainInboxItem = Row<typeof schema.tables.brain_inbox>;
 export type BrainPage = Row<typeof schema.tables.brain_pages>;
 export type CallAuditRuleBook = Row<typeof schema.tables.call_audit_rule_books>;
 export type CallAuditRule = Row<typeof schema.tables.call_audit_rules>;
+export type CallAuditRun = Row<typeof schema.tables.call_audit_runs>;
+export type CallAuditRecording = Row<typeof schema.tables.call_audit_recordings>;
 export type CallAudit = Row<typeof schema.tables.call_audits>;
 export type CallAuditResult = Row<typeof schema.tables.call_audit_results>;
 export type CallAuditMoment = Row<typeof schema.tables.call_audit_moments>;

@@ -2,6 +2,15 @@ import type { CallRange } from '@/services/clients/callAuditApi';
 
 export const CALL_AUDIT_TRACK = 'Call_Audit';
 
+/**
+ * Room under the last thing on a page. On a narrow screen the app's navigation bar floats over the
+ * bottom of the page, and would cover it.
+ */
+export const ROOM_FOR_PHONE_NAV = 'max-[699px]:pb-[calc(85px+env(safe-area-inset-bottom))]';
+
+/** How often results are read again while calls are being checked. */
+export const POLL_MS = 4_000;
+
 /** What the "Calls" picker offers. `key` is what the URL keeps. */
 export const CALL_RANGES: { key: string; label: string; range: CallRange }[] = [
   { key: '10-calls', label: 'Last 10 calls per agent', range: { last: 10, unit: 'calls' } },

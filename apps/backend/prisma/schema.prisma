@@ -5904,6 +5904,43 @@ model CallAuditRule {
   @@schema("non_zero")
 }
 
+/// One press of "Run audit" on the Call Audit page, kept for its results: also a run that ends before
+/// it checks a call has a row. The calls it checks are the call_audits of the same workflow run.
+/// Server-only (non_zero).
+model CallAuditRun {
+  id          String   @id // workflow_executions.id
+  workspaceId String // denormalized tenant key (stamped on insert)
+  deskId      String // channels.id: whoever manages this desk sees the results
+  ruleBookId  String // call_audit_rule_books.id, as picked on the page
+  callCount   Int // calls given to the run
+  requestedBy String // users.id
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, deskId, createdAt])
+  @@map("call_audit_runs")
+  @@schema("non_zero")
+}
+
+/// A recording uploaded on the Call Audit page, to be audited like the desk's own calls. Whoever manages
+/// its desk may audit, play and delete it. Its bytes are in the object store under `storageKey`. Deleting
+/// removes them and keeps the row, so the results of its audits still say which file they are about.
+/// Server-only (non_zero).
+model CallAuditRecording {
+  id          String    @id @default(cuid())
+  workspaceId String // denormalized tenant key (stamped on insert)
+  deskId      String // channels.id
+  fileName    String // as it was uploaded
+  storageKey  String // the file in the object store
+  sizeBytes   Int
+  uploadedBy  String // users.id
+  deletedAt   DateTime? // when its file was removed
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId, deskId, createdAt])
+  @@map("call_audit_recordings")
+  @@schema("non_zero")
+}
+
 /// One audit of one recorded call: a method checks it against every rule of a rule book. A
 /// workflow step starts one for each of its calls and waits for all of them; the call audit queue
 /// runs them. Server-only (non_zero).
@@ -5912,9 +5949,10 @@ model CallAudit {
   workspaceId         String // denormalized tenant key (stamped on insert)
   ruleBookId          String // call_audit_rule_books.id
   method              String // which method checks it (services/callAudit/methods)
-  // The call is one of these two: a desk call, or a recording given as a file
+  // The call is one of these: a desk call, a recording uploaded on the Call Audit page, or one a workflow got as a file
   callId              String? // emails.id; its recording stays at the phone provider
-  recordingKey        String? // the recording in the object store
+  recordingId         String? // call_audit_recordings.id
+  recordingKey        String? // a workflow's file in the object store
   agentSide           String // left | right
   status              String    @default("pending") // pending | running | done | failed
   error               String? // why it failed, in words for the user
@@ -5932,6 +5970,7 @@ model CallAudit {
   @@unique([workflowExecutionId, workflowStepName, position])
   @@index([workspaceId, createdAt])
   @@index([status])
+  @@index([recordingId])
   @@map("call_audits")
   @@schema("non_zero")
 }

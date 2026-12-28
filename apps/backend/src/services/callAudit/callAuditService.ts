@@ -11,6 +11,7 @@ import { sealWorkspaceText } from '@/workflowsV2/encryption/workflowTransit';
 import { findRecording } from './deskCalls';
 import { downloadRecording } from './download';
 import { auditMethod } from './methods';
+import { readRecording, recordingKind } from './recordings';
 import { withRules } from './ruleBooks';
 import {
   PermanentAuditError,
@@ -34,8 +35,8 @@ type CallAuditWithResults = DbCallAudit<{ include: typeof withResults }>;
 
 /** What a step asks for: how to check its calls, and the run that waits for them. */
 type NewCallAudits = Pick<DbCallAudit, 'workspaceId' | 'method' | 'agentSide' | 'workflowExecutionId' | 'workflowStepName'>;
-/** One of its calls: a desk call, or a recording given as a file. */
-export type CallToAudit = { callId: string } | { recordingKey: string };
+/** One of its calls: a desk call, a recording uploaded on the Call Audit page, or one the workflow got as a file. */
+export type CallToAudit = { callId: string } | { recordingId: string } | { recordingKey: string };
 
 export const isFinished = (status: string): boolean => !UNFINISHED.includes(status);
 
@@ -93,16 +94,24 @@ export async function startCallAudits(asked: NewCallAudits & { ruleBookId: strin
   return ids;
 }
 
-type Recorded = Pick<DbCallAudit, 'workspaceId' | 'callId' | 'recordingKey'>;
+type Recorded = Pick<DbCallAudit, 'workspaceId' | 'callId' | 'recordingId' | 'recordingKey'>;
 
-/** The recording: a desk call's from the phone provider, any other as the workflow stored it. */
-async function recordingOf({ workspaceId, callId, recordingKey }: Recorded, method: AuditMethod): Promise<Buffer> {
+/** The recording: a desk call's from the phone provider, an uploaded one from its file, any other as the workflow stored it. */
+async function recordingOf({ workspaceId, callId, recordingId, recordingKey }: Recorded, method: AuditMethod): Promise<Buffer> {
   if (callId) {
     const call = await findRecording(callId, workspaceId);
     if (!call) throw new PermanentAuditError('The call was not found');
     if (!call.url) throw new PermanentAuditError('The call has no recording');
     const { audio, extension } = await downloadRecording(call.url);
     checkRecording(method, extension, audio.length);
+    return audio;
+  }
+  if (recordingId) {
+    const recording = await db.callAuditRecording.findFirst({ where: { id: recordingId, workspaceId } });
+    if (!recording) throw new PermanentAuditError('The recording was not found');
+    checkRecording(method, recordingKind(recording.storageKey) ?? '', recording.sizeBytes);
+    const audio = await readRecording(recording);
+    if (!audio) throw new PermanentAuditError('The recording was deleted before it could be checked');
     return audio;
   }
   const ref = { name: '', mimeType: '', handle: recordingKey ?? '' };

@@ -1,11 +1,11 @@
 import type { ReactElement, ReactNode } from 'react';
+import { Outlet } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ClipboardCheck } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { CALL_AUDIT_QUERY_KEYS, listAuditDesks } from '@/services/clients/callAuditApi';
 import { CALL_AUDIT_TRACK } from './callAudit.utils';
-import { DeskAuditForm } from './DeskAuditForm';
 
 const ScreenMessage = ({
   title,
@@ -26,12 +26,15 @@ const ScreenMessage = ({
   </div>
 );
 
-/** Call Audit: check a call desk's recorded calls against a rule book. For whoever manages a call desk. */
+/**
+ * Call Audit: check a call desk's recorded calls against a rule book, and see what was found. For
+ * whoever manages a call desk. Its pages (the routes under it) get the desks as their outlet context.
+ */
 export default function CallAuditScreen(): ReactElement {
   const desks = useQuery({ queryKey: CALL_AUDIT_QUERY_KEYS.desks, queryFn: listAuditDesks });
 
   const renderScreen = (): ReactElement => {
-    if (desks.data && desks.data.length > 0) return <DeskAuditForm desks={desks.data} />;
+    if (desks.data && desks.data.length > 0) return <Outlet context={desks.data} />;
     if (desks.data) {
       return (
         <ScreenMessage

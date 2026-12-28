@@ -3,15 +3,16 @@ import { variableRef } from '@xyne/workflow-sdk';
 import type { StepExecutionContext } from '@xyne/workflow-sdk';
 import { z } from 'zod/v3';
 import { db } from '@/database/client';
-import { isFinished, usableMethod } from '@/services/callAudit/callAuditService';
+import { isFinished, usableMethod, type CallToAudit } from '@/services/callAudit/callAuditService';
 import { findCallDetails } from '@/services/callAudit/deskCalls';
+import { findRecordingDetails, recordingIdOf, recordingRef } from '@/services/callAudit/recordings';
 import { listManagedDesks } from '@/utils/channelMembership';
 import { workspaceOf } from '../context';
 import type { Checked, ConfigIssue } from '../validation';
 import { CallAuditStep, MomentsSchema, auditSettings, auditSettingsIssues, stepOf } from './call-audit-step';
 
 const AuditCallsConfigSchema = z.object({
-  callIds: variableRef(z.array(z.string().min(1))).describe('The desk calls, as "When an audit is run" gives them'),
+  callIds: variableRef(z.array(z.string().min(1))).describe('The calls, as "When an audit is run" gives them'),
   ...auditSettings,
 });
 type AuditCallsConfig = z.infer<typeof AuditCallsConfigSchema>;
@@ -27,6 +28,7 @@ const AuditCallsOutputSchema = z.object({
       auditId: z.string(),
       agentName: z.string(),
       startedAt: z.string().nullable().describe('When the call started'),
+      fileName: z.string().nullable().describe('The name of the file, when the call is an uploaded recording'),
       status: z.string().describe('done or failed'),
       error: z.string().nullable().describe('Why it could not be checked'),
       brokenCount: z.number().describe('Rules that were broken'),
@@ -45,8 +47,9 @@ const AuditCallsOutputSchema = z.object({
 type AuditCallsOutput = z.infer<typeof AuditCallsOutputSchema>;
 
 /**
- * Checks many desk calls in one run, each as a job of its own in the call audit queue. A call that can't
- * be checked is listed with its reason and doesn't stop the others.
+ * Checks many calls in one run, each as a job of its own in the call audit queue: a desk's own calls, and
+ * recordings uploaded for it on the Call Audit page (`recording:<id>` among the calls). A call that
+ * can't be checked is listed with its reason and doesn't stop the others.
  */
 export class AuditCallsStep extends CallAuditStep<typeof AuditCallsConfigSchema, AuditCallsOutput> {
   readonly type = 'AUDIT_CALLS';
@@ -62,15 +65,27 @@ export class AuditCallsStep extends CallAuditStep<typeof AuditCallsConfigSchema,
   async execute(config: AuditCallsConfig, ctx: StepExecutionContext): Promise<AuditCallsOutput> {
     usableMethod(config.method);
     const workspaceId = workspaceOf(ctx, this.type);
-    const callIds = [...new Set(z.array(z.string().min(1)).parse(config.callIds))];
-    if (callIds.length === 0) throw new Error('Give at least one call');
-    if (callIds.length > CALL_AUDIT_RUN_LIMITS.calls) throw new Error(`A run checks ${CALL_AUDIT_RUN_LIMITS.calls} calls at most`);
+    const refs = [...new Set(z.array(z.string().min(1)).parse(config.callIds))];
+    if (refs.length === 0) throw new Error('Give at least one call');
+    if (refs.length > CALL_AUDIT_RUN_LIMITS.calls) throw new Error(`A run checks ${CALL_AUDIT_RUN_LIMITS.calls} calls at most`);
+    const recordingIds = refs.flatMap((ref) => recordingIdOf(ref) ?? []);
+    const callIds = refs.filter((ref) => recordingIdOf(ref) === null);
 
-    const [found, owners] = await Promise.all([findCallDetails(callIds, workspaceId), this.activeOwners(ctx)]);
+    const [found, recordings, owners] = await Promise.all([
+      findCallDetails(callIds, workspaceId),
+      findRecordingDetails(recordingIds, workspaceId),
+      this.activeOwners(ctx),
+    ]);
+    // An uploaded recording is as private as the calls of the desk it was uploaded for.
+    const deskIds = [...new Set([...found.values(), ...recordings.values()].map(({ deskId }) => deskId))];
     const managed = await Promise.all(owners.map((userId) => listManagedDesks(userId, workspaceId, ChannelType.CALL)));
-    const owner = owners.find((_, index) => [...found.values()].every(({ deskId }) => managed[index]!.some(({ id }) => id === deskId)));
+    const owner = owners.find((_, index) => deskIds.every((deskId) => managed[index]!.some(({ id }) => id === deskId)));
     if (!owner) throw new Error("The workflow's owner does not manage the desk of these calls");
-    return this.checkCalls(callIds.map((callId) => ({ callId })), config, owner, ctx);
+    const calls = refs.map((ref): CallToAudit => {
+      const recordingId = recordingIdOf(ref);
+      return recordingId === null ? { callId: ref } : { recordingId };
+    });
+    return this.checkCalls(calls, config, owner, ctx);
   }
 
   override async onResume(_row: Record<string, unknown>, _config: AuditCallsConfig, ctx: StepExecutionContext): Promise<AuditCallsOutput> {
@@ -80,6 +95,7 @@ export class AuditCallsStep extends CallAuditStep<typeof AuditCallsConfigSchema,
       select: {
         id: true,
         callId: true,
+        recordingId: true,
         status: true,
         error: true,
         results: {
@@ -98,15 +114,21 @@ export class AuditCallsStep extends CallAuditStep<typeof AuditCallsConfigSchema,
     // Someone let the run go on by hand before all the calls were done.
     if (audits.some(({ status }) => !isFinished(status))) return this.wait(ctx);
 
-    const details = await findCallDetails(audits.map(({ callId }) => callId ?? ''), workspaceOf(ctx, this.type));
-    const calls = audits.map(({ id, callId, status, error, results }) => {
+    const workspaceId = workspaceOf(ctx, this.type);
+    const [details, recordings] = await Promise.all([
+      findCallDetails(audits.flatMap(({ callId }) => callId ?? []), workspaceId),
+      findRecordingDetails(audits.flatMap(({ recordingId }) => recordingId ?? []), workspaceId),
+    ]);
+    const calls = audits.map(({ id, callId, recordingId, status, error, results }) => {
       const call = details.get(callId ?? '');
       const broken = results.filter(({ result }) => result === 'broken');
       return {
-        callId: callId ?? '',
+        // As it was given to the step.
+        callId: recordingId ? recordingRef(recordingId) : (callId ?? ''),
         auditId: id,
         agentName: call?.agentName ?? 'Unknown agent',
         startedAt: call?.startedAt.toISOString() ?? null,
+        fileName: recordings.get(recordingId ?? '')?.fileName ?? null,
         status,
         error,
         brokenCount: broken.length,

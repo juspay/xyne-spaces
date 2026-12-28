@@ -24,7 +24,7 @@ export const MAX_RECORDING_BYTES = 40 * 1024 * 1024;
 export type CallAuditRequest = {
   deskId: string;
   ruleBookId: string;
-  /** The picked calls. */
+  /** What was picked: a desk call by its id, a recording uploaded for the desk as `recording:<id>` (recordings.ts). */
   callIds: string[];
   requestedBy: string;
 };

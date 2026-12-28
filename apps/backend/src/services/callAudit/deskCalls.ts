@@ -21,7 +21,7 @@ export interface Desk {
   channelId: string;
 }
 
-interface DeskCall {
+export interface DeskCall {
   id: string;
   agentId: string;
   providerAgent: string | null;
@@ -120,14 +120,26 @@ export async function findDeskCalls(desk: Desk, agentIds: string[], { last, unit
   };
 }
 
-/** The picked calls of the desk that can still be audited. */
-export async function findPickedCalls(desk: Desk, callIds: string[]): Promise<DeskCall[]> {
+/** The desk's calls among these, each with what its sealed body says of it. */
+async function readCalls(desk: Desk, callIds: string[]): Promise<{ call: DeskCall; state: TelephonyCallState }[]> {
   const rows = await db.email.findMany({ where: { ...desk, id: { in: callIds } }, select: CALL_COLUMNS });
   const states = await callStates(rows, desk.workspaceId);
   return rows.flatMap((row, index) => {
-    const call = states[index];
-    return call && canBeAudited(call) ? [toDeskCall(row, call)] : [];
+    const state = states[index];
+    return state ? [{ call: toDeskCall(row, state), state }] : [];
   });
+}
+
+/** The picked calls of the desk that can still be audited. */
+export async function findPickedCalls(desk: Desk, callIds: string[]): Promise<DeskCall[]> {
+  const calls = await readCalls(desk, callIds);
+  return calls.filter(({ state }) => canBeAudited(state)).map(({ call }) => call);
+}
+
+/** Calls that were audited, by id, with the link of their recording. A call that is not on the desk is left out. */
+export async function findAuditedCalls(desk: Desk, callIds: string[]): Promise<Map<string, { call: DeskCall; recordingUrl: string | null }>> {
+  const calls = await readCalls(desk, callIds);
+  return new Map(calls.map(({ call, state }) => [call.id, { call, recordingUrl: state.recording?.trim() || null }]));
 }
 
 /** A call's desk, and where the phone provider keeps its recording. */

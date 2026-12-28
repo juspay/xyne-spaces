@@ -1,7 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { UNMATCHED_AGENT } from '@xyne/shared';
-import { useUsersById } from '@/hooks/useUsers';
 import {
   CALL_AUDIT_QUERY_KEYS,
   listAuditAgents,
@@ -11,8 +10,11 @@ import {
   type AuditDesk,
   type RuleBookSummary,
 } from '@/services/clients/callAuditApi';
-import { getUserDisplayName } from '@/utils/userDisplayName';
 import { CALL_RANGES, DEFAULT_CALL_RANGE, pickById } from './callAudit.utils';
+import { useAgentName } from './useAgentName';
+
+/** What an audit takes: the desk's own calls, or recordings uploaded for it. */
+export type AuditSource = 'calls' | 'uploads';
 
 export interface AuditAgent {
   /** A user id, or UNMATCHED_AGENT. */
@@ -26,7 +28,10 @@ interface DeskAudit {
   ruleBookId: string;
   agentIds: string[];
   callRangeKey: string;
-  setPicks: (picks: Partial<Record<'desk' | 'ruleBook' | 'agents' | 'calls', string>>) => void;
+  source: AuditSource;
+  setPicks: (
+    picks: Partial<Record<'desk' | 'ruleBook' | 'agents' | 'calls' | 'source', string>>,
+  ) => void;
   ruleBooks: UseQueryResult<RuleBookSummary[]>;
   /** Who took calls on the desk, by name. Calls matched to nobody come last. */
   agents: UseQueryResult<AuditAgent[]>;
@@ -36,14 +41,16 @@ interface DeskAudit {
 }
 
 /**
- * What one audit run takes: a desk's recorded calls, by agent and period, and a rule book.
+ * What one audit run takes: a desk's recorded calls, by agent and period, or recordings uploaded for
+ * the desk, and a rule book.
  * The picks live in the URL, so they survive a reload.
  */
 export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
   const [params, setParams] = useSearchParams();
-  const usersById = useUsersById();
+  const agentName = useAgentName();
 
   const deskId = pickById(desks, params.get('desk'))?.id ?? '';
+  const source: AuditSource = params.get('source') === 'uploads' ? 'uploads' : 'calls';
   const callRange =
     CALL_RANGES.find(option => option.key === params.get('calls')) ?? DEFAULT_CALL_RANGE;
 
@@ -54,8 +61,6 @@ export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
     staleTime: 0,
   });
 
-  const agentName = (agentId: string): string =>
-    agentId === UNMATCHED_AGENT ? 'Unknown agent' : getUserDisplayName(usersById.get(agentId));
   const agents = useQuery({
     queryKey: CALL_AUDIT_QUERY_KEYS.deskAgents(deskId),
     queryFn: () => listAuditAgents(deskId),
@@ -78,7 +83,7 @@ export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
   const calls = useQuery({
     queryKey: CALL_AUDIT_QUERY_KEYS.deskCalls(deskId, agentIds, callRange.range),
     queryFn: () => listAuditCalls(deskId, agentIds, callRange.range),
-    enabled: agentIds.length > 0,
+    enabled: source === 'calls' && agentIds.length > 0,
     staleTime: 0,
     // Keep this desk's list on screen while another agent or period loads.
     placeholderData: (previous, query) =>
@@ -103,6 +108,7 @@ export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
     ruleBookId: pickById(ruleBooks.data, params.get('ruleBook'))?.id ?? '',
     agentIds,
     callRangeKey: callRange.key,
+    source,
     setPicks,
     ruleBooks,
     agents,
