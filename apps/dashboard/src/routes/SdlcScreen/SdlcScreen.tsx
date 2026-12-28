@@ -3595,7 +3595,7 @@ export default function SdlcScreen(): ReactElement {
                 variant='outline'
                 size='sm'
                 track={{ category: 'SdlcHub', name: 'TrackTicketsChatOpened' }}
-                className='ml-0.5 h-[30px] shrink-0'
+                className='ml-0.5 shrink-0'
               >
                 <MessageCircle className='size-[14px]' />
                 Discussions
