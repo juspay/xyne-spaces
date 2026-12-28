@@ -29,7 +29,6 @@ import {
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { classifyAndTagThread } from '@/services/messageClassification';
-import { meetBotService } from '@/services/meetBotService';
 import {
   fetchAllMicrosoftEventsForBaseline,
   fetchMicrosoftDeltaChanges,
@@ -916,19 +915,6 @@ export function runMicrosoftCalendarIncrementalSyncJob(
     }
     return continuation;
   });
-}
-
-/**
- * Moved from queues/meetBotQueue.ts. Meet bot sweep: auto-join starting meets and sweep lost bots,
- * one workspace at a time.
- */
-export function runMeetBotPassAcrossWorkspaces(): Promise<void> {
-  return forEachWorkspace(
-    ['Call', 'CallParticipant', 'User', 'UserPreference'],
-    'meet bot sweep: auto-join starting meets and sweep lost bots, one workspace at a time',
-    'meet-bot-queue',
-    async () => await meetBotService.runOnce(),
-  ).then(() => undefined);
 }
 
 /**

@@ -975,7 +975,7 @@ export const jsonMergeTemplate = declareComposeTemplate({
 });
 
 /**
- * LiveKit work that needs a token of ours: a server API call, a person's (or the Meet bot's) token for
+ * LiveKit work that needs a token of ours: a server API call, a person's token for
  * one room, or the call agent's to register as a worker. `canPublishSources` as LiveKit names them;
  * absent: all, empty: none.
  */

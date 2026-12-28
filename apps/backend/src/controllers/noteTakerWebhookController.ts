@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { CallOrigin, CallStatus, CallType } from '@xyne/shared';
+import { CallStatus, CallType } from '@xyne/shared';
 import type { WebhookEvent } from 'livekit-server-sdk';
 import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { logger } from '@/utils/logger';
@@ -69,18 +69,6 @@ class NoteTakerWebhookController {
       // livekitWebhookController routes here from the Call row, so this cannot happen;
       // room metadata is never read as a substitute.
       logger.warn('[NoteTaker Webhook] unknown_room_dropped', { room: roomName });
-      return;
-    }
-
-    // The Meet bot's carrier (services/meetBotService.ts): its participants are the
-    // meeting's speakers, and it is not a recording, so none of what follows applies.
-    if (existing.callOrigin === CallOrigin.MEET_BOT) {
-      if (existing.status === CallStatus.PENDING) {
-        await noteTakerCallRepository.activateMeetBotCarrier(existing, new Date());
-        logger.info('[NoteTaker Webhook] meet_bot_carrier_activated', { room: roomName });
-      } else {
-        await noteTakerCallRepository.touchCallActivity(existing.id, new Date());
-      }
       return;
     }
 
@@ -294,9 +282,7 @@ class NoteTakerWebhookController {
       );
     }
 
-    // The Meet bot's carrier is not a recording: not shared, indexed or automated; its
-    // transcript goes to the attendees' calendar calls (processTranscript).
-    if (result.shouldEndCall && result.call.callOrigin !== CallOrigin.MEET_BOT) {
+    if (result.shouldEndCall) {
       logger.info(`[NoteTaker Webhook] Marked call ${roomName} as ENDED (room_finished)`);
 
       await noteTakerTranscriptService.shareThreadRecordingIfLinked(result.call);

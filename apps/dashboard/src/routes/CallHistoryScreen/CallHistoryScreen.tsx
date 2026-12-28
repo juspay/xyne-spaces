@@ -7,7 +7,6 @@ import {
   LucideIcon,
   Phone,
   Plus,
-  Video,
 } from 'lucide-react';
 import {
   ReactElement,
@@ -30,7 +29,6 @@ import { CallConfirmationModal } from '../../components/Call/CallConfirmationMod
 import { DeleteCallModal } from '../../components/Call/DeleteCallModal';
 import { InstantCallModal } from '../../components/Call/InstantCallModal/InstantCallModal';
 import { ScheduleCallModal } from '../../components/Call/ScheduleCallModal/ScheduleCallModal';
-import { MeetNotetakerDialog, useMeetNotetakerEnabled } from './MeetNotetakerDialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -99,8 +97,6 @@ const CallHistoryScreen = (): ReactElement => {
     useCalendarSync(user?.id);
 
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
-  const [isMeetNotetakerOpen, setIsMeetNotetakerOpen] = useState(false);
-  const meetNotetakerEnabled = useMeetNotetakerEnabled();
   const [scheduleInitialTime, setScheduleInitialTime] = useState<{
     startsAt: Date;
     endsAt: Date;
@@ -874,10 +870,7 @@ const CallHistoryScreen = (): ReactElement => {
           )}
         >
           {/* Action cards */}
-          <div
-            className={cn('grid grid-cols-2 gap-3', meetNotetakerEnabled && 'sm:grid-cols-3')}
-            data-testid='new-call-button'
-          >
+          <div className='grid grid-cols-2 gap-3' data-testid='new-call-button'>
             <button
               aria-haspopup='dialog'
               data-testid='start-instant-call-option'
@@ -921,30 +914,6 @@ const CallHistoryScreen = (): ReactElement => {
                 </p>
               </div>
             </button>
-            {meetNotetakerEnabled && (
-              <button
-                aria-haspopup='dialog'
-                data-testid='add-meet-notetaker-option'
-                onClick={() => setIsMeetNotetakerOpen(true)}
-                data-track-category='CALLS'
-                data-track-name='add-meet-notetaker'
-                data-track-metadata={JSON.stringify({ source: 'call_history_tile' })}
-                className='flex items-center gap-4 p-2.5 sm:p-4 rounded-xl border border-border hover:bg-accent/50 transition-colors text-left'
-              >
-                <div className='size-6 rounded-md bg-emerald-600 flex items-center justify-center shrink-0'>
-                  <Video className='size-4 text-white' />
-                </div>
-                <div className='flex flex-col min-w-0 gap-0.5'>
-                  <p className='text-sm font-medium text-foreground'>
-                    <span className='sm:hidden'>Notetaker</span>
-                    <span className='hidden sm:inline'>Add notetaker to a meeting</span>
-                  </p>
-                  <p className='hidden sm:block text-xs text-muted-foreground'>
-                    Xyne Automatic joins and takes notes.
-                  </p>
-                </div>
-              </button>
-            )}
           </div>
 
           {/* UPCOMING section */}
@@ -1323,8 +1292,6 @@ const CallHistoryScreen = (): ReactElement => {
         title={confirmModalConfig.title}
         subtitle={confirmModalConfig.subtitle}
       />
-
-      <MeetNotetakerDialog open={isMeetNotetakerOpen} onOpenChange={setIsMeetNotetakerOpen} />
 
       <ScheduleCallModal
         isOpen={isScheduleModalOpen}
