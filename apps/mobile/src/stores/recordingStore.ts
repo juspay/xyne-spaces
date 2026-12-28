@@ -76,6 +76,13 @@ let state: RecordingState = { ...initialState };
 let transcriptIdCounter = 0;
 let transcriptUnsubscribe: (() => void) | null = null;
 let widgetErrorClearTimeout: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Which start is the live one. Each start takes the next number; stopping,
+ * resetting and failing take one too, so a start still on its way notices at
+ * its next step that it was cancelled and stops before it reaches the room or
+ * the microphone.
+ */
+let startAttempt = 0;
 
 const WIDGET_ERROR_DISPLAY_MS = 4000;
 
@@ -154,6 +161,13 @@ export type RecordingStoreAction =
   | { type: 'reset' }
   | { type: 'addTranscript'; entry: TranscriptEntry }
   | { type: 'clearTranscripts' };
+
+/** A start that was stopped, reset or replaced before it finished. */
+class RecordingStartCancelled extends Error {
+  constructor() {
+    super('Recording stopped before it started');
+  }
+}
 
 function attachTranscriptListener(room: Room): void {
   // Clean up any previous listener first
@@ -256,10 +270,15 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
 
       ensureLiveKitGlobals();
 
+      startAttempt += 1;
+      const attempt = startAttempt;
+      const cancelled = (): boolean => startAttempt !== attempt;
+
       let startingRoom: Room | null = null;
       recordingService
         .startRecording({ sttModel, ...startedIn })
         .then(async session => {
+          if (cancelled()) throw new RecordingStartCancelled();
           try {
             await startRecordingAudioSession();
           } catch (audioSessionError) {
@@ -281,18 +300,23 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
           // An end-to-end encrypted recording joins with the call key, which must be in the
           // key provider before the first frame goes out.
           const encryption = session.encryption ? createRoomEncryptionOptions() : null;
+          if (cancelled()) throw new RecordingStartCancelled();
           const room = new Room(encryption ? { encryption } : {});
           startingRoom = room;
           if (encryption && session.encryption) {
             attachRoomEncryption(room, encryption);
             await applyRoomEncryption(room, session.encryption, session.externalId);
           }
+          if (cancelled()) throw new RecordingStartCancelled();
           await room.connect(session.serverUrl, session.token, { autoSubscribe: true });
+          if (cancelled()) throw new RecordingStartCancelled();
           await room.localParticipant.setMicrophoneEnabled(true);
+          if (cancelled()) throw new RecordingStartCancelled();
 
           // Start the Android foreground service so the OS keeps the microphone
           // alive when the app is backgrounded or the screen is locked.
           await voipForegroundServiceModule.startRecording(session.startTime);
+          if (cancelled()) throw new RecordingStartCancelled();
 
           sendRecordingAction({
             type: 'recordingStarted',
@@ -307,6 +331,16 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
         .catch((error: unknown) => {
           // A failed mic/connection setup has not reached state.room yet.
           void startingRoom?.disconnect();
+          if (error instanceof RecordingStartCancelled) {
+            // Stopped while starting: whatever this start had switched on, switch off again.
+            // The stop itself has already reset the store.
+            if (startAttempt === attempt + 1 && getRecordingState().status === 'idle') {
+              stopRecordingAudioSession();
+              void voipForegroundServiceModule.stop();
+            }
+            logger.info(Event.RECORDING_STOPPED, { source, cancelledWhileStarting: true });
+            return;
+          }
           const message = error instanceof Error ? error.message : 'Failed to start recording';
           logger.error(Event.RECORDING_ERROR, {
             context: 'startRecording',
@@ -358,6 +392,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
 
     case 'stopRecording': {
       const source: RecordingSource = action.source ?? 'app';
+      startAttempt += 1;
       cleanupRoom();
       stopRecordingAudioSession();
       // Stop the Android foreground service — microphone no longer needed.
@@ -416,6 +451,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
     }
 
     case 'error': {
+      startAttempt += 1;
       cleanupRoom();
       stopRecordingAudioSession();
       void voipForegroundServiceModule.stop();
@@ -454,6 +490,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
     }
 
     case 'reset': {
+      startAttempt += 1;
       cleanupRoom();
       stopRecordingAudioSession();
       void voipForegroundServiceModule.stop();

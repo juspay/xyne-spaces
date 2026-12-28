@@ -387,6 +387,7 @@ const NativeCallScreenContent: React.FC<{
         topInset={insets.top}
         bottomInset={getControlBarOffset(insets.bottom) + callLayout.controlBarHeight}
         onBack={onBack}
+        onCancel={onDisconnect}
       />
     );
   }
@@ -906,6 +907,7 @@ export const NativeCallScreen: React.FC<NativeCallScreenProps> = ({
           topInset={insets.top}
           bottomInset={getControlBarOffset(insets.bottom) + callLayout.controlBarHeight}
           onBack={handleBack}
+          onCancel={handleDisconnect}
         />
       )}
     </View>

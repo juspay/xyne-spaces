@@ -94,6 +94,7 @@ import {
   waitForAuthSessionOperations,
 } from '../services/authSessionLifecycle';
 import { clearNotificationSessionArtifacts } from '../notifications/sessionCleanup';
+import { endCallAndRecordingOnSignOut } from '../services/Call/endCallAndRecordingOnSignOut';
 import { unregisterDeviceWithBackend } from '../notifications/backend/deviceRegistry';
 import { ShareTargetNative } from '../features/share-target/nativeShareTarget';
 
@@ -412,6 +413,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
 
     const stages = await runBestEffortCleanup(
       [
+        {
+          // First, while the session can still reach the room: leave the call and stop the
+          // recording, so neither keeps the microphone on under the account signing out.
+          stage: 'end_call_and_recording',
+          run: endCallAndRecordingOnSignOut,
+        },
         {
           stage: 'mark_protected_auth_token_signed_out',
           run: markStoredAuthTokenSignedOut,
