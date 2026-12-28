@@ -195,10 +195,16 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   },
   livekitToken: ({ operation, body, ...pair }) => JSON.stringify(livekitToken(operation, body, pair)),
   livekitWebhook: ({ token, ...pair }) => JSON.stringify({ signedBodySha256: livekitWebhook(token, pair) }),
-  jsonText: ({ json, key }) => {
-    const texts = JSON.parse(json) as Record<string, unknown>;
-    const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
-    return typeof text === 'string' ? text.trim() : '';
+  jsonText: ({ json, key, any }) => {
+    let texts: Record<string, unknown> | null = null;
+    try {
+      texts = JSON.parse(json) as Record<string, unknown> | null;
+    } catch (error) {
+      if (!any) throw error;
+    }
+    const text = texts && Object.hasOwn(texts, key) ? texts[key] : undefined;
+    if (typeof text === 'string') return text.trim();
+    return any && text !== undefined && text !== null ? JSON.stringify(text) : '';
   },
   calendarManagedDescription: inputs => upsertManagedDescription(inputs.description as unknown as string | null, inputs.roomLink),
   sealedTranscriptDocument: inputs =>

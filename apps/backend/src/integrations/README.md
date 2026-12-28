@@ -372,7 +372,8 @@ the answer before Xyne reads it. Xyne then reads only what has a safe shape:
 
 - A page is at most 16MB (32MB otherwise). Send a smaller page size if needed.
 - `externalId`, `externalThreadId`, the cursor, recipients, attachment URLs and MIME types hold no spaces or line breaks.
-- A sender name, and a choice / number / date form value, is one line of at most 20 characters; longer ones are left empty.
+- A sender name is one line of at most 20 characters; a choice / number / date form value is that or holds no spaces.
+  Longer ones are left empty.
 - On an error answer only the status code is shown, not its text.
 
 ##### `externalId` must be unique per app, not per thread

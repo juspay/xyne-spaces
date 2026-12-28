@@ -13,7 +13,7 @@ import {
 } from '@/apps/core/appFetchConfig';
 import { composeBatch } from '@/services/encryption/unreadableBuilder';
 import { gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
-import { SealedImportValue } from '@/services/ticketCustomFieldService';
+import { SealedFormValue } from '@/services/ticketCustomFieldService';
 import type { AppDeskExportMessage, AppDeskExportPage } from './types';
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -138,7 +138,7 @@ export async function mapSealedExportPage(
       const value = box(`fields[${i}].value`);
       const read = fact(`fields[${i}].value`);
       // A list is a choice field's: only its short values. A single text stays sealed for a text field.
-      const next = !value ? item : many ? read?.shortText : new SealedImportValue(value, read?.textHash ?? null, read?.shortText ?? null);
+      const next = !value ? item : many ? (read?.shortText ?? read?.token) : new SealedFormValue(value, read?.textHash ?? null, read?.shortText ?? read?.token ?? null);
       formFields.set(name, many ? [...((formFields.get(name) as unknown[]) ?? []), next] : next);
     });
 

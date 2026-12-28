@@ -61,10 +61,10 @@ export type CustomFieldWritePayload = {
 };
 
 /**
- * A form value from a sealed import: a text field keeps it sealed with its textHash; any other
- * field reads only `short` (a name or option of at most 20 characters).
+ * A sealed form value from an app: a text field keeps it sealed with its textHash; any other
+ * field reads only `short` (at most 20 characters, or without spaces: an option, id or date).
  */
-export class SealedImportValue {
+export class SealedFormValue {
   constructor(
     readonly sealed: UnreadableString,
     readonly textHash: string | null,
@@ -272,6 +272,72 @@ export const buildCustomFieldWritePayload = async (
   };
 };
 
+/** A multipart multi-value field arrives as its JSON text. */
+const listed = (short: string | null): unknown => {
+  if (!short?.startsWith('[')) return short;
+  try {
+    return JSON.parse(short) as unknown;
+  } catch {
+    return short;
+  }
+};
+
+/** The board's ticket form fields, by name; empty when it has no form. */
+const boardFieldNames = async (boardId: string): Promise<string[]> => {
+  const formMapping = await prismaClient.formContextMapping.findFirst({
+    where: { contextId: boardId, contextType: FormContextType.BOARD, entityType: FormEntityType.TICKET },
+    select: { formId: true },
+  });
+  if (!formMapping) return [];
+  const fields = await resolveFormFieldDefinitionsForForm(prismaClient, formMapping.formId);
+  return fields.map(field => field.fieldName);
+};
+
+/**
+ * An app's sealed custom field values as buildPartialCustomFieldWritePayload takes them: each sealed
+ * text with its facts. `input` is the values by field name, or (multipart) the whole object as one
+ * sealed JSON string, split here by the board's field names.
+ */
+export const readSealedFormFields = async (
+  input: UnreadableString | Record<string, unknown>,
+  boardId: string,
+  workspaceId: string,
+): Promise<Record<string, unknown>> => {
+  let record: Record<string, unknown>;
+  const whole = input instanceof UnreadableString;
+  if (input instanceof UnreadableString) {
+    const names = await boardFieldNames(boardId);
+    const texts = await splitJsonTexts(input, names, workspaceId, { any: true });
+    record = Object.fromEntries(names.map((name, i) => [name, texts[i]]));
+  } else {
+    record = input;
+  }
+
+  const sealed = Object.values(record)
+    .flat()
+    .filter((value): value is UnreadableString => value instanceof UnreadableString);
+  const facts = await deriveFactsFor(
+    'FormEntityValues',
+    ['textValue'],
+    sealed.map(textValue => ({ textValue })),
+    { textValue: { textHash: derive.textHash, shortText: derive.shortText, token: derive.token } },
+    workspaceId,
+  );
+  const factsOf = new Map(sealed.map((value, i) => [value, facts[i]?.textValue]));
+  const short = (value: UnreadableString) => factsOf.get(value)?.shortText ?? factsOf.get(value)?.token ?? null;
+
+  return Object.fromEntries(
+    Object.entries(record).flatMap(([name, value]) => {
+      if (value instanceof UnreadableString) {
+        const textHash = factsOf.get(value)?.textHash ?? null;
+        // A blank split is a field the string didn't hold.
+        return whole && !textHash ? [] : [[name, new SealedFormValue(value, textHash, short(value))]];
+      }
+      return [[name, Array.isArray(value) ? value.map(item => (item instanceof UnreadableString ? short(item) : item)) : value]];
+    }),
+  );
+};
+
 /**
  * Partial variant used by update flows: only the provided fields are written,
  * and per-field problems are collected into `validationErrors` instead of
@@ -358,7 +424,7 @@ export const buildPartialCustomFieldWritePayload = async (
       continue;
     }
 
-    if (rawValue instanceof SealedImportValue && field.fieldType === FormFieldType.STRING) {
+    if (rawValue instanceof SealedFormValue && field.fieldType === FormFieldType.STRING) {
       // No textHash means the text is blank.
       if (rawValue.textHash) {
         fieldValues.push({
@@ -373,7 +439,7 @@ export const buildPartialCustomFieldWritePayload = async (
     }
 
     try {
-      const normalized = normalizeCustomFieldValue(field, rawValue instanceof SealedImportValue ? rawValue.short : rawValue);
+      const normalized = normalizeCustomFieldValue(field, rawValue instanceof SealedFormValue ? listed(rawValue.short) : rawValue);
       const fieldValue = {
         fieldName,
         fieldId: field.id,

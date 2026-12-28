@@ -336,7 +336,8 @@ export const linkPreviewTemplate = declareComposeTemplate({
 /** The text under one key of a sealed JSON object of texts; '' when the key is absent. */
 export const jsonTextTemplate = declareComposeTemplate({
   name: 'jsonText',
-  inputs: z.object({ json: unreadableString(), key: z.string() }),
+  // `any`: a number, boolean or list comes as its JSON text, and text that is not JSON gives ''.
+  inputs: z.object({ json: unreadableString(), key: z.string(), any: z.boolean().optional() }),
 });
 
 /**

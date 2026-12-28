@@ -220,7 +220,7 @@ export const GATEWAY_ANSWERS = {
         'messages[].attachments[].fileName': { fileExtension: derive.fileExtension },
         'messages[].attachments[].fileUrl': { token: derive.token },
         'messages[].attachments[].mimeType': { token: derive.token },
-        'messages[].fields[].value': { shortText: derive.shortText, textHash: derive.textHash },
+        'messages[].fields[].value': { shortText: derive.shortText, token: derive.token, textHash: derive.textHash },
       },
     }),
   },
