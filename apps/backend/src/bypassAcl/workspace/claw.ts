@@ -3,7 +3,7 @@ import { db } from '@/database/client';
 import { currentWorkspaceScope } from '@/database/tenant/context';
 import { inWorkspace } from '../base';
 import type { AgentInstall } from '@/claw/agentApps';
-import { directoryUser, groupsByAlias, usersByEmail, usersByHandle, usersByName } from '@/claw/directory';
+import { directoryUser, groupsByAlias, usersByEmail, usersByHandle, usersByName, usersByOrgMember } from '@/claw/directory';
 
 /**
  * Installed-app rows of the active Claw agents whose bot user is among `userIds`: a recipient
@@ -53,10 +53,10 @@ export function agentBotDirectoryUser(claim: AgentBotClaim, id: string) {
   return asCheckedAgentBot(claim, "claw-auth directory lookup in the agent bot's workspace", async () => ({ value: await directoryUser(id) }));
 }
 
-/** Users by exactly one of name, email or handle, in the agent bot's workspace. */
-export function agentBotFindUsers(claim: AgentBotClaim, by: { name: string } | { email: string } | { handle: string }) {
+/** Users by exactly one of name, email, handle or org member, in the agent bot's workspace. */
+export function agentBotFindUsers(claim: AgentBotClaim, by: { name: string } | { email: string } | { handle: string } | { orgMemberId: string }) {
   return asCheckedAgentBot(claim, "claw-auth directory lookup in the agent bot's workspace", async () => ({
-    value: await ('name' in by ? usersByName(by.name) : 'email' in by ? usersByEmail(by.email) : usersByHandle(by.handle)),
+    value: await ('name' in by ? usersByName(by.name) : 'email' in by ? usersByEmail(by.email) : 'handle' in by ? usersByHandle(by.handle) : usersByOrgMember(by.orgMemberId)),
   }));
 }
 

@@ -8,7 +8,6 @@ import {
   CheckTickCircle,
   Eye02On,
   FilterFunnel,
-  GitBranch,
   LayerTwo,
   MultipleCrossCancelCircle,
   PluginAddonDefault,
@@ -20,19 +19,22 @@ import { Input } from '@/components/ui/Input';
 import Tooltip from '@/components/ui/Tooltip';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { clawErrorText } from '@/services/claw/clawRequest';
+import { clawAdminActionErrorText } from '@/services/claw/clawDevice';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import {
   approveAgentRequest,
   approveServerPublish,
-  approveWorkflowGlobalRequest,
   listMcpPublishRequests,
   listPendingRequests,
-  listWorkflowGlobalRequests,
   rejectAgentRequest,
   rejectServerPublish,
-  rejectWorkflowGlobalRequest,
+  resolveSkillUpdateRequest,
 } from '@/services/claw/clawAdminService';
 import { getClawAgentDetail } from '@/services/claw/clawAuthAgentsService';
+import { PromptDiff } from '@/components/flowUI/nodes/agent/UpdateAgentCard';
+import { connectorDefinition as connectorTemplates } from '../../../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
+import { hasAnyMarker } from '../../../../../../../packages/xyne-claw-shared/src/text-refs';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import type {
   AdminOrgScope,
   AgentRequestItem,
@@ -47,7 +49,6 @@ import {
   mcpPublishKey,
   pendingRequestsKey,
   pendingRequestsPrefix,
-  workflowRequestsKey,
 } from './hooks/adminQueryKeys';
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { orgLabel } from './orgLabel';
@@ -57,7 +58,7 @@ import { AdminSearchField } from './components/AdminSearchField';
 import { HighlightMatch } from './components/HighlightMatch';
 import type { AgentRegistration } from './hooks/useAgentRegistration';
 
-type RequestKindTag = 'agent' | 'skill' | 'mcp' | 'workflow';
+type RequestKindTag = 'agent' | 'skill' | 'mcp';
 
 const KIND_OPTIONS = [
   { value: '', label: 'All types', icon: <FilterFunnel className='size-4' aria-hidden /> },
@@ -68,7 +69,6 @@ const KIND_OPTIONS = [
     label: 'MCP connector',
     icon: <PluginAddonDefault className='size-4' aria-hidden />,
   },
-  { value: 'workflow', label: 'Workflow', icon: <GitBranch className='size-4' aria-hidden /> },
 ];
 
 interface UnifiedRequest {
@@ -84,6 +84,8 @@ interface UnifiedRequest {
   isDraft?: boolean;
   approveLabel: string;
   approveDisabled?: boolean;
+  /** What the approver confirms with their passkey, shown before it's asked for. */
+  approveDetail?: ReactNode;
   onApprove: () => void;
   onReject: (note?: string) => void;
   onView?: (() => void) | undefined;
@@ -180,7 +182,7 @@ const DetailPanel = ({
         <span className='text-xs font-medium text-foreground'>{entry.label}</span>
         <span
           className={cn(
-            'wrap-break-word text-xs text-muted-foreground',
+            'whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground',
             entry.scrollable && 'max-h-24 overflow-y-auto',
           )}
         >
@@ -192,9 +194,11 @@ const DetailPanel = ({
     {systemPrompt && (
       <div className='flex flex-col gap-0.5'>
         <span className='text-xs font-medium text-foreground'>System prompt</span>
-        <pre className='max-h-72 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
-          {systemPrompt}
-        </pre>
+        <ClawSealedText value={systemPrompt}>
+          <pre className='max-h-72 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
+            {systemPrompt}
+          </pre>
+        </ClawSealedText>
       </div>
     )}
   </DetailShell>
@@ -218,6 +222,32 @@ const ProposedAgentDetail = ({ proposed }: { proposed: ProposedAgent }): ReactEl
     />
   );
 };
+
+/** A skill_update proposal: its base and proposed versions, opened in this browser, as a diff. */
+const SkillUpdateDetail = ({
+  base,
+  proposed,
+}: {
+  base: string | null | undefined;
+  proposed: string;
+}): ReactElement => (
+  <DetailShell>
+    {hasAnyMarker([proposed, base]) ? (
+      <ClawSealedText value={[proposed, base]} />
+    ) : base ? (
+      <>
+        <PromptDiff before={base} after={proposed} />
+        <span className='text-xs text-muted-foreground'>
+          The skill keeps its current version until an admin approves this update.
+        </span>
+      </>
+    ) : (
+      <pre className='max-h-72 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
+        {proposed}
+      </pre>
+    )}
+  </DetailShell>
+);
 
 const ExistingAgentDetail = ({ slug }: { slug: string }): ReactElement => {
   const { data, isPending, isError } = useQuery({
@@ -271,6 +301,22 @@ const connectorDefinition = (server: McpPublishRequest): string =>
     2,
   );
 
+/** The URL and headers the admin's passkey approves, exactly as `approveServerPublish` signs them. */
+const ConnectorApprovalDetail = ({ server }: { server: McpPublishRequest }): ReactElement => {
+  const { url, headers } = connectorTemplates(server.httpConfigTemplate);
+  return (
+    <DetailPanel
+      entries={[
+        { label: 'URL', value: url },
+        {
+          label: 'Headers',
+          value: headers.map(([name, value]) => `${name}: ${value}`).join('\n') || 'None',
+        },
+      ]}
+    />
+  );
+};
+
 const mcpOwnerId = (server: McpPublishRequest): string | null => {
   const owner = (server.connectorMeta ?? {})['ownerUserId'];
   if (typeof owner === 'string' && owner) return owner;
@@ -283,14 +329,12 @@ const KIND_ICON: Record<RequestKindTag, ReactNode> = {
   agent: <Bot className='size-4' aria-hidden />,
   skill: <LayerTwo className='size-4' aria-hidden />,
   mcp: <PluginAddonDefault className='size-4' aria-hidden />,
-  workflow: <GitBranch className='size-4' aria-hidden />,
 };
 
 const KIND_TOOLTIP: Record<RequestKindTag, string> = {
   agent: 'Agent request',
   skill: 'Skill request',
   mcp: 'MCP connector request',
-  workflow: 'Workflow request',
 };
 
 const mcpRequestedAt = (server: McpPublishRequest): string | null => {
@@ -320,6 +364,7 @@ export function RequestsTab({
   const libraryPath = workspaceId ? `/${workspaceId}/ai/library` : '/ai/library';
   const [rejectingKey, setRejectingKey] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState('');
+  const [approvingKey, setApprovingKey] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState('');
   const [query, setQuery] = useState('');
   const [openDetailKey, setOpenDetailKey] = useState<string | null>(null);
@@ -336,11 +381,6 @@ export function RequestsTab({
     queryFn: () => listMcpPublishRequests(userId),
     enabled: Boolean(userId) && isOrgAdmin,
   });
-  const workflowRequests = useQuery({
-    queryKey: workflowRequestsKey(scope),
-    queryFn: () => listWorkflowGlobalRequests(userId, scope),
-    enabled: Boolean(userId),
-  });
 
   const refreshAgents = useCallback((): void => {
     void queryClient.invalidateQueries({ queryKey: pendingRequestsPrefix() });
@@ -349,9 +389,6 @@ export function RequestsTab({
   const refreshMcp = useCallback((): void => {
     void queryClient.invalidateQueries({ queryKey: mcpPublishKey() });
   }, [queryClient]);
-  const refreshWorkflows = useCallback((): void => {
-    void queryClient.invalidateQueries({ queryKey: workflowRequestsKey(scope) });
-  }, [queryClient, scope]);
 
   const closeReject = (): void => {
     setRejectingKey(null);
@@ -359,7 +396,10 @@ export function RequestsTab({
   };
 
   const approveSkill = useMutation({
-    mutationFn: (requestId: string) => approveAgentRequest(userId, requestId),
+    mutationFn: (request: AgentRequestItem) =>
+      request.requestType === 'skill_update'
+        ? resolveSkillUpdateRequest(userId, request.id, 'approve', request.proposedTextKey)
+        : approveAgentRequest(userId, request.id),
     onSuccess: () => {
       toast.success('Skill approved');
       refreshAgents();
@@ -380,8 +420,10 @@ export function RequestsTab({
   });
 
   const rejectAgent = useMutation({
-    mutationFn: ({ requestId, note }: { requestId: string; note?: string }) =>
-      rejectAgentRequest(userId, requestId, note),
+    mutationFn: ({ request, note }: { request: AgentRequestItem; note?: string }) =>
+      request.requestType === 'skill_update'
+        ? resolveSkillUpdateRequest(userId, request.id, 'reject', request.proposedTextKey)
+        : rejectAgentRequest(userId, request.id, note),
     onSuccess: () => {
       toast.success('Request rejected');
       closeReject();
@@ -391,13 +433,16 @@ export function RequestsTab({
   });
 
   const approveMcp = useMutation({
-    mutationFn: (server: McpPublishRequest) =>
-      approveServerPublish(userId, server.id, server.definitionUpdatedAt),
+    mutationFn: (server: McpPublishRequest) => approveServerPublish(userId, server),
     onSuccess: () => {
       toast.success('Connector published');
       refreshMcp();
     },
-    onError: error => toast.error(clawErrorText(error, 'Approve failed')),
+    onError: error => {
+      toast.error(clawAdminActionErrorText(error, 'Approve failed'));
+      // It may have changed since the list was loaded: show it as it is now.
+      refreshMcp();
+    },
   });
 
   const rejectMcp = useMutation({
@@ -411,42 +456,18 @@ export function RequestsTab({
     onError: error => toast.error(clawErrorText(error, 'Could not reject the request')),
   });
 
-  const approveWorkflow = useMutation({
-    mutationFn: (requestId: string) => approveWorkflowGlobalRequest(userId, requestId),
-    onSuccess: () => {
-      toast.success('Workflow promoted to global');
-      refreshWorkflows();
-    },
-    onError: error => toast.error(clawErrorText(error, 'Approve failed')),
-  });
-
-  const rejectWorkflow = useMutation({
-    mutationFn: ({ requestId, note }: { requestId: string; note?: string }) =>
-      rejectWorkflowGlobalRequest(userId, requestId, note),
-    onSuccess: () => {
-      toast.success('Request rejected');
-      closeReject();
-      refreshWorkflows();
-    },
-    onError: error => toast.error(clawErrorText(error, 'Could not reject the request')),
-  });
-
   const busy =
     approveSkill.isPending ||
     approveAndSetup.isPending ||
     rejectAgent.isPending ||
     approveMcp.isPending ||
-    rejectMcp.isPending ||
-    approveWorkflow.isPending ||
-    rejectWorkflow.isPending;
+    rejectMcp.isPending;
 
   const { mutate: runApproveSkill } = approveSkill;
   const { mutate: runApproveAndSetup } = approveAndSetup;
   const { mutate: runRejectAgent } = rejectAgent;
   const { mutate: runApproveMcp } = approveMcp;
   const { mutate: runRejectMcp } = rejectMcp;
-  const { mutate: runApproveWorkflow } = approveWorkflow;
-  const { mutate: runRejectWorkflow } = rejectWorkflow;
 
   const rows = useMemo<UnifiedRequest[]>(() => {
     const all: UnifiedRequest[] = [];
@@ -470,14 +491,20 @@ export function RequestsTab({
         approveDisabled: !isSkill && !slug,
         onApprove: () =>
           isSkill
-            ? runApproveSkill(request.id)
+            ? runApproveSkill(request)
             : runApproveAndSetup({ requestId: request.id, slug: slug as string }),
-        onReject: note => runRejectAgent({ requestId: request.id, ...(note ? { note } : {}) }),
-        ...(proposed
-          ? { detail: <ProposedAgentDetail proposed={proposed} /> }
-          : !isDraft && !isSkill && slug
-            ? { detail: <ExistingAgentDetail slug={slug} /> }
-            : {}),
+        onReject: note => runRejectAgent({ request, ...(note ? { note } : {}) }),
+        ...(request.requestType === 'skill_update' && request.proposedContent
+          ? {
+              detail: (
+                <SkillUpdateDetail base={request.baseContent} proposed={request.proposedContent} />
+              ),
+            }
+          : proposed
+            ? { detail: <ProposedAgentDetail proposed={proposed} /> }
+            : !isDraft && !isSkill && slug
+              ? { detail: <ExistingAgentDetail slug={slug} /> }
+              : {}),
         isDraft,
         onView:
           !isSkill && !isDraft && slug
@@ -509,6 +536,7 @@ export function RequestsTab({
           </pre>
         ),
         approveLabel: 'Approve',
+        approveDetail: <ConnectorApprovalDetail server={server} />,
         onApprove: () => runApproveMcp(server),
         onReject: note => runRejectMcp({ serverId: server.id, ...(note ? { note } : {}) }),
         rejectPlaceholder: 'Reason for rejection (shown to the connector author)',
@@ -516,34 +544,10 @@ export function RequestsTab({
       });
     }
 
-    for (const request of workflowRequests.data ?? []) {
-      if (orgId && request.orgId !== orgId) continue;
-      const who =
-        request.requestedByUser?.name ??
-        request.requestedByUser?.email ??
-        request.requestedByUserId;
-      all.push({
-        key: `workflow-${request.id}`,
-        kind: 'workflow',
-        title: request.workflow?.name ?? request.workflowId,
-        requesterId: request.requestedByUserId,
-        requesterName: who,
-        occurredAt: request.createdAt,
-        extra: request.workflow?.description ?? null,
-        orgName: orgLabel(request.orgId, request.orgName, orgNamesById),
-        approveLabel: 'Allow',
-        onApprove: () => runApproveWorkflow(request.id),
-        onReject: note => runRejectWorkflow({ requestId: request.id, ...(note ? { note } : {}) }),
-        rejectPlaceholder: 'Reason (optional)',
-        sortAt: timestamp(request.createdAt),
-      });
-    }
-
     return all.sort((a, b) => b.sortAt - a.sortAt);
   }, [
     agentRequests.data,
     mcpRequests.data,
-    workflowRequests.data,
     orgId,
     orgNamesById,
     libraryPath,
@@ -556,8 +560,6 @@ export function RequestsTab({
     runRejectAgent,
     runApproveMcp,
     runRejectMcp,
-    runApproveWorkflow,
-    runRejectWorkflow,
   ]);
 
   const byKind = kindFilter ? rows.filter(row => row.kind === kindFilter) : rows;
@@ -567,10 +569,9 @@ export function RequestsTab({
     : byKind;
 
   // `isLoading`: a disabled query (connector reviews for an agent admin) never loads.
-  const isPending = agentRequests.isPending || mcpRequests.isLoading || workflowRequests.isPending;
-  const isError = agentRequests.isError && mcpRequests.isError && workflowRequests.isError;
-  const partialError =
-    !isError && (agentRequests.isError || mcpRequests.isError || workflowRequests.isError);
+  const isPending = agentRequests.isPending || mcpRequests.isLoading;
+  const isError = agentRequests.isError && mcpRequests.isError;
+  const partialError = !isError && (agentRequests.isError || mcpRequests.isError);
 
   const filterBar = (
     <AdminToolbarPortal>
@@ -678,8 +679,13 @@ export function RequestsTab({
                         variant='ghost'
                         size='icon'
                         aria-label={row.approveLabel}
+                        aria-expanded={row.approveDetail ? approvingKey === row.key : undefined}
                         disabled={busy || row.approveDisabled}
-                        onClick={row.onApprove}
+                        onClick={() => {
+                          if (!row.approveDetail) return row.onApprove();
+                          setRejectingKey(null);
+                          setApprovingKey(prev => (prev === row.key ? null : row.key));
+                        }}
                         className='size-7 text-muted-foreground hover:text-status-success'
                         data-track-category='Claw Admin'
                         data-track-name={`Approve ${row.kind} request`}
@@ -697,6 +703,7 @@ export function RequestsTab({
                         disabled={busy}
                         onClick={() => {
                           setRejectNote('');
+                          setApprovingKey(null);
                           setRejectingKey(prev => (prev === row.key ? null : row.key));
                         }}
                         className='size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
@@ -733,6 +740,24 @@ export function RequestsTab({
                 Confirm reject
               </Button>
             </div>
+          )}
+
+          {approvingKey === row.key && row.approveDetail && (
+            <>
+              {row.approveDetail}
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                className='mt-2'
+                disabled={busy}
+                onClick={row.onApprove}
+                data-track-category='Claw Admin'
+                data-track-name='Confirm approve request'
+              >
+                Approve with passkey
+              </Button>
+            </>
           )}
 
           {openDetailKey === row.key && row.detail}

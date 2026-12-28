@@ -13,7 +13,7 @@ afterAll(async () => {
 });
 
 function client(): KataClient {
-  return new KataClient({ routerUrl: "http://router.invalid", minCreateSpacingMs: 0, k8sClient: k8s.client() });
+  return new KataClient({ routerUrl: "http://router.invalid", minCreateSpacingMs: 0, k8sClient: k8s.client(), signCall: () => ({}) });
 }
 
 function lastClaim(): {

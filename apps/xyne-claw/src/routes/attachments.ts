@@ -25,6 +25,7 @@ import { requireClawAuthService } from "../middleware/auth.js";
 import { ingestAttachments, type AttachmentInput } from "../attachment-ingest.js";
 import { createLogger } from "../logger.js";
 import { safeFetch } from "../safe-fetch.js";
+import { withReaderCall } from "xyne-claw-shared/reader";
 
 const log = createLogger("attachments-ingest");
 const URL_ATTACHMENT_DOWNLOAD_TIMEOUT_MS = Number(process.env["ATTACHMENT_URL_DOWNLOAD_TIMEOUT_MS"] ?? 120_000);
@@ -42,15 +43,13 @@ const URL_ATTACHMENT_MAX_BYTES = Number(process.env["ATTACHMENT_URL_MAX_BYTES"] 
  * the caller. Extra hosts (fake-gcs in dev, a custom S3 endpoint) come from
  * ATTACHMENT_URL_ALLOWED_HOSTS as a comma-separated list.
  */
-const URL_ATTACHMENT_ALLOWED_HOSTS = new Set(
-  [
-    "storage.googleapis.com",
-    ...(process.env["ATTACHMENT_URL_ALLOWED_HOSTS"] ?? "")
-      .split(",")
-      .map((h) => h.trim().toLowerCase())
-      .filter(Boolean),
-  ],
+const CONFIGURED_HOSTS = new Set(
+  (process.env["ATTACHMENT_URL_ALLOWED_HOSTS"] ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean),
 );
+const URL_ATTACHMENT_ALLOWED_HOSTS = new Set(["storage.googleapis.com", ...CONFIGURED_HOSTS]);
 
 function assertDownloadableUrl(raw: string, fileName: string): URL {
   let parsed: URL;
@@ -59,7 +58,7 @@ function assertDownloadableUrl(raw: string, fileName: string): URL {
   } catch {
     throw new IngestBadRequest(`Attachment "${fileName}": malformed download URL`);
   }
-  // http:// is allowed ONLY for an explicitly configured host (dev fake-gcs);
+  // http:// is allowed ONLY for a host the deployment configured (dev fake-gcs), never in production;
   // everything else must be https so the bytes aren't readable in transit.
   const host = parsed.hostname.toLowerCase();
   const allowed = URL_ATTACHMENT_ALLOWED_HOSTS.has(host)
@@ -69,7 +68,7 @@ function assertDownloadableUrl(raw: string, fileName: string): URL {
       `Attachment "${fileName}": download host "${host}" is not an allowed storage host`,
     );
   }
-  if (parsed.protocol !== "https:" && !URL_ATTACHMENT_ALLOWED_HOSTS.has(host)) {
+  if (parsed.protocol !== "https:" && (!CONFIGURED_HOSTS.has(host) || process.env["NODE_ENV"] === "production")) {
     throw new IngestBadRequest(`Attachment "${fileName}": download URL must use https`);
   }
   return parsed;
@@ -179,13 +178,20 @@ attachmentsRouter.post(
   "/internal/attachments/ingest",
   requireClawAuthService,
   async (req: Request, res: Response) => {
+    const gone = new AbortController();
+    res.once("close", () => {
+      if (!res.writableFinished) gone.abort();
+    });
     try {
       const attachments = await materializeIngestAttachments(
         (req.body as { attachments?: unknown } | undefined)?.attachments,
       );
       // Each converter resolves to an error stub rather than throwing, so a bad
       // single file never aborts the batch; ingestAttachments returns cleanly.
-      const { derivedContextFiles } = await ingestAttachments(attachments, (m) => log.info(m));
+      const person = (req.body as { person?: unknown } | undefined)?.person;
+      const { derivedContextFiles } = await withReaderCall({ person: typeof person === "string" ? person : undefined, signal: gone.signal }, () =>
+        ingestAttachments(attachments, (m) => log.info(m)),
+      );
       res.json({
         success: true,
         files: derivedContextFiles.map((f) => ({ path: f.path, content: f.content })),

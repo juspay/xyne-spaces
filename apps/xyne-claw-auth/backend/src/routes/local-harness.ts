@@ -42,7 +42,7 @@ import {
   relayResult,
   type StreamAttachment,
 } from "../lib/local-harness.js";
-import { nextSurfaceCall, resolveSurfaceCall } from "../lib/surface-calls.js";
+import { nextSurfaceCall, surfaceCallWaits, resolveSurfaceCall } from "../lib/surface-calls.js";
 import { parseDeviceCapabilities, serveDeviceStream } from "../lib/device-push.js";
 import { ingestDeliveredArtifact } from "../lib/conversation-artifact-signals.js";
 import { WORKSPACE_DIFF_FILENAME, WORKSPACE_DIFF_MIME, workspaceDiffRefId } from "../lib/workspace-diff.js";
@@ -56,6 +56,7 @@ const log = createLogger("local-harness-routes");
 const MAX_CONCURRENT_POLLS_PER_DEVICE = 2;
 const DEVICE_TOUCH_INTERVAL_MS = 30_000;
 const DEVICE_STREAM_HEARTBEAT_MS = 15_000;
+const DEVICE_STREAM_LOOK_MS = 3_000;
 const activePolls = new Map<string, number>();
 
 const RATE_WINDOW_MS = 5 * 60 * 1000;
@@ -633,6 +634,8 @@ bridgeRouter.get("/surface-calls/stream", guard({ who: ["user"] }), async (req: 
     nextCall: () => nextSurfaceCall(device.id),
     touch: () => void localHarnessRepository.touchDevice(device.id).catch(() => {}),
     heartbeatMs: DEVICE_STREAM_HEARTBEAT_MS,
+    hasCall: surfaceCallWaits(device),
+    lookMs: DEVICE_STREAM_LOOK_MS,
   });
   if (disconnected) stop();
 });

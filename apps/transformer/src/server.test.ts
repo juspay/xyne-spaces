@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import { setBrainHashKey } from '@xyne/transform';
 import { createTransformerServer, loadConfig } from './server.js';
+
+setBrainHashKey('0a'.repeat(32));
 
 async function withServer(run: (call: (path: string, body?: unknown, key?: string) => Promise<{ status: number; json: any }>) => Promise<void>) {
   const server = createTransformerServer({ port: 0, s2sKey: 'k' });
@@ -48,4 +51,37 @@ test('the key and a valid port are required', () => {
   assert.throws(() => loadConfig({}), /TRANSFORMER_S2S_KEY/);
   assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', TRANSFORMER_PORT: 'x' }), /TRANSFORMER_PORT/);
   assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k' }), { port: 3014, s2sKey: 'k' });
+  // The Brain's key may be missing, but not wrong.
+  assert.equal(loadConfig({ TRANSFORMER_S2S_KEY: 'k', BRAIN_HASH_KEY: '0a'.repeat(32) }).brainHashKey, '0a'.repeat(32));
+  assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', BRAIN_HASH_KEY: 'short' }), /BRAIN_HASH_KEY/);
+});
+
+test('extract-file with a brain profile answers the page structure plain and its text for sealing', async () => {
+  const server = createTransformerServer({ port: 0, s2sKey: 'k' });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const send = (profile: string, name: string, text: string) =>
+    fetch(`${base}/extract-file`, {
+      method: 'POST',
+      headers: { 'x-s2s-key': 'k', 'x-file-name': Buffer.from(name).toString('base64'), 'x-mime-type': 'text/markdown', 'x-extract-profile': profile },
+      body: text,
+    });
+  try {
+    const page = `---\nslug: vespa\ntitle: Vespa\ntype: thing\nkind: tool\noneLiner: Vespa is the search engine behind Spaces search and the brain index here\n---\nVespa serves search[^1].\n\n[^1]: s_0123456789ab · 2026-12-07\n`;
+    const ok = await send('brain-thing', 'vespa.md', page);
+    assert.equal(ok.status, 200);
+    const json = (await ok.json()) as { chunks: string[]; brain: { plain: { digest: string }; texts: { slug: number; title: number } } };
+    // The page's name is sealed; readable, there is only its digest.
+    assert.match(json.brain.plain.digest, /^[0-9a-f]{64}$/);
+    assert.equal(json.chunks[json.brain.texts.slug], 'vespa');
+    // All its text is in `chunks`, the one list the encryption service encrypts.
+    assert.ok(!/vespa|search/i.test(JSON.stringify(json.brain)));
+    assert.equal(json.chunks[json.brain.texts.title], 'Vespa');
+    // A file that isn't a page is refused, without its text in the answer.
+    const bad = await send('brain-thing', 'x.md', 'secret words, no frontmatter');
+    assert.equal(bad.status, 400);
+    assert.ok(!(await bad.text()).includes('secret'));
+  } finally {
+    server.close();
+  }
 });

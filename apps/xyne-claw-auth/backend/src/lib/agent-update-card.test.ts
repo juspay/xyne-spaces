@@ -32,35 +32,25 @@ describe("describeAgentUpdate", () => {
     expect(note).toBeUndefined();
   });
 
-  it("shows a full prompt replacement as before and after", () => {
-    const { changes } = describeAgentUpdate(row, { slug: "release-notes", systemPrompt: "You write changelogs." });
-
+  it("shows a replacement prompt whole, without the current one", () => {
+    const systemPrompt = `You write changelogs.\n${"One line.\n".repeat(500)}Last\u200b line.`;
+    const { changes, note } = describeAgentUpdate(row, { slug: "release-notes", systemPrompt });
     expect(changes).toEqual([
-      { field: "systemPrompt", label: "System prompt", before: row.systemPrompt, after: "You write changelogs." },
+      { field: "systemPrompt", label: "New system prompt (replaces the current one)", after: systemPrompt.replace("\u200b", "\\u{200b}") },
     ]);
+    expect(note).toBeUndefined();
   });
 
-  it("applies anchored prompt edits to compute the new prompt", () => {
-    const { changes } = describeAgentUpdate(row, {
-      slug: "release-notes",
-      promptEdits: [{ oldText: "Keep them short.", newText: "Keep them under 200 words." }],
-    });
-
-    expect(changes[0]).toMatchObject({
-      field: "systemPrompt",
-      before: row.systemPrompt,
-      after: "You write release notes.\nKeep them under 200 words.",
-    });
+  it("says when a replacement prompt is too long to approve on the card", () => {
+    const { changes, note } = describeAgentUpdate(row, { slug: "release-notes", systemPrompt: "x".repeat(20_001) });
+    expect(changes[0]).toMatchObject({ field: "systemPrompt", after: "too long to show here" });
+    expect(note).toContain("Claw on the web");
   });
 
-  it("reports a prompt edit that cannot apply instead of showing a change", () => {
-    const { changes, note } = describeAgentUpdate(row, {
-      slug: "release-notes",
-      promptEdits: [{ oldText: "not in the prompt", newText: "x" }],
-    });
-
-    expect(changes).toEqual([]);
-    expect(note).toContain("can't be applied");
+  it("gives prompt edits by count", () => {
+    const { changes, note } = describeAgentUpdate(row, { slug: "release-notes", promptEdits: [{ oldText: "Keep them short.", newText: "x" }] });
+    expect(changes).toEqual([{ field: "systemPrompt", label: "System prompt", after: "changed (1 edit)" }]);
+    expect(note).toContain("approved in Claw");
   });
 
   it("shows tools added and removed by label and notes unknown ones", () => {

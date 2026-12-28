@@ -60,6 +60,9 @@ const providerLoginAnswer = z.object({
   enterpriseJoinWorkspaces: z.string().optional(),
   enterpriseJoinOrgName: z.string().optional(),
 });
+/** `signOut`: the app's own sign-out, which also ends what the person approved for Claw. */
+export const logoutBody = z.object({ signOut: z.literal(true).optional() }).optional();
+
 /** A plain outcome with its message (password reset, change, logout). */
 const messageAnswer = z.object({ success: z.boolean(), message: z.string() });
 /** The workspace a login landed in, with its self-DM and landing channel. */
@@ -129,7 +132,7 @@ export const auth = route('/auth', {
     response: z.object({ success: z.boolean(), workspaceId: z.string(), accessTokenExpiresAt: z.number(), message: z.string() }),
   },
   /** Ends the session; a browser (Accept: text/html) is sent to the login page. */
-  logout: { method: 'POST', path: '/logout', redirect: true, cookies, response: messageAnswer },
+  logout: { method: 'POST', path: '/logout', body: logoutBody, redirect: true, cookies, response: messageAnswer },
   logoutGet: { method: 'GET', path: '/logout', redirect: true, cookies, response: messageAnswer },
   me: { method: 'GET', path: '/me', response: z.object({ success: z.literal(true), user: authUser }) },
   /** The caller's session, with their self-DM and the workspace's landing channel (`/auth/validate`). */

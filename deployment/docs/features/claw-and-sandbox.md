@@ -1,7 +1,7 @@
 # Agents (claw) and sandboxes
 
 claw runs AI agents for the app; claw-auth holds their accounts and tool credentials. With the
-sandbox addon, each agent session gets its own Kata microVM with a shell, a browser and an editor,
+sandbox addon, each agent session gets its own Kata microVM with a shell and a browser,
 cut off from the cluster and reaching the internet only through an allow-listed proxy.
 
 - [Turn on claw](#turn-on-claw)
@@ -88,7 +88,7 @@ The addon installs, in wave order:
 |---|---|---|
 | Kata Containers | `kata-deploy` (DaemonSet on the sandbox pool) | installs the runtime and the `kata-qemu` and `kata-qemu-runtime-rs` RuntimeClasses |
 | agent-sandbox controller | `agent-sandbox-controller` | upstream `kubernetes-sigs/agent-sandbox` v0.4.5 with its CRDs: `Sandbox`, `SandboxTemplate`, `SandboxWarmPool`, `SandboxClaim` |
-| router | `xyne-sandbox-router` | forwards claw's HTTP and WebSocket calls to a sandbox by name; not exposed outside the cluster |
+| router | `xyne-sandbox-router` | forwards claw's HTTP calls to a sandbox by name; not exposed outside the cluster |
 | egress proxy | `xyne-egress-proxy` | Squid; the only way out of a sandbox |
 | template, warm pool, policy | `sandbox` | the `SandboxTemplate`, a warm pool of ready sandboxes (1 by default), the NetworkPolicy, the `xyne-sandbox` ServiceAccount and claw's RBAC |
 
@@ -104,9 +104,7 @@ The same image runs on every cloud. Inside, as uid 1000:
 | Port | Service |
 |---|---|
 | 8888 | the workspace API claw drives: run commands, read and write files |
-| 6080 | the noVNC live view of a headed Chromium (not routed outside the cluster) |
-| 8443 | code-server (VS Code in the browser) |
-| 9223 | a Chromium DevTools endpoint for browser automation |
+| 8931 | the Playwright MCP server behind claw's browser tools, on a Chromium in the sandbox |
 
 To have each warm sandbox clone and prepare a repository before it is claimed:
 

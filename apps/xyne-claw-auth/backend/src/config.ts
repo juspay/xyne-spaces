@@ -121,6 +121,8 @@ export const CONFIG = {
    * its task, context and provider keys are sealed there, and claw gets references only.
    */
   clawDataPlaneUrl: (process.env["CLAW_DATA_PLANE_URL"] ?? "").trim().replace(/\/+$/, ""),
+  /** Required for bot posts: the data plane's Spaces lane version (its CLAW_SPACES_TRANSIT_KEY_VERSION); the `claw` manifest is fetched for it. */
+  spacesTransitLane: /^[1-9]\d{0,8}$/.exec((process.env["CLAW_SPACES_TRANSIT_KEY_VERSION"] ?? "").trim())?.[0] ?? "",
   /**
    * Platform LiteLLM keys (the "spaces" provider). claw-auth seals them per run for the data
    * plane; the runtime no longer holds them. The automation key serves automation and
@@ -136,21 +138,6 @@ export const CONFIG = {
   xorApiKey: (
     process.env["XOR_API_KEY"] || process.env["OUR_NORMAL_JEV_API_KEY"] || process.env["OUR_JEV_API_KEY"] || process.env["LITELLM_API_KEY"] || ""
   ).trim(),
-  /**
-   * EC P-256 private key (PKCS#8 PEM) that signs sandbox git scopes (routes/git-scope.ts).
-   * Its own key, never the service-assertion key: the git-gateway holds only its public
-   * half (openssl ec -in <key>.pem -pubout), in its git-gateway-scope-keys config. Empty: the route answers 503.
-   */
-  clawGitScopePrivateKey: (process.env["CLAW_GIT_SCOPE_PRIVATE_KEY"] ?? "").replace(/\\n/g, "\n").trim(),
-  /** `kid` of the git-scope key; the gateway keys its public-key set by it. Empty: the route answers 503. */
-  clawGitScopeKeyId: (process.env["CLAW_GIT_SCOPE_KEY_ID"] ?? "").trim(),
-  /**
-   * Claw agent (prisma.agent.id) that "import from Spaces" eval jobs act as, on
-   * behalf of the importing user. It must be added to the workspace in Spaces;
-   * the import route primes it from the user's cookie (2-hour window), or the
-   * user gives it a stored delegation. Empty disables Spaces eval imports.
-   */
-  evalImportAgentId: (process.env["CLAW_EVAL_IMPORT_AGENT_ID"] ?? "").trim(),
   azureTtsEndpoint: (process.env["AZURE_TTS_ENDPOINT"] ?? "").replace(/\/+$/, ""),
   azureTtsApiKey: process.env["AZURE_TTS_API_KEY"] ?? "",
   azureTtsApiVersion: process.env["AZURE_TTS_API_VERSION"] ?? "",
@@ -203,9 +190,6 @@ export const CONFIG = {
    *  follow-up suggestions (generated after the answer). 0 closes on `done`;
    *  the suggestions then only appear from conversation history. */
   followUpStreamHoldMs: Math.max(0, Number(process.env["FOLLOW_UP_STREAM_HOLD_MS"] ?? 30_000)),
-  // Python agent (Azure STT behind /transcribe-audio). Same service the Spaces
-  // voice input proxies to; empty disables voice-note transcription.
-  pythonAgentUrl: (process.env["PYTHON_AGENT_URL"] ?? "").replace(/\/+$/, ""),
   spacesBackendUrl: process.env["SPACES_BACKEND_URL"] ?? "http://localhost:3001",
   // Cluster-internal Spaces URL — used for high-volume server-to-server API
   // calls (auth/me on every authenticated request, chat/postMessage on every
@@ -213,11 +197,12 @@ export const CONFIG = {
   // public ingress out of the path. Falls back to spacesBackendUrl so dev /
   // single-node deploys keep working without setting two envs.
   spacesInternalUrl: process.env["SPACES_INTERNAL_URL"] ?? process.env["SPACES_BACKEND_URL"] ?? "http://localhost:3001",
-  // Pinned role `claw`: `<version>:<64 hex P-256 scalar>` and Enc's PROXY_TRANSIT_SERVER_KEYS
-  // public halves `<version>:<base64 point>,...`. No ENC_S2S_KEY: Enc knows claw-auth by its mesh identity.
+  // claw-auth's own canvas key, pinned in the encryption service as its `claw-auth` row of
+  // service_keys: `<version>:<64 hex P-256 scalar>` (the version is not used), and Enc's
+  // PROXY_TRANSIT_SERVER_KEYS public halves `<version>:<base64 point>,...`. Canvas grants come from the
+  // backend (/api/internal/claw-canvas-key); claw-auth never calls the encryption service.
   canvasClientKey: process.env["CLAW_CANVAS_CLIENT_KEY"] ?? "",
   encProxyServerKeys: process.env["ENC_PROXY_SERVER_KEYS"] ?? "",
-  encryptionServiceUrl: (process.env["ENCRYPTION_SERVICE_URL"] ?? "").replace(/\/+$/, ""),
   // Public user-facing Spaces URL — used for citation links + ticket deep links
   // (anything a human will click). PUBLIC_SPACES_URL is the canonical env;
   // older deployments may still set SPACES_APP_URL / VITE_XYNE_BACKEND_URL /
@@ -229,6 +214,9 @@ export const CONFIG = {
     ?? process.env["SPACES_BACKEND_URL"]
     ?? "",
   defaultAgentSlug: process.env["DEFAULT_AGENT_SLUG"] ?? "assistant",
+  // The second brain's ingestion (brain-ingest-flow.md), the same flag as the Spaces backend's:
+  // provisions the brain-builder ("Brain") agent per org and serves the brain card route.
+  brainIngestEnabled: ["1", "true", "on", "yes"].includes((process.env["ENABLE_BRAIN_INGEST"] ?? "").trim().toLowerCase()),
   minCronIntervalMinutes: Number(process.env["MIN_CRON_INTERVAL_MINUTES"] ?? 30),
   // Daily Brief fan-out throttle. `concurrency` is the HARD cap on parallel brief
   // runs (= concurrent LLM sessions) since the worker awaits each run to
@@ -295,6 +283,8 @@ export const CONFIG = {
   redisPort: Number(process.env["REDIS_PORT"] ?? 6379),
   redisPassword: process.env["REDIS_PASSWORD"] || undefined,
   redisTls: process.env["REDIS_TLS"] === "true",
+  redisIamAuth: process.env["REDIS_IAM_AUTH"] === "true",
+  redisTlsCa: process.env["REDIS_TLS_CA"],
   // Fan out live run events (tool calls + progress labels) to v3 chat viewers
   // over Redis pub/sub + an SSE endpoint. ON by default; set
   // LIVE_TOOLCALLS_ENABLED=false to disable.

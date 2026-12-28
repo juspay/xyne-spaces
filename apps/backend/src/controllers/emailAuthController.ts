@@ -36,17 +36,21 @@ const workspaceOutcome = (count: number): string =>
   count === 0 ? 'no_workspace' : count === 1 ? 'single_workspace' : 'multi_workspace';
 
 interface ResetCodePayload {
-  code: string;
+  codeHash: string;
 }
 
 const PASSWORD_RESET_REQUEST_MESSAGE = 'If an account exists, a reset code has been sent.';
 const MAX_RESET_CODE_ATTEMPTS = 3;
 const MAX_RESET_CODES_PER_DAY = 5;
 
-const resetCodeMatches = (expected: string, presented: unknown): boolean => {
-  if (typeof presented !== 'string') return false;
-  const a = Buffer.from(expected);
-  const b = Buffer.from(presented);
+/** Redis keeps only this keyed hash of a reset code, never the code: a 6-digit code's plain hash is guessed at once. */
+const resetCodeHash = (email: string, code: string): string =>
+  crypto.createHmac('sha256', config.jwt.secret).update(`pwdreset:${email}:${code}`).digest('hex');
+
+const resetCodeMatches = (email: string, expectedHash: unknown, presented: unknown): boolean => {
+  if (typeof expectedHash !== 'string' || typeof presented !== 'string') return false;
+  const a = Buffer.from(expectedHash);
+  const b = Buffer.from(resetCodeHash(email, presented));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 
@@ -422,7 +426,7 @@ export class EmailAuthController {
       const code = generateSixDigitCode();
       const attemptsKey = `pwdreset:attempts:${normalizedEmail}`;
       // Store in Redis with 15-min TTL, plus rate-limit flag (60 sec TTL)
-      const payload: ResetCodePayload = { code };
+      const payload: ResetCodePayload = { codeHash: resetCodeHash(normalizedEmail, code) };
       await Promise.all([
         redisService.set(
           `pwdreset:code:${normalizedEmail}`,
@@ -517,7 +521,7 @@ export class EmailAuthController {
         throw new ContractError(400, { error: 'Invalid or expired code' });
       }
 
-      if (!resetCodeMatches(payload.code, code)) {
+      if (!resetCodeMatches(normalizedEmail, payload.codeHash, code)) {
         if (attempts >= MAX_RESET_CODE_ATTEMPTS) {
           await redisService.del(redisKey);
           throw new ContractError(400, { error: 'Too many failed attempts. Please request a new code.' });

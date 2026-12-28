@@ -153,7 +153,6 @@ router.get("/roles/check/:userId", guard({ who: ["user"] }), asyncHandler(async 
 }));
 
 router.get("/audit-logs", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
-  const scope = getAdminOrgScope(req, "/admin/audit-logs");
   const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
   const offset = Number(req.query["offset"] ?? 0);
   const eventType = req.query["eventType"] as string | undefined;
@@ -164,30 +163,12 @@ router.get("/audit-logs", guard({ who: ["user"], check: org.agentAdmin }), async
   const endDate = endRaw ? new Date(endRaw) : undefined;
   const validStart = startDate && !Number.isNaN(startDate.getTime()) ? startDate : undefined;
   const validEnd = endDate && !Number.isNaN(endDate.getTime()) ? endDate : undefined;
-  // TODO(admin-org-scope): agent_audit_logs has no orgId; scope through actor user org where possible.
-  const actorIds = scope.orgId
-    ? await prisma.user.findMany({
-      where: { orgId: scope.orgId },
-      select: { id: true },
-    }).then((rows) => rows.map((u) => u.id))
-    : null;
+  // The org's own entries (acl/models/catalog.ts).
   const [logs, total] = await Promise.all([
-    auditLogRepository.list({ eventType, targetId, startDate: validStart, endDate: validEnd, limit, offset, actorUserIds: actorIds ?? undefined }),
-    auditLogRepository.count({ eventType, targetId, startDate: validStart, endDate: validEnd, actorUserIds: actorIds ?? undefined }),
+    auditLogRepository.list({ eventType, targetId, startDate: validStart, endDate: validEnd, limit, offset }),
+    auditLogRepository.count({ eventType, targetId, startDate: validStart, endDate: validEnd }),
   ]);
-  const logActorIds = Array.from(new Set(logs.map((l) => l.actorUserId).filter((id): id is string => Boolean(id))));
-  const actors = logActorIds.length
-    ? await prisma.user.findMany({
-      where: { id: { in: logActorIds } },
-      select: { id: true, orgId: true },
-    })
-    : [];
-  const actorOrgById = new Map(actors.map((u) => [u.id, u.orgId] as const));
-  const orgNames = await getOrgNameMap(actors.map((u) => u.orgId));
-  ok(res, logs.map((l) => {
-    const orgId = l.actorUserId ? (actorOrgById.get(l.actorUserId) ?? null) : null;
-    return scope.allOrgs ? withOrgLabel({ ...l, orgId }, orgNames) : l;
-  }), { total, limit, offset });
+  ok(res, logs, { total, limit, offset });
 }));
 
 // ── LLM endpoints (custom provider base URLs) awaiting an org admin ──────
@@ -206,6 +187,8 @@ async function requireOrgAdminOrg(req: Request): Promise<{ userId: string; orgId
 // is the admin's passkey at the data plane (routes/devices.ts llm-endpoints-change).
 router.get("/llm-endpoints", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const { orgId } = await requireOrgAdminOrg(req);
+  // An org admin (requireOrgAdminOrg) sees where all of the org's keys point, not only their own.
+  addGrant("UserProviderCredentials", { user: { orgId } }, { read: true });
   ok(res, { pending: await pendingLlmEndpoints(orgId) });
 }));
 
@@ -449,6 +432,8 @@ router.post("/mcp-servers/:type/revoke-credentials", guard({ who: ["user"], para
   await requireAdminPasskey(req, "mcp-connector-revoke", server.type);
 
   const mcpServerId = server.id;
+  // org.admin checked them, and their passkey: the org's people's connections to it, not only their own.
+  addGrant("UserMcpConnection", { mcpServerId, user: { orgId } });
   const [users, agents, subagents, globals] = await prisma.$transaction([
     prisma.userMcpConnection.deleteMany({ where: { mcpServerId, user: { orgId } } }),
     prisma.agentMcpConnection.deleteMany({ where: { mcpServerId, agent: { orgId } } }),
@@ -602,7 +587,7 @@ const CREDENTIAL_AGENT = {
  *  the provider on one agent via the existing UI, then promote + bind others. */
 router.post("/provider-credentials/promote", guard({ who: ["user"], body: { agentId: orgAgent }, check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
-  const { agentId, provider, name, platform, sharedId, deviceSignature } = req.body as { agentId?: string; provider?: string; name?: string; platform?: boolean; sharedId?: string; deviceSignature?: string };
+  const { agentId, provider, name, platform, sharedId, approval } = req.body as { agentId?: string; provider?: string; name?: string; platform?: boolean; sharedId?: string; approval?: unknown };
   if (!agentId || !provider || !name?.trim()) throw badRequest("agentId, provider and name are required");
   if (!SHAREABLE_PROVIDERS.has(provider)) throw badRequest(`provider must be one of: ${[...SHAREABLE_PROVIDERS].join(", ")}`);
   const agent = await prisma.agent.findUnique({ where: { id: agentId }, select: { id: true, orgId: true, slug: true } });
@@ -614,27 +599,26 @@ router.post("/provider-credentials/promote", guard({ who: ["user"], body: { agen
   });
   if (!raw?.encryptedKey || raw.sharedCredentialId) throw badRequest("Agent has no dedicated credential for this provider to promote");
   if (platform) throw badRequest("A shared credential belongs to one org");
-  // The data plane copies the agent's key to the new shared row on the admin's device signature
-  // (op "share"); claw-auth never opens it. First call: the row is made and the browser gets what
-  // to sign; the second (with sharedId and the signature) copies.
+  // The data plane copies the agent's key to the new shared row on the admin's passkey's
+  // approval; claw-auth never opens it. First call: the row is made and the browser gets what
+  // to approve; the second (with sharedId and the approval) copies.
+  const settings = { model: raw.model, baseUrl: raw.baseUrl, authType: raw.authType, reasoningEffort: raw.reasoningEffort };
   const copied = await copyToShared({
     actor: { orgId: agent.orgId, userId: requesterId },
     from: agentCredentialScope(agent.orgId, agent.id, provider),
     sharedId,
-    deviceSignature,
+    approval,
+    settings,
     create: () => sharedProviderCredentialRepository.create({
       orgId: agent.orgId,
       provider,
       name: name.trim(),
-      model: raw.model,
-      baseUrl: raw.baseUrl,
-      authType: raw.authType,
-      reasoningEffort: raw.reasoningEffort,
+      ...settings,
       ownerUserId: requesterId,
     }),
   });
-  if (copied.status === "sign") {
-    ok(res, { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign });
+  if (copied.status === "approve") {
+    ok(res, { needsApproval: true, sharedId: copied.sharedId, share: copied.share });
     return;
   }
   const shared = (await sharedProviderCredentialRepository.findById(copied.sharedId))!;
@@ -699,7 +683,7 @@ router.post("/provider-credentials/:id/unbind", guard(CREDENTIAL_AGENT), asyncHa
 // The credential and the agent are both checked to be the admin's org before anything is read.
 router.post("/provider-credentials/:id/adopt", guard(CREDENTIAL_AGENT), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
-  const { agentId, deviceSignature } = req.body as { agentId?: string; deviceSignature?: string };
+  const { agentId, approval } = req.body as { agentId?: string; approval?: unknown };
   if (!agentId) throw badRequest("agentId is required");
   const shared = await sharedProviderCredentialRepository.findById(req.params.id);
   if (!shared || shared.orgId !== sessionOrg(req)) throw notFound("Shared credential not found");
@@ -709,22 +693,22 @@ router.post("/provider-credentials/:id/adopt", guard(CREDENTIAL_AGENT), asyncHan
   if (!raw?.encryptedKey || raw.sharedCredentialId) throw badRequest("Agent has no fresh dedicated credential to adopt — reconnect the provider on it first");
   const agent = await prisma.agent.findUniqueOrThrow({ where: { id: agentId }, select: { orgId: true } });
   if (agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
-  // The data plane copies the agent's key into the shared row on the admin's device signature
-  // (op "share"); claw-auth never opens it. The key is sealed for the row's owner, so the admin
-  // adopting it becomes the owner (as re-connecting it would make them).
-  if (shared.ownerUserId !== requesterId) await sharedProviderCredentialRepository.updateFields(shared.id, { ownerUserId: requesterId });
+  // The data plane copies the agent's key into the shared row on the admin's passkey's
+  // approval; claw-auth never opens it. The key is sealed for the row's owner, so the admin
+  // adopting it becomes the owner with the new key (as re-connecting it would make them).
   const copied = await copyToShared({
     actor: { orgId: agent.orgId, userId: requesterId },
     from: agentCredentialScope(agent.orgId, agentId, shared.provider),
     sharedId: shared.id,
-    deviceSignature,
+    approval,
+    settings: { authType: raw.authType },
+    takesOver: true,
     create: () => Promise.reject(new Error("adopt fills an existing shared credential")),
   });
-  if (copied.status === "sign") {
-    ok(res, { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign });
+  if (copied.status === "approve") {
+    ok(res, { needsApproval: true, sharedId: copied.sharedId, share: copied.share });
     return;
   }
-  await sharedProviderCredentialRepository.updateFields(shared.id, { authType: raw.authType });
   await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, {
     model: raw.model,
     reasoningEffort: raw.reasoningEffort,

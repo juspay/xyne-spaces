@@ -40,3 +40,10 @@ describe("validateAgentModelConfig — fastModeProfile.modelSettings", () => {
     expect(validateAgentModelConfig({ fastModeProfile: { modelSettings: { temperature: 2 } } }).ok).toBe(false);
   });
 });
+
+describe("validateAgentModelConfig — tools", () => {
+  it("accepts a selection with slugs no tool is registered for", () => {
+    const custom = ["deep-research", "genius-analytics", "genius-investigation", "web-search"];
+    expect(validateAgentModelConfig({ tools: { custom }, modelSettings: { speed: "fast" } })).toEqual({ ok: true });
+  });
+});

@@ -20,7 +20,7 @@ import {
 import VespaClient from '../client/vespaClient';
 import { getErrorMessage } from '../utils';
 import config from '../config';
-import { YqlBuilder, type SlackFilters, type TicketFilters, type FileFilters, type MeetingFilters, type MailFilters, type CallFilters } from '../utils/YqlBuilder';
+import { YqlBuilder, type SlackFilters, type TicketFilters, type FileFilters, type MailFilters, type CallFilters } from '../utils/YqlBuilder';
 import {
   filterByNativeRank,
 } from '../utils/responseProcessor';
@@ -103,7 +103,6 @@ interface SearchOptions {
   slack?: SlackFilters;
   ticket?: TicketFilters;
   file?: FileFilters;
-  meeting?: MeetingFilters;
   mail?: MailFilters;
   call?: CallFilters;
   prefixBoostWeight?: number;
@@ -318,7 +317,6 @@ export class SearchService {
         slack = {},
         ticket = {},
         file = {},
-        meeting = {},
         mail = {},
         call = {},
         presentationSummary = DEFAULT_PRESENTATION_SUMMARY,
@@ -435,7 +433,7 @@ export class SearchService {
             yql: `select * from sources ${userSchema} where docId contains @personalizationUserId`,
             personalizationUserId: userId,
             hits: 1,
-          });
+          }, { workspaceId: effectiveWorkspaceId });
           const userDoc = lookup?.root?.children?.[0];
           channelWeights = userDoc?.fields?.channelWeights || {};
           userWeights = userDoc?.fields?.userWeights || {};
@@ -474,7 +472,6 @@ export class SearchService {
           slack,
           ticket,
           file,
-          meeting,
           userId,
           mail,
           call,
@@ -554,7 +551,7 @@ export class SearchService {
         {}
       );
       // Passes effectiveWorkspaceId to YqlBuilder, so the top-level `workspaceId contains
-      // @ws` guard bounds the `user`/`transcript` branches to the caller's workspace.
+      // @ws` guard bounds the `user` branch to the caller's workspace.
       // Those two branches carry no per-app guard of their own, so this is the only thing
       // scoping them; it defaults on and the Superposition flag exists to turn it off, not
       // to turn it on. A document ingested without a workspaceId will not match while this
@@ -565,7 +562,8 @@ export class SearchService {
         {}
       );
       const payload = buildPayload(useSemanticAnyway, enableWorkspaceFiltering ? effectiveWorkspaceId : undefined);
-      this.logger.info(`Payload: ${privateQuery ? '(private query, not logged)' : JSON.stringify(payload)}`);
+      // The payload holds what the user typed: its field names are logged, not their values.
+      this.logger.info(`Payload fields: ${Object.keys(payload).join(', ')}`);
       if (captureDebug) {
         captureDebug({
           stage: "exact",
@@ -576,7 +574,7 @@ export class SearchService {
 
       const totalStartTime = Date.now();
       const exactStartTime = Date.now();
-      let response = await this.vespa.search<VespaSearchResponse>(payload, { privateQuery });
+      let response = await this.vespa.search<VespaSearchResponse>(payload, { privateQuery, workspaceId: effectiveWorkspaceId });
       // Vespa may hold hashed values (encryption gateway): refill with plaintext before anything reads or highlights it.
       // Loaded lazily: a static import closes a cycle back to services/vespaSearch, which crashes the worker at startup.
       const { hydrateHitsFromDb } = await import('@/services/vespaSearch/hydrateHits');
@@ -739,7 +737,7 @@ export class SearchService {
         yql,
         hits: 0, // We only want grouping results, not individual docs
         timeout: '10s',
-      } as any);
+      } as any, { workspaceId });
 
       // Parse grouped results
       const tags: string[] = [];
@@ -793,7 +791,7 @@ export class SearchService {
       hits: opts.limit ?? 20,
       'ranking.profile': 'unranked',
       timeout: '5s',
-    } as any);
+    } as any, { workspaceId: opts.workspaceId });
     const hits: any[] = (response?.root as any)?.children ?? [];
     return hits
       .map((hit) => hit?.fields?.docId)

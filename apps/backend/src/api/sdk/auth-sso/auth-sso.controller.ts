@@ -16,7 +16,7 @@
  * - POST /api/sdk/auth/sso/poll     - Poll for authorization result (no auth required, rate limited)
  * - GET  /api/sdk/auth/sso/consent  - Redirects to the dashboard consent page
  * - GET  /api/sdk/auth/sso/status   - Get device auth status by user_code (session auth)
- * - POST /api/sdk/auth/sso/approve  - Approve/deny authorization (session auth)
+ * - POST /api/sdk/auth/sso/approve  - Approve/deny authorization (session auth, consent header)
  * - POST /api/sdk/auth/sso/refresh  - Trade a refresh token for a new session (no auth required, rate limited)
  * - POST /api/sdk/auth/sso/logout   - End the session a refresh token renews (no auth required, rate limited)
  */
@@ -40,6 +40,15 @@ const approveRequestSchema = z.object({
   userCode: z.string().min(1, 'userCode is required'),
   approved: z.boolean(),
 });
+
+/**
+ * Sent with a decision by the consent page and the desktop app. `/approve` acts on the caller's
+ * session alone, and the dashboard also makes requests with that session for artifact apps, whose
+ * code is not trusted. It forwards none of their headers but a fixed few, never this one
+ * (dashboard useArtifactRequestBridge.ts), and another site's page cannot send it past CORS, so a
+ * decision that carries it was not made by either.
+ */
+const SDK_SSO_CONSENT_HEADER = 'x-sdk-sso-consent';
 
 /** Name of the per-workspace session cookie `authMiddleware` reads. */
 const sessionCookieName = (workspaceId: string): string => `xyne_ws_${workspaceId}_token`;
@@ -297,10 +306,19 @@ export const status = controller(api.sdk.authSso.status, async (input) => {
 /**
  * POST /api/sdk/auth/sso/approve
  * Approve or deny the authorization request.
- * Requires user session - called by the consent page after user decision.
+ * Requires user session - called by the consent page after user decision, and by the desktop
+ * app when it signs the Spaces MCP in - and SDK_SSO_CONSENT_HEADER.
  */
 export const approve = controller(api.sdk.authSso.approve, async (input) => {
   try {
+    if (input.headers[SDK_SSO_CONSENT_HEADER] !== '1') {
+      logger.warn('[SDK-SSO] Decision without the consent header refused', { userId: input.user?.id });
+      throw new ContractError(403, {
+        error: 'access_denied',
+        message: 'Approve this sign-in from its Spaces sign-in page. If you are using the desktop app, update it and try again.',
+      });
+    }
+
     const { userCode, approved } = approveRequestSchema.parse(input.body);
     const user = input.user!;
 

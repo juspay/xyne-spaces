@@ -12,8 +12,9 @@ import {
   PencilSimpleIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import { RUN_TEXT_HIDDEN, type ScheduledJob } from "../../../../lib/types";
+import { RUN_TEXT_HIDDEN, runTaskText, type ScheduledJob } from "../../../../lib/types";
 import type { SpacesChannel } from "../../../../lib/api";
+import { passkeyFailureText } from "../../../../lib/chatFailure";
 import {
   approveScheduledJob,
   approvedScheduledJobIds,
@@ -25,6 +26,8 @@ import {
 } from "../../../../lib/api";
 import { useSnackbar } from "../../ui/Snackbar";
 import { humanizeCron } from "../../../../lib/humanizeCron";
+import { hasAnyMarker } from "../../../../lib/transit";
+import { SealedText } from "../../DevicesCard";
 
 interface Props {
   jobs: ScheduledJob[];
@@ -204,9 +207,11 @@ function JobCard({
   const { show: showSnackbar } = useSnackbar();
 
   const replyMode = job.replyMode ?? "thread";
+  /** A text this browser couldn't open: read-only, and the job can't be approved from what's on screen. */
+  const sealed = hasAnyMarker([job.task, job.context, job.label]);
 
   const [approving, setApproving] = useState(false);
-  /** Sign this job's delegation, so it runs while its owner is away (approveScheduledJob). */
+  /** Approve this job with the passkey, so it runs while its owner is away (approveScheduledJob). */
   const approve = async (target: ScheduledJob) => {
     setApproving(true);
     try {
@@ -214,7 +219,8 @@ function JobCard({
       approval.onApproved(target.id, true);
     } catch (err) {
       approval.onApproved(target.id, false);
-      showSnackbar({ variant: "error", title: err instanceof Error ? `Couldn't approve the job: ${err.message}` : "Couldn't approve the job" });
+      const title = passkeyFailureText(err, "Couldn't approve the job");
+      if (title) showSnackbar({ variant: "error", title });
     } finally {
       setApproving(false);
     }
@@ -438,9 +444,9 @@ function JobCard({
             ) : (
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-[14px] font-medium text-xyne-fg-primary">
-                  {job.label || job.task || RUN_TEXT_HIDDEN}
+                  {runTaskText(job.label || job.task || RUN_TEXT_HIDDEN)}
                 </span>
-                {canEditJob && (
+                {canEditJob && !hasAnyMarker(job.label) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -467,12 +473,12 @@ function JobCard({
           )}
           {/* task snippet when a label is set */}
           {job.label && (
-            <p className="mt-0.5 truncate text-[12px] text-xyne-fg-muted">{job.task ?? RUN_TEXT_HIDDEN}</p>
+            <p className="mt-0.5 truncate text-[12px] text-xyne-fg-muted">{runTaskText(job.task) ?? RUN_TEXT_HIDDEN}</p>
           )}
         </div>
         {/* Pause / resume + delete controls */}
         <div className="flex shrink-0 items-center gap-1">
-          {(isActive || isPaused) && approval.approved === false && job.task !== null && (
+          {(isActive || isPaused) && approval.approved === false && job.task !== null && !sealed && (
             <button
               type="button"
               onClick={() => void approve(job)}
@@ -505,7 +511,7 @@ function JobCard({
               <PlayIcon size={15} />
             </button>
           )}
-          {(isActive || isPaused) && (
+          {(canEditJob || job.status === "pending_approval") && (
             <button
               type="button"
               onClick={handleDelete}
@@ -523,7 +529,7 @@ function JobCard({
       <div className="flex flex-col gap-1.5 pl-11">
         <div className="flex items-center gap-1.5">
           <span className="text-[12px] text-xyne-fg-tertiary">prompt:</span>
-          {canEditJob && job.task !== null && !editingTask && (
+          {canEditJob && job.task !== null && !hasAnyMarker(job.task) && !editingTask && (
             <button
               type="button"
               onClick={() => {
@@ -573,7 +579,7 @@ function JobCard({
           </div>
         ) : (
           <p className="whitespace-pre-wrap break-words text-[12px] leading-snug text-xyne-fg-secondary">
-            {job.task ?? RUN_TEXT_HIDDEN}
+            <SealedText value={job.task}>{job.task ?? RUN_TEXT_HIDDEN}</SealedText>
           </p>
         )}
       </div>
@@ -709,11 +715,11 @@ function JobCard({
       <div className="flex flex-col gap-1.5 pl-11">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[12px] text-xyne-fg-tertiary">output:</span>
-          {/* A job set up from WhatsApp texts its owner back there; there is no
-              Spaces thread or channel to switch it to. */}
+          {/* A job set up from a chat Claw no longer answers in has no Spaces
+              thread or channel to switch it to. */}
           {replyMode === "whatsapp" ? (
             <span className="rounded-lg border border-xyne-border bg-xyne-surface px-2.5 py-1 text-[12px] text-xyne-fg-primary">
-              WhatsApp message to you
+              not sent: this chat is no longer supported
             </span>
           ) : (
           <div className="inline-flex overflow-hidden rounded-lg border border-xyne-border bg-xyne-surface">
@@ -789,12 +795,23 @@ export function ScheduledJobsTab({ jobs, onJobsChange, agentId, userId }: Props)
 
   const activeJobs = jobs.filter((j) => j.status === "active");
   const pausedJobs = jobs.filter((j) => j.status === "paused");
+  const waitingJobs = jobs.filter((j) => j.status === "pending_approval");
   const inactiveJobs = jobs.filter(
-    (j) => j.status !== "active" && j.status !== "paused",
+    (j) => !["active", "paused", "pending_approval"].includes(j.status),
   );
 
   return (
     <div className="flex flex-col gap-5 p-4">
+      {waitingJobs.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-xyne-fg-tertiary">
+            Waiting for approval on its card in Spaces
+          </p>
+          {waitingJobs.map((job) => (
+            <JobCard key={job.id} job={job} onUpdate={handleUpdate} onDelete={handleDelete} approval={approvalFor(job)} />
+          ))}
+        </section>
+      )}
       {activeJobs.length > 0 && (
         <section className="flex flex-col gap-2">
           <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-xyne-fg-tertiary">

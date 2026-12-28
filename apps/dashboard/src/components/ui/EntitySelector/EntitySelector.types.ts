@@ -92,6 +92,8 @@ export interface EntitySelectorProps {
   /** Optional: Show loading state in the dropdown */
   isLoading?: boolean;
 
+  emptyMessage?: string | undefined;
+
   /** Optional: Custom width for the trigger button. Default: 'auto' */
   width?: string;
 

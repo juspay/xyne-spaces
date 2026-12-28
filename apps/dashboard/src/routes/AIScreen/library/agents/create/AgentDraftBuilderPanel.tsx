@@ -42,7 +42,6 @@ function agentCardParams(flow: FlowDefinition): Record<string, unknown> | null {
     ...(toolSelection?.subagents ?? []),
     ...(toolSelection?.direct ?? []),
     ...(toolSelection?.custom ?? []),
-    ...(toolSelection?.gateway ?? []),
   ];
   const tools = selected.length > 0 ? selected : (agent.capabilities ?? []).map(c => c.id);
 
@@ -234,7 +233,6 @@ export function AgentDraftBuilderPanel({
             toolSelection: {
               subagents: draft.tools.subagents,
               direct: draft.tools.direct,
-              gateway: draft.tools.gateway,
               custom: draft.tools.custom,
               callableAgents: draft.tools.callableAgents,
             },

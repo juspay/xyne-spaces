@@ -1,5 +1,6 @@
 import { logger } from '@/utils/logger';
-import { readAgentDispatch } from '@/workflowsV2/agents/claw-provider';
+import { readAgentDispatch, withJsonResult } from '@/workflowsV2/agents/claw-provider';
+import { findStepNode, leafStepId, parseConfigOrNull } from '@/workflowsV2/utils';
 import { persistence, workflowRuntime } from '@/workflowsV2/runtime';
 import { asService } from './base';
 
@@ -92,12 +93,18 @@ export function resumeWorkflowClawCallback(
         return { kind: 'ignored', reason: 'superseded attempt' };
       }
 
+      // A JSON answer is saved as JSON, for a step that asked for one (withJsonResult).
+      const run = await persistence.getExecution(executionId);
+      const workflow = run ? await persistence.getWorkflow(run.workflowId) : null;
+      const step = findStepNode(parseConfigOrNull(workflow?.config ?? null), leafStepId(nodePath));
+      const answer = withJsonResult(payload, step?.['config']);
+
       // TODO(phase-10): a system resume path, so this does not depend on a
       // creator that may legitimately be absent.
       await workflowRuntime.resume(
         { userId: execution.createdBy ?? '', workspaceId: execution.workspaceId },
         executionId,
-        { data: { action: 'approve', data: payload }, nodePath },
+        { data: { action: 'approve', data: answer }, nodePath },
       );
 
       logger.info(

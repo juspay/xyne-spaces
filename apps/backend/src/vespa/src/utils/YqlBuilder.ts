@@ -8,7 +8,6 @@ import {
   userSchema,
   channelSchema,
   fileSchema,
-  samTranscriptSchema,
   mailSchema,
   appSchema,
   callSchema,
@@ -29,7 +28,7 @@ export const MATCH_TARGETS = {
 
 export type MatchTarget = keyof typeof MATCH_TARGETS;
 
-type AppName = 'chat' | 'ticket' | 'user' | 'file' | 'collection' | 'transcript' | 'mail' | 'xyneapp' | 'call';
+type AppName = 'chat' | 'ticket' | 'user' | 'file' | 'collection' | 'mail' | 'xyneapp' | 'call';
 
 const VESPA_MISSING_DYNAMIC_FIELD_VALUE = '__VESPA_MISSING__';
 
@@ -231,17 +230,6 @@ export interface FileFilters {
   projectId?: string[];
 }
 
-export interface MeetingFilters {
-  platform?: string[];
-  merchants?: string[];
-  type?: string[];
-  participants?: string[];
-  createdBefore?: string;
-  createdAfter?: string;
-  createdOn?: string;
-  createdRange?: string;
-}
-
 export interface MailFilters {
   userEmail?: string;
   channelId?: string[];
@@ -326,7 +314,6 @@ export class YqlBuilder {
     slackFilters: SlackFilters,
     ticketFilters: TicketFilters,
     fileFilters: FileFilters,
-    meetingFilters: MeetingFilters,
     userId: string,
     mailFilters: MailFilters = {},
     callFilters: CallFilters = {},
@@ -353,7 +340,6 @@ export class YqlBuilder {
     const params = new VespaQueryParams();
 
     //Build search condition
-    const isTranscriptOnly = apps.length === 1 && apps[0].toLowerCase() === 'transcript';
     const queryLength = query?.length ?? 0;
 
     // Whether the vector half of retrieval runs. `useSemanticAnyway` is the caller's
@@ -370,16 +356,6 @@ export class YqlBuilder {
         // searchrules.sr strips stopwords ("is", "the", ...) by default, which silently breaks a
         // phrase when a stopword sits mid-query. No nearestNeighbor / fuzzy — those broaden a match.
         whereConditions.push(userInputClause(undefined, 'grammar:"phrase"'));
-      } else if (isTranscriptOnly) {
-        // sam_transcript schema uses its own embedding fields; text_embeddings/chunk_embeddings don't exist on it
-        whereConditions.push(`(
-        ${userInputClause()}
-      or ({targetHits:${safeLimit}} nearestNeighbor(meetingSummary_embeddings, e))
-      or ({targetHits:${safeLimit}} nearestNeighbor(chapters_embeddings, e))
-      or ({targetHits:${safeLimit}} nearestNeighbor(actionItems_embeddings, e))
-      or ({targetHits:${safeLimit}} nearestNeighbor(others_embeddings, e))
-      or ({targetHits:${safeLimit}} nearestNeighbor(qna_embeddings, e))
-    )`);
       } else {
         // `lexicalClause` on both sides: the digit-token fix it carries is about how the lexical
         // half is parsed, so it must not depend on whether the vector half runs.
@@ -453,8 +429,8 @@ export class YqlBuilder {
     // control. The guard is built PER APP because the access-control fields differ
     // between schemas: referencing a field that exists in none of an app's schemas
     // makes Vespa reject the whole YQL (e.g. channelPermissions only exists on file).
-    // Open apps (user, transcript) have no per-user permission field in Vespa and
-    // are kept separate so the permission guard does not exclude their documents.
+    // The open app (user) has no per-user permission field in Vespa and
+    // is kept separate so the permission guard does not exclude their documents.
     const guardedParts: string[] = [];
     const openConditions: string[] = [];
 
@@ -504,10 +480,6 @@ export class YqlBuilder {
       openConditions.push(this.buildUserConditions());
     }
 
-    if (apps.some((a) => a.toLowerCase() === 'transcript')) {
-      openConditions.push(this.buildMeetingConditions(meetingFilters, params, userId));
-    }
-
     // Combine per-app guarded groups with open conditions.
     // Structure: ((chatConds) AND chatGuard) OR ((fileConds) AND fileGuard) OR (openConds)
     // Even if a filter injection creates extra OR branches inside an app's conditions,
@@ -522,7 +494,7 @@ export class YqlBuilder {
       whereConditions.push(`(${appConditionParts.join(' or ')})`);
     }
 
-    // Workspace isolation: also apply at top level to cover open conditions (user, transcript)
+    // Workspace isolation: also apply at top level to cover open conditions (user)
     if (workspaceId) {
       whereConditions.push(`workspaceId contains ${params.bind('workspaceId', workspaceId)}`);
     }
@@ -1304,83 +1276,6 @@ export class YqlBuilder {
    * Build YQL condition for collection search
    * Filters file documents where clId (collection ID) is not null/empty
   /**
-   * Build YQL condition for SAM Transcript search
-   * Applies to sam_transcript schema only
-   */
-  private buildMeetingConditions(filters: MeetingFilters, params: VespaQueryParams, userId?: string): string {
-    const conditions: string[] = [];
-
-    // DocType filter (always sam_transcript)
-    conditions.push(`docType contains "sam_transcript"`);
-
-    // Per-user ACL guard — restrict to meetings where the user has explicit access
-    if (userId) {
-      conditions.push(`permissions contains ${params.bind('permissions', userId)}`);
-    }
-
-    // Platform filter
-    if (filters.platform && filters.platform.length > 0) {
-      const platforms = filters.platform
-        .map((platform) => `platform contains ${params.bind('platform', platform.trim())}`)
-        .join(' or ');
-      conditions.push(`(${platforms})`);
-    }
-
-    // Merchants filter
-    if (filters.merchants && filters.merchants.length > 0) {
-      const merchantConditions = filters.merchants
-        .map((merchant) => `merchants contains ${params.bind('merchants', merchant.trim())}`)
-        .join(' or ');
-      conditions.push(`(${merchantConditions})`);
-    }
-
-    // Type filter
-    if (filters.type && filters.type.length > 0) {
-      const types = filters.type
-        .map((type) => `type contains ${params.bind('type', type.trim())}`)
-        .join(' or ');
-      conditions.push(`(${types})`);
-    }
-
-    // Participants filter
-    if (filters.participants && filters.participants.length > 0) {
-      const participantConditions = filters.participants
-        .map((participant) => `participants contains ${params.bind('participant', participant.trim())}`)
-        .join(' or ');
-      conditions.push(`(${participantConditions})`);
-    }
-
-    // Date filters
-    if (filters.createdBefore) {
-      const timestamp = parseDateToTimestamp(filters.createdBefore, 'start');
-      if (timestamp) conditions.push(`dateTime < ${timestamp}`);
-    }
-
-    if (filters.createdAfter) {
-      const timestamp = parseDateToTimestamp(filters.createdAfter, 'end');
-      if (timestamp) conditions.push(`dateTime > ${timestamp}`);
-    }
-
-    if (filters.createdOn) {
-      const rangeStart = parseDateToTimestamp(filters.createdOn, 'start');
-      const rangeEnd = parseDateToTimestamp(filters.createdOn, 'end');
-      if (rangeStart && rangeEnd) {
-        conditions.push(`(dateTime >= ${rangeStart} and dateTime <= ${rangeEnd})`);
-      }
-    }
-
-    // Time keyword filter (today, yesterday, this week, last 7 days, etc.)
-    if (filters.createdRange) {
-      const timeRange = parseTimeKeyword(filters.createdRange);
-      if (timeRange) {
-        conditions.push(`(dateTime >= ${timeRange.from} and dateTime <= ${timeRange.to})`);
-      }
-    }
-
-    return conditions.join(' and ');
-  }
-
-  /**
    * Build the YQL for searching the xyne-apps catalog (`app` schema).
    *
    * Standalone from the universal multi-source builder: apps have no per-user ACL
@@ -1495,7 +1390,6 @@ export class YqlBuilder {
       user: [userSchema],
       file: [fileSchema],
       collection: [fileSchema],
-      transcript: [samTranscriptSchema],
       mail: [mailSchema],
       xyneapp: [appSchema],
       call: [callSchema],

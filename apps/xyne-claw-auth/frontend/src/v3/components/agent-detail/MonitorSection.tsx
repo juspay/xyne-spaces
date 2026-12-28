@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { closeLostRuns, getAgentRunHealth, type AgentRunHealth, type InflightState, type RunSource } from "../../../lib/api";
-import { RUN_TEXT_HIDDEN, runTaskText } from "../../../lib/types";
+import { RUN_TEXT_HIDDEN, runErrorText, runTaskText } from "../../../lib/types";
 import { useSnackbar } from "../ui/Snackbar";
 import { RunDetailDialog, SOURCE_LABEL, StatusPill, fmtMs } from "./RunDetailDialog";
 
@@ -370,7 +370,7 @@ export function MonitorSection({ slug }: { slug: string }) {
               empty="No failures in this window."
               rows={reasons.map((r) => [
                 <span key="n" className="font-mono text-xyne-error-fg">{r.n}×</span>,
-                <span key="e" className="break-words text-xyne-fg-primary">{r.error}</span>,
+                <span key="e" className="break-words text-xyne-fg-primary">{runErrorText(r.error)}</span>,
                 ago(r.lastAt),
               ])}
             />

@@ -13,6 +13,7 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
+import { eventReader, sealEvent } from "./channel-events.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields } from "../repositories/agentRunRepository.js";
 import { runAs } from "../acl/principal.js";
@@ -20,9 +21,12 @@ import { agentPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER, agentConversationId } from "./agent-owned-run.js";
 import { resolveAgentProviderConfigs } from "./agent-provider-config.js";
 import { consumeAlreadyOpenStream } from "./consume-claw-stream.js";
+import { PLATFORM_TEXT } from "./transit.js";
+import { revealForDelivery, storedAnswer } from "./reveal-answer.js";
 import { errMsg } from "./errors.js";
 import { attachSlotSession, getSlotOwner, refreshSlot, releaseSlot, tryAcquireSlot } from "./message-queue.js";
 import { cancelRun, interruptRun, openRunStream, type RunControlResult } from "./run-control.js";
+import { sealHeld } from "./data-plane.js";
 import { setSession } from "./session-context.js";
 import { findAgentInstall, type SpacesAgentInstall } from "./spaces-agent-client.js";
 
@@ -34,6 +38,7 @@ const PING_MS = 15_000;
 const STEER_WAIT_MS = 20_000;
 const CANCEL_WAIT_MS = 5_000;
 const POLL_MS = 250;
+// Lenient on purpose: a label also drops a malformed ref marker, never shows it.
 const MARKER = /⟦ref:[^⟧]*⟧/g;
 
 type Agent = Awaited<ReturnType<typeof prisma.agent.findMany>>[number];
@@ -49,7 +54,7 @@ export async function agentInWorkspace(
   const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
   const inWorkspace = [];
   for (const candidate of candidates) {
-    const install = await findAgentInstall(candidate.id, workspaceId).catch(() => null);
+    const install = await findAgentInstall(candidate.id, workspaceId);
     if (install) inWorkspace.push({ agent: candidate, install });
   }
   const found = inWorkspace[0];
@@ -63,10 +68,10 @@ const Target = z.object({
   workspaceId: z.string().trim().min(1),
   conversationKey: z.string().min(1).max(200),
 });
-const TurnBody = Target.extend({ message: z.string().trim().min(1).max(8000), context: z.string().max(60_000).optional() });
+const TurnBody = Target.extend({ message: z.string().trim().min(1).max(8000), context: z.string().max(60_000).optional(), clawRunAgent: z.string().max(8192).optional() });
 const ToolFrame = z.object({ toolName: z.string(), status: z.enum(["running", "completed"]).catch("completed"), isError: z.boolean().optional() });
 
-const progressChannel = (sessionId: string) => `claw:agent-conv:${sessionId}`;
+const progressChannel = (sessionId: string) => `sealed:claw:agent-conv:${sessionId}`;
 /** The newest turn of the conversation: an older one still waiting for the slot gives up. */
 const latestKey = (conversationId: string, agentSlug: string) => `claw:agent-conv:latest:${conversationId}:${agentSlug}`;
 /** When Stop/Reset last ran: a turn that arrived before it and is still waiting must not start. */
@@ -155,7 +160,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
     return;
   }
   const arrivedAt = Date.now();
-  const { agentSlug, workspaceId, conversationKey, message, context } = parsed.data;
+  const { agentSlug, workspaceId, conversationKey, message, context, clawRunAgent } = parsed.data;
   const found = await agentInWorkspace(agentSlug, workspaceId);
   if (!found.ok) {
     res.status(found.status).json({ error: found.error });
@@ -201,7 +206,13 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
       await attachSlotSession(conversationId, agent.slug, sessionId);
       // Subscribed before the run starts so no reply text is missed, whichever pod the data plane posts to.
       const early: string[] = [];
-      sub.on("message", (_channel: string, delta: string) => (open ? send("text", { delta }) : early.push(delta)));
+      const readEvent = eventReader();
+      sub.on("message", (channel: string, raw: string) => {
+        const delta = readEvent<string>(channel, raw);
+        if (delta === undefined) return;
+        if (open) send("text", { delta });
+        else early.push(delta);
+      });
       try {
         await sub.subscribe(progressChannel(sessionId));
       } catch (err) {
@@ -209,6 +220,8 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
         res.status(503).json({ error: "redis unavailable" });
         return;
       }
+      // The message is held text of this conversation: the session, the run and the queues carry its marker, which the data plane fills for the run.
+      const [task] = await sealHeld({ orgId: agent.orgId, userId: AGENT_RUN_USER, agentId: agent.id, conversationId }, [message], "held");
       // Before dispatch: the MCP listing reads it to serve Spaces as the agent's bot (routes/mcp.ts resolveAppModeSwap).
       const bot = { clawAgentId: agent.id, workspaceId };
       await setSession(sessionId, {
@@ -219,7 +232,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
         channelName: "",
         conversationId,
         workspaceId,
-        task: message,
+        task: task!,
         agentId: agent.id,
         agentOrgId: agent.orgId,
         agentSlug: agent.slug,
@@ -238,7 +251,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
           sessionId,
           agentSlug: agent.slug,
           orgId: agent.orgId,
-          task: message,
+          task: task!,
           eventType: AGENT_CONVERSATION_EVENT,
           conversationId,
           workspaceId,
@@ -249,7 +262,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
           ...(providerOrder.length > 1 ? { providerOrder } : {}),
           progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/agent-conversation/${sessionId}/progress`,
         },
-        { userId: AGENT_RUN_USER, signal: abort.signal },
+        { userId: AGENT_RUN_USER, signal: abort.signal, spacesAgent: clawRunAgent },
       );
       if (!opened.ok) {
         log.warn(`[agent-conversation] run refused session=${sessionId} status=${opened.status}: ${opened.error.slice(0, 300)}`);
@@ -260,7 +273,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
       if (await cancelledSince(conversationId, agent.slug, arrivedAt)) void cancelRun(sessionId, AGENT_RUN_USER).catch(() => {});
       // The turn's user row is written here (not by start-run) so the answer can be parented to it, as dailyBrief does.
       const userMessage = await chatMessageRepository
-        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "user", content: message, status: "completed", orgId: agent.orgId })
+        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "user", content: opened.task, status: "completed", orgId: agent.orgId })
         .catch(() => null);
 
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
@@ -282,22 +295,29 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
           if (tool.success) send("tool", { name: tool.data.toolName, status: tool.data.status, ...(tool.data.isError ? { isError: true } : {}) });
         },
       });
-      const done = out.result;
+      const done = out.result && (await storedAnswer(sessionId, out.result));
       if (!done) {
         // run-control already failed the run row (postBrokenSseTerminalCallback).
         log.warn(`[agent-conversation] stream ended without done session=${sessionId}: ${out.errorReason ?? "-"}`);
         send("error", { message: "the run ended without a result" });
         return;
       }
+      const shown = await revealForDelivery(sessionId, done).catch((err: unknown) => {
+        log.warn(`[agent-conversation] answer reveal failed session=${sessionId}: ${errMsg(err)}`);
+        return null;
+      });
       const text = typeof done["result"] === "string" ? done["result"] : undefined;
+      const shownText = typeof shown?.["result"] === "string" ? shown["result"] : undefined;
       const error = done.status === "completed" ? undefined : typeof done["error"] === "string" ? done["error"] : done.status;
-      send("done", { status: done.status, ...(text ? { text } : {}), ...(error ? { error } : {}) });
+      // Never the stored markers as the reply: the run is still stored and closed below.
+      if (shown) send("done", { status: done.status, ...(shownText ? { text: shownText } : {}), ...(error ? { error } : {}) });
+      else send("error", { message: "the answer could not be opened" });
       settled = true;
       open = false;
       res.end();
       // Nothing else finalizes an SSE run: close it as services/dailyBrief.ts does.
       const answer = await chatMessageRepository
-        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "assistant", content: text ?? error ?? "", status: done.status, orgId: agent.orgId, parentId: userMessage?.id ?? null })
+        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "assistant", content: text ?? (error ? PLATFORM_TEXT.runFailed : ""), status: done.status, orgId: agent.orgId, parentId: userMessage?.id ?? null })
         .catch(() => null);
       await agentRunRepository
         .finalize(sessionId, {
@@ -357,7 +377,7 @@ export async function relayAgentConversationProgress(sessionId: string, body: un
   if (typeof delta === "string" && delta) {
     // Awaited, so the data plane's next post can't overtake this one through another pod.
     await redis()
-      .publish(progressChannel(sessionId), delta)
+      .publish(progressChannel(sessionId), sealEvent(progressChannel(sessionId), delta))
       .catch((err) => log.warn(`[agent-conversation] relay publish failed session=${sessionId}: ${errMsg(err)}`));
   }
 }

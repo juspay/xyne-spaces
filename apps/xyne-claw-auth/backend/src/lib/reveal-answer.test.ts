@@ -8,7 +8,7 @@ vi.mock("./data-plane.js", () => ({ revealRefs, dataPlaneRunFor, isTransitRun })
 vi.mock("./data-plane-reply.js", () => ({ takeUnfinished }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
 
-const { revealAnswer, revealAnswerBody, revealProgressBody, finishAnswer } = await import("./reveal-answer.js");
+const { revealAnswer, revealAnswerBody, revealForDelivery, storedAnswer, SEALED_REPLY, RUN_CUT_OFF } = await import("./reveal-answer.js");
 
 const A = "r_00000000000000000000000a";
 const T = "r_00000000000000000000000b";
@@ -48,52 +48,41 @@ describe("revealAnswer", () => {
 
   it("answers 503 on a result route when the data plane fails, so the runtime retries", async () => {
     revealRefs.mockRejectedValue(new Error("down"));
-    const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), locals: {} };
     const next = vi.fn();
     await revealAnswerBody({ body: { sessionId: "s", result: m(A) }, params: {} } as never, res as never, next);
     expect(res.status).toHaveBeenCalledWith(503);
     expect(next).not.toHaveBeenCalled();
   });
-});
 
-describe("revealProgressBody", () => {
-  it("fills the tool card's arguments and result; nothing else in the body", async () => {
-    revealRefs.mockResolvedValue({ [A]: "login bug", [T]: "PROJ-1 broken" });
-    const body = { sessionId: "s", toolLabel: m(A), toolInvocation: { toolName: "jira__search", args: { query: m(A), limit: 5 }, result: m(T) } };
+  it("on a result route, keeps the body as it came and puts the revealed copy beside it", async () => {
+    revealRefs.mockResolvedValue({ [A]: "The answer" });
+    const req = { body: { sessionId: "s", status: "completed", result: m(A) }, params: {} };
+    const res = { locals: {} as Record<string, unknown> };
     const next = vi.fn();
-    await revealProgressBody({ body } as never, {} as never, next);
-    expect(body.toolInvocation).toEqual({ toolName: "jira__search", args: { query: "login bug", limit: 5 }, result: "PROJ-1 broken" });
-    expect(body.toolLabel).toBe(m(A));
-    expect(next).toHaveBeenCalled();
-  });
-
-  it("never holds progress up: on a data-plane failure the card keeps its markers", async () => {
-    revealRefs.mockRejectedValue(new Error("down"));
-    const card = { toolName: "x", result: m(T) };
-    const body = { sessionId: "s", toolInvocation: card };
-    const next = vi.fn();
-    await revealProgressBody({ body } as never, {} as never, next);
-    expect(body.toolInvocation).toEqual(card);
+    await revealAnswerBody(req as never, res as never, next);
+    expect(req.body.result).toBe(m(A));
+    expect(res.locals["delivered"]).toEqual({ ...req.body, result: "The answer" });
     expect(next).toHaveBeenCalled();
   });
 });
 
-describe("finishAnswer", () => {
+describe("revealForDelivery", () => {
   it("never takes an answer down to nothing, in its result or its parts", async () => {
     revealRefs.mockResolvedValue({});
     const payload = { sessionId: "s", parts: [{ type: "text", id: "1:0", text: m(T) }] };
-    expect(await finishAnswer("s", payload)).toEqual(payload);
+    expect(await revealForDelivery("s", payload)).toEqual(payload);
   });
 
   it("keeps an answer it couldn't open as it came, rather than posting it empty", async () => {
     dataPlaneRunFor.mockResolvedValue(null);
     const payload = { sessionId: "s", result: m(A) };
-    expect(await finishAnswer("s", payload)).toEqual(payload);
+    expect(await revealForDelivery("s", payload)).toEqual(payload);
   });
 
   it("takes a tool result the model quoted out of the answer: it isn't revealed, and the card keeps its marker", async () => {
     revealRefs.mockResolvedValue({ [A]: "The answer" });
-    const out = await finishAnswer("s", {
+    const out = await revealForDelivery("s", {
       sessionId: "s",
       result: `${m(A)} ${m(T)}`,
       parts: [{ type: "text", id: "1:0", text: `${m(A)} ${m(T)}` }],
@@ -107,9 +96,15 @@ describe("finishAnswer", () => {
     });
   });
 
+  it("never delivers a copilot reply's marker: what it quoted stays sealed", async () => {
+    revealRefs.mockResolvedValue({ [A]: "Shipped" });
+    const out = await revealForDelivery("s", { sessionId: "s", result: "", pendingResponses: [{ responseId: "1", message: m(A) }, { responseId: "2", message: m(T) }] });
+    expect(out).toMatchObject({ pendingResponses: [{ responseId: "1", message: "Shipped" }, { responseId: "2", message: SEALED_REPLY }] });
+  });
+
   it("checks the filled answer's citations against the filled cards and the session's tokens", async () => {
     revealRefs.mockResolvedValue({ [A]: "Login breaks [clf-call_1#1], fixed in [clf-old#2], see [clf-made_up#9].", [T]: "[clf-call_1#1] PROJ-1 broken" });
-    const out = await finishAnswer("s", {
+    const out = await revealForDelivery("s", {
       sessionId: "s",
       result: m(A),
       parts: [{ type: "text", id: "1:0", text: m(A) }, { type: "tool", id: "t1" }],
@@ -123,7 +118,7 @@ describe("finishAnswer", () => {
 
   it("leaves a result without citationTokens as the runtime sent it", async () => {
     const payload = { sessionId: "s", result: "see [clf-made_up#9]" };
-    expect(await finishAnswer("s", payload)).toBe(payload);
+    expect(await revealForDelivery("s", payload)).toBe(payload);
   });
 });
 
@@ -131,32 +126,50 @@ describe("a stopped run's answer", () => {
   it("keeps the words the user saw for the block that never finished", async () => {
     revealRefs.mockResolvedValue({ [A]: "First paragraph.", [T]: "Half of a sen" });
     takeUnfinished.mockResolvedValueOnce([{ kind: "reasoning", partId: "2:0", text: "thinking" }, { kind: "text", partId: "2:1", text: m(T) }] as never);
-    const out = await finishAnswer("s", { sessionId: "s", status: "cancelled", result: m(A), parts: [{ type: "text", id: "1:0", text: m(A) }] });
-    expect(out.result).toBe("First paragraph.\n\nHalf of a sen");
-    expect(out.parts).toEqual([
-      { type: "text", id: "1:0", text: "First paragraph." },
+    const stored = await storedAnswer("s", { sessionId: "s", status: "cancelled", result: m(A), parts: [{ type: "text", id: "1:0", text: m(A) }] });
+    expect(stored.result).toBe(`${m(A)}\n\n${m(T)}`);
+    expect(stored.parts).toEqual([
+      { type: "text", id: "1:0", text: m(A) },
       { type: "reasoning", id: "2:0", text: "thinking" },
-      { type: "text", id: "2:1", text: "Half of a sen" },
+      { type: "text", id: "2:1", text: m(T) },
     ]);
+    expect((await revealForDelivery("s", stored)).result).toBe("First paragraph.\n\nHalf of a sen");
   });
 
   it("is untouched for a completed run", async () => {
     const payload = { sessionId: "s", status: "completed", result: "done" };
-    expect(await finishAnswer("s", payload)).toBe(payload);
+    expect(await storedAnswer("s", payload)).toBe(payload);
     expect(takeUnfinished).not.toHaveBeenCalled();
   });
 });
 
 describe("a transit run", () => {
-  it("keeps its answer and cards as markers for the browser to open", async () => {
+  it("delivers its answer as stored, markers for the browser to open", async () => {
     isTransitRun.mockResolvedValue(true as never);
     const payload = { sessionId: "s", status: "completed", result: m(A), citationTokens: [] };
-    expect(await finishAnswer("s", payload)).toBe(payload);
-    const card = { toolInvocation: { result: m(T) }, sessionId: "s" };
-    const next = vi.fn();
-    await revealProgressBody({ body: card } as never, {} as never, next);
-    expect(card.toolInvocation).toEqual({ result: m(T) });
+    expect(await revealForDelivery("s", payload)).toBe(payload);
     expect(revealRefs).not.toHaveBeenCalled();
     isTransitRun.mockResolvedValue(false as never);
+  });
+});
+
+describe("an answer whose run is gone", () => {
+  it("says it was cut off in Spaces; a browser still gets the markers it can open, and plain text passes", async () => {
+    dataPlaneRunFor.mockResolvedValue(undefined);
+    const answer = { status: "completed", result: `Here: ${m(A)}`, parts: [{ type: "text", text: m(A) }] };
+    expect(await revealForDelivery("s", answer, { keepFiles: true })).toEqual({ status: "completed", result: RUN_CUT_OFF, parts: [] });
+    const copilot = { result: "", pendingResponses: [{ responseId: "1", message: m(A) }, { responseId: "2", message: "ok" }], twinDelivery: { message: m(A) } };
+    expect(await revealForDelivery("s", copilot, { keepFiles: true })).toEqual({ result: "", pendingResponses: [{ responseId: "1", message: RUN_CUT_OFF }, { responseId: "2", message: "ok" }] });
+    const plan = { result: "", pendingPlan: { title: m(A), todos: [{ id: "1", title: m(A) }] }, pendingQuestions: [{ questionId: "q", question: m(A) }] };
+    expect(await revealForDelivery("s", plan, { keepFiles: true })).toEqual({ result: RUN_CUT_OFF });
+    // The run is there, but the data plane opened only the title.
+    dataPlaneRunFor.mockResolvedValue({ runId: "r" });
+    revealRefs.mockResolvedValue(new Map([[A, "Title"]]));
+    const half = { result: "", pendingPlan: { title: m(A), todos: [{ id: "1", title: m(T) }] } };
+    expect(await revealForDelivery("s", half, { keepFiles: true })).toEqual({ result: RUN_CUT_OFF });
+    expect(await revealForDelivery("s", { ...half, result: "See below." }, { keepFiles: true })).toEqual({ result: `See below.\n\n${RUN_CUT_OFF}` });
+    dataPlaneRunFor.mockResolvedValue(undefined);
+    expect(await revealForDelivery("s", answer)).toEqual(answer);
+    expect(await revealForDelivery("s", { result: "plain" }, { keepFiles: true })).toEqual({ result: "plain" });
   });
 });

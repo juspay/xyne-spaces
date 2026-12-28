@@ -80,7 +80,6 @@ function normalize(selection: ToolboxSelection): SubagentSelection {
     subagents: selection.subagents,
     direct: selection.direct,
     custom: selection.custom,
-    gateway: selection.gateway ?? [],
   };
 }
 

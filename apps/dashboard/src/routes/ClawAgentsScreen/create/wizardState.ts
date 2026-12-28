@@ -74,7 +74,7 @@ export const INITIAL_WIZARD_STATE: WizardState = {
   slugManual: false,
   systemPrompt: '',
   aiIntent: '',
-  tools: { subagents: [], direct: [], custom: [], gateway: [], callableAgents: [] },
+  tools: { subagents: [], direct: [], custom: [], callableAgents: [] },
   researchAgentProductId: '',
   researchAgentRepositoryId: '',
   selectedSkillIds: [],

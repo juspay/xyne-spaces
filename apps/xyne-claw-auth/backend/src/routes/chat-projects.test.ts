@@ -66,15 +66,34 @@ vi.mock("../repositories/index.js", async () => {
 
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  createTraceId: () => "trace",
 }));
 
 import { runAs, type Principal } from "../acl/principal.js";
+const { MARKER, storeText } = vi.hoisted(() => {
+  const MARKER = `⟦text:t_${"a".repeat(24)}⟧`;
+  return { MARKER, storeText: vi.fn(async () => ({ marker: MARKER })) };
+});
+vi.mock("../lib/data-plane.js", () => ({ storeText }));
+// texts.ts's TextInput; its textSource without the service lookup (a browser's string is refused there).
+vi.mock("./texts.js", async () => {
+  const { z } = await import("zod");
+  return {
+    TextInput: z.union([z.string(), z.object({ box: z.record(z.string(), z.unknown()), deviceSignature: z.string() }).strict()]),
+    textSource: (req: Request, input: unknown) => ({
+      source: typeof input === "string" ? { plain: input, reason: req.headers["x-platform"] === "mobile" ? "mobile" : "agent-create-api" } : input,
+    }),
+  };
+});
+
+import { prisma } from "../db.js";
 
 const CANONICAL = "user-canonical";
 const SPACES_ALIAS = "user-spaces-alias";
 const ORG = "org-1";
 
 interface CallOptions {
+  platform?: string;
   userId?: string | null;
   spacesUserId?: string;
   orgId?: string | null;
@@ -105,7 +124,7 @@ async function requestJson(
       method,
       url,
       originalUrl: url,
-      headers: {},
+      headers: options.platform ? { "x-platform": options.platform } : {},
       body: options.body ?? {},
       query: {},
     } as unknown as Request;
@@ -329,6 +348,7 @@ describe("chat project routes", () => {
   describe("full CRUD lifecycle", () => {
     it("creates, lists, reads, updates and deletes", async () => {
       const created = await requestJson("POST", "/chat/projects", {
+        platform: "mobile",
         body: {
           name: "  Research  ",
           icon: "flask",
@@ -339,10 +359,18 @@ describe("chat project routes", () => {
         },
       });
       expect(created.status).toBe(201);
+      // The text is put at the data plane; the column holds its marker.
+      expect(storeText).toHaveBeenCalledWith(
+        { orgId: ORG, userId: CANONICAL },
+        "project-instructions",
+        { orgId: ORG, projectId: created.body["data"]["id"], ownerUserId: CANONICAL },
+        { plain: "Cite sources.", reason: "mobile" },
+        { base: undefined },
+      );
       expect(created.body["data"]).toMatchObject({
         name: "Research",
         icon: "flask",
-        instructions: "Cite sources.",
+        instructions: MARKER,
         instructionsEnabled: true,
         spacesProjectId: "spaces-proj-9",
         defaultAgentSlug: "assistant",
@@ -366,7 +394,7 @@ describe("chat project routes", () => {
       expect(patched.status).toBe(200);
       expect(patched.body["data"]).toMatchObject({ name: "Research v2", instructionsEnabled: false });
       // A PATCH writes only what it was sent.
-      expect(patched.body["data"]["instructions"]).toBe("Cite sources.");
+      expect(patched.body["data"]["instructions"]).toBe(MARKER);
 
       const deleted = await requestJson("DELETE", `/chat/projects/${id}`);
       expect(deleted.status).toBe(200);
@@ -541,6 +569,16 @@ describe("chat project routes", () => {
     it("rejects an over-long name", async () => {
       const got = await requestJson("POST", "/chat/projects", { body: { name: "x".repeat(121) } });
       expect(got.status).toBe(400);
+    });
+
+    it("makes a sealed project with the intake's row id, and needs one", async () => {
+      const sealed = { box: { keyId: "k" }, deviceSignature: "sig" };
+      expect((await requestJson("POST", "/chat/projects", { body: { name: "Sealed", instructions: sealed } })).status).toBe(400);
+      const id = `c${"b".repeat(24)}`;
+      const got = await requestJson("POST", "/chat/projects", { body: { id, name: "Sealed", instructions: sealed } });
+      expect(got.status).toBe(201);
+      expect(got.body["data"]).toMatchObject({ id, instructions: MARKER });
+      expect(storeText).toHaveBeenLastCalledWith(expect.anything(), "project-instructions", expect.objectContaining({ projectId: id }), sealed, { base: undefined });
     });
 
     it("rejects instructions over the cap", async () => {

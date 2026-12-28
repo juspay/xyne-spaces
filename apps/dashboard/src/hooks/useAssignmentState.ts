@@ -2,9 +2,11 @@ import { useAuth } from './useAuth';
 import { useSelf } from './useUsers';
 import { useCachedQuery } from './useCachedQuery';
 import { queries } from '../zero/queries';
-import type { UserAssignmentState } from '@xyne/shared';
+import { getAssignmentAvailability } from '@xyne/shared';
+import type { AssignmentAvailability, UserAssignmentState } from '@xyne/shared';
 interface UseCurrentUserAssignmentStateReturn {
   isCurrentlyUnavailable: boolean;
+  availability: AssignmentAvailability;
   unavailableUntil: number | undefined;
   isLoading: boolean;
   userGroupId: string | null;
@@ -18,9 +20,8 @@ export const useCurrentUserAssignmentState = (): UseCurrentUserAssignmentStateRe
   const currentUser = useSelf();
 
   const assignmentUnavailableUntil = currentUser?.assignmentUnavailableUntil as number | undefined;
-  const isCurrentlyUnavailable = assignmentUnavailableUntil
-    ? assignmentUnavailableUntil > Date.now()
-    : false;
+  const availability = getAssignmentAvailability(assignmentUnavailableUntil);
+  const isCurrentlyUnavailable = availability !== 'ONLINE';
 
   // Fetch assignment states using Zero query (for all groups the user belongs to)
   const [allStates] = useCachedQuery(
@@ -42,6 +43,7 @@ export const useCurrentUserAssignmentState = (): UseCurrentUserAssignmentStateRe
 
   return {
     isCurrentlyUnavailable,
+    availability,
     unavailableUntil: assignmentUnavailableUntil,
     isLoading: false, // Zero queries don't expose isLoading, but they're synchronous
     userGroupId: primaryUserGroupId,

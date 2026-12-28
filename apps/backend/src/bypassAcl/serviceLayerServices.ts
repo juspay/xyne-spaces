@@ -217,6 +217,28 @@ export async function findLiveWorkspaceAccessRowsAcrossWorkspaces(
 }
 
 /**
+ * Relocated from services/authSessionService.ts's isLiveWorkspaceLogin. The workspace login's row, when it is
+ * active, of `workspaceId`, and on a live session. Asked by the encryption service, so no tenant context is open.
+ */
+export async function findLiveWorkspaceLogin(
+  workspaceAccessId: string,
+  workspaceId: string,
+  liveSession: { status: AuthSessionStatus; refreshTokenExpiry: { gt: Date } },
+): Promise<{ id: string } | null> {
+  return asService(
+    ['AuthSessionWorkspaceAccess', 'AuthSession'],
+    'transit key owner in workspace: whether this workspace login is live',
+    'encryption-service',
+    workspaceId,
+    async () =>
+      await db.authSessionWorkspaceAccess.findFirst({
+        where: { id: workspaceAccessId, workspaceId, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
+        select: { id: true },
+      }),
+  );
+}
+
+/**
  * Relocated from services/bookmarkReminderService.ts's queue worker. The reminder's own
  * workspace, as the user who set it: deliver one user's reminder.
  */

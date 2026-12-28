@@ -15,6 +15,7 @@ import {
 import {
   PENDING_AUTH_COOKIE,
   XYNE_LAST_WORKSPACE_COOKIE,
+  CLAW_API_URL,
   REFRESH_SESSION_URL,
 } from '@/src/utils/apiCookieHeader';
 import {
@@ -161,8 +162,9 @@ async function injectCookiesFromResponseUnsafe(
 
     if (names.length > 0 && isCurrent()) {
       try {
-        // `xs` is path-scoped to the refresh endpoint, so the origin alone does not list it.
+        // `xs` and the Claw cookie are path-scoped, so the origin alone does not list them.
         const cookies = {
+          ...(await CookieManager.get(CLAW_API_URL)),
           ...(await CookieManager.get(origin)),
           ...(names.includes(DASHBOARD_REFRESH_COOKIE_NAME)
             ? await CookieManager.get(REFRESH_SESSION_URL)

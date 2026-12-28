@@ -1,7 +1,7 @@
 /**
  * rawScope() against a real Postgres. For every table with a rule, the raw filter must be valid SQL and
- * count what Prisma's own rules count; only agent_runs has rows here, so that is the one table whose
- * rows are compared. The callers are people and an agent's own run. CI has no Postgres, so this runs
+ * count what Prisma's own rules count; agent_runs and the prompt versions of an agent (a table scoped by
+ * its parent) have rows here. The callers are people and an agent's own run. CI has no Postgres, so this runs
  * by hand on a throwaway database that has claw-auth's schema (its rows stay there):
  *   ACL_TEST_DATABASE_URL=postgresql://user@127.0.0.1:PORT/db npx vitest run src/acl/raw-scope.integration.test.ts
  * Skipped without it.
@@ -86,6 +86,61 @@ describe.skipIf(!DB_URL)("rawScope on a real Postgres", () => {
     });
     expect(opened).toEqual(["a1", "agent-helper", "b1"]);
     expect(await runAs(person(b, org1), runs)).toEqual(["b1"]);
+  });
+
+  describe("a table scoped by its parent (an agent's prompt versions)", () => {
+    const agentIn = (orgId: string) => `${orgId}-agent`;
+    const version = (agentId: string, n: number) => ({ agentId, version: n, systemPrompt: "p" });
+    const versions = () => prisma.agentPromptVersion.findMany({ orderBy: { version: "asc" } }).then((rows) => rows.map((r) => [r.agentId, r.version]));
+
+    beforeAll(async () => {
+      for (const [userId, orgId] of [[a, org1], [c, org2]] as const) {
+        await prisma.organization.create({ data: { id: orgId, name: orgId, createdBy: userId } });
+        await prisma.user.create({ data: { id: userId, orgId, email: `${userId}@example.test`, name: userId } });
+        await runAs(person(userId, orgId), async () => {
+          await prisma.agent.create({ data: { id: agentIn(orgId), orgId, slug: "helper", name: "Helper", systemPrompt: "p", ownerUserId: userId } });
+          await prisma.agentPromptVersion.create({ data: version(agentIn(orgId), 1) });
+        });
+      }
+    });
+
+    it("shows each org its own, the same through raw SQL", async () => {
+      for (const [userId, orgId] of [[a, org1], [c, org2]] as const) {
+        await runAs(person(userId, orgId), async () => {
+          expect(await versions()).toEqual([[agentIn(orgId), 1]]);
+          expect(await raw("AgentPromptVersion")).toBe(1);
+        });
+      }
+    });
+
+    it("refuses another org's parent, alone and in both kinds of transaction", async () => {
+      await runAs(person(a, org1), async () => {
+        const bad = () => ({ data: version(agentIn(org2), 9) });
+        await expect(prisma.agentPromptVersion.create(bad())).rejects.toThrow(/^acl:/);
+        await expect(prisma.$transaction([prisma.agentPromptVersion.create({ data: version(agentIn(org1), 9) }), prisma.agentPromptVersion.create(bad())])).rejects.toThrow(/^acl:/);
+        await expect(prisma.$transaction((tx) => tx.agentPromptVersion.create(bad()))).rejects.toThrow(/^acl:/);
+        // The refused batch wrote nothing.
+        expect(await versions()).toEqual([[agentIn(org1), 1]]);
+        expect(await prisma.agentPromptVersion.updateMany({ where: { agentId: agentIn(org2) }, data: { note: "x" } })).toEqual({ count: 0 });
+      });
+    });
+
+    it("takes a parent made in the same transaction, and undoes both together", async () => {
+      await runAs(person(a, org1), async () => {
+        const clone = (id: string) => ({ data: { id, orgId: org1, slug: id, name: id, systemPrompt: "p", ownerUserId: a } });
+        await prisma.$transaction(async (tx) => {
+          await tx.agent.create(clone(`${t}-clone`));
+          await tx.agentPromptVersion.create({ data: version(`${t}-clone`, 1) });
+        });
+        expect(await prisma.agentPromptVersion.count({ where: { agentId: `${t}-clone` } })).toBe(1);
+        await expect(prisma.$transaction(async (tx) => {
+          await tx.agent.create(clone(`${t}-undone`));
+          await tx.agentPromptVersion.create({ data: version(`${t}-undone`, 1) });
+          throw new Error("undo");
+        })).rejects.toThrow("undo");
+        expect(await prisma.agent.count({ where: { id: `${t}-undone` } })).toBe(0);
+      });
+    });
   });
 
   it("refuses a query nobody is acting for", async () => {

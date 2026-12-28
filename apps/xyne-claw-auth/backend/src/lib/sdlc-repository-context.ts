@@ -10,7 +10,7 @@ import { SpacesApiError, spacesFetch } from "xyne-claw-shared/mcp/xyne-spaces-cl
 import { agentRequestRepository } from "../repositories/index.js";
 import { writeAuditLog } from "./audit.js";
 import { serviceAuthHeaders, serviceSigningConfigured } from "./service-assertion.js";
-import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/shared/crypto/canvasBlob";
+import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/crypto/canvasBlob";
 import { decryptCanvasBlob } from "../services/canvasContent.js";
 
 const log = createLogger("sdlc-repository-context");
@@ -288,6 +288,7 @@ export async function linkSdlcHubSkill(channelId: string, userId: string, skillI
     orgId: skill.orgId,
   });
   await writeAuditLog({
+    orgId: skill.orgId,
     actorUserId: skill.ownerUserId,
     eventType: "REQUEST_CREATED",
     targetId: skill.id,

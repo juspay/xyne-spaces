@@ -1,3 +1,4 @@
+import { requestPath } from "../lib/request-path.js";
 import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
@@ -5,13 +6,15 @@ import { internalFetch } from "../lib/safe-fetch.js";
 import { resolveWorkspaceOrg } from "../lib/spaces-mapping.js";
 import { HttpError } from "../lib/http.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
-import { authenticateCaller } from "../lib/service-assertion.js";
+import { authenticateCaller, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { CLAW_SESSION_HEADER, CLAW_SESSION_PATH, clawSessionToken } from "../lib/spaces-session.js";
 import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
 import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegation.js";
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
+import { keepPersonBotNote } from "../lib/spaces-agent-client.js";
 import { prisma } from "../db.js";
 import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
-import { activeOrgOfUser, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { activeOrgOfUser, runOrg, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { runEnded } from "../lib/run-ended.js";
 
@@ -68,7 +71,7 @@ async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: s
   if (run.uid === AGENT_RUN_USER) return runPrincipal(run);
   const person = remembered(req, run.uid) ?? (orgId ? ((await userPrincipal(run.uid, orgId)) as PersonPrincipal) : undefined);
   if (!person) return remember(req, await runPrincipal(run));
-  const org = orgId ?? person.orgId;
+  const org = runOrg(run, orgId ?? person.orgId);
   return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug, ...(run.ws ? { workspaceId: run.ws } : {}) });
 }
 
@@ -82,7 +85,7 @@ async function enterBuilt(req: Request, res: Response, next: NextFunction, build
   try {
     principal = await build();
   } catch (err) {
-    log.warn(`[require-auth] building the principal failed ${req.method} ${req.originalUrl ?? req.url}:`, err instanceof Error ? err.message : err);
+    log.warn(`[require-auth] building the principal failed ${req.method} ${requestPath(req)}:`, err instanceof Error ? err.message : err);
     res.setHeader("Retry-After", "1");
     res.status(503).json({ success: false, error: "Authentication service unavailable", code: "AUTH_UPSTREAM_UNAVAILABLE" });
     return;
@@ -155,7 +158,7 @@ interface VerifiedSpacesIdentity {
  * Strip inbound org-context and Spaces-identity headers so a client can NEVER
  * inject them. `x-org-id` / `x-user-role` are derived SERVER-SIDE (by
  * `attachOrgContext` on a verified session); the `x-spaces-*` headers are stamped
- * only by VERIFIED branches below (cookie /me success, a delegation token or a run
+ * only by VERIFIED branches below (session /me success, a delegation token or a run
  * token, via stampVerifiedIdentity). A client supplying any of them is attempting
  * to spoof identity/org context.
  *
@@ -181,7 +184,7 @@ function stripClientOrgHeaders(req: Request): void {
 // without this each layer would re-fetch /me for the same request.
 const SPACES_IDENTITY = Symbol("spacesIdentity");
 
-/** Identity lookups are on the hot path of every cookie-authed request, so the
+/** Identity lookups are on the hot path of every signed-in request, so the
  *  budget stays short. Env-tunable because the right value depends on how
  *  loaded the Spaces pods are, and raising it should not need a code change. */
 const SPACES_ME_TIMEOUT_MS = Math.max(
@@ -239,17 +242,22 @@ export async function signedInUserId(req: Request): Promise<string | undefined |
   }
 }
 
-async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdentity> {
-  const cookie = req.headers.cookie;
-  if (!cookie) return { kind: "anonymous" };
-  const workspaceId = headerValue(req, "x-workspace-id");
+/** Whether a 401/403 from Spaces is its refusal of the user's token (it carries a `code`), not of the caller. */
+async function refusedTheUser(res: Response_): Promise<boolean> {
+  const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+  return typeof body?.code === "string" && body.code.length > 0;
+}
 
-  // Spaces checks the session cookie; claw-auth only passes it on.
+async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdentity> {
+  // The caller's Claw session token (lib/spaces-session.ts): Spaces checks it and says who it names.
+  const clawSession = clawSessionToken(req);
+  if (!clawSession) return { kind: "anonymous" };
+
   let res: Response_;
   try {
-    res = await internalFetch(`${CONFIG.spacesInternalUrl}/api/auth/me`, {
+    res = await internalFetch(`${CONFIG.spacesInternalUrl}${CLAW_SESSION_PATH}`, {
       method: "GET",
-      headers: { cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
+      headers: { [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", "GET", CLAW_SESSION_PATH) },
       signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),
     });
   } catch (err) {
@@ -260,7 +268,15 @@ async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdenti
   }
 
   // Only 401/403 is Spaces saying "not you"; any other failure (5xx, 429) leaves it unknown.
-  if (res.status === 401 || res.status === 403) return { kind: "anonymous" };
+  if (res.status === 401 || res.status === 403) {
+    // Spaces first checks claw-auth's own assertion, and refuses that without a `code` (a key not
+    // yet known to it, say). That says nothing about the user.
+    if (!(await refusedTheUser(res))) {
+      log.warn(`[require-auth] ${CLAW_SESSION_PATH} refused claw-auth's assertion (${res.status})`);
+      return { kind: "unavailable", reason: "service_assertion_refused" };
+    }
+    return { kind: "anonymous" };
+  }
   if (!res.ok) {
     log.warn(`[require-auth] /api/auth/me upstream ${res.status}`);
     return { kind: "unavailable", reason: `upstream_${res.status}` };
@@ -269,6 +285,8 @@ async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdenti
   const me = SpacesMe.safeParse(await res.json().catch(() => null)).data;
   if (!me) return { kind: "anonymous" };
   const { id, workspaceId: activeWorkspaceId, memberId } = me.user;
+  // The runs this person starts here act as the workspace's agents (lib/bot-notes.ts).
+  if (activeWorkspaceId) void keepPersonBotNote(clawSession, activeWorkspaceId);
   return {
     kind: "user",
     userId: id,
@@ -307,7 +325,7 @@ function headerValue(req: Request, name: string): string | undefined {
 /**
  * Stamp a VERIFIED Spaces session identity onto the request: the canonical Claw
  * id in `x-user-id`, the raw workspace identity retained on the `x-spaces-*` side
- * headers, then phase-1 org context. Call only after the cookie session has been
+ * headers, then phase-1 org context. Call only after the session has been
  * authenticated by Spaces /api/auth/me — from here on the `x-spaces-*` headers
  * are server-asserted (entry stripping removed any client-supplied copies).
  * Resolution failures degrade to the raw Spaces id rather than breaking the
@@ -323,7 +341,7 @@ async function stampVerifiedIdentity(
   const userId = identity?.userId;
   if (!userId) return true;
   let known = true;
-  // /auth/me has already authenticated the cookie and selected its active
+  // /auth/me has already authenticated the session and selected its active
   // workspace. Use that verified value—not the inbound header—to resolve the
   // workspace-scoped source identity to the canonical Claw user.
   let clawUserId: string | undefined;
@@ -374,7 +392,7 @@ async function enterSession(
  * "no Claw account": the session is fine (not 401), and the dashboard words every 403 its own way.
  */
 function denyNotLinked(req: Request, res: Response, spacesUserId: string): void {
-  log.warn(`[require-auth] no Claw user for Spaces user ${spacesUserId}: ${req.method} ${req.originalUrl ?? req.url} refused`);
+  log.warn(`[require-auth] no Claw user for Spaces user ${spacesUserId}: ${req.method} ${requestPath(req)} refused`);
   res.status(409).json({
     success: false,
     error: "Your account isn't linked to Claw yet. Try again in a minute; if it keeps happening, contact your admin.",
@@ -412,6 +430,15 @@ async function verifiedDelegation(req: Request, raw: string): Promise<Delegation
   return outcome;
 }
 
+/** The person Spaces' delegation on this request names (and its workspace, when it names one); why not, when it has no valid one. */
+export async function delegatedPerson(req: Request): Promise<{ spacesUserId: string; workspaceId?: string } | "rejected" | "unavailable"> {
+  const raw = headerValue(req, DELEGATION_HEADER);
+  const delegation = raw ? await verifiedDelegation(req, raw) : "missing";
+  if (typeof delegation !== "string") return delegation;
+  log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
+  return delegation === "unavailable" ? "unavailable" : "rejected";
+}
+
 /**
  * Identity from a signed token, or undefined when the request carries none.
  *
@@ -428,7 +455,7 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
   if (delegationRaw) {
     const delegation = await verifiedDelegation(req, delegationRaw);
     if (typeof delegation === "string") {
-      log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
+      log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${requestPath(req)}`);
       return delegation === "unavailable" ? "unavailable" : "rejected";
     }
     clearUserPin(req);
@@ -462,7 +489,7 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
  * Express middleware that verifies the caller's identity.
  *
  * Accepts auth via (in priority order):
- * 1. Spaces backend auth middleware via /api/auth/me (cookie-based)
+ * 1. The Claw session token, checked by Spaces (/api/auth/me)
  * 2. A Spaces delegation token (`x-spaces-delegation`, Spaces-signed, per user
  *    and action). The user comes from the token only.
  * 3. A service assertion (lib/service-assertion.ts) from the runtime or Spaces,
@@ -477,7 +504,7 @@ export async function requireAuth(
   next: NextFunction,
 ): Promise<void> {
   stripClientOrgHeaders(req);
-  // 1. Verify browser cookies through Spaces backend auth middleware.
+  // 1. The Claw session token, checked by Spaces.
   const identity = await resolveSpacesIdentity(req);
   const spacesIdentity = identity.kind === "user" ? identity : undefined;
   const userId = spacesIdentity?.userId;
@@ -548,13 +575,13 @@ async function enterAgentRun(req: Request, res: Response, next: NextFunction, ma
   }
   const run = verifySessionToken(headerValue(req, "x-session-token") ?? "");
   if (typeof run === "string") {
-    log.warn(`[require-agent-run] run token rejected (${run}) ${req.method} ${req.originalUrl ?? req.url}`);
+    log.warn(`[require-agent-run] run token rejected (${run}) ${req.method} ${requestPath(req)}`);
     res.status(401).json({ success: false, error: "Run token required" });
     return;
   }
   try {
     if (!mayHaveEnded && (await runEnded(run))) {
-      log.warn(`[require-agent-run] run token rejected (run-ended) ${req.method} ${req.originalUrl ?? req.url}`);
+      log.warn(`[require-agent-run] run token rejected (run-ended) ${req.method} ${requestPath(req)}`);
       res.status(401).json({ success: false, error: "Run token required" });
       return;
     }
@@ -609,7 +636,7 @@ export function requireResultToken(getSessionId: (req: Request) => string | stri
 }
 
 /**
- * Stricter form of requireAuth: ONLY accepts verified browser-cookie auth.
+ * Stricter form of requireAuth: ONLY accepts a verified Claw session token.
  * Rejects service assertions and run tokens.
  *
  * Use this on routes whose semantics are "act on behalf of *this specific

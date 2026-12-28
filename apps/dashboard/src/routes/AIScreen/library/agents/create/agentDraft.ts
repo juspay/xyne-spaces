@@ -11,7 +11,6 @@ interface ConfigShape {
     subagents?: unknown;
     direct?: unknown;
     custom?: unknown;
-    gateway?: unknown;
     callableAgents?: unknown;
   };
   product_id?: unknown;
@@ -25,9 +24,8 @@ export function readToolSelection(config: Record<string, unknown>): AgentToolbox
   const tools = (config as ConfigShape).tools ?? {};
   return {
     subagents: strings(tools.subagents),
-    direct: strings(tools.direct),
+    direct: strings(tools.direct).filter(key => !key.startsWith('gateway:')),
     custom: strings(tools.custom),
-    gateway: strings(tools.gateway),
     callableAgents: strings(tools.callableAgents),
   };
 }

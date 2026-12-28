@@ -178,6 +178,8 @@ export const channels = route('/channels', {
       reShareConfirmed: z.unknown().optional(),
       shareOperationId: z.unknown().optional(),
       note: z.unknown().optional(),
+      /** The sealed messages' text, as the sharer's browser opened it. */
+      contents: z.array(z.object({ id: z.string(), text: unreadableString() })).optional(),
     }),
     response: z.object({
       conversationId: z.string(),

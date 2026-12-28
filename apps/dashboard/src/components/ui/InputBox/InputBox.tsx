@@ -1368,12 +1368,16 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
         // The voice "shimmer" highlight is a transient editor-only decoration that
         // auto-clears after ~1.4s; strip it across the doc so a quick send can't bake
         // the orange highlight (a <span class="voice-shimmer">) into the sent message.
-        if (editor.schema.marks['voiceShimmer']) {
-          editor
-            .chain()
-            .setTextSelection({ from: 0, to: editor.state.doc.content.size })
-            .unsetMark('voiceShimmer')
-            .run();
+        // Removed on the transaction, not via a select-all + unsetMark: that left the
+        // whole message selected (highlighted blue) for as long as the send took.
+        const voiceShimmer = editor.schema.marks['voiceShimmer'];
+        if (
+          voiceShimmer &&
+          editor.state.doc.rangeHasMark(0, editor.state.doc.content.size, voiceShimmer)
+        ) {
+          editor.view.dispatch(
+            editor.state.tr.removeMark(0, editor.state.doc.content.size, voiceShimmer),
+          );
         }
 
         // Flush pending debounced content update before sending so that

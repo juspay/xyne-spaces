@@ -1,6 +1,8 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The device's key lives in IndexedDB in a browser; here it is one in-memory slot.
+const code = vi.hoisted(() => ({ prompt: vi.fn() }));
+vi.mock("./code-dialog", () => ({ promptForCode: code.prompt }));
 const held = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("./util", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./util")>()),
@@ -15,7 +17,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, delegationSignature, DELEGATION_SECONDS, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
+const { cardRunSignature, cardValuesHash, credentialPlace, CredentialPlaceError, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
   await import("./device");
 
 let publicKey: CryptoKey;
@@ -177,6 +179,23 @@ describe("prepareChatTurn", () => {
     expect(commands).not.toHaveBeenCalled();
   });
 
+  it("with the intake given, asks nothing, seals, and signs for the conversation and agent named", async () => {
+    const fetch = intakeFetch(200);
+    const intake = { keyId: "k1", publicKey: intakeKey, org: "o", user: "u", agent: "a" };
+    const { headers, sealedTask } = await prepareChatTurn({ clawApiBase: "https://claw.test", slug: "helper", conversationId: "app_x", text: "summarise", transitKey: "key.abc", intake, fetch });
+    expect(fetch).not.toHaveBeenCalled();
+    const payload = await opened(headers["x-claw-device-signature"]!);
+    expect(payload).toMatchObject({ conversation: "app_x", agent: "helper", transitKey: "key.abc", intakeKey, sealedTask: Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(sealedTask!.sealed, "base64url"))).toString("hex") });
+    expect(payload).not.toHaveProperty("task");
+    const device = held.value;
+    held.value = undefined;
+    try {
+      await expect(prepareChatTurn({ clawApiBase: "https://claw.test", slug: "helper", conversationId: "app_x", text: "summarise", intake, fetch })).rejects.toMatchObject({ reason: "device-not-approved" });
+    } finally {
+      held.value = device;
+    }
+  });
+
   it("names the local model picked for the turn", async () => {
     const fetch = intakeFetch(200);
     await turn("picked", "hello", fetch, { localProvider: "local-harness:codex-cli" });
@@ -201,6 +220,11 @@ describe("messageRunSignature", () => {
   it("names the agent when given one (the approve-and-run button)", async () => {
     const payload = await opened(await messageRunSignature("conv", "msg", "app-1"));
     expect(payload).toMatchObject({ message: "msg", agent: "app-1" });
+  });
+
+  it("names the command the message is, only when it is one", async () => {
+    expect(await opened(await messageRunSignature("conv", "msg", undefined, "/clear"))).toMatchObject({ message: "msg", command: "/clear" });
+    expect(await opened(await messageRunSignature("conv", "msg"))).not.toHaveProperty("command");
   });
 
   it("names the conversation and the message, never a task", async () => {
@@ -234,14 +258,175 @@ describe("cardRunSignature", () => {
   });
 });
 
-// The data plane stores a scheduled job's approval only with an end at most 90 days ahead.
-describe("delegationSignature", () => {
-  it("names the job's agent, task and when the approval ends: 90 days from now", async () => {
+// A passkey approves each of these every time; the device key, which signs silently, never does.
+describe("deviceClient: what needs a passkey", () => {
+  const user = { name: "ana@example.com" };
+  const attestation = new TextEncoder().encode("new-passkey");
+  const calls: { op: string; body: Record<string, unknown> }[] = [];
+  const signed: string[] = [];
+  let passkeys: string[];
+  let register: Record<string, unknown>;
+
+  /** claw-auth and the data plane: a challenge bound to what the request asks for. */
+  const reply = async (op: string, body: Record<string, unknown>): Promise<[number, unknown]> => {
+    if (op === "list") return [200, { passkeys: passkeys.map((id) => ({ id, name: "", createdAt: 1 })), devices: [], delegations: [] }];
+    if (op === "register") return [200, register];
+    if (op === "sandbox-repos-change") return [200, { profiles: [] }];
+    if (op !== "challenge") return [200, {}];
+    const purpose = body["purpose"] as string;
+    if (purpose === "register") return [200, { challenge: "cmVnaXN0ZXI" }];
+    if (!passkeys.length) return [409, "no-passkey"];
+    const bound = body["passkey"] ?? (body["target"] ? undefined : await sha256Hex(canonicalJson(body["delegation"] ?? body["share"])));
+    const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", ...(body["action"] ? [body["action"] as string] : []), body["target"] as string];
+    return [200, { challenge: await boundChallenge(purpose as "add-passkey", approved, "n"), nonce: "n", credentialIds: passkeys }];
+  };
+  beforeEach(() => {
+    calls.length = signed.length = 0;
+    passkeys = ["b2xk"];
+    register = { passkeyId: "bmV3" };
+    code.prompt.mockReset();
+    const bytes = (s: string) => new TextEncoder().encode(s).buffer;
+    vi.stubGlobal("location", { hostname: "claw.test" });
+    vi.stubGlobal("PublicKeyCredential", class {});
+    vi.stubGlobal("navigator", {
+      userAgent: "Chrome/1 Mac OS X",
+      credentials: {
+        create: vi.fn(async () => ({ id: "bmV3", response: { clientDataJSON: bytes("c"), attestationObject: attestation.buffer } })),
+        get: vi.fn(async ({ publicKey: p }: { publicKey: { challenge: Uint8Array } }) => {
+          signed.push(Buffer.from(p.challenge).toString("base64url"));
+          return { id: "b2xk", response: { clientDataJSON: bytes("c"), authenticatorData: bytes("a"), signature: bytes("s") } };
+        }),
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const [op, body] = [url.split("/").pop()!, JSON.parse(String(init.body)) as Record<string, unknown>];
+      calls.push({ op, body });
+      const [status, data] = await reply(op, body);
+      return new Response(JSON.stringify(status === 200 ? { success: true, data } : { success: false, error: data }), { status });
+    }));
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+  const sent = (op: string) => calls.filter((c) => c.op === op).map((c) => c.body);
+  const vouch = vi.fn(async (_challenge: string, _passkey: string) => "vouch");
+  const client = () => deviceClient("https://claw.test/devices", vouch);
+
+  it("a scheduled job: its agent, task, workspace and an end 90 days from now", async () => {
     const now = Math.floor(Date.now() / 1000);
-    const payload = await opened(await delegationSignature({ agentId: "agent-1", jobId: "job-1", task: "digest" }));
-    expect(payload).toMatchObject({ op: "delegate", agent: "agent-1", job: "job-1", task: await sha256Hex("digest") });
-    expect(payload["until"]).toBeGreaterThanOrEqual(now + DELEGATION_SECONDS);
-    expect(payload["until"]).toBeLessThanOrEqual(now + DELEGATION_SECONDS + 5);
+    await client().delegate(user, { agentId: "agent-1", jobId: "job-1", task: "digest", workspaceId: "ws1" });
+    const [body] = sent("delegate") as [{ delegation: Record<string, number>; challenge: string; deviceSignature?: string }];
+    expect(body.delegation).toMatchObject({ agent: "agent-1", job: "job-1", task: await sha256Hex("digest"), workspace: "ws1" });
+    expect(body.delegation["until"]).toBeGreaterThanOrEqual(now + DELEGATION_SECONDS);
+    expect(body.delegation["until"]).toBeLessThanOrEqual(now + DELEGATION_SECONDS + 5);
     expect(DELEGATION_SECONDS).toBeLessThan(90 * 24 * 3600);
+    expect(body).not.toHaveProperty("deviceSignature");
+    expect(signed).toEqual([await boundChallenge("delegate", [await sha256Hex(canonicalJson(body.delegation))], "n")]);
+  });
+
+  it("a connection, which ends too", async () => {
+    await client().delegateConnection(user, { server: "github", feature: "app-connectors" });
+    expect(sent("delegate-connection")[0]).toMatchObject({ delegation: { server: "github", feature: "app-connectors", until: expect.any(Number) }, challenge: signed[0] });
+  });
+
+  it("sharing a key: the one on screen, to the shared key made for it", async () => {
+    const from = credentialPlace.agentKey("agent-5", "claude");
+    const share = { from: "creds/agent/claude", fromAgent: "agent-5", to: "creds/shared/sh-1" };
+    const approval = await client().approveShare(user, from, { needsApproval: true, sharedId: "sh-1", share });
+    expect(sent("challenge")).toEqual([{ purpose: "share", share }]);
+    expect(signed).toEqual([await boundChallenge("share", [await sha256Hex(canonicalJson(share))], "n")]);
+    expect(approval).toMatchObject({ challenge: signed[0], assertion: { id: "b2xk" } });
+  });
+
+  it("asks for no passkey when the reply to a share names another key", async () => {
+    const from = credentialPlace.agentKey("agent-5", "claude");
+    const share = { from: "creds/agent/claude", fromAgent: "agent-5", to: "creds/shared/sh-1" };
+    for (const other of [{ ...share, from: "creds/user/claude" }, { ...share, fromAgent: "agent-6" }, { ...share, to: "creds/shared/sh-2" }]) {
+      await expect(client().approveShare(user, from, { needsApproval: true, sharedId: "sh-1", share: other })).rejects.toThrow(CredentialPlaceError);
+    }
+    expect(calls).toEqual([]);
+    expect(signed).toEqual([]);
+  });
+
+  it("says so when this browser can't use a passkey to share a key", async () => {
+    vi.stubGlobal("PublicKeyCredential", undefined);
+    const share = { from: "creds/user/claude", to: "creds/shared/sh-1" };
+    await expect(client().approveShare(user, credentialPlace.userKey("claude"), { needsApproval: true, sharedId: "sh-1", share })).rejects.toMatchObject({ reason: "passkeys-unsupported" });
+  });
+
+  it("another passkey, by the hash of its attestation, skipping those the user has", async () => {
+    await client().addPasskey(user);
+    const hash = Buffer.from(await crypto.subtle.digest("SHA-256", attestation)).toString("hex");
+    expect(signed).toEqual([await boundChallenge("add-passkey", [hash], "n")]);
+    expect(sent("register")[0]).toMatchObject({ credential: { id: "bmV3" }, approval: { challenge: signed[0] } });
+    expect(vi.mocked(navigator.credentials.create).mock.calls[0]![0]!.publicKey!.excludeCredentials).toHaveLength(1);
+    expect(vouch).not.toHaveBeenCalled();
+  });
+
+  it("removing one, and an admin's reset of a member's", async () => {
+    await client().removePasskey(user, "b2xk");
+    expect(sent("revoke")[0]).toMatchObject({ passkeyId: "b2xk", challenge: await boundChallenge("remove-passkey", ["b2xk"], "n") });
+    await client().resetPasskeys(user, "org-1", "claw-user-2");
+    expect(sent("passkeys-reset")[0]).toMatchObject({ target: "claw-user-2", challenge: await boundChallenge("passkeys-reset", ["org-1", "claw-user-2"], "n") });
+  });
+
+  it("a sandbox profile, with its template and every repo; and its removal", async () => {
+    const target = "app app-template github.com/acme/a github.com/acme/b";
+    await client().addSandboxRepos(user, "org-1", { profile: "app", template: "app-template", repos: ["github.com/acme/b", "github.com/acme/a", "github.com/acme/b"] });
+    expect(sent("challenge")[0]).toEqual({ purpose: "org-admin", action: "sandbox-repo-add", target });
+    expect(sent("sandbox-repos-change")[0]).toMatchObject({ action: "sandbox-repo-add", target, challenge: signed[0] });
+    await client().removeSandboxRepos(user, "org-1", "app");
+    expect(sent("sandbox-repos-change")[1]).toMatchObject({ action: "sandbox-repo-remove", target: "app", challenge: signed[1] });
+    expect(signed).toEqual([
+      await boundChallenge("org-admin", ["org-1", "sandbox-repo-add", target], "n"),
+      await boundChallenge("org-admin", ["org-1", "sandbox-repo-remove", "app"], "n"),
+    ]);
+  });
+
+  it("a connector's address, for the org the admin approves it in", async () => {
+    const target = "acme https://mcp.acme.example";
+    const header = await client().connectorAddressPasskey(user, "org-1", target);
+    expect(sent("challenge")).toEqual([{ purpose: "org-address", action: "mcp-connector-approve", target }]);
+    expect(signed).toEqual([await boundChallenge("org-address", ["org-1", "mcp-connector-approve", target], "n")]);
+    expect(JSON.parse(Buffer.from(header, "base64url").toString())).toMatchObject({ challenge: signed[0], assertion: { id: "b2xk" } });
+    // The data plane's challenge names org-1, so for another org nothing is signed.
+    await expect(client().connectorAddressPasskey(user, "org-2", target)).rejects.toMatchObject({ reason: "challenge-not-bound" });
+    expect(signed).toHaveLength(1);
+  });
+
+  it("each revoke names the one thing it ends", async () => {
+    const cases = [
+      [{ deviceId: "dev_1" }, "device:dev_1"],
+      [{ delegationId: "dlg_1" }, "delegation:dlg_1"],
+      [{ server: "github", feature: "app-connectors" }, "connection:github:app-connectors"],
+      [{ all: true }, "all"],
+    ] as const;
+    for (const [ending, target] of cases) {
+      await client().revoke(user, ending);
+      const challenge = await boundChallenge("revoke", [target], "n");
+      expect(sent("challenge").at(-1)).toEqual({ purpose: "revoke", target });
+      expect(sent("revoke").at(-1)).toMatchObject({ target, challenge });
+      expect(signed.at(-1)).toBe(challenge);
+    }
+  });
+
+  it("a revoke with no passkey left sets none up", async () => {
+    passkeys = [];
+    await client().revoke(user, { all: true });
+    expect(calls.map((c) => c.op)).toEqual(["challenge"]);
+  });
+
+  it("a first passkey is vouched for by its hash, then waits for the emailed code", async () => {
+    passkeys = [];
+    register = { emailCode: { id: "enr_1", sentTo: "an***@example.com" } };
+    code.prompt.mockImplementation(async (p: { sentTo: string; confirm: (c: string) => Promise<void>; resend: () => Promise<void> }) => {
+      expect(p.sentTo).toBe("an***@example.com");
+      await p.resend();
+      await p.confirm("123456");
+      passkeys = ["bmV3"];
+    });
+    await client().delegateConnection(user, { server: "github", feature: "app-connectors" });
+    const hash = Buffer.from(await crypto.subtle.digest("SHA-256", attestation)).toString("hex");
+    expect(vouch).toHaveBeenCalledWith("cmVnaXN0ZXI", hash);
+    expect(calls.map((c) => c.op)).toEqual(["challenge", "challenge", "register", "register-resend", "register-confirm", "challenge", "delegate-connection"]);
+    expect(sent("register-confirm")[0]).toEqual({ id: "enr_1", code: "123456" });
   });
 });

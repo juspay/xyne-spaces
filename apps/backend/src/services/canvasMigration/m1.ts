@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import pLimit from 'p-limit';
 import { Prisma } from '@prisma/client';
-import { isEncryptedBlob, stateHash, type CanvasBlob, type CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, stateHash, type CanvasBlob, type CanvasMigratingMarker } from '@xyne/crypto/canvasBlob';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import {
   countCanvasMigrationLeft,

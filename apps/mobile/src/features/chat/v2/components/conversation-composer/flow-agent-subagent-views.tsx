@@ -5,6 +5,7 @@ import { useCSSVariable } from 'uniwind';
 
 import type { SubagentDef, SubagentSource } from '@/src/services/claw/clawSubagentsTypes';
 import type { Integration } from '@/src/services/claw/clawToolsTypes';
+import { sealedOr } from '@/src/utils/flowAgentUtils';
 import {
   SUBAGENT_RISK_LABEL,
   integrationLabelForServerType,
@@ -225,7 +226,7 @@ export const SubagentDetailView = ({
 }): ReactElement => {
   const iconColor = useCSSVariable('--color-foreground') as string;
   const description = detail?.description?.trim() || item.description;
-  const instructions = detail?.systemPrompt?.trim() ?? '';
+  const instructions = sealedOr(detail?.systemPrompt?.trim() ?? '');
   const paramName = detail?.paramName?.trim() || 'question';
   const paramDescription = detail?.paramDescription?.trim() ?? '';
   const mcpLabel = integrationLabelForServerType(

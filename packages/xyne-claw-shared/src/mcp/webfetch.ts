@@ -8,7 +8,8 @@
  * filled URL and on every redirect hop. Jev, the model judge, runs before the call in the runtime
  * (xyne-claw mcp.ts), through the data plane's classifier lane, which fills the URL's markers.
  *
- * Pipeline: `fetch → linkedom DOM → Mozilla Readability → Turndown`.
+ * Pipeline: `fetch → linkedom DOM → Mozilla Readability → Turndown`, all after the fetch in a
+ * process of its own with limits (reader/), so other calls go on while a page is read.
  * Linkedom replaces the heavier jsdom (~50 transitive deps, ~30MB install)
  * with a lean DOM (~5 deps, ~2MB) that's API-compatible with the bits
  * Readability and Turndown actually use. Keeps the container image small
@@ -17,11 +18,9 @@
 
  */
 
-import { Readability } from "@mozilla/readability";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { parseHTML } from "linkedom";
-import TurndownService from "turndown";
 import { createLogger } from "../logger.js";
+import { readPage } from "../reader/index.js";
 import { checkWebEgress } from "../tools/web-egress-guard.js";
 import { errMsg } from "./errors.js";
 import { safeFetch } from "./safe-fetch.js";
@@ -49,6 +48,10 @@ const HIGH_LIMIT_FETCH_TIMEOUT_MS = 60_000;
 // the stream at the cap.
 const DOWNLOAD_MAX_BYTES = 5 * 1024 * 1024;
 const HIGH_LIMIT_DOWNLOAD_MAX_BYTES = 25 * 1024 * 1024;
+// Larger HTML than this, or a page that runs into the reader's limits, comes back as plain text.
+const MAX_CONVERTED_CHARS = DOWNLOAD_MAX_BYTES;
+const NOT_CONVERTED =
+  "[WARNING: this page could not be converted to markdown (usually too large or complex), so its links and formatting are missing. Its plain text follows.]";
 const MAX_QUERY_FRAGMENT_CHARS = 128;
 const MAX_PARAM_VALUE_CHARS = 50;
 // Run of base64 / base64url alphabet that's long enough to fit a meaningful
@@ -84,6 +87,12 @@ async function readBodyCapped(response: Response, maxBytes: number): Promise<{ t
   if (hitCap && buf.byteLength > maxBytes) buf = buf.subarray(0, maxBytes);
   // `fatal: false` decoder: a cap can land mid-UTF-8-sequence; replace, don't throw.
   return { text: new TextDecoder("utf-8", { fatal: false }).decode(buf), hitCap };
+}
+
+/** The page as markdown, or as plain text (and a `note`) when it is too large or runs into the reader's limits. */
+async function readHtml(html: string, signal: AbortSignal | undefined): Promise<{ text: string; note?: string }> {
+  const { text, markdown } = await readPage(html, { convert: html.length <= MAX_CONVERTED_CHARS, ...(signal ? { signal } : {}) });
+  return markdown === undefined ? { text, note: NOT_CONVERTED } : { text: markdown };
 }
 
 /**
@@ -133,7 +142,7 @@ async function refused(url: string): Promise<string | null> {
 
 async function handleWebfetch(
   params: Record<string, unknown>,
-  opts?: { highLimit?: boolean },
+  opts?: { highLimit?: boolean; signal?: AbortSignal | undefined },
 ): Promise<string> {
   const highLimit = opts?.highLimit === true;
   const maxOutputChars = highLimit ? HIGH_LIMIT_MAX_OUTPUT_CHARS : MAX_OUTPUT_CHARS;
@@ -185,21 +194,8 @@ async function handleWebfetch(
     const contentType = response.headers.get("content-type") ?? "";
     const { text: html, hitCap: downloadCapped } = await readBodyCapped(response, downloadMaxBytes);
 
-    let markdown: string;
-    if (contentType.includes("html")) {
-      // linkedom returns a `{ document, ... }` ducktyping the standard DOM
-      // surface. Readability's constructor wants a nominal `Document` (from
-      // the DOM lib) which we don't include in this server-side tsconfig;
-      // linkedom's `document` provides every method Readability actually
-      // touches, so we cast through `unknown` to bypass the nominal check.
-      const { document } = parseHTML(html);
-      const reader = new Readability(document as unknown as ConstructorParameters<typeof Readability>[0]);
-      const article = reader.parse();
-      const td = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
-      markdown = article?.content ? td.turndown(article.content) : td.turndown(html);
-    } else {
-      markdown = html;
-    }
+    const { text: content, note }: { text: string; note?: string } = contentType.includes("html") ? await readHtml(html, opts?.signal) : { text: html };
+    let markdown = content;
 
     // Truncation must be LOUD and at the HEAD. The old tail-only
     // "... (truncated)" marker sat at the end of what could be a single
@@ -228,7 +224,7 @@ async function handleWebfetch(
         markdown +
         "\n\n... (truncated)";
     }
-    return markdown;
+    return note ? `${note}\n\n${markdown}` : markdown;
   } catch (e) {
     return `Error: Webfetch failed: ${errMsg(e)}`;
   }
@@ -239,9 +235,9 @@ export function listWebfetchTools(): Array<{ name: string; description: string; 
   return WEBFETCH_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
 }
 
-/** One call, in the MCP service's process. A refusal or a failed fetch is the tool's text, as the model has always seen it. */
-export async function callWebfetchTool(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+/** One call, in the MCP service's process; `signal` ends the reading of its page. A refusal or a failed fetch is the tool's text, as the model has always seen it. */
+export async function callWebfetchTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> {
   if (!WEBFETCH_TOOLS.some((t) => t.name === name)) return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
-  const text = await handleWebfetch(args, { highLimit: name === "webfetch_high_limit" });
+  const text = await handleWebfetch(args, { highLimit: name === "webfetch_high_limit", signal });
   return { content: [{ type: "text", text }] };
 }

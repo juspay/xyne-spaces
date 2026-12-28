@@ -2,14 +2,14 @@
  *
  * Human explanation of this file :
  *
- * signGitScope   -> claw-auth uses it: turns a list into a signed token (text)
+ * signGitScope   -> turns a list into a signed token (text), the format the vault signs
  * verifyGitScope -> git-gateway uses it: checks a token and returns the list, or the one reason it is refused
  * checkPayload   -> the list's rules (fields, types, repos), shared by sign and verify
  * decodeSegment  -> base64url text to bytes, refusing any odd spelling
  * lookupKey      -> finds the public key for the token's key id
  *
  * Why this is required : the runtime carries the list on the sandbox's claim, and anyone who can
- * write a claim could change it. A signature from claw-auth's private key means git-gateway can
+ * write a claim could change it. A signature from the vault's private key means git-gateway can
  * tell a real list from an altered or forged one, holding only the public key.
  *
  * Signing method : ES256 (ECDSA on curve P-256 with SHA-256), the standard JWS format, same as the
@@ -277,7 +277,7 @@ export type UnverifiedGitScope =
  * Read a token WITHOUT checking its signature: the same shape rules as verifyGitScope
  * (size, three parts, header, a 64-byte signature, the payload schema). For a holder with
  * no public key, such as the runtime before it puts the token on a claim. The result is
- * never proof that claw-auth signed it; only verifyGitScope is.
+ * never proof that the vault signed it; only verifyGitScope is.
  */
 export function readUnverifiedGitScope(token: unknown): UnverifiedGitScope {
   const bad = (problem: string): UnverifiedGitScope => ({ ok: false, problem });

@@ -238,7 +238,7 @@ Tool guide:
 - grafana-query-logs: Query Victoria Logs via LogsQL. Key containers: xyne-backend, xyne-spaces-zero, xyne-logging-bridge.
 - grafana-list-metrics: Discover available VictoriaMetrics metric names. Call before building PromQL queries.
 - grafana-query-metrics: Execute PromQL queries. For histograms use histogram_quantile().
-- grafana-query-database: Read-only SQL against Xyne Spaces PostgreSQL. SELECT only.
+- grafana-query-database: SQL against Xyne Spaces PostgreSQL. One SELECT, reads only.
 
 Return structured findings with error counts, metric values, patterns, and time ranges.`,
     paramName: "question",
@@ -916,34 +916,6 @@ Return structured findings with clear summaries.`,
     serverType: "databricks",
   },
 
-  // ── WhatsApp (messaging-channel account) ────────────────────────
-  {
-    name: "whatsapp",
-    progressLabels: [
-      "💬 Composing WhatsApp message...",
-      "👥 Looking up groups...",
-      "📨 Sending on WhatsApp...",
-    ],
-    description:
-      "Act on the WhatsApp number this conversation is happening on — send a message to the current chat, to another number or group, react to a message, or list the account's groups. " +
-      "Example: 'Send the summary to the Platform group' or 'React 👍 to that message'",
-    systemPrompt: `You are the WhatsApp actions assistant for a Xyne Claw agent. The agent is being talked to on a WhatsApp number; use your tools to act on that number.
-
-Available tools:
-- whatsapp_send_message — send text. Omit "to" to reply in the CURRENT chat. Set "to" (phone number with country code, group id …@g.us, or group name) to message someone else — this is only allowed if the account admin enabled it; if the tool says it is disabled, tell the user instead of retrying.
-- whatsapp_list_groups — groups this number is in (id, name, size). Use it to find a group id before sending to a group by name.
-- whatsapp_resolve_target — check a phone number is on WhatsApp / resolve a group name to an id.
-- whatsapp_react — react with an emoji; defaults to the message that started this turn.
-
-Guidelines:
-- Never message third parties unless the user explicitly asked for it in this conversation.
-- Keep messages short. Write markdown (**bold**, _italic_, \`- \` lists); it is converted to WhatsApp's own styling when the message is sent, so do not write WhatsApp syntax yourself. There is no underline or heading — bold a line instead.
-- In groups, to @mention someone put @<number> in the text AND pass the number in "mentions".
-- Report exactly what was sent and to whom (chat id / group name).`,
-    paramName: "task",
-    paramDescription: "The WhatsApp action to perform: what to send, to which chat/number/group, or which message to react to.",
-    serverType: "whatsapp",
-  },
   // ── Slack ───────────────────────────────────────────────────────
   {
     name: "slack",
@@ -1655,8 +1627,6 @@ export interface AgentToolsConfig {
   direct?: string[];
   /** Which custom tools to include by slug (e.g. "query-codebase") */
   custom?: string[];
-  /** Which MCP gateway services are enabled for this agent (e.g. "jira-gateway") */
-  gateway?: string[];
 }
 
 /**
@@ -1667,7 +1637,15 @@ export interface AgentToolsConfig {
 export function parseToolsConfig(agentConfig: Record<string, unknown> | null | undefined): AgentToolsConfig | undefined {
   const tools = (agentConfig as Record<string, unknown> | null | undefined)?.["tools"];
   if (!tools || typeof tools !== "object") return undefined;
-  return tools as AgentToolsConfig;
+  const selection = tools as AgentToolsConfig & { gateway?: unknown };
+  const direct = Array.isArray(selection.direct)
+    ? selection.direct.filter((key) => typeof key === "string" && !key.startsWith("gateway:"))
+    : undefined;
+  if (!("gateway" in selection) && direct?.length === selection.direct?.length) return selection;
+  const current = { ...selection };
+  delete current.gateway;
+  if (direct) current.direct = direct;
+  return current;
 }
 
 export type AgentDelegationTier = "standard" | "orchestrator";
@@ -1695,7 +1673,10 @@ export function resolveAgentToolsConfig(
 ): AgentToolsConfig | undefined {
   const stored = parseToolsConfig(agentConfig);
   if (stored && !isEmptyToolsSelection(stored)) return stored;
-  return delegationTier === "orchestrator" ? undefined : (stored ?? {});
+  // Entries parseToolsConfig drops still make it a saved selection: one that now grants nothing.
+  const saved = agentConfig?.["tools"] as AgentToolsConfig | undefined;
+  const nothingSaved = !stored || isEmptyToolsSelection(saved ?? {});
+  return delegationTier === "orchestrator" && nothingSaved ? undefined : (stored ?? {});
 }
 
 /**
@@ -1705,7 +1686,7 @@ export function resolveAgentToolsConfig(
  */
 export function isEmptyToolsSelection(config: AgentToolsConfig): boolean {
   const raw = config as Record<string, unknown>;
-  const lists = ["subagents", "direct", "custom", "gateway", "callableAgents"];
+  const lists = ["subagents", "direct", "custom", "callableAgents", "gateway"];
   const anyListed = lists.some((key) => Array.isArray(raw[key]) && (raw[key] as unknown[]).length > 0);
   const palette = raw["openPalette"];
   return !anyListed && palette !== "read" && palette !== "all";
@@ -1727,7 +1708,7 @@ export function grantMatchesToolName(grant: string, toolName: string): boolean {
 }
 
 /**
- * Grant entries in `config.tools` that no observed tool exercised. `subagents` and `gateway` grants
+ * Grant entries in `config.tools` that no observed tool exercised. `subagents` grants
  * name a wrapper or server, so any observed tool carrying their `<grant>__` prefix counts.
  */
 export function findUnusedGrants(
@@ -1748,7 +1729,6 @@ export function findUnusedGrants(
     grantMatchesToolName(grant, tool) || tool.toLowerCase().startsWith(`${grant.toLowerCase()}__`);
 
   scan("subagents", prefixMatch);
-  scan("gateway", prefixMatch);
   scan("direct", grantMatchesToolName);
   scan("custom", grantMatchesToolName);
   return unused;

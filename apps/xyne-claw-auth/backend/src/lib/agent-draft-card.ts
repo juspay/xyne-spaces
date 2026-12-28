@@ -56,7 +56,7 @@ export async function postAgentDraftCard(args: {
 
   const postPlain = async (markdownText: string): Promise<void> => {
     await postAgentMessage(
-      { spacesAppUserId: ctx.spacesAppUserId, bot },
+      bot,
       {
         channelId: ctx.channelId,
         conversationId: ctx.conversationId,

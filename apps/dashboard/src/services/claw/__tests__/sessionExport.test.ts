@@ -1,11 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import axios from 'axios';
+import { describe, expect, it, vi } from 'vitest';
 import {
   SESSION_EXPORT_OPTIONS,
+  downloadSessionExport,
   exportErrorMessage,
   exportFileName,
   resumeStepsFor,
   sessionExportUrl,
 } from '../sessionExport';
+
+// As without an approved device: the run text comes back as it came, still sealed.
+vi.mock('../clawRequest', async importOriginal => ({
+  ...(await importOriginal<typeof import('../clawRequest')>()),
+  openClawRunText: (_slug: string, _conv: string, value: unknown): Promise<unknown> =>
+    Promise.resolve(value),
+}));
 
 describe('sessionExport', () => {
   it('offers the three v3 formats in order', () => {
@@ -41,6 +50,16 @@ describe('sessionExport', () => {
     expect(exportErrorMessage(403)).toMatch(/access/);
     expect(exportErrorMessage(500)).toMatch(/try again/);
     expect(exportErrorMessage(undefined)).toMatch(/try again/);
+  });
+
+  it('refuses a transcript whose text this browser could not open', async () => {
+    vi.spyOn(axios, 'get').mockResolvedValue({
+      data: new Blob(['## Task\n⟦ref:r_1⟧']),
+      headers: {},
+    });
+    await expect(downloadSessionExport('chat-1', 'pokemon-dex', 'markdown')).rejects.toThrow(
+      'Some text is still sealed. Approve this browser, then export again.',
+    );
   });
 
   it('gives resume steps for the Claude Code formats, using the downloaded file name', () => {

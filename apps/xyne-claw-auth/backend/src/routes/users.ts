@@ -3,6 +3,7 @@ import { asyncHandler, ok, badRequest, notFound, HttpError } from "../lib/http.j
 import { prisma } from "../db.js";
 import { ensureOrgMembership, ensureUserExists, findUserByAnyId } from "../lib/users-jit.js";
 import { guard } from "../acl/guard.js";
+import { getOrgId } from "../middleware/agent-acl.js";
 import { isPerson, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import * as userAcl from "../acl/policies/user.js";
@@ -14,7 +15,7 @@ const router = Router();
 /**
  * GET /users/me
  *
- * The Spaces cookie identifies a workspace-scoped Spaces user, whereas Claw
+ * The Spaces session identifies a workspace-scoped Spaces user, whereas Claw
  * owns the canonical person id. `requireAuth` resolves that identity before
  * this handler runs and stamps both values onto the request. The SPA must use
  * `userId` for every Claw URL; retaining the raw Spaces id here is useful only
@@ -27,6 +28,8 @@ router.get("/me", guard({ who: ["user"] }), (req: Request, res: Response) => {
     return;
   }
 
+  // The org the session acts in: browsers name it in what they sign for stored texts.
+  const orgId = getOrgId(req);
   const spacesUserId = req.headers["x-spaces-user-id"];
   const spacesWorkspaceId = req.headers["x-spaces-workspace-id"];
   const spacesOrgMemberId = req.headers["x-spaces-org-member-id"];
@@ -34,6 +37,7 @@ router.get("/me", guard({ who: ["user"] }), (req: Request, res: Response) => {
     success: true,
     data: {
       userId,
+      ...(orgId ? { orgId } : {}),
       ...(typeof spacesUserId === "string" && spacesUserId ? { spacesUserId } : {}),
       ...(typeof spacesWorkspaceId === "string" && spacesWorkspaceId ? { spacesWorkspaceId } : {}),
       ...(typeof spacesOrgMemberId === "string" && spacesOrgMemberId ? { spacesOrgMemberId } : {}),
@@ -103,7 +107,7 @@ router.post("/", guard({ who: ["user"], body: { id: userAcl.self }, required: ["
 
   // claw-auth no longer stores users' Spaces tokens or session ids (they let it
   // act as the user indefinitely). Spaces access is per request: the user's own
-  // cookie when they are present, or the agent's app token (as its bot) in a run.
+  // Claw session token when they are present, or the agent's app token (as its bot) in a run.
 
   ok(res, user);
 }));

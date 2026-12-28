@@ -4,7 +4,6 @@ import { Check, ChevronDown, X } from 'lucide-react';
 import { useZero } from '../../hooks/useZero';
 import { Dialog } from '../ui/Dialog/Dialog';
 import { Button } from '../ui/Button/Button';
-import { Checkbox } from '../ui/Checkbox/Checkbox';
 import Input from '../ui/Input/Input';
 import { calculateExpiryTime } from '../../utils/statusUtils';
 import { apiInstance } from '../../services/clients/apiClient';
@@ -38,7 +37,6 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
   const [customDate, setCustomDate] = useState<Date | undefined>(new Date());
   const [customTime, setCustomTime] = useState('23:59');
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [reassignExistingTickets, setReassignExistingTickets] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,7 +47,6 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
       setCustomDate(new Date());
       setCustomTime('23:59');
       setShowDatePicker(false);
-      setReassignExistingTickets(false);
       setError(null);
     }
   }, [isOpen]);
@@ -94,7 +91,7 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
       await apiInstance.post('/user-assignment-state/toggle', {
         isUnavailable: true,
         unavailableUntil: unavailableUntilTimestamp,
-        reassignExistingTickets,
+        reassignExistingTickets: false,
       });
 
       // Update Zero directly for real-time sync (like UpdateStatusModal does)
@@ -120,7 +117,7 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
     <Dialog open={isOpen} onOpenChange={onClose} className='max-w-lg rounded-2xl'>
       <div ref={modalContentRef} className='p-6 space-y-4'>
         <div className='flex items-center justify-between'>
-          <h2 className='text-lg font-semibold'>Ticket Assignment Availability</h2>
+          <h2 className='text-lg font-semibold'>Take a break</h2>
           <Button
             aria-label='Close assignment availability dialog'
             variant='ghost'
@@ -137,7 +134,7 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
         {/* Datetime Input */}
         <div className='space-y-4 pt-2'>
           <div className='space-y-2'>
-            <span className='block text-sm font-medium text-foreground'>Available after</span>
+            <span className='block text-sm font-medium text-foreground'>Back online after</span>
             <Select.Root value={expiryOption} onValueChange={setExpiryOption}>
               <Select.Trigger className='w-full flex items-center justify-between px-3 py-2 rounded-lg border border-input hover:bg-muted transition-colors focus:outline-hidden focus:ring-2 focus:ring-blue-500'>
                 <Select.Value />
@@ -200,17 +197,9 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
             </div>
           )}
 
-          <div className='space-y-1 rounded-lg border border-border bg-muted/30 p-3'>
-            <Checkbox
-              checked={reassignExistingTickets}
-              onChange={setReassignExistingTickets}
-              label='Reassign my existing open tickets'
-            />
-            <p className='pl-[26px] text-xs leading-[1.4] text-muted-foreground'>
-              If unchecked, you will still be excluded from new auto-assignment while paused.
-              Existing tickets will stay with you.
-            </p>
-          </div>
+          <p className='text-xs leading-[1.4] text-muted-foreground'>
+            You won&apos;t get new tickets during the break. Your open tickets stay with you.
+          </p>
 
           {error && (
             <div className='p-3 rounded-lg bg-red-50 border border-red-200'>
@@ -237,7 +226,7 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
             style={{ backgroundColor: '#6276BE' }}
             data-track-category='App_Sidebar_Update_Assignment_Status_Modal'
             data-track-name='Save_Assignment_Availability'
-            data-track-metadata={JSON.stringify({ expiryOption, reassignExistingTickets })}
+            data-track-metadata={JSON.stringify({ expiryOption })}
           >
             {isLoading ? 'Saving...' : 'Save'}
           </Button>

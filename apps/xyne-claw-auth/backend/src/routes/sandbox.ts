@@ -1,7 +1,8 @@
 import { Router, type Request } from "express";
 import { asyncHandler, ok } from "../lib/http.js";
 import { SBX_GIT } from "xyne-claw-shared";
-import { loadEffectiveRepoConfigs } from "../lib/sandbox-repo-configs.js";
+import { gitScopeReposForProfile } from "xyne-claw-shared/git-scope";
+import { builtInsFor, loadEffectiveRepoConfigs } from "../lib/sandbox-repo-configs.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
 import { admin, member } from "../acl/policies/org.js";
@@ -57,13 +58,15 @@ router.get("/repos/:key", guard({ who: ["user"], check: admin }), asyncHandler(a
 /**
  * The individual repos cloned into the shared read-only sbx-git sandbox
  * (SBX_GIT.repoPaths — the SAME list the prebake clones). Used by the agent-config
- * UI's "Repo context" multi-select for read-only (forceReadOnlySandbox) agents.
+ * UI's "Repo context" multi-select for read-only (forceReadOnlySandbox) agents. Only
+ * those a built-in profile of the caller's org lists.
  *
  * GET /api/v1/sandbox/sbx-git-repos → { success, data: [{ key, path }] }
  */
-router.get("/sbx-git-repos", guard({ who: ["user"] }), (_req, res) => {
-  const data = Object.entries(SBX_GIT.repoPaths).map(([key, path]) => ({ key, path }));
-  ok(res, data);
-});
+router.get("/sbx-git-repos", guard({ who: ["user"] }), asyncHandler(async (req, res) => {
+  const builtIns = await builtInsFor((principalOf(req) as PersonPrincipal).orgId ?? null);
+  const names = new Set(Object.values(builtIns).flatMap(gitScopeReposForProfile).map((repo) => repo.split("/").at(-1)));
+  ok(res, Object.entries(SBX_GIT.repoPaths).filter(([key]) => names.has(key)).map(([key, path]) => ({ key, path })));
+}));
 
 export default router;

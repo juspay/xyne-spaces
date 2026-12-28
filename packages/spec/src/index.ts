@@ -12,7 +12,7 @@ export { canvasBlobSchema, canvasStoredContentSchema, isMutatorName, mutatorCont
 export { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
 export type { GatewayAnswerName } from './contract/gateway-answers.js';
 export type { MutatorName } from './contract/mutators.js';
-export { api, auth, routeNames } from './contract/api/index.js';
+export { api, auth, clawSessionRoutes, routeNames } from './contract/api/index.js';
 export { mobilePushJob, notificationReceivedSocketEvent, orgMemberNotificationEvent } from './contract/events/index.js';
 export { internalApi, internalAuth, internalRouteNames } from './contract/internal-api/index.js';
 export { sdkApi, sdkApiAuth, sdkRouteNames } from './contract/sdk-api/index.js';
@@ -40,6 +40,9 @@ export type { RequestFieldPath, RequestPaths } from './core/request-paths.js';
 // Strings encrypted inside a Json or text[] column, by path ("actions[].label", "tags[]").
 export { declaredStoredPaths, isStoredPath, mapStoredPaths, storedPaths } from './core/stored-json.js';
 export type { StoredPaths } from './core/stored-json.js';
+// The text encrypted inside JSON with no fixed shape (a workflow run's data): all but the plaintext keys.
+export { mapUnreadableTextByKey } from './core/stored-json.js';
+export type { StoredJsonKeyRule } from './core/stored-json.js';
 export { UnreadableString, UnreadableStringMisuse, hasJsonContent, hasText, redactUnreadable, unreadableJson, unreadableString } from './core/unreadable-string.js';
 // The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).
 export { openForClient, openForEgress, openForEncryptionService, openForPrismaWrite, openForZeroWrite } from './core/unreadable-string.js';

@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 import { UnreadableString, UnreadableStringMisuse, redactUnreadable } from '@xyne/spec';
 
 jest.mock('@/config/env', () => ({ config: { enc: { enableDbEncryption: false }, otel: { serviceName: 'test' } } }));
@@ -6,7 +6,6 @@ jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(),
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: jest.fn() }));
 
 import { installUnreadableWrites, unreadableReads } from '../unreadableLayer';
-import { UNREADABLE_PRISMA_COLUMNS, unreadableColumnsProblems } from '../unreadablePrismaColumns';
 
 /**
  * No database. Built as client.ts builds `db`: the layer on the base client first, then the
@@ -150,35 +149,6 @@ describe('unreadableLayer: writes', () => {
     const where = { messageId: 'm1' };
     await db.message.findUnique({ where });
     expect(lastArgs(seen)).toEqual({ where });
-  });
-});
-
-describe('SEALED_COLUMNS', () => {
-  it('covers every column the Zero list seals', () => {
-    expect(unreadableColumnsProblems()).toEqual([]);
-  });
-
-  it('covers what the encryption service encrypts at rest (migrations on private main)', () => {
-    expect(
-      unreadableColumnsProblems({
-        messages: { fields: ['content', 'link_preview_md'] },
-        conversations: { fields: ['replies_md', 'initial_message_md', 'parent_message_md'] },
-        delayed_messages: { fields: ['content'] },
-        scheduled_messages: { fields: ['title', 'messageContent'] },
-        calls: { fields: ['title', 'aiSummary'] },
-      }),
-    ).toEqual([]);
-  });
-
-  it('reports an encrypted column the list misses', () => {
-    expect(unreadableColumnsProblems({ messages: { fields: ['content', 'summary'] } })).toEqual([
-      'encrypted_field_configs: messages.summary is not in UNREADABLE_PRISMA_COLUMNS.Message',
-    ]);
-  });
-
-  it('names only models that exist', () => {
-    const models = new Set<string>(Object.values(Prisma.ModelName));
-    expect(Object.keys(UNREADABLE_PRISMA_COLUMNS).filter((model) => !models.has(model))).toEqual([]);
   });
 });
 

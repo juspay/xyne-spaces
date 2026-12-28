@@ -26,4 +26,4 @@ export { HindsightProvider } from "./providers/hindsight.js";
 export { StubMemoryProvider } from "./providers/stub.js";
 export type { SessionTranscriptForCurator, SubsystemUpdate } from "./curator-types.js";
 export type * from "./user-memory-types.js";
-export { USER_MEMORY_SUBSYSTEMS, isUserMemorySubsystem } from "./user-memory-types.js";
+export { USER_MEMORY_SUBSYSTEMS, isUserMemorySubsystem, userMemoryText } from "./user-memory-types.js";

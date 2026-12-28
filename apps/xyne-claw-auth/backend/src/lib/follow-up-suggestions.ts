@@ -1,3 +1,4 @@
+import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
 interface FollowUpPayload {
   options?: unknown;
   purpose?: string;
@@ -27,11 +28,9 @@ interface LateFollowUpCallback {
   conversationMessageCount?: number;
   agentContextProvided?: boolean;
   agentContextName?: string;
-  agentContextDescription?: string;
   generationSource?: "model" | "fallback";
   generationModel?: string;
   failureCode?: "missing_api_key" | "http_error" | "invalid_payload" | "request_error";
-  failureMessage?: string;
   httpStatus?: number;
 }
 
@@ -94,11 +93,9 @@ export function parseLateFollowUpCallback(value: unknown): LateFollowUpCallbackP
   const conversationMessageCount = value["conversationMessageCount"];
   const agentContextProvided = value["agentContextProvided"];
   const agentContextName = value["agentContextName"];
-  const agentContextDescription = value["agentContextDescription"];
   const generationSource = value["generationSource"];
   const generationModel = value["generationModel"];
   const failureCode = value["failureCode"];
-  const failureMessage = value["failureMessage"];
   const httpStatus = value["httpStatus"];
 
   if (
@@ -115,11 +112,9 @@ export function parseLateFollowUpCallback(value: unknown): LateFollowUpCallbackP
     !isOptionalInteger(conversationMessageCount, 0, 12) ||
     (agentContextProvided !== undefined && typeof agentContextProvided !== "boolean") ||
     !isOptionalBoundedString(agentContextName, 200) ||
-    !isOptionalBoundedString(agentContextDescription, 10_000) ||
     (generationSource !== undefined && !isGenerationSource(generationSource)) ||
     !isOptionalBoundedString(generationModel, 300) ||
     (failureCode !== undefined && !isFailureCode(failureCode)) ||
-    !isOptionalBoundedString(failureMessage, 1_000) ||
     !isOptionalInteger(httpStatus, 100, 599)
   ) {
     return { success: false };
@@ -148,13 +143,9 @@ export function parseLateFollowUpCallback(value: unknown): LateFollowUpCallbackP
       ...(conversationMessageCount !== undefined ? { conversationMessageCount } : {}),
       ...(agentContextProvided !== undefined ? { agentContextProvided } : {}),
       ...(agentContextName !== undefined ? { agentContextName: agentContextName.trim() } : {}),
-      ...(agentContextDescription !== undefined
-        ? { agentContextDescription: agentContextDescription.trim() }
-        : {}),
       ...(generationSource !== undefined ? { generationSource } : {}),
       ...(generationModel !== undefined ? { generationModel: generationModel.trim() } : {}),
       ...(failureCode !== undefined ? { failureCode } : {}),
-      ...(failureMessage !== undefined ? { failureMessage: failureMessage.trim() } : {}),
       ...(httpStatus !== undefined ? { httpStatus } : {}),
     },
   };
@@ -198,7 +189,7 @@ export function buildFollowUpConversationHistory(
     seen.add(cursor.id);
     const content = cursor.content.trim();
     if ((cursor.role === "user" || cursor.role === "assistant") && content) {
-      path.push({ role: cursor.role, content: content.slice(0, 2_000) });
+      path.push({ role: cursor.role, content: sliceOutsideMarkers(content, 0, 2_000) });
     }
     cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
   }
@@ -257,11 +248,9 @@ export function buildLateFollowUpInvocations(args: {
   conversationMessageCount?: number;
   agentContextProvided?: boolean;
   agentContextName?: string;
-  agentContextDescription?: string;
   generationSource?: string;
   generationModel?: string;
   failureCode?: string;
-  failureMessage?: string;
   httpStatus?: number;
 }): Array<Record<string, unknown>> {
   const rawDurationMs =
@@ -304,13 +293,9 @@ export function buildLateFollowUpInvocations(args: {
           ? { agentContextProvided: args.agentContextProvided }
           : {}),
         ...(args.agentContextName ? { agentContextName: args.agentContextName } : {}),
-        ...(args.agentContextDescription
-          ? { agentContextDescription: args.agentContextDescription }
-          : {}),
         ...(args.generationSource ? { generationSource: args.generationSource } : {}),
         ...(args.generationModel ? { generationModel: args.generationModel } : {}),
         ...(args.failureCode ? { failureCode: args.failureCode } : {}),
-        ...(args.failureMessage ? { failureMessage: args.failureMessage } : {}),
         ...(args.httpStatus !== undefined ? { httpStatus: args.httpStatus } : {}),
       },
       result: "Follow-up generation delivered_late.",

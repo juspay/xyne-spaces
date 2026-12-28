@@ -8,7 +8,7 @@ import { api, type UnreadableString } from '@xyne/spec';
 // import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
 import { readCanvasContent, withCanvasWriteLock, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
-import { isEncryptedBlob, type CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, type CanvasBlob } from '@xyne/crypto/canvasBlob';
 import { getEncryptionProvider } from '@/services/encryption';
 import { ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { isCanvasRevConflict, writeCanvasEdit } from '@/bypassAcl/ysweetServices';
@@ -91,7 +91,7 @@ type CanvasActor = { id?: string; workspaceId?: string } | undefined;
 
 /**
  * A canvas's content as Markdown, when `user` can view it: the answer the SDK's
- * GET /canvases/:canvasId/markdown and the internal GET /api/internal/canvas/view/:canvasId give.
+ * GET /canvases/:canvasId/markdown gives.
  */
 type PlainCanvas = { id: string; title: UnreadableString; markdown: string; url: string };
 // with no transit token (the internal route) the answer is never a SealedCanvas.
@@ -160,7 +160,7 @@ export async function readCanvasAs(
 
 /**
  * Replaces a canvas's content with `body.markdown`, when `user` can edit it: the answer the SDK's
- * PATCH /canvases/:canvasId/markdown and the internal PATCH /api/internal/canvas/view/:canvasId give.
+ * PATCH /canvases/:canvasId/markdown gives.
  */
 export async function updateCanvasAs(user: CanvasActor, canvasId: string | undefined, body: unknown): Promise<CanvasAnswer<{ id: string; title: UnreadableString; url: string }>> {
   try {

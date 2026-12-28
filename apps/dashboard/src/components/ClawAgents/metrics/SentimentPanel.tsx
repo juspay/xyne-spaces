@@ -1,6 +1,7 @@
 import { ReactElement } from 'react';
 import { cn } from '@/utils/classNames';
 import type { AgentSentiment } from '@/services/claw/clawMetricsTypes';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 
 const MiniTile = ({
   label,
@@ -93,9 +94,11 @@ export const SentimentPanel = ({ sentiment }: { sentiment: AgentSentiment }): Re
                 {comment.rating === 'up' ? '👍' : '👎'}
               </span>
               <div className='min-w-0 flex-1'>
-                <p className='whitespace-pre-wrap wrap-break-word text-sm text-foreground'>
-                  {comment.comment}
-                </p>
+                <ClawSealedText value={comment.comment}>
+                  <p className='whitespace-pre-wrap wrap-break-word text-sm text-foreground'>
+                    {comment.comment}
+                  </p>
+                </ClawSealedText>
                 <p className='mt-1 font-mono text-xs text-muted-foreground'>
                   {comment.sessionId.slice(0, 16)} ·{' '}
                   {new Date(comment.completedAt).toLocaleString()}

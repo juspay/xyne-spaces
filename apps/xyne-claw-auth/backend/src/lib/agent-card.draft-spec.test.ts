@@ -12,7 +12,6 @@ const EMPTY_RESOLVED = {
   capabilities: [],
   subagents: [],
   direct: [],
-  gateway: [],
   custom: [],
   callableAgents: [],
   unknown: [],

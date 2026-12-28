@@ -112,8 +112,8 @@ export async function verifyAgentAppToken(token: string): Promise<AgentInstall |
 }
 
 /** claw-auth's Spaces connectors ask for Claw's data plane's transit lane with this header. */
-const CLAW_TRANSIT_LANE_HEADER = 'x-claw-transit-lane';
-const TransitLane = z.string().regex(/^\d{1,9}$/).transform(Number);
+export const CLAW_TRANSIT_LANE_HEADER = 'x-claw-transit-lane';
+const TransitLane = z.string().regex(/^[1-9]\d{0,8}$/).transform(Number);
 
 /**
  * An agent's request may ask for the data plane's lane: the reply is encrypted to the data plane's

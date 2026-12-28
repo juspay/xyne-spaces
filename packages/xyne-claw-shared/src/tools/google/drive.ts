@@ -2,10 +2,11 @@
  * Google Drive API helpers — read/export files.
  */
 
-import { PDFParse } from "pdf-parse";
 import { googleFetch } from "./oauth.js";
+import { withoutCitationMarks } from "../../mcp/quoted-text.js";
 import { type CitedText, inlineCitationToken, externalCitation, driveFileUrl } from "./citations.js";
-import { xlsxToText } from "./office.js";
+import { readFailure, readFile } from "../../reader/index.js";
+import { isUnreadable, orUnreadable, readDownload, type FileContent } from "../file-limits.js";
 import type { Citation } from "../../types/citation.js";
 import { GOOGLE_HOSTS, providerFetch } from "../../mcp/outbound.js";
 
@@ -172,11 +173,11 @@ function detectWorkspaceType(url: string): string | undefined {
 }
 
 /** Read/export a Google Drive file and return its text content. */
-export async function readDriveFile(
-  token: string,
-  urlOrId: string,
-  opts: ReadDriveOptions = {},
-): Promise<{ text: string; dataUrl?: string; mime: string }> {
+export function readDriveFile(token: string, urlOrId: string, opts: ReadDriveOptions = {}): Promise<FileContent> {
+  return orUnreadable(() => readFileContent(token, urlOrId, opts));
+}
+
+async function readFileContent(token: string, urlOrId: string, opts: ReadDriveOptions): Promise<FileContent> {
   const fileId = extractFileId(urlOrId);
   const gid = opts.gid ?? extractGid(urlOrId);
   const meta = await getFileMetadata(token, fileId);
@@ -200,14 +201,14 @@ export async function readDriveFile(
         const dlUrl = `${BASE}/files/${encodeURIComponent(fileId)}?alt=media`;
         const dlResponse = await providerFetch(dlUrl, GOOGLE_HOSTS, { headers: { Authorization: `Bearer ${token}` } }, { followRedirects: true });
         if (dlResponse.ok) {
-          const buffer = Buffer.from(await dlResponse.arrayBuffer());
-          const content = xlsxToText(buffer);
+          const content = await readFile("xlsx-text", meta.name, await readDownload(dlResponse));
           if (content) {
             const truncated = content.length > MAX_SHEET_OUTPUT_CHARS ? content.slice(0, MAX_SHEET_OUTPUT_CHARS) + "\n\n... (truncated)" : content;
             return { text: `File: ${meta.name} (xlsx)\n\n${truncated}`, mime: "text/csv" };
           }
         }
-      } catch {
+      } catch (err) {
+        if (isUnreadable(err)) throw err;
         // All strategies failed
       }
 
@@ -229,7 +230,7 @@ export async function readDriveFile(
       const err = await response.text();
       throw new Error(`Drive export failed: ${response.status} ${err}`);
     }
-    const content = await response.text();
+    const content = new TextDecoder().decode(await readDownload(response));
     return {
       text: `File: ${meta.name} (exported as ${exportInfo.ext})\n\n${content}`,
       mime: exportInfo.mime,
@@ -246,7 +247,7 @@ export async function readDriveFile(
     throw new Error(`Drive download failed: ${response.status} ${err}`);
   }
 
-  const buffer = Buffer.from(await response.arrayBuffer());
+  const buffer = await readDownload(response);
 
   // Text-based files
   if (meta.mimeType.startsWith("text/") || meta.mimeType === "application/json") {
@@ -254,23 +255,13 @@ export async function readDriveFile(
     return { text: `File: ${meta.name}\n\n${content}`, mime: meta.mimeType };
   }
 
-  // PDFs — extract text with pdf-parse
+  // PDFs — extract their text
   if (meta.mimeType === "application/pdf") {
-    const parser = new PDFParse({ data: new Uint8Array(buffer) });
     try {
-      const result = await parser.getText();
-      const content = result.text.trim();
-      return {
-        text: `File: ${meta.name} (PDF, ${result.total} pages)\n\n${content}`,
-        mime: "application/pdf",
-      };
-    } catch {
-      return {
-        text: `File: ${meta.name} (PDF)\nFailed to extract text from PDF. The user can open this PDF directly.`,
-        mime: "application/pdf",
-      };
-    } finally {
-      await parser.destroy().catch(() => {});
+      const { text, pages } = await readFile("pdf-text", meta.name, buffer);
+      return { text: `File: ${meta.name} (PDF, ${pages} pages)\n\n${text}`, mime: "application/pdf" };
+    } catch (err) {
+      return { text: `File: ${meta.name} (PDF)\n${readFailure(err)} The user can open this PDF directly.`, mime: "application/pdf" };
     }
   }
 
@@ -328,7 +319,7 @@ export async function searchDriveFiles(
     if (owner?.displayName || owner?.emailAddress) {
       detail.push(`  Owner: ${owner.displayName ?? owner.emailAddress}${owner.emailAddress && owner.displayName ? ` <${owner.emailAddress}>` : ""}`);
     }
-    return `${inlineCitationToken(idx)} - ${f.name}${size}\n${detail.join("\n")}`;
+    return `${inlineCitationToken(idx)} ${withoutCitationMarks(`- ${f.name}${size}\n${detail.join("\n")}`)}`;
   });
   return { text: `Found ${files.length} file(s):\n\n${lines.join("\n\n")}`, citations };
 }

@@ -1,5 +1,5 @@
-import { TransitRegistrationBlockedError } from '../crypto/transit.js';
-import type { TransitKeyResend, TransitKeyVerification } from '../crypto/transit.js';
+import { TransitRegistrationBlockedError } from '../crypto.js';
+import type { TransitKeyResend, TransitKeyVerification } from '../crypto.js';
 
 /**
  * What the device verification screen shows after a verify or resend call: the dashboard's

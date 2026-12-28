@@ -57,12 +57,8 @@ export const TERMINAL_SLACK_AUTH_ERRORS = new Set([
  */
 export const SLACK_COMMAND_RE = /^\/[a-z0-9][a-z0-9_-]{0,31}$/;
 
-/** Redis key namespace for pending Slack OAuth installs. */
-export const OAUTH_STATE_PREFIX = "slack-oauth-state:";
-
-/** How long a pending OAuth install stays resumable. Bounds the window in which
- *  a leaked state value is usable; the state is single-use regardless. */
-export const OAUTH_STATE_TTL_SECONDS = 10 * 60;
+/** Slack installs' type in lib/oauth-state.ts; also names the ?slack_connected / ?slack_error result. */
+export const SLACK_OAUTH_TYPE = "slack";
 
 /** Slack retries an event until it gets a 200, so the same event_id can arrive
  *  several times. Suppress replays seen inside this window.

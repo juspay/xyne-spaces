@@ -16,9 +16,11 @@
  */
 
 import { Router, type Request, type RequestHandler, type Response } from "express";
-import { errMsg } from "../lib/errors.js";
+import { pausedFor } from "../lib/http.js";
+import { runCallLimiter } from "../middleware/rate-limiters.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
-import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
+import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem } from "xyne-claw-shared";
 import type { MemoryRecord, EntityGraphEdge } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { agentRepository } from "../repositories/index.js";
@@ -43,7 +45,10 @@ import {
   MAX_FILE_CHARS,
   MEMORY_FILE_NAME_RE,
 } from "../services/agentMemoryFiles.js";
+import { twinWritesDirectly } from "../services/twinMemoryApproval.js";
 import { ensureTwinBank, twinObservationScopes, VERBATIM_IMPORT_STRATEGY } from "../services/twinMemoryBank.js";
+import { ensureText, isTextOf, textTarget } from "../lib/data-plane.js";
+import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
 /**
  * Who may do what to a bank is the guard's (acl/policies/memory-bank.ts): reading needs the agent
@@ -190,7 +195,8 @@ memoryInternalRouter.get("/agent-file", requireAgentRun, guard({ who: ["run"], q
     const files = await listAgentFiles(agentSlug, userId);
     res.json({
       success: true,
-      data: { files: files.map((f) => ({ name: f.name, chars: f.content.length, loadInPrompt: f.loadInPrompt })) },
+      // A stored text's size isn't claw-auth's to know (the column holds its marker).
+      data: { files: files.map((f) => ({ name: f.name, chars: parseTextMarker(f.content) ? null : f.content.length, loadInPrompt: f.loadInPrompt })) },
     });
   } catch (err) {
     logger.error("[memory] agent-file read failed", { err: errMsg(err) });
@@ -199,9 +205,12 @@ memoryInternalRouter.get("/agent-file", requireAgentRun, guard({ who: ["run"], q
 });
 
 /**
- * POST /internal/memory/agent-file  { agentSlug, userId, name, content, mode }
- * Internal (running agent): mid-chat write-memory-file tool. mode "append" (default)
- * concatenates to the existing file; "replace" overwrites. Provenance "agent".
+ * POST /internal/memory/agent-file  { agentSlug, userId, name, prepare | ref, chars }
+ * Internal (running agent): the mid-chat write-memory-file tool, whose text the data plane writes.
+ * `{ …, prepare: true }` first moves a legacy file's text to the data plane (so the run's append
+ * keeps it), then `{ …, ref, chars }` stores the marker texts/write returned, once the data plane
+ * says it is this file's text. Provenance "agent". Both only where the twin writes directly
+ * (twinWritesDirectly); otherwise 403 `memory-file-not-allowed`, before anything is moved.
  */
 memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], body: { userId: isSelf, agentSlug: memoryBank.write }, required: ["userId"] }), async (req, res) => {
   try {
@@ -209,30 +218,76 @@ memoryInternalRouter.post("/agent-file", requireAgentRun, guard({ who: ["run"], 
       agentSlug?: unknown;
       userId?: unknown;
       name?: unknown;
-      content?: unknown;
-      mode?: unknown;
+      prepare?: unknown;
+      ref?: unknown;
+      chars?: unknown;
     };
     const userId = typeof body.userId === "string" ? body.userId.trim() : "";
     const agentSlug = runAgent(req);
     const name = typeof body.name === "string" ? body.name.trim() : "";
-    const content = typeof body.content === "string" ? body.content : "";
-    const mode = body.mode === "replace" ? "replace" : "append";
-    if (!userId || !MEMORY_FILE_NAME_RE.test(name) || !content.trim()) {
-      res.status(400).json({ success: false, error: "userId, valid name, and content are required" });
+    if (!userId || !MEMORY_FILE_NAME_RE.test(name) || (body.prepare !== true && body.ref === undefined)) {
+      res.status(400).json({ success: false, error: "userId, valid name, and prepare or ref are required" });
       return;
     }
-    let finalContent = content;
-    if (mode === "append") {
-      const current = await getAgentFile(agentSlug, userId, name);
-      finalContent = current?.content ? `${current.content.trimEnd()}\n\n${content.trim()}` : content.trim();
+    const p = principalOf(req);
+    if (p?.kind !== "run" || !(await twinWritesDirectly(p.sessionId, p.userId))) {
+      res.status(403).json({ success: false, error: "This run doesn't change the person's memory files", code: "memory-file-not-allowed" });
+      return;
     }
-    const file = await upsertAgentFile({ agentSlug, owner: userId, name, content: finalContent, updatedBy: "agent" });
-    res.json({
-      success: true,
-      data: { file: { name: file.name, chars: file.content.length, maxChars: MAX_FILE_CHARS } },
-    });
+    if (body.prepare === true) {
+      const current = await getAgentFile(agentSlug, userId, name);
+      if (current?.content && !isTextMarker(current.content)) await ensureText("memory-file", { orgId: current.orgId, agentSlug, userId, name });
+      res.json({ success: true, data: { prepared: true } });
+      return;
+    }
+    // The active version's marker only: a pinned one would freeze the file.
+    const ref = parseTextMarker(body.ref);
+    if (!ref || ref.version !== undefined || typeof body.chars !== "number" || !Number.isInteger(body.chars) || body.chars < 0) {
+      res.status(400).json({ success: false, error: "ref (a stored text's marker) and chars are required" });
+      return;
+    }
+    const { orgId } = caller(req);
+    if (!(await isTextOf({ orgId, userId }, ref.id, textTarget("memory-file", { orgId, agentSlug, userId, name })))) {
+      res.status(400).json({ success: false, error: "ref is not this file's text" });
+      return;
+    }
+    const file = await upsertAgentFile({ agentSlug, owner: userId, name, content: { marker: textMarker(ref.id) }, updatedBy: "agent" });
+    res.json({ success: true, data: { file: { name: file.name, chars: body.chars, maxChars: MAX_FILE_CHARS } } });
   } catch (err) {
     logger.error("[memory] agent-file write failed", { err: errMsg(err) });
+    res.status(500).json({ success: false, error: "Internal error" });
+  }
+});
+
+/** A twin memory the agent writes itself has no curator score: it sorts between the scored ones. */
+const AGENT_MEMORY_SCORE = 0.5;
+
+/**
+ * POST /internal/memory/twin-memory  { agentSlug, userId, text, subsystem }
+ * Internal (running twin): asked by the memory-write tool before it saves. Where the twin writes
+ * directly (twinWritesDirectly), `waits` is false and the tool saves. Otherwise the memory is kept
+ * here as a pending candidate, which the person reviews with the curator's.
+ */
+memoryInternalRouter.post("/twin-memory", requireAgentRun, guard({ who: ["run"], body: { userId: isSelf, agentSlug: memoryBank.write }, required: ["userId", "agentSlug"] }), async (req, res) => {
+  try {
+    const p = principalOf(req);
+    const { text, subsystem } = (req.body ?? {}) as { text?: unknown; subsystem?: unknown };
+    if (p?.kind !== "run" || !isDigitalTwinAgent(runAgent(req)) || typeof text !== "string" || !text.trim() || !isUserMemorySubsystem(subsystem)) {
+      res.status(400).json({ success: false, error: "a Digital Twin run, text and a valid subsystem are required" });
+      return;
+    }
+    const { userId, sessionId } = p;
+    const waits = !(await twinWritesDirectly(sessionId, userId));
+    if (waits) {
+      const memory = { userId, subsystem, text: text.trim(), status: "pending" };
+      // The agent can't see what already waits, so it may write the same memory again.
+      if (!(await prisma.userMemoryCandidate.findFirst({ where: memory, select: { id: true } }))) {
+        await prisma.userMemoryCandidate.create({ data: { ...memory, sourceRefs: [], signalScore: AGENT_MEMORY_SCORE, source: `run:${sessionId}` } });
+      }
+    }
+    res.json({ success: true, data: { waits } });
+  } catch (err) {
+    logger.error("[memory] twin-memory failed", { err: errMsg(err) });
     res.status(500).json({ success: false, error: "Internal error" });
   }
 });
@@ -1769,7 +1824,7 @@ memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, guard({ 
  * NOT retained to the live bank until an admin approves them in the review
  * queue. Nothing about the agent's live memory changes on upload.
  */
-memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), pausedFor("memory-curation-paused"), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const userId = caller(req).userId;
@@ -1816,7 +1871,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: [
     const reviewIds = await curateApprovedTranscript(transcript, reviewDate);
 
     logger.info("[memory] /upload-md curated agent document", {
-      agentSlug, filename, candidatesCreated: reviewIds.length, by: userId,
+      agentSlug, candidatesCreated: reviewIds.length, by: userId,
     });
     res.json({ success: true, data: { filename, candidatesCreated: reviewIds.length } });
   } catch (err) {
@@ -1974,7 +2029,7 @@ memoryRouter.get("/batches/:id", requireUserAuth, guard({ who: ["user"], params:
  * the provider's returned memory IDs in retainedMemoryIds. Updates batch
  * status to "approved" (all approved) or "partial" (subset approved).
  */
-memoryRouter.post("/batches/:id/approve", requireUserAuth, guard({ who: ["user"], params: { id: memoryBank.batch }, check: org.agentAdmin }), async (req, res) => {
+memoryRouter.post("/batches/:id/approve", requireUserAuth, guard({ who: ["user"], params: { id: memoryBank.batch }, check: org.agentAdmin }), pausedFor("memory-curation-paused"), async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
     const body = (req.body ?? {}) as { sessionIds?: string[] };
@@ -2034,7 +2089,7 @@ interface RecallHitInput {
   recalledAt: string;
 }
 
-memoryInternalRouter.post("/recall-hits", requireAgentRun, guard({ who: ["run"] }), async (req, res) => {
+memoryInternalRouter.post("/recall-hits", requireAgentRun, runCallLimiter, guard({ who: ["run"] }), async (req, res) => {
   try {
     const body = (req.body ?? {}) as { hits?: RecallHitInput[] };
     const hits = Array.isArray(body.hits) ? body.hits : [];
@@ -2208,7 +2263,7 @@ async function rejectBatch(batchId: string, orgId: string): Promise<boolean> {
  *
  * Range is inclusive on both ends. Max span is 30 days.
  */
-memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), pausedFor("memory-curation-paused"), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     // For digital-twin, backfill is per-user and triggered via
@@ -2543,7 +2598,7 @@ memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, 
  * batch approve). Uploaded candidates carry a `<source>-<ts>-<file>` sessionId so
  * admins can spot upload-sourced proposals in the review queue.
  */
-memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), pausedFor("memory-curation-paused"), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const userId = caller(req).userId;
@@ -2594,7 +2649,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
         if (process.env["MEMORY_SESSION_INGEST"] !== "0") {
           const parsed = await parseSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
           if (!parsed) {
-            logger.warn("[memory] /upload-session parse produced no transcript", { agentSlug, filename, by: userId });
+            logger.warn("[memory] /upload-session parse produced no transcript", { agentSlug, by: userId });
             return;
           }
           await memory.ensureBank(bankId, {
@@ -2639,7 +2694,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
           }
           await memory.retain(bankId, items);
           logger.info("[memory] /upload-session transcript retained for extraction", {
-            agentSlug, filename, by: userId,
+            agentSlug, by: userId,
             transcriptChars: parsed.transcript.length,
             slices: items.length,
             format: parsed.meta.format,
@@ -2651,7 +2706,7 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
 
         const candidates = await distillSessionFile({ sessionId, agentSlug, userId, filename, source, rawSession: content, bankId });
         if (candidates.length === 0) {
-          logger.info("[memory] /upload-session produced no candidates", { agentSlug, filename, by: userId });
+          logger.info("[memory] /upload-session produced no candidates", { agentSlug, by: userId });
           return;
         }
         const transcript: SessionTranscript = {
@@ -2673,11 +2728,11 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, guard({ w
         };
         const reviewIds = await persistSubsystemReviews(transcript, candidates, reviewDate);
         logger.info(`[memory] /upload-session curated ${source} session`, {
-          agentSlug, filename, candidatesCreated: reviewIds.length, by: userId,
+          agentSlug, candidatesCreated: reviewIds.length, by: userId,
         });
       } catch (err) {
         logger.error("[memory] /upload-session background processing failed", {
-          agentSlug, filename, err: errMsg(err),
+          agentSlug, err: errKind(err),
         });
       }
     });

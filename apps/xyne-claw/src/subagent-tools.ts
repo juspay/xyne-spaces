@@ -6,7 +6,9 @@
  * This file provides the execution factory (pi-coding-agent session spawning).
  */
 
-import { sealToolResults, toolResultAsReturned } from "./data-plane.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { sealCardlessEnd, sealToolResults, takeToolCard, withOwnToolCalls } from "./data-plane.js";
+import { OUTSIDE_TEXT_RULE } from "./outside-text.js";
 import { Type } from "@sinclair/typebox";
 import {
   createAgentSession,
@@ -20,9 +22,9 @@ import { workspacePath } from "./workspace.js";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { AGENT, LITELLM } from "./config.js";
 import { runWithSubagentMcpId } from "./subagent-mcp-context.js";
-import { ensureSessionDebugDir, sessionDir } from "./session-store.js";
+import { ensureSessionDebugDir, lastClearOf, sessionDir } from "./session-store.js";
 import { currentRunSessionId } from "./run-context.js";
-import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
+import { currentTranscript, openSealedSession, type SealedTranscript } from "./sealed-session.js";
 import { SUBAGENT_DEFINITIONS, findSubagentDefinitionForServer, isPresentationToolSource, type SubagentDefinition } from "xyne-claw-shared";
 import { acquireFollowUpLock, isValidFollowUpHandle } from "./subagent-followup.js";
 import { matchesDirectPick } from "./tool-resolution.js";
@@ -191,11 +193,12 @@ function normalizeQuestion(q: string): string {
   return q.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function subagentCacheKey(subagentName: string, question: string): string {
+/** `session`: a run and the agents it calls share one cache, but an answer's follow-up handle is good only in its own session. */
+function subagentCacheKey(subagentName: string, question: string, session: string | undefined): string {
   const norm = normalizeQuestion(question);
   // Hash so the key stays bounded even for very long prompts. SHA-1 because
   // it's faster than SHA-256 and we don't need cryptographic strength.
-  const h = crypto.createHash("sha1").update(`${subagentName}::${norm}`).digest("hex");
+  const h = crypto.createHash("sha1").update(`${session ?? ""}::${subagentName}::${norm}`).digest("hex");
   return h;
 }
 
@@ -257,9 +260,9 @@ const SUBAGENT_REQUERY_PREAMBLE = [
 
 /**
  * Build a punchy spinner label for any subagent's child-tool call so chat
- * shows the actual action ("🚢 git push origin HEAD", "🔍 spaces-search:
- * deployment errors") instead of a static cycling label. Returns null when
- * nothing meaningful can be derived.
+ * shows the kind of action ("🚢 pushing", "🔍 spaces-search") instead of a
+ * static cycling label. It never quotes the args: the label is stored as the
+ * run's currentToolLabel, which holds no run text (G4).
  */
 function summarizeChildToolCall(toolName: string, args: unknown): string | null {
   const a = (args ?? {}) as Record<string, unknown>;
@@ -276,33 +279,33 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
       return toolName === "sandbox-run-detached" ? "▶️ kicking off a background job" : "🐚 running a command";
     }
     const m: Array<[RegExp, string]> = [
-      [/^npm install\b|^npm i\b|^npm ci\b|^pnpm install\b|^yarn(?: add)?\b/, `📦 installing deps — ${cmd}`],
-      [/^npm run dev\b|^npm run start\b|^vite\b|^next dev\b/, `🚀 firing up dev server — ${cmd}`],
-      [/^npm (run )?test\b|^jest\b|^vitest\b|playwright test\b/, `🧪 running tests — ${cmd}`],
-      [/tsc.*--noEmit/, `🔍 typechecking — ${cmd}`],
-      [/^npm run build\b|^tsc\b|^next build\b|^vite build\b/, `🔨 building — ${cmd}`],
-      [/^git clone\b/, `🌐 cloning repo — ${cmd}`],
-      [/^git (checkout|switch|branch)\b/, `🌿 branch ops — ${cmd}`],
-      [/^git (add|commit)\b/, `💾 committing — ${cmd}`],
-      [/^git push\b/, `🚢 pushing — ${cmd}`],
-      [/^git (pull|fetch)\b/, `📥 fetching — ${cmd}`],
-      [/^git (status|log|diff|show|blame)\b/, `🔭 git inspect — ${cmd}`],
-      [/^(npx )?playwright\b|screenshot/i, `📸 driving browser — ${cmd}`],
-      [/^python3?\b|^pip(3| install)?\b/, `🐍 python — ${cmd}`],
-      [/^node\b/, `🟢 node — ${cmd}`],
-      [/^docker\b/, `🐳 docker — ${cmd}`],
-      [/^(curl|wget)\b/, `🌐 fetching — ${cmd}`],
-      [/^(grep|rg|ag)\b/, `🔎 searching — ${cmd}`],
-      [/^(ls|find|tree)\b/, `📂 listing — ${cmd}`],
-      [/^(cat|head|tail|less|more)\b/, `📖 reading — ${cmd}`],
-      [/^mkdir\b/, `📁 mkdir — ${cmd}`],
-      [/^(rm|unlink)\b/, `🗑️ removing — ${cmd}`],
-      [/^kubectl\b/, `☸️ kubectl — ${cmd}`],
-      [/^echo\b|^printf\b/, `💬 echoing — ${cmd}`],
-      [/^apt(-get)?\b/, `🛠️ apt — ${cmd}`],
+      [/^npm install\b|^npm i\b|^npm ci\b|^pnpm install\b|^yarn(?: add)?\b/, `📦 installing deps`],
+      [/^npm run dev\b|^npm run start\b|^vite\b|^next dev\b/, `🚀 firing up dev server`],
+      [/^npm (run )?test\b|^jest\b|^vitest\b|playwright test\b/, `🧪 running tests`],
+      [/tsc.*--noEmit/, `🔍 typechecking`],
+      [/^npm run build\b|^tsc\b|^next build\b|^vite build\b/, `🔨 building`],
+      [/^git clone\b/, `🌐 cloning repo`],
+      [/^git (checkout|switch|branch)\b/, `🌿 branch ops`],
+      [/^git (add|commit)\b/, `💾 committing`],
+      [/^git push\b/, `🚢 pushing`],
+      [/^git (pull|fetch)\b/, `📥 fetching`],
+      [/^git (status|log|diff|show|blame)\b/, `🔭 git inspect`],
+      [/^(npx )?playwright\b|screenshot/i, `📸 driving browser`],
+      [/^python3?\b|^pip(3| install)?\b/, `🐍 python`],
+      [/^node\b/, `🟢 node`],
+      [/^docker\b/, `🐳 docker`],
+      [/^(curl|wget)\b/, `🌐 fetching`],
+      [/^(grep|rg|ag)\b/, `🔎 searching`],
+      [/^(ls|find|tree)\b/, `📂 listing`],
+      [/^(cat|head|tail|less|more)\b/, `📖 reading`],
+      [/^mkdir\b/, `📁 mkdir`],
+      [/^(rm|unlink)\b/, `🗑️ removing`],
+      [/^kubectl\b/, `☸️ kubectl`],
+      [/^echo\b|^printf\b/, `💬 echoing`],
+      [/^apt(-get)?\b/, `🛠️ apt`],
     ];
     for (const [re, label] of m) if (re.test(cmd)) return label;
-    return toolName === "sandbox-run-detached" ? `▶️ background — ${cmd}` : `🐚 sandbox-run — ${cmd}`;
+    return toolName === "sandbox-run-detached" ? "▶️ background job" : `🐚 sandbox-run`;
   }
 
   if (toolName === "sandbox-write-file") {
@@ -321,12 +324,11 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
       sh: "🐚 shell", bash: "🐚 shell",
       sql: "🗄️ SQL",
     };
-    return `${tag[ext] ?? "📝 file"} → ${path}`;
+    return `${tag[ext] ?? "📝 file"}`;
   }
 
   if (toolName === "sandbox-read-file") {
-    const path = trim(a["path"], 80);
-    return path ? `📖 reading ${path}` : "📖 reading a file";
+    return "📖 reading a file";
   }
 
   if (toolName === "sandbox-poll-job") {
@@ -347,8 +349,7 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
 
   // MCP tool format: ${ServerName}__${tool-name}
   // (e.g. "Xyne_Spaces__spaces-search", "Bitbucket__create_pull_request").
-  // Surface the inner tool + the question/query so chat shows what's being
-  // asked, not just the wrapper subagent name.
+  // Surface the inner tool, not just the wrapper subagent name.
   if (toolName.includes("__")) {
     const idx = toolName.indexOf("__");
     const server = toolName.slice(0, idx);
@@ -375,16 +376,9 @@ function summarizeChildToolCall(toolName: string, args: unknown): string | null 
       egnyte: "📁",
     };
     const icon = serverIcon[server] ?? "🔧";
-    const detail = trim(
-      a["question"] ?? a["query"] ?? a["q"] ?? a["search"] ?? a["text"] ?? a["title"] ?? a["path"],
-      70,
-    );
-    return detail ? `${icon} ${inner}: ${detail}` : `${icon} ${inner}`;
+    return `${icon} ${inner}`;
   }
 
-  // Generic fallback for other custom tools — first string arg if any.
-  const firstString = Object.values(a).find((v) => typeof v === "string" && v.length > 0) as string | undefined;
-  if (firstString) return `🔧 ${toolName}: ${trim(firstString, 70)}`;
   return `🔧 ${toolName}`;
 }
 
@@ -443,6 +437,9 @@ export interface SubagentProgressCtx {
    *  look up an existing kata session for this conversation and surface it to
    *  the cold-started child LLM via a system reminder. */
   parentMeta?: { userId?: string; conversationId?: string; agentSlug?: string };
+  /** The session of the run these tools belong to, where follow-up sessions are kept. Asked when a
+   *  subagent starts: a called agent's session has its name only once the call begins. */
+  sessionKey?: () => string | undefined;
   /** Propagated from the parent run's AbortController. When the user hits the
    *  Stop button on the chat UI, the parent's abortSignal fires; the subagent
    *  observes it inside its pi-session lifecycle (see executeSubagent) and
@@ -601,6 +598,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         : {}),
     }),
     async execute(_toolCallId: string, params: unknown) {
+      // This call is the parent's: what the subagent records for it goes there.
+      const asParent = AsyncLocalStorage.snapshot();
       const question = (params as Record<string, string>)[def.paramName] ?? "";
       // Optional follow-up handle: resume the SAME child session (full prior
       // context) instead of a fresh one. Only honoured when the def opts in,
@@ -664,7 +663,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       if (parentSid && !followUpId) {
         const subMap = subagentResultCache.get(parentSid) ?? new Map<string, CachedEntry>();
         if (!subagentResultCache.has(parentSid)) subagentResultCache.set(parentSid, subMap);
-        const key = subagentCacheKey(def.name, question);
+        const key = subagentCacheKey(def.name, question, progressCtx?.sessionKey?.());
         return shareSubagentRun(subMap, key, doExecute, () =>
           log.info(`[${def.name}] Cache hit (parent=${parentSid.slice(0,8)} key=${key.slice(0,8)}) — sharing in-flight/completed result`),
         );
@@ -674,7 +673,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       // The body below — extracted as a closure so the cache wrapper can call
       // it once and share the resulting promise. No behaviour change inside.
       function doExecute(): Promise<SubagentExecResult> {
-        return runWithSubagentMcpId(subagentDbId, doExecuteInner);
+        return withOwnToolCalls(() => runWithSubagentMcpId(subagentDbId, doExecuteInner));
       }
       async function doExecuteInner(): Promise<SubagentExecResult> {
 
@@ -1009,12 +1008,9 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         // proper pi resources (same path the parent takes in agent.ts),
         // not as inlined markdown in the system prompt. This makes skill
         // triggers + the skill-resource API available inside the child
-        // model loop. Scope by parent session + this tool call so
-        // concurrent subagent invocations don't stomp on each other.
-        childSkillScope = `${progressCtx?.parentSessionId ?? "subagent"}-${def.name}-${_toolCallId.slice(0, 8)}`;
-        const childSkillsDir = skills && skills.length > 0
-          ? await writeSessionSkills(childSkillScope, skills)
-          : null;
+        // model loop. A scope per call: concurrent subagents each have their own.
+        childSkillScope = `subagent-${crypto.randomUUID()}`;
+        const childSkillsDir = skills ? await writeSessionSkills(childSkillScope, skills) : null;
 
         // agentDir is required on v0.75 DefaultResourceLoaderOptions under
         // exactOptionalPropertyTypes. Pi defaults the SDK to ~/.pi/agent.
@@ -1028,6 +1024,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // keep-recent budget, so without this they re-compact almost immediately.
           extensionFactories: [compactionExtension],
           ...(childSkillsDir ? { additionalSkillPaths: [childSkillsDir] } : {}),
+          appendSystemPrompt: [OUTSIDE_TEXT_RULE],
         });
         await childResourceLoader.reload();
 
@@ -1035,26 +1032,26 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         const childWorkingDir = subagentWorkingDir(progressCtx);
 
         // ── Follow-up session persistence. When this subagent supports
-        // follow-ups AND we have a conversation to scope under, the child
+        // follow-ups AND the run has a session to keep it in, the child
         // session is PERSISTED in its own per-handle directory beneath the
-        // parent conversation's session dir. That directory is picked up by the
+        // run's own session dir. That directory is picked up by the
         // existing recursive session archiver (session-store walk), so a
         // resumed follow-up survives across turns/pods for free — no new GCS
-        // pipeline. Without a conversationId (nested/anon runs) or when the def
+        // pipeline. Without a session (one-off runs) or when the def
         // opts out, fall back to the original in-memory session (no resume).
-        const followUpConversationId = progressCtx?.parentMeta?.conversationId;
-        const followUpEnabled = !!(def.supportsFollowUp && followUpConversationId);
+        const ownerSession = progressCtx?.sessionKey?.();
+        const followUpEnabled = !!(def.supportsFollowUp && ownerSession);
         let followUpHandle: string | null = null;
         let followUpResumed = false;
         let childSessionManager: SessionManager;
         if (followUpEnabled) {
           followUpHandle = followUpId ?? crypto.randomUUID();
-          // Root strictly under THIS conversation's session dir + this def's
+          // Root strictly under THIS run's session dir + this def's
           // name. A handle minted by another conversation or subagent simply
           // won't exist here, so continueRecent starts a fresh session rather
           // than reading a foreign one — structural cross-tenant isolation.
           const childSessionRoot = join(
-            sessionDir(followUpConversationId!),
+            sessionDir(ownerSession!),
             "subagents",
             def.name,
             followUpHandle,
@@ -1064,11 +1061,12 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // Serialize any concurrent resume of the same handle before we open it.
           releaseFollowUpLock = await acquireFollowUpLock(childSessionRoot);
           // Same conversation scope as the parent run; never written in plaintext.
-          const sealed = await openSealedSession(childWorkingDir, childSessionRoot, !!followUpId, currentRunSessionId());
+          // Resumed only when its transcript is still there: it goes when the session is cleared.
+          followUpResumed = !!followUpId && !!(await currentTranscript(childSessionRoot));
+          const sealed = await openSealedSession(childWorkingDir, childSessionRoot, followUpResumed, currentRunSessionId(), lastClearOf(ownerSession!));
           childSessionManager = sealed.sessionManager;
           childTranscript = sealed.transcript;
-          followUpResumed = !!followUpId;
-          log.info(`[${def.name}] ${followUpId ? "Resuming" : "Created"} sealed follow-up session handle=${followUpHandle}`);
+          log.info(`[${def.name}] ${followUpResumed ? "Resuming" : "Created"} sealed follow-up session handle=${followUpHandle}`);
         } else {
           childSessionManager = SessionManager.inMemory();
         }
@@ -1177,13 +1175,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             firstDeltaAt = null;
             log.info(`[${def.name}] Tool: ${event.toolName}`);
             childInflight.set(event.toolCallId, { toolName: event.toolName, args: event.args, startedAt: Date.now() });
-            pushDebugEvent("tool_execution_start", {
-              toolName: event.toolName,
-              args: (() => {
-                try { return JSON.parse(JSON.stringify(event.args ?? {})); }
-                catch { return event.args ?? {}; }
-              })(),
-            }, event.toolCallId);
+            // No args here: the end event carries the sealed ones.
+            pushDebugEvent("tool_execution_start", { toolName: event.toolName, args: {} }, event.toolCallId);
             // Overlay a punchy live label on the parent's spinner so chat
             // shows what's actually running. The sticky timer above keeps
             // re-pushing this label so it survives the parent's 10s keep-alive.
@@ -1197,10 +1190,11 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             // Emit a "running" placeholder so the parent's UI shows a pending
             // child row (with a spinner) underneath the subagent block. The
             // same toolCallId later gets replaced by the completed row.
+            // No args on the placeholder: the stored row's args are the sealed ones at the end (G4).
             if (progressCtx) {
               const pendingInv: ToolInvocation = {
                 toolName: event.toolName,
-                args: event.args,
+                args: {},
                 result: "",
                 isError: false,
                 startedAt: new Date().toISOString(),
@@ -1227,7 +1221,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             // these and attach them to the wrapper ToolInvocation it emits.
             const childCitations = takeCitations(event.toolCallId);
             if (childCitations) {
-              recordCitations(_toolCallId, childCitations);
+              asParent(() => recordCitations(_toolCallId, childCitations));
             }
             // The child's own debug (sift counts, review samples); an MCP tool's is sealed.
             const held = takeDebug(event.toolCallId);
@@ -1246,8 +1240,10 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             // summary, which can paraphrase away or mangle tokens. Stash the
             // verbatim token-bearing chunks so we can append the ones the
             // summary dropped, guaranteeing the parent has exact tokens to cite.
+            // The history copy: its citation tokens are in details.clfTokens (sealToolEnd).
+            const card = takeToolCard(event.toolCallId);
             try {
-              const returned = toolResultAsReturned(event.toolCallId, event.result);
+              const returned = event.result;
               const resStr = typeof returned === "string" ? returned : JSON.stringify(returned);
               // Generic id match (mirrors agent.ts CITE_RE) — toolCallIds vary
               // by provider, so match any non-delimiter run instead of an
@@ -1263,64 +1259,59 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
 
             // Tier 2: stream nested child invocation up to the parent's progressUrl
             // so the frontend can render it under the subagent row.
-            if (progressCtx) {
-              const started = childInflight.get(event.toolCallId);
-              if (started) {
-                // Persist exactly what the child model saw. Subagent inner
-                // tools already go through capCustomToolOutput/promoteIfOversized
-                // (see the customTools wiring above), so the result is bounded
-                // in-execute. No second persist-only slice here — that re-cut the
-                // already-capped result, shrinking the DB/UI copy below what the
-                // model reasoned over and corrupting the MCP JSON envelope.
-                const returned = toolResultAsReturned(event.toolCallId, event.result);
-                const resultStr = (() => {
-                  try {
-                    if (typeof returned === "string") return returned;
-                    return JSON.stringify(returned);
-                  } catch {
-                    return String(returned);
-                  }
-                })();
-                const childInv: ToolInvocation = {
-                  toolName: event.toolName,
-                  args: started.args,
-                  result: resultStr,
-                  isError: event.isError,
-                  startedAt: new Date(started.startedAt).toISOString(),
-                  durationMs: Date.now() - started.startedAt,
-                  status: "completed",
-                  toolCallId: event.toolCallId,
-                  parentToolCallId: _toolCallId,
-                  subagentName: def.name,
-                  ...(childCitations ? { citations: childCitations } : {}),
-                  ...(childDebug ? { debug: childDebug } : {}),
-                };
-                pushInvocation(progressCtx.progressUrl, progressCtx.parentSessionId, childInv);
-                // The stream push is fire-and-forget; this is the durable copy.
-                progressCtx.parentToolInvocations?.push(childInv);
-              }
-            }
+            // Persist exactly what the child model saw. Subagent inner
+            // tools already go through capCustomToolOutput/promoteIfOversized
+            // (see the customTools wiring above), so the result is bounded
+            // in-execute. No second persist-only slice here — that re-cut the
+            // already-capped result, shrinking the DB/UI copy below what the
+            // model reasoned over and corrupting the MCP JSON envelope.
+            // A call without a card is sealed below before it is sent.
             const started = childInflight.get(event.toolCallId);
             const childToolDurationMs = started ? Date.now() - started.startedAt : undefined;
+            const childInv: ToolInvocation | undefined = progressCtx && started ? {
+              toolName: event.toolName,
+              args: card?.args ?? {},
+              result: card ? JSON.stringify(card.result) : "",
+              isError: event.isError,
+              startedAt: new Date(started.startedAt).toISOString(),
+              durationMs: childToolDurationMs!,
+              status: "completed",
+              toolCallId: event.toolCallId,
+              parentToolCallId: _toolCallId,
+              subagentName: def.name,
+              ...(card?.citations ? { citations: card.citations } : {}),
+              ...(card?.debug ? { debug: card.debug } : {}),
+              ...(card ? { facts: card.facts } : {}),
+            } : undefined;
+            // The stream push is fire-and-forget; this is the durable copy.
+            if (childInv) progressCtx?.parentToolInvocations?.push(childInv);
             if (childToolDurationMs !== undefined) childToolMs += childToolDurationMs;
             turnStartedAt = Date.now();
             firstDeltaAt = null;
-            pushDebugEvent("tool_execution_end", {
-              toolName: event.toolName,
-              args: (() => {
-                try { return JSON.parse(JSON.stringify(started?.args ?? {})); }
-                catch { return started?.args ?? {}; }
-              })(),
-              result: (() => {
-                try {
-                  return typeof event.result === "string" ? event.result : JSON.stringify(event.result);
-                } catch {
-                  return String(event.result);
-                }
-              })(),
-              isError: event.isError,
-              durationMs: childToolDurationMs,
-            }, event.toolCallId);
+            const { toolName, toolCallId, isError } = event;
+            const publish = (sealed = card) => {
+              if (childInv && progressCtx) pushInvocation(progressCtx.progressUrl, progressCtx.parentSessionId, childInv);
+              pushDebugEvent("tool_execution_end", {
+                toolName,
+                args: sealed?.args ?? {},
+                result: sealed ? JSON.stringify(sealed.result) : "",
+                isError,
+                durationMs: childToolDurationMs,
+              }, toolCallId);
+            };
+            if (card) publish();
+            else {
+              void sealCardlessEnd(toolName, toolCallId, started?.args, event.result, isError).then(
+                (sealed) => {
+                  if (childInv) Object.assign(childInv, { args: sealed.args, result: JSON.stringify(sealed.result), facts: sealed.facts });
+                  publish(sealed);
+                },
+                (err: unknown) => {
+                  log.warn(`[${def.name}] card-less tool result not sealed (${toolName}): ${err instanceof Error ? err.message : String(err)}`);
+                  publish();
+                },
+              );
+            }
             childInflight.delete(event.toolCallId);
           }
           if (event.type === "message_update") {
@@ -1642,7 +1633,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         if (stickyTimer) clearInterval(stickyTimer);
         stickyLabel = null;
         if (def.fast || def.delegationPreferred) {
-          recordDebug(_toolCallId, {
+          asParent(() => recordDebug(_toolCallId, {
             fastSubagent: {
               fast: Boolean(def.fast),
               model: childModelId,
@@ -1655,7 +1646,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
               xor: xorAgg,
               ...(reviewSamples.length ? { review: reviewSamples.slice(0, 6) } : {}),
             },
-          });
+          }));
         }
         // Dispose the child session even on the error path — the success path
         // already disposed it (dispose() is idempotent), but the catch path

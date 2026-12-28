@@ -1,6 +1,12 @@
 import { TicketStatusV2, TicketPriority, type EntityLinkOwner } from '@xyne/shared';
 import { type UnreadableString } from '@xyne/spec';
 
+/**
+ * A ticket as the repository creates it: the request, with a description that may be sealed text
+ * stored as it is (a workflow step's description, which the worker never reads).
+ */
+export type CreateTicketData = Omit<CreateTicketRequest, 'description'> & { description: string | UnreadableString };
+
 export interface CreateTicketRequest {
   /** Internal idempotency hook (used by FLOW materialization). */
   id?: string;

@@ -10,19 +10,21 @@ import {
   ReadOnlyBadge,
 } from '../../../../shared/primitives/DetailPrimitives';
 import { AgentKeysDialog } from './AgentKeysDialog';
+import type { CredentialAgent } from './agentCredentialsService';
 import { agentCredentialScope } from './credentialScope';
 import { useAgentCredentials } from './useAgentCredentials';
 import { useCredentialHealth } from './useCredentialHealth';
 
 interface CredentialsCardProps {
-  slug: string;
+  agent: CredentialAgent;
   canRead: boolean;
   canManage: boolean;
 }
 
-export function CredentialsCard({ slug, canRead, canManage }: CredentialsCardProps): ReactElement {
+export function CredentialsCard({ agent, canRead, canManage }: CredentialsCardProps): ReactElement {
   const [keysOpen, setKeysOpen] = useState(false);
-  const scope = useMemo(() => agentCredentialScope(slug), [slug]);
+  const { id, slug } = agent;
+  const scope = useMemo(() => agentCredentialScope({ id, slug }), [id, slug]);
   const { data: credentials } = useAgentCredentials(scope, canRead);
 
   const configuredEntries = (credentials ?? []).filter(entry => entry.configured);

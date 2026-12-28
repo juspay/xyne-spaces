@@ -3,6 +3,7 @@ import { currentPrincipal } from "../acl/principal.js";
 import { openChildren } from "../acl/policies/agent-run.js";
 import { withoutRunText } from "./metric-sessions.js";
 import { redisService } from "../redis.js";
+import { runErrorClass } from "./run-error-class.js";
 
 const ORPHANED = "interrupted (orphaned run)";
 const OWNER_KEY_PREFIX = "claw:run-owner:";
@@ -368,7 +369,7 @@ export async function closeLostRuns(agentSlug: string, orgId: string, sessionIds
   const now = new Date();
   await prisma.agentRun.updateMany({
     where: { agentSlug, orgId, status: "running", sessionId: { in: lost } },
-    data: { status: "failed", error: LOST_RUN_ERROR, completedAt: now, currentToolLabel: null },
+    data: { status: "failed", error: runErrorClass(LOST_RUN_ERROR), completedAt: now, currentToolLabel: null },
   });
   return { closed: lost, skipped };
 }

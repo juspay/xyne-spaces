@@ -87,7 +87,7 @@ export interface DispatchRequest {
   spaces?: SpacesCall;
 }
 
-/** Where claw-auth serves the Spaces tools' host operations (`/canvas/read`, `/canvas/edit`, `/attachments/ingest`). */
+/** Where claw-auth serves the Spaces tools' host operations (`/attachments/ingest`). */
 export const SPACES_HOST_RELAY_PATH = "/claw/api/v1/internal/spaces-tools";
 /** Header carrying the host token claw-auth minted into the dispatch (`credentials.inline.hostToken`). */
 export const SPACES_HOST_TOKEN_HEADER = "x-claw-spaces-host-token";
@@ -96,7 +96,7 @@ export const SPACES_FACT_KEYS = ["id", "xyneId", "url", "kind", "count"] as cons
 export const SPACES_FACT_MAX_CHARS = 512;
 export type SpacesFacts = Partial<Record<(typeof SPACES_FACT_KEYS)[number], string>>;
 
-export const SPACES_HOST_OPS = ["canvas-read", "canvas-edit", "attachments-ingest"] as const;
+export const SPACES_HOST_OPS = ["attachments-ingest"] as const;
 export type SpacesHostOp = (typeof SPACES_HOST_OPS)[number];
 
 /**

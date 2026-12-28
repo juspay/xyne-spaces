@@ -12,6 +12,7 @@ import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { authenticatedProviders, localHarnessRepository } from "../repositories/localHarnessRepository.js";
+import { G4_PAUSED } from "./http.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { internalFetch } from "./safe-fetch.js";
 import { postRunCallback } from "./internal-service-auth.js";
@@ -19,6 +20,7 @@ import { sessionMcpTools } from "./run-callbacks.js";
 import { runFor } from "./run-control.js";
 import { BrowserRun } from "./transit.js";
 import { z } from "zod";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("local-harness");
 
@@ -31,7 +33,7 @@ export interface StreamAttachment {
   metadata?: Record<string, unknown>;
 }
 
-const DELIVER_KEY_PREFIX = "local-harness-deliver:";
+const DELIVER_KEY_PREFIX = "sealed:local-harness-deliver:";
 const DELIVER_TTL_SECONDS = 2 * 60 * 60;
 
 function deliverKey(runId: string): string {
@@ -39,21 +41,16 @@ function deliverKey(runId: string): string {
 }
 
 export async function stashDeliveredFiles(runId: string, files: StreamAttachment[]): Promise<number> {
-  const existing = await readDeliveredFiles(runId);
+  // A failed read refuses the delivery: going on would drop the files already kept.
+  const existing = readNote<StreamAttachment[]>(deliverKey(runId), await redisService.getConnection().get(deliverKey(runId))) ?? [];
   const merged = [...existing, ...files];
-  await redisService.getConnection().set(deliverKey(runId), JSON.stringify(merged), "EX", DELIVER_TTL_SECONDS);
+  await redisService.getConnection().set(deliverKey(runId), signNote(deliverKey(runId), merged), "EX", DELIVER_TTL_SECONDS);
   return merged.length;
 }
 
 export async function readDeliveredFiles(runId: string): Promise<StreamAttachment[]> {
   const raw = await redisService.getConnection().get(deliverKey(runId)).catch(() => null);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as StreamAttachment[]) : [];
-  } catch {
-    return [];
-  }
+  return readNote<StreamAttachment[]>(deliverKey(runId), raw) ?? [];
 }
 
 export async function clearDeliveredFiles(runId: string): Promise<void> {
@@ -72,6 +69,12 @@ export function pinnedModelForProvider(config: unknown, provider: LocalHarnessPr
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/** G4 step 1: the device can't fill sealed-text markers and has no passkey, so every run takes the server. */
+function localHarnessPaused(): undefined {
+  log.info("[local-harness] local-harness paused (G4 step 1)");
+  return undefined;
+}
+
 export async function resolveLocalHarnessTarget(args: {
   userId: string;
   orgId: string;
@@ -85,6 +88,7 @@ export async function resolveLocalHarnessTarget(args: {
   personalProvider?: string | undefined;
 }): Promise<{ provider: LocalHarnessProvider; device: LocalHarnessDevice } | undefined> {
   if (!CONFIG.localHarnessEnabled) return undefined;
+  if (G4_PAUSED) return localHarnessPaused();
 
   // Account-wide default (onboarding / Claw Settings "use for all my agents").
   // Ranks below the per-agent pick and above the agent's own providerOrder: it
@@ -140,6 +144,7 @@ export async function resolveLocalHarnessTargetForProvider(
   provider: LocalHarnessProvider,
 ): Promise<{ provider: LocalHarnessProvider; device: LocalHarnessDevice } | undefined> {
   if (!CONFIG.localHarnessEnabled) return undefined;
+  if (G4_PAUSED) return localHarnessPaused();
   const devices = await localHarnessRepository
     .listOnlineDevicesForProvider(userId, provider)
     .catch(() => [] as LocalHarnessDevice[]);
@@ -278,7 +283,7 @@ export async function dispatchLocalHarnessRun(args: {
   return { sessionId, runId: run.id };
 }
 
-const FALLBACK_KEY_PREFIX = "local-harness-fallback:";
+const FALLBACK_KEY_PREFIX = "sealed:local-harness-fallback:";
 
 function fallbackKey(runId: string): string {
   return `${FALLBACK_KEY_PREFIX}${runId}`;
@@ -330,7 +335,7 @@ async function rememberServerFallback(runId: string, fallback: ServerFallback): 
   const ttlSeconds = Math.ceil(CONFIG.localHarnessRunTimeoutMs / 1000) + 600;
   await redisService
     .getConnection()
-    .set(fallbackKey(runId), JSON.stringify(fallback), "EX", ttlSeconds)
+    .set(fallbackKey(runId), signNote(fallbackKey(runId), fallback), "EX", ttlSeconds)
     .catch((err: unknown) => {
       log.warn(`[local-harness] could not stash server fallback for run=${runId}: ${err instanceof Error ? err.message : String(err)}`);
     });
@@ -338,12 +343,7 @@ async function rememberServerFallback(runId: string, fallback: ServerFallback): 
 
 export async function readServerFallback(runId: string): Promise<ServerFallback | null> {
   const raw = await redisService.getConnection().get(fallbackKey(runId)).catch(() => null);
-  if (!raw) return null;
-  try {
-    return ServerFallback.safeParse(JSON.parse(raw)).data ?? null;
-  } catch {
-    return null;
-  }
+  return ServerFallback.safeParse(readNote(fallbackKey(runId), raw)).data ?? null;
 }
 
 export async function failOverToServerRun(run: LocalHarnessRun, reason: string): Promise<boolean> {

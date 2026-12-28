@@ -1,5 +1,6 @@
 import { CLAW_API_BASE, ClawApiError, clawApiRequest } from '../../../services/claw/clawRequest';
 import { xyneAIStreamManager } from '../../../services/XyneAI/XyneAIStreamManager';
+import { dropPageActionRequests } from './pageActionGrants';
 import {
   executePageTool,
   hasWorkspacePages,
@@ -15,6 +16,7 @@ const UNSUPPORTED_BACKOFF_MS = 5 * 60 * 1000;
 
 interface PagePanelCall {
   id: string;
+  runId: string;
   toolName: string;
   args?: Record<string, unknown>;
 }
@@ -48,10 +50,11 @@ export function streamingRunIds(): string[] {
 
 function callFrom(value: unknown): PagePanelCall | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { id, toolName, args } = value as Record<string, unknown>;
+  const { id, runId, toolName, args } = value as Record<string, unknown>;
   if (typeof id !== 'string' || typeof toolName !== 'string') return null;
   return {
     id,
+    runId: typeof runId === 'string' ? runId : '',
     toolName,
     ...(typeof args === 'object' && args !== null && { args: args as Record<string, unknown> }),
   };
@@ -60,7 +63,7 @@ function callFrom(value: unknown): PagePanelCall | null {
 async function runCall(call: PagePanelCall): Promise<PageToolResult> {
   if (!call.toolName.startsWith('page-'))
     return { ok: false, content: `Unknown page tool: ${call.toolName}` };
-  return executePageTool(call.toolName, call.args ?? {}).catch(() => ({
+  return executePageTool(call.toolName, call.args ?? {}, call.runId).catch(() => ({
     ok: false,
     content: 'Tool failed',
   }));
@@ -201,6 +204,7 @@ export function startPagePanelCalls(): () => void {
   let streamUnsupportedUntil = 0;
   let pausedUntil = 0;
   let retryTimer: number | undefined;
+  let streaming: string[] = [];
 
   const serve = async (
     runIds: readonly string[],
@@ -219,7 +223,10 @@ export function startPagePanelCalls(): () => void {
 
   const refresh = (): void => {
     if (stopped) return;
-    const runs = Date.now() >= pausedUntil ? streamingRunIds().join(',') : '';
+    const before = streaming;
+    streaming = streamingRunIds();
+    before.filter(runId => !streaming.includes(runId)).forEach(dropPageActionRequests);
+    const runs = Date.now() >= pausedUntil ? streaming.join(',') : '';
     const panel = hasWorkspacePages();
     const key = runs && `${runs}|${panel ? 1 : 0}`;
     if (serving?.key === key) return;

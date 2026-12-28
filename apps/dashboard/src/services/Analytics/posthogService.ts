@@ -58,6 +58,8 @@ class PostHogService {
       posthog.init(key, {
         api_host: host,
         defaults: '2025-05-24',
+        // Fragments stay in the browser: some pages keep what they were opened with there.
+        disable_capture_url_hashes: true,
         // --- Full user journey capture ---
         // Capture clicks/changes/submits. By DEFAULT PostHog autocapture only
         // fires on a/button/form/input/select/textarea/label — so div/span and

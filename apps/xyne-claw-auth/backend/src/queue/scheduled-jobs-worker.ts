@@ -19,16 +19,17 @@ import {
 } from "../lib/agent-run-queue.js";
 
 import { createLogger } from "../logger.js";
-import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
-import { notificationSurfaceInstructions } from "../surfaces/messaging/dispatch.js";
+import { isRetiredReplyMode } from "../lib/retired-delivery.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
+import { recordRunTask } from "../lib/chat-run-record.js";
 import { JOB_APPROVAL_ENDED } from "../lib/start-run.js";
 import { claimAtCreation } from "../acl/policies/conversation.js";
 import { errMsg } from "../lib/errors.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { runAs } from "../acl/principal.js";
 import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { runErrorClass } from "../lib/run-error-class.js";
 const log = createLogger("scheduled-jobs-worker");
 
 let worker: Worker<ScheduledJobData> | undefined;
@@ -65,6 +66,13 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
   if (!row || row.status !== "active") {
     log.info(`[scheduler] Job ${scheduledJobId} is ${row?.status ?? "missing"}, skipping`);
     return;
+  }
+  if (isRetiredReplyMode(row.replyMode)) {
+    log.error(`[scheduler] Job ${scheduledJobId} not dispatched: the chat it answers in is no longer supported`);
+    await prisma.scheduledJobRun.create({
+      data: { scheduledJobId, status: "failed", error: runErrorClass("the job's delivery target is no longer supported"), completedAt: new Date() },
+    });
+    throw new UnrecoverableError(`job ${scheduledJobId} answers in a chat that is no longer supported`);
   }
 
   // Read the prompt/context LIVE from the DB row rather than the BullMQ job
@@ -134,14 +142,11 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
   const fastModeEnabled = await resolveFastMode(runConversationId, agentSlug, agentRow?.config);
 
   const progressUrl = `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`;
-  // A job set up from a WhatsApp chat answers there (scheduled-jobs.ts
-  // result handler), so its run writes for a phone.
-  const textsBack = row.replyMode === WHATSAPP_REPLY_MODE;
   const dispatchPayload = {
     userId,
     task: task.trim(),
     ...(scheduledContext ? { context: scheduledContext } : {}),
-    additionalInstructions: textsBack ? `${scheduledInstructions}\n\n${notificationSurfaceInstructions()}` : scheduledInstructions,
+    additionalInstructions: scheduledInstructions,
     agentSlug,
     orgId: row.orgId,
     channelId: channelId ?? "",
@@ -194,7 +199,7 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
     if (!(await claimAtCreation({ userId, ids: ownerIds, orgId: row.orgId, agentSlug, id: runConversationId, kind: "scheduled" }))) {
       log.error(`[scheduler] Job ${scheduledJobId} not dispatched: its run conversation ${runConversationId} is held by another user`);
       await prisma.scheduledJobRun.create({
-        data: { scheduledJobId, status: "failed", error: "run conversation held by another user", completedAt: new Date() },
+        data: { scheduledJobId, status: "failed", error: runErrorClass("run conversation held by another user"), completedAt: new Date() },
       });
       throw new UnrecoverableError(`run conversation ${runConversationId} is not the job owner's`);
     }
@@ -205,7 +210,7 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
       agentSlug,
       orgId: row.orgId,
       triggerSource: "scheduled",
-      task,
+      task: "",
       conversationId: runConversationId,
       scheduledJobId,
       ...(channelId ? { channelId } : {}),
@@ -217,12 +222,13 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
     throw err;
   }
 
-  let body: { success: boolean; sessionId?: string; error?: string };
+  let body: { success: boolean; sessionId?: string; task?: string; error?: string };
   try {
     const started = await runFor(dispatchPayload, {
       userId: dispatchPayload.userId ? String(dispatchPayload.userId) : undefined,
+      onTask: (marker, command) => recordRunTask({ sessionId, userId }, marker, command),
     });
-    body = started.ok ? { success: true, sessionId: started.sessionId } : { success: false, error: started.error };
+    body = started.ok ? { success: true, sessionId: started.sessionId, task: started.task } : { success: false, error: started.error };
   } catch (err) {
     if (runCapped) await releaseAutomationRun(runQueueKey, runSlotId);
     await agentRunRepository.failIfRunning(sessionId, errMsg(err)).catch(() => {});
@@ -240,8 +246,9 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
     await prisma.scheduledJobRun.create({
       data: {
         scheduledJobId,
+        sessionId,
         status: "failed",
-        error: body.error ?? "unknown",
+        error: runErrorClass(body.error ?? "unknown"),
         completedAt: new Date(),
       },
     });
@@ -265,7 +272,7 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
       agentSlug,
       userId,
       role: "user",
-      content: task,
+      content: body.task ?? "",
       status: "completed",
       orgId: agentRow?.orgId ?? row.orgId ?? null,
     }).catch((e) => log.warn(`[scheduler] ChatMessage.create failed:`, e instanceof Error ? e.message : e));

@@ -1,4 +1,4 @@
-import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 import { UnreadableString, vespaLabeledTextTemplate } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';

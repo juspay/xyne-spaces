@@ -11,7 +11,7 @@ import { runAs, type Principal } from "../acl/principal.js";
 import { runPrincipal, storedRunPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "./agent-owned-run.js";
 import { checkResultCallbackToken, type SessionTokenPayload } from "./session-tokens.js";
-import { finishAnswer, revealProgressPost } from "./reveal-answer.js";
+import { revealForDelivery, storedAnswer } from "./reveal-answer.js";
 import { isOwnUrl, type CallbackReply } from "./internal-service-auth.js";
 import { errMsg } from "./errors.js";
 import type { RunResultPayload } from "../routes/webhook.js";
@@ -36,7 +36,7 @@ export interface CallbackOutcome {
 }
 
 /** The run a call acts as: its session, user and agent (and its token's app, when it came with one). */
-type RunClaims = Pick<SessionTokenPayload, "sid" | "uid" | "aslug" | "appid">;
+type RunClaims = Pick<SessionTokenPayload, "sid" | "uid" | "aslug" | "appid" | "org">;
 
 type Body = Record<string, unknown>;
 
@@ -100,7 +100,7 @@ const principals = new Map<string, { principal: Principal; at: number }>();
  * run's row names it.
  */
 async function principalFor(claims: RunClaims, tokenless: boolean): Promise<Principal> {
-  const key = JSON.stringify([claims.sid, claims.uid, claims.aslug ?? "", claims.appid ?? "", tokenless]);
+  const key = JSON.stringify([claims.sid, claims.uid, claims.aslug ?? "", claims.appid ?? "", claims.org ?? "", tokenless]);
   const hit = principals.get(key);
   if (hit && Date.now() - hit.at < PRINCIPAL_TTL_MS) return hit.principal;
   const now = Math.floor(Date.now() / 1000);
@@ -122,11 +122,12 @@ async function settle(label: string, fn: () => Promise<CallbackOutcome>): Promis
   }
 }
 
-/** The body with its answer filled (revealAnswerBody), or undefined when the data plane can't. */
-async function revealedAnswer(body: Body): Promise<Body | undefined> {
+/** The body as stored and as delivered (revealAnswerBody), or undefined when the data plane can't. */
+async function revealedAnswer(body: Body, keepFiles = false): Promise<{ stored: Body; delivered: Body } | undefined> {
   const sessionId = typeof body["sessionId"] === "string" ? body["sessionId"] : undefined;
   try {
-    return await finishAnswer(sessionId, body);
+    const stored = await storedAnswer(sessionId, body);
+    return { stored, delivered: await revealForDelivery(sessionId, stored, { keepFiles }) };
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);
     return undefined;
@@ -136,17 +137,16 @@ async function revealedAnswer(body: Body): Promise<Body | undefined> {
 /** POST /webhook/result. */
 export function runResult(run: CallbackRun, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (_claims, b) => {
-    const payload = await revealedAnswer(b);
-    if (!payload) return UNREVEALED;
+    const answer = await revealedAnswer(b, true);
+    if (!answer) return UNREVEALED;
     const { handleRunResult } = await import("../routes/webhook.js");
-    return { ...ACK, after: () => handleRunResult(payload as RunResultPayload) };
+    return { ...ACK, after: () => handleRunResult(answer.stored as RunResultPayload, answer.delivered as RunResultPayload) };
   });
 }
 
 /** POST /webhook/progress. */
 export function runProgress(run: CallbackRun, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    await revealProgressPost(b);
     const { handleRunProgress } = await import("../routes/webhook.js");
     return { ...ACK, after: () => handleRunProgress({ ...b, sessionId: claims.sid }) };
   });
@@ -164,17 +164,16 @@ export function agentConversationProgress(run: CallbackRun, sessionId: string, b
 /** POST /scheduled-jobs/:id/result. */
 export function scheduledJobResult(run: CallbackRun, jobId: string, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    const payload = await revealedAnswer(b);
-    if (!payload) return UNREVEALED;
+    const answer = await revealedAnswer(b, true);
+    if (!answer) return UNREVEALED;
     const { handleScheduledJobResult } = await import("../routes/scheduled-jobs.js");
-    return handleScheduledJobResult(claims, jobId, payload as ScheduledJobResultPayload);
+    return handleScheduledJobResult(claims, jobId, answer.stored as ScheduledJobResultPayload, answer.delivered as ScheduledJobResultPayload);
   });
 }
 
 /** POST /internal/agent-chat/:slug/chat/:convId/progress. */
 export function agentChatProgress(run: CallbackRun, at: AgentChatCallbackAt, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    await revealProgressPost(b);
     const { handleAgentChatProgress } = await import("../routes/agent-chat.js");
     return handleAgentChatProgress(claims.sid, at, b);
   });
@@ -183,39 +182,38 @@ export function agentChatProgress(run: CallbackRun, at: AgentChatCallbackAt, bod
 /** POST /internal/agent-chat/:slug/chat/:convId/callback. */
 export function agentChatCallback(run: CallbackRun, at: AgentChatCallbackAt, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    const payload = await revealedAnswer(b);
-    if (!payload) return UNREVEALED;
+    const answer = await revealedAnswer(b);
+    if (!answer) return UNREVEALED;
     const { handleAgentChatCallback } = await import("../routes/agent-chat.js");
-    return handleAgentChatCallback(claims.sid, at, payload);
+    return handleAgentChatCallback(claims.sid, at, answer.stored, answer.delivered);
   });
 }
 
 /** POST /internal/run-stream/:streamId/progress. */
 export function runStreamProgress(run: CallbackRun, streamId: string, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    await revealProgressPost(b);
     const { handleRunStreamProgress } = await import("../routes/run-stream.js");
     return handleRunStreamProgress(claims.sid, streamId, b);
   });
 }
 
-/** POST /internal/run-stream/:streamId/callback; `hint` is the URL's `assistantMessageId`. */
-export function runStreamCallback(run: CallbackRun, streamId: string, body: unknown, hint?: string): Promise<CallbackOutcome> {
+/** POST /internal/run-stream/:streamId/callback. */
+export function runStreamCallback(run: CallbackRun, streamId: string, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
-    const payload = await revealedAnswer(b);
-    if (!payload) return UNREVEALED;
+    const answer = await revealedAnswer(b);
+    if (!answer) return UNREVEALED;
     const { handleRunStreamCallback } = await import("../routes/run-stream.js");
-    return handleRunStreamCallback(claims.sid, streamId, payload, hint);
+    return handleRunStreamCallback(claims.sid, streamId, answer.stored, answer.delivered);
   });
 }
 
 /** POST /internal/desk-canvas/callback/:canvasId: only the run generating the canvas (acl/policies/runtime.ts canvasRun). */
-export function deskCanvasCallback(run: CallbackRun, canvasId: string, body: unknown): Promise<CallbackOutcome> {
+export function deskCanvasCallback(run: CallbackRun, canvasId: string, body: unknown, runId?: string): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
     const { isCanvasRun } = await import("./callback-binding.js");
     if (!(await isCanvasRun(claims.sid, canvasId))) return { status: 404, body: { success: false, error: "Not found" } };
     const { handleDeskCanvasCallback } = await import("./desk-canvas-callback.js");
-    return { status: 200, body: await handleDeskCanvasCallback(canvasId, b) };
+    return { status: 200, body: await handleDeskCanvasCallback(canvasId, b, runId) };
   });
 }
 
@@ -234,7 +232,7 @@ export async function sessionMcpTools(run: { sessionId: string; userId: string; 
 type Params = Record<string, string>;
 
 function chatAt(params: Params, query: URLSearchParams): AgentChatCallbackAt {
-  return { slug: params["slug"]!, convId: params["convId"]!, callbackId: query.get("callbackId") ?? undefined, hint: query.get("assistantMessageId") ?? undefined };
+  return { slug: params["slug"]!, convId: params["convId"]!, callbackId: query.get("callbackId") ?? undefined };
 }
 
 /** claw-auth's callback URLs a run may be handed, under /claw/api/v1, and the call each makes. */
@@ -246,8 +244,8 @@ const OWN_CALLBACKS: ReadonlyArray<[string, (run: CallbackRun, params: Params, q
   ["/internal/agent-chat/:slug/chat/:convId/progress", (run, p, q, body) => agentChatProgress(run, chatAt(p, q), body)],
   ["/internal/agent-chat/:slug/chat/:convId/callback", (run, p, q, body) => agentChatCallback(run, chatAt(p, q), body)],
   ["/internal/run-stream/:streamId/progress", (run, p, _q, body) => runStreamProgress(run, p["streamId"]!, body)],
-  ["/internal/run-stream/:streamId/callback", (run, p, q, body) => runStreamCallback(run, p["streamId"]!, body, q.get("assistantMessageId") ?? undefined)],
-  ["/internal/desk-canvas/callback/:canvasId", (run, p, _q, body) => deskCanvasCallback(run, p["canvasId"]!, body)],
+  ["/internal/run-stream/:streamId/callback", (run, p, _q, body) => runStreamCallback(run, p["streamId"]!, body)],
+  ["/internal/desk-canvas/callback/:canvasId", (run, p, q, body) => deskCanvasCallback(run, p["canvasId"]!, body, q.get("runId") ?? undefined)],
 ];
 
 const BASE = "/claw/api/v1";

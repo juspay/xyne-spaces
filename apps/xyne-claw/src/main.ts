@@ -4,7 +4,7 @@ process.env.SERVICE_NAME ||= "xyne-claw";
 import express from "express";
 import { DATA_DIR_IS_EXPLICIT, PATHS, SERVER } from "./config.js";
 import { initStore } from "./store.js";
-import { runRouter, getActiveRunCount, getActiveSessionIds, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
+import { runRouter, getActiveRunCount, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
 import { curatorRouter } from "./routes/curator.js";
 import { userMemoryRouter } from "./routes/user-memory.js";
 import { usagePatternCuratorRouter } from "./routes/usage-pattern-curator.js";
@@ -12,23 +12,24 @@ import { goalJudgeRouter } from "./routes/goal-judge.js";
 import { inboxRouter } from "./routes/inbox.js";
 import { debugRouter } from "./routes/debug.js";
 import { taskCommandsInternalRouter } from "./routes/task-commands-internal.js";
-import { evalJudgeRouter } from "./routes/eval-judge.js";
-import { evalExtractRouter } from "./routes/eval-extract.js";
 import { entityLlmRouter } from "./routes/entity-llm.js";
-import { chatTitleRouter } from "./routes/chat-title.js";
 import { attachmentsRouter } from "./routes/attachments.js";
 import { xorDecideTryRouter } from "./routes/xor-decide-try.js";
 import { litellmModelsRouter } from "./routes/litellm-models.js";
 import { workflowSandboxRouter } from "./routes/workflow-sandbox.js";
 import { startSessionCleanup, flushAllActiveSessions } from "./session-store.js";
 import { beginDraining, isDraining } from "./drain.js";
-import { RUN_EXECUTION_QUEUE_NAME, markRunQueueDrainPaused, runQueueConcurrency, runQueueConnectionOptions, startRunQueueWorker } from "./run-queue-worker.js";
+import { readinessReply } from "./readiness.js";
+import { runQueueConcurrency } from "./automation-cap.js";
+import { RUN_EXECUTION_QUEUE_NAME, markRunQueueDrainPaused, runQueueConnectionOptions, startRunQueueWorker } from "./run-queue-worker.js";
 import { startLoopWatchdog, stopLoopWatchdog } from "./loop-watchdog.js";
 import { startPressureMetrics } from "./pressure.js";
 import { startTelemetry, stopTelemetry } from "./telemetry.js";
 import { stopRunControlSubscriber } from "./run-control.js";
 import { createLogger } from "./logger.js";
 import { installSandboxRepoConfigLoader } from "./sandbox-repo-configs.js";
+import { startIdleSandboxSweep } from "xyne-claw-shared";
+import { signSandboxCall } from "./service-assertion.js";
 import { startPodAddressPublisher } from "./run-ownership.js";
 import { installGlobalHttpDispatcher } from "./http-dispatcher.js";
 import { flushLlmUsage, usageScopeMiddleware } from "./llm-usage.js";
@@ -37,7 +38,8 @@ const log = createLogger("main");
 
 log.info(`[startup] global HTTP dispatcher capped at ${installGlobalHttpDispatcher()} connections per origin`);
 
-const DRAIN_TIMEOUT_MS = Number(process.env["DRAIN_TIMEOUT"] ?? 900) * 1_000;
+// The pod has 300 s from SIGTERM: this, then up to 30 s each for cancelled runs to stop, sessions to be saved and usage to be sent.
+const DRAIN_TIMEOUT_MS = Number(process.env["DRAIN_TIMEOUT"] ?? 180) * 1_000;
 const FATAL_FLUSH_TIMEOUT_MS = Number(process.env["FATAL_FLUSH_TIMEOUT_MS"] ?? 30_000);
 const HANDOFF_TURN_CAP_MS = Number(process.env["XYNE_HANDOFF_TURN_CAP_MS"] ?? 120_000);
 
@@ -82,6 +84,7 @@ startTelemetry({
 });
 initStore();
 installSandboxRepoConfigLoader();
+startIdleSandboxSweep(signSandboxCall);
 startSessionCleanup();
 const runQueueWorker = startRunQueueWorker();
 
@@ -94,11 +97,8 @@ app.get("/health", (_req, res) => {
 });
 
 app.get("/healthz/ready", (_req, res) => {
-  if (isDraining()) {
-    res.status(503).json({ status: "draining", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
-    return;
-  }
-  res.json({ status: "ready", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
+  const { status, body } = readinessReply(isDraining(), getActiveRunCount());
+  res.status(status).json(body);
 });
 
 app.use(runRouter);
@@ -109,11 +109,8 @@ app.use(goalJudgeRouter);
 app.use(inboxRouter);
 app.use(debugRouter);
 app.use(taskCommandsInternalRouter);
-app.use(evalJudgeRouter);
-app.use(evalExtractRouter);
 app.use(entityLlmRouter);
 app.use(xorDecideTryRouter);
-app.use(chatTitleRouter);
 app.use(attachmentsRouter);
 app.use(litellmModelsRouter);
 app.use(workflowSandboxRouter);

@@ -22,6 +22,7 @@ import { workflowAttachmentUpload } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { buildRouteRequest, ctxOf, packageRoute, resolveWorkflowUploadScope, routeFailure, writeRouteStream } from '@/workflowsV2/router';
+import { conversationTurn, resumeDecision, workflowForm } from '@/workflowsV2/encryption/workflowForm';
 import type { XyneCtx } from '@/workflowsV2/types';
 
 // ─── Workflow runs, files, live events and conversations (/workflows-v2/...), session ───────────
@@ -64,6 +65,10 @@ type ExecutionDetail = NonNullable<Awaited<ReturnType<Runtime['getExecutionDetai
 type ExecutionAnswer = ExecutionRecord & Omit<ExecutionDetail, 'execution'>;
 type Frame<F, E extends string> = Extract<F, { event: E }>;
 type ExecutionFrame = Out<'executionStream'>;
+/** A resume's decision as the contract hands it over: its form and feedback still sealed (resumeDecision). */
+type ResumeBody = NonNullable<z.output<(typeof contracts)['resumeExecution']['body']>['data']>;
+/** The same decision as resumeDecision hands it to the package: the feedback as stored text, the form split. */
+type ResumeTaken = Omit<ResumeBody, 'feedback' | 'data'> & { feedback?: string; data?: Record<string, unknown> };
 type EventsFrame = Out<'workflowEvents'>;
 
 // `config` is the stored definition, parsed and not re-validated on read: the contract keeps it a
@@ -75,7 +80,7 @@ const contractIsThePackage: {
   pending: Same<Out<'pendingApprovals'>, Paged<PendingApprovalRow>>;
   list: Same<Out<'listExecutions'>, Paged<ExecutionRecord>>;
   detail: Same<Omit<Out<'getExecution'>, 'config'>, Omit<ExecutionAnswer, 'config'>>;
-  resume: Same<NonNullable<z.output<(typeof contracts)['resumeExecution']['body']>['data']>, ResumePayload>;
+  resume: Same<ResumeTaken, ResumePayload>;
   stepEvents: Same<Out<'executionStepEvents'>['events'], Awaited<ReturnType<Runtime['getStepEvents']>>>;
   snapshot: Same<Omit<Frame<ExecutionFrame, 'snapshot'>['data'], 'config'>, Omit<ExecutionRecord & Omit<ExecutionDetail, 'execution' | 'permittedActions'>, 'config'>>;
   executionEvents: Same<Exclude<ExecutionFrame, { event: 'snapshot' }>, ExecutionStreamEvent>;
@@ -228,8 +233,11 @@ export const uploadFiles = controller(
 
 /**
  * GET /workflows-v2/attachments: an uploaded file's bytes, piped from storage, with the package's
- * headers (type, length, `attachment` disposition, nosniff, sandboxing CSP); the disposition and
- * nosniff are set again here, as the Express mount did, so they hold whatever the package sends.
+ * headers (type, `attachment` disposition, nosniff, sandboxing CSP); the disposition and nosniff
+ * are set again here, as the Express mount did, so they hold whatever the package sends. The
+ * package's Content-Length is the stored object's size, which is not the size sent for a file
+ * stored encrypted (opened, or a container under the caller's transit key): no length is sent, as
+ * apps' file download sends one only when storage knows it.
  */
 export const downloadAttachment = controller(contracts.downloadAttachment, { ...common }, async ({ query, headers, user }, reply): Promise<FileAnswer> => {
   const response = await run('downloadAttachment', { query, body: undefined, headers, user });
@@ -243,7 +251,9 @@ export const downloadAttachment = controller(contracts.downloadAttachment, { ...
   const body = response.bodyStream ?? (response.body instanceof Uint8Array ? Buffer.from(response.body) : undefined);
   if (!body) throw new Error(`[workflows] ${KEYS.downloadAttachment} answered without bytes; re-check on the SDK bump`);
   reply.status(response.status);
-  for (const [header, value] of Object.entries(response.headers ?? {})) reply.header(header, value);
+  for (const [header, value] of Object.entries(response.headers ?? {})) {
+    if (header.toLowerCase() !== 'content-length') reply.header(header, value);
+  }
   reply.header('Content-Disposition', `attachment; filename="${encodeURIComponent(query.name ?? 'download')}"`);
   reply.header('X-Content-Type-Options', 'nosniff');
   return file(Buffer.isBuffer(body) ? body : (body as Readable));
@@ -281,13 +291,16 @@ export const auditTrail = controller(contracts.auditTrail, { ...common }, async 
 
 /** POST /workflows-v2/executions/:execId/resume: `{ resumed: true }`. */
 export const resumeExecution = controller(contracts.resumeExecution, { ...common }, async ({ params, body, headers, user }, reply) =>
-  json<Out<'resumeExecution'>>('resumeExecution', await run('resumeExecution', { params, body, headers, user }), reply),
+  json<Out<'resumeExecution'>>('resumeExecution', await run('resumeExecution', { params, body: { ...body, data: body.data && (await resumeDecision(body.data, ctxOf(user).workspaceId)) }, headers, user }), reply),
 );
 
 /** POST /workflows-v2/executions/:execId/rerun: `{ executionId }` of the new run. */
-export const rerunExecution = controller(contracts.rerunExecution, { ...common }, async ({ params, body, headers, user }, reply) =>
-  json<Out<'rerunExecution'>>('rerunExecution', await run('rerunExecution', { params, body, headers, user }), reply),
-);
+export const rerunExecution = controller(contracts.rerunExecution, { ...common }, async ({ params, body, headers, user }, reply) => {
+  // The step's input split by the run data rule (workflowForm.ts): what the engine reads stays plain, the rest is sealed.
+  const { configOverrides } = body;
+  const overrides = configOverrides == null ? configOverrides : await workflowForm(configOverrides, ctxOf(user).workspaceId);
+  return json<Out<'rerunExecution'>>('rerunExecution', await run('rerunExecution', { params, body: { ...body, configOverrides: overrides }, headers, user }), reply);
+});
 
 /** POST /workflows-v2/executions/:execId/cancel: `{ cancelled: true }`. */
 export const cancelExecution = controller(contracts.cancelExecution, { ...common }, async ({ params, body, headers, user }, reply) =>
@@ -314,7 +327,7 @@ export const workflowEvents = controller(contracts.workflowEvents, { ...common }
  * turn (201 started, 200), or server-sent events with `stream: true`.
  */
 export const converse = controller(contracts.converse, { ...common }, async ({ body, headers, user }, reply) =>
-  conversationAnswer('converse', await run('converse', { body, headers, user }), reply),
+  conversationAnswer('converse', await run('converse', { body: await conversationTurn(body, ctxOf(user).workspaceId), headers, user }), reply),
 );
 
 /** GET /workflows-v2/conversations/:id: the current turn, or server-sent events to its end with `?stream`. */

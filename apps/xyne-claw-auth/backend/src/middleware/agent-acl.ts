@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { userRoleRepository, agentShareRepository } from "../repositories/index.js";
 import { agentRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
-import { unauthorized } from "../lib/http.js";
+import { badRequest, unauthorized } from "../lib/http.js";
 import { deviceCall } from "../lib/data-plane.js";
 import { createLogger } from "../logger.js";
 
@@ -63,6 +63,13 @@ export async function hasSearchEvalAccess(userId: string, orgId: string | undefi
 export function getRequesterId(req: Request): string | undefined {
   const id = req.headers["x-user-id"];
   return typeof id === "string" && id.trim() ? id.trim() : undefined;
+}
+
+/** The org of the request's session, or a 400 when it has none. */
+export function requireOrg(req: Request): string {
+  const orgId = getOrgId(req);
+  if (!orgId) throw badRequest("No org context");
+  return orgId;
 }
 
 export function requireRequester(req: Request, message?: string): string {

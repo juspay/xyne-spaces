@@ -1,10 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../config.js", () => ({
   CONFIG: {
-    encryptionKey: Buffer.alloc(32),
+    sessionSigningKey: randomBytes(32),
+    encryptionKey: randomBytes(32),
+    spacesAppUrl: "https://dashboard.test/",
     selfUrl: "http://localhost:3003",
+    frontendUrl: "http://localhost:5174/claw/",
   },
 }));
 const db = vi.hoisted(() => ({
@@ -40,7 +43,8 @@ const auth = vi.hoisted(() => ({
   verifiedUser: vi.fn<() => { userId: string; via: string } | undefined>(),
 }));
 vi.mock("../middleware/require-auth.js", () => auth);
-vi.mock("./users-jit.js", () => ({ resolveCanonicalUserIdOrSelf: async (id: string) => id, userIdAliasesFor: async (id: string) => [id] }));
+vi.mock("../acl/guard.js", async (original) => ({ ...(await original<object>()), guard: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
+vi.mock("./users-jit.js", () => ({ resolveCanonicalUserIdOrSelf: async (id: string) => id === "spaces-alias" ? "u-owner" : id, userIdAliasesFor: async (id: string) => [id] }));
 // The data plane begins a sign-in and exchanges its code; claw-auth only gets ciphertext.
 const plane = vi.hoisted(() => ({
   DataPlaneError: class extends Error {
@@ -49,6 +53,7 @@ const plane = vi.hoisted(() => ({
     }
   },
   connectionActor: async (userId: string) => ({ orgId: "org-1", userId }),
+  credentialIntakeKey: async () => ({ keyId: "k", publicKey: "p" }),
   startConnectorGrant: vi.fn(async (_actor: unknown, _credential: unknown, input: { serverType: string; redirectUri: string; state: string }) => ({
     flow: `flow-${input.state}`,
     url: `https://provider.test/authorize?state=${input.state}&redirect_uri=${encodeURIComponent(input.redirectUri)}`,
@@ -61,7 +66,7 @@ vi.mock("../crypto.js", () => ({ encrypt: () => ({ ciphertext: "c", iv: "i", aut
 vi.mock("../tool-sync.js", () => ({ recordServerTools: vi.fn() }));
 vi.mock("../mcp/runner.js", () => ({ evictSession: vi.fn(async () => {}) }));
 
-process.env["ENCRYPTION_KEY"] ||= "00".repeat(32);
+process.env["ENCRYPTION_KEY"] ||= randomBytes(32).toString("hex");
 
 const { createMcpOAuthProvider } = await import("./mcp-oauth-provider.js");
 const { finishFromApp, oauthFinishRouter } = await import("./oauth-state.js");
@@ -73,6 +78,45 @@ const confidential = createMcpOAuthProvider({ type: "conf", server });
 const publicClient = createMcpOAuthProvider({ type: "pub", server });
 
 describe("createMcpOAuthProvider — exports", () => {
+  it("links to the dashboard connector for browser approval", async () => {
+    const { connectorDashboard } = await import("./oauth-token-endpoint.js");
+    expect(connectorDashboard("google", "ws")).toBe("https://dashboard.test/ws/ai/library/mcp/google");
+  });
+
+  it("relays the browser proof with the connector and its owner", async () => {
+    await confidential.provider.authorize!("spaces-alias", { deviceSignature: "proof" });
+    expect(plane.startConnectorGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "u-owner" }),
+      expect.objectContaining({ user: "u-owner" }),
+      expect.objectContaining({ serverType: "conf", deviceSignature: "proof" }),
+    );
+  });
+
+  it("names the credential to sign for, and starts nothing without a signature", async () => {
+    plane.startConnectorGrant.mockClear();
+    const app = express();
+    app.use(express.json(), confidential.router, errorMiddleware);
+    const listening = app.listen(0);
+    try {
+      await new Promise((r) => listening.once("listening", r));
+      const url = `http://127.0.0.1:${(listening.address() as { port: number }).port}/spaces-alias/oauth/conf`;
+      const { data: intake } = (await (await fetch(`${url}/intake`)).json()) as { data: { org: string; user: string; path: string } };
+      expect(intake).toMatchObject({ org: "org-1", user: "u-owner", path: "creds/mcp/user/srv", kind: "mcp:conf" });
+
+      const start = (body: object) => fetch(`${url}/authorize`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect((await start({})).status).toBe(409);
+      expect(plane.startConnectorGrant).not.toHaveBeenCalled();
+      expect((await start({ deviceSignature: "d.p.s" })).status).toBe(200);
+      expect(plane.startConnectorGrant).toHaveBeenCalledWith(
+        expect.anything(),
+        { org: intake.org, user: intake.user, path: intake.path },
+        expect.objectContaining({ deviceSignature: "d.p.s" }),
+      );
+    } finally {
+      listening.close();
+    }
+  });
+
   it("returns a router, callbackRouter, and a provider keyed by type", () => {
     expect(typeof confidential.router).toBe("function");
     expect(typeof confidential.callbackRouter).toBe("function");
@@ -115,7 +159,7 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
   /** Starts a sign-in for `userId` and brings the browser back from the provider: where the
    *  callback page sends it, and the cookie that browser now holds. */
   async function consent(userId: string, app?: { scheme: string; proof: string }): Promise<{ state: string; finish: string; cookie: string }> {
-    const authUrl = new URL(await confidential.provider.authorize!(userId, { returnTo: RETURN, app }));
+    const authUrl = new URL(await confidential.provider.authorize!(userId, { deviceSignature: "proof", returnTo: RETURN, app }));
     expect(authUrl.searchParams.get("redirect_uri")).toBe("http://localhost:3003/claw/api/v1/conf/callback");
     const state = authUrl.searchParams.get("state")!;
     const page = await callback(`code=the-code&state=${state}`);
@@ -189,16 +233,16 @@ describe("createMcpOAuthProvider — sign-in finishes only for the person who st
   });
 
   it("reports a provider refusal by its RFC 6749 code only, and spends the state", async () => {
-    const state = new URL(await confidential.provider.authorize!("u-owner", { returnTo: RETURN })).searchParams.get("state")!;
+    const state = new URL(await confidential.provider.authorize!("u-owner", { deviceSignature: "proof", returnTo: RETURN })).searchParams.get("state")!;
     expect((await callback(`error=Call+555-0100+to+unlock&state=${state}`)).headers.get("location")).toBe(`${RETURN}?conf_error=provider_error`);
     expect((await callback(`code=c&state=${state}`)).headers.get("location")).toContain("conf_error=invalid_state");
-    const denied = new URL(await confidential.provider.authorize!("u-owner", { returnTo: RETURN })).searchParams.get("state")!;
+    const denied = new URL(await confidential.provider.authorize!("u-owner", { deviceSignature: "proof", returnTo: RETURN })).searchParams.get("state")!;
     expect((await callback(`error=access_denied&state=${denied}`)).headers.get("location")).toBe(`${RETURN}?conf_error=access_denied`);
   });
 
   it("refuses a callback with an unknown state, or one started for another connector", async () => {
     expect((await callback(`code=c&state=${"A".repeat(43)}`)).headers.get("location")).toContain("conf_error=invalid_state");
-    const other = new URL(await publicClient.provider.authorize!("u-owner")).searchParams.get("state")!;
+    const other = new URL(await publicClient.provider.authorize!("u-owner", { deviceSignature: "proof" })).searchParams.get("state")!;
     expect((await callback(`code=c&state=${other}`)).headers.get("location")).toContain("conf_error=invalid_state");
   });
 

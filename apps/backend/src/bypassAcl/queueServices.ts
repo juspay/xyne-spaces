@@ -1031,21 +1031,8 @@ export function markUserOfflineInWorkspace(userId: string, workspaceId: string) 
     'presence cleanup: mark one user offline after the grace period, in their workspace',
     'presence-cleanup-queue',
     workspaceId,
-    async () => await userStatusService.markUserOffline(userId),
+    async () => await userStatusService.markUserOffline(userId, workspaceId),
   );
-}
-
-/**
- * Moved from queues/recorderSweepQueue.ts. Recorder sweep: settle recordings stuck waiting for a
- * recorder, one workspace at a time.
- */
-export function sweepRecorderJobsAcrossWorkspaces(): Promise<void> {
-  return forEachWorkspace(
-    ['CallRecording', 'Call'],
-    'recorder sweep: settle recordings stuck waiting for a recorder, one workspace at a time',
-    'recorder-sweep-queue',
-    async () => await callRecordingService.sweepRecorderJobs(),
-  ).then(() => undefined);
 }
 
 /**

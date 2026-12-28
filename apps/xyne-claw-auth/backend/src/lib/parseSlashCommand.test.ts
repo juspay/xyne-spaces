@@ -50,8 +50,8 @@ describe("parseSlashCommand /debug", () => {
 
 describe("parseSlashCommand mention placement and composer artifacts", () => {
   it("accepts an arg-less command written before the agent mention", () => {
-    expect(parseSlashCommand("/debug chain @integration-planner")).toEqual({ kind: "debug", scope: "chain" });
-    expect(parseSlashCommand("/debug chain @Integration Planner")).toEqual({ kind: "debug", scope: "chain" });
+    expect(parseSlashCommand("/debug all @integration-planner")).toEqual({ kind: "debug", scope: "all" });
+    expect(parseSlashCommand("/debug all @Integration Planner")).toEqual({ kind: "debug", scope: "all" });
     expect(parseSlashCommand("/status @integration-planner")).toEqual({ kind: "status" });
     expect(parseSlashCommand("/help @integration-planner")).toEqual({ kind: "help" });
   });
@@ -63,12 +63,12 @@ describe("parseSlashCommand mention placement and composer artifacts", () => {
   });
 
   it("ignores zero-width characters around mention chips", () => {
-    expect(parseSlashCommand("​@integration-planner /debug chain")).toEqual({ kind: "debug", scope: "chain" });
+    expect(parseSlashCommand("​@integration-planner /debug all")).toEqual({ kind: "debug", scope: "all" });
     expect(parseSlashCommand("@integration-planner​ /status﻿")).toEqual({ kind: "status" });
   });
 
   it("collapses repeated whitespace inside an arg-less command", () => {
-    expect(parseSlashCommand("@integration-planner /debug  chain")).toEqual({ kind: "debug", scope: "chain" });
+    expect(parseSlashCommand("@integration-planner /debug  all")).toEqual({ kind: "debug", scope: "all" });
   });
 
   it("never rewrites arguments of arg-taking commands", () => {
@@ -80,6 +80,6 @@ describe("parseSlashCommand mention placement and composer artifacts", () => {
   });
 
   it("still rejects commands followed by prose", () => {
-    expect(parseSlashCommand("@integration-planner /debug chain please")).toBeNull();
+    expect(parseSlashCommand("@integration-planner /debug all please")).toBeNull();
   });
 });

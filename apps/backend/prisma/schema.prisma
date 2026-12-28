@@ -5656,3 +5656,97 @@ model ClawUserBinding {
   @@map("claw_user_bindings")
   @@schema("non_zero")
 }
+
+/// A person's brain inbox: sources waiting for their next "Build all" (brain-ingest-flow.md, step B).
+/// One row per (owner, item); a repeat event for the same file version or call is a no-op.
+model BrainInboxItem {
+  id            String   @id @default(cuid())
+  workspaceId   String
+  ownerUserId   String
+  /// "file:<sourceId>" or "call:<callId>": unique per owner.
+  itemKey       String
+  /// "file" (an upload in Brain/sources) or "call" (a call the person was in).
+  kind          String
+  fileId        String?
+  versionNumber Int?
+  sourceId      String?
+  callId        String?
+  /// pending → building → done | failed | gave-up (failed items are retried by the next build; after 3 tries: gave-up, never retried).
+  status        String   @default("pending")
+  runId         String?
+  attempts      Int      @default(0)
+  error         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([ownerUserId, itemKey])
+  @@index([ownerUserId, status])
+  @@map("brain_inbox")
+  @@schema("non_zero")
+}
+
+/// Index of a brain's pages and tasks: finds what a page links to or affects, and builds generated
+/// sections, without opening page files. Written by the brain indexer when a wiki/ or tasks/ file is
+/// indexed. Its written text (title, oneLiner, taskText) is sealed.
+model BrainPage {
+  id          String   @id @default(cuid())
+  workspaceId String
+  ownerUserId String
+  /// What stands for the page wherever it is stored, readable names being nowhere: a keyed hash of its slug, or of a
+  /// task's id (services/brain/brainPageIds.ts). Also its id in Vespa and its file's name. partOf, affects, causedBy,
+  /// supersedes and links hold these ids.
+  pageId      String
+  /// Sealed: the page's own name, for the links shown to it. Null for a task.
+  pageSlug    String?
+  /// The KB file (collection_items.fileId) holding the page, and the version of it this row was read from.
+  fileId      String
+  fileVersion Int      @default(0)
+  type        String
+  kind        String
+  date        String?
+  partOf      String?
+  affects     String[]
+  causedBy    String[]
+  supersedes  String[]
+  links       String[]
+  /// The sources its footnotes cite (sourceIdOf(fileId, version)).
+  sourceIds   String[]
+  /// The people it names, as keyed hashes (services/brain/brainPersonKeys.ts), no name readable: an event's
+  /// participants, a task's two people, a person page's own names.
+  personKeys  String[] @default([])
+  /// Sealed (workspace ciphertext, never read here): the page's title and one-liner, a task's text.
+  title       String?
+  oneLiner    String?
+  taskText    String?
+  /// A status event's or a task's state.
+  state       String?
+  /// Sealed: the one name shown for it (a track's owner, an event's first participant, who does a task), and its hash.
+  ownerLabel  String?
+  ownerKey    String?
+  /// Sealed: who a task is for, and its hash.
+  taskForLabel String?
+  taskForKey  String?
+  /// The page's or task's own updatedAt (YYYY-MM-DD), as written in the file.
+  pageUpdatedAt String?
+  /// Sealed, task only: the key of the ticket it moved to (a key can hold a word).
+  ticketKey   String?
+  /// Task only: due date, the source it came from, its first source and last history date.
+  due         String?
+  createdFrom String?
+  firstSourceId String?
+  lastDate    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([ownerUserId, pageId])
+  @@index([ownerUserId, fileId])
+  @@index([ownerUserId, partOf])
+  @@index([ownerUserId, type, date(sort: Desc)])
+  // Lists, kept per person (the btree_gin extension): another Brain's rows are never collected.
+  @@index([ownerUserId(ops: raw("text_ops")), affects], type: Gin)
+  @@index([ownerUserId(ops: raw("text_ops")), causedBy], type: Gin)
+  @@index([ownerUserId(ops: raw("text_ops")), supersedes], type: Gin)
+  @@index([ownerUserId(ops: raw("text_ops")), personKeys], type: Gin)
+  @@map("brain_pages")
+  @@schema("non_zero")
+}

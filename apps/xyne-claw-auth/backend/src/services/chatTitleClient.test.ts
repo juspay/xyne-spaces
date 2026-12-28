@@ -4,7 +4,6 @@ const rows = vi.fn(async (_ids: string[], _userIds: string | string[]): Promise<
 const fill = vi.fn(async (_args: Record<string, unknown>) => true);
 const find = vi.fn(async (_key: Record<string, unknown>): Promise<{ title: string | null } | null> => null);
 const sealedTitleOf = vi.fn(async (_sessionId: string): Promise<string | undefined> => undefined);
-const forConversation = vi.fn(async () => []);
 vi.mock("../repositories/index.js", () => ({
   chatConversationMetaRepository: {
     find: (key: Record<string, unknown>) => find(key),
@@ -12,7 +11,6 @@ vi.mock("../repositories/index.js", () => ({
     metaAgentSlug: async (id: string, slug: string) => (id.startsWith("chat-") ? "home-agent" : slug),
     fillTitleIfEmpty: (args: Record<string, unknown>) => fill(args),
   },
-  chatMessageRepository: { forConversation: () => forConversation() },
 }));
 vi.mock("../lib/data-plane.js", () => ({ sealedTitleOf: (sessionId: string) => sealedTitleOf(sessionId) }));
 
@@ -65,16 +63,11 @@ describe("a run's sealed title", () => {
     await maybeGenerateConversationTitle(done);
     expect(sealedTitleOf).toHaveBeenCalledWith("s1");
     expect(fill).toHaveBeenCalledWith({ conversationId: chat, agentSlug: "home-agent", userId: "u1", orgId: "o1", title: marker });
-    expect(forConversation).not.toHaveBeenCalled();
   });
 
-  it("is kept when the run was stopped or failed; with none, such a run isn't named", async () => {
-    sealedTitleOf.mockResolvedValueOnce(marker);
-    await maybeGenerateConversationTitle({ ...done, unfinished: true });
-    expect(fill).toHaveBeenCalledWith(expect.objectContaining({ title: marker }));
-    await maybeGenerateConversationTitle({ ...done, unfinished: true });
-    expect(fill).toHaveBeenCalledTimes(1);
-    expect(forConversation).not.toHaveBeenCalled();
+  it("is the only title a run gives: with none made, the chat isn't named", async () => {
+    await maybeGenerateConversationTitle(done);
+    expect(fill).not.toHaveBeenCalled();
   });
 
   it("leaves a title the chat has, and a run that asked for none", async () => {

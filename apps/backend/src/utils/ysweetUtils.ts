@@ -8,6 +8,7 @@ import type { ClientToken } from '@y-sweet/sdk';
 import * as Y from 'yjs';
 import { getServerEditor, YSWEET_XML_FRAGMENT } from '@xyne/transform/utils/canvas';
 import { config } from '@/config/env.js';
+import { SERVICE_ASSERTION_HEADER, signServiceAssertion } from '@/claw/serviceAuth.js';
 import { logger } from '@/utils/logger.js';
 import { prepareYSweetDocKey } from '@/services/ysweetDocKeys.js';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes.js';
@@ -35,22 +36,28 @@ function withDocId(base: string, path: string, docId: string): string {
   return `${base.replace(/\/$/, '')}/${path}?docId=${encodeURIComponent(docId)}&z=${Date.now().toString(36)}`;
 }
 
-async function ysweetRequest(url: string, path: string, init: RequestInit): Promise<Response> {
-  const res = await fetch(url, init);
+/** Proves to y-sweet that the backend is calling: signed for this one request. */
+function authHeaders(method: string, url: string): Record<string, string> {
+  const { pathname, search } = new URL(url);
+  const assertion = signServiceAssertion('xyne-ysweet', method, `${pathname}${search}`);
+  if (!assertion) throw new Error('Y_SWEET_BACKEND_PRIVATE_KEY is missing or invalid; cannot call y-sweet');
+  return { [SERVICE_ASSERTION_HEADER]: assertion };
+}
+
+type YSweetRequest = { method: 'GET' | 'POST'; headers?: Record<string, string>; body?: RequestInit['body'] };
+
+async function ysweetRequest(url: string, path: string, init: YSweetRequest): Promise<Response> {
+  const res = await fetch(url, { ...init, headers: { ...init.headers, ...authHeaders(init.method, url) } });
   if (!res.ok) {
     throw new YSweetHttpError(res.status, path);
   }
   return res;
 }
 
-function serverTokenHeaders(): Record<string, string> {
-  return config.ysweet.serverToken ? { Authorization: `Bearer ${config.ysweet.serverToken}` } : {};
-}
-
 async function ysweetJson<T>(base: string, path: string, docId: string, body: unknown, headers: Record<string, string> = {}): Promise<T> {
   const res = await ysweetRequest(withDocId(base, path, docId), path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...serverTokenHeaders(), ...headers },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
   return (await res.json()) as T;
@@ -60,7 +67,7 @@ async function ysweetJson<T>(base: string, path: string, docId: string, body: un
 export async function ysweetCloseSessions(sids: string[], docIds: string[] = []): Promise<void> {
   await ysweetRequest(`${config.ysweet.url.replace(/\/$/, '')}/internal/close-sessions`, 'internal/close-sessions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...serverTokenHeaders() },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sids, docIds }),
   });
 }
@@ -88,7 +95,7 @@ function docUrl(docId: string, path: string): string {
 export async function ysweetGetAsUpdate(docId: string): Promise<Uint8Array> {
   const res = await ysweetRequest(docUrl(docId, 'as-update'), 'as-update', {
     method: 'GET',
-    headers: { ...serverTokenHeaders(), ...(await docKeyHeaders(docId)) },
+    headers: await docKeyHeaders(docId),
   });
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -96,7 +103,7 @@ export async function ysweetGetAsUpdate(docId: string): Promise<Uint8Array> {
 export async function ysweetUpdateDoc(docId: string, update: Uint8Array): Promise<void> {
   await ysweetRequest(docUrl(docId, 'update'), 'update', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream', ...serverTokenHeaders(), ...(await docKeyHeaders(docId)) },
+    headers: { 'Content-Type': 'application/octet-stream', ...(await docKeyHeaders(docId)) },
     body: update,
   });
 }

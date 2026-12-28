@@ -778,7 +778,7 @@ class RecordingService {
   /**
    * Start an in-call recording. Any participant may start; the backend enforces a
    * single ACTIVE recording per call, so a concurrent start returns the existing
-   * recording with `alreadyActive: true` instead of starting a second egress.
+   * recording with `alreadyActive: true` instead of starting a second one.
    */
   async startCallRecording(
     callId: string,

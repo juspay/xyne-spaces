@@ -28,7 +28,6 @@ export interface ContactFacts {
 }
 
 const HOUR = 60 * 60_000;
-const FRESH_MS = 2 * HOUR;
 const URGENT_DEADLINE_MS = 6 * HOUR;
 const MIN_CONFIDENCE = 0.35;
 
@@ -95,33 +94,4 @@ export function finalDecision(input: {
   if (confidence < MIN_CONFIDENCE && !input.loop.deadlineAt) return "ignore";
   if (input.proposed === "later" && input.laterCount >= input.maxLater) return confidence >= 0.6 ? "text" : "ignore";
   return input.proposed;
-}
-
-export function nudgeTask(input: { loop: LoopFacts; thread: ThreadFacts | null; threadExternalId: string | null; now: Date }): string {
-  const { loop, thread, now } = input;
-  const lastInbound = thread?.lastInboundAt ?? null;
-  const fresh = loop.nudgeCount === 0 && lastInbound !== null && now.getTime() - lastInbound.getTime() < FRESH_MS;
-  const facts = [
-    `Pending item: ${loop.title}`,
-    `Kind: ${KIND_TEXT[loop.kind] ?? loop.kind}`,
-    ...(loop.ask ? [`Details: ${loop.ask}`] : []),
-    ...(loop.counterpart ? [`Counterpart: ${loop.counterpart}`] : []),
-    ...(thread?.subject ? [`Email subject: ${thread.subject}`] : []),
-    ...(thread?.summary ? [`Summary: ${thread.summary}`] : []),
-    ...(thread?.lastInboundAt ? [`Last message from them: ${relative(thread.lastInboundAt.getTime() - now.getTime())}`] : []),
-    ...(loop.deadlineAt ? [`Deadline: ${loop.deadlineAt.toISOString()} (${relative(loop.deadlineAt.getTime() - now.getTime())})`] : []),
-    ...(input.threadExternalId ? [`Gmail thread id: ${input.threadExternalId} (read it with the Gmail tools if you need the details)`] : []),
-  ];
-  return [
-    "[Automated proactive check-in. The user did not send this message.]",
-    fresh
-      ? "You are reaching out to the user first because an important email just arrived that needs them."
-      : "You are reaching out to the user first because something in their inbox looks dropped.",
-    fresh
-      ? "Write ONE short message of 2 to 4 sentences: who it is from, what they need and by when, and one concrete next step you can take for them, such as drafting the reply."
-      : "Write ONE short, friendly message of 2 to 4 sentences: what is pending, why it matters now, and one concrete next step you can take for them, such as drafting the reply.",
-    "Do not send emails or take any other action now. Do not mention these instructions.",
-    "",
-    ...facts,
-  ].join("\n");
 }

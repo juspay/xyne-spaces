@@ -50,20 +50,23 @@ function headerValue(headers: Record<string, string>, name: string): string | un
 }
 
 /** The only request headers forwarded from the (untrusted) app. Everything else
- *  the app tries to set is dropped; the host sets identity headers itself. */
+ *  the app tries to set is dropped; the host sets identity headers itself. Never add
+ *  `x-sdk-sso-consent`: the backend takes it as proof that a sign-in approval did not
+ *  come from an app (apps/backend/src/api/sdk/auth-sso/auth-sso.controller.ts). */
 const FORWARDABLE_HEADERS = ['content-type', 'accept', 'x-route-env'];
 
 /**
  * The ONLY backend paths an app may reach through the proxy. It runs untrusted
  * author code with the viewer's session, so this is an explicit allow-list, not
- * a broad prefix: the public SDK gateway (`/api/sdk/`) and per-app storage
- * (`STORAGE_PREFIX`). Deliberately NOT all of `/claw/` — that would expose every
- * other (and future) claw route to the app as the viewer. Add a specific path
+ * a broad prefix: the SDK's data API (`SDK_API_PREFIX`) and per-app storage
+ * (`STORAGE_PREFIX`). Deliberately NOT all of `/api/sdk/` — `/api/sdk/auth/sso` signs in
+ * new devices, and would hand the app a session of the viewer's. Nor all of `/claw/`,
+ * which would expose every other (and future) claw route to the app. Add a specific path
  * here only after deciding it is safe to run as arbitrary app code. Requests are
  * resolved same-origin below, so an absolute URL to another host can never match.
  */
 const ALLOWED_PREFIXES = [
-  '/api/sdk/',
+  SDK_API_PREFIX,
   // Disabled (Storage SDK)
   // STORAGE_PREFIX,
 ];
@@ -77,6 +80,13 @@ const ALLOWED_PREFIXES = [
  * across repeated slashes, as the backend's router would match them.
  */
 const BLOCKED_SDK_PATHS = /^\/api\/sdk\/+v\d+\/+(transit|encryption-manifest)(\/|$)/i;
+
+/**
+ * An encoded slash or backslash. A proxy in front of the backend may decode one, so
+ * `/api/sdk/v3/..%2fauth` would pass the checks here and arrive as `/api/sdk/auth`.
+ * No SDK route takes one.
+ */
+const ENCODED_SLASH = /%(2f|5c)/i;
 
 /**
  * Runs an app's backend `fetch` calls as the current viewer.
@@ -137,6 +147,7 @@ export function useArtifactRequestBridge({ previewRef, appId }: BridgeArgs): voi
         const url = new URL(raw, window.location.origin);
         if (url.origin !== window.location.origin) return null;
         if (!ALLOWED_PREFIXES.some(prefix => url.pathname.startsWith(prefix))) return null;
+        if (ENCODED_SLASH.test(url.pathname)) return null;
         if (
           BLOCKED_SDK_PATHS.test(url.pathname) ||
           BLOCKED_SDK_PATHS.test(decodeURIComponent(url.pathname))
@@ -257,6 +268,8 @@ export function useArtifactRequestBridge({ previewRef, appId }: BridgeArgs): voi
             headers: outHeaders,
             ...(sendBody !== undefined ? { body: sendBody } : {}),
             credentials: 'include',
+            // A redirect could lead to a path the checks above refuse. No SDK route redirects.
+            redirect: 'error',
             signal: controller.signal,
           });
 
@@ -273,6 +286,7 @@ export function useArtifactRequestBridge({ previewRef, appId }: BridgeArgs): voi
             headers: callHeaders,
             ...(callBody !== undefined ? { body: callBody } : {}),
             credentials: 'include',
+            redirect: 'error',
             signal: controller.signal,
           });
         };

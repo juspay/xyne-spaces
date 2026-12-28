@@ -11,6 +11,7 @@ import {
   type LoopSequenceStep,
   type LoopTemplateId,
 } from "xyne-claw-shared";
+import { isTextMarker } from "xyne-claw-shared/text-refs";
 import { prisma } from "../db.js";
 import { EXPERIMENT_PROVIDERS } from "./experiment.js";
 
@@ -42,11 +43,15 @@ export interface LoopCommandInput {
   steps?: unknown;
 }
 
+/** A stored text's field: plaintext (validated here), a browser's sealed box (validated in the browser; the route parses it) or the marker the row holds. */
+export type LoopText = string | { box: unknown };
+const isSealed = (v: unknown): v is LoopText => isTextMarker(v) || (!!v && typeof v === "object" && !Array.isArray(v) && "box" in v);
+
 export interface ValidatedLoopCommand {
   name: string;
   description: string;
   template: LoopTemplateId;
-  instruction: string;
+  instruction: LoopText;
   skills: string[];
   subagents: string[];
   provider: string | null;
@@ -54,7 +59,7 @@ export interface ValidatedLoopCommand {
   maxDurationMinutes: number;
   maxPasses: number | null;
   deliverable: "md" | "html" | null;
-  judgeQuestion: string | null;
+  judgeQuestion: LoopText | null;
   steps: LoopSequenceStep[] | null;
 }
 
@@ -150,8 +155,9 @@ export function validateLoopCommand(input: LoopCommandInput, opts: { requireName
   }
   const deliverable = input.deliverable === "md" || input.deliverable === "html" ? input.deliverable : null;
   if (template.deliverable === "required" && !deliverable) throw new LoopCommandValidationError("deliverable", `the ${template.title} template needs a deliverable: md or html`);
+  const sealedJudge = isSealed(input.judgeQuestion) ? input.judgeQuestion : undefined;
   const judgeQuestion = typeof input.judgeQuestion === "string" && input.judgeQuestion.trim() ? input.judgeQuestion.trim() : null;
-  if (template.question && (!judgeQuestion || judgeQuestion.length < 10 || judgeQuestion.length > 400)) {
+  if (template.question && !sealedJudge && (!judgeQuestion || judgeQuestion.length < 10 || judgeQuestion.length > 400)) {
     throw new LoopCommandValidationError("judgeQuestion", `${template.question.label}: write one yes/no question, 10–400 characters`);
   }
   const provider = typeof input.provider === "string" && input.provider.trim() ? input.provider.trim() : null;
@@ -162,7 +168,7 @@ export function validateLoopCommand(input: LoopCommandInput, opts: { requireName
     name,
     description: str(input.description, "description", 3, 300),
     template: template.id,
-    instruction: str(input.instruction, "instruction", 20, 8_000),
+    instruction: isSealed(input.instruction) ? input.instruction : str(input.instruction, "instruction", 20, 8_000),
     skills: bundles(list(input.skills, "skills", SKILL_RE, 10)),
     subagents: list(input.subagents, "subagents", SUBAGENT_RE, 8),
     provider,
@@ -170,7 +176,7 @@ export function validateLoopCommand(input: LoopCommandInput, opts: { requireName
     maxDurationMinutes,
     maxPasses,
     deliverable,
-    judgeQuestion: template.question ? judgeQuestion : null,
+    judgeQuestion: template.question ? (sealedJudge ?? judgeQuestion) : null,
     steps: null,
   };
 }

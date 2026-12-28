@@ -1,14 +1,18 @@
 import type { Prisma } from '@prisma/client';
 import { api } from '@xyne/spec';
-import { clawReader } from '@/api/clawReader';
+import { clawReader, readEach } from '@/api/clawReader';
+import type { DbMessageAttachment } from '@/database/db';
 import { ContractError, controller } from '@/framework/api';
+import { assertAttachmentAccess } from '@/services/attachmentAccessService';
 
 // ─── Attachments for Claw (/attachments/claw/...): an attachment's details, not its bytes ──
 // `originalFilename` is sealed: through the transit proxy the answer is re-encrypted (encryptAnswer).
 
-/** The contract's fields, and only those. */
+/** The response fields and the two fields used only for authorization. */
 const attachmentFields = {
   id: true,
+  workspaceId: true,
+  createdBy: true,
   entityType: true,
   entityId: true,
   conversationId: true,
@@ -22,7 +26,10 @@ const attachmentFields = {
 /** How many of a thread's newest messages with files are searched for attachments that lack the conversation stamp. */
 const THREAD_MESSAGE_CAP = 1000;
 
-const answerAttachment = <A extends { createdAt: Date }>({ createdAt, ...rest }: A) => ({ ...rest, createdAt: createdAt.toISOString() });
+type AttachmentRow = DbMessageAttachment<{ select: typeof attachmentFields }>;
+
+const answerAttachment = ({ workspaceId: _workspaceId, createdBy: _createdBy, createdAt, ...rest }: AttachmentRow) =>
+  ({ ...rest, createdAt: createdAt.toISOString() });
 
 /** GET /attachments/claw: one page of the attachments matching any of the selectors. */
 export const clawAttachments = controller(api.attachments.claw.list, { encryptAnswer: true }, async ({ query, user }) => {
@@ -32,6 +39,15 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
     throw new ContractError(400, { error: 'conversationId, entityId or ids is required' });
   }
   const entityIds = [...(query.entityId ?? [])];
+  // The messages among them that the caller can read.
+  const messageIds: string[] = [];
+  if (entityIds.length) {
+    const messages = await reader.db.message.findMany({
+      where: await reader.scope('message', { messageId: { in: entityIds } }),
+      select: { messageId: true },
+    });
+    messageIds.push(...messages.map((m) => m.messageId));
+  }
   if (conversationId) {
     // Not every message-create path stamps conversationId on the attachment row: its messages' ids
     // (entityId of a CHAT attachment) find the rest.
@@ -41,14 +57,56 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
       orderBy: { createdAt: 'desc' },
       take: THREAD_MESSAGE_CAP,
     });
-    entityIds.push(...messages.map((m) => m.messageId));
+    const found = messages.map((m) => m.messageId);
+    entityIds.push(...found);
+    messageIds.push(...found);
   }
   const selectors: Prisma.MessageAttachmentWhereInput[] = [
     ...(conversationId ? [{ conversationId }] : []),
     ...(entityIds.length ? [{ entityId: { in: entityIds } }] : []),
     ...(ids ? [{ id: { in: ids } }] : []),
   ];
-  const where = await reader.scope('messageAttachment', { isDeleted: false, OR: selectors });
+  const { id: userId, workspaceId } = user!;
+  const match = { workspaceId, isDeleted: false, OR: selectors };
+  const scope = await reader.scope('messageAttachment', {});
+  const participant = { participants: { some: { userId } } };
+  const conversation = { OR: [{ conversationId: null }, { conversation: { channel: participant } }] };
+  const unsent = ['DRAFT', 'DELAYED_MESSAGE'];
+  const ticketEntities = ['IMPACT', 'FORM_ENTITY_VALUE'];
+  const entities = ['CANVAS', 'SDLC_HUB', 'RECORDING', ...ticketEntities];
+
+  // These files use their owning entity's access rules. Check each owner once.
+  const owners = await reader.db.messageAttachment.groupBy({
+    by: ['entityType', 'entityId'],
+    where: { AND: [match, scope, { entityType: { in: entities } }] },
+    _min: { id: true, createdBy: true },
+  });
+  const allowed = await readEach(owners, async ({ entityType, entityId, _min }) => {
+    // Conversation membership is checked separately in the page filter.
+    const access = await assertAttachmentAccess({
+      id: _min.id!, createdBy: _min.createdBy!, workspaceId, entityType, entityId, conversationId: null,
+    }, userId, workspaceId);
+    return access.ok ? { entityType, entityId } : null;
+  });
+
+  // Live sync includes the creator's own chat files even without a conversation.
+  const visible: Prisma.MessageAttachmentWhereInput[] = [
+    { entityType: 'CHAT', conversation: await reader.scope('conversation', {}) },
+    { entityType: 'CHAT', conversationId: null, entityId: { in: messageIds } },
+    { entityType: { in: unsent }, createdBy: userId },
+    { entityType: { notIn: ['CHAT', ...unsent, ...entities] }, ...conversation },
+  ];
+  for (const owner of allowed) {
+    if (!owner) continue;
+    visible.push(ticketEntities.includes(owner.entityType) ? { ...owner, ...conversation } : owner);
+  }
+  const where: Prisma.MessageAttachmentWhereInput = {
+    ...match,
+    AND: [{ OR: [
+      { entityType: 'CHAT', createdBy: userId },
+      { AND: [scope, { OR: visible }] },
+    ] }],
+  };
   const [rows, total] = await Promise.all([
     reader.db.messageAttachment.findMany({
       where,
@@ -69,6 +127,8 @@ export const clawAttachment = controller(api.attachments.claw.get, { encryptAnsw
     where: await reader.scope('messageAttachment', { id: params.attachmentId, isDeleted: false }),
     select: attachmentFields,
   });
-  if (!row) throw new ContractError(404, { error: 'Attachment not found' });
+  if (!row || !(await assertAttachmentAccess(row, user!.id, user!.workspaceId)).ok) {
+    throw new ContractError(404, { error: 'Attachment not found' });
+  }
   return answerAttachment(row);
 });

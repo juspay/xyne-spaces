@@ -144,6 +144,7 @@ export const appsChatUpdateMessageBodySchema = z
     messageId: z.string().min(1, 'Message ID is required').trim(),
     channelId: z.string().optional(),
     channelName: z.string().trim().optional(),
+    conversationId: z.string().trim().optional(),
     /** A v2 Flow UI definition, sent as one unreadable JSON string (unreadableJson). */
     flowJSON: unreadableJson(z.record(z.string(), z.unknown())).optional(),
   })

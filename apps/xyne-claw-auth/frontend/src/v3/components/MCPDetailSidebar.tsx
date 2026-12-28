@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { passkeyFailureText } from "../../lib/chatFailure";
 import { isCurrentUser } from "../../lib/identity";
 import {
   PencilSimpleIcon,
@@ -156,8 +157,7 @@ function formatRelativeCheckedAt(ts: number | undefined): string | null {
  * ───────────────────────────────────────────────────────────────────── */
 
 const DELEGATION_TOGGLES: ReadonlyArray<{ feature: ConnectionFeature; label: string; hint: string }> = [
-  // Disabled: WhatsApp and the Gmail inbox are off.
-  // { feature: "whatsapp", label: "Allow on WhatsApp", hint: "Writes you approve from WhatsApp can use this connection." },
+  // Disabled: the Gmail inbox is off.
   // { feature: "gmail-inbox", label: "Allow for the Gmail inbox", hint: "Claw can watch and read your inbox for proactive suggestions." },
   { feature: "app-connectors", label: "Allow in apps", hint: "Apps your agents build can call this connection." },
   {
@@ -168,8 +168,8 @@ const DELEGATION_TOGGLES: ReadonlyArray<{ feature: ConnectionFeature; label: str
 ];
 
 /**
- * Where this connection may be used without a browser. Turning one on is signed by this
- * browser's device (asks for the passkey when it isn't approved); turning it off removes it.
+ * Where this connection may be used without a browser. Turning one on (for 90 days) or off asks
+ * for the passkey.
  */
 function ConnectionDelegations({ userId, serverType }: { userId: string; serverType: string }) {
   const [delegations, setDelegations] = useState<ConnectionDelegation[] | null>(null);
@@ -184,8 +184,12 @@ function ConnectionDelegations({ userId, serverType }: { userId: string; serverT
     return () => { cancelled = true; };
   }, [serverType]);
 
-  const allowed = (feature: ConnectionFeature) =>
-    (delegations ?? []).some((d) => d.server === serverType && d.feature === feature);
+  const granted = (feature: ConnectionFeature) =>
+    delegations?.find((d) => d.server === serverType && d.feature === feature);
+  const until = (feature: ConnectionFeature) => {
+    const end = granted(feature)?.until;
+    return end ? ` On until ${new Date(end * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}.` : "";
+  };
 
   async function toggle(feature: ConnectionFeature, next: boolean) {
     setBusy(feature);
@@ -194,7 +198,7 @@ function ConnectionDelegations({ userId, serverType }: { userId: string; serverT
       await setConnectionDelegation(userId, { server: serverType, feature }, next);
       setDelegations(await listConnectionDelegations());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't change this setting.");
+      setError(passkeyFailureText(err, "Couldn't change this setting."));
     } finally {
       setBusy(null);
     }
@@ -208,10 +212,10 @@ function ConnectionDelegations({ userId, serverType }: { userId: string; serverT
           <div key={t.feature} className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
               <div className="text-[13px] text-xyne-fg-primary">{t.label}</div>
-              <div className="text-[12px] text-xyne-fg-tertiary">{t.hint}</div>
+              <div className="text-[12px] text-xyne-fg-tertiary">{t.hint}{until(t.feature)}</div>
             </div>
             <Switch
-              checked={allowed(t.feature)}
+              checked={!!granted(t.feature)}
               onChange={(next) => void toggle(t.feature, next)}
               disabled={delegations === null || busy !== null}
               ariaLabel={t.label}

@@ -15,6 +15,8 @@ vi.mock("../redis.js", () => ({
   },
 }));
 
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
+
 import { keepApprovalRetry, returnApprovalRetry, runApprovalNotice, takeApprovalRetry } from "./approval-retry.js";
 import type { SessionContext } from "./session-context.js";
 
@@ -22,6 +24,15 @@ const mention = { userId: "claw-user-1", task: "hi", agentSlug: "a", orgId: "o",
 
 describe("approval retry", () => {
   beforeEach(() => store.clear());
+
+  it("reads only what it kept, under the token it was kept for", async () => {
+    const [token, other] = [await keepApprovalRetry(mention), await keepApprovalRetry(mention)];
+    store.set(`sealed:approval-retry:${other}`, store.get(`sealed:approval-retry:${token}`)!);
+    store.set("sealed:approval-retry:plain", JSON.stringify({ retry: mention }));
+    expect(await takeApprovalRetry(other, ["claw-user-1"])).toBeUndefined();
+    expect(await takeApprovalRetry("plain", ["claw-user-1"])).toBeUndefined();
+    expect(await takeApprovalRetry(token, ["claw-user-1"])).toEqual({ retry: mention });
+  });
 
   it("hands the kept mention to its sender once", async () => {
     const token = await keepApprovalRetry(mention);

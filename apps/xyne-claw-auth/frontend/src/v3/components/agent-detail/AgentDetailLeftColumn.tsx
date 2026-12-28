@@ -19,6 +19,8 @@ import { PromptVersionHistory } from "../../../components/PromptVersionHistory";
 import type { AgentPermissions } from "../../lib/agentPermissions";
 import type { AgentDelegationGrant, ClaudeModelInfo, AvailableTools, DelegationIdentityMode, Skill, ProviderCredential, SandboxRepoOption, SbxGitRepoOption, ResearchAgentOption } from "../../../lib/api";
 import { generateOutputFormat } from "../../../lib/api";
+import { hasAnyMarker } from "../../../lib/transit";
+import { SealedText } from "../DevicesCard";
 import type { AgentProvider } from "../../hooks/useAgents";
 import type { AgentToolSelection } from "../ToolPickerDialog";
 import { useSnackbar } from "../ui/Snackbar";
@@ -331,7 +333,6 @@ interface Props {
   onAddDelegationGrant: (calleeSlug: string, identityMode: DelegationIdentityMode, requestReason?: string) => Promise<void>;
   onDeleteDelegationGrant: (grant: AgentDelegationGrant) => Promise<void>;
   onAddDelegationConfigEntry: (calleeSlug: string) => Promise<void>;
-  onCreateDelegationGrantForConfig: (calleeSlug: string) => Promise<void>;
   onRemoveDelegationConfigEntry: (calleeSlug: string) => Promise<void>;
 
   // Skills
@@ -598,7 +599,6 @@ export function AgentDetailLeftColumn({
   onAddDelegationGrant,
   onDeleteDelegationGrant,
   onAddDelegationConfigEntry,
-  onCreateDelegationGrantForConfig,
   onRemoveDelegationConfigEntry,
   draftSkillIds,
   onToggleSkill,
@@ -714,7 +714,7 @@ export function AgentDetailLeftColumn({
   // (AgentDetailPageV3): no key at all is the "nothing selected" state, whose
   // meaning depends on the tier — see resolveAgentToolsConfig in xyne-claw-shared.
   const hasToolSelection =
-    selectedToolCount + draftTools.gateway.length > 0 || !!draftTools.openPalette;
+    selectedToolCount > 0 || !!draftTools.openPalette;
   const isOrchestratorTier = agent.delegationTier === "orchestrator";
   const toolsSummary = hasToolSelection
     ? `${selectedToolCount} selected`
@@ -939,14 +939,15 @@ export function AgentDetailLeftColumn({
           </span>
         </div>
 
+        <SealedText value={prompt} />
         {/* flex-1 + min-h-0 lets this textarea consume the rest of the
               vertical space. `resize-none` because manual resize would
               fight the flex-grow behavior. */}
         <textarea
-          value={prompt}
+          value={hasAnyMarker(prompt) ? "" : prompt}
           onChange={(e) => onPromptChange(e.target.value)}
           placeholder="You are an agent that…"
-          readOnly={!canEdit}
+          readOnly={!canEdit || hasAnyMarker(prompt)}
           className="min-h-[420px] w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface-sunken px-3 py-2.5 font-mono text-[12px] leading-relaxed text-xyne-fg-primary placeholder:text-xyne-fg-placeholder focus:border-xyne-border-focus focus:outline-none disabled:opacity-60"
         />
         {/* Update with AI — single compact row */}
@@ -1028,13 +1029,14 @@ export function AgentDetailLeftColumn({
           availableTools={availableTools}
           loading={!availableTools}
           value={draftTools}
-          onChange={(next) => onDraftToolsChange((prev) => ({ ...prev, ...next, gateway: next.gateway ?? prev.gateway, callableAgents: next.callableAgents ?? prev.callableAgents }))}
+          onChange={(next) => onDraftToolsChange((prev) => ({ ...prev, ...next, callableAgents: next.callableAgents ?? prev.callableAgents }))}
           largeHeight="560px"
           showCaption={false}
           suggestContext={{ systemPrompt: prompt, description: agent.description ?? undefined }}
           delegatedAgents={permissions.role === "owner" ? {
             currentAgentSlug: agent.slug,
             currentUserId,
+            currentAgentOwnerId: agent.ownerUserId ?? null,
             isOrchestratorTier: agent.delegationTier === "orchestrator",
             agents: allAgents,
             grants: delegationGrants,
@@ -1043,7 +1045,6 @@ export function AgentDetailLeftColumn({
             onAddGrant: onAddDelegationGrant,
             onDeleteGrant: onDeleteDelegationGrant,
             onAddConfigEntry: onAddDelegationConfigEntry,
-            onCreateGrantForConfig: onCreateDelegationGrantForConfig,
             onRemoveConfigEntry: onRemoveDelegationConfigEntry,
           } : undefined}
         />

@@ -9,8 +9,10 @@
  * Lives here rather than in routes/servers.ts so every surface (the Slack/webhook picker, the
  * app-connectors bridge, runs) applies the same rule.
  */
+import { currentPrincipal, isPerson } from "../acl/principal.js";
 import { prisma } from "../db.js";
 import { STATIC_ADAPTERS } from "../mcp/static-adapters.js";
+import { isAgentRunUser } from "./agent-owned-run.js";
 
 export type CustomStatus = "pending" | "approved" | "rejected";
 
@@ -50,10 +52,15 @@ export function isUsableInOrg(row: ConnectorAccessRow, orgId: string | null | un
 /**
  * The org a connection's session acts in, for the rules above: a user's own org (User.orgId), or,
  * for the session keys an agent's or subagent's own connection is checked under
- * (`agent:<id>:<instance>`, `subagent:<id>:<instance>`), that agent's or subagent's org.
+ * (`agent:<id>:<instance>`, `subagent:<id>:<instance>`), that agent's or subagent's org. A run the
+ * agent itself owns has no user row: its org is the one its principal acts in.
  */
 export async function userOrgId(userId: string): Promise<string | null> {
   if (!userId) return null;
+  if (isAgentRunUser(userId)) {
+    const acting = currentPrincipal();
+    return isPerson(acting) && isAgentRunUser(acting.userId) ? acting.orgId ?? null : null;
+  }
   const [kind, id] = userId.split(":");
   if (kind === "agent" && id) {
     return (await prisma.agent.findUnique({ where: { id }, select: { orgId: true } }))?.orgId ?? null;
@@ -63,4 +70,16 @@ export async function userOrgId(userId: string): Promise<string | null> {
   }
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   return user?.orgId ?? null;
+}
+
+/** The tool rows `orgId` can see, as a Prisma filter: a connector's tools when it is a built-in or that org's own custom one, and every tool that is no connector's. */
+export async function visibleToolsWhere(orgId: string | null) {
+  const custom = orgId ? await prisma.mcpServer.findMany({ where: { custom: { orgId } }, select: { type: true } }) : [];
+  const sources = [...Object.keys(STATIC_ADAPTERS), ...custom.map((server) => server.type)].map((type) => `mcp:${type}`);
+  return { AND: [{ OR: [{ NOT: { source: { startsWith: "mcp:" } } }, { source: { in: sources } }] }] };
+}
+
+/** A new custom connector starts without tools: any row left from an earlier one of its type goes. Only right after creating it, so another create of the type at the same time, which fails, takes nothing. */
+export async function clearConnectorTools(type: string): Promise<void> {
+  await prisma.tool.deleteMany({ where: { source: `mcp:${type}` } });
 }

@@ -20,6 +20,7 @@ import {
   type SpacesAuthContext,
   SpacesApiError,
 } from "../xyne-spaces-client.js";
+import { replaceTags, stripTags, trimLineEnds } from "../../text-clean.js";
 import {
   getClawAttachment,
   getClawMessage,
@@ -72,11 +73,13 @@ import {
   type ClawCallUser,
   type ClawWorkflow,
 } from "../spaces-api/canvases-calls.js";
-import { isEncryptedBlob, type CanvasStoredContent } from "../canvas-blob.js";
+import { mutateMarkdownSection } from "../markdown-section.js";
 import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
+import { quotedLine, quotedText } from "../quoted-text.js";
 import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../vespa-direct.js";
 import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
 import { brainTools } from "./brain-tools.js";
+import { brainBuildTools } from "./brain-build-tools.js";
 import {
   CONVERSATIONAL_FLOW_KIND,
   addCall,
@@ -773,6 +776,19 @@ function decodeHtmlEntities(s: string): string {
     .replace(/&amp;/gi, "&");
 }
 
+const SNIPPET_TAGS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/<\/?hi>/gi, "**"],
+  [/<h1[^>]*>/gi, "\n\n# "],
+  [/<h2[^>]*>/gi, "\n\n## "],
+  [/<h3[^>]*>/gi, "\n\n### "],
+  [/<h[4-6][^>]*>/gi, "\n\n#### "],
+  [/<li[^>]*>/gi, "\n- "],
+  [/<\/?(strong|b)\b[^>]*>/gi, "**"],
+  [/<\/?(em|i)\b[^>]*>/gi, "*"],
+  [/<br\s*\/?>/gi, "\n"],
+  [/<\/(p|div|h[1-6]|li|ul|ol|blockquote|tr)>/gi, "\n"],
+];
+
 /**
  * Convert rich-text HTML (Spaces message bodies, ticket descriptions) and Vespa
  * snippets to clean, readable markdown-ish plain text for the model — WITHOUT
@@ -785,9 +801,14 @@ function decodeHtmlEntities(s: string): string {
  *  - `<br>` and block closers (`</p></div></li></ul>…`) → newlines
  *  - every other tag removed; HTML entities decoded; blank runs collapsed
  * Plain-text messages (no tags) are returned trimmed unchanged (fast path).
+ * Lines after the first are indented and citation marks taken out (quoted-text.ts).
  */
 function cleanSnippet(text: string): string {
   if (!text || typeof text !== "string") return text ?? "";
+  return quotedText(snippetText(text));
+}
+
+function snippetText(text: string): string {
   // Flow JSON (app/bot block messages) hide their real content in a
   // `data-flow-json` attribute; the tag-strip below would drop it, so flatten
   // the block tree first. Falls through to normal handling when empty.
@@ -796,21 +817,10 @@ function cleanSnippet(text: string): string {
     if (flowText) return flowText;
   }
   // Fast path: nothing tag-shaped → just decode entities + trim.
-  if (!/<[a-z!/][^>]*>/i.test(text)) return decodeHtmlEntities(text).trim();
-  const s = text
-    .replace(/<\/?hi>/gi, "**")
-    .replace(/<h1[^>]*>/gi, "\n\n# ")
-    .replace(/<h2[^>]*>/gi, "\n\n## ")
-    .replace(/<h3[^>]*>/gi, "\n\n### ")
-    .replace(/<h[4-6][^>]*>/gi, "\n\n#### ")
-    .replace(/<li[^>]*>/gi, "\n- ")
-    .replace(/<\/?(strong|b)\b[^>]*>/gi, "**")
-    .replace(/<\/?(em|i)\b[^>]*>/gi, "*")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|h[1-6]|li|ul|ol|blockquote|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "");
-  return decodeHtmlEntities(s)
-    .replace(/[ \t]+\n/g, "\n")
+  if (!/<[a-z!/][^>]*>/i.test(text.slice(0, text.lastIndexOf(">") + 1))) return decodeHtmlEntities(text).trim();
+  let s = text;
+  for (const [tag, by] of SNIPPET_TAGS) s = replaceTags(s, tag, by);
+  return trimLineEnds(decodeHtmlEntities(stripTags(s)))
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -838,7 +848,7 @@ function formatSearchResult(r: SearchResult, chunkIndex: number | null): string 
       : r.type === "canvas" || subApp === "CANVAS"
         ? "canvas"
         : r.type;
-  const lines = [`[${displayType}] ${r.title}${r.subtitle ? ` — ${r.subtitle}` : ""}`];
+  const lines = [quotedLine(`[${displayType}] ${r.title}${r.subtitle ? ` — ${r.subtitle}` : ""}`)];
   if (r.context && typeof r.context === "string") lines.push(`  ${cleanSnippet(r.context)}`);
   const meta = r.metadata;
   const detail: string[] = [];
@@ -1795,7 +1805,7 @@ const spacesMessageDetail: ToolDef = {
         ...(typeof convMeta?.replyCount === "number" ? [`Thread replies: ${convMeta.replyCount}`] : []),
         ...(reactions ? [`Reactions: ${reactions}`] : []),
         // Message body is rich-text HTML — clean to markdown-ish plain text.
-        `\n${cleanSnippet(m.content ?? "")}`,
+        `\n    ${cleanSnippet(m.content ?? "")}`,
       ];
 
       if (m.hasAttachment) {
@@ -1944,7 +1954,7 @@ const spacesChannels: ToolDef = {
       const lines = rows.map((c, idx) => {
         const convId = c.latestConversationId ?? undefined;
         const parts = [`#${c.name} (id: ${c.id}) (${c.scopeType}, ${c.visibility})${c.isArchived ? " [archived]" : ""}`];
-        if (c.description) parts.push(`  ${c.description}`);
+        if (c.description) parts.push(`  ${quotedText(c.description)}`);
         // The count is always shown; names only on includeMembers, paged to stay bounded.
         const countLabel = `${c.memberCount}`;
         if (includeMembers && c.memberCount > 0) {
@@ -2216,14 +2226,17 @@ async function renderUserActivityContext(args: Record<string, unknown>): Promise
           ? "oldest known signal first"
           : "strongest affinity first";
 
-    const channelLines = channels.map((entry) => {
+    // Only what the caller's own reads could look up.
+    const channelLines = channels.flatMap((entry) => {
       const channel = channelInfo.get(entry.id);
-      const label = channel?.name ? `#${channel.name}` : entry.id;
+      if (!channel) return [];
+      const label = channel.name ? `#${channel.name}` : "(unnamed channel)";
       return `- ${label} — weight: ${entry.weight.toFixed(3)}; ${formatSignalTime(entry.lastSignalAt)}; channelId: ${entry.id}`;
     });
-    const userLines = collaborators.map((entry) => {
+    const userLines = collaborators.flatMap((entry) => {
       const user = userInfo.get(entry.id);
-      const label = user?.name ? `${user.name}${user.email ? ` <${user.email}>` : ""}` : entry.id;
+      if (!user) return [];
+      const label = user.name ? `${user.name}${user.email ? ` <${user.email}>` : ""}` : "(unnamed)";
       return `- ${label} — weight: ${entry.weight.toFixed(3)}; ${formatSignalTime(entry.lastSignalAt)}; userId: ${entry.id}`;
     });
 
@@ -2233,11 +2246,11 @@ async function renderUserActivityContext(args: Record<string, unknown>): Promise
         `Profile computed at: ${updatedAt}`,
         `Ordering: ${orderLabel}`,
         "",
-        `Channels (${channels.length} of ${Object.keys(data.channelWeights ?? {}).length} signals):`,
-        ...(channelLines.length > 0 ? channelLines : ["- No channel signals recorded."]),
+        `Channels (${channelLines.length} of ${Object.keys(data.channelWeights ?? {}).length} signals):`,
+        ...(channelLines.length > 0 ? channelLines : ["- No channel signals you can see."]),
         "",
-        `Collaborators (${collaborators.length} of ${Object.keys(data.userWeights ?? {}).length} signals):`,
-        ...(userLines.length > 0 ? userLines : ["- No collaborator signals recorded."]),
+        `Collaborators (${userLines.length} of ${Object.keys(data.userWeights ?? {}).length} signals):`,
+        ...(userLines.length > 0 ? userLines : ["- No collaborator signals you can see."]),
         "",
         "Interpretation: weights and signal times show where this user has interacted, not whether a particular fact is current. For freshness-sensitive answers, use these IDs to search the relevant channels/users, then compare the timestamps of the returned messages or documents.",
       ].join("\n"),
@@ -2251,7 +2264,8 @@ const spacesUserActivityContext: ToolDef = {
   name: "spaces-user-activity-context",
   description:
     "Fetch a user activity/affinity profile by Spaces userId without changing search ranking. " +
-    "Returns compact, name-resolved channel and collaborator signals with affinity weights and last-signal timestamps. " +
+    "Returns compact, name-resolved channel and collaborator signals with affinity weights and last-signal timestamps: " +
+    "only channels you can read, and collaborators only for your own profile. " +
     "Use orderBy=recent to find currently active sources, orderBy=stale to find old relationship signals, or orderBy=weight for strongest sources. " +
     "This identifies likely sources of fresh or stale information; it does not prove a message or fact is stale, so follow up with spaces-search/spaces-messages and compare content timestamps.",
   inputSchema: {
@@ -2514,7 +2528,7 @@ const spacesProjects: ToolDef = {
 
       const lines = rows.map((p, idx) => {
         const parts = [`${p.name}${p.code ? ` [${p.code}]` : ""}`];
-        if (p.description) parts.push(`  ${p.description}`);
+        if (p.description) parts.push(`  ${quotedText(p.description)}`);
         parts.push(`  ID: ${p.id}`);
         if (p.updatedAt) parts.push(`  Updated: ${toIST(p.updatedAt)}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
@@ -2904,7 +2918,7 @@ const spacesCalls: ToolDef = {
       const lines = rows.map((c, idx) => {
         const parts = [c.title ?? "(untitled call)"];
         parts.push(`  Type: ${c.callType ?? "VIDEO"} · Status: ${c.status}`);
-        if (c.description) parts.push(`  ${c.description}`);
+        if (c.description) parts.push(`  ${quotedText(c.description)}`);
         if (c.channelId) parts.push(`  ChannelID: ${c.channelId}`);
         if (c.organizerId) parts.push(`  Organizer: ${formatUserRef(c.organizerId, userInfo)}`);
         if (c.createdByUserId && c.createdByUserId !== c.organizerId) {
@@ -3009,7 +3023,7 @@ const spacesBoards: ToolDef = {
 
       const lines = rows.map((b) => {
         const parts = [b.name];
-        if (b.description) parts.push(`  ${b.description}`);
+        if (b.description) parts.push(`  ${quotedText(b.description)}`);
         if (b.projectName) parts.push(`  Project: ${b.projectName}`);
         parts.push(`  ID: ${b.id}`);
         if (b.updatedAt) parts.push(`  Updated: ${toIST(b.updatedAt)}`);
@@ -3215,7 +3229,6 @@ const spacesCreateTicket: ToolDef = {
         try {
           await spacesFetch("/api/sdlc/claw/links", {
             method: "POST",
-            headers: { "x-xyne-acting-user-id": ctx.userId },
             body: JSON.stringify({
               channelId: args["channelId"],
               sourceType: "CANVAS",
@@ -3938,15 +3951,28 @@ const spacesWhoami: ToolDef = {
     }),
 };
 
-// TODO(claw-enc): move to the claw encryption service
-// Canvas content is decrypted only in claw-auth (interim), reached through its host relay.
-async function clawAuthCanvas<T>(op: "read" | "edit", body: Record<string, unknown>): Promise<T> {
+interface CanvasText { id: string; title: string; url: string; markdown: string; rev: number }
+interface CanvasWritten { id: string; title: string; url: string; persisted?: boolean; artifact?: unknown }
+type CanvasEdit = { title?: unknown; baseRev?: number; sdlc?: Record<string, unknown> };
+
+const canvasPath = (canvasId: unknown) => `/api/canvas/claw/${encodeURIComponent(String(canvasId))}`;
+const refusedWith = (e: unknown, code: string) => e instanceof SpacesApiError && e.message.includes(code);
+
+/** A canvas (or one version of it) as markdown. */
+async function readCanvas(canvasId: unknown, query: Record<string, string> = {}): Promise<CanvasText> {
+  const qs = new URLSearchParams(query).toString();
+  return (await spacesFetch(`${canvasPath(canvasId)}/content${qs ? `?${qs}` : ""}`)) as CanvasText;
+}
+
+/** Replaces a canvas's text. `markdown` goes sealed; a canvas with no key is stored as plain text and takes it plain. */
+async function writeCanvas(canvasId: unknown, markdown: string, edit: CanvasEdit = {}): Promise<CanvasWritten> {
+  const send = (text: Record<string, string>) =>
+    spacesFetch(`${canvasPath(canvasId)}/write`, { method: "POST", body: JSON.stringify({ ...text, ...edit }) }) as Promise<CanvasWritten>;
   try {
-    return (await recordedHostOp(`canvas-${op}`, () => serversHost().canvas(op, body))) as T;
+    return await send({ markdown });
   } catch (e) {
-    const status = (e as { status?: unknown }).status;
-    if (typeof status === "number") throw new SpacesApiError(status, `Spaces API ${status}: ${errMsg(e).slice(0, 500)}`);
-    throw e;
+    if (!refusedWith(e, "CANVAS_NOT_KEYED")) throw e;
+    return send({ plainMarkdown: markdown });
   }
 }
 
@@ -3972,10 +3998,7 @@ const spacesReadCanvas: ToolDef = {
       const viewAccessId = String(params["viewAccessId"] ?? "").trim();
       if (!viewAccessId) return err("viewAccessId is required");
 
-      const result = await clawAuthCanvas<{ title?: string; markdown?: string; url?: string }>("read", {
-        canvasId: viewAccessId,
-        userId: ctx.userId,
-      });
+      const result = await readCanvas(viewAccessId);
       const title = result.title ?? "Untitled";
       const markdown = result.markdown ?? "";
       const url = result.url ?? "";
@@ -4016,12 +4039,7 @@ const spacesEditCanvas: ToolDef = {
       if (!viewAccessId) return err("viewAccessId is required");
       if (!content) return err("content is required");
 
-      const result = await clawAuthCanvas<{ url?: string | null; title?: string }>("edit", {
-        canvasId: viewAccessId,
-        userId: ctx.userId,
-        markdown: content,
-        ...(title ? { title } : {}),
-      });
+      const result = await writeCanvas(viewAccessId, content, title ? { title } : {});
       const citations: Citation[] = [];
       pushCanvasCitation(citations, viewAccessId, 1, result.title ?? title);
       return withFacts(
@@ -4193,7 +4211,7 @@ const spacesMeetingInsights: ToolDef = {
             // The matched transcript excerpt (Vespa's best-scoring chunk), not a
             // substring of it — no cap here, highlights preserved. Oversized
             // output is handled centrally by claw's promoteIfOversized().
-            subLines.push(cleanSnippet(context));
+            subLines.push(`  ${cleanSnippet(context)}`);
           }
 
           const meta = r.metadata ?? {};
@@ -4302,7 +4320,7 @@ const spacesCreateCanvas: ToolDef = {
       if (!title) return err("Title is required");
       if (!markdown) return err("Markdown content is required");
 
-      // The backend makes the row and an empty (keyed) doc; the markdown is written by claw-auth only.
+      // The backend makes the row and an empty (keyed) doc; the markdown is written next.
       const data = (await spacesFetch("/api/canvas/claw/create", {
         method: "POST",
         body: JSON.stringify({
@@ -4318,7 +4336,7 @@ const spacesCreateCanvas: ToolDef = {
         url: string;
         visibility: string;
       };
-      await clawAuthCanvas("edit", { canvasId: data.id, userId: ctx.userId, markdown });
+      await writeCanvas(data.id, markdown);
 
       const citations: Citation[] = [];
       // The title as sent: the answer's is sealed for the data plane, which an approval (claw-auth) can't open.
@@ -4341,8 +4359,9 @@ const spacesCreateCanvas: ToolDef = {
 };
 
 // ── SDLC tools ─────────────────────────────────────────────────────
-// workspaceId and actorUserId arrive bound from the run's SDLC context; every
-// other argument is the LLM's, and the Spaces backend checks the Actor can reach it.
+// Every call acts as the user its Spaces token names. The run's SDLC context binds workspaceId and
+// actorUserId on each tool; no route takes them. Every other argument is the LLM's, and the Spaces
+// backend checks that user can reach it.
 
 const SDLC_CHANNEL_ID = {
   type: "string",
@@ -4361,36 +4380,16 @@ function pick(args: Record<string, unknown>, keys: readonly string[]): Record<st
   return Object.fromEntries(keys.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]));
 }
 
-/** Hub routes that take the Actor from the acting-user header. */
-async function sdlcClawCall(label: string, path: string, body: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+function sdlcFetch(path: string, body: Record<string, unknown>): Promise<unknown> {
+  return spacesFetch(`/api/sdlc/claw${path}`, { method: "POST", body: JSON.stringify(body) }, undefined, { sessionFallback: false });
+}
+
+async function sdlcClawCall(label: string, path: string, body: Record<string, unknown>): Promise<ToolResult> {
   try {
-    const data = await spacesFetch(`/api/sdlc/claw${path}`, {
-      method: "POST",
-      headers: { "x-xyne-acting-user-id": ctx.userId },
-      body: JSON.stringify(body),
-    });
-    return ok(JSON.stringify(data));
+    return ok(JSON.stringify(await sdlcFetch(path, body)));
   } catch (e) {
     return err(`${label} error: ${errMsg(e)}`);
   }
-}
-
-/** Internal routes that take the bound Actor pair in the body. */
-async function sdlcInternalFetch(path: string, body: Record<string, unknown>, _ctx: HandlerContext): Promise<unknown> {
-  // Needs the user's session: an agent app token is refused here (it never acts as the user).
-  return spacesFetch(path, { method: "POST", body: JSON.stringify(body) });
-}
-
-async function sdlcInternalCall(label: string, path: string, body: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
-  try {
-    return ok(JSON.stringify(await sdlcInternalFetch(path, body, ctx)));
-  } catch (e) {
-    return err(`${label} error: ${errMsg(e)}`);
-  }
-}
-
-function sdlcActor(args: Record<string, unknown>): Record<string, unknown> {
-  return pick(args, ["workspaceId", "actorUserId"]);
 }
 
 function sdlcTool(def: Omit<ToolDef, "appHandler">): ToolDef {
@@ -4411,8 +4410,8 @@ const spacesSdlcListRepositories = sdlcTool({
     },
     required: ["channelId"],
   },
-  handler: (args, ctx) =>
-    sdlcClawCall("SDLC repositories", "/repositories/list", pick(args, ["channelId", "query", "limit"]), ctx),
+  handler: (args) =>
+    sdlcClawCall("SDLC repositories", "/repositories/list", pick(args, ["channelId", "query", "limit"])),
 });
 
 const SDLC_ARTIFACT_TYPE =
@@ -4429,7 +4428,7 @@ const spacesSdlcListTracks = sdlcTool({
     "List the tracks (workstreams) of one SDLC Hub with each track's folders ({ id, name, parentId }; parentId is the track id for a " +
     "top-level folder). Call it before creating an artifact to resolve its trackId.",
   inputSchema: { type: "object", properties: { channelId: SDLC_CHANNEL_ID }, required: ["channelId"] },
-  handler: (args, ctx) => sdlcClawCall("SDLC tracks", "/tracks/list", pick(args, ["channelId"]), ctx),
+  handler: (args) => sdlcClawCall("SDLC tracks", "/tracks/list", pick(args, ["channelId"])),
 });
 
 const spacesSdlcCreateTrack = sdlcTool({
@@ -4444,7 +4443,7 @@ const spacesSdlcCreateTrack = sdlcTool({
     },
     required: ["channelId", "name"],
   },
-  handler: (args, ctx) => sdlcClawCall("SDLC tracks", "/tracks", pick(args, ["channelId", "name", "description"]), ctx),
+  handler: (args) => sdlcClawCall("SDLC tracks", "/tracks", pick(args, ["channelId", "name", "description"])),
 });
 
 const spacesSdlcCreateTrackFolder = sdlcTool({
@@ -4462,8 +4461,8 @@ const spacesSdlcCreateTrackFolder = sdlcTool({
     },
     required: ["channelId", "trackId", "name"],
   },
-  handler: (args, ctx) =>
-    sdlcClawCall("SDLC track folder", "/track-folders", pick(args, ["channelId", "trackId", "name", "parentTrackFolderId"]), ctx),
+  handler: (args) =>
+    sdlcClawCall("SDLC track folder", "/track-folders", pick(args, ["channelId", "trackId", "name", "parentTrackFolderId"])),
 });
 
 const spacesSdlcListArtifactTypes = sdlcTool({
@@ -4472,7 +4471,7 @@ const spacesSdlcListArtifactTypes = sdlcTool({
     "List the artifact types of one SDLC Hub with their id. PRD and Tech Doc are built in; users add custom types. " +
     "Pass the id as artifactTypeId to spaces-sdlc-write-artifact create. canCreate false means this user cannot create that type (Hub Knowledge for non-admins): never offer it. canWriteWiki false means this user cannot write Wiki pages.",
   inputSchema: { type: "object", properties: { channelId: SDLC_CHANNEL_ID }, required: ["channelId"] },
-  handler: (args, ctx) => sdlcClawCall("SDLC artifact types", "/artifact-types/list", pick(args, ["channelId"]), ctx),
+  handler: (args) => sdlcClawCall("SDLC artifact types", "/artifact-types/list", pick(args, ["channelId"])),
 });
 
 const spacesSdlcCreateArtifactType = sdlcTool({
@@ -4488,7 +4487,7 @@ const spacesSdlcCreateArtifactType = sdlcTool({
     },
     required: ["channelId", "name"],
   },
-  handler: (args, ctx) => sdlcClawCall("SDLC artifact type", "/artifact-types", pick(args, ["channelId", "name"]), ctx),
+  handler: (args) => sdlcClawCall("SDLC artifact type", "/artifact-types", pick(args, ["channelId", "name"])),
 });
 
 const spacesSdlcListEntityLinks = sdlcTool({
@@ -4512,12 +4511,11 @@ const spacesSdlcListEntityLinks = sdlcTool({
     },
     required: ["channelId", "entityType", "entityId"],
   },
-  handler: (args, ctx) =>
+  handler: (args) =>
     sdlcClawCall(
       "SDLC entity links",
       "/entity-links/list",
       pick(args, ["channelId", "entityType", "entityId", "relationType", "otherType", "limit"]),
-      ctx,
     ),
 });
 
@@ -4540,16 +4538,14 @@ const spacesSdlcListArtifacts = sdlcTool({
     },
     required: ["channelId"],
   },
-  handler: (args, ctx) =>
+  handler: (args) =>
     args["kind"] === "WIKI"
-      ? sdlcInternalCall("SDLC Wiki", "/api/internal/sdlc/wiki/pages/list", {
-          ...sdlcActor(args),
-          ...pick(args, ["channelId", "repoId", "includeArchived"]),
-        }, ctx)
-      : sdlcInternalCall("SDLC artifacts", "/api/internal/sdlc/artifact-versions/current/list", {
-          ...sdlcActor(args),
-          ...pick(args, ["channelId", "artifactTypeId", "trackId", "trackFolderId", "includeArchived"]),
-        }, ctx),
+      ? sdlcClawCall("SDLC Wiki", "/wiki-pages/list", pick(args, ["channelId", "repoId", "includeArchived"]))
+      : sdlcClawCall(
+          "SDLC artifacts",
+          "/artifacts/list",
+          pick(args, ["channelId", "artifactTypeId", "trackId", "trackFolderId", "includeArchived"]),
+        ),
 });
 
 const spacesSdlcReadArtifact = sdlcTool({
@@ -4565,21 +4561,15 @@ const spacesSdlcReadArtifact = sdlcTool({
     },
     required: ["canvasId"],
   },
-  handler: withToolErrors("SDLC artifact error", async (args, ctx) => {
-    const data = (await sdlcInternalFetch("/api/internal/sdlc/artifact-versions/current/read", {
-      ...sdlcActor(args),
-      ...pick(args, ["canvasId", "versionId"]),
-    }, ctx)) as { markdown?: string | null; content?: CanvasStoredContent | null; version?: { markdown?: string | null; content?: CanvasStoredContent | null } };
-    // A keyed canvas comes back as a blob; claw-auth re-reads it by id and decrypts.
+  handler: withToolErrors("SDLC artifact error", async (args) => {
+    const data = (await sdlcFetch("/artifacts/read", pick(args, ["canvasId", "versionId"]))) as {
+      markdown?: string | null;
+      version?: { markdown?: string | null };
+    };
+    // An encrypted canvas's text comes from the canvas route.
     const target = data.version ?? data;
-    if (isEncryptedBlob(target.content)) {
-      const read = await clawAuthCanvas<{ markdown: string }>("read", {
-        canvasId: args["canvasId"],
-        userId: ctx.userId,
-        ...(args["versionId"] ? { versionId: args["versionId"] } : {}),
-      });
-      target.markdown = read.markdown;
-      delete target.content;
+    if (target.markdown === null) {
+      target.markdown = (await readCanvas(args["canvasId"], args["versionId"] ? { versionId: String(args["versionId"]) } : {})).markdown;
     }
     return ok(JSON.stringify(data));
   }),
@@ -4597,109 +4587,110 @@ const spacesSdlcListArtifactVersions = sdlcTool({
     },
     required: ["canvasId"],
   },
-  handler: (args, ctx) =>
-    sdlcInternalCall("SDLC artifact history", "/api/internal/sdlc/artifact-versions/list", {
-      ...sdlcActor(args),
-      ...pick(args, ["canvasId", "cursor", "limit"]),
-    }, ctx),
+  handler: (args) =>
+    sdlcClawCall("SDLC artifact history", "/artifacts/versions/list", pick(args, ["canvasId", "cursor", "limit"])),
 });
 
 const SDLC_WRITE_ACTIONS = ["create", "update", "replace_section", "insert_section", "remove_section", "move"] as const;
 
-// Section edits read the canvas first, so they run in claw-auth; the backend keeps the SDLC side effects.
-async function editSdlcSection(args: Record<string, unknown>, ctx: HandlerContext, sdlc: Record<string, unknown>): Promise<ToolResult> {
-  try {
-    const result = await clawAuthCanvas("edit", {
-      canvasId: args["canvasId"],
-      userId: ctx.userId,
-      ...(args["markdown"] !== undefined ? { markdown: args["markdown"] } : {}),
-      section: { action: args["action"], heading: args["heading"] },
-      sdlc,
-    });
-    return ok(JSON.stringify(result));
-  } catch (e) {
-    return err(`Edit SDLC section error: ${errMsg(e)}`);
+/** A section edit: the canvas as it is now, changed here, written back only while nobody else has written it. */
+async function editSdlcSection(args: Record<string, unknown>, sdlc: Record<string, unknown>): Promise<ToolResult> {
+  const action = args["action"] as "replace_section" | "insert_section" | "remove_section";
+  for (let tries = 1; ; tries++) {
+    try {
+      const { markdown, rev } = await readCanvas(args["canvasId"], tries > 1 ? { try: String(tries) } : {});
+      const next = mutateMarkdownSection({
+        markdown,
+        action,
+        heading: String(args["heading"] ?? ""),
+        ...(action === "remove_section" ? {} : { sectionMarkdown: String(args["markdown"] ?? "") }),
+      });
+      return ok(JSON.stringify(await writeCanvas(args["canvasId"], next, { baseRev: rev, sdlc })));
+    } catch (e) {
+      if (tries < 3 && refusedWith(e, "CANVAS_REV_CONFLICT")) continue;
+      return err(`Edit SDLC section error: ${errMsg(e)}`);
+    }
   }
 }
 
-// claw-auth converts and seals the content; the backend gets only the title, which it holds anyway.
-function writeSdlcContent(canvasId: unknown, markdown: unknown, ctx: HandlerContext, sdlc: Record<string, unknown>, title?: unknown) {
-  return clawAuthCanvas("edit", { canvasId, userId: ctx.userId, markdown, ...(title !== undefined ? { title } : {}), sdlc });
+function writeSdlcContent(canvasId: unknown, markdown: unknown, sdlc: Record<string, unknown>, title?: unknown) {
+  return writeCanvas(canvasId, String(markdown ?? ""), { sdlc, ...(title !== undefined ? { title } : {}) });
 }
 
 const titleOnly = (args: Record<string, unknown>) => `# ${String(args["title"] ?? "")}\n`;
 
-async function writeSdlcWikiPage(args: Record<string, unknown>, ctx: HandlerContext, action: string): Promise<ToolResult> {
-  const wiki = pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]);
+async function writeSdlcWikiPage(args: Record<string, unknown>, action: string): Promise<ToolResult> {
+  const wiki = pick(args, ["channelId", "repoId", "generationCommit"]);
   try {
     if (action === "update" && args["markdown"] !== undefined) {
-      return ok(JSON.stringify(await writeSdlcContent(args["canvasId"], args["markdown"], ctx, { wiki }, args["title"])));
+      return ok(JSON.stringify(await writeSdlcContent(args["canvasId"], args["markdown"], { wiki }, args["title"])));
     }
     const fill = action === "create" && args["markdown"] !== undefined;
-    const data = (await sdlcInternalFetch("/api/internal/sdlc/wiki/pages/write", {
-      ...sdlcActor(args),
-      ...pick(args, ["channelId", "repoId", "generationCommit"]),
+    const data = (await sdlcFetch("/wiki-pages", {
+      ...wiki,
       page: { ...pick(args, ["action", "canvasId", "folderPath", "title", "markdown", "heading"]), ...(fill ? { markdown: titleOnly(args) } : {}) },
-    }, ctx)) as { page: { canvasId: string } };
-    if (fill) await writeSdlcContent(data.page.canvasId, args["markdown"], ctx, { wiki });
+    })) as { page: { canvasId: string } };
+    if (fill) {
+      try {
+        await writeSdlcContent(data.page.canvasId, args["markdown"], { wiki });
+      } catch (e) {
+        return err(`SDLC Wiki page ${data.page.canvasId} was created, but writing its content failed: ${errMsg(e)}. Retry with action update.`);
+      }
+    }
     return ok(JSON.stringify(data));
   } catch (e) {
     return err(`SDLC Wiki page error: ${errMsg(e)}`);
   }
 }
 
-async function updateSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+async function updateSdlcArtifact(args: Record<string, unknown>): Promise<ToolResult> {
   if (args["markdown"] === undefined) {
-    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "title", "relatedCanvasIds"]), ctx);
+    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "title", "relatedCanvasIds"]));
   }
   try {
-    const written = await writeSdlcContent(args["canvasId"], args["markdown"], ctx, { artifact: true }, args["title"]);
+    const written = await writeSdlcContent(args["canvasId"], args["markdown"], { artifact: true }, args["title"]);
     if (!(args["relatedCanvasIds"] as unknown[] | undefined)?.length) return ok(JSON.stringify(written));
-    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "relatedCanvasIds"]), ctx);
+    return sdlcClawCall("Update SDLC artifact", "/artifacts/update", pick(args, ["canvasId", "relatedCanvasIds"]));
   } catch (e) {
     return err(`Update SDLC artifact error: ${errMsg(e)}`);
   }
 }
 
-async function writeSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+async function writeSdlcArtifact(args: Record<string, unknown>): Promise<ToolResult> {
   const action = String(args["action"] ?? "");
   const section = action === "replace_section" || action === "insert_section" || action === "remove_section";
   if (args["kind"] === "WIKI" && section) {
-    return editSdlcSection(args, ctx, { wiki: pick(args, ["workspaceId", "channelId", "repoId", "generationCommit"]) });
+    return editSdlcSection(args, { wiki: pick(args, ["channelId", "repoId", "generationCommit"]) });
   }
-  if (args["kind"] === "WIKI") return writeSdlcWikiPage(args, ctx, action);
+  if (args["kind"] === "WIKI") return writeSdlcWikiPage(args, action);
   switch (action) {
     case "create":
-      return createSdlcArtifact(args, ctx);
+      return createSdlcArtifact(args);
     case "update":
-      return updateSdlcArtifact(args, ctx);
+      return updateSdlcArtifact(args);
     case "replace_section":
     case "insert_section":
     case "remove_section":
-      return editSdlcSection(args, ctx, { artifact: true });
+      return editSdlcSection(args, { artifact: true });
     case "move":
-      return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId"]), folderId: args["artifactTypeId"] }, ctx);
+      return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId"]), folderId: args["artifactTypeId"] });
     default:
       return err(`Unsupported SDLC artifact action: ${action}`);
   }
 }
 
-async function createSdlcArtifact(args: Record<string, unknown>, ctx: HandlerContext): Promise<ToolResult> {
+async function createSdlcArtifact(args: Record<string, unknown>): Promise<ToolResult> {
   try {
-    const data = (await spacesFetch("/api/sdlc/claw/artifacts", {
-      method: "POST",
-      headers: { "x-xyne-acting-user-id": ctx.userId },
+    const data = (await sdlcFetch("/artifacts", {
+      ...pick(args, ["channelId", "trackId", "trackFolderId", "title", "repoIds", "relatedCanvasIds"]),
+      markdown: titleOnly(args),
       // Spaces stores the artifact type as a folder and names it folderId; the dashboard posts to the same route.
-      body: JSON.stringify({
-        ...pick(args, ["channelId", "trackId", "trackFolderId", "title", "repoIds", "relatedCanvasIds"]),
-        markdown: titleOnly(args),
-        folderId: args["artifactTypeId"],
-      }),
+      folderId: args["artifactTypeId"],
     })) as { artifact: { canvasId: string; viewAccessId?: string; url?: string } };
     const artifact = data.artifact;
     if (args["markdown"] !== undefined) {
       try {
-        await writeSdlcContent(artifact.canvasId, args["markdown"], ctx, { artifact: true });
+        await writeSdlcContent(artifact.canvasId, args["markdown"], { artifact: true });
       } catch (e) {
         return err(`SDLC artifact ${artifact.canvasId} was created, but writing its content failed: ${errMsg(e)}. Retry with action update.`);
       }
@@ -4725,13 +4716,14 @@ const spacesSdlcWriteArtifact = sdlcTool({
     "create: artifacts take channelId, artifactTypeId (from spaces-sdlc-list-artifact-types), trackId (every type except Hub Knowledge), " +
     "optional trackFolderId (a folder inside that track, from spaces-sdlc-list-tracks), title, markdown, optional repoIds and relatedCanvasIds; " +
     "Wiki pages take channelId, repoId of the repository's Wiki, omitted only when the user named the Hub Wiki, folderPath, title, markdown. " +
-    "update: canvasId plus any of markdown, title, relatedCanvasIds (links are added, never removed). " +
+    "update: artifacts take canvasId plus any of markdown, title, relatedCanvasIds (links are added, never removed); " +
+    "Wiki pages take canvasId, markdown and optionally title. " +
     "replace_section / insert_section: canvasId, heading (an existing heading), markdown starting with a heading; remove_section: canvasId, heading. " +
     "Prefer section actions for focused edits so unrelated content survives. " +
     "move: artifacts take canvasId plus parentId (a track folder in the same track, or the track id for its root) and/or artifactTypeId to change its type; " +
     "artifactTypeId of Hub Knowledge takes the artifact out of its track into Hub Knowledge (no parentId). " +
     "move can't file a canvas that isn't in the hub yet (a personal canvas): its owner does that in Spaces. " +
-    "Wiki pages take canvasId and folderPath. " +
+    "Wiki pages take canvasId, folderPath and optionally title, to rename. " +
     "Wiki actions always take channelId and the repoId of that Wiki. Cite code as markdown links pinned to a commit.",
   inputSchema: {
     type: "object",
@@ -4768,12 +4760,12 @@ const spacesSdlcArchiveArtifact = sdlcTool({
     },
     required: ["canvasId", "action"],
   },
-  handler: (args, ctx) =>
+  handler: (args) =>
     sdlcClawCall("Archive SDLC artifact", "/artifacts/archive", {
       canvasId: args["canvasId"],
       archived: args["action"] === "archive",
       ...pick(args, ["generationCommit", "repoId"]),
-    }, ctx),
+    }),
 });
 
 const spacesSdlcCreatePullRequest = sdlcTool({
@@ -4794,11 +4786,8 @@ const spacesSdlcCreatePullRequest = sdlcTool({
     },
     required: ["repoId", "title", "head", "base"],
   },
-  handler: withToolErrors("Create SDLC pull request error", async (args, ctx) => {
-    const data = (await sdlcInternalFetch("/api/internal/sdlc/vcs/pull-requests", {
-      ...sdlcActor(args),
-      ...pick(args, ["repoId", "title", "body", "head", "base", "draft"]),
-    }, ctx)) as { pullRequest?: { url?: string; number?: number; draft?: boolean; head?: string; base?: string } };
+  handler: withToolErrors("Create SDLC pull request error", async (args) => {
+    const data = (await sdlcFetch("/pull-requests", pick(args, ["repoId", "title", "body", "head", "base", "draft"]))) as { pullRequest?: { url?: string; number?: number; draft?: boolean; head?: string; base?: string } };
     if (!data.pullRequest?.url) return err("Spaces returned an invalid pull request result.");
     return ok(
       [
@@ -4814,11 +4803,14 @@ const spacesSdlcCreatePullRequest = sdlcTool({
 
 // ── spaces-emails ──────────────────────────────────────────────────
 
-const GMAIL_QUOTE_START = /<(?:div|blockquote)[^>]*\bclass=["']?[^"'>]*\b(?:gmail_attr|gmail_quote)\b/i;
-
+/** The mail without its quoted history: up to the first `<div>` or `<blockquote>` with a Gmail quote class. */
 function stripGmailQuote(body: string): string {
-  const quoteStart = body.search(GMAIL_QUOTE_START);
-  return quoteStart === -1 ? body : body.slice(0, quoteStart);
+  for (const tag of body.matchAll(/<(?:div|blockquote)[^>]*/gi)) {
+    for (const cls of tag[0].matchAll(/\bclass=["']?((?:(?!\bclass=)[^"'])*)/gi)) {
+      if (/\b(?:gmail_attr|gmail_quote)\b/i.test(cls[1] ?? "")) return body.slice(0, tag.index);
+    }
+  }
+  return body;
 }
 
 const spacesEmails: ToolDef = {
@@ -4876,22 +4868,16 @@ const spacesEmails: ToolDef = {
 
       const lines = chronologicalRows.map((e, idx) => {
         const parts = [`[${idx + 1}] ${e.type === "DEFAULT" ? "\u{1F4E5} Inbound" : "\u{1F4E4} Outbound"}`];
-        parts.push(`  Subject: ${e.subject}`);
-        parts.push(`  From: ${e.from}`);
+        parts.push(`  Subject: ${quotedLine(e.subject)}`);
+        parts.push(`  From: ${quotedLine(e.from)}`);
         parts.push(`  To: ${Array.isArray(e.to) ? e.to.join(", ") : e.to}`);
         if (e.cc && e.cc.length > 0) parts.push(`  CC: ${e.cc.join(", ")}`);
         if (e.bcc && e.bcc.length > 0) parts.push(`  BCC: ${e.bcc.join(", ")}`);
         parts.push(`  Date: ${toIST(e.createdAt)}`);
         const body = e.body
-          ? stripGmailQuote(e.body)
-              
-              .replace(/<[^>]+>/g, " ")
-              
-              .replace(/\s+/g, " ")
-              
-              .trim()
+          ? stripTags(stripGmailQuote(e.body), " ").replace(/\s+/g, " ").trim()
           : "(no body)";
-        parts.push(`  Body: ${body}`);
+        parts.push(`  Body: ${quotedText(body)}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
       });
 
@@ -5114,7 +5100,7 @@ function normalizeEmailList(value: unknown): string[] {
 // only ships attachments from the @mention message itself; without these
 // tools, the agent has no way to reach files posted earlier in the
 // thread. Both tools read attachment details through /api/attachments/claw
-// (MessageAttachmentsACL, workspaceId scoped).
+// which checks the caller’s access to each attachment in the workspace.
 
 interface SignedAttachmentUrlResponse {
   url: string;
@@ -5293,7 +5279,7 @@ const spacesThreadAttachments: ToolDef = {
       );
 
       if (rows.length === 0) {
-        return ok(`No attachments in conversation ${conversationId}.`);
+        return ok(`No attachments you can open in conversation ${conversationId}.`);
       }
 
       const citations: Citation[] = [];
@@ -5423,7 +5409,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Look up metadata so we can name the file correctly downstream.
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       // Resolve the bytes. PRIMARY: ask Spaces for a short-lived signed GCS URL
@@ -5495,7 +5481,7 @@ const spacesFetchAttachment: ToolDef = {
 
       // Metadata via /api/attachments/claw (dual-auth — accepts the app token).
       const m = await getClawAttachment(attachmentId);
-      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       let dl: { buffer: Buffer; contentType: string };
@@ -6282,7 +6268,6 @@ async function renderDirectResult(
     if (
       type === "user" ||
       type === "project" ||
-      type === "sam_transcript" ||
       type === "memory" ||
       type === "fact" ||
       type === "sop"
@@ -8577,15 +8562,18 @@ const spacesAutomationCreate: ToolDef = {
 
     const a = res.data?.automation;
     if (!a) return err("Automation was not created (no automation returned).");
-    return ok(
-      [
-        `Created automation "${a.name}" as ${a.status}.`,
-        `ID: ${a.id}`,
-        ``,
-        `It is NOT running yet. Call spaces-automation-submit with this id to request approval;`,
-        `an admin must approve it before it goes ACTIVE.`,
-        ...assignedIdsNote(assigned),
-      ].join("\n"),
+    return withFacts(
+      ok(
+        [
+          `Created automation "${a.name}" as ${a.status}.`,
+          `ID: ${a.id}`,
+          ``,
+          `It is NOT running yet. Call spaces-automation-submit with this id to request approval;`,
+          `an admin must approve it before it goes ACTIVE.`,
+          ...assignedIdsNote(assigned),
+        ].join("\n"),
+      ),
+      { id: a.id, kind: "automation" },
     );
   }),
 };
@@ -8644,16 +8632,19 @@ const spacesAutomationUpdate: ToolDef = {
     if (!a) return err("Update did not return an automation.");
 
     const newVersion = a.id !== id;
-    return ok(
-      [
-        newVersion
-          ? `Created a NEW DRAFT VERSION (${a.id}) in the same lineage. The original (${id}) is unchanged and still live if it was active.`
-          : `Updated DRAFT ${a.id} in place.`,
-        `Name: ${a.name} · Status: ${a.status}`,
-        ``,
-        `Not live yet — call spaces-automation-submit with id ${a.id} to request approval.`,
-        ...assignedIdsNote(assigned),
-      ].join("\n"),
+    return withFacts(
+      ok(
+        [
+          newVersion
+            ? `Created a NEW DRAFT VERSION (${a.id}) in the same lineage. The original (${id}) is unchanged and still live if it was active.`
+            : `Updated DRAFT ${a.id} in place.`,
+          `Name: ${a.name} · Status: ${a.status}`,
+          ``,
+          `Not live yet — call spaces-automation-submit with id ${a.id} to request approval.`,
+          ...assignedIdsNote(assigned),
+        ].join("\n"),
+      ),
+      { id: a.id, kind: "automation" },
     );
   }),
 };
@@ -9820,7 +9811,7 @@ const spacesWorkflowRun: ToolDef = {
       const turn = (await wfCall("/conversations", { stream: false, workflowId: id, ...(wfIsObj(args["context"]) ? { context: args["context"] } : {}) })) as FlowTurn;
       return withFacts(ok(flowTurn(turn)), { id: turn.conversationId, kind: "workflow-conversation" });
     }
-    const res = (await wfCall(`/workflows/${wfEnc(id)}/trigger`, wfIsObj(args["payload"]) ? args["payload"] : {})) as { executionId: string };
+    const res = (await wfCall(`/workflows/${wfEnc(id)}/trigger`, { input: wfIsObj(args["payload"]) ? args["payload"] : {} })) as { executionId: string };
     return withFacts(ok(`Started execution ${res.executionId}. Read it with spaces-workflow-runs.`), { id: res.executionId, kind: "workflow-run" });
   }),
 };
@@ -10223,6 +10214,8 @@ export const tools: ToolDef[] = [
   spacesEvidencePack,
   // The run's user's own second brain (BRAIN_SEARCH; the backend's ENABLE_BRAIN_SEARCH too).
   ...(CONFIG.brainSearch ? brainTools : []),
+  // Building it (BRAIN_WRITE; the backend's ENABLE_BRAIN_INGEST too).
+  ...(CONFIG.brainSearch && CONFIG.brainWrite ? brainBuildTools : []),
   // Benchmark-only (EnterpriseRAG-Bench). Catalogued ONLY on the bench lane —
   // its handler already refused elsewhere, but listing it put a fictional-corpus
   // search tool in every real agent's palette.

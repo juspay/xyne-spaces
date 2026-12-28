@@ -334,6 +334,7 @@ addons:
     warmPool:
       replicas: 1
     policy:
+      enabled: true
       allowedEgress: []
     values:
       kata: {}
@@ -374,9 +375,6 @@ apps:
     enabled: false
     values: {}
   xyne-claw-mcp-service:
-    enabled: false
-    values: {}
-  xyne-transcription-agent:
     enabled: false
     values: {}
   xyne-lighton-ocr:

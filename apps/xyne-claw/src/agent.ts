@@ -1,6 +1,6 @@
 import { detectStall, firstTokenLimitMs } from "./stall-check.js";
 import { hasMarker } from "./markers.js";
-import { checkReplyFormatAnywhere, extractToolCall, learnRefFacts, matchCounts, REPLY_STEP_HEADER, requireRun, sealToolResults, toolResultAsReturned } from "./data-plane.js";
+import { currentDataPlaneRun, extractToolCall, learnRefFacts, matchCounts, PROGRESS_HEADER, REPLY_STEP_HEADER, putTexts, requireRun, sealCardlessEnd, sealToolResults, takeToolCard, watchModelProgress } from "./data-plane.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -12,14 +12,16 @@ import {
   type SessionEntry,
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { createLogger } from "./logger.js";
 import { buildTwinSystemPrompt, TWIN_DELIVER_NUDGE } from "./twin-prompts.js";
 import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_EXTRACT_FIELDS, TWIN_DELIVER_TOOL_NAME, twinDeliveryFromArgs, type TwinDeliverRef } from "./twin-deliver.js";
 import { checkTwinDelivery } from "./twin-delivery-check.js";
 import { installMidTurnCompaction, forceCompaction } from "./mid-turn-compaction.js";
 import { promoteIfOversized } from "./tool-output.js";
+import { OUTSIDE_TEXT_RULE } from "./outside-text.js";
 import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
+import { begunBefore, lastLlmCall, markRunBegun, resumeNote, stopChildTasks, type RunMark } from "./handover.js";
 import { createReadSkillTool, READ_SKILL } from "./read-skill-tool.js";
 import { createSavedResultTools, SAVED_RESULT_TOOL_NAMES } from "./saved-result-tools.js";
 import { metric } from "./metrics.js";
@@ -27,7 +29,7 @@ import { isFencedSession } from "./run-ownership.js";
 import { compactionExtension, fitTask, setCompactionSubmitTool } from "./compaction-extension.js";
 import { takeCitations, takeDebug } from "./citations.js";
 import { applyAutoCitations } from "./auto-citations.js";
-import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits } from "xyne-claw-shared";
+import { extractSessionClfTokens } from "xyne-claw-shared";
 import type {
   ClawAttachmentPayload,
   ClawStreamMeta,
@@ -46,6 +48,7 @@ import {
   flushSessionNow,
   markSessionActive,
   markSessionIdle,
+  lastClearOf,
 } from "./session-store.js";
 import { acquireSessionLock, refreshSessionLock, releaseSessionLock, startSessionLockHeartbeat, SessionLockedError } from "./session-lock.js";
 import { judgeRunSummary, recordJudgeOutcome, setJudgeDebugSink } from "./judge-trace.js";
@@ -85,8 +88,7 @@ import {
   type StreamRateSample,
 } from "./debug/index.js";
 import { isSafeId } from "./safe-id.js";
-import { createCommandGuard } from "./command-guard.js";
-import { writeSessionSkills, deleteSessionSkills } from "./session-skills.js";
+import { writeSessionSkills, deleteSessionSkills, sessionSkillsDir } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
@@ -135,6 +137,8 @@ export interface ToolInvocation {
    *  actual Vespa query spaces emitted. Persists alongside args/result so
    *  turn debugging can see the YQL without re-running the search. */
   debug?: import("./citations.js").HeldDebug;
+  /** What claw-auth's stats and artifact rows read in place of the sealed result. */
+  facts?: import("xyne-claw-shared").ToolFacts;
   /** Background (run_in_background) subagent lifecycle. `background` marks a
    *  wrapper invocation whose subagent runs DETACHED; `backgroundState` tracks
    *  running → completed/error independently of `status` (the spawning tool call
@@ -330,12 +334,18 @@ export interface RunResult {
 export class RunHandoffError extends Error {
   readonly lastTurn: number;
   readonly aborted: boolean;
+  /** The task had reached the session: the next pod continues it instead of sending it again. */
+  readonly begun: boolean;
+  /** The background tasks stopped with it, by name. */
+  readonly stoppedTasks: string[];
 
-  constructor(payload: { lastTurn: number; aborted?: boolean }) {
+  constructor(payload: { lastTurn: number; aborted?: boolean; begun?: boolean; stoppedTasks?: string[] }) {
     super(payload.aborted ? "Run handoff requested after aborting in-flight turn" : "Run handoff requested at turn boundary");
     this.name = "RunHandoffError";
     this.lastTurn = payload.lastTurn;
     this.aborted = payload.aborted === true;
+    this.begun = payload.begun === true;
+    this.stoppedTasks = payload.stoppedTasks ?? [];
   }
 }
 
@@ -1402,34 +1412,6 @@ export function pushInvocation(progressUrl: ProgressDest, sessionId: string, inv
   });
 }
 
-const INTERIM_MESSAGE_MAX_CHARS = 1_500;
-
-/**
- * Whether an assistant turn ended by calling tools — i.e. the run continues.
- * pi reports this as "toolUse" (pi-ai StopReason); "tool_use" is the Anthropic
- * wire spelling this code was written against, which pi never emits, so a
- * check for that alone is silently never true. The interim-message check was
- * exactly that: no interim line ever left a run until this.
- */
-export function endedInToolCalls(stopReason: string | undefined): boolean {
-  return stopReason === "toolUse" || stopReason === "tool_use";
-}
-
-export function pushInterimMessage(progressUrl: ProgressDest, sessionId: string, text: string): void {
-  if (!progressUrl || typeof progressUrl !== "string") return;
-  callbackFetch(progressUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...clawAuthHeaders("POST", progressUrl),
-    },
-    body: JSON.stringify({ sessionId, kind: "interim", text: text.slice(0, INTERIM_MESSAGE_MAX_CHARS) }),
-    signal: AbortSignal.timeout(5_000),
-  }).catch((err) => {
-    log.warn(`[agent] Interim message push failed session=${sessionId} err=${err instanceof Error ? err.message : String(err)}`);
-  });
-}
-
 // Stream a single attachment (e.g. a PPTX produced by create-ppt) to the progress endpoint
 // the moment it's captured — so the UI can render it mid-session instead of waiting for finalize.
 export function pushAttachment(
@@ -1703,7 +1685,6 @@ export interface RunTaskOptions {
    *  yet the final prose cites none, runTask nudges the model once to rewrite
    *  the answer with inline citations. See the post-loop block. */
   citationReflection?: boolean | undefined;
-  replyFormat?: ResultSectionLimits | undefined;
   /** Opt-in generic auto-citations (agentConfig.autoToolCitations). When true,
    *  EVERY tool result that doesn't already self-cite is chunked and prefixed
    *  with inline [clf-<toolCallId>#n] tokens (plus one generic citation per
@@ -1762,7 +1743,12 @@ export interface RunTaskOptions {
   fastToolController?: FastToolRuntimeController | undefined;
   fastMaxActiveTools?: number | undefined;
   resumedFromHandoff?: boolean | undefined;
+  /** The background tasks stopped when the run was handed over (RunHandoffError.stoppedTasks). */
+  stoppedTasks?: string[] | undefined;
+  /** Names the run in its session, so a later start of it knows the task was sent. */
+  runMark?: RunMark | undefined;
   handoff?: {
+    /** False while the run holds something only its own end delivers. */
     isRequested: () => boolean;
     isCapAborted: () => boolean;
     isUserCancelled: () => boolean;
@@ -1883,7 +1869,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     planContinuation,
     agentHandoff,
     citationReflection,
-    replyFormat,
     autoToolCitations,
     isRegenerate,
     backgroundRegistry,
@@ -1902,8 +1887,12 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     lastHandoffTurn = Math.max(lastHandoffTurn, turn);
     handoff?.onTurnBoundary(lastHandoffTurn);
   };
-  const buildHandoffError = (): RunHandoffError =>
-    new RunHandoffError({ lastTurn: lastHandoffTurn, aborted: handoff?.isCapAborted() === true });
+  let begun = false;
+  const stoppedTasks: string[] = [];
+  const buildHandoffError = (): RunHandoffError => {
+    stoppedTasks.push(...stopChildTasks(backgroundRegistry));
+    return new RunHandoffError({ lastTurn: lastHandoffTurn, aborted: handoff?.isCapAborted() === true, begun, stoppedTasks });
+  };
   let waitForCapAbortIdle: (() => Promise<void>) | undefined;
   let sessionReadyForFinalArchive = false;
   // Set when the transcript is sealed (encryption on): flushed before the final archive.
@@ -1955,7 +1944,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   let sessionManager: SessionManager;
   if (conversationId) {
     try {
-      const sealed = await openSealedSession(workingDir, await ensureSessionDir(conversationId), isResume === true, sessionId);
+      const sealed = await openSealedSession(workingDir, await ensureSessionDir(conversationId), isResume === true, sessionId, lastClearOf(conversationId));
       sessionManager = sealed.sessionManager;
       sealedTranscript = sealed.transcript;
       log.info(
@@ -1975,7 +1964,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   }
 
   // NOTE: regenerate is now handled entirely by claw-auth's /clone-session
-  // call with mode="beforeLastUser" BEFORE this run dispatches. The cloned
+  // call BEFORE this run dispatches. The cloned
   // JSONL ends just before the user message being replayed, so PI's normal
   // appendUserMessage(task) on the next turn lands the replayed user entry
   // in the right place — no second append, no re-anchoring needed.
@@ -2087,6 +2076,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     extensionFactories: extensions,
     ...(additionalSkillPaths.length > 0 ? { additionalSkillPaths } : {}),
     ...(personaSystemPrompt ? { systemPrompt: personaSystemPrompt } : {}),
+    appendSystemPrompt: [OUTSIDE_TEXT_RULE],
   });
   await resourceLoader.reload();
 
@@ -2134,7 +2124,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // pi's skill block (file paths); read_skill lists the skills instead.
   // Skills only from where claw put them: the bundled and caller-given dirs, and this
   // session's materialized skills (a resumed turn doesn't re-send them).
-  const skillRoots = [...additionalSkillPaths, ...(sessionId ? [join(PATHS.dataDir, "session-skills", sessionId)] : [])];
+  const ownSkillsDir = sessionId ? sessionSkillsDir(sessionId) : null;
+  const skillRoots = [...additionalSkillPaths, ...(ownSkillsDir ? [ownSkillsDir] : [])];
   const scopedFileTools = [await createReadSkillTool(resourceLoader.getSkills().skills, skillRoots), ...createSavedResultTools()];
   //
   // "bash" is EXCLUDED from the allowlist (and we never register a scoped bash)
@@ -2269,6 +2260,16 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       baseStreamFn(streamModel, streamContext, { ...(streamOptions ?? {}), temperature });
     log.info(`[agent] Applying per-agent temperature: ${temperature}`);
   }
+  // Per-agent output limit, same way: pi-ai sends max_tokens only from the call's options, not from
+  // the model's maxTokens, and without it some servers (LiteLLM open-large) stop at 2048, cutting
+  // the reply off mid-thought. An agent with no limit set sends none, as before.
+  if (modelSettings?.maxTokens !== undefined) {
+    const maxTokens = modelSettings.maxTokens;
+    const baseStreamFn = session.agent.streamFn;
+    session.agent.streamFn = (streamModel, streamContext, streamOptions) =>
+      baseStreamFn(streamModel, streamContext, { ...(streamOptions ?? {}), maxTokens: streamOptions?.maxTokens ?? maxTokens });
+    log.info(`[agent] Applying per-agent max output tokens: ${maxTokens}`);
+  }
   // Provider fast mode (modelSettings.speed = "fast"): same credential, same
   // model, Anthropic's faster tier. Gated to direct-Anthropic Opus 5 / 4.8 —
   // see model-speed.ts for why it must never reach an ineligible provider.
@@ -2318,10 +2319,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   if (twinDeliverRef || questionPosted) {
     installStopAfterDelivery(session.agent, () => twinDeliverRef?.value !== undefined || questionPosted?.() === true);
   }
-  // Pi v0.75 dropped the `setBeforeToolCall(fn)` method in favour of a
-  // directly-assignable property of the same name on the Agent. Semantics
-  // unchanged — the hook still runs before each tool call.
-  session.agent.beforeToolCall = createCommandGuard();
   const toolBudget = installToolBudget(session.agent, {
     sessionId: sessionId ?? conversationId ?? "unknown",
   });
@@ -2376,7 +2373,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   let recorder: Recorder | null = null;
   let capture: CaptureHandles | null = null;
   let debugRunStore: RunStore | null = null;
-  let llmCallSeq = 0;
+  const resumed = resumedFromHandoff === true || begunBefore(sessionManager.getEntries(), opts.runMark);
+  let llmCallSeq = resumed ? lastLlmCall(sessionManager.getEntries()) : 0;
   // The data plane streams this run's reply to the user, by model call: tell it which call
   // this is, so its part ids match the ones in this run's tool and timeline events. A callee
   // run in this process shares the parent's data-plane run and streams nothing.
@@ -2402,7 +2400,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // ── Latency instrumentation ──────────────────────────────────────────
   // Why: the only existing log between tool_done and the next tool_call is the
   // 3-second "Executing tools..." heartbeat. When kimi spends 60-90s decoding
-  // a single fill-pdf-form call with 100+ field-value JSON, all you see is
+  // a single tool call with a large JSON argument, all you see is
   // 20+ heartbeats and (often) one "Auto-retry: terminated". This block
   // accounts for *where* the wall clock actually went so the run-completion
   // log can show llm=Xms tools=Yms retries=N tps=Z.
@@ -2843,6 +2841,15 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         }
       : undefined;
 
+  // The data plane holds each text and thinking block until it's complete; meanwhile it says that
+  // the model's output is arriving, which counts here as a delta would (not as time to first token).
+  const modelProgress = watchModelProgress(() => {
+    lastActivityAt = Date.now();
+    awaitingFirstTokenSince = null;
+  });
+  const watchedStreamFn = session.agent.streamFn;
+  session.agent.streamFn = (streamModel, streamContext, streamOptions) =>
+    watchedStreamFn(streamModel, streamContext, { ...streamOptions, headers: { ...streamOptions?.headers, [PROGRESS_HEADER]: modelProgress.id } });
   try {
   // Build a lookup of toolName → progressLabels[] from subagent tools.
   // Each invocation picks one at random so long-running tools cycle labels
@@ -2894,9 +2901,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       log.info(`[agent] Tool call: ${event.toolName} argCount=${Object.keys(event.args ?? {}).length} argKeys=[${Object.keys(event.args ?? {}).join(",")}]`);
       inflightCalls.set(event.toolCallId, { toolName: event.toolName, args: event.args, startedAt: Date.now() });
       turnParts.tool(event.toolCallId);
+      // No args here: the end event carries the sealed ones.
       pushDebugEvent("tool_execution_start", {
         toolName: event.toolName,
-        args: cloneForDebug(event.args),
+        args: {},
       }, {
         toolCallId: event.toolCallId,
         turn: latency.llmTurns + 1,
@@ -2909,9 +2917,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       // their children (pushed with parentToolCallId) nest under a single
       // collapsible parent row instead of appearing flat at the top level
       // while the parent is still in flight.
+      // No args on the placeholder: the stored card's args are the sealed ones at the end (G4).
       const pendingInvocation: ToolInvocation = {
         toolName: event.toolName,
-        args: event.args,
+        args: {},
         result: "",
         isError: false,
         startedAt: new Date().toISOString(),
@@ -2956,10 +2965,14 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         // already bounded by the in-execute spill (32KB bulk / 128KB retrieval),
         // and MAX_TOOL_INVOCATIONS in agentRunRepository bounds the row count, so
         // the full invocation set is persisted verbatim.
-        // The card shows the result as the tool returned it; the history has its markers.
-        const fullResult = coerceResult(toolResultAsReturned(event.toolCallId, event.result));
-        const citations = takeCitations(event.toolCallId);
-        const debug = takeDebug(event.toolCallId);
+        // The card is the sealed copy sealToolResults made at the tool's end: markers, sealed
+        // citations and debug, and facts. A call without one is sealed below before it is sent.
+        const card = takeToolCard(event.toolCallId);
+        const fullResult = card ? coerceResult(card.result) : "";
+        takeCitations(event.toolCallId);
+        takeDebug(event.toolCallId);
+        const citations = card?.citations;
+        const debug = card?.debug;
         // A subagent spawned with run_in_background returned its "started" ack
         // synchronously; mark the wrapper row so the UI shows a non-blocking chip
         // (running) instead of a finished tool. The drain loop below flips
@@ -2967,7 +2980,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         const bgTask = backgroundRegistry?.get(event.toolCallId);
         const inv: ToolInvocation = {
           toolName: event.toolName,
-          args: started.args,
+          args: card?.args ?? {},
           result: fullResult,
           isError: event.isError,
           startedAt: new Date(started.startedAt).toISOString(),
@@ -2977,29 +2990,41 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           ...subagentMark(event.toolName),
           ...(citations ? { citations } : {}),
           ...(debug ? { debug } : {}),
+          ...(card ? { facts: card.facts } : {}),
           ...(bgTask ? { background: true, backgroundState: "running" as const, backgroundTaskId: bgTask.taskId } : {}),
         };
         toolInvocations.push(inv);
-        // Stream the invocation to xyne-claw-auth so Control Center watchers see tools populate live
-        pushInvocation(progressUrl, sessionId ?? conversationId ?? "unknown", inv);
-        mirrorToCaller?.(inv);
-        pushDebugEvent("tool_execution_end", {
-          toolName: event.toolName,
-          args: cloneForDebug(started.args),
-          result: fullResult,
-          isError: event.isError,
-          durationMs: inv.durationMs,
-          // Out-of-band debug payload (currently kb-search / spaces-search YQL).
-          // Included here so the live debugger panel renders it alongside
-          // args/result without waiting for the persisted ToolInvocation row.
-          ...(debug ? { debug } : {}),
-        }, {
-          toolCallId: event.toolCallId,
-          turn: latency.llmTurns + 1,
-          ...((event as { subagentName?: string }).subagentName ? { subagentName: (event as { subagentName?: string }).subagentName } : {}),
-          ...((event as { parentToolCallId?: string }).parentToolCallId ? { parentToolCallId: (event as { parentToolCallId?: string }).parentToolCallId } : {}),
-        });
-        queueDebugPartialFlush();
+        const turn = latency.llmTurns + 1;
+        const publish = () => {
+          // Stream the invocation to xyne-claw-auth so Control Center watchers see tools populate live
+          pushInvocation(progressUrl, sessionId ?? conversationId ?? "unknown", inv);
+          mirrorToCaller?.(inv);
+          pushDebugEvent("tool_execution_end", {
+            toolName: event.toolName,
+            args: inv.args,
+            result: inv.result,
+            isError: event.isError,
+            durationMs: inv.durationMs,
+            // Out-of-band debug payload (currently kb-search / spaces-search YQL).
+            // Included here so the live debugger panel renders it alongside
+            // args/result without waiting for the persisted ToolInvocation row.
+            ...(debug ? { debug } : {}),
+          }, {
+            toolCallId: event.toolCallId,
+            turn,
+            ...((event as { subagentName?: string }).subagentName ? { subagentName: (event as { subagentName?: string }).subagentName } : {}),
+            ...((event as { parentToolCallId?: string }).parentToolCallId ? { parentToolCallId: (event as { parentToolCallId?: string }).parentToolCallId } : {}),
+          });
+          queueDebugPartialFlush();
+        };
+        if (card) publish();
+        else {
+          // Sent once sealed; if the seal fails, with no result rather than the plain one.
+          void sealCardlessEnd(event.toolName, event.toolCallId, started.args, event.result, event.isError)
+            .then((sealed) => Object.assign(inv, { args: sealed.args, result: coerceResult(sealed.result), facts: sealed.facts }))
+            .catch((err: unknown) => log.warn(`[agent] card-less tool result not sealed (${event.toolName}): ${err instanceof Error ? err.message : String(err)}`))
+            .finally(publish);
+        }
       }
       inflightCalls.delete(event.toolCallId);
       if (inflightCalls.size === 0) {
@@ -3114,10 +3139,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         }
         if (stopReason !== "tool_use" && stopReason !== "aborted" && stopReason !== "error") {
           recordHandoffBoundary(latency.llmTurns);
-        }
-        if (endedInToolCalls(stopReason) && optEnabled("interim_messages")) {
-          const interim = piAssistantText(msg as PiMsg);
-          if (interim && sessionId) pushInterimMessage(progressUrl, sessionId, interim);
         }
         // Emit the turn's thinking as its OWN timeline event, before
         // assistant_turn_end, so the debugger shows the reasoning block exactly
@@ -3351,7 +3372,11 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       userSig?.addEventListener("abort", onUserAbort, { once: true });
       stallSig.addEventListener("abort", onStallAbort, { once: true });
       promise.then(
-        (value) => { cleanup(); resolve(value); },
+        (value) => {
+          cleanup();
+          if (handoffStopIssued) reject(buildHandoffError());
+          else resolve(value);
+        },
         (error) => {
           cleanup();
           if (handoffStopIssued) {
@@ -3369,7 +3394,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       emitCancelDebugOnce(`signal-already-aborted:${resolveAbortReason()}`);
       throw buildCancelledError();
     }
-    if (handoff?.isRequested() === true && handoff?.isUserCancelled() !== true) throw buildHandoffError();
+    // Once the task's own turns have ended here, what follows (nudges, background results) ends the run here too.
+    if (!begun && handoff?.isRequested() === true && handoff?.isUserCancelled() !== true) throw buildHandoffError();
+    if (!begun && opts.runMark) markRunBegun(sessionManager, opts.runMark);
+    begun = true;
     await withAbort(makePrompt());
   };
 
@@ -3417,21 +3445,15 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   const contextBlock = mergedContext ? `\n\n## Additional Context\n${mergedContext}` : "";
 
   if (isResume) {
-    if (resumedFromHandoff) {
+    if (resumed) {
       metric.count("handoff_resume_ok", { provider: provider ?? "spaces", agentSlug: progressMeta?.agentSlug ?? "unknown" });
-      const repairedToolUses = repairDanglingToolUses("interrupted mid-execution by a deployment — result unknown; re-verify the effect before assuming it ran");
+      const repairedToolUses = repairDanglingToolUses("interrupted mid-execution — result unknown; re-verify the effect before assuming it ran");
       if (repairedToolUses > 0) {
         log.info(`[agent] Handoff resume repaired ${repairedToolUses} dangling tool_use block(s) before prompting`);
       }
-      const resumeNote = [
-        "This run was interrupted by a deployment and resumed on a new instance.",
-        "Continue from where the transcript leaves off; do not restart the task.",
-        "Re-verify the effect of your last tool call before repeating it.",
-        "",
-        `Original task: ${task}`,
-      ].join("\n");
-      recordPrompt(resumeNote, "resume", images?.length ?? 0);
-      await promptWithAbort(() => session.prompt(`<system>${resumeNote}</system>`, images?.length ? { images } : undefined));
+      const note = resumeNote(task, opts.stoppedTasks);
+      recordPrompt(note, "resume", images?.length ?? 0);
+      await promptWithAbort(() => session.prompt(`<system>${note}</system>`, images?.length ? { images } : undefined));
     } else {
       // Normal resume — send the new user message as a follow-up.
       //
@@ -3481,9 +3503,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   if (sq._agentEventQueue) {
     await withAbort(sq._agentEventQueue);
   }
-  if (handoff?.isRequested() === true) {
-    throw buildHandoffError();
-  }
 
   // ── Background subagents (run_in_background). The parent's model loop has
   // settled; deliver any subagents the model spawned in the background back into
@@ -3519,7 +3538,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
             timeout,
           ]));
         } catch (err) {
-          if (abortSignal?.aborted) break;
+          if (abortSignal?.aborted && !(err instanceof RunHandoffError)) break;
           throw err;
         }
       }
@@ -3538,9 +3557,11 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           : "(timed out — this background task did not finish in time)";
         const durationMs = Date.now() - t.startedAt;
         const existing = toolInvocations.find((i) => i.toolCallId === t.taskId);
+        // The stored row holds markers only (G4): the question and the result are sealed.
+        const [question, sealedText] = await putTexts(requireRun(), [t.question || " ", text || " "]);
         const inv: ToolInvocation = existing ?? {
           toolName: t.name,
-          args: { question: t.question },
+          args: { question: question!.marker },
           result: "",
           isError: false,
           startedAt: new Date(t.startedAt).toISOString(),
@@ -3549,7 +3570,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           toolCallId: t.taskId,
           subagentName: t.name,
         };
-        inv.result = text;
+        inv.result = sealedText!.marker;
         inv.durationMs = durationMs;
         inv.isError = t.status === "error";
         inv.background = true;
@@ -3653,23 +3674,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       if (nq._agentEventQueue) {
         await withAbort(nq._agentEventQueue);
       }
-    }
-  }
-
-  if (replyFormat && !structuredOutputRef && !verifyResponsesRef && !abortSignal?.aborted) {
-    const before = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
-    if (!before.ok) {
-      log.info(`[agent] replyFormat: answer does not fit (${before.problems.join("; ")}) — nudging rewrite`);
-      pushDebugEvent("reply_format", { phase: "nudge", problems: before.problems });
-      turnParts.supersedeTrailingText();
-      await promptWithAbort(() => session.prompt(`<system>${replyFormatNudge(before.problems, replyFormat)}</system>`));
-      const nq = session as unknown as { _agentEventQueue?: Promise<void> };
-      if (nq._agentEventQueue) {
-        await withAbort(nq._agentEventQueue);
-      }
-      const after = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
-      log.info(`[agent] replyFormat: rewrite ${after.ok ? "fits" : `still over (${after.problems.join("; ")}) — delivery will split it`}`);
-      pushDebugEvent("reply_format", { phase: "result", ok: after.ok, problems: after.problems });
     }
   }
 
@@ -4061,6 +4065,9 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     }
     throw new ProviderTerminalError(provider ?? "spaces", lastTurnErrorDetail);
   }
+  // Card-less tool ends (also a subagent's) fill in their invocations once sealed: the result waits for them.
+  const held = currentDataPlaneRun()?.holds;
+  if (held?.size) await Promise.allSettled([...held]);
   const parts = turnParts.finish();
   const llmCallSeries = llmTurnRecorder.snapshot();
   return { text, toolsUsed, toolInvocations, tokenUsage, latency: latencyMetrics, sessionClfTokens, ...(streamedReasoning ? { reasoning: streamedReasoning } : {}), ...(parts.length > 0 ? { parts } : {}), ...(twinDeliverRef?.value !== undefined ? { twinDelivery: twinDeliverRef.value } : {}), ...(citationReflectionOutcome ? { citationReflection: citationReflectionOutcome } : {}), ...(llmCallSeries ? { llmCalls: llmCallSeries } : {}), ...(model.id ? { model: model.id } : {}) };
@@ -4070,6 +4077,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     stopStreamRateTimer();
     reportProgress.stop();
     if (stallWatchdog) clearInterval(stallWatchdog);
+    modelProgress.stop();
     metric.observe("tool_calls_per_run", toolBudget.calls, {
       session: sessionId ?? conversationId ?? "unknown",
       agent: progressMeta?.agentSlug ?? "unknown",

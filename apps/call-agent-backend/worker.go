@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/livekit/protocol/auth"
 	"github.com/livekit/protocol/livekit"
 	"google.golang.org/protobuf/proto"
 )
@@ -47,10 +48,37 @@ func (w *worker) run(ctx context.Context) {
 	}
 }
 
+// token asks the backend for a LiveKit token that lets this worker register, and nothing else: this
+// service holds no LiveKit key. It lasts minutes, so each connection gets its own.
+func (w *worker) token(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.cfg.backendURL+"/internal/transcription-agent/worker-token", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("x-api-key", w.cfg.backendKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("worker token: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("worker token: the backend answered %d", resp.StatusCode)
+	}
+	var answer struct{ Token string }
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+		return "", fmt.Errorf("worker token: %w", err)
+	}
+	if answer.Token == "" {
+		return "", errors.New("worker token: the backend sent none")
+	}
+	return answer.Token, nil
+}
+
 // session registers once and serves the server's messages until the connection drops.
 func (w *worker) session(ctx context.Context) error {
-	at := auth.NewAccessToken(w.cfg.apiKey, w.cfg.apiSecret).SetVideoGrant(&auth.VideoGrant{Agent: true})
-	token, err := at.ToJWT()
+	token, err := w.token(ctx)
 	if err != nil {
 		return err
 	}

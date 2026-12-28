@@ -3,7 +3,7 @@ import { db, DatabaseClient } from '@/database/client';
 import type { DbTx } from '@/database/db';
 import type { UnreadableString } from '@xyne/spec';
 import { isCanvasMigrating } from '@xyne/shared/zero/mutators';
-import { isEncryptedBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, type CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AppError } from '@/middleware/errorHandler';
 import { asSystem, rawQuery, transaction } from './base';

@@ -19,6 +19,7 @@ const ERROR_STATUS: Record<ShareErrorCode, number> = {
   RESHARE_CONFIRMATION_REQUIRED: 409,
   EMPTY_TRANSCRIPT: 422,
   TRANSCRIPT_TOO_LARGE: 413,
+  TRANSCRIPT_NOT_OPENED: 422,
   NO_NEW_MESSAGES: 409,
   ADD_AGENT_FORBIDDEN: 403,
   AGENT_NOT_INSTALLED: 422,
@@ -120,6 +121,7 @@ export class ShareAgentConversationController {
         reShareConfirmed,
         shareOperationId,
         note,
+        contents,
       } = input.body ?? {};
 
       if (!channelId || !agentSlug || !sourceConversationId) {
@@ -139,6 +141,7 @@ export class ShareAgentConversationController {
         reShareConfirmed: Boolean(reShareConfirmed),
         shareOperationId: shareOperationId ? String(shareOperationId) : undefined,
         ...(typeof note === 'string' ? { note } : {}),
+        ...(contents ? { contents } : {}),
       });
       reply.status(201);
       return result;

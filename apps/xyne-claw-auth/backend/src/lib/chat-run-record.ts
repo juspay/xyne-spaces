@@ -26,6 +26,8 @@ import { randomUUID } from "node:crypto";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { isPlatformText, PLATFORM_TEXT, sealedTurnMessage } from "./transit.js";
+import { runErrorClass } from "./run-error-class.js";
 
 const log = createLogger("chat-run-record");
 
@@ -68,20 +70,23 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
     conversationId: input.conversationId,
     ...(input.channelId ? { channelId: input.channelId } : {}),
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    // Both chat routes take the person's own turn only (their guards).
+    startedByPerson: true,
   });
 }
 
 /**
- * Give a sealed chat turn's rows (lib/transit.ts) the marker its text is kept under: the user's
- * message and the run, both written before dispatch with no text. The message is the one the turn
- * wrote, or for a regenerate the one it answers again, when an earlier send of `userId`'s left that
- * without text; any other regenerated message stays as it is. Throws when the turn's own message or
- * its run isn't written; start-run then stops the run (StartRunInput.onTaskSealed).
+ * Give a run's rows the marker its text is kept under: the run and, for a chat turn, the user's
+ * message, both written before dispatch with no text. The message is the one the turn wrote, or for
+ * a regenerate the one it answers again, when an earlier send of `userId`'s left that without text; any other
+ * regenerated message stays as it is. Throws when the turn's own message or its run isn't written;
+ * start-run then stops the run (StartRunInput.onTask). The run also keeps the /command the text
+ * starts with (`metadata.command`), which the marker no longer shows.
  */
-export async function recordSealedTask(rows: { sessionId: string; userId: string; userMessageId?: string | undefined; regeneratedMessageId?: string | undefined }, marker: string): Promise<void> {
+export async function recordRunTask(rows: { sessionId: string; userId: string; userMessageId?: string | undefined; regeneratedMessageId?: string | undefined }, marker: string, command?: string): Promise<void> {
   if (rows.userMessageId) await chatMessageRepository.update(rows.userMessageId, { content: marker, status: "completed" });
   else if (rows.regeneratedMessageId) await chatMessageRepository.setUnsentText(rows.regeneratedMessageId, rows.userId, marker);
-  if ((await agentRunRepository.setTask(rows.sessionId, marker)) === 0) throw new Error(`no run row for session ${rows.sessionId}`);
+  if ((await agentRunRepository.setTask(rows.sessionId, marker, command)) === 0) throw new Error(`no run row for session ${rows.sessionId}`);
 }
 
 /**
@@ -96,7 +101,7 @@ export async function failChatRun(sessionId: string, error: unknown): Promise<vo
     // after the result callback already landed) must not flip a completed run.
     const closed = await agentRunRepository.failIfRunning(sessionId, message);
     if (closed === 0) return;
-    log.info(`[chat-run-record] closed un-dispatched run ${sessionId}: ${message.slice(0, 200)}`);
+    log.info(`[chat-run-record] closed un-dispatched run ${sessionId}: ${runErrorClass(message)}`);
   } catch (err) {
     log.warn(`[chat-run-record] failChatRun(${sessionId}) failed: ${errMsg(err)}`);
   }
@@ -265,10 +270,9 @@ export function normalizeAssistantParts(value: unknown): AssistantPart[] | null 
  * text part ends in exactly the stored answer — and no separate `reasoning`
  * (readers fill it from the parts). Anything else (a failure, a stop, an older
  * claw pod, a local-harness run) stores no parts and the run's whole thinking
- * as `reasoning`: from the callback, else from the parts the live stream
- * accumulated on the placeholder. That renders exactly as such turns always did.
+ * as `reasoning` from the callback. That renders exactly as such turns always did.
  */
-export async function finalTurnFields(args: {
+export function finalTurnFields(args: {
   status: "completed" | "failed" | "cancelled";
   /** The model's answer as claw delivered it. */
   modelAnswer: string;
@@ -276,18 +280,16 @@ export async function finalTurnFields(args: {
   storedAnswer: string;
   callbackParts: unknown;
   callbackReasoning: unknown;
-  assistantMessageId?: string | undefined;
-}): Promise<{ parts: AssistantPart[] | null; reasoning?: string }> {
+}): { parts: AssistantPart[] | null; reasoning?: string } {
   const parts = args.status === "completed" ? normalizeAssistantParts(args.callbackParts) : null;
   const aligned = parts ? alignPartsWithAnswer(parts, args.modelAnswer, args.storedAnswer) : null;
   if (aligned) return { parts: aligned };
-
-  let reasoning = typeof args.callbackReasoning === "string" ? args.callbackReasoning.trim() : "";
-  if (!reasoning && args.assistantMessageId) {
-    const partial = normalizeAssistantParts(
-      await chatMessageRepository.partialParts(args.assistantMessageId).catch(() => null),
-    );
-    if (partial) reasoning = reasoningText(partial);
-  }
+  const reasoning = typeof args.callbackReasoning === "string" ? args.callbackReasoning.trim() : "";
   return { parts: null, ...(reasoning ? { reasoning } : {}) };
+}
+
+/** A failed turn's answer for its error: the notice for a known one (a code or a notice), else `fallback`. */
+export function widgetErrorContent(error: unknown, fallback: string): string {
+  if (error === "session_locked" || error === "sessionLocked") return PLATFORM_TEXT.sessionLocked;
+  return sealedTurnMessage(error) ?? (typeof error === "string" && isPlatformText(error) ? error : fallback);
 }

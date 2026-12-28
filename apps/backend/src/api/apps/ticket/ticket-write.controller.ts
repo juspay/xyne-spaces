@@ -367,7 +367,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
  */
 export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: writeChecks }, async ({ body, user }) => {
   try {
-    logger.info(`[TicketController] Received update ticket request`, { body });
+    logger.info(`[TicketController] Received update ticket request`, { ticketId: body.ticketId, fields: Object.keys(body) });
 
     const {
       ticketId,

@@ -7,8 +7,9 @@
  *     semantic search — exact fetch. Lets the agent read files that aren't in
  *     the always-loaded set (e.g. expertise.md).
  *   - write-memory-file — create / append / replace a named memory file mid-
- *     chat, so the agent can jot a new memory during a conversation. Written
- *     with provenance "agent"; the user sees it in the memory-files editor.
+ *     chat, so the agent can jot a new memory during a conversation, where
+ *     claw-auth lets this run change files. Written with provenance "agent";
+ *     the user sees it in the memory-files editor.
  *
  * Both are twin-scoped: they operate on (agentSlug, userId)'s files in claw-auth.
  * Registered per-session alongside memory-search when the agent is the twin.
@@ -17,6 +18,7 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { SERVER } from "./config.js";
+import { currentDataPlaneRun, sealArgsFor, writeMemoryText } from "./data-plane.js";
 
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
@@ -33,6 +35,20 @@ function clawHeaders(_userId: string, method: string, url: string): Record<strin
 function baseUrl(): string {
   return SERVER.authServiceUrl.replace(/\/+$/, "");
 }
+
+/** Whether claw-auth answered that this run doesn't change the user's memory files. */
+async function notAllowedHere(res: Response): Promise<boolean> {
+  const { code } = (await res.clone().json().catch(() => null) ?? {}) as { code?: unknown };
+  return code === "memory-file-not-allowed";
+}
+
+const NOT_ALLOWED_HERE = {
+  content: [{
+    type: "text" as const,
+    text: "The file was not changed: in this run, only the user changes their memory files, in their Digital Twin settings. If the fact is worth keeping, record it with memory-write: it then waits for the user in their Digital Twin proposals.",
+  }],
+  details: { notAllowed: true },
+};
 
 export function buildMemoryFileTools(
   agentSlug: string,
@@ -75,7 +91,7 @@ export function buildMemoryFileTools(
         const data = (await res.json()) as {
           data?: {
             file?: { name: string; content: string } | null;
-            files?: Array<{ name: string; chars: number; loadInPrompt: boolean }>;
+            files?: Array<{ name: string; chars: number | null; loadInPrompt: boolean }>;
           };
         };
         if (name) {
@@ -93,7 +109,7 @@ export function buildMemoryFileTools(
           return { content: [{ type: "text" as const, text: "No memory files yet." }], details: {} };
         }
         const list = files
-          .map((f) => `- ${f.name} (${f.chars} chars${f.loadInPrompt ? ", loaded in prompt" : ""})`)
+          .map((f) => `- ${f.name} (${typeof f.chars === "number" ? `${f.chars} chars` : "sealed"}${f.loadInPrompt ? ", loaded in prompt" : ""})`)
           .join("\n");
         return {
           content: [{ type: "text" as const, text: `Available memory files:\n${list}\n\nCall read-memory-file with a name to read one.` }],
@@ -111,7 +127,8 @@ export function buildMemoryFileTools(
     name: "write-memory-file",
     label: "Write Memory File",
     description: [
-      "Save a new memory to one of the user's named memory files during the chat.",
+      "Write a new memory to one of the user's named memory files during the chat.",
+      "It may not be allowed in this run: the file then stays as it is, and the answer says so.",
       "Use this when you learn a durable fact worth remembering (a project update, a new preference, a person).",
       "mode='append' (default) adds to the file; mode='replace' overwrites it. Keep entries concrete and short.",
       "Write to the most fitting file: projects.md, people.md, playbook.md, expertise.md, or soul.md for voice/identity.",
@@ -136,14 +153,22 @@ export function buildMemoryFileTools(
         return { content: [{ type: "text" as const, text: "Error: name and content are required." }], details: {} };
       }
       try {
+        const run = currentDataPlaneRun();
+        if (!run) throw new Error("not in a data plane run");
         const url = `${baseUrl()}/claw/api/v1/internal/memory/agent-file`;
-        const res = await internalFetch(url, {
-          method: "POST",
-          headers: clawHeaders(userId, "POST", url),
-          body: JSON.stringify({ agentSlug, userId, name, content: content.slice(0, MAX_WRITE_CHARS), mode }),
-          signal: AbortSignal.timeout(8_000),
-        });
+        const post = (body: Record<string, unknown>) =>
+          internalFetch(url, { method: "POST", headers: clawHeaders(userId, "POST", url), body: JSON.stringify(body), signal: AbortSignal.timeout(8_000) });
+        // A file that still holds legacy plaintext is moved to the data plane first, so an append keeps it.
+        const prepared = await post({ agentSlug, userId, name, prepare: true });
+        if (!prepared.ok) {
+          if (await notAllowedHere(prepared)) return NOT_ALLOWED_HERE;
+          return { content: [{ type: "text" as const, text: `Could not save memory (${prepared.status}).` }], details: {} };
+        }
+        // `content` is the model's reference (sealArgs): the data plane writes the text, claw-auth keeps its marker.
+        const text = await writeMemoryText(run, { agentSlug, name, mode, content });
+        const res = await post({ agentSlug, userId, name, ref: text.marker, chars: text.facts.chars });
         if (!res.ok) {
+          if (await notAllowedHere(res)) return NOT_ALLOWED_HERE;
           const txt = await res.text().catch(() => "");
           return { content: [{ type: "text" as const, text: `Could not save memory (${res.status}): ${txt.slice(0, 160)}` }], details: {} };
         }
@@ -161,5 +186,7 @@ export function buildMemoryFileTools(
     },
   };
 
+  // The data plane seals what the model writes as the file's content.
+  if (currentDataPlaneRun()) sealArgsFor(writeTool.name, { type: "object", properties: { content: { type: "string" } } });
   return [readTool, writeTool];
 }

@@ -3,6 +3,7 @@ import { currentPrincipal, isSelf } from "../../acl/principal.js";
 import type { GoalTurn } from "../../lib/data-plane.js";
 import { judgeGoalViaClaw } from "../../services/goalJudgeClient.js";
 import { advanceLoop, passesExhausted, type LoopSpec } from "../engine.js";
+import { G4_PAUSED } from "../../lib/http.js";
 
 /*
  * The text of each loop turn after the first is the data plane's (its goal-next, goal-audit and
@@ -17,6 +18,9 @@ import { advanceLoop, passesExhausted, type LoopSpec } from "../engine.js";
  * turn; a clean audit terminates. Defends against a confidently-written but wrong output passing
  * the judge (e.g. Euler Dispatch's 2026-05-27 dashboard claimed 58 PRs when reality was 27).
  */
+
+/** While G4 pauses /goal: its judge reads the condition and the turns outside the data plane. */
+export const GOAL_PAUSED_NOTICE = "**/goal is paused for now.** Send the task without /goal and the agent answers it in one turn.";
 
 /** Literal token the worker emits in its audit response to indicate it
  *  found material errors and the goal should be reopened for a fix turn. */
@@ -184,6 +188,10 @@ export async function recordTurnAndDecide(args: {
   const { conversationId, agentSlug, lastTurnResult, attachmentsThisTurn } = args;
   const existing = await activeGoalRepository.findActiveByConversation(conversationId);
   if (!existing || !isGoalTurn(existing, agentSlug)) return { kind: "noActiveGoal" };
+  if (G4_PAUSED) {
+    await activeGoalRepository.terminate(conversationId, "cancelled", "paused");
+    return { kind: "terminated", reason: "paused", replyToUser: GOAL_PAUSED_NOTICE };
+  }
 
   const sessionTraceDigest = buildSessionTraceDigest({
     priorDigest: existing.lastTurnResult,

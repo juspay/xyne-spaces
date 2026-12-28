@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { BottomSheetFlatList } from '@gorhom/bottom-sheet';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
+import { collectionItemName } from '@xyne/shared';
 
 import { FilterMultiSelectSheet } from '@/src/features/global-search/components/filters/filter-multi-select-sheet';
 import { FilterOptionRow } from '@/src/features/global-search/components/filters/filter-option-row';
@@ -58,7 +59,7 @@ function CollectionsBody({
           .map(({ id, name }) => ({ type: 'folder', id, title: name })),
         ...items
           .filter(({ fileId }) => fileId)
-          .map(({ id, name }) => ({ type: 'file', id, title: name })),
+          .map(item => ({ type: 'file', id: item.id, title: collectionItemName(item) })),
       ]
     : collections.map(({ id, name }) => ({ type: 'collection', id, title: name }));
   const visible = rows.filter(({ title }) => title.toLowerCase().includes(needle));

@@ -202,8 +202,7 @@ export async function buildProviderConfig(provider: string, row: CredRow): Promi
     return null;
   }
   try {
-    // Keep in sync with defaultModelForProvider() in services/providerCredentials.ts,
-    // which documents the measured ok-rates behind these choices. A stale id here
+    // A stale id here
     // fails silently — ~300ms error, read as an empty completion, fallback to
     // spaces, no ERROR logged.
     const defaultModel =
@@ -295,7 +294,7 @@ export async function resolveAgentProviderConfigs(
   const rawProvider = cfg?.["provider"];
   const agentLevelProvider = typeof rawProvider === "string" ? rawProvider : undefined;
 
-  const agentCreds = await agentProviderCredentialsRepository.listByAgent(agent.id).catch(() => []);
+  const agentCreds = await agentProviderCredentialsRepository.listByAgent(agent.id);
   const agentCredsByProvider = new Map(agentCreds.map((c) => [c.provider, c] as const));
 
   const providerConfigs: Record<string, ProviderConfig> = {};

@@ -1,9 +1,12 @@
+import { setBrainHashKey } from '@xyne/transform';
 import { loadKmsSecrets } from './kmsSecrets.js';
 import { createTransformerServer, loadConfig } from './server.js';
 
 loadKmsSecrets()
   .then((secrets) => {
     const config = loadConfig(process.env, secrets);
+    if (config.brainHashKey) setBrainHashKey(config.brainHashKey);
+    else console.log(JSON.stringify({ level: 'warn', message: 'BRAIN_HASH_KEY is not set: Brain files and requests will fail' }));
     const server = createTransformerServer(config);
 
     server.listen(config.port, () => {

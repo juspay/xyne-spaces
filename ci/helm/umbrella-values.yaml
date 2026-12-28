@@ -24,8 +24,6 @@ xyne-claw-auth-frontend:
   enabled: true
 xyne-claw-mcp-service:
   enabled: true
-xyne-transcription-agent:
-  enabled: true
 xyne-lighton-ocr:
   enabled: true
 xyne-vespa:

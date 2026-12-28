@@ -5,55 +5,26 @@ import * as WebBrowser from 'expo-web-browser';
 import { DASHBOARD_ORIGIN } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useMcpCatalog } from '@/src/hooks/useMcpCatalog';
-import { useMcpCredentialFields } from '@/src/hooks/useMcpCredentialFields';
-import {
-  createMcpConnection,
-  mcpRequiresCredentials,
-  startMcpOAuth,
-} from '@/src/services/claw/clawMcpService';
+import { workspaceDashboardPath } from '@/src/utils/activeWorkspace';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
 import { createMcpSuggestViewModel } from '@/src/utils/flowMcpSuggestUtils';
+import { showMessageToast } from '@/src/utils/toast';
 
 import { useChatRenderTokens } from '../../theme/ChatRenderProvider';
-import { useRecyclingState } from '../useRecyclingState';
 import { FlowCardBody } from './FlowCard';
 import { BrowseFooter, ConnectorRow } from './FlowMcpSuggestRows';
-
-WebBrowser.maybeCompleteAuthSession();
-
-const OAUTH_RETURN_TO = `${DASHBOARD_ORIGIN}/`;
-
-const urlHasConnectedFlag = (url: string): boolean => {
-  try {
-    const params = new URL(url).searchParams;
-    return [...params.keys()].some(key => key.endsWith('_connected') && params.get(key) === 'true');
-  } catch {
-    return false;
-  }
-};
 
 export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
   component,
   containerStyle,
-  recyclingKey,
 }: {
   component: FlowComponentLike;
   containerStyle?: StyleProp<ViewStyle>;
-  recyclingKey: string;
 }): ReactElement | null {
   const tokens = useChatRenderTokens();
   const { user } = useAuth();
   const userId = user?.user_id;
   const { connectedServerIds, refetch, serverFor } = useMcpCatalog();
-  const { ensureFieldsFor } = useMcpCredentialFields();
-  const [busyType, setBusyType] = useRecyclingState<string | null>(
-    `${recyclingKey}:mcp-busy`,
-    null,
-  );
-  const [errorType, setErrorType] = useRecyclingState<string | null>(
-    `${recyclingKey}:mcp-error`,
-    null,
-  );
   const viewModel = createMcpSuggestViewModel(component);
 
   useEffect(() => {
@@ -68,49 +39,12 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
   const openLibraryUrl = useCallback(
     (path: string): void => {
       // iOS shows it inside the app, which never leaves the foreground: refetch once it closes.
-      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${path}`)
+      const route = workspaceDashboardPath(path, '/claw/v3/mcp');
+      void WebBrowser.openBrowserAsync(`${DASHBOARD_ORIGIN}${route}`)
         .then(() => refetch())
-        .catch(() => {});
+        .catch(() => showMessageToast('Could not open Xyne Spaces', 'error'));
     },
     [refetch],
-  );
-
-  const handleConnect = useCallback(
-    (serverType: string): void => {
-      const server = serverFor(serverType);
-      if (!server || !userId) return;
-      setErrorType(null);
-
-      void (async (): Promise<void> => {
-        if (mcpRequiresCredentials(server, await ensureFieldsFor(server))) {
-          // Typed on the dashboard, which encrypts them; coming back refetches.
-          openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(server.type)}`);
-          return;
-        }
-
-        setBusyType(serverType);
-        try {
-          if (server.oauth || server.type === 'google' || server.type === 'microsoft') {
-            const authUrl = await startMcpOAuth(userId, server.type, OAUTH_RETURN_TO);
-            const result = await WebBrowser.openAuthSessionAsync(authUrl, OAUTH_RETURN_TO);
-            if (result.type === 'success' && urlHasConnectedFlag(result.url)) {
-              refetch();
-            } else if (result.type === 'success' || result.type === 'dismiss') {
-              refetch();
-            }
-            return;
-          } else {
-            await createMcpConnection(userId, server.id);
-            refetch();
-          }
-        } catch {
-          setErrorType(serverType);
-        } finally {
-          setBusyType(null);
-        }
-      })();
-    },
-    [ensureFieldsFor, openLibraryUrl, refetch, serverFor, setBusyType, setErrorType, userId],
   );
 
   if (!viewModel) return null;
@@ -155,13 +89,10 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
                   key={connector.serverType}
                   connector={connector}
                   isConnected={isConnected}
-                  isBusy={busyType === connector.serverType}
-                  hasError={errorType === connector.serverType}
                   canConnect={Boolean(server && userId)}
                   borderColor={tokens.borderColor}
                   mutedColor={tokens.foreground}
-                  onConnect={() => handleConnect(connector.serverType)}
-                  onOpenDetail={() =>
+                  onOpen={() =>
                     openLibraryUrl(`/ai/library/mcp/${encodeURIComponent(connector.serverType)}`)
                   }
                 />

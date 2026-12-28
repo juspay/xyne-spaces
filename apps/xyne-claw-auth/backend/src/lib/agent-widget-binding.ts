@@ -84,25 +84,26 @@ export async function upsertWidgetBinding(input: WidgetBindingInput): Promise<vo
   });
 }
 
-/** Look up the most-recent binding for an inbound event correlate. An empty
+/** Look up `orgId`'s most-recent binding for an inbound event correlate. An empty
  *  key is never a valid correlate (and bindings never store ""), so short-
  *  circuit to avoid a spurious match. */
 export async function findWidgetBindingByExternalKey(
+  orgId: string,
   kind: WidgetKind,
   externalKey: string,
 ): Promise<AgentWidgetBinding | null> {
   if (!externalKey) return null;
   return prisma.agentWidgetBinding.findFirst({
-    where: { kind, externalKey },
+    where: { orgId, kind, externalKey },
     orderBy: { updatedAt: "desc" },
   });
 }
 
-/** PR convenience: find the binding for a PR URL (normalizes internally). */
-export async function findPrBindingByUrl(prUrl: string): Promise<AgentWidgetBinding | null> {
+/** PR convenience: find `orgId`'s binding for a PR URL (normalizes internally). */
+export async function findPrBindingByUrl(orgId: string, prUrl: string): Promise<AgentWidgetBinding | null> {
   const key = normalizePrUrl(prUrl);
   if (!key) return null;
-  return findWidgetBindingByExternalKey("pr", key);
+  return findWidgetBindingByExternalKey(orgId, "pr", key);
 }
 
 /** Record the last rendered status (dedup for provider re-delivery) and,
@@ -171,6 +172,8 @@ export interface PlanBindingData {
   title?: string;
   desc?: string;
   document?: string;
+  /** The run that proposed the plan: the texts above are markers of its replies. */
+  runId?: string;
   /** The user the plan was proposed to — the ONLY one who may approve/reject. */
   ownerUserId: string;
 }
@@ -209,6 +212,7 @@ export function readPlanBindingData(row: AgentWidgetBinding): PlanBindingData | 
   if (typeof d["title"] === "string") out.title = d["title"] as string;
   if (typeof d["desc"] === "string") out.desc = d["desc"] as string;
   if (typeof d["document"] === "string") out.document = d["document"] as string;
+  if (typeof d["runId"] === "string") out.runId = d["runId"] as string;
   return out;
 }
 

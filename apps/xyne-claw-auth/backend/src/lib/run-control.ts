@@ -6,25 +6,33 @@
  * same operations as plain calls: the caller already knows the user, so it
  * passes the id, and nothing has to prove it.
  */
-import { ClawSseParser } from "xyne-claw-shared";
+import { buildSandboxStoreKey, ClawSseParser } from "xyne-claw-shared";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { noteRunStopped } from "./brain-run-stops.js";
 import { fetchClawRunWithRetry } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
 import { cancelDataPlaneRun } from "./data-plane.js";
+import { RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
+import { encryptionTransferToken, signedRequestScopeToken } from "./encryption-scope-token.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
 import { internalFetch } from "./safe-fetch.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
 import { AGENT_RUN_USER } from "./agent-owned-run.js";
-import { currentPrincipal } from "../acl/principal.js";
-import { persistRunStart, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
+import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
+import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
+import { conversationKind } from "./conversation-kind.js";
+import { failRunStart, persistRunStart, persistUserMessage, prepareRun, startRun, type StartRunInput, type StartRunResult } from "./start-run.js";
 import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("run-control");
+
+/** Clearing or copying a session: the runtime answers once the change is in the bucket. */
+const SESSION_CHANGE_TIMEOUT_MS = 120_000;
 
 export interface RunFor {
   /** The user the run acts for. Omit for a run that names no user. */
@@ -36,10 +44,12 @@ export interface RunFor {
   browser?: BrowserRun | undefined;
   /** A /goal loop turn after the first (StartRunInput.goalTurn). */
   goalTurn?: StartRunInput["goalTurn"];
+  /** The approved run that turn continues, when the caller kept it (StartRunInput.continuesRun). */
+  continuesRun?: StartRunInput["continuesRun"];
   /** The command the runtime expands (StartRunInput.taskCommand). */
   taskCommand?: string | undefined;
-  /** Writes a sealed turn's marker before the run is dispatched (StartRunInput.onTaskSealed). */
-  onTaskSealed?: StartRunInput["onTaskSealed"];
+  /** Writes the run's marker into the caller's rows before the run is dispatched (StartRunInput.onTask). */
+  onTask?: StartRunInput["onTask"];
   /** Asks the data plane for the chat's title (StartRunInput.makeTitle). */
   makeTitle?: StartRunInput["makeTitle"];
   /** The desk canvas the run generates (StartRunInput.canvasConversationId). */
@@ -50,11 +60,15 @@ export interface RunFor {
    * approver's signed click.
    */
   ownerCardApproved?: boolean | undefined;
+  /** Spaces' note for a run the agent owns, read for no other run (StartRunInput.spacesAgent). */
+  spacesAgent?: string | undefined;
   /** Started outside any request (a worker, a socket listener): may act as `userId` with no principal (lib/act-as.ts asPerson). */
   background?: boolean | undefined;
+  /** `userId`'s own message started the run (StartRunInput.startedByPerson). */
+  startedByPerson?: StartRunInput["startedByPerson"];
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand, onTaskSealed, makeTitle, canvasConversationId }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, continuesRun, taskCommand, onTask, makeTitle, canvasConversationId, spacesAgent, startedByPerson }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -65,10 +79,13 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     ...(resolveSpacesAuth ? { resolveSpacesAuth } : {}),
     ...(browser ? { browser } : {}),
     ...(goalTurn ? { goalTurn } : {}),
+    ...(continuesRun ? { continuesRun } : {}),
     ...(taskCommand ? { taskCommand } : {}),
-    ...(onTaskSealed ? { onTaskSealed } : {}),
+    ...(onTask ? { onTask } : {}),
     ...(makeTitle ? { makeTitle } : {}),
     ...(canvasConversationId ? { canvasConversationId } : {}),
+    ...(spacesAgent ? { spacesAgent } : {}),
+    ...(startedByPerson ? { startedByPerson } : {}),
   };
 }
 
@@ -91,6 +108,12 @@ async function asRunUser<T>(body: Record<string, unknown>, who: RunFor, fn: () =
     if (p?.kind !== "run" || p.userId !== AGENT_RUN_USER || !p.agentSlug || p.agentSlug !== body["agentSlug"]) {
       throw new ActAsRefused("an agent-owned run starts only as that agent's own run");
     }
+    // Its own conversation gets its owner row here: the agent's editors open the run's texts by it.
+    const id = typeof body["conversationId"] === "string" ? body["conversationId"] : "";
+    const kind = conversationKind(id);
+    if ((kind === "automation" || kind === "agent") && !(isPersonInOrg(p) && (await claimAtCreation({ ...ownerOf(p), id, kind })))) {
+      throw new ActAsRefused("the conversation is not this agent's");
+    }
     return fn();
   }
   if (who.ownerCardApproved) return asOwnerOnApproval(userId, who.browser, fn);
@@ -98,12 +121,12 @@ async function asRunUser<T>(body: Record<string, unknown>, who: RunFor, fn: () =
 }
 
 export type RunStream =
-  | { ok: true; sessionId: string; stream: ReadableStream<Uint8Array> }
+  | { ok: true; sessionId: string; task: string; stream: ReadableStream<Uint8Array> }
   | { ok: false; status: number; error: string };
 
 /**
- * Start a run and return the runtime's event stream. The run is recorded once
- * the runtime accepts it. If the stream ends without a `done` frame (the reader
+ * Start a run and return the runtime's event stream. The run is recorded before
+ * the runtime gets it. If the stream ends without a `done` frame (the reader
  * cancelled, or the connection broke), the run is either left to finish through
  * its callback or failed, as the HTTP route used to do.
  */
@@ -116,6 +139,17 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error };
   const prepared = preparation.prepared;
   const { sessionId, sessionToken, forwardBody, conversationId, agentSlug, eventType, callbackUrl } = prepared;
+  // A run reported as not started is over at the data plane too, also when the runtime may have
+  // taken it before the connection was lost. It ends before the caller can retry (Spaces' note has
+  // one live run at a time).
+  const notStarted = async (status: number, error: string): Promise<RunStream> => {
+    await cancelDataPlaneRun(sessionId);
+    return { ok: false, status, error };
+  };
+
+  // Cancelled while it was prepared: it gets no row, and the runtime never hears of it.
+  if (who.signal?.aborted) return notStarted(502, "Cancelled before it started");
+  if (!(await persistRunStart(prepared))) return notStarted(503, "try again");
 
   let clawRes: globalThis.Response;
   try {
@@ -130,15 +164,17 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     );
   } catch (err) {
     log.error(`[run-control] claw unreachable (sessionId=${sessionId}): ${errMsg(err)}`);
-    return { ok: false, status: 502, error: "Failed to reach agent service" };
+    await failRunStart(prepared, err);
+    return notStarted(502, "Failed to reach agent service");
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");
     log.error(`[run-control] claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
-    return { ok: false, status: clawRes.status || 502, error: errText || "Failed to reach agent service" };
+    await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
+    return notStarted(clawRes.status || 502, errText || "Failed to reach agent service");
   }
 
-  await persistRunStart(prepared);
+  await persistUserMessage(prepared);
 
   const upstream = (clawRes.body as ReadableStream<Uint8Array>).getReader();
   const parser = new ClawSseParser();
@@ -207,7 +243,7 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     },
   });
 
-  return { ok: true, sessionId, stream };
+  return { ok: true, sessionId, task: prepared.task, stream };
 }
 
 /** Start a run and read its stream to the end with `opts.handlers`; throws if the start is refused. */
@@ -229,6 +265,8 @@ export interface RunControlResult {
 async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: string, userId: string): Promise<RunControlResult> {
   if (!sessionId) return { status: 400, body: { success: false, error: "sessionId is required" } };
   if (!userId.trim()) return { status: 400, body: { success: false, error: "the run's user is required" } };
+  // A stopped brain build batch must not start the next one, whatever its run reports at the end.
+  await noteRunStopped(sessionId, action);
   const url = `${CONFIG.xyneClawUrl}/run/${encodeURIComponent(sessionId)}/${action}`;
   try {
     const clawRes = await internalFetch(url, {
@@ -252,8 +290,9 @@ async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: 
 
 /**
  * Cancel `userId`'s run. The runtime aborts the run; the data plane is what
- * makes it stop, and only for the run's owner (any of `userIds`). The row is looked up first: a
- * teammate sees it only while it runs (acl/policies/agent-run.ts threadRuns).
+ * makes it stop, and only for the run's owner (any of `userIds`): by the run's row, or with no row
+ * by the person its token names. The row is looked up first: a teammate sees it only while it runs
+ * (acl/policies/agent-run.ts threadRuns).
  */
 export async function cancelRun(sessionId: string, userId: string, userIds: string[] = [userId]): Promise<RunControlResult> {
   const owners = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
@@ -266,9 +305,11 @@ export async function cancelRun(sessionId: string, userId: string, userIds: stri
           return null;
         })
     : null;
-  if (!owned) log.warn(`[cancelRun] no run of its owner visible sessionId=${sessionId}: not cancelled at the data plane`);
   const result = await controlRun("cancel", sessionId, userId);
-  if (owned) await cancelDataPlaneRun(sessionId);
+  const stopped = await (owned ? cancelDataPlaneRun(sessionId) : cancelDataPlaneRun(sessionId, owners));
+  if (!stopped) log.warn(`[cancelRun] no run of its owner cancelled at the data plane sessionId=${sessionId}`);
+  // The runtime couldn't be reached, but the run has ended.
+  if (stopped && result.status === 502) return { status: 200, body: { success: true, sessionId } };
   return result;
 }
 
@@ -277,7 +318,10 @@ export function interruptRun(sessionId: string, userId: string): Promise<RunCont
   return controlRun("interrupt-with-reply", sessionId, userId);
 }
 
-/** Forget a conversation's runtime session (the `/clear` command). */
+/**
+ * Forget a conversation's runtime session (the `/clear` command). From Spaces with `signed`: the
+ * runtime clears only what the data plane reads from the message's device signature.
+ */
 export async function clearSession(body: Record<string, unknown>): Promise<RunControlResult> {
   const url = `${CONFIG.xyneClawUrl}/clear-session`;
   try {
@@ -285,7 +329,7 @@ export async function clearSession(body: Record<string, unknown>): Promise<RunCo
       method: "POST",
       headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url) },
       body: JSON.stringify(body),
-    });
+    }, { timeoutMs: SESSION_CHANGE_TIMEOUT_MS });
     const resBody = (await clawRes.json().catch(() => null)) as Record<string, unknown> | null;
     if (!clawRes.ok) {
       return { status: clawRes.status, body: resBody ?? { success: false, error: `clear-session failed: HTTP ${clawRes.status}` } };
@@ -304,40 +348,55 @@ const CloneReply = z
   .catch({});
 
 export interface CloneSessionArgs {
-  sourceConversationId: string;
-  targetConversationId: string;
-  branchMode: "lastUser" | "beforeLastUser" | "full";
-  /** Re-seals a sealed session for the target conversation, same user and agent (encryption-scope-token.ts); required to copy one across conversations. */
-  encryptionTransferToken?: string | undefined;
-  /** The user's device asking for this fork (op "refs-copy", or the fork tool's approval): the
-   *  runtime hands it to the data plane, which copies a sealed history only with it. */
-  forkSignature?: string | undefined;
+  agent: { id: string; orgId: string; slug: string };
+  /** The person's canonical id, whose device signs. */
+  userId: string;
+  conversationId: string;
+  /** The session to copy: the conversation's own, or a branch's (routes/lib/branching.ts). */
+  source: string;
+  /** The new branch's session, or with `fork` the conversation the whole session goes to. */
+  target: string;
+  /** A fork, with the reference ids the copied chat rows hold, copied with the transcript's own. */
+  fork?: { refs?: string[] };
+  /** The person's device asking for this copy. A branch: the signature of the turn's run. A fork:
+   *  op "refs-copy", or the fork tool's approval. */
+  deviceSignature: string | undefined;
 }
 
 /**
- * Copy a conversation's runtime session to another conversation (chat
- * branching). claw-auth doesn't own the session files, so xyne-claw makes the
- * copy; for a sealed one it also has the data plane copy the references the
- * history points at (sessions/fork), or drops the copy.
+ * Copy a conversation's runtime session: into a new branch of the chat, up to its last user
+ * message, or whole into another conversation of the same person and agent (`fork`). claw-auth
+ * doesn't own the session files, so xyne-claw makes the copy, once the data plane has told it that
+ * the person's device asked for it; without that the error is RUN_APPROVAL_REQUIRED, as a run's.
  */
 export async function cloneSession(args: CloneSessionArgs): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
-  const { sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature } = args;
-  // A sealed history is copied only with the user's device asking: without it the data plane
-  // refuses the references, so don't clone a session nobody could read.
-  if (encryptionTransferToken && !forkSignature) return { success: false, error: "The fork needs the user's device signature" };
+  const { agent, userId, conversationId, source, target, fork, deviceSignature } = args;
+  if (!deviceSignature) return { success: false, error: RUN_APPROVAL_REQUIRED };
   const url = `${CONFIG.xyneClawUrl}/clone-session`;
   try {
     const clawRes = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-claw", "POST", url) },
       body: JSON.stringify({
-        sourceConversationId,
-        targetConversationId,
-        branchMode,
-        ...(encryptionTransferToken ? { encryptionTransferToken, forkSignature } : {}),
+        sourceConversationId: buildSandboxStoreKey(userId, source, agent.slug),
+        targetConversationId: buildSandboxStoreKey(userId, target, agent.slug),
+        branchMode: fork ? "full" : "beforeLastUser",
+        signed: { scopeToken: signedRequestScopeToken(agent, userId, conversationId), deviceSignature },
+        ...(fork
+          ? {
+              // Same person and agent, another conversation: the copy is re-sealed for it.
+              encryptionTransferToken: encryptionTransferToken(agent.orgId, { userId, agentId: agent.id }, conversationId, target),
+              ...(fork.refs?.length ? { refs: fork.refs } : {}),
+            }
+          : {}),
       }),
-    });
+    }, { timeoutMs: SESSION_CHANGE_TIMEOUT_MS });
     const body = CloneReply.parse(await clawRes.json().catch(() => ({})));
+    // The data plane's reason for refusing the signature, as start-run.ts reads a run's.
+    if (clawRes.status === 403 && /^(device|signature|spaces-agent)/.test(body.error ?? "")) {
+      log.warn(`[run-control] clone-session of ${conversationId} refused: ${body.error}`);
+      return { success: false, error: RUN_APPROVAL_REQUIRED };
+    }
     if (!clawRes.ok) return { success: false, error: body.error ?? `clone-session HTTP ${clawRes.status}` };
     if (body.success !== true) return { success: false, error: body.error ?? "clone-session failed" };
     return { success: true, ...(body.targetExisted ? { targetExisted: true } : {}) };

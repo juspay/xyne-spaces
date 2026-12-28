@@ -37,7 +37,7 @@ import {
   hasDashboardRefreshCookie,
   selectDashboardSessionCookies,
 } from '@/src/utils/dashboardWebViewCookiePolicy';
-import { REFRESH_SESSION_URL } from '@/src/utils/apiCookieHeader';
+import { CLAW_API_URL, REFRESH_SESSION_URL } from '@/src/utils/apiCookieHeader';
 
 const USER_ID_KEY = '@lotus_user_id';
 
@@ -199,8 +199,9 @@ export default function DashboardWebViewLayer(): React.JSX.Element | null {
             }
 
             const CookieManager = await getCookieManager();
-            // `xs` is path-scoped to the refresh endpoint, so the origin alone does not list it.
+            // `xs` and the Claw cookie are path-scoped, so the origin alone does not list them.
             const sourceCookies = {
+              ...(await CookieManager.get(CLAW_API_URL)),
               ...(await CookieManager.get(API_ORIGIN)),
               ...(await CookieManager.get(REFRESH_SESSION_URL)),
             };
@@ -243,6 +244,7 @@ export default function DashboardWebViewLayer(): React.JSX.Element | null {
             }
 
             const destinationCookies = {
+              ...(await CookieManager.get(`${DASHBOARD_ORIGIN}/claw/api`, true)),
               ...(await CookieManager.get(DASHBOARD_ORIGIN, true)),
               ...(await CookieManager.get(REFRESH_SESSION_URL, true)),
             };

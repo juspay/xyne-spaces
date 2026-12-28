@@ -28,6 +28,7 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
   matchTriggerWidth = false,
   dropdownMinWidth,
   isLoading = false,
+  emptyMessage,
   width = 'auto',
   onSearchChange,
   onScrollEnd,
@@ -299,6 +300,7 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
         </span>
         {showClearButton && selectedOption ? (
           <button
+            type='button'
             aria-label='Clear selection'
             onClick={handleClear}
             data-track-category={trackCategory}
@@ -399,6 +401,7 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
         />
         {showClearButton && selectedOption ? (
           <button
+            type='button'
             aria-label='Clear selection'
             onClick={handleClear}
             data-track-category={trackCategory}
@@ -605,7 +608,7 @@ export const EntitySelector: React.FC<EntitySelectorProps> = ({
                 </ul>
               ) : (
                 <div className='p-2 text-center text-sm text-muted-foreground'>
-                  {searchValue.trim() ? `No results found for "${searchValue}"` : null}
+                  {searchValue.trim() ? `No results found for "${searchValue}"` : emptyMessage}
                 </div>
               )}
             </div>

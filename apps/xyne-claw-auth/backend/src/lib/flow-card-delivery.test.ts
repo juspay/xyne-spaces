@@ -41,7 +41,7 @@ vi.mock("./live-conversation-bus.js", () => ({
   }),
 }));
 
-vi.mock("./spaces-api.js", () => ({ spacesAppFetch: vi.fn(async () => ({})) }));
+vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: vi.fn(async () => ({})) }));
 
 const { replaceFlowCardOnRow } = await import("./flow-card-delivery.js");
 

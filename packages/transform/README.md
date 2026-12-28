@@ -35,10 +35,12 @@ Nothing else lives at the top of `src/`.
 | Slack messages | `slack/`: Block Kit → HTML, Block Kit → flow card, mrkdwn, mentions. Used by the bot message builds; the backend imports it as `@xyne/transform/slack`. |
 | Email and calls | `mailMime.ts`, `callInvitation.ts`, `callInvitationIcs.ts` |
 | AI prompts | `llmPromptText.ts` |
+| Brain files | `brain/`: reads a decrypted Brain page, source or task into its index data. The transformer runs it for `/extract-file` and imports it as `@xyne/transform/utils/brain/*`; it is not in the package entry. A copy of `@xyne/brain-core`'s reading code: `test/brain-read.test.mjs` fails when the two differ. |
 | Small helpers | `heic.ts`, `sdlc.ts`, `formEntityValueColumns.ts`, `json.ts` |
 | Compose only | `composeHelpers.ts` (pieces several builds share) |
 
-Every file here is used by `extract.ts` or `compose.ts`, directly or through another util. A helper
+Every file here is used by `extract.ts` or `compose.ts`, directly or through another util,
+except `brain/`, which the transformer runs itself. A helper
 nothing here uses belongs in `@xyne/shared` or the backend instead.
 
 ## Where new code goes
@@ -53,6 +55,7 @@ nothing here uses belongs in `@xyne/shared` or the backend instead.
 
 - Imports only `@xyne/spec` and third-party libraries. Every build runs `scripts/check-boundaries.mjs` first.
 - Pure: same inputs, same output. No keys, ciphertext, HTTP, database or environment.
+  One exception: `livekitToken` and `livekitWebhook` are given our plain LiveKit API key pair, to sign and check with.
 - Never opens an UnreadableString: no door (`openFor*`) is used here
   (`scripts/validate-unreadable-boundaries.sh`). The compose runner gets the unreadable inputs as
   plain strings, opened by the backend at its door before they arrive.

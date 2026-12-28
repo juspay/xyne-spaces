@@ -13,14 +13,10 @@ vi.hoisted(async () => {
 });
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("./reveal-answer.js", () => ({
-  finishAnswer: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, revealed: true })),
-  revealProgressPost: vi.fn(async (body: Record<string, unknown>) => { body["revealedProgress"] = true; }),
+  storedAnswer: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, stored: true })),
+  revealForDelivery: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, revealed: true })),
 }));
-vi.mock("../services/canvasContent.js", () => ({
-  CanvasFailure: class CanvasFailure extends Error {},
-  fillDeskCanvas: vi.fn(async () => ({ persisted: true })),
-  reportDeskCanvasStatus: vi.fn(async () => undefined),
-}));
+vi.mock("./desk-canvas-callback.js", () => ({ handleDeskCanvasCallback: vi.fn(async () => ({ success: true, persisted: true })) }));
 
 // The desk canvas runs: sess-a generates canvas cv-a in its own conversation; sess-g is the desk
 // agent's own run (webhook.ts /automation), moved to a conversation of its own, its row bound to
@@ -88,7 +84,8 @@ vi.mock("./agent-conversation.js", () => spies({ relayAgentConversationProgress:
 import { CONFIG } from "../config.js";
 import { mintSessionToken } from "./session-tokens.js";
 import { internalServiceHeaders, postRunCallback, serviceForUrl } from "./internal-service-auth.js";
-import { fillDeskCanvas } from "../services/canvasContent.js";
+import { handleDeskCanvasCallback } from "./desk-canvas-callback.js";
+import { revealForDelivery } from "./reveal-answer.js";
 import {
   agentChatCallback,
   agentConversationProgress,
@@ -107,7 +104,7 @@ const called = (fn: string) => m.calls.filter((c) => c.fn === fn);
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   m.calls.length = 0;
-  vi.mocked(fillDeskCanvas).mockClear();
+  vi.mocked(handleDeskCanvasCallback).mockClear();
   fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -127,7 +124,7 @@ describe("internal-service-auth", () => {
     const res = await postRunCallback(runA, own("/webhook/result"), { sessionId: "sess-a", status: "completed" });
     expect(res.status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(called("handleRunResult")).toEqual([{ fn: "handleRunResult", args: [{ sessionId: "sess-a", status: "completed", revealed: true }] }]);
+    expect(called("handleRunResult")).toEqual([{ fn: "handleRunResult", args: [{ sessionId: "sess-a", status: "completed", stored: true }, { sessionId: "sess-a", status: "completed", stored: true, revealed: true }] }]);
   });
 
   it("postRunCallback sends any other target over HTTP, signed for that service and with no run token", async () => {
@@ -154,9 +151,11 @@ describe("postOwnCallback", () => {
     await postOwnCallback(runA, own("/internal/agent-chat/desk/chat/conv-1/callback?callbackId=cb-1"), { sessionId: "sess-a" });
     await postOwnCallback(runA, own("/internal/run-stream/st-1/callback?assistantMessageId=msg-1"), { sessionId: "sess-a" });
     await postOwnCallback(runA, own("/scheduled-jobs/job-1/result"), { sessionId: "sess-a" });
-    expect(called("handleAgentChatCallback")[0]!.args).toEqual(["sess-a", { slug: "desk", convId: "conv-1", callbackId: "cb-1", hint: undefined }, { sessionId: "sess-a", revealed: true }]);
-    expect(called("handleRunStreamCallback")[0]!.args).toEqual(["sess-a", "st-1", { sessionId: "sess-a", revealed: true }, "msg-1"]);
-    expect(called("handleScheduledJobResult")[0]!.args).toEqual([{ sid: "sess-a", uid: "user-a", aslug: "desk" }, "job-1", { sessionId: "sess-a", revealed: true }]);
+    const stored = { sessionId: "sess-a", stored: true };
+    const delivered = { ...stored, revealed: true };
+    expect(called("handleAgentChatCallback")[0]!.args).toEqual(["sess-a", { slug: "desk", convId: "conv-1", callbackId: "cb-1" }, stored, delivered]);
+    expect(called("handleRunStreamCallback")[0]!.args).toEqual(["sess-a", "st-1", stored, delivered]);
+    expect(called("handleScheduledJobResult")[0]!.args).toEqual([{ sid: "sess-a", uid: "user-a", aslug: "desk" }, "job-1", stored, delivered]);
   });
 
   it("answers a callback's refusal as its route would", async () => {
@@ -187,9 +186,15 @@ describe("the route's checks, for the run", () => {
     expect(called("handleRunResult")).toHaveLength(1);
   });
 
-  it("gives progress the run's own session and its revealed tool card", async () => {
+  it("answers 503 and delivers nothing when the data plane can't reveal the answer", async () => {
+    vi.mocked(revealForDelivery).mockRejectedValueOnce(new Error("data plane down"));
+    expect((await runResult(runA, { sessionId: "sess-a", status: "completed" })).status).toBe(503);
+    expect(called("handleRunResult")).toEqual([]);
+  });
+
+  it("gives progress the run's own session and its tool card as it came", async () => {
     expect((await runProgress(runA, { sessionId: "sess-a", toolLabel: "Searching" })).status).toBe(200);
-    expect(called("handleRunProgress")[0]).toEqual({ fn: "handleRunProgress", args: [{ sessionId: "sess-a", toolLabel: "Searching", revealedProgress: true }] });
+    expect(called("handleRunProgress")[0]).toEqual({ fn: "handleRunProgress", args: [{ sessionId: "sess-a", toolLabel: "Searching" }] });
   });
 
   it("relays an agent conversation's progress for the path's session", async () => {
@@ -238,10 +243,10 @@ describe("a run's principal", () => {
 });
 
 describe("a desk canvas result (webhook.ts forwardResult)", () => {
-  it("fills the canvas with no request", async () => {
-    const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-a"), { sessionId: "sess-a", status: "completed", result: "# done" });
+  it("is passed on with the id Spaces gave the run", async () => {
+    const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-a?runId=r-1"), { sessionId: "sess-a", status: "completed", result: "# done" });
     expect(res.status).toBe(200);
-    expect(fillDeskCanvas).toHaveBeenCalledWith("cv-a", "# done");
+    expect(handleDeskCanvasCallback).toHaveBeenCalledWith("cv-a", { sessionId: "sess-a", status: "completed", result: "# done" }, "r-1");
     expect(fetchMock).not.toHaveBeenCalled();
     // As the run, as the route's gate enters it.
     expect(m.seenAs.at(-1)).toMatchObject({ kind: "run", userId: "user-a", sessionId: "sess-a" });
@@ -253,7 +258,7 @@ describe("a desk canvas result (webhook.ts forwardResult)", () => {
     expect((await postRunCallback(runH, own("/internal/desk-canvas/callback/cv-h"), { sessionId: "sess-h", result: "# h" })).status).toBe(404);
     const runG = { sessionId: "sess-g", userId: "agent", agentSlug: "desk" };
     expect((await postRunCallback(runG, own("/internal/desk-canvas/callback/cv-g"), { sessionId: "sess-g", status: "completed", result: "# g" })).status).toBe(200);
-    expect(fillDeskCanvas).toHaveBeenCalledWith("cv-g", "# g");
+    expect(handleDeskCanvasCallback).toHaveBeenCalledWith("cv-g", { sessionId: "sess-g", status: "completed", result: "# g" }, undefined);
     // The binding is that run's only: another canvas stays refused.
     expect((await postRunCallback(runG, own("/internal/desk-canvas/callback/cv-a"), { sessionId: "sess-g", result: "x" })).status).toBe(404);
   });
@@ -261,6 +266,6 @@ describe("a desk canvas result (webhook.ts forwardResult)", () => {
   it("refuses a run that isn't generating that canvas, as its route does", async () => {
     const res = await postRunCallback(runA, own("/internal/desk-canvas/callback/cv-b"), { sessionId: "sess-a", status: "completed", result: "# done" });
     expect(res.status).toBe(404);
-    expect(fillDeskCanvas).not.toHaveBeenCalled();
+    expect(handleDeskCanvasCallback).not.toHaveBeenCalled();
   });
 });

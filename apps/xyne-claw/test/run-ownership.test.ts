@@ -17,6 +17,8 @@ import {
   isOwnedByOther,
   ownerPodFromToken,
   ownerStatus,
+  podAddress,
+  podAddrKey,
   podAliveKey,
   podName,
   refreshOwnership,
@@ -26,6 +28,8 @@ import {
   unfenceSession,
   unregisterOwnedSession,
 } from "../src/run-ownership.js";
+import { signPodAddress } from "../src/service-assertion.js";
+import { useRuntimeTestKey } from "./runtime-test-key.js";
 
 interface Entry {
   value: string;
@@ -320,7 +324,7 @@ describe("direct run owner advertisement", () => {
     const { stub, store } = memoryRedis();
     __setOwnershipClientForTests(stub);
 
-    const token = await advertiseRunOwner("chat-1");
+    const token = await advertiseRunOwner("chat-1", () => {});
     expect(token?.startsWith("pod-direct:")).toBe(true);
     expect(await currentOwnerPod("chat-1")).toBe("pod-direct");
 
@@ -334,16 +338,50 @@ describe("direct run owner advertisement", () => {
     __setOwnershipClientForTests(stub);
     await claimOwnership("chat-1", "pod-queue:11111111-1111-4111-8111-111111111111");
 
-    expect(await advertiseRunOwner("chat-1")).toBeNull();
+    expect(await advertiseRunOwner("chat-1", () => {})).toBeNull();
     await withdrawRunOwner("chat-1", null);
     expect(store.get("claw:run-owner:chat-1")?.value).toBe("pod-queue:11111111-1111-4111-8111-111111111111");
   });
 
+  it("fences a direct run and stops it once another runner holds its session, until it has ended", async () => {
+    const { stub } = memoryRedis();
+    __setOwnershipClientForTests(stub);
+    const onLost = vi.fn();
+    const token = await advertiseRunOwner("chat-1", onLost);
+    expect(isFencedSession("chat-1")).toBe(false);
+
+    handleOwnershipLoss("chat-1", token!);
+    expect(onLost).toHaveBeenCalledTimes(1);
+    expect(isFencedSession("chat-1")).toBe(true);
+
+    await withdrawRunOwner("chat-1", token);
+    expect(isFencedSession("chat-1")).toBe(false);
+  });
+
   it("never blocks a run when Redis is down", async () => {
     __setOwnershipClientForTests(throwingRedis());
-    const token = await advertiseRunOwner("chat-1");
+    const token = await advertiseRunOwner("chat-1", () => {});
     expect(token).not.toBeNull();
     await expect(withdrawRunOwner("chat-1", token)).resolves.toBeUndefined();
+  });
+});
+
+describe("pod address", () => {
+  afterEach(() => {
+    delete process.env["POD_ID"];
+  });
+
+  it("is read back only as the pod itself published it", async () => {
+    useRuntimeTestKey();
+    const { stub, store } = memoryRedis();
+    __setOwnershipClientForTests(stub);
+    const signed = signPodAddress("pod-a", "http://10.0.0.7:3002", 120);
+    store.set(podAddrKey("pod-a"), { value: signed, ttl: 120 });
+    store.set(podAddrKey("pod-b"), { value: signed, ttl: 120 });
+    store.set(podAddrKey("pod-c"), { value: "http://10.0.0.9:3002", ttl: 120 });
+    store.set(podAddrKey("pod-d"), { value: signPodAddress("pod-d", "http://10.0.0.8:3002", -60), ttl: 120 });
+    expect(await podAddress("pod-a")).toBe("http://10.0.0.7:3002");
+    for (const pod of ["pod-b", "pod-c", "pod-d", "pod-e"]) expect(await podAddress(pod), pod).toBeNull();
   });
 });
 

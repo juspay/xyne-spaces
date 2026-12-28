@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { RecordingType, CallOrigin, CallStatus, CallType } from '@xyne/shared';
+import { CallOrigin, CallStatus, CallType } from '@xyne/shared';
 import type { WebhookEvent } from 'livekit-server-sdk';
 import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { logger } from '@/utils/logger';
@@ -11,7 +11,6 @@ import { callRecordingService } from '@/services/callRecordingService';
 import { queueRecordingTranscriptFeed } from '@/services/callVespaQueue';
 import { livekitService } from '@/services/liveKitService';
 import { emitCallStarted, emitCallEnded } from '@/automations/triggers/call.trigger';
-import { isRecordingType } from '@/utils/callTypeUtils';
 import type { DbCall } from '@/database/db';
 
 // Deferred the same way as the conversation-based flow's fallback reconcile —
@@ -49,11 +48,6 @@ class NoteTakerWebhookController {
 
       case 'track_published':
         // No host-controls concept for a single-user note-taker recording.
-        return;
-
-      case 'egress_started':
-      case 'egress_ended':
-        // Handled for every room type by livekitWebhookController.
         return;
 
       default:
@@ -112,10 +106,6 @@ class NoteTakerWebhookController {
     const conversationId = intent?.conversationId;
     const threadChannelId = intent?.channelId;
     const messageId = conversationId && threadChannelId ? uuidv4() : undefined;
-    const requestedRecordingType = intent?.recordingType;
-    const recordingType = isRecordingType(requestedRecordingType)
-      ? requestedRecordingType
-      : RecordingType.AUDIO_ONLY;
 
     if (!notesCanvasId) {
       logger.error(`[NoteTaker Webhook] Missing notesCanvasId in call intent for ${roomName}`);
@@ -215,23 +205,6 @@ class NoteTakerWebhookController {
     // the thread's channel once the recording actually ends — see
     // handleParticipantLeft / handleRoomFinished below
     // (noteTakerTranscriptService.shareThreadRecordingIfLinked).
-
-    // Auto-start a recording for the whole call — note-taker calls have
-    // no manual "start recording" UI action, so this replaces that trigger.
-    // Stopped automatically when the creator leaves. Non-fatal: a failure here shouldn't block call
-    // creation or the transcription pipeline.
-    try {
-      await callRecordingService.startRecording({
-        call,
-        recordingType,
-        startedBy: createdBy,
-      });
-    } catch (recordingError) {
-      logger.error(
-        `[NoteTaker Webhook] Failed to auto-start recording for call ${roomName}:`,
-        recordingError
-      );
-    }
 
     emitCallStarted({
       id: call.id,

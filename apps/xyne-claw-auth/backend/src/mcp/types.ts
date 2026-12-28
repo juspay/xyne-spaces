@@ -6,8 +6,6 @@ export interface McpToolInfo {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Record<string, unknown>;
-  readonly serviceName?: string;
-  readonly backendId?: string;
   readonly selectionKey?: string;
   /**
    * The tool DECLARES that it never mutates anything.
@@ -98,6 +96,8 @@ export interface ResolvedConnectorDefinition {
   readonly writeTools: readonly string[];
   /** Tools that run without approval (the adapter's `readTools`); anything else asks. */
   readonly readTools: readonly string[];
+  /** Writes to the caller's own private data only (the adapter's `selfScopedWrites`): no approval. */
+  readonly selfScopedWrites?: readonly string[];
   /** Parsed write-tool policy for dynamic (DB) connectors. When present it drives
    *  write-tool gating by mode (allowlist/denylist/allAsk/allowAll); static
    *  adapters leave it undefined and are gated by `writeTools`. */

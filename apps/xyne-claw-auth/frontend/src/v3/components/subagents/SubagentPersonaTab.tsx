@@ -14,6 +14,8 @@
 import { LockIcon } from "@phosphor-icons/react";
 import type { SubagentDef } from "../../../lib/api";
 import { InfoIcon } from "../ui/Tooltip";
+import { hasAnyMarker } from "../../../lib/transit";
+import { SealedText } from "../DevicesCard";
 
 const HINTS = {
   description:
@@ -144,11 +146,12 @@ export function SubagentPersonaTab({
         <p className="-mt-1 text-[12px] text-xyne-fg-tertiary">
           The voice and instructions the model receives every run.
         </p>
+        <SealedText value={draftSystemPrompt} />
         <textarea
-          value={draftSystemPrompt}
+          value={hasAnyMarker(draftSystemPrompt) ? "" : draftSystemPrompt}
           onChange={(e) => onDraftSystemPromptChange(e.target.value)}
           placeholder="You are a helpful subagent that…"
-          readOnly={disabled}
+          readOnly={disabled || hasAnyMarker(draftSystemPrompt)}
           className="min-h-[260px] w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface-sunken px-3 py-2 font-mono text-[12px] leading-relaxed text-xyne-fg-primary placeholder:text-xyne-fg-placeholder focus:border-xyne-border-focus focus:outline-none"
         />
         <span className="shrink-0 text-[11px] text-xyne-fg-tertiary">

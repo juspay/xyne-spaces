@@ -23,8 +23,8 @@ import { inflateRawSync } from "zlib";
 
 // ── ZIP (central-directory based) ────────────────────────────────────
 
-/** Read every entry of a ZIP archive into a name→Buffer map. */
-export function unzip(buffer: Buffer): Map<string, Buffer> | undefined {
+/** Read every XML part of a ZIP archive into a name→Buffer map. */
+function unzip(buffer: Buffer): Map<string, Buffer> | undefined {
   const out = new Map<string, Buffer>();
   // Locate End Of Central Directory (scan back for its signature).
   let eocd = -1;
@@ -51,7 +51,7 @@ export function unzip(buffer: Buffer): Map<string, Buffer> | undefined {
     const name = buffer.subarray(ptr + 46, ptr + 46 + nameLen).toString("utf-8");
 
     // Jump to the local header to find where the data actually starts.
-    if (buffer.readUInt32LE(localOffset) === 0x04034b50) {
+    if (/\.(xml|rels)$/i.test(name) && buffer.readUInt32LE(localOffset) === 0x04034b50) {
       const localNameLen = buffer.readUInt16LE(localOffset + 26);
       const localExtraLen = buffer.readUInt16LE(localOffset + 28);
       const dataStart = localOffset + 30 + localNameLen + localExtraLen;
@@ -70,7 +70,7 @@ export function unzip(buffer: Buffer): Map<string, Buffer> | undefined {
 
 // ── XML helpers ──────────────────────────────────────────────────────
 
-export function decodeXmlEntities(s: string): string {
+function decodeXmlEntities(s: string): string {
   return s.replace(/&(#x?[0-9a-fA-F]+|amp|lt|gt|quot|apos);/g, (m, ent: string) => {
     switch (ent) {
       case "amp":
@@ -93,6 +93,29 @@ export function decodeXmlEntities(s: string): string {
   });
 }
 
+/** Reads one attribute of a tag, in either kind of quotes. */
+function attribute(name: string): (tag: string) => string | undefined {
+  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
+  return (tag) => {
+    const m = re.exec(tag);
+    const value = m?.[1] ?? m?.[2];
+    return value === undefined ? undefined : decodeXmlEntities(value);
+  };
+}
+
+const attr = {
+  id: attribute("Id"),
+  target: attribute("Target"),
+  name: attribute("name"),
+  relId: attribute("r:id"),
+  date1904: attribute("date1904"),
+  numFmtId: attribute("numFmtId"),
+  formatCode: attribute("formatCode"),
+  ref: attribute("r"),
+  type: attribute("t"),
+  style: attribute("s"),
+};
+
 /** All text inside every <t>…</t> (or a chosen tag), concatenated & decoded. */
 function textOfTag(xml: string, tag: string): string {
   let out = "";
@@ -104,19 +127,28 @@ function textOfTag(xml: string, tag: string): string {
 // ── Excel serial dates ───────────────────────────────────────────────
 
 /**
- * Convert an Excel serial number to an ISO date (or date-time) string.
+ * Convert an Excel serial number to an ISO date, date-time or time string.
  * Uses the Unix-epoch anchor (serial 25569 = 1970-01-01 in the 1900 system),
  * which yields correct dates for all real-world (post-1900-03-01) values and
- * sidesteps the Excel 1900-leap-year bug.
+ * sidesteps the Excel 1900-leap-year bug. A serial below 1 is a time of day
+ * without a date. Seconds are shown when there are any.
  */
-export function excelSerialToDate(serial: number, date1904 = false): string {
+function excelSerialToDate(serial: number, date1904 = false): string {
   const epochSerial = date1904 ? 24107 : 25569; // serial of 1970-01-01
-  const ms = Math.round((serial - epochSerial) * 86_400_000);
-  const d = new Date(ms);
+  const d = new Date(Math.round((serial - epochSerial) * 86_400) * 1000);
   if (Number.isNaN(d.getTime())) return String(serial);
   const iso = d.toISOString();
-  const hasTime = Math.abs(serial - Math.trunc(serial)) > 1e-9;
-  return hasTime ? iso.slice(0, 16).replace("T", " ") : iso.slice(0, 10);
+  const time = iso.slice(11, iso.slice(17, 19) === "00" ? 16 : 19);
+  if (serial >= 0 && serial < 1) return time;
+  return time === "00:00" ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${time}`;
+}
+
+/** A length of time (a serial counts days) as h:mm, or h:mm:ss when there are seconds: 1.5 is 36:00. */
+function excelSerialToDuration(serial: number): string {
+  const seconds = Math.round(Math.abs(serial) * 86_400);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const rest = seconds % 60 ? `:${two(seconds % 60)}` : "";
+  return `${serial < 0 && seconds ? "-" : ""}${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}${rest}`;
 }
 
 // Builtin numFmt ids that are date/time formats (ECMA-376 §18.8.30).
@@ -125,45 +157,65 @@ const BUILTIN_DATE_FMTS = new Set([
   57, 58,
 ]);
 
-/** Does a custom number-format code denote a date/time? (y/m/d/h/s tokens.) */
-function isDateFormatCode(code: string): boolean {
-  // Strip literals in quotes, escaped chars, [colors]/[conditions], and the
-  // currency/locale bracket, then look for date tokens.
-  const stripped = code
-    .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "")
-    .replace(/\[[^\]]*\]/g, "");
-  return /[ymdhs]/i.test(stripped);
+type DateKind = "date" | "duration" | undefined;
+
+/** What one section of a number-format code shows: a date/time (y/m/d/h/s tokens), or a length of time ([h], [m], [s]). */
+function sectionKind(section: string): DateKind {
+  if (/\[(h+|m+|s+)\]/i.test(section)) return "duration";
+  // Without [colors]/[conditions] and the currency/locale bracket.
+  return /[ymdhs]/i.test(section.replace(/\[[^\]]*\]/g, "")) ? "date" : undefined;
+}
+
+/** A section's own condition, such as [<1]; undefined when it has none. */
+function sectionCondition(section: string): ((n: number) => boolean) | undefined {
+  const [, op, limit] = /\[(<=|>=|<>|<|>|=)\s*(-?[\d.]+)\]/.exec(section) ?? [];
+  if (!op) return undefined;
+  const than = Number(limit);
+  return (n) => (n < than ? op.startsWith("<") : n > than ? op.endsWith(">") || op === ">=" : op.endsWith("="));
 }
 
 /**
- * From styles.xml, build a predicate: does cell style index `s` format a date?
+ * What a custom number-format code shows for a number. Its sections (positive;negative;zero;text) can
+ * differ: the first one that applies counts, the last one for any other number.
+ */
+function dateKindOf(code: string): (n: number) => DateKind {
+  // Literals in quotes and escaped chars are no format; a text section (@) shows no number.
+  const sections = code
+    .replace(/"[^"]*"/g, "")
+    .replace(/\\./g, "")
+    .split(";")
+    .filter((s, i) => i === 0 || !s.includes("@"))
+    .slice(0, 3);
+  const signs = [(n: number) => (sections.length > 2 ? n > 0 : n >= 0), (n: number) => n < 0];
+  const applies = sections.slice(0, -1).map((s, i) => sectionCondition(s) ?? signs[i]!);
+  const kinds = sections.map(sectionKind);
+  return (n) => kinds.at(applies.findIndex((test) => test(n))); // -1: the last
+}
+
+/**
+ * From styles.xml, build a lookup: does cell style index `s` show a number as a date or a length of time?
  * Maps cellXfs[s].numFmtId → builtin/custom date detection.
  */
-function buildDateStyleTest(stylesXml: string | undefined): (styleIdx: number | undefined) => boolean {
-  if (!stylesXml) return () => false;
+function buildDateStyleLookup(stylesXml: string | undefined): (styleIdx: number | undefined, n: number) => DateKind {
+  if (!stylesXml) return () => undefined;
 
   // Custom numFmts: id → format code.
-  const customDate = new Map<number, boolean>();
+  const customDate = new Map<number, (n: number) => DateKind>();
   const numFmtsBlock = stylesXml.match(/<numFmts[\s\S]*?<\/numFmts>/)?.[0] ?? "";
-  for (const m of numFmtsBlock.matchAll(/<numFmt[^>]*numFmtId="(\d+)"[^>]*formatCode="([^"]*)"[^>]*\/?>/g)) {
-    customDate.set(parseInt(m[1]!, 10), isDateFormatCode(decodeXmlEntities(m[2] ?? "")));
+  for (const [tag] of numFmtsBlock.matchAll(/<numFmt\b[^>]*>/g)) {
+    customDate.set(parseInt(attr.numFmtId(tag) ?? "", 10), dateKindOf(attr.formatCode(tag) ?? ""));
   }
 
   // cellXfs: ordered list of numFmtId per style index.
   const xfBlock = stylesXml.match(/<cellXfs[\s\S]*?<\/cellXfs>/)?.[0] ?? "";
   const numFmtIds: number[] = [];
-  for (const m of xfBlock.matchAll(/<xf\b[^>]*>/g)) {
-    const id = m[0].match(/numFmtId="(\d+)"/);
-    numFmtIds.push(id ? parseInt(id[1]!, 10) : 0);
-  }
+  for (const [tag] of xfBlock.matchAll(/<xf\b[^>]*>/g)) numFmtIds.push(parseInt(attr.numFmtId(tag) ?? "0", 10));
 
-  return (styleIdx) => {
-    if (styleIdx == null) return false;
-    const numFmtId = numFmtIds[styleIdx];
-    if (numFmtId == null) return false;
-    if (BUILTIN_DATE_FMTS.has(numFmtId)) return true;
-    return customDate.get(numFmtId) ?? false;
+  return (styleIdx, n) => {
+    const numFmtId = styleIdx == null ? undefined : numFmtIds[styleIdx];
+    if (numFmtId == null) return undefined;
+    if (numFmtId === 46) return "duration"; // [h]:mm:ss
+    return BUILTIN_DATE_FMTS.has(numFmtId) ? "date" : customDate.get(numFmtId)?.(n);
   };
 }
 
@@ -200,7 +252,7 @@ interface CellValue {
 function parseSheet(
   xml: string,
   sharedStrings: string[],
-  isDateStyle: (s: number | undefined) => boolean,
+  dateStyle: (s: number | undefined, n: number) => DateKind,
   date1904: boolean,
 ): string[][] {
   const rowsOut: string[][] = [];
@@ -208,7 +260,7 @@ function parseSheet(
 
   for (const rowMatch of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     const rowAttrs = rowMatch[1] ?? "";
-    const rowNum = parseInt(rowAttrs.match(/\br="(\d+)"/)?.[1] ?? String(expectedRow), 10);
+    const rowNum = parseInt(attr.ref(rowAttrs) ?? String(expectedRow), 10);
     // Insert blank rows for gaps so vertical position is preserved.
     while (expectedRow < rowNum) {
       rowsOut.push([]);
@@ -222,10 +274,10 @@ function parseSheet(
     for (const cm of body.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = cm[1] ?? "";
       const inner = cm[2] ?? "";
-      const ref = attrs.match(/\br="([A-Z]+\d+)"/)?.[1];
+      const ref = attr.ref(attrs);
       const col = ref ? colIndexOf(ref) : cells.length;
-      const type = attrs.match(/\bt="([^"]+)"/)?.[1];
-      const styleIdx = attrs.match(/\bs="(\d+)"/)?.[1];
+      const type = attr.type(attrs);
+      const styleIdx = attr.style(attrs);
       const s = styleIdx != null ? parseInt(styleIdx, 10) : undefined;
 
       let text = "";
@@ -243,9 +295,10 @@ function parseSheet(
       } else {
         // numeric (t absent or "n"), or error ("e")
         const raw = decodeXmlEntities(inner.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? "");
-        if (raw !== "" && type !== "e" && isDateStyle(s)) {
-          const num = Number(raw);
-          text = Number.isFinite(num) ? excelSerialToDate(num, date1904) : raw;
+        const num = Number(raw);
+        const kind = raw !== "" && type !== "e" ? dateStyle(s, num) : undefined;
+        if (kind) {
+          text = !Number.isFinite(num) ? raw : kind === "duration" ? excelSerialToDuration(num) : excelSerialToDate(num, date1904);
         } else {
           text = raw;
         }
@@ -268,37 +321,39 @@ function parseSheet(
   return rowsOut;
 }
 
-// ── Public XLSX API ──────────────────────────────────────────────────
+// ── XLSX ──────────────────────────────────────────────────
 
-export interface XlsxSheet {
+interface XlsxSheet {
   name: string;
-  rows: string[][];
+  /** Undefined for a sheet the workbook names but the file doesn't hold. */
+  rows: string[][] | undefined;
 }
 
 /** Parse an .xlsx buffer into named sheets of string cells. */
-export function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
+function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
   const zip = unzip(buffer);
   if (!zip) return undefined;
 
   const sharedStrings = parseSharedStrings(zip.get("xl/sharedStrings.xml")?.toString("utf-8"));
   const stylesXml = zip.get("xl/styles.xml")?.toString("utf-8");
-  const isDateStyle = buildDateStyleTest(stylesXml);
+  const dateStyle = buildDateStyleLookup(stylesXml);
 
   const workbookXml = zip.get("xl/workbook.xml")?.toString("utf-8") ?? "";
-  const date1904 = /date1904="(1|true)"/i.test(workbookXml);
+  const date1904 = /^(1|true)$/i.test(attr.date1904(workbookXml.match(/<workbookPr\b[^>]*>/)?.[0] ?? "") ?? "");
 
   // Resolve tab order + names via workbook.xml → rels → worksheet target.
   const relsXml = zip.get("xl/_rels/workbook.xml.rels")?.toString("utf-8") ?? "";
   const relTarget = new Map<string, string>();
-  for (const m of relsXml.matchAll(/<Relationship\b[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"[^>]*\/?>/g)) {
-    relTarget.set(m[1]!, m[2]!.replace(/^\/?xl\//, "").replace(/^\//, ""));
+  for (const [rel] of relsXml.matchAll(/<Relationship\b[^>]*>/g)) {
+    const [id, target] = [attr.id(rel), attr.target(rel)];
+    if (id && target) relTarget.set(id, target.replace(/^\/?xl\//, "").replace(/^\//, ""));
   }
 
   const ordered: Array<{ name: string; path: string }> = [];
   for (const m of workbookXml.matchAll(/<sheet\b([^>]*)\/?>/g)) {
     const attrs = m[1] ?? "";
-    const name = decodeXmlEntities(attrs.match(/\bname="([^"]*)"/)?.[1] ?? `Sheet${ordered.length + 1}`);
-    const rid = attrs.match(/r:id="([^"]+)"/)?.[1];
+    const name = attr.name(attrs) ?? `Sheet${ordered.length + 1}`;
+    const rid = attr.relId(attrs);
     const target = rid ? relTarget.get(rid) : undefined;
     const path = target ? `xl/${target}` : "";
     ordered.push({ name, path });
@@ -316,10 +371,9 @@ export function parseXlsx(buffer: Buffer): XlsxSheet[] | undefined {
   const sheets: XlsxSheet[] = [];
   for (const { name, path } of ordered) {
     const sheetXml = zip.get(path)?.toString("utf-8");
-    if (!sheetXml) continue;
-    sheets.push({ name, rows: parseSheet(sheetXml, sharedStrings, isDateStyle, date1904) });
+    sheets.push({ name, rows: sheetXml ? parseSheet(sheetXml, sharedStrings, dateStyle, date1904) : undefined });
   }
-  return sheets.length > 0 ? sheets : undefined;
+  return sheets.some((s) => s.rows) ? sheets : undefined;
 }
 
 function csvEscape(cell: string): string {
@@ -332,6 +386,7 @@ export function xlsxToText(buffer: Buffer): string | undefined {
   if (!sheets) return undefined;
   return sheets
     .map((s) => {
+      if (!s.rows) return `--- Sheet: ${s.name} ---\n(This sheet could not be found in the file, so its content is missing here.)`;
       const body = s.rows.length > 0 ? s.rows.map((r) => r.map(csvEscape).join(",")).join("\n") : "(empty)";
       return `--- Sheet: ${s.name} ---\n${body}`;
     })

@@ -50,6 +50,7 @@ import type {
 } from "../../../lib/api";
 import { isCurrentUser } from "../../../lib/identity";
 import { runReplayPath } from "../../../lib/runReplay";
+import { runErrorText } from "../../../lib/types";
 import { cn } from "../../../lib/utils";
 import {
   prefetchMetricSessions,
@@ -2615,7 +2616,7 @@ function SessionFooter({ row, request }: { row: MetricSessionRow; request: Sessi
     case "tool":
       return <ToolFooter row={row} signal={request.signal} />;
     case "failed":
-      return row.error ? <SampleBlock text={row.error.split("\n")[0] ?? row.error} /> : null;
+      return row.error ? <SampleBlock text={runErrorText(row.error.split("\n")[0] ?? row.error)} /> : null;
     case "slow":
       return <SlowFooter row={row} />;
     case "model":

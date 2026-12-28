@@ -8,7 +8,7 @@
 // types (an UnreadableString at exactly those leaves, every other value as it is), and the
 // backend boxes those leaves on read. Which of them are encrypted at rest is the encryption
 // config's, which names them by the same paths.
-import { type RequestFieldPath, mapAtPath, parseRequestPath, requestPathsOf } from './request-paths.js';
+import { type RequestFieldPath, isPlainObject, mapAtPath, parseRequestPath, requestPathsOf } from './request-paths.js';
 
 /** Paths into a row's columns, by column; each path starts with its column's name. */
 export type StoredPaths = ReadonlyMap<string, readonly RequestFieldPath[]>;
@@ -54,4 +54,67 @@ export function mapStoredPaths(paths: StoredPaths, column: string, value: unknow
   let out = value;
   for (const path of list) out = mapAtPath(out, path.slice(1), fn);
   return out;
+}
+
+/**
+ * A rule by key name, for JSON with no fixed shape (a workflow run's data: any step's input and
+ * output, a trigger's payload). A text stays plaintext when the key it is under is listed, at any
+ * depth; an array's items are under the array's key. Every other text is encrypted, and so is all
+ * text below a `sealedUnder` key (a payload from outside, whose keys mean nothing here).
+ */
+export type StoredJsonKeyRule = {
+  readonly plainKeys: ReadonlySet<string>;
+  /** A key ending in one of these is plaintext too ("Id": ticketId, boardId). */
+  readonly plainKeyEndings: readonly string[];
+  readonly sealedUnder: ReadonlySet<string>;
+  /**
+   * Keys that are plaintext in one place only: by the keys an object sits under, nearest last and
+   * joined with dots (an array's items are under the array's key). `form.fields` → `name` keeps a
+   * form field's name and nothing else called `name`. `sealedUnder` still wins.
+   */
+  readonly plainKeysUnder?: ReadonlyMap<string, ReadonlySet<string>>;
+};
+
+/** Whether `key`, in an object at `path`, is plaintext by the rule's `plainKeysUnder`. */
+function isPlainKeyAt(rule: StoredJsonKeyRule, path: string, key: string): boolean {
+  if (!rule.plainKeysUnder || !path) return false;
+  for (const [under, keys] of rule.plainKeysUnder) {
+    if (keys.has(key) && (path === under || path.endsWith(`.${under}`))) return true;
+  }
+  return false;
+}
+
+/** Whether text under `key` stays plaintext by `rule`. */
+function isPlainKey(rule: StoredJsonKeyRule, key: string): boolean {
+  return rule.plainKeys.has(key) || rule.plainKeyEndings.some((ending) => key.length > ending.length && key.endsWith(ending));
+}
+
+/**
+ * `value` (parsed JSON) with `fn` applied to each text `rule` does not leave plaintext, in document
+ * order. What changed is copied, the input is untouched, and an unchanged value is returned as it is.
+ */
+export function mapUnreadableTextByKey(rule: StoredJsonKeyRule, value: unknown, fn: (text: string, key: string | undefined) => unknown): unknown {
+  return visitByKey(value, undefined, '', false, rule, fn);
+}
+
+/** `path`: the keys the value sits under, joined with dots (an array adds nothing). */
+function visitByKey(value: unknown, key: string | undefined, path: string, sealed: boolean, rule: StoredJsonKeyRule, fn: (text: string, key: string | undefined) => unknown): unknown {
+  if (typeof value === 'string') return !sealed && key !== undefined && isPlainKey(rule, key) ? value : fn(value, sealed ? undefined : key);
+  if (Array.isArray(value)) {
+    let out: unknown[] | undefined;
+    value.forEach((item, index) => {
+      const mapped = visitByKey(item, key, path, sealed, rule, fn);
+      if (mapped !== item) (out ??= [...value])[index] = mapped;
+    });
+    return out ?? value;
+  }
+  if (!isPlainObject(value)) return value;
+  let out: Record<string, unknown> | undefined;
+  for (const [name, item] of Object.entries(value)) {
+    // A text this object's place makes plaintext is left as it is; an object or array under the key is not.
+    if (typeof item === 'string' && !sealed && isPlainKeyAt(rule, path, name)) continue;
+    const mapped = visitByKey(item, name, path ? `${path}.${name}` : name, sealed || rule.sealedUnder.has(name), rule, fn);
+    if (mapped !== item) Object.defineProperty((out ??= { ...value }), name, { value: mapped, enumerable: true, configurable: true, writable: true });
+  }
+  return out ?? value;
 }

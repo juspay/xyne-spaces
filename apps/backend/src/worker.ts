@@ -1,3 +1,5 @@
+import '@/services/redisFactory'
+import { registerQueueMetrics } from '@/services/otel/queueMetrics'
 import { config } from 'dotenv'
 import { config as appConfig } from '@/config/env'
 // Disabled (LLM)
@@ -7,9 +9,12 @@ import { DatabaseClient } from '@/database/client'
 import { CommonDatabaseClient } from '@/database/commonClient'
 import { describeRejection, logger } from '@/utils/logger'
 import { initTextHashKey } from '@/utils/formEntityValueHash'
+import { initBrainNameHashing } from '@/services/brain/brainHash'
 import { vespaWorker } from './workers/vespaWorker'
 import { startIndexingOrchestrator, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
 import { vespaFileWorker } from './workers/vespaFileWorker'
+import { startStoppedBuildSweep } from './services/brain/brainStoppedSweep'
+import { registerBrainCardListener } from './services/brain/brainCard'
 // import {
 //   startDriveImportWorker,
 //   closeDriveImportQueue,
@@ -80,7 +85,9 @@ class WorkerService {
     try {
       // Initialize metrics
       initializeOpenTelemetry();
+      registerQueueMetrics();
       initTextHashKey()
+      initBrainNameHashing()
 
       await DatabaseClient.connect()
       const isCommonDatabaseConnected = await CommonDatabaseClient.connect()
@@ -137,7 +144,10 @@ class WorkerService {
       }
 
       if (vespaFileWorkerEnabled) {
+        // The file worker adds files to brain inboxes: keep each person's brain card in step.
+        registerBrainCardListener()
         await vespaFileWorker.start()
+        startStoppedBuildSweep()
       }
 
       // Google Drive import worker. When disabled, the API process runs imports

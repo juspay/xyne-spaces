@@ -10,14 +10,18 @@ const server = { id: "srv-1", type: "asana", name: "Asana", enabled: true, isOau
 const pass = vi.hoisted(() => (_req: unknown, _res: unknown, next: () => void) => next());
 
 vi.mock("../acl/guard.js", async (original) => ({ ...(await original<object>()), guard: () => pass }));
-vi.mock("../middleware/agent-acl.js", async (original) => ({
-  ...(await original<object>()),
-  requireAgentAdmin: pass,
-  requireAgentOwnerContributorOrAdmin: (req: Request, _res: Response, next: NextFunction) => {
+vi.mock("../middleware/agent-acl.js", async (original) => {
+  const withAgent = (req: Request, _res: Response, next: NextFunction) => {
     (req as unknown as { agentContext: unknown }).agentContext = { agent: { id: "ag-1", slug: "helper", orgId: "org-1" } };
     next();
-  },
-}));
+  };
+  return {
+    ...(await original<object>()),
+    requireAgentAdmin: pass,
+    requireAgentOwnerOrAdmin: withAgent,
+    requireAgentOwnerContributorOrAdmin: withAgent,
+  };
+});
 vi.mock("../db.js", () => {
   const rows = { findMany: m.pinned, upsert: m.upsert, findFirst: async () => null, create: m.upsert };
   return {
@@ -78,6 +82,16 @@ beforeEach(() => {
   m.obtain.mockReset().mockResolvedValue("ct-new");
   m.upsert.mockReset().mockResolvedValue({ id: "row-1" });
   m.pinned.mockReset().mockResolvedValue([]);
+});
+
+it.each(["http://example.com", "invalid"])("reports the public HTTPS requirement for agent baseUrl %s", async (baseUrl) => {
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    const result = await call(agentsRouter, "POST", "/helper/provider-credentials", { provider: "claude", baseUrl });
+    expect(result).toEqual({ status: 400, body: { success: false, error: "baseUrl must be a public https endpoint" } });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe.each(routes)("$name connection", ({ router, url, ask, save, body, agent, path }) => {

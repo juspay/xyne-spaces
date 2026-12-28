@@ -228,7 +228,7 @@ export async function runTicketDescriptionCleanOnCompletion(
 
   try {
     await orchestratorWrites.update(
-      [{ docId: ctx.docId, fields: { description_clean: descriptionClean } }],
+      [{ docId: ctx.docId, workspaceId: currentWorkspaceId() ?? undefined, fields: { description_clean: descriptionClean } }],
       ticketSchema,
     );
 

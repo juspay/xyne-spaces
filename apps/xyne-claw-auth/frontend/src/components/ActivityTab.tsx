@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { RUN_TEXT_HIDDEN, runTaskText } from "../lib/types";
+import { RUN_TEXT_HIDDEN, runErrorText, runResultText, runTaskText } from "../lib/types";
 import { useNavigate } from "react-router-dom";
 import { listRuns, pollChatMessages, rateRun, exportSessionUrl, type AgentRun, type ChatMsg } from "../lib/api";
 
@@ -219,7 +219,7 @@ export function ActivityTab({ userId }: Props) {
       if (filters.source && s.triggerSource !== filters.source) return false;
       if (filters.status && s.latest.status !== filters.status) return false;
       if (q) {
-        const hay = (s.latest.task + " " + s.first.task + " " + (s.latest.result ?? "") + " " + s.agentSlug).toLowerCase();
+        const hay = (runTaskText(s.latest.task) + " " + runTaskText(s.first.task) + " " + (runResultText(s.latest.result) ?? "") + " " + s.agentSlug).toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -632,7 +632,7 @@ function SessionTable({ sessions, onSelectSession, onSelectRun }: { sessions: Se
                       {s.latest.status}
                     </span>
                   </td>
-                  <td className="max-w-xs truncate px-3 py-2 text-zinc-400">{s.latest.task}</td>
+                  <td className="max-w-xs truncate px-3 py-2 text-zinc-400">{runTaskText(s.latest.task)}</td>
                   <td className="px-3 py-2 text-center">
                     <span className={`rounded px-2 py-0.5 text-xs ${hasMany ? "bg-zinc-800 text-zinc-200" : "text-zinc-600"}`}>
                       {s.runs.length}
@@ -655,7 +655,7 @@ function SessionTable({ sessions, onSelectSession, onSelectRun }: { sessions: Se
                         {r.status}
                       </span>
                     </td>
-                    <td className="max-w-xs truncate px-3 py-1.5 text-zinc-400">{r.task}</td>
+                    <td className="max-w-xs truncate px-3 py-1.5 text-zinc-400">{runTaskText(r.task)}</td>
                     <td className="px-3 py-1.5 text-center text-zinc-600">—</td>
                     <td className="px-3 py-1.5 text-zinc-500">{formatTime(r.startedAt)}</td>
                     <td className="px-3 py-1.5 text-right font-mono text-zinc-500">{formatDuration(r.startedAt, r.completedAt)}</td>
@@ -709,7 +709,7 @@ function RunTable({ runs, onSelect, live }: { runs: AgentRun[]; onSelect: (r: Ag
                 </span>
               </td>
               <td className="max-w-xs truncate px-3 py-2 text-zinc-400">
-                {live ? (r.currentToolLabel ?? <span className="text-zinc-600">starting…</span>) : r.task}
+                {live ? (r.currentToolLabel ?? <span className="text-zinc-600">starting…</span>) : runTaskText(r.task)}
               </td>
               <td className="px-3 py-2 text-zinc-500">{formatTime(r.startedAt)}</td>
               <td className="px-3 py-2 text-right font-mono text-zinc-400">{formatDuration(r.startedAt, r.completedAt)}</td>
@@ -805,7 +805,7 @@ function SessionDetailDrawer({ session, userId, onClose, onSelectRun, onRated }:
                   message={{
                     id: `${r.id}-a`,
                     role: "assistant",
-                    content: r.result ?? (r.error ? `**Error:** ${r.error}` : r.status === "running" ? `_${r.currentToolLabel ?? "starting…"}_` : "_(no response)_"),
+                    content: runResultText(r.result) ?? (r.error ? `**Error:** ${runErrorText(r.error)}` : r.status === "running" ? `_${r.currentToolLabel ?? "starting…"}_` : "_(no response)_"),
                     status: r.status === "running" ? "running" : r.status === "failed" ? "failed" : "completed",
                     footer: <RunMetaFooter run={r} onOpenDetail={() => onSelectRun(r)} userId={userId} onRated={onRated} />,
                   }}
@@ -1145,7 +1145,7 @@ function RunDetailDrawer({ run, onClose }: { run: AgentRun; onClose: () => void 
         <dl className="space-y-4 text-sm">
           <div>
             <dt className="mb-1 text-xs uppercase tracking-wide text-zinc-500">Task</dt>
-            <dd className="whitespace-pre-wrap rounded bg-zinc-900 p-3 text-zinc-300">{run.task}</dd>
+            <dd className="whitespace-pre-wrap rounded bg-zinc-900 p-3 text-zinc-300">{runTaskText(run.task)}</dd>
           </div>
           {run.status === "running" && (
             <div>
@@ -1156,13 +1156,13 @@ function RunDetailDrawer({ run, onClose }: { run: AgentRun; onClose: () => void 
           {run.result && (
             <div>
               <dt className="mb-1 text-xs uppercase tracking-wide text-zinc-500">Result</dt>
-              <dd className="max-h-96 overflow-auto whitespace-pre-wrap rounded bg-zinc-900 p-3 text-zinc-300">{run.result}</dd>
+              <dd className="max-h-96 overflow-auto whitespace-pre-wrap rounded bg-zinc-900 p-3 text-zinc-300">{runResultText(run.result)}</dd>
             </div>
           )}
           {run.error && (
             <div>
               <dt className="mb-1 text-xs uppercase tracking-wide text-zinc-500">Error</dt>
-              <dd className="whitespace-pre-wrap rounded border border-red-900 bg-red-950/30 p-3 text-red-300">{run.error}</dd>
+              <dd className="whitespace-pre-wrap rounded border border-red-900 bg-red-950/30 p-3 text-red-300">{runErrorText(run.error)}</dd>
             </div>
           )}
           {run.toolsUsed.length > 0 && (

@@ -5,7 +5,7 @@ import { createLogger } from "../logger.js";
 import { chatMessageRepository } from "../repositories/chatMessageRepository.js";
 import { errMsg } from "./errors.js";
 import { publishLiveEvent } from "./live-conversation-bus.js";
-import { spacesAppFetch } from "../surfaces/spaces/client.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import type { BotRef } from "./spaces-bot.js";
 
 const log = createLogger("flow-card");
@@ -181,14 +181,14 @@ export async function postFlowCard(
     // gets the same card the row holds.
     return deliverXyneAiFlow(flow, target);
   }
-  await spacesAppFetch(
-    "/chat/postMessage",
-    {
+  await spacesBot(
+    "chat/postMessage",
+    { body: {
       channelId: target.channelId,
       ...(target.conversationId ? { conversationId: target.conversationId } : {}),
       flow,
       userId: target.spacesAppUserId,
-    },
+    } },
     target.bot,
   );
   return flow;
