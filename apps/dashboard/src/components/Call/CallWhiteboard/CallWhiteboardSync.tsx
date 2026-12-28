@@ -22,6 +22,9 @@ interface CallWhiteboardSyncProps {
   room: Room | null;
 }
 
+// A future remote time would block every later local change.
+const remoteTimeSchema = z.number().transform(time => Math.min(time, Date.now()));
+
 const whiteboardPointSchema = z.object({
   x: z.number().min(0).max(1),
   y: z.number().min(0).max(1),
@@ -31,7 +34,7 @@ const whiteboardPageSchema = z.object({
   id: z.string(),
   label: z.string(),
   order: z.number(),
-  createdAt: z.number(),
+  createdAt: remoteTimeSchema,
   createdBy: z.string(),
 });
 
@@ -41,14 +44,14 @@ const whiteboardStrokeSchema = z.object({
   participantIdentity: z.string(),
   points: z.array(whiteboardPointSchema),
   color: z.string(),
-  width: z.number(),
+  width: z.number().min(1).max(28),
   tool: z.enum(['pen', 'eraser']),
   isComplete: z.boolean(),
 });
 
 const whiteboardBaseMessageSchema = {
   participantIdentity: z.string(),
-  timestamp: z.number(),
+  timestamp: remoteTimeSchema,
 };
 
 const whiteboardMessageSchema = z.discriminatedUnion('type', [
@@ -117,8 +120,8 @@ const whiteboardMessageSchema = z.discriminatedUnion('type', [
     activePageId: z.string(),
     isOpen: z.boolean(),
     strokes: z.array(whiteboardStrokeSchema),
-    deletedPageIds: z.record(z.string(), z.number()).optional(),
-    deletedStrokeIds: z.record(z.string(), z.number()).optional(),
+    deletedPageIds: z.record(z.string(), remoteTimeSchema).optional(),
+    deletedStrokeIds: z.record(z.string(), remoteTimeSchema).optional(),
   }),
 ]);
 
