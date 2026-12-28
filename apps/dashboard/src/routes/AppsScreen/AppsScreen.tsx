@@ -299,7 +299,8 @@ const AppsScreen = (): ReactElement => {
     },
     onError: (error: Error) =>
       toast.error('Failed to install app', {
-        description: (isAxiosError<{ error?: string }>(error) && error.response?.data?.error) || error.message,
+        description:
+          (isAxiosError<{ error?: string }>(error) && error.response?.data?.error) || error.message,
       }),
   });
 

@@ -2,10 +2,8 @@
  * Network half of the App Desk history pull, split from appFetchConfig so that
  * module stays pure (no fetch, no db) and unit-testable.
  *
- * Both callers of the export API go through here — the refetch loop and the
- * "test fetch" the config screen runs — so host rewriting, the SSRF guard and
- * the timeout can never drift between what an operator tests and what the
- * worker actually sends.
+ * The refetch loop calls the export API through here, so host rewriting, the SSRF
+ * guard and the timeout live in one place.
  */
 
 import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';

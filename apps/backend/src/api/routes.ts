@@ -761,7 +761,6 @@ import {
   uploadBotPicture,
   dispatchChannelCommand,
   putFetchConfig,
-  testFetchConfig,
   cancelAppCall,
   getCallSummary,
   getCallTranscript,
@@ -1061,7 +1060,6 @@ export const routes = implement(api, {
       fetchConfig: getFetchConfig,
       fetchConfigDelete: deleteFetchConfig,
       fetchConfigSet: putFetchConfig,
-      fetchConfigTest: testFetchConfig,
     },
     incomingWebhooks: {
       create: createIncomingWebhook,
