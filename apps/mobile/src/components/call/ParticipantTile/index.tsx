@@ -23,6 +23,7 @@ import { useParticipantPicture } from '../hooks/useParticipantPicture';
 import { AI_AGENT_DISPLAY_NAME, isAiAgentIdentity } from '../callIdentity';
 import type { StageInsets, TileVariant } from '../callStage.utils';
 import { ParticipantTileView } from './ParticipantTileView';
+import { isGuestParticipantMetadata } from '@/src/components/call/participantGuest';
 
 /** True when the reference has a live, renderable video track *right now* (read it during render). */
 export function hasLiveVideo(trackRef: TrackReferenceOrPlaceholder): boolean {
@@ -71,6 +72,7 @@ function ParticipantTileInner({
   const displayName = isAgent ? AI_AGENT_DISPLAY_NAME : name || identity || 'Unknown';
   const userId = identity ?? '';
   const pictureUri = useParticipantPicture(userId, metadata);
+  const isGuest = !isLocal && !isAgent && isGuestParticipantMetadata(metadata);
 
   const mirror = isLocal && !isScreenShare && mirrorFront;
   const isPip = variant === 'pip';
@@ -103,6 +105,7 @@ function ParticipantTileInner({
       name={displayName}
       isLocal={isLocal}
       isAgent={isAgent}
+      isGuest={isGuest}
       pictureUri={pictureUri}
       isMicMuted={isMicMuted}
       isSpeaking={isSpeaking}

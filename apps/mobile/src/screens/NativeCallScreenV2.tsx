@@ -495,6 +495,7 @@ const NativeCallScreenContent: React.FC<{
             name: p.name || p.identity,
             isCameraEnabled: p.isCameraEnabled,
             isMicrophoneEnabled: p.isMicrophoneEnabled,
+            ...(p.participant?.metadata ? { metadata: p.participant.metadata } : {}),
           }))}
           localParticipantIdentity={localParticipantId ?? undefined}
           onAddPeople={openInvite}
