@@ -36,6 +36,7 @@ export const chatWithBot = controller(
   async (input) => {
     const { botId } = input.params;
     const { message } = input.body;
+    const facts = input.derived?.fields.message;
     const user = input.user;
 
     if (!user?.id) {
@@ -43,6 +44,10 @@ export const chatWithBot = controller(
         success: false,
         error: 'Authentication required',
       });
+    }
+
+    if (facts?.textIsEmpty) {
+      throw new ContractError(400, { success: false, error: 'Message is required' });
     }
 
     let channelId: string;
@@ -71,6 +76,7 @@ export const chatWithBot = controller(
         senderId: user.id,
         content: message,
         msgType: MessageType.USER,
+        contentLength: facts?.textLength,
       });
 
       // Update conversation with the actual initial message ID

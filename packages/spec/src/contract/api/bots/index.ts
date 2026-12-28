@@ -1,5 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../core/unreadable-string.js';
+import { derive } from '../../../core/extractors.js';
 
 /** `/bots`: the bot catalog. Key order is the mount order. */
 export const bots = route('/bots', {
@@ -51,7 +53,9 @@ export const bots = route('/bots', {
     method: 'POST',
     path: '/:botId/chat',
     params: z.object({ botId: z.string() }),
-    body: z.object({ message: z.string().min(1) }),
+    // Sealed: the backend never reads it. It decides on the facts (blank is the same 400).
+    body: z.object({ message: unreadableString(z.string().min(1)) }),
+    sourceToDerived: { message: { textIsEmpty: derive.textIsEmpty, textLength: derive.textLength } },
     response: z.never(),
     stream: true,
   },
