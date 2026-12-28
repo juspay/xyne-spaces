@@ -1,8 +1,12 @@
 import { logger, Event as LogEvent } from '../../../utils/logger';
-import mermaid from 'mermaid';
-import DOMPurify from 'dompurify';
 import { v4 as uuidv4 } from 'uuid';
+import { sanitizeDiagramSvg } from '../diagramSvg';
+import { oneAtATime } from '../oneAtATime';
+import { mermaidFrame } from './mermaidFrame';
 import { loadMermaidDiagram, saveMermaidDiagram } from '../../../machines/xyneAIMachine';
+
+// Mermaid has one theme for all it draws, so a diagram is drawn before the next one sets it.
+const runExclusive = oneAtATime();
 
 /**
  * Sanitize a mermaid-rendered SVG before it is injected via dangerouslySetInnerHTML.
@@ -12,17 +16,9 @@ import { loadMermaidDiagram, saveMermaidDiagram } from '../../../machines/xyneAI
  * 'loose' setting, which skipped sanitization — so we re-sanitize at the sink to
  * neutralize any poisoned/legacy cache entries and as defense-in-depth.
  *
- * The config mirrors mermaid's own pass (see mermaid.core.mjs): foreignObject +
- * dominant-baseline are re-allowed and foreignObject is treated as an HTML
- * integration point so HTML labels are preserved, while <script>, on* event-handler
- * attributes and javascript: URLs are stripped.
+ * HTML labels are preserved; scripts, handlers, pictures and CSS addresses are left out.
  */
-export const sanitizeMermaidSvg = (svg: string): string =>
-  DOMPurify.sanitize(svg, {
-    ADD_TAGS: ['foreignobject'],
-    ADD_ATTR: ['dominant-baseline'],
-    HTML_INTEGRATION_POINTS: { foreignobject: true },
-  });
+export const sanitizeMermaidSvg = (svg: string): string => sanitizeDiagramSvg(svg);
 
 /**
  * Validates if a Mermaid diagram syntax is complete
@@ -85,7 +81,10 @@ export const renderMermaidDiagram = async ({
 
   // Theme is part of the render identity; switching themes must replace the
   // SVG even when the diagram source is unchanged.
-  if (lastRenderedChart === `${isDark ? 'dark' : 'light'}:${chart}`) return;
+  if (lastRenderedChart === `${isDark ? 'dark' : 'light'}:${chart}`) {
+    onError('');
+    return;
+  }
 
   // Validate Mermaid syntax
   const hasValidSyntax = isValidMermaidSyntax(chart);
@@ -121,18 +120,31 @@ export const renderMermaidDiagram = async ({
   onLoading(true);
 
   try {
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: isDark ? 'dark' : 'default',
-      securityLevel: 'antiscript',
-      fontFamily: 'Inter, sans-serif',
-      suppressErrorRendering: true,
+    const { mermaid, fontFor } = await mermaidFrame();
+    await fontFor(chart);
+    const { svg: renderedSvg } = await runExclusive(() => {
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: isDark ? 'dark' : 'default',
+        // Not 'loose': under it Mermaid leaves scripts and handlers in label HTML.
+        securityLevel: 'antiscript',
+        // Mermaid's own list of what a chart can't set, and arrowheads by address: those would not draw.
+        secure: [
+          'secure',
+          'securityLevel',
+          'startOnLoad',
+          'maxTextSize',
+          'suppressErrorRendering',
+          'maxEdges',
+          'arrowMarkerAbsolute',
+        ],
+        fontFamily: 'Inter, sans-serif',
+        // A diagram that can't be drawn is reported below, not drawn as an error picture.
+        suppressErrorRendering: true,
+      });
+      return mermaid.render(generateMermaidId(), chart);
     });
-    // Generate unique ID for each diagram
-    const id = generateMermaidId();
-
-    // Render the diagram, then sanitize before it is injected / cached.
-    const { svg: renderedSvg } = await mermaid.render(id, chart);
+    // Sanitize before it is injected / cached.
     const safeSvg = sanitizeMermaidSvg(renderedSvg);
     onSuccess(safeSvg, chart);
     onError('');
@@ -196,7 +208,7 @@ export const downloadDiagramAsPng = (svgElement: SVGElement): void => {
     // Create a data URL instead of blob URL to avoid CORS issues
     // Using btoa with proper UTF-8 encoding
     const svgDataUrl = `data:image/svg+xml;base64,${btoa(
-      String.fromCharCode(...new TextEncoder().encode(svgString)),
+      Array.from(new TextEncoder().encode(svgString), byte => String.fromCharCode(byte)).join(''),
     )}`;
 
     // Create an image and canvas for conversion

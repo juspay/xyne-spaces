@@ -1,4 +1,5 @@
 import type { ImgHTMLAttributes, ReactElement } from 'react';
+import { defaultSchema } from 'rehype-sanitize';
 import { API_BASE_URL } from '../../config';
 import { CLAW_API_BASE } from '../../services/claw/clawRequest';
 
@@ -79,6 +80,15 @@ export function RemoteImageLink({
     </a>
   );
 }
+
+/**
+ * rehype-sanitize's schema for markdown whose images are `AnswerImage`: no `<picture>`, whose sources name
+ * images of their own that it never sees. The `<img>` inside one stays.
+ */
+export const answerImageSchema = {
+  ...defaultSchema,
+  tagNames: (defaultSchema.tagNames ?? []).filter(tag => tag !== 'picture' && tag !== 'source'),
+};
 
 /** react-markdown's `img`: our own images render, remote ones become a link. */
 export function AnswerImage({
