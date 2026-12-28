@@ -48,6 +48,11 @@ export interface RecordingState {
   sttModel: SttModel;
   pendingAutoStart: boolean;
   pendingStop: boolean;
+  /**
+   * The recording came with no key, so its audio is not end-to-end encrypted. Shown on
+   * the recording so nobody takes it for a private one.
+   */
+  unencrypted: boolean;
 }
 
 const initialState: RecordingState = {
@@ -64,6 +69,7 @@ const initialState: RecordingState = {
   transcripts: [],
   pendingAutoStart: false,
   pendingStop: false,
+  unencrypted: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -152,6 +158,7 @@ export type RecordingStoreAction =
       externalId: string;
       channelId: string;
       startTime: number;
+      unencrypted: boolean;
     }
   | { type: 'pauseRecording' }
   | { type: 'resumeRecording' }
@@ -324,6 +331,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
             externalId: session.externalId,
             channelId: session.channelId,
             startTime: session.startTime,
+            unencrypted: !session.encryption,
           });
 
           logger.info(Event.RECORDING_STARTED, { externalId: session.externalId, source });
@@ -363,6 +371,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
         status: 'recording',
         isRecording: true,
         error: null,
+        unencrypted: action.unencrypted,
       });
       clearWidgetErrorTimeout();
       void recordingWidgetModule.publishState({
@@ -432,6 +441,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
         externalId: null,
         channelId: null,
         startedIn: null,
+        unencrypted: false,
         status: 'idle',
         isRecording: false,
         isMicMuted: false,

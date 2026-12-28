@@ -3,6 +3,7 @@ import {
   Clock,
   FileText,
   Lock,
+  LockOpen,
   Pencil,
   Share,
   Sparkle,
@@ -44,7 +45,7 @@ import { clockLabel } from '@/src/features/conversation/model/message-time';
 import { colorOf } from '@/src/features/conversation/model/token-color';
 import { dayLabel } from '@/src/features/conversation/model/day-sections';
 import { useChannelById, useChannelDisplayName } from '@/src/hooks/useChannels';
-import { useTranscriptStream } from '@/src/hooks/useRecordingStore';
+import { useRecordingStore, useTranscriptStream } from '@/src/hooks/useRecordingStore';
 import { ContextMenu } from '@/src/ui/context-menu';
 import type { GlyphProps } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
@@ -412,6 +413,9 @@ export function LiveRecordingCard({
 }): ReactElement {
   // Read here, so a new line redraws this card and not the list around it.
   const { transcripts } = useTranscriptStream();
+  // No key came with it: say so, so nobody takes it for a private recording.
+  const unencrypted = useRecordingStore(s => s.unencrypted);
+  const warning = colorOf(useCSSVariable(cssVar('warning')));
   const lines = transcripts.slice(-2);
   const showsStatusRow = state !== 'recording' || lines.length === 0;
   const lead = state === 'paused' ? 'Paused' : state === 'starting' ? 'Starting' : 'Recording';
@@ -421,7 +425,7 @@ export function LiveRecordingCard({
       radius={TICKET_CARD_RADIUS}
       innerRadius={TICKET_STUB_RADIUS}
       frameClassName='bg-spaces-accent-soft'
-      accessibilityLabel={`${lead}, ${title}`}
+      accessibilityLabel={`${lead}, ${title}${unencrypted ? ', not end-to-end encrypted' : ''}`}
       header={
         <View className={CARD_STRIP_CLASS}>
           <View className='w-4 items-center'>
@@ -452,6 +456,14 @@ export function LiveRecordingCard({
         <Text numberOfLines={2} className='text-body font-spaces-semibold text-spaces-foreground'>
           {title}
         </Text>
+        {unencrypted ? (
+          <View className='mt-1 flex-row items-center gap-1.5'>
+            <LockOpen size={ICON_SIZE.xs} color={warning} />
+            <Text className='text-body-sm font-spaces-medium text-spaces-warning'>
+              Not end-to-end encrypted
+            </Text>
+          </View>
+        ) : null}
         <View className='mt-2 gap-2'>
           {showsStatusRow ? (
             <View className='flex-row items-center gap-2'>

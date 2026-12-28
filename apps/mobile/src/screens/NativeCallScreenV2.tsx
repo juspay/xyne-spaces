@@ -58,7 +58,7 @@ import { callKitService } from '@/src/services/CallKitService';
 import { callRuntimeNativeService } from '@/src/services/CallRuntimeNativeService';
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
-import { useRoomMachine } from '@/src/hooks/useRoomMachine';
+import { useRoomMachine, useRoomSelector } from '@/src/hooks/useRoomMachine';
 import { roomActor } from '@/src/machines/roomMachine';
 import { clearAcceptedCallTracking } from '@/src/notifications';
 import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
@@ -81,6 +81,9 @@ interface NativeCallScreenProps {
   initialCameraEnabled?: boolean;
 }
 
+const selectUnencrypted = (context: { encryption: unknown }): boolean =>
+  context.encryption === null;
+
 const NativeCallScreenContent: React.FC<{
   callId: string;
   onDisconnect: () => void;
@@ -94,6 +97,8 @@ const NativeCallScreenContent: React.FC<{
 
   // The room drives LiveKitRoomProvider, which the stage's LiveKit hooks read from.
   const room = callRuntimeNativeService.getRoom();
+  // No key came with the call: it runs, but not end-to-end encrypted, and the header says so.
+  const unencrypted = useRoomSelector(selectUnencrypted);
   // Real LiveKit state — the machine's copy folds "reconnecting" into "connecting" in native mode.
   const connectionState = useRoomConnectionState(room);
   // When this device joined the room; an older talk-clock entry belongs to a previous stay.
@@ -444,6 +449,7 @@ const NativeCallScreenContent: React.FC<{
           onOpenParticipants: openParticipants,
           onAddParticipant: openInvite,
           onFlipCamera: isCameraEnabled ? handleFlipCamera : undefined,
+          unencrypted,
         }}
         controls={{
           isMicEnabled: isMicrophoneEnabled,
