@@ -1122,10 +1122,14 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         createdAt: now,
         updatedAt: now,
       },
-      allowed,
-      CREDENTIAL_SUMMARY_SELECT
+      allowed
     );
-    return toCredentialSummary(row);
+    const created = await db.workflowCredential.findUnique({
+      where: { id: row.id },
+      select: CREDENTIAL_SUMMARY_SELECT,
+    });
+    if (!created) throw new Error(`Credential "${input.name}" was not found after it was created`);
+    return toCredentialSummary(created);
   }
 
   /**
@@ -1145,9 +1149,12 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     });
     if (!existing) return null;
     const allowed = await workspaceWorkflowIds(workspaceId, workflowIds);
-    return toCredentialSummary(
-      await replaceCredentialAccessTx(workspaceId, existing.id, allowed, CREDENTIAL_SUMMARY_SELECT)
-    );
+    await replaceCredentialAccessTx(workspaceId, existing.id, allowed);
+    const row = await db.workflowCredential.findUnique({
+      where: { id: existing.id },
+      select: CREDENTIAL_SUMMARY_SELECT,
+    });
+    return row ? toCredentialSummary(row) : null;
   }
 
   async replaceCredentialValues(

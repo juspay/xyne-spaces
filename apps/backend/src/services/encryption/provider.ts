@@ -58,6 +58,19 @@ function unsupported(operation: string): never {
   throw new Error(`Encryption provider does not support "${operation}"`);
 }
 
+/** A request to the encryption service that it answered with an error: the status and its JSON body. */
+export class ProviderRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    /** The encryption service's JSON error body, when it sent one. */
+    readonly body?: unknown,
+  ) {
+    super(message);
+    this.name = 'ProviderRequestError';
+  }
+}
+
 const provider: EncryptionProvider = {
   async getClientConfig(): Promise<ClientEncryptionConfig> {
     if (!config.enc.enableDbEncryption) {

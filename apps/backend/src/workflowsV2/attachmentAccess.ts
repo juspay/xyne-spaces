@@ -235,8 +235,9 @@ export const guardAttachments = (route: RouteDefinition<XyneCtx>): RouteDefiniti
         if (path === RERUN_PATH && executionId && sourceExecutionId && executionId !== sourceExecutionId) {
           await copyRunLinks(sourceExecutionId, executionId);
         }
-        if (handles.length > 0) {
-          await linkAttachments(handles, { workflowId: await workflowOfRequest(path, req, response), executionId });
+        const workflowId = handles.length > 0 ? await workflowOfRequest(path, req, response) : undefined;
+        if (workflowId) {
+          await linkAttachments(handles, { workflowId, ...(executionId ? { executionId } : {}) });
         }
       } catch (err) {
         // The request itself succeeded. Unlinked files stay closed to everyone but their uploader.

@@ -56,6 +56,8 @@ export const resourceAttributes = z.object({
   createdByUserId: z.string().optional(),
   /** Visible to everyone in the workspace as a viewer. Read off the row; set only by the share routes. */
   isPublic: z.boolean().optional(),
+  /** On a workflow's own record only: its id (how a credential lookup knows which workflow asks). */
+  workflowId: z.string().optional(),
 });
 
 /** A workflow definition as stored (the package's `WorkflowRecord`). */

@@ -457,6 +457,7 @@ export const credentialListItem = z.strictObject({
       workspaceId: z.string(),
       createdByUserId: z.string().optional(),
       isPublic: z.boolean().optional(),
+      workflowId: z.string().optional(),
     })
     .optional(),
   permittedActions: z.array(workflowAction).optional(),

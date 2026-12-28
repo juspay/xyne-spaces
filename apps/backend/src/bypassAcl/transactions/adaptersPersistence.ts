@@ -144,23 +144,24 @@ const accessRows = (workspaceId: string, workflowIds: readonly string[], at: Dat
  * (resourceId `<workspaceId>:<name>`, permissions.credentialPermissionId) and its workflow
  * allow-list commit together. Without a list no workflow may use it until one is set.
  */
-export function createCredentialWithOwnerTx<S extends Prisma.WorkflowCredentialSelect>(
+export function createCredentialWithOwnerTx(
   workspaceId: string,
   ownerUserId: string | undefined,
   data: Omit<Prisma.WorkflowCredentialUncheckedCreateInput, 'workspaceId' | 'isPublic' | 'workflowAccess'>,
-  allowedWorkflowIds: readonly string[],
-  select: S
-): Promise<Prisma.WorkflowCredentialGetPayload<{ select: S }>> {
+  allowedWorkflowIds: readonly string[]
+): Promise<{ id: string }> {
   return transaction(['WorkflowCredential', 'WorkflowResourcePermission', 'WorkflowCredentialAccess'], 'createCredential: credential row, its owner grant and its workflow allow-list must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
-    const created = (await tx.workflowCredential.create({
-      data: {
-        ...data,
-        workspaceId,
-        isPublic: ownerUserId === undefined,
-        workflowAccess: { create: accessRows(workspaceId, allowedWorkflowIds, new Date(data.createdAt)) },
-      },
-      select,
-    })) as Prisma.WorkflowCredentialGetPayload<{ select: S }>;
+    const created = await tx.workflowCredential.create({
+      data: { ...data, workspaceId, isPublic: ownerUserId === undefined },
+      select: { id: true },
+    });
+    // Rows written on their own: a nested create here is too deep for the type checker.
+    await tx.workflowCredentialAccess.createMany({
+      data: accessRows(workspaceId, allowedWorkflowIds, new Date(data.createdAt)).map((row) => ({
+        ...row,
+        credentialId: created.id,
+      })),
+    });
     if (ownerUserId !== undefined) {
       await tx.workflowResourcePermission.create({
         data: {
@@ -177,23 +178,19 @@ export function createCredentialWithOwnerTx<S extends Prisma.WorkflowCredentialS
 }
 
 /** Replace a credential's workflow allow-list: from now on only these workflows may use it, none when empty. */
-export function replaceCredentialAccessTx<S extends Prisma.WorkflowCredentialSelect>(
+export function replaceCredentialAccessTx(
   workspaceId: string,
   credentialId: string,
-  workflowIds: readonly string[],
-  select: S
-): Promise<Prisma.WorkflowCredentialGetPayload<{ select: S }>> {
+  workflowIds: readonly string[]
+): Promise<void> {
   return transaction(['WorkflowCredential', 'WorkflowCredentialAccess'], 'updateCredentialAccess: the old allow-list goes and the new one comes in together; tx is not ACL-wrapped', db, async (tx) => {
     const now = new Date();
     await tx.workflowCredentialAccess.deleteMany({ where: { workspaceId, credentialId } });
-    return (await tx.workflowCredential.update({
-      where: { id: credentialId },
-      data: {
-        updatedAt: now,
-        workflowAccess: { create: accessRows(workspaceId, workflowIds, now) },
-      },
-      select,
-    })) as Prisma.WorkflowCredentialGetPayload<{ select: S }>;
+    // Rows written on their own: a nested create here is too deep for the type checker.
+    await tx.workflowCredentialAccess.createMany({
+      data: accessRows(workspaceId, workflowIds, now).map((row) => ({ ...row, credentialId })),
+    });
+    await tx.workflowCredential.update({ where: { id: credentialId }, data: { updatedAt: now } });
   });
 }
 
