@@ -44,7 +44,7 @@ export const ConfirmDialog = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => onOpenChange(false)}
           data-track-category={trackCategory}
           data-track-name='CANCEL_CONFIRM_DIALOG'
@@ -55,7 +55,7 @@ export const ConfirmDialog = ({
         <Button
           type='button'
           variant={danger ? 'destructive' : 'default'}
-          size='sm'
+          size='default'
           loading={loading}
           onClick={onConfirm}
           data-track-category={trackCategory}

@@ -220,19 +220,21 @@ export const MergeTicketsDialog: React.FC<MergeTicketsDialogProps> = ({
                       <span className='absolute inset-y-1.5 left-1 w-[3px] rounded-full bg-primary' />
                     )}
 
-                    <button
+                    <Button
+                      variant='outline'
+                      size='icon-xs'
                       type='button'
                       onClick={e => {
                         e.stopPropagation();
                         handleRemoveTicket(ticket.id);
                       }}
-                      className='absolute -left-1.5 -top-1.5 flex size-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-xs hover:text-foreground hover:border-input'
+                      className='absolute -left-1.5 -top-1.5 flex items-center justify-center rounded-full'
                       aria-label={`Remove ${plainTitle || 'ticket'} from merge`}
                       data-track-category='Support'
                       data-track-name='RemoveTicketFromMerge'
                     >
                       <X className='size-2.5' strokeWidth={2.5} />
-                    </button>
+                    </Button>
 
                     <div className='flex items-center gap-2 min-w-0'>
                       <span className='font-mono text-xs text-muted-foreground shrink-0'>
@@ -297,6 +299,7 @@ export const MergeTicketsDialog: React.FC<MergeTicketsDialogProps> = ({
 
         <div className='flex justify-end gap-3 pt-2'>
           <Button
+            size='lg'
             variant='secondary'
             onClick={() => onOpenChange(false)}
             data-track-category='Support'
@@ -305,6 +308,7 @@ export const MergeTicketsDialog: React.FC<MergeTicketsDialogProps> = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={() => void handleMerge()}
             disabled={
               isMerging ||

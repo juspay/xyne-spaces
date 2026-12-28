@@ -3,6 +3,7 @@ import { BaseViewerProps } from './utils';
 import { inlineAuthenticatedImages } from '../../utils/inlineAuthenticatedImages';
 import { framedHtml, readHtmlFile } from '../../utils/framedHtml';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
+import { Button } from '@/components/ui/Button';
 
 const HtmlViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
   const [page, setPage] = useState<string | null>(null);
@@ -66,15 +67,16 @@ const HtmlViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
             Unable to display file
           </p>
           <p className='text-red-600 dark:text-red-300 text-sm mb-3'>{error}</p>
-          <button
+          <Button
+            variant='destructive'
+            size='sm'
             onClick={() => void loadFile()}
-            className='px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 transition-colors'
             data-track-category='FileViewer'
             data-track-name='RetryLoadHtml'
             data-ph-capture-attribute-track-id='retry_load_html'
           >
             Try Again
-          </button>
+          </Button>
         </div>
       </div>
     );

@@ -168,7 +168,7 @@ const MentionRender = ({ inlineContent }: MentionRenderProps) => {
             {roleOptions.map(role => (
               <Button
                 key={role}
-                size='sm'
+                size='default'
                 variant='secondary'
                 onClick={() => {
                   grantGroupMentionAccess(props.groupId, role);
@@ -201,7 +201,7 @@ const MentionRender = ({ inlineContent }: MentionRenderProps) => {
           {roleOptions.map(role => (
             <Button
               key={role}
-              size='sm'
+              size='default'
               variant='secondary'
               onClick={() => {
                 grantMentionAccess(

@@ -190,7 +190,7 @@ const SearchBox = ({
 export const ExportButton = ({ onExport }: { onExport: () => Promise<void> }): ReactElement => (
   <Button
     variant='outline'
-    size='sm'
+    size='default'
     trackAction={async () => {
       try {
         await onExport();
@@ -265,29 +265,33 @@ const AppliedFilters = ({
         >
           <span className='shrink-0 text-muted-foreground'>{FILTER_NOUN[k]}:</span>
           <span className='max-w-[14rem] truncate font-medium'>{label}</span>
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             aria-label={`Remove ${FILTER_NOUN[k].toLowerCase()} filter ${label}`}
             title='Remove'
             onClick={() => update({ [k]: view[k].filter(x => x !== v) }, { push: true })}
             data-track-category={TRACK}
             data-track-name={`filter-chip-remove-${k}`}
-            className='inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-action-accent/20 hover:text-foreground'
+            className='inline-flex shrink-0 items-center justify-center rounded-full'
           >
             <MultipleCrossCancelDefault className='size-3' aria-hidden />
-          </button>
+          </Button>
         </span>
       ))}
       {chips.length > 1 && (
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           onClick={() => update(Object.fromEntries(FILTER_KEYS.map(k => [k, []])), { push: true })}
           data-track-category={TRACK}
           data-track-name='filter-clear-all'
-          className='h-7 rounded px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground hover:underline'
+          className='text-xs'
         >
           Clear all
-        </button>
+        </Button>
       )}
     </div>
   );

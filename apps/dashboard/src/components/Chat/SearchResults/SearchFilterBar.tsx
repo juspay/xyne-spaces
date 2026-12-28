@@ -477,7 +477,7 @@ export function SearchFilterBar({
           <Popover.Trigger asChild>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               className={cn(CHIP_BASE, isTypeActive && CHIP_ACTIVE)}
               onKeyDown={openOnArrowDown(typeOpen, setTypeOpen)}
             >
@@ -534,7 +534,7 @@ export function SearchFilterBar({
             <Popover.Trigger asChild>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 className={cn(CHIP_BASE, isFromActive && CHIP_ACTIVE)}
                 onKeyDown={openOnArrowDown(fromOpen, setFromOpen)}
               >
@@ -608,14 +608,16 @@ export function SearchFilterBar({
               </div>
               {isFromActive && (
                 <div className='border-t border-border p-1'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     onClick={() => onFiltersChange({ ...filters, fromUserIds: [] })}
-                    className='flex w-full items-center gap-1.5 px-3 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted rounded'
+                    className='px-3 py-1 justify-start text-xs flex w-full items-center gap-1.5'
                     data-track-category='SEARCH_FILTERS'
                     data-track-name='CLEAR_FROM'
                   >
                     <X className='size-3' /> Clear
-                  </button>
+                  </Button>
                 </div>
               )}
             </Popover.Content>
@@ -635,7 +637,7 @@ export function SearchFilterBar({
             <Popover.Trigger asChild>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 className={cn(CHIP_BASE, isInActive && CHIP_ACTIVE)}
                 onKeyDown={openOnArrowDown(inOpen, setInOpen)}
               >
@@ -691,14 +693,16 @@ export function SearchFilterBar({
               </div>
               {isInActive && (
                 <div className='border-t border-border p-1'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     onClick={() => onFiltersChange({ ...filters, inChannelIds: [] })}
-                    className='flex w-full items-center gap-1.5 px-3 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted rounded'
+                    className='px-3 py-1 justify-start text-xs flex w-full items-center gap-1.5'
                     data-track-category='SEARCH_FILTERS'
                     data-track-name='CLEAR_IN'
                   >
                     <X className='size-3' /> Clear
-                  </button>
+                  </Button>
                 </div>
               )}
             </Popover.Content>
@@ -719,7 +723,7 @@ export function SearchFilterBar({
             <Button
               key={entry.id}
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() =>
                 isExact
                   ? onQueryChange(
@@ -762,7 +766,7 @@ export function SearchFilterBar({
           <Popover.Trigger asChild>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               className={cn(CHIP_BASE, isRankActive && CHIP_ACTIVE)}
               onKeyDown={openOnArrowDown(rankOpen, setRankOpen)}
             >
@@ -829,7 +833,7 @@ export function SearchFilterBar({
           <Popover.Trigger asChild>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               className={cn(CHIP_BASE, filters.alpha !== '' && CHIP_ACTIVE)}
               onKeyDown={openOnArrowDown(alphaOpen, setAlphaOpen)}
             >
@@ -886,7 +890,7 @@ export function SearchFilterBar({
         <Popover.Trigger asChild>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             className={cn(CHIP_BASE, isSortActive && CHIP_ACTIVE)}
             onKeyDown={openOnArrowDown(sortOpen, setSortOpen)}
           >

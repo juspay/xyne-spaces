@@ -68,6 +68,7 @@ export function StructuredOutputDialog({
       footer={
         <>
           <Button
+            size='lg'
             variant='ghost'
             onClick={() => onOpenChange(false)}
             disabled={saving}

@@ -85,6 +85,7 @@ const FormScreen = (): ReactElement => {
                 </p>
               </div>
               <Button
+                size='lg'
                 type='button'
                 className='shrink-0'
                 onClick={handleCreateFormClick}

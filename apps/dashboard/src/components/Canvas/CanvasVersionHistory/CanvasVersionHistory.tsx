@@ -113,7 +113,7 @@ export const CanvasVersionHistory = ({
           </div>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             onClick={onClose}
             data-track-category='CANVAS'
             data-track-name='CLOSE_VERSION_HISTORY'
@@ -269,6 +269,7 @@ export const CanvasVersionHistory = ({
           />
           <div className='flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='secondary'
               onClick={closeRenameDialog}
@@ -278,6 +279,7 @@ export const CanvasVersionHistory = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               type='submit'
               disabled={!renameValue.trim()}
               loading={Boolean(renameVersion && renamingVersionId === renameVersion.id)}

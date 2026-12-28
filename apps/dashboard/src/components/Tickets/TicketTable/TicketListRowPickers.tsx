@@ -11,6 +11,7 @@ import { isEtaUrgent } from '../TicketCard/TicketCard.utils';
 import { dueDateToEta } from './useBulkTicketActions';
 import { cn } from '../../../utils/classNames';
 import { useExclusivePicker } from './ExclusivePickerScope';
+import { Button } from '@/components/ui/Button';
 
 /** Row-level inline pickers: icon triggers that swallow the row click. */
 
@@ -144,7 +145,9 @@ export function LabelPicker({
   if (allNames.length === 0) return <>{children}</>;
 
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={e => {
         e.stopPropagation();
@@ -152,13 +155,13 @@ export function LabelPicker({
       }}
       onKeyDown={e => e.stopPropagation()}
       title='Edit labels'
-      className='inline-flex items-center gap-2 rounded-md hover:bg-muted'
+      className='inline-flex items-center gap-2'
       aria-label='Edit labels'
       data-track-category='Tickets'
       data-track-name='ToggleRowLabels'
     >
       {children}
-    </button>
+    </Button>
   );
 
   return (

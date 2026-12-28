@@ -14,6 +14,7 @@ import { ThemeProvider } from '@juspay/blend-design-system';
 import { reactNativeBridge } from '../../utils/reactNativeBridge';
 import { usePlatform } from '../../hooks/usePlatform';
 import { getPendingSdkSso, clearPendingSdkSso } from '../../utils/pendingSdkSso';
+import { Button } from '@/components/ui/Button';
 
 /**
  * AuthScreen - Mobile-Responsive Login Page with Modern Design
@@ -361,18 +362,20 @@ const AuthScreen = (): ReactElement | null => {
 
   const googleSignInButton = (
     <div className='relative rounded-md overflow-hidden max-w-[280px]'>
-      <button
-        className="w-full gap-3 text-base h-9 font-medium inline-flex items-center justify-center whitespace-nowrap transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-hidden focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] cursor-pointer border bg-background hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 rounded-md px-6 has-[>svg]:px-4"
+      <Button
+        size='lg'
+        variant='outline'
+        className='text-base w-full gap-3 inline-flex items-center justify-center whitespace-nowrap shrink-0'
         onClick={handleGoogleSignIn}
         disabled={isLoading}
         data-track-category='Auth'
         data-track-name='GoogleSignIn'
       >
         <>
-          <GoogleLogo />
+          <GoogleLogo className='size-5' />
           Sign in with Google
         </>
-      </button>
+      </Button>
       <ShineBorder shineColor={['hsl(var(--action-primary))']} />
     </div>
   );
@@ -429,7 +432,7 @@ const AuthScreen = (): ReactElement | null => {
               {/* Workspace Selection */}
               {isSelectingWorkspace && (
                 <div className='flex flex-col gap-6'>
-                  <div className='text-center'>
+                  <div className='text-center text-sm text-muted-foreground hover:text-foreground'>
                     <h3 className='text-lg font-semibold text-foreground'>Select Workspace</h3>
                     <p className='text-sm text-muted-foreground mt-1'>
                       Choose a workspace to continue
@@ -478,15 +481,17 @@ const AuthScreen = (): ReactElement | null => {
                     </p>
                   </div>
 
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     onClick={handleTryDifferentAccount}
-                    className='text-sm text-muted-foreground hover:text-foreground text-center cursor-pointer'
+                    className='text-center text-sm text-muted-foreground hover:text-foreground'
                     data-track-category='Auth'
                     data-track-name='TryDifferentAccount'
                   >
                     Try with a different account
-                  </button>
+                  </Button>
                 </div>
               )}
 
@@ -505,16 +510,18 @@ const AuthScreen = (): ReactElement | null => {
                     <p className='text-sm text-warning'>Ask your admin for an invite.</p>
                   </div>
 
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     onClick={handleTryDifferentAccount}
-                    className='text-sm text-muted-foreground hover:text-foreground text-center cursor-pointer'
+                    className='text-center text-sm text-muted-foreground hover:text-foreground'
                     data-track-category='Auth'
                     data-track-name='TryDifferentAccount'
                     data-track-metadata={JSON.stringify({ reason: 'org_creation_disabled' })}
                   >
                     Try with a different account
-                  </button>
+                  </Button>
                 </div>
               )}
 
@@ -554,7 +561,9 @@ const AuthScreen = (): ReactElement | null => {
                               <Building2 className='w-4 h-4 text-muted-foreground' />
                               <span className='text-sm font-medium text-foreground'>{ws.name}</span>
                             </div>
-                            <button
+                            <Button
+                              variant='secondary'
+                              size='sm'
                               type='button'
                               onClick={() => {
                                 void handleRequestEnterpriseJoin(ws.id, ws.name);
@@ -562,13 +571,13 @@ const AuthScreen = (): ReactElement | null => {
                               disabled={
                                 isRequestingEnterpriseJoin || Boolean(enterpriseJoinRequestMessage)
                               }
-                              className='text-xs font-medium px-3 py-1.5 rounded-md bg-black text-white hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed'
+                              className='text-xs bg-black text-white hover:bg-neutral-800'
                               data-track-category='Auth'
                               data-track-name='RequestEnterpriseWorkspaceAccess'
                               data-track-metadata={JSON.stringify({ workspaceId: ws.id })}
                             >
                               {isRequestingEnterpriseJoin ? '...' : 'Request to join'}
-                            </button>
+                            </Button>
                           </div>
                         ))}
                       </div>
@@ -614,15 +623,17 @@ const AuthScreen = (): ReactElement | null => {
                   </div>
                   */}
 
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     onClick={handleTryDifferentAccount}
-                    className='text-sm text-muted-foreground hover:text-foreground text-center cursor-pointer'
+                    className='text-center text-sm text-muted-foreground hover:text-foreground'
                     data-track-category='Auth'
                     data-track-name='TryDifferentAccount'
                   >
                     Try with a different account
-                  </button>
+                  </Button>
                 </div>
               )}
 
@@ -636,15 +647,17 @@ const AuthScreen = (): ReactElement | null => {
                     <p className='text-sm text-destructive'>{error}</p>
                   </div>
 
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     onClick={handleTryDifferentAccount}
-                    className='text-sm text-muted-foreground hover:text-foreground text-center cursor-pointer'
+                    className='text-center text-sm text-muted-foreground hover:text-foreground'
                     data-track-category='Auth'
                     data-track-name='TryDifferentAccount'
                   >
                     Try with a work email
-                  </button>
+                  </Button>
                 </div>
               )}
 
@@ -657,7 +670,7 @@ const AuthScreen = (): ReactElement | null => {
                 !isOrgCreationDisabled) ||
                 showCreateOrgForm) && (
                 <form onSubmit={handleCreateOrg} className='flex flex-col gap-4'>
-                  <div className='text-center'>
+                  <div className='text-center text-sm text-muted-foreground hover:text-foreground'>
                     <h3 className='text-lg font-semibold text-foreground'>Create Organization</h3>
                     <p className='text-sm text-muted-foreground mt-1'>Set up your new workspace</p>
                   </div>
@@ -729,26 +742,29 @@ const AuthScreen = (): ReactElement | null => {
                     </div>
                   </div>
 
-                  <button
+                  <Button
+                    size='xl'
+                    variant='secondary'
                     type='submit'
                     disabled={isSubmittingCreateOrg || !orgName.trim() || !workspaceName.trim()}
-                    className='w-full py-2.5 bg-black text-white font-medium rounded-lg hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
+                    className='w-full rounded-lg bg-black text-white hover:bg-neutral-800'
                     data-track-category='Auth'
                     data-track-name='CreateOrganization'
                   >
                     {isSubmittingCreateOrg ? 'Creating...' : 'Create Organization'}
-                  </button>
+                  </Button>
 
                   {workspaces.length > 0 && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={() => setShowCreateOrgForm(false)}
-                      className='text-sm text-muted-foreground hover:text-foreground'
                       data-track-category='Auth'
                       data-track-name='BackToWorkspaceSelection'
                     >
                       Back to workspace selection
-                    </button>
+                    </Button>
                   )}
                 </form>
               )}
@@ -762,10 +778,12 @@ const AuthScreen = (): ReactElement | null => {
                     <div className='flex flex-col gap-3 items-center'>
                       {/* Google Sign In Button */}
                       <div className='w-full max-w-[280px] md:max-w-[320px]'>
-                        <button
+                        <Button
+                          variant='secondary'
+                          size='xl'
                           disabled={isLoading}
                           onClick={handleGoogleSignIn}
-                          className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+                          className="overflow-hidden whitespace-normal opacity-100 flex items-center justify-center gap-4 w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] [&_svg:not([class*='size-'])]:size-auto focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                           data-track-category='Auth'
                           data-track-name='GoogleSignIn'
                         >
@@ -773,20 +791,22 @@ const AuthScreen = (): ReactElement | null => {
                             data-button-left-slot='true'
                             className='flex items-center justify-center'
                           >
-                            <GoogleLogo />
+                            <GoogleLogo className='size-5' />
                           </span>
                           <span className='text-sm font-semibold text-center text-white'>
                             Sign in with Google
                           </span>
-                        </button>
+                        </Button>
                       </div>
                       {/* Microsoft Sign In Button */}
                       {providers?.microsoft && (
                         <div className='w-full max-w-[280px] md:max-w-[320px]'>
-                          <button
+                          <Button
+                            variant='secondary'
+                            size='xl'
                             disabled={isLoading}
                             onClick={handleMicrosoftSignIn}
-                            className='appearance-none outline-hidden font-inherit cursor-pointer opacity-100 flex items-center justify-center gap-4 px-4 py-[9px] w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] overflow-hidden h-12 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+                            className="overflow-hidden whitespace-normal opacity-100 flex items-center justify-center gap-4 w-full relative bg-[#2F2F2F] text-white border border-white/10 rounded-[10px] [&_svg:not([class*='size-'])]:size-auto focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                             data-track-category='Auth'
                             data-track-name='MicrosoftSignIn'
                           >
@@ -799,7 +819,7 @@ const AuthScreen = (): ReactElement | null => {
                             <span className='text-sm font-semibold text-center text-white'>
                               Sign in with Microsoft
                             </span>
-                          </button>
+                          </Button>
                         </div>
                       )}
 
@@ -837,15 +857,17 @@ const AuthScreen = (): ReactElement | null => {
                               />
                               {fpError && <p className='text-xs text-red-600'>{fpError}</p>}
                               {fpMessage && <p className='text-xs text-green-600'>{fpMessage}</p>}
-                              <button
+                              <Button
+                                size='xl'
+                                variant='secondary'
                                 type='submit'
                                 disabled={fpLoading}
-                                className='w-full py-2.5 bg-foreground text-background font-medium rounded-lg hover:bg-foreground/90 disabled:opacity-50 text-sm'
+                                className='w-full rounded-lg bg-foreground text-background hover:bg-foreground/90 text-sm font-medium'
                                 data-track-category='Auth'
                                 data-track-name='SendResetCode'
                               >
                                 {fpLoading ? 'Sending...' : 'Send Code'}
-                              </button>
+                              </Button>
                             </form>
                           )}
 
@@ -899,15 +921,17 @@ const AuthScreen = (): ReactElement | null => {
                                 data-track-name='ResetConfirmPasswordInput'
                               />
                               {fpError && <p className='text-xs text-red-600'>{fpError}</p>}
-                              <button
+                              <Button
+                                size='xl'
+                                variant='secondary'
                                 type='submit'
                                 disabled={fpLoading}
-                                className='w-full py-2.5 bg-foreground text-background font-medium rounded-lg hover:bg-foreground/90 disabled:opacity-50 text-sm'
+                                className='w-full rounded-lg bg-foreground text-background hover:bg-foreground/90 text-sm font-medium'
                                 data-track-category='Auth'
                                 data-track-name='ResetPassword'
                               >
                                 {fpLoading ? 'Resetting...' : 'Reset Password'}
-                              </button>
+                              </Button>
                             </form>
                           )}
 
@@ -922,7 +946,9 @@ const AuthScreen = (): ReactElement | null => {
                             </div>
                           )}
 
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='inline'
                             type='button'
                             onClick={() => {
                               setShowForgotPassword(false);
@@ -934,12 +960,12 @@ const AuthScreen = (): ReactElement | null => {
                               setFpError('');
                               setFpMessage('');
                             }}
-                            className='text-xs text-muted-foreground hover:text-foreground text-center'
+                            className='text-xs text-center'
                             data-track-category='Auth'
                             data-track-name='BackToSignIn'
                           >
                             Back to sign in
-                          </button>
+                          </Button>
                         </div>
                       ) : (
                         <form
@@ -972,27 +998,31 @@ const AuthScreen = (): ReactElement | null => {
                             data-track-category='Auth'
                             data-track-name='PasswordInput'
                           />
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='inline'
                             type='button'
                             onClick={() => {
                               clearError();
                               setShowForgotPassword(true);
                             }}
-                            className='text-xs text-muted-foreground hover:text-foreground text-right self-end'
+                            className='text-xs text-right self-end text-muted-foreground hover:text-foreground'
                             data-track-category='Auth'
                             data-track-name='ForgotPassword'
                           >
                             Forgot password?
-                          </button>
-                          <button
+                          </Button>
+                          <Button
+                            size='xl'
+                            variant='secondary'
                             type='submit'
                             disabled={isLoading}
-                            className='w-full py-2.5 bg-foreground text-background font-medium rounded-lg hover:bg-foreground/90 disabled:opacity-50 text-sm'
+                            className='w-full rounded-lg bg-foreground text-background hover:bg-foreground/90 text-sm font-medium'
                             data-track-category='Auth'
                             data-track-name='EmailSignInSubmit'
                           >
                             {isLoading ? 'Please wait...' : 'Sign In'}
-                          </button>
+                          </Button>
                           <p className='text-xs text-muted-foreground text-center'>
                             By signing in you are agreeing to the{' '}
                             <Link

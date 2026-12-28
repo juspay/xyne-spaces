@@ -54,6 +54,7 @@ import { declaredSurfaces } from '../../ArtifactApp/appSurfaces';
 // Forces Sandpack's own auto-height wrapper elements to fill the frame; see the
 // file header for why `--sp-layout-height` alone is not enough.
 import './sandpackOverrides.css';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Same rules as sandpackOverrides.css, embedded so they arrive with the
@@ -514,7 +515,9 @@ export const ReactArtifactView = ({
             <ArtifactSavedIndicator appId={savedAppId} {...(versionId ? { versionId } : {})} />
           )}
           {payload.dataRequirements?.some(r => r.source) && (
-            <button
+            <Button
+              variant='ghost'
+              size='icon-xs'
               data-ph-capture-attribute-track-id='react_artifact_refresh_data'
               type='button'
               onClick={() => {
@@ -522,7 +525,7 @@ export const ReactArtifactView = ({
                 void refreshRef.current?.().finally(() => setRefreshingData(false));
               }}
               disabled={refreshingData}
-              className='shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-60'
+              className='shrink-0'
               aria-label='Refresh data'
               title='Refresh data'
               data-track-category='AskAI'
@@ -532,53 +535,59 @@ export const ReactArtifactView = ({
                 className={`h-3.5 w-3.5 ${refreshingData ? 'animate-spin' : ''}`}
                 aria-hidden='true'
               />
-            </button>
+            </Button>
           )}
           {onSave && (
-            <button
+            <Button
+              size='inline'
+              variant='ghost'
               data-ph-capture-attribute-track-id='react_artifact_save'
               type='button'
               onClick={() => onSave(artifact)}
               disabled={saveState !== 'idle'}
-              className='shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-60'
+              className='p-1 shrink-0'
               aria-label={saveState === 'saved' ? 'Saved' : 'Save app'}
               title={saveState === 'saved' ? 'Saved to your apps' : 'Save app'}
               data-track-category='AskAI'
               data-track-name='ReactArtifactSave'
             >
               {saveState === 'saving' ? (
-                <Loader2 className='h-3.5 w-3.5 animate-spin' aria-hidden='true' />
+                <Loader2 className='animate-spin size-3.5' aria-hidden='true' />
               ) : saveState === 'saved' ? (
-                <Check className='h-3.5 w-3.5 text-emerald-500' aria-hidden='true' />
+                <Check className='text-emerald-500 size-3.5' aria-hidden='true' />
               ) : (
-                <Save className='h-3.5 w-3.5' aria-hidden='true' />
+                <Save className='size-3.5' aria-hidden='true' />
               )}
-            </button>
+            </Button>
           )}
           {onExpand && (
-            <button
+            <Button
+              variant='ghost'
+              size='icon-xs'
               type='button'
               onClick={() => onExpand(artifact)}
-              className='shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='shrink-0'
               aria-label={expandLabel}
               title={expandLabel}
               data-track-category='AskAI'
               data-track-name='ReactArtifactExpand'
             >
-              <Maximize2 className='h-3.5 w-3.5' aria-hidden='true' />
-            </button>
+              <Maximize2 className='size-3.5' aria-hidden='true' />
+            </Button>
           )}
           {onClose && (
-            <button
+            <Button
+              variant='ghost'
+              size='icon-xs'
               type='button'
               onClick={onClose}
-              className='shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='shrink-0'
               aria-label='Close'
               data-track-category='AskAI'
               data-track-name='ReactArtifactClose'
             >
-              <X className='h-4 w-4' aria-hidden='true' />
-            </button>
+              <X className='size-4 h-4 w-4' aria-hidden='true' />
+            </Button>
           )}
         </div>
       </div>

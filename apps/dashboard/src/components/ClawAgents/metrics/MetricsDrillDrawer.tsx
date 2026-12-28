@@ -10,6 +10,7 @@ import { getAgentRun } from '@/services/claw/clawRunsService';
 import { runErrorLabel, runTaskText } from '@/services/claw/clawRunsTypes';
 import type { AdminOrgScope, ClawMetricsDays, DrillKind } from '@/services/claw/clawMetricsTypes';
 import { formatMs } from './formatters';
+import { Button } from '@/components/ui/Button';
 
 const COPY: Record<DrillKind, { title: string; empty: string }> = {
   failed: { title: 'Failed and cancelled runs', empty: 'No failed runs in this period' },
@@ -136,16 +137,17 @@ export const MetricsDrillDrawer = ({
               )}
               {query.hasNextPage && (
                 <div className='p-4'>
-                  <button
+                  <Button
+                    variant='outline'
                     type='button'
                     disabled={query.isFetchingNextPage}
                     onClick={() => void query.fetchNextPage()}
                     data-track-category='Claw Agents'
                     data-track-name='Load more drilled runs'
-                    className='w-full rounded-md border border-border py-2 text-sm text-foreground hover:bg-muted disabled:opacity-60'
+                    className='w-full'
                   >
                     {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>

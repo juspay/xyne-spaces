@@ -43,20 +43,22 @@ function DisclosureButton({
   children: ReactNode;
 }): ReactElement {
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={onClick}
       aria-expanded={open}
       data-track-category='Claw Agents'
       data-track-name={trackName}
-      className='flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground'
+      className='text-xs flex items-center gap-1'
     >
       {children}
       <ChevronDown
         className={cn('size-4 transition-transform', open && 'rotate-180')}
         aria-hidden
       />
-    </button>
+    </Button>
   );
 }
 
@@ -179,6 +181,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
               {editable && (
                 <div className='flex items-center justify-end gap-3'>
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => {
                       setDraft('');
@@ -193,6 +196,8 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
                     Use the written scope
                   </Button>
                   <Button
+                    size='lg'
+                    variant='secondary'
                     onClick={() => saveOwn(draft)}
                     disabled={busy || draft.trim() === own}
                     loading={busy}
@@ -214,6 +219,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
               {editable && (
                 <div className='flex items-center justify-end gap-3'>
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => {
                       setDraft(card);
@@ -227,6 +233,7 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
                     Write my own
                   </Button>
                   <Button
+                    size='lg'
                     variant='ghost'
                     onClick={() => void regenerate()}
                     disabled={busy || regenerating}
@@ -378,6 +385,7 @@ export function OptimizationsSection({
           {changed.length > 0 && (
             <div className='flex justify-end px-4 py-3'>
               <Button
+                size='lg'
                 variant='ghost'
                 onClick={resetAll}
                 disabled={busy}

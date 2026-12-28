@@ -39,7 +39,7 @@ export function PeopleTab({ userId }: { userId: string }): ReactElement {
           <p className='text-sm text-muted-foreground'>Could not load the admins.</p>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => void refetch()}
             data-track-category='Claw Admin'
             data-track-name='Admin people: retry'

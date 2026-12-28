@@ -9,6 +9,7 @@ import {
 import { preprocessEmailHtml } from './preprocessEmailHtml';
 import { collapseQuotedHistory } from './collapseQuotedHistory';
 import { useCidImageResolver } from './useCidImageResolver';
+import { Button } from '@/components/ui/Button';
 
 interface EmailBodyRendererProps {
   body: string;
@@ -612,16 +613,17 @@ export const EmailBodyRenderer = ({
         <div className='mb-3 flex items-center gap-2 text-xs text-muted-foreground'>
           <ImageIcon size={14} className='shrink-0' />
           <span>Images are blocked.</span>
-          <button
+          <Button
+            variant='link'
+            size='inline'
             type='button'
             onClick={() => setShowRemoteImages(true)}
-            className='text-primary hover:underline font-medium cursor-pointer'
             data-track-category='Support'
             data-track-name='ShowEmailImages'
             data-track-metadata={JSON.stringify({ emailId })}
           >
             Show images
-          </button>
+          </Button>
         </div>
       )}
       <iframe

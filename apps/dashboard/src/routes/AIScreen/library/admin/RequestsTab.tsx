@@ -656,11 +656,11 @@ export function RequestsTab({
                     <Button
                       type='button'
                       variant='ghost'
-                      size='icon'
+                      size='icon-sm'
                       aria-label='View details'
                       aria-expanded={openDetailKey === row.key}
                       onClick={() => setOpenDetailKey(prev => (prev === row.key ? null : row.key))}
-                      className='size-7 text-muted-foreground hover:text-foreground'
+                      className='text-muted-foreground hover:text-foreground'
                       data-track-category='Claw Admin'
                       data-track-name='View request details'
                     >
@@ -677,7 +677,7 @@ export function RequestsTab({
                       <Button
                         type='button'
                         variant='ghost'
-                        size='icon'
+                        size='icon-sm'
                         aria-label={row.approveLabel}
                         aria-expanded={row.approveDetail ? approvingKey === row.key : undefined}
                         disabled={busy || row.approveDisabled}
@@ -686,7 +686,7 @@ export function RequestsTab({
                           setRejectingKey(null);
                           setApprovingKey(prev => (prev === row.key ? null : row.key));
                         }}
-                        className='size-7 text-muted-foreground hover:text-status-success'
+                        className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                         data-track-category='Claw Admin'
                         data-track-name={`Approve ${row.kind} request`}
                       >
@@ -697,8 +697,8 @@ export function RequestsTab({
                     <Tooltip content='Reject request' side='top'>
                       <Button
                         type='button'
-                        variant='ghost'
-                        size='icon'
+                        variant='destructive'
+                        size='icon-sm'
                         aria-label='Reject request'
                         disabled={busy}
                         onClick={() => {
@@ -706,7 +706,7 @@ export function RequestsTab({
                           setApprovingKey(null);
                           setRejectingKey(prev => (prev === row.key ? null : row.key));
                         }}
-                        className='size-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
+                        className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                         data-track-category='Claw Admin'
                         data-track-name={`Reject ${row.kind} request`}
                       >
@@ -731,7 +731,7 @@ export function RequestsTab({
               <Button
                 type='button'
                 variant='outline'
-                size='sm'
+                size='default'
                 disabled={busy}
                 onClick={() => row.onReject(rejectNote.trim() || undefined)}
                 data-track-category='Claw Admin'
@@ -748,7 +748,7 @@ export function RequestsTab({
               <Button
                 type='button'
                 variant='outline'
-                size='sm'
+                size='default'
                 className='mt-2'
                 disabled={busy}
                 onClick={row.onApprove}

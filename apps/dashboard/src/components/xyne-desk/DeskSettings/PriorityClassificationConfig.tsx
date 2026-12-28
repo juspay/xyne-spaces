@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { TestClassificationForm } from './TestClassificationForm';
 import { DEFAULT_PRIORITY_PROMPT } from './constants';
 import type { PriorityClassificationPreviewResult } from '../../../types/priorityClassification';
+import { Button } from '@/components/ui/Button';
 
 export function getPriorityColor(priority: string): string {
   switch (priority) {
@@ -68,16 +69,18 @@ export const PriorityClassificationConfigPanel: React.FC<
 
   return (
     <div className='flex flex-col gap-[16px]'>
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
-        className='text-desk-label flex items-center gap-[6px]'
+        className='flex items-center gap-[6px]'
         onClick={onBack}
         data-track-category='DeskSettings'
         data-track-name='BackFromPriorityConfig'
       >
         <ArrowLeft size={16} />
         Configure AI Priority Detection
-      </button>
+      </Button>
 
       <p className='text-desk-helper'>
         Configure AI to automatically detect ticket priority from email content.
@@ -158,15 +161,17 @@ export const PriorityClassificationConfigPanel: React.FC<
           data-track-name='PriorityPrompt'
         />
         {canManage && (
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => setPrompt(DEFAULT_PRIORITY_PROMPT)}
-            className='w-fit text-xs text-desk-accent hover:underline'
+            className='text-xs w-fit'
             data-track-category='DeskSettings'
             data-track-name='ResetPriorityPrompt'
           >
             Reset to default prompt
-          </button>
+          </Button>
         )}
       </div>
 

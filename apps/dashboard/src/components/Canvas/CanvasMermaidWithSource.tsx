@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement, type Ref }
 import { MermaidBlock } from '../Markdown/MermaidBlock';
 import { isValidMermaidSyntax } from '../Markdown/MermaidBlock/MermaidBlock.utils';
 import { useCollapseWhenLeft, useRemoveWhenAbandoned } from './useRemoveWhenAbandoned';
+import { Button } from '@/components/ui/Button';
 
 /**
  * Whether Mermaid can actually draw this source, not just whether it opens with
@@ -120,17 +121,19 @@ export function CanvasMermaidWithSource(props: {
         }
       >
         {renderable && (
-          <button
+          <Button
+            variant='outline'
+            size='icon-xs'
             type='button'
             onClick={() => setEditing(false)}
-            className='absolute right-2 top-2 z-10 flex items-center rounded border border-border bg-background/90 p-1 text-muted-foreground shadow-xs transition-colors hover:bg-accent'
+            className='absolute right-2 top-2 z-10 flex items-center'
             title='Done editing'
             aria-label='Done editing'
             data-track-category='Mermaid'
             data-track-name='DONE_EDITING_DIAGRAM'
           >
-            <Check className='h-3 w-3' />
-          </button>
+            <Check className='size-3' />
+          </Button>
         )}
         <pre className='bn-code-block m-0 rounded-lg border border-border bg-background p-4'>
           <code ref={props.contentRef} className='canvas-code-editor block' spellCheck={false} />

@@ -96,16 +96,18 @@ export const CreateAppDialog = ({
               <h2 className='text-xl font-semibold text-foreground'>
                 Start building {created.title}
               </h2>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 type='button'
                 onClick={close}
                 aria-label='Close'
-                className='-mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+                className='-mr-1 shrink-0'
                 data-track-category='Apps'
                 data-track-name='CreateAppCommandClose'
               >
                 <X className='size-4' aria-hidden='true' />
-              </button>
+              </Button>
             </div>
             <p className='text-sm leading-6 text-muted-foreground'>
               Paste this in your terminal. It runs the Spaces CLI from npm (Node 22 or newer), sets
@@ -113,6 +115,8 @@ export const CreateAppDialog = ({
             </p>
             <div className='flex justify-end'>
               <Button
+                size='lg'
+                variant='secondary'
                 type='button'
                 onClick={copy}
                 className='bg-foreground text-background hover:bg-foreground/90'
@@ -160,16 +164,18 @@ export const CreateAppDialog = ({
                 Build your own front end on your workspace&apos;s data.
               </p>
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='icon-sm'
               type='button'
               onClick={close}
               aria-label='Close'
-              className='-mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              className='-mr-1 shrink-0'
               data-track-category='Apps'
               data-track-name='CreateAppClose'
             >
               <X className='size-4' aria-hidden='true' />
-            </button>
+            </Button>
           </div>
 
           <div className='flex items-end gap-3'>
@@ -216,6 +222,7 @@ export const CreateAppDialog = ({
 
           <div className='flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={close}
@@ -225,6 +232,7 @@ export const CreateAppDialog = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               type='submit'
               disabled={!canCreate}
               data-track-category='Apps'

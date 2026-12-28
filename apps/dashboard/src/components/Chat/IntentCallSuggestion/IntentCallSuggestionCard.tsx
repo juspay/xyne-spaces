@@ -206,17 +206,19 @@ export const IntentCallSuggestionCard: React.FC<IntentCallSuggestionCardProps> =
 
   return (
     <div className='mt-3 flex flex-col items-start gap-3' data-testid='intent-call-suggestion'>
-      <button
+      <Button
+        variant='outline'
+        size='default'
         type='button'
         onClick={toggleExpanded}
         aria-expanded={expanded}
         data-track-category='INTENT_SUGGESTION'
         data-track-name='TOGGLE_INTENT_SUGGESTION'
         data-track-metadata={JSON.stringify({ intentKey, surface: detection.surface })}
-        className='inline-flex h-8 items-center gap-1.5 rounded-lg border bg-background px-3 text-sm text-foreground/80 transition-colors hover:bg-accent hover:text-foreground'
+        className='inline-flex items-center gap-1.5'
       >
         <SparkleAi01 className='size-4 text-primary' />1 Suggestion
-      </button>
+      </Button>
 
       {expanded && (
         <div className='w-full max-w-[640px] rounded-2xl border bg-background px-5 pb-5 pt-4 shadow-xs'>
@@ -227,8 +229,8 @@ export const IntentCallSuggestionCard: React.FC<IntentCallSuggestionCardProps> =
             </span>
             <Button
               variant='ghost'
-              size='icon'
-              className='-mr-2 size-7 text-muted-foreground hover:text-foreground'
+              size='icon-sm'
+              className='-mr-2 text-muted-foreground hover:text-foreground'
               onClick={onDismiss}
               aria-label='Dismiss suggestion'
             >
@@ -254,8 +256,9 @@ export const IntentCallSuggestionCard: React.FC<IntentCallSuggestionCardProps> =
 
           <div className='mt-4 flex justify-end gap-3'>
             <Button
+              size='xl'
               variant='outline'
-              className='h-10 gap-2 rounded-lg px-4 text-sm font-medium'
+              className='gap-2 rounded-lg px-4 text-sm font-medium'
               onClick={onSchedule}
             >
               <CalendarDefault size={18} />
@@ -274,8 +277,9 @@ export const IntentCallSuggestionCard: React.FC<IntentCallSuggestionCardProps> =
             >
               <span>
                 <Button
+                  size='xl'
                   className={cn(
-                    'h-10 gap-2 rounded-lg px-4 text-sm font-medium',
+                    'gap-2 rounded-lg px-4 text-sm font-medium',
                     startDisabled && 'pointer-events-none',
                   )}
                   disabled={startDisabled}

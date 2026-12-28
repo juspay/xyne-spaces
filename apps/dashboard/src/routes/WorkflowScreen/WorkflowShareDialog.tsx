@@ -657,7 +657,7 @@ const WorkflowShareDialog = ({
             {busy ? 'Saving…' : ''}
           </span>
           <Button
-            size='sm'
+            size='default'
             onClick={onClose}
             className='px-5'
             data-track-category='Workflows'

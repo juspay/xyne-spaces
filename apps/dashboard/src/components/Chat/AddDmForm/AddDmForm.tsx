@@ -146,7 +146,7 @@ export const AddDmForm: React.FC<AddDmFormProps> = ({ onSubmit, loading, onCance
           {onCancel && (
             <Button
               variant='ghost'
-              size='default'
+              size='lg'
               type='button'
               onClick={e => {
                 e.preventDefault();

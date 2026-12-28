@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { ChevronDown, ChevronRight, Clock } from 'lucide-react';
 import { apiInstance } from '../../../services/clients/apiClient';
+import { Button } from '@/components/ui/Button';
 
 interface PreviousTicket {
   id: string;
@@ -60,19 +61,25 @@ export function InstagramCustomerHistory({ channelId, conversationId, onTicketCl
 
   return (
     <div className='border-t border-border mt-2'>
-      <button
+      <Button
+        size='inline'
+        variant='ghost'
         type='button'
         onClick={() => setExpanded(v => !v)}
-        className='flex items-center gap-2 w-full px-4 py-3 text-sm font-medium text-foreground hover:bg-muted/50 transition-colors'
+        className='px-4 py-3 justify-start flex items-center gap-2 w-full'
         data-track-category='InstagramCustomerHistory'
         data-track-name='ToggleCustomerHistory'
       >
-        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        {expanded ? (
+          <ChevronDown className='size-3.5' size={14} />
+        ) : (
+          <ChevronRight className='size-3.5' size={14} />
+        )}
         <span>Previous conversations</span>
         <span className='ml-auto text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full'>
           {tickets.length}
         </span>
-      </button>
+      </Button>
 
       {expanded && (
         <div className='px-4 pb-3 flex flex-col gap-1'>

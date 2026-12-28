@@ -12,6 +12,7 @@ import {
   scrollToMatch,
   type SearchMatch,
 } from '../../../utils/searchUtils';
+import { Button } from '@/components/ui/Button';
 
 interface CanvasSearchProps {
   editor: BlockNoteEditor<BlockSchema, InlineContentSchema, StyleSchema>;
@@ -124,9 +125,11 @@ export const CanvasSearch = ({ editor, containerRef, isOpen, onClose }: CanvasSe
 
       {matches.length > 0 && (
         <div className='flex items-center gap-1 text-xs text-muted-foreground'>
-          <button
+          <Button
+            size='inline'
+            className='p-1'
+            variant='ghost'
             onClick={goToPrevious}
-            className='p-1 hover:bg-accent rounded disabled:opacity-50 disabled:cursor-not-allowed'
             disabled={matches.length === 0}
             aria-label='Previous match'
             data-track-category='CANVAS'
@@ -150,15 +153,17 @@ export const CanvasSearch = ({ editor, containerRef, isOpen, onClose }: CanvasSe
             >
               <polyline points='15 18 9 12 15 6'></polyline>
             </svg>
-          </button>
+          </Button>
 
           <span className='px-1'>
             {currentIndex + 1}/{matches.length}
           </span>
 
-          <button
+          <Button
+            size='inline'
+            className='p-1'
+            variant='ghost'
             onClick={goToNext}
-            className='p-1 hover:bg-accent rounded disabled:opacity-50 disabled:cursor-not-allowed'
             disabled={matches.length === 0}
             aria-label='Next match'
             data-track-category='CANVAS'
@@ -182,7 +187,7 @@ export const CanvasSearch = ({ editor, containerRef, isOpen, onClose }: CanvasSe
             >
               <polyline points='9 18 15 12 9 6'></polyline>
             </svg>
-          </button>
+          </Button>
         </div>
       )}
 

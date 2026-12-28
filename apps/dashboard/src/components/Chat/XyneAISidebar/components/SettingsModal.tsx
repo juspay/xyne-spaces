@@ -3,6 +3,7 @@ import { apiInstance } from '../../../../services/clients/apiClient';
 import { toast } from 'sonner';
 import { Edit2, Trash2, Plus, Eye, X } from 'lucide-react';
 import { usePlatform } from '../../../../hooks/usePlatform';
+import { Button } from '@/components/ui/Button';
 
 interface Skill {
   name: string;
@@ -352,16 +353,17 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
               </button>
             </div>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='icon'
             aria-label='Close settings'
             onClick={onClose}
-            className='p-2 rounded-lg hover:bg-accent transition-colors'
             disabled={isSaving}
             data-track-category='XyneAI'
             data-track-name='CloseSettingsModal'
           >
             <X size={16} className='text-current' />
-          </button>
+          </Button>
         </div>
 
         {/* Content */}
@@ -583,16 +585,18 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
             <div className='space-y-4'>
               {/* Add New Button */}
               <div className='flex justify-end'>
-                <button
+                <Button
+                  size='default'
+                  variant='default'
                   onClick={() => handleAddNewSkill()}
-                  className='flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-action-primary-foreground bg-action-primary rounded-lg transition-colors'
+                  className='flex items-center gap-2'
                   disabled={isLoadingSkills}
                   data-track-category='XyneAI'
                   data-track-name='AddNewSkill'
                 >
                   <Plus size={16} />
                   New Skill
-                </button>
+                </Button>
               </div>
 
               {/* Skills List */}
@@ -620,16 +624,17 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                       </div>
                       {skill.isSystem ? (
                         <div className='flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity'>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-sm'
                             onClick={() => setPreviewingSkill(skill)}
-                            className='p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors'
                             title='View'
                             aria-label='View'
                             data-track-category='XyneAI'
                             data-track-name='PreviewSystemSkill'
                           >
                             <Eye size={16} />
-                          </button>
+                          </Button>
                         </div>
                       ) : (
                         <div className='flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity'>
@@ -653,29 +658,31 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                               {skill.enabled ? 'On' : 'Off'}
                             </span>
                           </label>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-sm'
                             onClick={() => handleEditSkill(skill)}
-                            className='p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors'
                             title='Edit'
                             aria-label='Edit'
                             data-track-category='XyneAI'
                             data-track-name='EditSkill'
                           >
                             <Edit2 size={16} />
-                          </button>
-                          <button
+                          </Button>
+                          <Button
+                            variant='destructive'
+                            size='icon-sm'
                             onClick={() => {
                               void handleDeleteSkill(skill.name);
                             }}
                             data-ph-capture-attribute-track-id='delete_skill'
-                            className='p-1.5 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors'
                             title='Delete'
                             aria-label='Delete'
                             data-track-category='XyneAI'
                             data-track-name='DeleteSkill'
                           >
                             <Trash2 size={16} />
-                          </button>
+                          </Button>
                         </div>
                       )}
                     </div>
@@ -691,30 +698,33 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
           {activeTab === 'custom' ? (
             // Custom Instructions Footer
             <>
-              <button
+              <Button
+                size='lg'
+                variant='destructive'
                 onClick={() => void handleClearInstruction()}
                 data-ph-capture-attribute-track-id='clear_custom_instructions'
-                className='px-4 py-2 text-sm font-medium text-destructive hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors'
                 disabled={isSavingInstruction || isLoadingInstruction || !instruction}
                 data-track-category='XyneAI'
                 data-track-name='ClearCustomInstructions'
               >
                 Clear
-              </button>
+              </Button>
               <div className='flex gap-2'>
-                <button
+                <Button
+                  size='lg'
+                  variant='ghost'
                   onClick={onClose}
-                  className='px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent rounded-lg transition-colors'
                   disabled={isSaving}
                   data-track-category='XyneAI'
                   data-track-name='CancelCustomInstructions'
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
+                  size='lg'
+                  variant='default'
                   onClick={() => void handleSaveInstruction()}
                   data-ph-capture-attribute-track-id='save_custom_instructions'
-                  className='px-4 py-2 text-sm font-medium text-action-primary-foreground bg-action-primary rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
                   disabled={
                     isSavingInstruction ||
                     isLoadingInstruction ||
@@ -724,59 +734,63 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
                   data-track-name='SaveCustomInstructions'
                 >
                   {isSavingInstruction ? 'Saving...' : 'Save'}
-                </button>
+                </Button>
               </div>
             </>
           ) : previewingSkill ? (
             // System Skill Preview Footer
             <>
               <div />
-              <button
+              <Button
+                size='lg'
+                variant='default'
                 onClick={() => setPreviewingSkill(null)}
-                className='px-4 py-2 text-sm font-medium text-action-primary-foreground bg-action-primary rounded-lg transition-colors'
                 data-track-category='XyneAI'
                 data-track-name='CloseSystemSkillPreview'
               >
                 Close
-              </button>
+              </Button>
             </>
           ) : showSkillForm ? (
             // Skill Form Footer
             <>
-              <button
+              <Button
+                size='lg'
+                variant='ghost'
                 onClick={() => resetSkillForm()}
-                className='px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-accent rounded-lg transition-colors'
                 disabled={isSavingSkill}
                 data-track-category='XyneAI'
                 data-track-name='CancelSkillForm'
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
+                size='lg'
+                variant='default'
                 onClick={() => void handleSaveSkill()}
                 data-ph-capture-attribute-track-id={
                   editingSkillName ? 'update_skill' : 'create_skill'
                 }
-                className='px-4 py-2 text-sm font-medium text-action-primary-foreground bg-action-primary rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
                 disabled={isSavingSkill || !skillName.trim() || !!nameError}
                 data-track-category='XyneAI'
                 data-track-name={editingSkillName ? 'UpdateSkill' : 'CreateSkill'}
               >
                 {isSavingSkill ? 'Saving...' : editingSkillName ? 'Update' : 'Save'}
-              </button>
+              </Button>
             </>
           ) : (
             // Skills List Footer
             <>
               <div /> {/* Spacer */}
-              <button
+              <Button
+                size='lg'
+                variant='default'
                 onClick={onClose}
-                className='px-4 py-2 text-sm font-medium text-action-primary-foreground bg-action-primary rounded-lg transition-colors'
                 data-track-category='XyneAI'
                 data-track-name='CloseSettingsModal'
               >
                 Done
-              </button>
+              </Button>
             </>
           )}
         </div>

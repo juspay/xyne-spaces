@@ -6,6 +6,7 @@ import { useZero } from '../../hooks/useZero';
 import { mutators } from '../../zero/mutators';
 import { cn } from '../../utils/classNames';
 import { Popover } from '../ui/Popover/Popover';
+import { Button } from '@/components/ui/Button';
 
 interface QAOwnerPickerProps {
   artId: string | null;
@@ -49,17 +50,19 @@ export const QAOwnerPicker = ({
   };
 
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={e => e.stopPropagation()}
       data-track-category='Release'
       data-track-name='OPEN_QA_OWNER_PICKER'
       onKeyDown={e => e.stopPropagation()}
-      className='text-xs px-2 py-1 rounded border border-border hover:bg-muted transition-colors truncate max-w-[120px]'
+      className='text-inherit dark:hover:bg-muted hover:text-inherit text-xs px-2 py-1 rounded border border-border hover:bg-muted transition-colors truncate max-w-[120px]'
       title={currentUserName ?? 'Unassigned'}
     >
       {currentUserName ?? <span className='text-muted-foreground'>Unassigned</span>}
-    </button>
+    </Button>
   );
 
   return (

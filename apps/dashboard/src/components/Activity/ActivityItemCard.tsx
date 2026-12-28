@@ -295,6 +295,7 @@ export const ActivityItemCard = ({
 
   return (
     <Button
+      size='lg'
       variant='ghost'
       role='button'
       onClick={handleClick}

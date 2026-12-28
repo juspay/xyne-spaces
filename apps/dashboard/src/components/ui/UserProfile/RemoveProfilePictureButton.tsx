@@ -59,16 +59,18 @@ export const RemoveProfilePictureButton = ({
       showArrow
       className='w-64 p-3'
       trigger={
-        <button
+        <Button
+          variant='outline'
+          size='icon-xs'
           type='button'
           aria-label='Remove profile picture'
           onClick={stop}
           onKeyDown={stop}
           disabled={isDisabled}
           className={cn(
-            'absolute top-1 right-1 z-10 flex size-6 items-center justify-center rounded-full',
-            'border border-border/60 bg-background/90 backdrop-blur-xs text-muted-foreground shadow-xs',
-            'hover:bg-destructive hover:text-white hover:border-destructive transition-all',
+            'absolute top-1 right-1 z-10 rounded-full',
+            'bg-background/90 backdrop-blur-xs',
+            'hover:border-destructive hover:bg-destructive hover:text-white',
             'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
             open && 'opacity-100',
             className,
@@ -77,7 +79,7 @@ export const RemoveProfilePictureButton = ({
           data-track-name='REMOVE_PROFILE_PICTURE_OPEN'
         >
           <X className='size-3.5' />
-        </button>
+        </Button>
       }
     >
       <div onClick={stop} onKeyDown={stop} role='presentation'>
@@ -86,12 +88,12 @@ export const RemoveProfilePictureButton = ({
           Your initials will be shown instead. You can upload a new picture anytime.
         </p>
         <div className='mt-3 flex justify-end gap-2'>
-          <Button variant='ghost' size='sm' onClick={() => setOpen(false)}>
+          <Button variant='ghost' size='default' onClick={() => setOpen(false)}>
             Cancel
           </Button>
           <Button
             variant='destructive'
-            size='sm'
+            size='default'
             disabled={isDisabled}
             onClick={() => {
               void handleRemove();

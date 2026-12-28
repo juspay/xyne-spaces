@@ -127,10 +127,11 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
             </h1>
             <div className='flex items-center gap-2'>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={onOpenAskAI}
-                className='h-9 gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold hover:bg-muted/70'
+                className='gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold hover:bg-muted/70'
                 data-track-category='CALLS'
                 data-track-name='open_ask_ai'
               >
@@ -138,20 +139,22 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
                 Ask AI
               </Button>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={() => void navigate('/calls/admin')}
                 className={cn(
-                  'h-9 gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold',
+                  'gap-1.5 whitespace-nowrap rounded-xl border-border px-4 font-semibold',
                   !isMobile && 'hover:bg-muted/70',
                 )}
                 data-track-category='CALLS'
                 data-track-name='open-calls-admin'
               >
-                <Settings2 size={15} />
+                <Settings2 className='' size={15} />
                 Manage calls
               </Button>
               <Button
+                size='icon-lg'
                 type='button'
                 variant='outline'
                 onClick={() => {
@@ -159,7 +162,7 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
                     type: xyneCalendarActor.getSnapshot().matches('open') ? 'CLOSE' : 'OPEN',
                   });
                 }}
-                className='h-9 w-9 rounded-xl border-border p-0'
+                className='rounded-xl border-border p-0'
                 aria-label='Toggle calendar sidebar'
                 data-track-category='CALLS'
                 data-track-name='toggle_calendar_sidebar'
@@ -173,18 +176,15 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
             <h1 className='text-lg font-semibold text-foreground'>Calls</h1>
             <div className='flex items-center gap-2'>
               {calendarProvider && (
-                <button
+                <Button
+                  className="[&_svg:not([class*='size-'])]:size-3.5"
+                  variant={syncMessage?.reauth ? 'destructive' : 'outline'}
+                  size='default'
                   onClick={onCalendarSync}
                   disabled={isSyncing}
                   data-track-category='CALLS'
                   data-track-name='calendar-sync'
                   title={`Sync ${calendarProvider === 'GOOGLE' ? 'Google' : 'Microsoft'} Calendar`}
-                  className={cn(
-                    'flex items-center gap-1.5 px-3 py-1.5 h-8 rounded-lg text-sm font-medium border transition-colors disabled:opacity-60',
-                    syncMessage?.reauth
-                      ? 'border-destructive text-destructive hover:bg-destructive/10'
-                      : 'border-border text-foreground hover:bg-muted',
-                  )}
                 >
                   {isSyncing ? (
                     <RefreshCw className='size-3.5 animate-spin' />
@@ -210,25 +210,23 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
                       </>
                     )}
                   </span>
-                </button>
+                </Button>
               )}
               {isScribeAdmin && (
-                <button
+                <Button
+                  variant='outline'
+                  size='default'
                   type='button'
                   onClick={() => void navigate('/calls/admin')}
                   data-track-category='CALLS'
                   data-track-name='open-calls-admin'
-                  className={cn(
-                    'flex items-center gap-1.5 px-3 py-1.5 h-8 rounded-lg text-sm font-medium border border-border text-foreground transition-colors',
-                    !isMobile && 'hover:bg-muted',
-                  )}
                 >
                   <Settings2 className='size-3.5' />
                   <span>
                     <span className='md:hidden'>Manage</span>
                     <span className='hidden md:inline'>Manage calls</span>
                   </span>
-                </button>
+                </Button>
               )}
             </div>
           </>
@@ -396,12 +394,14 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
               content='Show calls from your channels where you were not a direct participant'
               side='bottom'
             >
-              <button
+              <Button
+                variant='ghost'
+                size='icon'
                 aria-label='About channel calls filter'
-                className='md:hidden text-muted-foreground flex items-center'
+                className='md:hidden flex items-center'
               >
                 <Info className='size-4' />
-              </button>
+              </Button>
             </Tooltip>
           </div>
         )}

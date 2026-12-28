@@ -61,8 +61,7 @@ export const XyneAIHeader = ({
 }: XyneAIHeaderProps): ReactElement => {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isAgentInfoModalOpen, setIsAgentInfoModalOpen] = useState(false);
-  const mwebActionPillClass =
-    'flex w-8 h-8 justify-center items-center rounded-full border border-white bg-[linear-gradient(180deg,#FFF_0%,#FAFAFA_100%)] shadow-[inset_0_4px_6px_0_#F5F5F5,0_0_12px_0_#E5E5E5] shrink-0';
+  const mwebActionPillClass = 'shrink-0 rounded-full';
 
   const handleClose = (): void => {
     if (onClose) {
@@ -152,7 +151,9 @@ export const XyneAIHeader = ({
           <div className='flex items-center gap-2'>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button
+                <Button
+                  variant='outline'
+                  size='icon'
                   className={mwebActionPillClass}
                   title='More'
                   aria-label='More'
@@ -160,7 +161,7 @@ export const XyneAIHeader = ({
                   data-track-name='OPEN_HEADER_MENU_MOBILE'
                 >
                   <ThreeDotsMenuVertical size={16} />
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align='end'
@@ -170,7 +171,9 @@ export const XyneAIHeader = ({
                 {buildOverflowMenuItems(true)}
               </DropdownMenuContent>
             </DropdownMenu>
-            <button
+            <Button
+              variant='outline'
+              size='icon'
               onClick={onNewChat}
               className={mwebActionPillClass}
               title='New chat'
@@ -180,9 +183,11 @@ export const XyneAIHeader = ({
               data-track-metadata={JSON.stringify({ surface: 'panel' })}
             >
               <PencilEditBox size={16} />
-            </button>
+            </Button>
             {!hideClose && (
-              <button
+              <Button
+                variant='outline'
+                size='icon'
                 onClick={handleClose}
                 className={mwebActionPillClass}
                 title='Close'
@@ -191,7 +196,7 @@ export const XyneAIHeader = ({
                 data-track-name='CLOSE_MOBILE'
               >
                 <MultipleCrossCancelDefault size={16} />
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -243,7 +248,7 @@ export const XyneAIHeader = ({
           {/* New Chat */}
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onNewChat}
             className={headerButtonClass}
             title='New chat'
@@ -258,7 +263,7 @@ export const XyneAIHeader = ({
           {!hideHistory && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={onShowHistory}
               className={headerButtonClass}
               title='Chat history'
@@ -274,7 +279,7 @@ export const XyneAIHeader = ({
             <DropdownMenuTrigger asChild>
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 className={headerButtonClass}
                 title='More'
                 aria-label='More'
@@ -296,7 +301,7 @@ export const XyneAIHeader = ({
           {!hideClose && (
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={handleClose}
               className={headerButtonClass}
               title='Close'

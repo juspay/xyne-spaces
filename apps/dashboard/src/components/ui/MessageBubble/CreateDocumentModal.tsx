@@ -120,6 +120,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
 
           <div className='flex justify-end gap-2 mt-4'>
             <Button
+              size='lg'
               variant='outline'
               onClick={onClose}
               data-track-category='MESSAGE'
@@ -129,6 +130,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={handleGenerate}
               data-track-category='MESSAGE'
               data-track-name='GENERATE_DOCUMENT'

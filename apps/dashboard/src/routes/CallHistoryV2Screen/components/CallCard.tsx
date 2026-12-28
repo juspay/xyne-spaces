@@ -347,13 +347,14 @@ export const CallCard = ({
               <div className='flex items-center'>
                 {isMissedCall && (
                   <Button
+                    size='sm'
                     onClick={e => {
                       e.stopPropagation();
                       onCallClick();
                     }}
                     data-track-category='CALLS'
                     data-track-name='call-back'
-                    className='flex h-7 max-w-0 shrink-0 items-center justify-center overflow-hidden whitespace-nowrap rounded-lg border border-primary bg-primary/70! hover:bg-primary! px-0 text-sm font-medium text-background opacity-0 transition-all duration-200 group-hover:mr-1.5 group-hover:max-w-40 group-hover:px-3 group-hover:opacity-100'
+                    className='flex max-w-0 shrink-0 items-center justify-center overflow-hidden whitespace-nowrap rounded-lg border border-primary bg-primary/70! hover:bg-primary! px-0 text-sm font-medium text-background opacity-0 transition-all duration-200 group-hover:mr-1.5 group-hover:max-w-40 group-hover:px-3 group-hover:opacity-100'
                   >
                     Call back
                   </Button>
@@ -363,8 +364,8 @@ export const CallCard = ({
                     <Button
                       aria-label={`More actions for ${call.title || 'call'}`}
                       variant='outline'
-                      size='icon'
-                      className='size-7 text-muted-foreground hover:text-foreground hover:bg-border rounded-lg'
+                      size='icon-sm'
+                      className='text-muted-foreground hover:text-foreground hover:bg-border rounded-lg'
                       onClick={e => e.stopPropagation()}
                       data-track-category='CALLS'
                       data-track-name='call-more-options'
@@ -444,6 +445,7 @@ export const CallCard = ({
               !isMeetNotetakerCall(call) &&
               (isActiveState || isCallJoinable) && (
                 <Button
+                  size={isActiveState || isCallJoinable ? 'default' : 'sm'}
                   onClick={e => {
                     e.stopPropagation();
                     onCallClick();

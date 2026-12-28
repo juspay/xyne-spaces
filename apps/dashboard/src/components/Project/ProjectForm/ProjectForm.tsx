@@ -166,7 +166,7 @@ export const ProjectForm = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={onCancel}
           disabled={isLoading}
           data-track-category='Projects'
@@ -177,7 +177,7 @@ export const ProjectForm = ({
         </Button>
         <Button
           type='submit'
-          size='sm'
+          size='default'
           loading={isLoading}
           disabled={isLoading || !name.trim()}
           data-track-category='Projects'

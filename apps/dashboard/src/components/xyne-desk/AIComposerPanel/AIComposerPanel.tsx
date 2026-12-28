@@ -15,6 +15,7 @@ import {
 import { XyneAIStar } from '../../icons/xyne-ai';
 
 import type { AIRefineQuickAction } from '../../../hooks/useDeskAIDraft';
+import { Button } from '@/components/ui/Button';
 
 export interface AIQuickRewriteAction {
   id: AIRefineQuickAction;
@@ -85,16 +86,18 @@ export const AIComposerPanel = ({
         </div>
         <div className='flex items-center gap-0.5'>
           {onOpenAskAISidebar && (
-            <button
+            <Button
+              variant='ghost'
+              size='icon-xs'
               type='button'
               onClick={onOpenAskAISidebar}
-              className='size-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
               aria-label='Open Ask AI sidebar'
               title='Open Ask AI sidebar'
               data-track-category='Support'
               data-track-name='OpenAskAISidebarFromComposer'
             >
               <svg
+                className='size-3.5'
                 width='14'
                 height='14'
                 viewBox='0 0 24 24'
@@ -107,18 +110,20 @@ export const AIComposerPanel = ({
                 <path d='M7 7h10v10' />
                 <path d='M7 17 17 7' />
               </svg>
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             onClick={onClose}
-            className='size-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
+            className='flex items-center justify-center'
             aria-label='Close'
             data-track-category='Support'
             data-track-name='CloseAIComposerPanel'
           >
-            <X size={14} />
-          </button>
+            <X className='size-3.5' size={14} />
+          </Button>
         </div>
       </div>
 
@@ -153,18 +158,20 @@ export const AIComposerPanel = ({
               data-track-category='Support'
               data-track-name='AIComposerTextareaKeydown'
             />
-            <button
+            <Button
+              variant='ghost'
+              size='icon-xs'
               type='button'
               onClick={submitInput}
               disabled={disabled || !value.trim()}
               data-ph-capture-attribute-track-id='submit_ask_ai_instruction'
-              className='p-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0 mb-0.5'
+              className='rounded-full shrink-0 mb-0.5'
               aria-label='Submit'
               data-track-category='Support'
               data-track-name='SubmitAskAIInstruction'
             >
-              <ArrowRight size={14} />
-            </button>
+              <ArrowRight className='size-3.5' size={14} />
+            </Button>
           </div>
         </div>
       </div>
@@ -248,7 +255,9 @@ export const AIRefineDropdown = ({
                   </p>
                 </div>
                 {QUICK_REWRITE_ACTIONS.map(action => (
-                  <button
+                  <Button
+                    size='default'
+                    variant='ghost'
                     key={action.id}
                     type='button'
                     disabled={disabled}
@@ -258,14 +267,14 @@ export const AIRefineDropdown = ({
                     }}
                     data-ph-capture-attribute-track-id='ai_quick_rewrite'
                     data-ph-capture-attribute-action={action.id}
-                    className='w-full flex items-center gap-2.5 px-3 py-1.5 text-sm text-foreground hover:bg-muted transition-colors disabled:opacity-50'
+                    className='justify-start w-full flex items-center gap-2.5'
                     data-track-category='Support'
                     data-track-name='QuickRewrite'
                     data-track-metadata={JSON.stringify({ action: action.id })}
                   >
                     <span className='text-muted-foreground'>{action.icon}</span>
                     <span>{action.label}</span>
-                  </button>
+                  </Button>
                 ))}
 
                 <div className='border-t border-border my-1' />
@@ -277,14 +286,16 @@ export const AIRefineDropdown = ({
                 Ask AI
               </p>
             </div>
-            <button
+            <Button
+              size='lg'
+              variant='ghost'
               type='button'
               disabled={disabled}
               onClick={() => {
                 onAskAI();
                 setOpen(false);
               }}
-              className='w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors disabled:opacity-50'
+              className="justify-start [&_svg:not([class*='size-'])]:size-3.5 w-full flex items-center gap-2.5"
               data-track-category='Support'
               data-track-name='OpenAskAIFromDropdown'
             >
@@ -292,9 +303,11 @@ export const AIRefineDropdown = ({
                 <XyneAIStar size={14} />
               </span>
               <span>Help me draft</span>
-            </button>
+            </Button>
             {onRerunDraft && (
-              <button
+              <Button
+                size='lg'
+                variant='ghost'
                 type='button'
                 disabled={disabled}
                 onClick={() => {
@@ -302,35 +315,37 @@ export const AIRefineDropdown = ({
                   setOpen(false);
                 }}
                 data-ph-capture-attribute-track-id='ai_rerun_draft'
-                className='w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors disabled:opacity-50'
+                className='justify-start w-full flex items-center gap-2.5'
                 title={agentName ? `Rerun draft with ${agentName}` : 'Rerun draft'}
                 data-track-category='Support'
                 data-track-name='RerunDraftFromDropdown'
               >
                 <span className='text-muted-foreground'>
-                  <RefreshCw size={14} />
+                  <RefreshCw className='size-3.5' size={14} />
                 </span>
                 <span>Rerun draft</span>
-              </button>
+              </Button>
             )}
             {showSeeSources && onSeeSources && (
-              <button
+              <Button
+                size='lg'
+                variant='ghost'
                 type='button'
                 disabled={disabled}
                 onClick={() => {
                   onSeeSources();
                   setOpen(false);
                 }}
-                className='w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors disabled:opacity-50'
+                className='justify-start text-muted-foreground w-full flex items-center gap-2.5'
                 title='View sources in the AI sidebar'
                 data-track-category='Support'
                 data-track-name='SeeSourcesFromDropdown'
               >
                 <span className='text-muted-foreground'>
-                  <ExternalLink size={14} />
+                  <ExternalLink className='size-3.5' size={14} />
                 </span>
                 <span>See sources</span>
-              </button>
+              </Button>
             )}
           </motion.div>
         )}

@@ -120,7 +120,7 @@ const DmSearchBoxComponent = ({
           })}
           aria-label='Clear search'
           variant='link'
-          size='icon'
+          size='icon-lg'
         >
           <X className='size-4 text-muted-foreground hover:text-foreground' />
         </Button>

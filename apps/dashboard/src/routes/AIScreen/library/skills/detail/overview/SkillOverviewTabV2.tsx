@@ -13,6 +13,7 @@ import {
   ReadOnlyBadge,
 } from '../../../shared/primitives/DetailPrimitives';
 import type { SkillDetailActions } from '../useSkillDetailActions';
+import { Button } from '@/components/ui/Button';
 
 const FIELD =
   'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
@@ -73,26 +74,30 @@ export function SkillOverviewTabV2({
                 className={`${FIELD} h-24 resize-y`}
               />
               <div className='flex justify-end gap-2'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   type='button'
                   onClick={() => setEditing(false)}
                   disabled={saving}
                   data-track-category='Claw Agents'
                   data-track-name='Skill detail v2: cancel edit'
-                  className='flex h-7 items-center rounded-md px-2 text-sm leading-5 text-muted-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-50'
+                  className='flex items-center'
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='secondary'
+                  size='sm'
                   type='button'
                   onClick={() => void save()}
                   disabled={saving || !name.trim()}
                   data-track-category='Claw Agents'
                   data-track-name='Skill detail v2: save edit'
-                  className='flex h-7 items-center rounded-md bg-foreground px-2 text-sm leading-5 text-background hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50'
+                  className='flex items-center bg-foreground text-sm text-background hover:bg-foreground/90'
                 >
                   {saving ? 'Saving…' : 'Save'}
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
@@ -105,16 +110,18 @@ export function SkillOverviewTabV2({
                 )}
               </div>
               {canEdit && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-sm'
                   type='button'
                   onClick={startEdit}
                   aria-label='Edit name and description'
                   data-track-category='Claw Agents'
                   data-track-name='Skill detail v2: edit details'
-                  className='m-3 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted'
+                  className='m-3 flex shrink-0 items-center justify-center'
                 >
                   <PencilEditLine className='size-4' aria-hidden />
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -147,17 +154,19 @@ export function SkillOverviewTabV2({
                   Requested
                 </Pill>
               ) : (
-                <button
+                <Button
+                  variant='secondary'
+                  size='sm'
                   type='button'
                   onClick={() => void actions.requestGlobal()}
                   disabled={actions.busy.requesting}
                   data-track-category='Claw Agents'
                   data-track-name='Skill detail v2: request global'
-                  className='flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-muted px-2 text-sm leading-5 text-foreground hover:bg-muted/70 disabled:pointer-events-none disabled:opacity-50'
+                  className='flex shrink-0 items-center gap-1.5'
                 >
                   <Share01 className='size-3.5' aria-hidden />
                   {actions.declined ? 'Request again' : 'Request to share with org'}
-                </button>
+                </Button>
               )}
             </div>
           </DetailCard>
@@ -179,16 +188,18 @@ export function SkillOverviewTabV2({
                   Once you delete a skill, there is no going back. Please be certain.
                 </span>
               </div>
-              <button
+              <Button
+                variant='destructive'
+                size='sm'
                 type='button'
                 onClick={() => setDeleteOpen(true)}
                 disabled={actions.busy.deleting}
                 data-track-category='Claw Agents'
                 data-track-name='Skill detail v2: delete skill'
-                className='flex h-7 shrink-0 items-center rounded-md bg-destructive/15 px-2 text-sm leading-5 text-destructive transition-colors hover:bg-destructive/25 disabled:pointer-events-none disabled:opacity-50'
+                className='flex shrink-0 items-center'
               >
                 Delete this skill
-              </button>
+              </Button>
             </div>
           </DetailCard>
         </DetailSection>

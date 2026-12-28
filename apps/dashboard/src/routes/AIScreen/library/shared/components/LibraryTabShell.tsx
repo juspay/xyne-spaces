@@ -1,6 +1,7 @@
 import { type ReactElement, type ReactNode } from 'react';
 import { EmptyState } from '@/components/Board/EmptyState/EmptyState';
 import { LibraryCardSkeleton } from './LibraryCard';
+import { Button } from '@/components/ui/Button';
 
 const SKELETON_COUNT = 6;
 
@@ -58,15 +59,17 @@ export function LibraryTabShell({
       ) : error ? (
         <div className='flex flex-col items-center gap-3 py-16 text-center'>
           <p className='text-sm text-muted-foreground'>{error.message}</p>
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={error.onRetry}
             data-track-category='Claw Agents'
             data-track-name='Retry library load'
-            className='text-sm font-medium text-(--mention-color) underline underline-offset-2'
+            className='border-0 rounded-none hover:bg-transparent dark:hover:bg-transparent hover:text-(--mention-color) text-sm font-medium text-(--mention-color) underline underline-offset-2'
           >
             Retry
-          </button>
+          </Button>
         </div>
       ) : emptyState ? (
         <EmptyState

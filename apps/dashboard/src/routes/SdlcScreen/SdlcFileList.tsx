@@ -472,8 +472,6 @@ const TOOLTIP_DELAY_MS = 600;
 // already in the breadcrumbs beside them.
 const TOOLBAR_ICON =
   'flex size-[30px] shrink-0 items-center justify-center rounded-lg border border-border text-foreground transition-colors hover:bg-muted focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring';
-const TOOLBAR_ICON_PRIMARY =
-  'flex size-[30px] shrink-0 items-center justify-center rounded-lg bg-foreground text-background transition-opacity hover:opacity-90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1';
 
 const MENU_ITEM =
   'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-muted';
@@ -899,15 +897,17 @@ export function SdlcFileList(props: {
       sideOffset={6}
       className='w-[180px] p-1'
       trigger={
-        <button
+        <Button
+          variant='secondary'
+          size='icon'
           type='button'
           aria-label='New'
-          className={TOOLBAR_ICON_PRIMARY}
+          className='transition-opacity bg-foreground text-background hover:bg-foreground/90'
           data-track-category='SdlcHub'
           data-track-name='FilesAddOpened'
         >
           <Plus className='size-4' strokeWidth={2} />
-        </button>
+        </Button>
       }
     >
       {(
@@ -1118,16 +1118,17 @@ export function SdlcFileList(props: {
       }
     >
       <DropdownMenuTrigger asChild>
-        <button
+        <Button
+          variant='ghost'
+          size='icon-sm'
           type='button'
           title='More'
           aria-label={`More for ${row.name}`}
-          className={ROW_ACTION}
           data-track-category='SdlcHub'
           data-track-name='FilesRowMenuOpened'
         >
           <MoreHorizontal className='size-4' />
-        </button>
+        </Button>
       </DropdownMenuTrigger>
       {/* No focus hand-back on close: Rename's field has to keep the focus it takes.
         Called once the menu has faded out, so the button can let go then. */}
@@ -1173,16 +1174,17 @@ export function SdlcFileList(props: {
         {/* Wherever you are, in the editor: the explorer and tabs, as double-clicking
           a folder opens it. At the top, the track's own. */}
         <Tooltip content='Open in editor' delayDuration={TOOLTIP_DELAY_MS}>
-          <button
+          <Button
+            variant='outline'
+            size='icon'
             type='button'
             aria-label={`Open ${here.name} in the editor`}
             onClick={event => props.onOpenFolderPage({ id: here.id, name: here.name }, event)}
-            className={TOOLBAR_ICON}
             data-track-category='SdlcHub'
             data-track-name='FolderPageOpenedFromToolbar'
           >
             <PanelsTopLeft className='size-4' />
-          </button>
+          </Button>
         </Tooltip>
         {/* The conversations about wherever you are: this folder's, or at the top
           the track's own. */}
@@ -1209,31 +1211,35 @@ export function SdlcFileList(props: {
         </ShortcutTooltip>
         {clipboard && (
           // While something is cut: where to put it, or to change your mind.
-          <div className='flex h-[30px] shrink-0 items-center rounded-lg border border-border'>
-            <button
+          <div className='flex h-8 shrink-0 items-center rounded-lg border border-border'>
+            <Button
+              variant='ghost'
+              size='xl'
               type='button'
               onClick={paste}
               disabled={pasteBlocked !== null}
               title={pasteBlocked ?? `Move here (${clipboard.items.length})`}
-              className='flex h-full items-center gap-1.5 rounded-l-lg px-3 text-[12.5px] font-semibold transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent'
+              className='font-semibold text-[12.5px] flex items-center gap-1.5 h-full disabled:pointer-events-auto disabled:cursor-not-allowed'
               data-track-category='SdlcHub'
               data-track-name='FilesPasted'
               data-track-metadata={JSON.stringify({ count: clipboard.items.length })}
             >
               <ClipboardPaste className='size-[14px]' />
               {clipboard.items.length === 1 ? 'Paste' : `Paste ${clipboard.items.length} items`}
-            </button>
-            <button
+            </Button>
+            <Button
+              variant='outline'
+              size='icon-xl'
               type='button'
               onClick={() => setClipboard(null)}
               title='Cancel the cut'
               aria-label='Cancel the cut'
-              className='flex h-full w-7 items-center justify-center rounded-r-lg border-l border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              className='flex items-center justify-center h-full w-7'
               data-track-category='SdlcHub'
               data-track-name='FilesCutCancelled'
             >
               <X className='size-3.5' />
-            </button>
+            </Button>
           </div>
         )}
         {/* The menu's own trigger can't also be the tooltip's, so the tooltip holds
@@ -1622,7 +1628,7 @@ export function SdlcFileList(props: {
             <span className='h-5 w-px bg-border' aria-hidden='true' />
             {selectedRows.length === 1 && selectedRows[0] && (
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 onClick={() => {
                   const [only] = selectedRows;
@@ -1636,7 +1642,7 @@ export function SdlcFileList(props: {
               </Button>
             )}
             <Button
-              size='sm'
+              size='default'
               variant='ghost'
               onClick={() => cut(selectedRows)}
               title='Cut, then paste in another folder'
@@ -1648,17 +1654,19 @@ export function SdlcFileList(props: {
               Cut
               <ShortcutHint shortcut='files.cut' className='text-xs' />
             </Button>
-            <button
+            <Button
+              variant='ghost'
+              size='icon'
               type='button'
               onClick={clearSelection}
               title='Clear selection (Esc)'
               aria-label='Clear selection'
-              className='flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              className='flex items-center justify-center'
               data-track-category='SdlcHub'
               data-track-name='FilesSelectionCleared'
             >
               <X className='size-4' />
-            </button>
+            </Button>
           </div>
         </div>
       )}

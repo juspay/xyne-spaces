@@ -90,13 +90,14 @@ export function CertificateMismatchScreen(): ReactElement | null {
           <div className='flex w-full flex-col gap-3'>
             {missing ? (
               <Button
+                size='lg'
                 trackAction={() => window.location.reload()}
                 trackId='certificate_missing_reload'
               >
                 Reload
               </Button>
             ) : (
-              <Button trackAction={handleSignIn} trackId='certificate_mismatch_sign_in'>
+              <Button size='lg' trackAction={handleSignIn} trackId='certificate_mismatch_sign_in'>
                 {enrolled
                   ? `Sign in as ${enrolled}`
                   : 'Sign in with the account that enrolled this device'}
@@ -104,6 +105,7 @@ export function CertificateMismatchScreen(): ReactElement | null {
             )}
             {!missing && canReEnroll && (
               <Button
+                size='lg'
                 variant='outline'
                 trackAction={handleReEnroll}
                 trackId='certificate_mismatch_re_enroll'

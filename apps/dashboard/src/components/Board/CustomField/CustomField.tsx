@@ -431,19 +431,21 @@ export const CustomField = ({
           />
 
           <div className='relative w-[140px] shrink-0' ref={fieldTypeDropdownRef}>
-            <button
+            <Button
+              variant='outline'
+              size='default'
               type='button'
               onClick={e => {
                 e.stopPropagation();
                 setFieldTypeDropdownOpen(!fieldTypeDropdownOpen);
               }}
-              className='h-8 w-[140px] rounded-md border border-input bg-background px-3 py-1.5 text-[13px] flex items-center justify-between'
+              className='text-[13px] w-[140px] flex items-center justify-between'
               data-track-category='form'
               data-track-name='field-type-dropdown-toggle'
             >
               <span>{fieldTypeOptions.find(opt => opt.value === fieldType)?.label || 'Field'}</span>
-              <ChevronDown className='h-4 w-4 text-muted-foreground' />
-            </button>
+              <ChevronDown className='size-4 h-4 w-4 text-muted-foreground' />
+            </Button>
             {fieldTypeDropdownOpen && (
               <div className='absolute top-full left-0 mt-1 w-[140px] bg-background border border-input rounded-md shadow-lg z-100 overflow-hidden max-h-[240px] overflow-y-auto'>
                 {fieldTypeOptions.map(option => (
@@ -502,8 +504,7 @@ export const CustomField = ({
             aria-label='Delete field'
             onClick={onCancel}
             variant='ghost'
-            size='iconSm'
-            className='w-8 h-8 text-muted-foreground hover:text-xyne-red-500'
+            size='icon'
             data-track-category='form'
             data-track-name='cancel-field'
           >
@@ -519,10 +520,12 @@ export const CustomField = ({
             <p className='text-[13px] font-semibold text-foreground'>
               {mode === 'create' ? 'Enter Options' : 'Options'}
             </p>
-            <button
+            <Button
+              className='text-[12px]'
+              variant='link'
+              size='inline'
               type='button'
               onClick={toggleOptionsEditMode}
-              className='text-[12px] text-[#6276be] font-medium hover:underline'
               data-track-category='form'
               data-track-name={
                 optionsEditMode === 'bulk'
@@ -531,7 +534,7 @@ export const CustomField = ({
               }
             >
               {optionsEditMode === 'bulk' ? 'Edit one at a time' : 'Bulk add'}
-            </button>
+            </Button>
           </div>
 
           {optionsEditMode === 'bulk' ? (
@@ -599,31 +602,29 @@ export const CustomField = ({
                         data-track-name='edit-option'
                       />
                       {supportsBranching && (
-                        <button
+                        <Button
+                          variant={branchFields.length > 0 ? 'secondary' : 'outline'}
+                          size='xs'
                           type='button'
                           onClick={e => {
                             e.stopPropagation();
                             toggleBranchPanel(option.id);
                           }}
-                          className={`text-[11px] font-mono px-2 py-[3px] rounded-full whitespace-nowrap shrink-0 ${
-                            branchFields.length > 0
-                              ? 'bg-[#6276be]/10 text-[#6276be] hover:bg-[#6276be] hover:text-white'
-                              : 'border border-dashed border-border text-muted-foreground hover:border-[#6276be] hover:text-[#6276be] hover:bg-[#6276be]/10'
-                          }`}
+                          className='whitespace-nowrap shrink-0 rounded-full font-mono'
                           data-track-category='form'
                           data-track-name='toggle-option-branch-panel'
                         >
                           {branchFields.length > 0
                             ? `${branchFields.length} field${branchFields.length === 1 ? '' : 's'}`
                             : '+ Add fields'}
-                        </button>
+                        </Button>
                       )}
                       <Button
                         aria-label={`Remove ${option.value || 'option'}`}
                         onClick={() => handleRemoveOption(option.id)}
                         variant='ghost'
-                        size='iconSm'
-                        className='w-6 h-6 text-muted-foreground hover:text-xyne-red-500 opacity-0 group-hover:opacity-100'
+                        size='icon-xs'
+                        className='opacity-0 group-hover:opacity-100'
                         data-track-category='form'
                         data-track-name='remove-option'
                       >
@@ -751,8 +752,7 @@ export const CustomField = ({
                                   onDeleteBranchField?.(childField.id);
                                 }}
                                 variant='ghost'
-                                size='iconSm'
-                                className='w-6 h-6 text-muted-foreground hover:text-xyne-red-500'
+                                size='icon-xs'
                                 data-track-category='form'
                                 data-track-name='delete-branch-field'
                               >
@@ -775,16 +775,18 @@ export const CustomField = ({
                             />
                           </div>
                         ) : (
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='default'
                             type='button'
                             onClick={() => setBranchEditor({ kind: 'add', optionId: option.id })}
-                            className='w-full flex items-center gap-1.5 px-3 py-2 text-[12px] text-[#6276be] hover:bg-[#6276be]/10'
+                            className='justify-start text-[12px] w-full flex items-center gap-1.5'
                             data-track-category='form'
                             data-track-name='add-branch-field'
                           >
-                            <Plus size={13} />
+                            <Plus className='size-[13px]' size={13} />
                             Add field
-                          </button>
+                          </Button>
                         )}
                       </div>
                     )}
@@ -813,8 +815,8 @@ export const CustomField = ({
                     onClick={handleAddOption}
                     disabled={!optionInput.trim()}
                     variant='ghost'
-                    size='iconSm'
-                    className='w-6 h-6 text-muted-foreground hover:text-xyne-gray-600 disabled:opacity-50'
+                    size='icon-xs'
+                    className='disabled:opacity-50'
                     data-track-category='form'
                     data-track-name='add-option'
                   >
@@ -875,7 +877,7 @@ export const CustomField = ({
                       <Button
                         onClick={() => resolveDecision(index, 'rename')}
                         variant={decision.resolution === 'rename' ? 'default' : 'secondary'}
-                        size='sm'
+                        size='default'
                         data-track-category='form'
                         data-track-name='confirm-rename-option'
                       >
@@ -886,7 +888,7 @@ export const CustomField = ({
                   <Button
                     onClick={() => resolveDecision(index, 'replace')}
                     variant={decision.resolution === 'replace' ? 'default' : 'ghost'}
-                    size='sm'
+                    size='default'
                     className={
                       decision.resolution === 'replace'
                         ? ''
@@ -907,7 +909,7 @@ export const CustomField = ({
             <Button
               onClick={() => setPendingDecisions(null)}
               variant='ghost'
-              size='sm'
+              size='default'
               data-track-category='form'
               data-track-name='cancel-option-decisions'
             >
@@ -916,7 +918,7 @@ export const CustomField = ({
             <Button
               onClick={finalizePendingDecisions}
               disabled={pendingDecisions.some(decision => decision.resolution === null)}
-              size='sm'
+              size='default'
               data-track-category='form'
               data-track-name='apply-option-decisions'
             >

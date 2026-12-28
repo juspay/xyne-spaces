@@ -170,16 +170,18 @@ const PathChipsInput = ({
           title={p}
         >
           <span className='truncate'>{p}</span>
-          <button
+          <Button
+            variant='ghost'
+            size='icon'
             type='button'
             onClick={() => remove(p)}
             data-track-category='Release'
             data-track-name='REMOVE_PATH_CHIP'
-            className='text-muted-foreground hover:text-destructive shrink-0'
+            className='shrink-0'
             aria-label={`Remove ${p}`}
           >
-            <X size={10} />
-          </button>
+            <X className='size-2.5' size={10} />
+          </Button>
         </span>
       ))}
       <input
@@ -292,17 +294,18 @@ const ApplicationRow = ({
     <div className='flex items-center justify-between'>
       <h4 className='font-medium text-sm'>Service {index + 1}</h4>
       {canRemove && (
-        <button
+        <Button
+          variant='ghost'
+          size='icon-xs'
           type='button'
           onClick={() => onRemove(app.id)}
           data-track-category='Release'
           data-track-name='REMOVE_WIZARD_APP'
-          className='text-muted-foreground hover:text-destructive transition-colors p-1 rounded hover:bg-destructive/10'
           aria-label={isLocked ? 'Delete on save' : 'Remove'}
           title={isLocked ? 'This service will be deleted on Save' : 'Remove'}
         >
-          <Trash2 size={14} />
-        </button>
+          <Trash2 className='size-3.5' size={14} />
+        </Button>
       )}
     </div>
 
@@ -447,7 +450,7 @@ const Step3Applications = ({
                 />
                 <Button
                   variant='secondary'
-                  size='sm'
+                  size='default'
                   onClick={() => void onTestConnection()}
                   data-track-category='Release'
                   data-track-name='TEST_REPO_CONNECTION'
@@ -552,7 +555,7 @@ const Step3Applications = ({
             data-track-category='Release'
             data-track-name='ADD_APPLICATION'
             className='flex-1'
-            size='sm'
+            size='default'
           >
             + Add service
           </Button>
@@ -561,7 +564,7 @@ const Step3Applications = ({
             onClick={() => void onSuggestServices()}
             disabled={isSuggesting || !sharedRepoUrl.trim()}
             className='flex-1'
-            size='sm'
+            size='default'
             title='Use AI to suggest services and env / migration paths from the repo'
           >
             <Sparkles size={14} />
@@ -818,12 +821,12 @@ const ReleaseConfigWizardForm = ({
                 </label>
               </div>
               <div className='flex justify-end gap-2'>
-                <Button variant='secondary' size='sm' onClick={() => setSuggestions(null)}>
+                <Button variant='secondary' size='default' onClick={() => setSuggestions(null)}>
                   Cancel
                 </Button>
                 <Button
                   variant='default'
-                  size='sm'
+                  size='default'
                   disabled={suggestChecked.every(v => !v)}
                   onClick={applyPickedSuggestions}
                 >
@@ -860,6 +863,7 @@ const ReleaseConfigWizardForm = ({
 
         <div className='flex justify-between mt-4 pt-3 border-t border-border'>
           <Button
+            size='lg'
             variant='secondary'
             onClick={showCancelOnLeft ? onClose : form.handleBack}
             data-track-category='Release'
@@ -877,6 +881,7 @@ const ReleaseConfigWizardForm = ({
 
           {form.currentStep < 2 ? (
             <Button
+              size='lg'
               variant='default'
               onClick={form.handleNext}
               data-track-category='Release'
@@ -887,6 +892,7 @@ const ReleaseConfigWizardForm = ({
             </Button>
           ) : (
             <Button
+              size='lg'
               variant='default'
               onClick={() => void form.handleSave()}
               data-track-category='Release'

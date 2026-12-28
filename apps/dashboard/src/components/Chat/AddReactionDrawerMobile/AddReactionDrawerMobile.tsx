@@ -6,6 +6,7 @@ import { MobileAddReactionDrawerProps } from './types';
 import { FrequentEmojiRow } from '../FrequentEmojis/FrequentEmojiRow';
 import { EMOJI_PICKER_CATEGORIES } from '../../../utils/emojiPickerCategories';
 import { toEmojiToken } from '../../../utils/customEmojiUtils';
+import { Button } from '@/components/ui/Button';
 
 const AddReactionDrawerMobile = ({
   messageId,
@@ -44,16 +45,18 @@ const AddReactionDrawerMobile = ({
   return (
     <Drawer.Root open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen}>
       <Drawer.Trigger asChild>
-        <button
+        <Button
+          variant='secondary'
+          size='sm'
           type='button'
-          className='inline-flex items-center justify-center w-6 h-6 rounded-full text-muted-foreground bg-muted hover:bg-accent cursor-pointer transition duration-150'
+          className='duration-150 inline-flex items-center justify-center rounded-full h-6 w-6'
           onClick={e => e.stopPropagation()}
           data-track-category='MESSAGE'
           data-track-name='OPEN_ADD_REACTION_DRAWER'
           data-track-metadata={JSON.stringify({ messageId })}
         >
           <span className='text-sm font-medium'>+</span>
-        </button>
+        </Button>
       </Drawer.Trigger>
       <Drawer.Portal>
         <Drawer.Overlay

@@ -2485,10 +2485,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           {enableUrlSync && (
             <Button
               variant='ghost'
-              size='icon'
+              size='icon-xs'
               onClick={handleShareCreateTicketLink}
               disabled={form.state.isSubmitting || !hasShareableContent}
-              className='size-6'
+              className='disabled:pointer-events-auto disabled:cursor-not-allowed'
               aria-label='Copy shareable link'
               title={
                 hasShareableContent
@@ -2511,11 +2511,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
             type='button'
             onClick={handlePaperclipClick}
             variant='ghost'
-            size='icon'
+            size='icon-xs'
             title='Attach a file'
             aria-label='Attach a file'
             disabled={form.state.isSubmitting}
-            className='size-6'
             data-testid='ticket-attachment-button'
             data-track-category='Tickets'
             data-track-name='ATTACH_FILE'
@@ -2530,10 +2529,9 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           {canPopOut && (
             <Button
               variant='ghost'
-              size='icon'
+              size='icon-xs'
               onClick={handlePopOut}
               disabled={form.state.isSubmitting}
-              className='size-6'
               aria-label='Open in new window'
               title='Open in new window'
               data-track-category='Tickets'
@@ -2545,10 +2543,9 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           <Button
             aria-label='Close create ticket dialog'
             variant='ghost'
-            size='icon'
+            size='icon-xs'
             onClick={requestClose}
             disabled={form.state.isSubmitting}
-            className='size-6 '
             data-track-category='Tickets'
             data-track-name='CloseCreateTicketModal'
           >
@@ -2763,10 +2760,12 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                   className='h-auto border-none p-0 text-[14px] font-medium leading-[18px] text-foreground focus-visible:ring-0'
                                 />
                               </div>
-                              <button
+                              <Button
+                                className='text-[14px]'
+                                variant='ghost'
+                                size='inline'
                                 type='button'
                                 onClick={saveEditedSubTicket}
-                                className='text-[14px] leading-[18px] text-muted-foreground hover:text-muted-foreground'
                                 data-track-category='Tickets'
                                 data-track-name='SaveEditedSubTicket'
                                 data-track-metadata={JSON.stringify({
@@ -2774,7 +2773,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                 })}
                               >
                                 Done
-                              </button>
+                              </Button>
                             </div>
                             <Textarea
                               value={editingSubTicketDescription}
@@ -2802,10 +2801,12 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                               )}
                             </div>
                             <div className='flex shrink-0 items-center gap-4'>
-                              <button
+                              <Button
+                                className='text-[14px]'
+                                variant='ghost'
+                                size='inline'
                                 type='button'
                                 onClick={() => beginEditSubTicket(index)}
-                                className='text-[14px] leading-[18px] text-muted-foreground hover:text-muted-foreground'
                                 data-track-category='Tickets'
                                 data-track-name='EditSubTicket'
                                 data-track-metadata={JSON.stringify({
@@ -2813,12 +2814,13 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                 })}
                               >
                                 Edit
-                              </button>
-                              <button
+                              </Button>
+                              <Button
+                                variant='ghost'
+                                size='icon'
                                 type='button'
                                 onClick={() => deleteSubTicket(index)}
                                 aria-label={`Delete subticket ${index + 1}`}
-                                className='text-muted-foreground hover:text-muted-foreground'
                                 data-track-category='Tickets'
                                 data-track-name='DeleteSubTicket'
                                 data-track-metadata={JSON.stringify({
@@ -2826,7 +2828,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                                 })}
                               >
                                 <Trash2 className='size-[14px]' />
-                              </button>
+                              </Button>
                             </div>
                           </div>
                         )}
@@ -3263,10 +3265,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
               <span className='text-[12.5px] text-muted-foreground'>{releaseHint}</span>
             )}
             <Button
+              size='lg'
               type='submit'
               loading={form.state.isSubmitting}
               disabled={form.state.isSubmitting}
-              className='h-[38px] rounded-[9px] px-[18px] text-[13.5px] font-semibold'
+              className='rounded-[9px] px-[18px] text-[13.5px] font-semibold'
               data-testid='ticket-submit-button'
               data-track-category='Tickets'
               data-track-name='SUBMIT_CREATE_TICKET_MODAL'
@@ -3317,6 +3320,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
             </p>
             <div className='flex justify-end gap-2'>
               <Button
+                size='lg'
                 type='button'
                 variant='secondary'
                 onClick={() => setShowDiscardConfirm(false)}
@@ -3326,6 +3330,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                 Keep editing
               </Button>
               <Button
+                size='lg'
                 type='button'
                 variant='destructive'
                 onClick={handleConfirmDiscard}

@@ -181,6 +181,7 @@ const OrganizationV2 = (): ReactElement => {
             description={org.error.message}
             action={
               <Button
+                size='lg'
                 variant='outline'
                 onClick={() => void org.refetch()}
                 data-track-category='Claw Organization'
@@ -223,6 +224,7 @@ const OrganizationV2 = (): ReactElement => {
             <Pill tone='neutral'>{orgRoleLabel(summary.role)}</Pill>
             {canManage && activeTab === 'members' && (
               <Button
+                size='lg'
                 type='button'
                 className='ml-auto shrink-0'
                 onClick={() => setAddOpen(true)}
@@ -354,7 +356,7 @@ const OrganizationV2 = (): ReactElement => {
                             <Button
                               type='button'
                               variant='ghost'
-                              size='icon'
+                              size='icon-lg'
                               onClick={() => setRemoveTarget(member)}
                               disabled={busyUserId !== null}
                               aria-label={`Remove ${displayName}`}

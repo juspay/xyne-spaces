@@ -20,6 +20,7 @@ import {
 import { usePlatform } from '../../../hooks/usePlatform';
 import { cn } from '../../../utils/classNames';
 import { useAuth } from '../../../hooks/useAuth';
+import { Button } from '@/components/ui/Button';
 
 export interface FilePillProps {
   /** File name to display */
@@ -313,7 +314,9 @@ export const FilePill: React.FC<FilePillProps> = ({
       >
         {/* Download button */}
         {onDownload && !isUploading && (
-          <button
+          <Button
+            variant='ghost'
+            size='icon-sm'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -321,17 +324,18 @@ export const FilePill: React.FC<FilePillProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='DOWNLOAD_FILE_PILL'
-            className='p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors'
             title='Download'
             aria-label={`Download ${fileName}`}
           >
-            <Download className='w-4 h-4' />
-          </button>
+            <Download className='size-4 w-4 h-4' />
+          </Button>
         )}
 
         {/* Delete button - only for owners */}
         {onDelete && canDelete && !isUploading && (
-          <button
+          <Button
+            variant='ghost'
+            size='icon-sm'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -339,17 +343,18 @@ export const FilePill: React.FC<FilePillProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='DELETE_FILE_PILL'
-            className='p-1.5 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors'
             title='Delete'
             aria-label={`Delete ${fileName}`}
           >
-            <Trash2 className='w-4 h-4' />
-          </button>
+            <Trash2 className='size-4 w-4 h-4' />
+          </Button>
         )}
 
         {/* Remove button (for draft/preview only) */}
         {onRemove && !isUploading && (
-          <button
+          <Button
+            variant='ghost'
+            size='icon-sm'
             type='button'
             onClick={e => {
               e.stopPropagation();
@@ -357,12 +362,11 @@ export const FilePill: React.FC<FilePillProps> = ({
             }}
             data-track-category='MESSAGE_ATTACHMENT'
             data-track-name='REMOVE_FILE_PILL'
-            className='p-1.5 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors'
             title='Remove'
             aria-label={`Remove ${fileName}`}
           >
-            <X className='w-4 h-4' />
-          </button>
+            <X className='size-4 w-4 h-4' />
+          </Button>
         )}
       </div>
 

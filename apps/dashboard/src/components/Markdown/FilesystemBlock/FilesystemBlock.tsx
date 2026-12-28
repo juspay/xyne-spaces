@@ -8,6 +8,7 @@ import {
   copyToClipboard,
 } from './FilesystemBlock.utils';
 import type { FSNode, FilesystemBlockProps, ViewMode } from './FilesystemBlock.types';
+import { Button } from '@/components/ui/Button';
 
 const FilesystemBlockComponent = ({ jsonSource }: FilesystemBlockProps): ReactElement => {
   const [navStack, setNavStack] = useState<FSNode[]>([]);
@@ -91,15 +92,17 @@ const FilesystemBlockComponent = ({ jsonSource }: FilesystemBlockProps): ReactEl
         {/* Left: back button + title */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           {hasParent && (
-            <button
+            <Button
+              variant='link'
+              size='inline'
               onClick={handleBack}
-              className='flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 transition-colors'
+              className='text-xs flex items-center gap-1'
               data-track-category='FilesystemBlock'
               data-track-name='BACK'
             >
-              <ChevronLeft className='w-3 h-3' />
+              <ChevronLeft className='size-3' />
               Back
-            </button>
+            </Button>
           )}
           <span
             style={{
@@ -141,40 +144,44 @@ const FilesystemBlockComponent = ({ jsonSource }: FilesystemBlockProps): ReactEl
 
           {/* Download .zip D2 project (diagram mode) */}
           {viewMode === 'diagram' && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={() => void handleDownload()}
               disabled={downloading}
-              className='flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-muted-foreground hover:bg-accent transition-colors disabled:opacity-50'
+              className='border-0 dark:hover:bg-accent hover:text-muted-foreground flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-muted-foreground hover:bg-accent transition-colors disabled:opacity-50'
               title='Download as D2 project (ZIP) — open in d2studio.ai'
               aria-label='Download as D2 project (ZIP) — open in d2studio.ai'
               data-track-category='FilesystemBlock'
               data-track-name='DOWNLOAD_D2'
             >
-              <Download className='w-3 h-3' />
-            </button>
+              <Download className='size-3' />
+            </Button>
           )}
 
           {/* Copy JSON (code mode) */}
           {viewMode === 'code' && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={() => void handleCopy()}
-              className='flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-muted-foreground hover:bg-accent transition-colors'
+              className='px-2 py-1 text-xs flex items-center gap-1'
               title='Copy JSON source'
               data-track-category='FilesystemBlock'
               data-track-name='COPY_CODE'
             >
               {copied ? (
                 <>
-                  <Check className='w-3 h-3 text-green-600' />
+                  <Check className='text-green-600 size-3' />
                   <span className='text-green-600'>Copied!</span>
                 </>
               ) : (
                 <>
-                  <Copy className='w-3 h-3' />
+                  <Copy className='size-3' />
                   Copy
                 </>
               )}
-            </button>
+            </Button>
           )}
         </div>
       </div>

@@ -153,7 +153,7 @@ export function AgentCallGraphTabV2({ agent }: { agent: Agent }): ReactElement {
                       <Button
                         type='button'
                         variant='ghost'
-                        size='icon'
+                        size='icon-sm'
                         aria-label='Approve request'
                         disabled={busyId !== null}
                         onClick={() => void decide(grant, true)}

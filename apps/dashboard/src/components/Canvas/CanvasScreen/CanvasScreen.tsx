@@ -1304,10 +1304,6 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
     </div>
   );
 
-  // Shared metrics for the header's 28px icon buttons.
-  const headerIconButtonClass =
-    'relative flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring';
-
   return (
     <div className='relative h-full bg-muted flex' data-component='CanvasScreen'>
       {/* Main Content Area */}
@@ -1329,7 +1325,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                         mobile has no other affordance, so the arrow stays there. */}
                     <Button
                       variant='ghost'
-                      size='iconSm'
+                      size='icon'
                       onClick={handleLeaveCanvas}
                       aria-label='Go back'
                       className='md:hidden'
@@ -1419,10 +1415,12 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                         </Popover>
 
                         {/* Comments */}
-                        <button
+                        <Button
                           type='button'
+                          variant='ghost'
+                          size='icon-sm'
                           onClick={() => editorRef.current?.toggleComments()}
-                          className={headerIconButtonClass}
+                          className='relative'
                           title='Comments'
                           aria-label='Open comment activity'
                           data-testid='canvas-comments-button'
@@ -1436,13 +1434,15 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                               {openCommentCount > 99 ? '99+' : openCommentCount}
                             </span>
                           )}
-                        </button>
+                        </Button>
 
                         {/* Share */}
-                        <button
+                        <Button
                           type='button'
+                          variant='ghost'
+                          size='icon-sm'
                           onClick={() => setShowShareModal(true)}
-                          className={headerIconButtonClass}
+                          className='relative'
                           title='Share'
                           aria-label='Share'
                           data-testid='canvas-share-button'
@@ -1451,13 +1451,15 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                           data-track-metadata={JSON.stringify({ canvasId: selectedCanvas.id })}
                         >
                           <Share01 size={16} className='shrink-0 opacity-60' />
-                        </button>
+                        </Button>
 
                         {canvasCallId && (
-                          <button
+                          <Button
                             type='button'
+                            variant='secondary'
+                            size='icon-sm'
                             onClick={handleOpenRecordingNotes}
-                            className={`${headerIconButtonClass} bg-muted text-muted-foreground hover:bg-border hover:text-foreground`}
+                            className='relative'
                             title={canvasIsRecording ? 'Open recording notes' : 'Open call notes'}
                             aria-label={
                               canvasIsRecording ? 'Open recording notes' : 'Open call notes'
@@ -1474,16 +1476,18 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                             ) : (
                               <PhoneCall size={16} strokeWidth={2.2} className='shrink-0' />
                             )}
-                          </button>
+                          </Button>
                         )}
 
                         {/* Icon button group */}
                         <div className='flex items-center gap-1'>
                           {showAskAiAction && askAIAvailable && (
-                            <button
+                            <Button
                               type='button'
+                              variant='ghost'
+                              size='icon-sm'
                               onClick={handleAskAI}
-                              className={headerIconButtonClass}
+                              className='relative'
                               title='Ask AI'
                               aria-label='Ask AI'
                               data-track-category='CANVAS'
@@ -1496,14 +1500,16 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                                 height='16'
                                 src='/svgs/icons/ai-bot-gradient-star.svg'
                               />
-                            </button>
+                            </Button>
                           )}
 
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <button
+                              <Button
                                 type='button'
-                                className={headerIconButtonClass}
+                                variant='ghost'
+                                size='icon-sm'
+                                className='relative'
                                 title='More options'
                                 aria-label='More options'
                                 data-testid='canvas-more-menu-button'
@@ -1514,7 +1520,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                                 })}
                               >
                                 <ThreeDotsMenuVertical size={16} className='shrink-0 opacity-60' />
-                              </button>
+                              </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align='end' className='min-w-[180px]'>
                               {canvasId && (
@@ -1642,7 +1648,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     {(isEditingMessage || isCreatingMessage) && (
                       <Button
                         variant='default'
-                        size='sm'
+                        size='default'
                         onClick={() => void handleDone()}
                         data-track-category='CANVAS'
                         data-track-name='Done_Editing_Canvas'
@@ -1653,10 +1659,12 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                     )}
 
                     {onClose && (
-                      <button
+                      <Button
                         type='button'
+                        variant='ghost'
+                        size='icon-sm'
                         onClick={onClose}
-                        className={headerIconButtonClass}
+                        className='relative'
                         title='Close canvas'
                         aria-label='Close canvas'
                         data-testid='canvas-close-button'
@@ -1665,7 +1673,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                         data-track-metadata={JSON.stringify({ canvasId: selectedCanvas?.id })}
                       >
                         <X size={16} className='shrink-0 opacity-60' />
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -1694,7 +1702,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                 {canArchiveSelectedCanvas && (
                   <Button
                     variant='secondary'
-                    size='sm'
+                    size='default'
                     onClick={handleUnarchiveSelectedCanvas}
                     data-track-category='CANVAS'
                     data-track-name='UNARCHIVE_CANVAS_FROM_BANNER'
@@ -1715,7 +1723,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                 <div className='flex items-center gap-2'>
                   <Button
                     variant='secondary'
-                    size='sm'
+                    size='default'
                     onClick={handleBackToCurrentVersion}
                     data-track-category='CANVAS'
                     data-track-name='BACK_TO_CURRENT_VERSION'
@@ -1738,7 +1746,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                   {canEdit && !isPreviewSameAsCurrent && (
                     <Button
                       variant='default'
-                      size='sm'
+                      size='default'
                       onClick={() => void handleRestoreVersion(previewVersion)}
                       data-track-category='CANVAS'
                       data-track-name='RESTORE_CANVAS_VERSION'
@@ -1855,7 +1863,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
               <h3 className='text-lg font-semibold text-foreground'>All Canvases</h3>
               <Button
                 variant='default'
-                size='sm'
+                size='default'
                 onClick={handleCreateCanvas}
                 data-track-category='CANVAS'
                 data-track-name='Create_Canvas'
@@ -1925,7 +1933,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
               <div className='flex justify-center w-full gap-3'>
                 <Button
                   variant='secondary'
-                  size='default'
+                  size='lg'
                   onClick={() => void navigate(-1)}
                   data-track-category='CANVAS'
                   data-track-name='Go_Back_Not_Found'
@@ -1936,7 +1944,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
                 </Button>
                 <Button
                   variant='default'
-                  size='default'
+                  size='lg'
                   onClick={() => {
                     if (onNotFoundBack) {
                       onNotFoundBack();
@@ -1979,6 +1987,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
           </p>
           <div className='flex justify-end gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => setShowSendConfirmation(false)}
               data-track-category='CANVAS'
@@ -1988,6 +1997,7 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='default'
               onClick={() => void handleConfirmSend()}
               data-track-category='CANVAS'

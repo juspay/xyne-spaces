@@ -9,6 +9,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import { Check, Save, Search, X } from 'lucide-react';
 import { cn } from '../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 /** One open tab, as the switcher lists it. */
 export interface TabSwitcherEntry {
@@ -45,7 +46,9 @@ function RowAction(props: {
   children: ReactNode;
 }): ReactElement {
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='icon-sm'
       type='button'
       title={props.label}
       aria-label={props.label}
@@ -55,12 +58,12 @@ function RowAction(props: {
         event.stopPropagation();
         props.onClick();
       }}
-      className='hidden size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground group-hover:grid group-aria-selected:grid'
+      className='hidden shrink-0 place-items-center group-hover:grid group-aria-selected:grid'
       data-track-category={props.trackCategory}
       data-track-name={props.trackName}
     >
       {props.children}
-    </button>
+    </Button>
   );
 }
 
@@ -207,18 +210,20 @@ export function TabSwitcher(props: {
                 <Key>⌘P</Key>
                 {props.where}
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => {
                   props.onOpenChange(false);
                   props.onCloseAll();
                 }}
-                className='ml-auto rounded-md px-2 py-1 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground'
+                className='px-2 py-1 text-xs ml-auto'
                 data-track-category={props.trackCategory}
                 data-track-name='FolderTabsAllClosed'
               >
                 Close all
-              </button>
+              </Button>
             </div>
           </Command>
         </DialogPrimitive.Content>

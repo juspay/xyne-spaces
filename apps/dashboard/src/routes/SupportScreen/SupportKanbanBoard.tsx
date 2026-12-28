@@ -582,6 +582,7 @@ export const SupportKanbanBoard = ({
             </p>
             <div className='flex justify-end gap-3'>
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={() => setShowBackwardConfirmDialog(false)}
                 data-track-category='Support'
@@ -590,6 +591,7 @@ export const SupportKanbanBoard = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 onClick={() => {
                   if (backwardStageChange) {
                     void zero.mutate(

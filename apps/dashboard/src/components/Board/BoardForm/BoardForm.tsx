@@ -661,6 +661,7 @@ export const BoardForm = ({
               </select>
             )}
             <Button
+              size='lg'
               variant='secondary'
               onClick={addStage}
               disabled={isLoading}
@@ -835,11 +836,13 @@ export const BoardForm = ({
                     </div>
                   </div>
                   {stages.length > 1 && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='icon-xs'
                       aria-label={`Remove stage ${stage.name || index + 1}`}
                       onClick={() => removeStage(index)}
                       disabled={isLoading}
-                      className='shrink-0 text-red-500 hover:text-red-700 p-1'
+                      className='shrink-0'
                       type='button'
                       data-track-category='Board_Form'
                       data-track-name='Remove_Stage'
@@ -848,8 +851,8 @@ export const BoardForm = ({
                         stageIndex: index,
                       })}
                     >
-                      <X size={20} />
-                    </button>
+                      <X className='size-5' size={20} />
+                    </Button>
                   )}
                 </div>
               </div>
@@ -888,6 +891,7 @@ export const BoardForm = ({
 
       <div className='flex gap-2 justify-end'>
         <Button
+          size='lg'
           variant='secondary'
           onClick={onCancel}
           disabled={isLoading}
@@ -898,6 +902,7 @@ export const BoardForm = ({
           Cancel
         </Button>
         <Button
+          size='lg'
           variant='default'
           onClick={handleSubmit}
           disabled={isLoading || !name.trim() || loadingProjects}

@@ -17,6 +17,7 @@ import {
   TagChip,
 } from '../../tags/TagsBadge';
 import type { TagGroup } from '../../../api/tagsApi';
+import { Button } from '@/components/ui/Button';
 
 const DESK_EMAIL = 'desk-email';
 
@@ -61,26 +62,30 @@ export const TicketTagsRow = ({ ticketId }: { ticketId: string }): JSX.Element |
     <div className='flex items-center gap-2 flex-wrap'>
       <InlineTagGroups groups={displayGroups} />
       {hiddenCount > 0 && (
-        <button
+        <Button
+          variant='outline'
+          size='inline'
           type='button'
           onClick={() => setExpanded(true)}
-          className='inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium leading-none border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
+          className='px-1.5 py-0.5 text-[11px] inline-flex items-center'
           data-track-category='Tags'
           data-track-name='ExpandTagChips'
         >
           +{hiddenCount}
-        </button>
+        </Button>
       )}
       {expanded && totalChips > MAX_VISIBLE_CHIPS && (
-        <button
+        <Button
+          variant='outline'
+          size='inline'
           type='button'
           onClick={() => setExpanded(false)}
-          className='inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium leading-none border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
+          className='px-1.5 py-0.5 text-[11px] inline-flex items-center'
           data-track-category='Tags'
           data-track-name='CollapseTagChips'
         >
           Show less
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -100,20 +105,25 @@ export const TagsBadgePopover = ({
   onOpenChange: (open: boolean) => void;
 }): JSX.Element => {
   const trigger = (
-    <button
+    <Button
+      variant='ghost'
+      size='inline'
       type='button'
       onClick={e => e.stopPropagation()}
       onKeyDown={e => {
         if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
       }}
-      className='inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground'
+      className='text-xs inline-flex items-center gap-1'
       aria-label={open ? 'Hide tags' : 'Show tags'}
       data-track-category='Tags'
       data-track-name='ToggleTagsBadge'
     >
       <span>Tags</span>
-      <ChevronDown size={12} className={cn('transition-transform', open && 'rotate-180')} />
-    </button>
+      <ChevronDown
+        size={12}
+        className={cn('size-3', 'transition-transform', open && 'rotate-180')}
+      />
+    </Button>
   );
 
   return (

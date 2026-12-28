@@ -19,10 +19,10 @@ export const ArtifactPanelToggle = ({ className }: { className?: string }): Reac
     <Tooltip content='Show side panel' side='bottom'>
       <Button
         variant='ghost'
-        size='sm'
+        size='icon-sm'
         aria-label='Show side panel'
         onClick={() => setArtifactPanelCollapsed(false)}
-        className={cn('h-7 w-7 rounded-lg', className)}
+        className={cn('rounded-lg', className)}
         data-track-category='CHANNELS'
         data-track-name='SHOW_ARTIFACT_PANEL'
       >

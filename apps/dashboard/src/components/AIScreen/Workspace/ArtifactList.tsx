@@ -10,6 +10,7 @@ import {
 import { ClawSealedText } from '../../ClawDeviceApproval/ClawDeviceApproval';
 import { hasAnyMarker } from '../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { artifactKindIcon, artifactKindLabel } from './artifactKinds';
+import { Button } from '@/components/ui/Button';
 
 interface ArtifactRowProps {
   artifact: ConversationArtifact;
@@ -104,22 +105,26 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
         <ClawSealedText value={artifact.title} className='mt-0.5' />
       </div>
 
-      <button
+      <Button
         type='button'
+        variant='ghost'
+        size='icon-sm'
         aria-label={artifact.pinned ? `Unpin ${title}` : `Pin ${title}`}
         title={artifact.pinned ? 'Unpin' : 'Pin'}
         onClick={() => onPatch(artifact.id, { pinned: !artifact.pinned })}
         className={cn(
-          'grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground',
+          '',
           !artifact.pinned && 'opacity-0 group-hover:opacity-100 focus:opacity-100',
         )}
         data-track-category='AskAI'
         data-track-name='workspace-artifact-pin'
       >
-        {artifact.pinned ? <Pin className='h-3.5 w-3.5' /> : <PinOff className='h-3.5 w-3.5' />}
-      </button>
+        {artifact.pinned ? <Pin className='size-3.5' /> : <PinOff className='size-3.5' />}
+      </Button>
 
-      <button
+      <Button
+        variant='ghost'
+        size='icon-sm'
         type='button'
         aria-label={`Rename ${title}`}
         title='Rename'
@@ -128,12 +133,12 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
           setDraft(artifact.title);
           setEditing(true);
         }}
-        className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground opacity-0 hover:bg-foreground/10 hover:text-foreground focus:opacity-100 disabled:hidden group-hover:opacity-100'
+        className='grid shrink-0 place-items-center opacity-0 disabled:hidden group-hover:opacity-100 focus:opacity-100'
         data-track-category='AskAI'
         data-track-name='workspace-artifact-rename'
       >
-        <Pencil className='h-3.5 w-3.5' />
-      </button>
+        <Pencil className='size-3.5' />
+      </Button>
     </div>
   );
 }

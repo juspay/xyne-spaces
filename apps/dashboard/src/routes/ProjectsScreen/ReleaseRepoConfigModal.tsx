@@ -87,16 +87,18 @@ const ReleaseRepoConfigModal = ({
               Repositories shipped together in this release. Each row opens its configuration.
             </p>
           </div>
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             onClick={onClose}
             aria-label='Close'
-            className='shrink-0 rounded p-1 text-muted-foreground transition-colors hover:text-foreground'
+            className='shrink-0'
             data-track-category='ReleaseRepoConfig'
             data-track-name='CloseModal'
           >
             <X className='size-[18px]' />
-          </button>
+          </Button>
         </div>
 
         {/* Body */}
@@ -130,7 +132,7 @@ const ReleaseRepoConfigModal = ({
                 </span>
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => setFlow({ kind: 'edit-main', mainBoardId: repo.mainBoardId })}
                 >
                   Edit
@@ -138,15 +140,17 @@ const ReleaseRepoConfigModal = ({
               </div>
             </div>
           ))}
-          <button
+          <Button
+            size='inline'
+            variant='outline'
             type='button'
             onClick={() => setFlow({ kind: 'create' })}
-            className='flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border py-3.5 text-sm font-medium text-primary transition-colors hover:bg-primary/5'
+            className='py-3.5 flex w-full items-center justify-center gap-2'
             data-track-category='ReleaseRepoConfig'
             data-track-name='AddRepository'
           >
             <Plus className='size-4' /> Add repository
-          </button>
+          </Button>
         </div>
 
         {/* Footer */}
@@ -155,10 +159,12 @@ const ReleaseRepoConfigModal = ({
             {repositories.length} repositor{repositories.length === 1 ? 'y' : 'ies'}
           </span>
           <div className='flex gap-2'>
-            <Button variant='secondary' onClick={onClose}>
+            <Button size='lg' variant='secondary' onClick={onClose}>
               Cancel
             </Button>
-            <Button onClick={onClose}>Done</Button>
+            <Button size='lg' onClick={onClose}>
+              Done
+            </Button>
           </div>
         </div>
       </Dialog>

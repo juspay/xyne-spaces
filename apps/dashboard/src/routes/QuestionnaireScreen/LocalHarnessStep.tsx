@@ -3,6 +3,7 @@ import { ArrowRight } from '@xyne/icons';
 import { Check, Laptop, Loader2 } from 'lucide-react';
 import type { LocalHarnessInstallation } from '../../types/electron';
 import { setLocalHarnessDefaultProvider } from '../../services/claw/localHarnessService';
+import { Button } from '@/components/ui/Button';
 
 export type HarnessProvider = LocalHarnessInstallation['provider'];
 
@@ -162,47 +163,53 @@ export const LocalHarnessStepPanel = ({
       ) : (
         <div className='mt-auto mb-4 md:mb-0 flex items-center gap-5'>
           {onBack && (
-            <button
+            <Button
+              className='text-[14px]'
+              variant='link'
+              size='inline'
               type='button'
               onClick={onBack}
               disabled={isConnecting}
-              className='text-[14px] text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50'
               data-track-category='Questionnaire'
               data-track-name='LocalHarnessBack'
             >
               Back
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant='default'
+            size='xl'
             type='button'
             onClick={() => void handleConnect()}
             disabled={isConnecting || !provider}
-            className='inline-flex h-[48px] items-center gap-2.5 px-5 bg-[#D93636] text-white text-[15px] font-semibold rounded-[10px] hover:bg-[#C42F2F] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:bg-muted disabled:text-muted-foreground disabled:ring-1 disabled:ring-inset disabled:ring-muted-foreground/40 disabled:opacity-100 disabled:cursor-not-allowed transition-colors'
+            className='font-semibold text-[15px] inline-flex items-center gap-2.5 disabled:bg-muted disabled:text-muted-foreground disabled:ring-1 disabled:ring-inset disabled:ring-muted-foreground/40 disabled:opacity-100 disabled:cursor-not-allowed'
             data-track-category='Questionnaire'
             data-track-name='ConnectLocalHarness'
           >
             {isConnecting ? (
               <>
-                <Loader2 className='h-4 w-4 animate-spin' />
+                <Loader2 className='size-4 h-4 w-4 animate-spin' />
                 Connecting...
               </>
             ) : (
               <>
                 Connect this {noun}
-                <ArrowRight className='w-4 h-4' />
+                <ArrowRight className='size-4 w-4 h-4' />
               </>
             )}
-          </button>
-          <button
+          </Button>
+          <Button
+            className='text-[14px]'
+            variant='link'
+            size='inline'
             type='button'
             onClick={onNext}
             disabled={isConnecting}
-            className='text-[14px] text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50'
             data-track-category='Questionnaire'
             data-track-name='SkipLocalHarness'
           >
             Not now
-          </button>
+          </Button>
         </div>
       )}
 

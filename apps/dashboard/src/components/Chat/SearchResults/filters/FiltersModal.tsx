@@ -310,7 +310,7 @@ export function FiltersModal({
       trigger={
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           className={cn(CHIP_BASE, appliedCount > 0 && CHIP_ACTIVE)}
           data-track-category='SEARCH_FILTERS'
           data-track-name='OPEN_FILTERS'
@@ -327,16 +327,17 @@ export function FiltersModal({
     >
       <div className='flex shrink-0 items-center justify-between border-b border-border px-5 py-3.5'>
         <h2 className='text-base font-bold'>Filter by</h2>
-        <button
+        <Button
+          variant='ghost'
+          size='icon-xs'
           type='button'
           onClick={() => onOpenChange(false)}
-          className='rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground'
           aria-label='Close filters'
           data-track-category='SEARCH_FILTERS'
           data-track-name='CLOSE_FILTERS'
         >
           <X className='size-4' />
-        </button>
+        </Button>
       </div>
 
       <div className='flex-1 space-y-4 overflow-y-auto px-5 pb-[18px] pt-4'>
@@ -376,19 +377,19 @@ export function FiltersModal({
               first filter would shift Search out from under the cursor. */}
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={clearFilters}
             disabled={draftCount === 0}
-            className='h-8 rounded-lg text-[13px] font-medium'
+            className='rounded-lg text-[13px] font-medium'
             data-track-category='SEARCH_FILTERS'
             data-track-name='CLEAR_ALL_FILTERS'
           >
             {draftCount > 0 ? `Clear filters (${draftCount})` : 'Clear filters'}
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={applyAndClose}
-            className='h-8 rounded-lg text-[13px] font-medium'
+            className='rounded-lg text-[13px] font-medium'
             data-track-category='SEARCH_FILTERS'
             data-track-name='APPLY_FILTERS'
           >
@@ -404,15 +405,16 @@ function CarriedChip({ label, onRemove }: { label: string; onRemove: () => void 
   return (
     <span className='inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs'>
       <span className='truncate max-w-[140px]'>{label}</span>
-      <button
+      <Button
+        variant='ghost'
+        size='icon'
         aria-label={`Remove ${label}`}
         onClick={onRemove}
-        className='text-muted-foreground hover:text-foreground'
         data-track-category='SEARCH_FILTERS'
         data-track-name='REMOVE_CARRIED_CHIP'
       >
         <X className='size-3' />
-      </button>
+      </Button>
     </span>
   );
 }

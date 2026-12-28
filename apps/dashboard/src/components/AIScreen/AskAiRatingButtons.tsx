@@ -6,6 +6,7 @@ import { cn } from '../../utils/classNames';
 import { rateV2Message } from '../../services/XyneAI/XyneAISessionsV2Service';
 import { ClawSealedText } from '../ClawDeviceApproval/ClawDeviceApproval';
 import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
+import { Button } from '@/components/ui/Button';
 
 type FeedbackNum = 0 | 1 | 2; // 0 = none, 1 = like, 2 = dislike
 
@@ -160,7 +161,10 @@ export function AskAiRatingButtons({
               if (e.key === 'Escape') setShowComment(false);
             }}
           />
-          <button
+          <Button
+            className='px-2 py-0.5 text-[11px]'
+            variant='secondary'
+            size='inline'
             data-ph-capture-attribute-track-id='ask_ai_rate_comment_save'
             type='button'
             onClick={(): void => {
@@ -171,10 +175,9 @@ export function AskAiRatingButtons({
             data-track-category='XyneAI'
             data-track-name='RATING_COMMENT_SAVE'
             data-track-metadata={JSON.stringify({ ...trackMetadata, messageId })}
-            className='rounded-md bg-secondary px-2 py-0.5 text-[11px] text-foreground transition-colors hover:bg-muted'
           >
             Save
-          </button>
+          </Button>
         </span>
       )}
     </span>

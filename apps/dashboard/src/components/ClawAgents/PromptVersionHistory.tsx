@@ -78,7 +78,7 @@ export const PromptVersionHistory = ({
                         <Button
                           type='button'
                           variant='outline'
-                          size='sm'
+                          size='default'
                           loading={activate.isPending && activate.variables === version.version}
                           disabled={activate.isPending}
                           onClick={() => void restore(version.version)}

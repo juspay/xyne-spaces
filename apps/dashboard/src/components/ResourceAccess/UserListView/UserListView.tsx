@@ -174,12 +174,12 @@ export const UserListView = ({
             <Button
               aria-label='Previous page'
               variant='ghost'
-              size='sm'
+              size='icon'
               onClick={handlePrevPage}
               data-track-category='RESOURCE_ACCESS'
               data-track-name='USER_LIST_PREV_PAGE'
               disabled={currentPage === 1}
-              className='h-8 w-8 p-0'
+              className='p-0'
             >
               <ChevronLeft className='w-4 h-4' />
             </Button>
@@ -189,12 +189,12 @@ export const UserListView = ({
             <Button
               aria-label='Next page'
               variant='ghost'
-              size='sm'
+              size='icon'
               onClick={handleNextPage}
               data-track-category='RESOURCE_ACCESS'
               data-track-name='USER_LIST_NEXT_PAGE'
               disabled={currentPage === totalPages}
-              className='h-8 w-8 p-0'
+              className='p-0'
             >
               <ChevronRight className='w-4 h-4' />
             </Button>

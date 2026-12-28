@@ -35,6 +35,7 @@ export const BoardSubmenu = ({
       {/* All Boards option - only show when there are more than 1 board */}
       {(alwaysOfferAllBoards || allBoards.length > 1) && (
         <Button
+          size='lg'
           variant='ghost'
           onClick={() => {
             // A single choice, like picking a board: the menu closes on it.
@@ -58,6 +59,7 @@ export const BoardSubmenu = ({
           const isSelected = selectedBoards.includes(board.id);
           return (
             <Button
+              size='lg'
               aria-pressed={isSelected}
               key={board.id}
               variant='ghost'

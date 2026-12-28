@@ -119,7 +119,7 @@ export const ProviderSuggestNode: React.FC<{ node: FlowComponent; children?: Rea
                   <Button
                     size='sm'
                     variant='outline'
-                    className='h-7 shrink-0 rounded-lg px-2.5 text-sm font-medium'
+                    className='shrink-0 rounded-lg px-2.5 text-sm font-medium'
                     onClick={(): void => setConnectFor(item.provider)}
                     data-track-category='Claw Provider'
                     data-track-name='ConnectSuggestedProvider'

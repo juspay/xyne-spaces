@@ -232,6 +232,7 @@ export function AutomationsList({
             </p>
           </div>
           <Button
+            size='lg'
             onClick={onCreate}
             data-track-category='automations-list'
             data-track-name='CREATE_AUTOMATION'
@@ -352,7 +353,7 @@ export function AutomationsList({
           <div className='flex flex-wrap items-center justify-end gap-2 pt-4'>
             <Button
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => setPendingDisable(null)}
               data-track-category='automations-list'
               data-track-name='disable-cancel'
@@ -361,7 +362,7 @@ export function AutomationsList({
             </Button>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               disabled={disableMutation.isPending}
               trackId='disable_automation_keep_queued'
               onClick={() => {
@@ -377,7 +378,7 @@ export function AutomationsList({
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               disabled={disableMutation.isPending}
               loading={disableMutation.isPending}
               trackId='disable_automation_cancel_queued'
@@ -412,7 +413,7 @@ export function AutomationsList({
           <div className='flex justify-end gap-2 pt-2'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setPendingDelete(null)}
               data-track-category='automations-list'
               data-track-name='delete-cancel'
@@ -421,7 +422,7 @@ export function AutomationsList({
             </Button>
             <Button
               variant='destructive'
-              size='sm'
+              size='default'
               disabled={deleteMutation.isPending}
               loading={deleteMutation.isPending}
               trackId='delete_automation_confirm'
@@ -554,7 +555,7 @@ function PaginationBar({
         </span>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon'
           disabled={page <= 1}
           aria-label='Previous page'
           onClick={() => onPageChange(page - 1)}
@@ -565,7 +566,7 @@ function PaginationBar({
         </Button>
         <Button
           variant='outline'
-          size='iconSm'
+          size='icon'
           disabled={page >= totalPages}
           aria-label='Next page'
           onClick={() => onPageChange(page + 1)}
@@ -604,7 +605,7 @@ function EmptyState({
         from your workspace.
       </p>
       <Button
-        size='sm'
+        size='default'
         onClick={onCreate}
         data-track-category='automations-list'
         data-track-name='CREATE_AUTOMATION'
@@ -780,22 +781,19 @@ function AutomationRow({
               sideOffset={4}
               className='w-[180px] rounded-md p-1'
               trigger={
-                <button
+                <Button
                   type='button'
+                  variant='ghost'
+                  size='icon'
                   aria-label={`Actions for ${automation.name}`}
                   aria-haspopup='menu'
                   aria-expanded={menuOpen}
                   title='More actions'
                   data-track-category='automations-list'
                   data-track-name='row-menu-open'
-                  className={cn(
-                    'flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground',
-                    'hover:text-foreground hover:bg-accent/40',
-                    'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-foreground/40',
-                  )}
                 >
                   <ThreeDotsMenuHorizontal className='size-4' aria-hidden='true' />
-                </button>
+                </Button>
               }
             >
               {/* Editable from any status except one that's actively under

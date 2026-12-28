@@ -23,6 +23,7 @@ import {
   summarizeSteps,
   useElapsedMs,
 } from './activityShared';
+import { Button } from '@/components/ui/Button';
 
 /**
  * An assistant turn the way the agent produced it, in order: its thinking,
@@ -212,13 +213,15 @@ function StepGroup({
 
   return (
     <div className='min-w-0 text-sm'>
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={() => canOpen && setOpen(value => !value)}
         disabled={!canOpen}
         aria-expanded={open}
         aria-controls={bodyId}
-        className='-ml-1 inline-flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-muted-foreground/70 transition-colors hover:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:hover:text-muted-foreground/70'
+        className='px-1 py-0.5 justify-start -ml-1 inline-flex max-w-full items-center gap-1.5 text-left'
         data-track-category='XyneAI'
         data-track-name='TOGGLE_TURN_STEPS'
       >
@@ -247,7 +250,7 @@ function StepGroup({
             )}
           />
         )}
-      </button>
+      </Button>
 
       {/* The thinking as it streams, a few lines at a time, while collapsed. */}
       <Reveal open={!open && liveThinking.trim().length > 0}>

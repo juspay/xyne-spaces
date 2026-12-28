@@ -19,6 +19,7 @@ import { errorKindOf } from '../deskSettingsTracking';
 import KnowledgeTab from '../../../../routes/ClawAgentsScreen/tabs/KnowledgeTab';
 import type { useDeskSettingsForm } from '../useDeskSettingsForm';
 import type { AIFeaturesSubTabId } from '../DeskSettings';
+import { Button } from '@/components/ui/Button';
 
 type DeskSettingsForm = ReturnType<typeof useDeskSettingsForm>;
 
@@ -165,13 +166,14 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
                   </div>
                 }
               >
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon'
                   type='button'
-                  className='text-desk-muted hover:text-foreground'
                   aria-label='About the draft agent'
                 >
-                  <CircleHelp size={14} />
-                </button>
+                  <CircleHelp className='size-3.5' size={14} />
+                </Button>
               </Tooltip>
             </div>
             <div className='text-desk-helper w-full max-w-[400px]'>
@@ -226,13 +228,14 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
                   </div>
                 }
               >
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon'
                   type='button'
-                  className='text-desk-muted hover:text-foreground'
                   aria-label='About the desk report'
                 >
-                  <CircleHelp size={14} />
-                </button>
+                  <CircleHelp className='size-3.5' size={14} />
+                </Button>
               </Tooltip>
             </div>
             <div className='text-desk-helper w-full max-w-[400px]'>
@@ -356,10 +359,12 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
             </div>
           </div>
           <span className={!canManage ? 'shrink-0 cursor-not-allowed' : 'shrink-0'}>
-            <button
+            <Button
+              size='lg'
+              variant='outline'
               type='button'
               disabled={!canManage}
-              className='inline-flex items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent active:border-border disabled:pointer-events-none disabled:opacity-50'
+              className='inline-flex items-center gap-1.5'
               onClick={e => {
                 e.currentTarget.blur();
                 openPriorityConfig();
@@ -367,9 +372,9 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
               data-track-category='DeskSettings'
               data-track-name='ConfigurePriority'
             >
-              <Pencil size={14} />
+              <Pencil className='size-3.5' size={14} />
               Configure
-            </button>
+            </Button>
           </span>
         </div>
 
@@ -389,10 +394,12 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
             </div>
           </div>
           <span className={!canManage ? 'shrink-0 cursor-not-allowed' : 'shrink-0'}>
-            <button
+            <Button
+              size='lg'
+              variant='outline'
               type='button'
               disabled={!canManage}
-              className='inline-flex items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent active:border-border disabled:pointer-events-none disabled:opacity-50'
+              className='inline-flex items-center gap-1.5'
               onClick={e => {
                 e.currentTarget.blur();
                 openClassificationConfig();
@@ -400,9 +407,9 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
               data-track-category='DeskSettings'
               data-track-name='ConfigureClassification'
             >
-              <Pencil size={14} />
+              <Pencil className='size-3.5' size={14} />
               Configure
-            </button>
+            </Button>
           </span>
         </div>
 
@@ -701,10 +708,12 @@ const AiSyncSection: React.FC<AiSyncSectionProps> = ({
 
       <MaybeTooltip side='bottom'>
         <span className='inline-flex self-start'>
-          <button
+          <Button
+            size='lg'
+            variant='outline'
             type='button'
             data-ph-capture-attribute-track-id='run_ai_sync'
-            className='inline-flex h-auto items-center justify-center gap-2 rounded-[10px] border border-border bg-background px-4 py-2 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent disabled:cursor-not-allowed disabled:opacity-50'
+            className='inline-flex items-center justify-center gap-2'
             onClick={() => {
               void handleRunSync();
             }}
@@ -712,9 +721,13 @@ const AiSyncSection: React.FC<AiSyncSectionProps> = ({
             data-track-category='DeskSettings'
             data-track-name='RunAiSync'
           >
-            {syncLoading ? <Loader2 size={14} className='animate-spin' /> : <Sparkles size={14} />}
+            {syncLoading ? (
+              <Loader2 size={14} className='animate-spin size-3.5' />
+            ) : (
+              <Sparkles className='size-3.5' size={14} />
+            )}
             {inCooldown ? 'AI Sync ran recently — wait a few minutes' : 'Run AI Sync'}
-          </button>
+          </Button>
         </span>
       </MaybeTooltip>
     </div>

@@ -178,7 +178,7 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
         </div>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => void loadGuests()}
           data-track-category='workspace-management'
           data-track-name='RELOAD_GUEST_USERS'
@@ -327,6 +327,7 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
 
           <div className='flex gap-3 justify-end pt-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => setRevokeTarget(null)}
               data-track-category='workspace-management'
@@ -336,6 +337,7 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => void confirmRevoke()}
               data-track-category='workspace-management'

@@ -151,6 +151,7 @@ export const OrganizationsTab = (): ReactElement => {
         <div className='flex gap-3 items-center'>
           <h3 className='text-sm font-medium text-foreground flex-1'>Link New Organization</h3>
           <Button
+            size='lg'
             onClick={() => setShowCreateDialog(true)}
             data-track-category='workspace-management'
             data-track-name='OPEN_CREATE_ORG_DIALOG'
@@ -180,11 +181,11 @@ export const OrganizationsTab = (): ReactElement => {
               <Button
                 aria-label='Close create organization dialog'
                 variant='ghost'
-                size='sm'
+                size='icon-sm'
                 onClick={() => setShowCreateDialog(false)}
                 data-track-category='workspace-management'
                 data-track-name='CLOSE_CREATE_ORG_DIALOG'
-                className='size-7 p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
+                className='p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
                 disabled={isCreatingOrg}
               >
                 <X className='size-4' />
@@ -240,7 +241,7 @@ export const OrganizationsTab = (): ReactElement => {
                 onClick={() => setShowCreateDialog(false)}
                 data-track-category='workspace-management'
                 data-track-name='CANCEL_CREATE_ORG'
-                size='sm'
+                size='default'
               >
                 Cancel
               </Button>
@@ -250,7 +251,7 @@ export const OrganizationsTab = (): ReactElement => {
                 data-track-name='CREATE_ORG'
                 disabled={!newOrgName.trim() || isCreatingOrg}
                 className='gap-2'
-                size='sm'
+                size='default'
               >
                 {isCreatingOrg ? (
                   <>
@@ -282,6 +283,7 @@ export const OrganizationsTab = (): ReactElement => {
               />
             </div>
             <Button
+              size='lg'
               onClick={handleAddOrg}
               data-track-category='workspace-management'
               data-track-name='ADD_ORG_TO_WORKSPACE'
@@ -396,6 +398,7 @@ export const OrganizationsTab = (): ReactElement => {
 
           <div className='flex gap-3 justify-end pt-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => {
                 setShowRemoveDialog(false);
@@ -408,6 +411,7 @@ export const OrganizationsTab = (): ReactElement => {
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={confirmRemoveOrg}
               data-track-category='workspace-management'

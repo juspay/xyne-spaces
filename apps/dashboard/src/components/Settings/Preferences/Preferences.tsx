@@ -225,12 +225,14 @@ const QualitySelect: FC<{
         {action}
         <DropdownMenu>
           <DropdownMenuTrigger asChild disabled={disabled}>
-            <button
+            <Button
+              variant='outline'
+              size='default'
               id={id}
               type='button'
               disabled={disabled}
               aria-labelledby={`${id}-label ${id}`}
-              className='flex h-8 min-w-40 items-center justify-between gap-2 rounded-md border border-border bg-background px-2 text-sm text-foreground focus:outline-hidden focus:ring-1 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-background'
+              className='flex min-w-40 items-center justify-between gap-2'
               data-track-category='PREFERENCES'
               data-track-name={id}
             >
@@ -241,7 +243,7 @@ const QualitySelect: FC<{
                 )}
               </span>
               <ChevronDown className='size-3.5 shrink-0 text-muted-foreground' />
-            </button>
+            </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align='end' className='min-w-40'>
             {options.map(option => (
@@ -350,17 +352,19 @@ const NotificationKeywordsCard: FC = () => {
           {keywords.map(keyword => (
             <Badge key={keyword} variant='primary' className='flex items-center gap-1.5 pr-1'>
               <span className='text-xs'>{keyword}</span>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-xs'
                 type='button'
                 onClick={() => removeKeyword(keyword)}
                 data-ph-capture-attribute-track-id='remove_notification_keyword'
-                className='rounded-full p-0.5 transition-colors'
+                className='rounded-full border-0 text-inherit hover:bg-transparent hover:text-inherit dark:hover:bg-transparent'
                 aria-label={`Remove ${keyword}`}
                 data-track-category='PREFERENCES'
                 data-track-name='RemoveNotificationKeyword'
               >
-                <X className='h-3 w-3' />
-              </button>
+                <X className='size-3' />
+              </Button>
             </Badge>
           ))}
         </div>
@@ -557,15 +561,17 @@ const VoiceSection: FC<{ state: PreferencesState }> = ({ state }) => (
           </p>
         </div>
       </div>
-      <button
+      <Button
+        className='text-xs'
+        variant='secondary'
+        size='default'
         type='button'
         onClick={() => state.setIsVoiceModalOpen(true)}
-        className='text-xs px-3 py-1.5 rounded-md bg-muted border border-border text-foreground hover:bg-border transition-colors'
         data-track-category='PREFERENCES'
         data-track-name='OpenVoiceSignatureModal'
       >
         {state.hasVoiceSignature ? 'Update' : 'Set up'}
-      </button>
+      </Button>
     </div>
   </div>
 );
@@ -678,9 +684,10 @@ const CallsSection: FC<{ state: PreferencesState }> = ({ state }) => {
             maxCameraHeight === null && (
               <Tooltip content="Detect your camera's max supported resolution" side='top'>
                 <Button
+                  className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                   type='button'
                   variant='outline'
-                  size='iconSm'
+                  size='icon'
                   disabled={isDetecting}
                   onClick={detectCameraQuality}
                   aria-label='Detect camera quality'
@@ -743,7 +750,7 @@ const CallsSection: FC<{ state: PreferencesState }> = ({ state }) => {
         </div>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           disabled={isDisconnecting}
           onClick={() => void handleDisconnectCalendar()}
           trackId='disconnect_calendar'
@@ -1208,16 +1215,18 @@ const PasswordSection: FC = () => {
               data-track-category='PREFERENCES'
               data-track-name='CurrentPasswordInput'
             />
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               aria-label={showCurrent ? 'Hide current password' : 'Show current password'}
               onClick={() => setShowCurrent(!showCurrent)}
-              className='absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground'
+              className='absolute right-3 top-1/2'
               data-track-category='PREFERENCES'
               data-track-name='ToggleShowCurrentPassword'
             >
               {showCurrent ? <EyeOff className='size-4' /> : <Eye className='size-4' />}
-            </button>
+            </Button>
           </div>
 
           <div className='relative'>
@@ -1230,16 +1239,18 @@ const PasswordSection: FC = () => {
               data-track-category='PREFERENCES'
               data-track-name='NewPasswordInput'
             />
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               aria-label={showNew ? 'Hide new password' : 'Show new password'}
               onClick={() => setShowNew(!showNew)}
-              className='absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground'
+              className='absolute right-3 top-1/2'
               data-track-category='PREFERENCES'
               data-track-name='ToggleShowNewPassword'
             >
               {showNew ? <EyeOff className='size-4' /> : <Eye className='size-4' />}
-            </button>
+            </Button>
           </div>
 
           <div className='relative'>
@@ -1252,16 +1263,18 @@ const PasswordSection: FC = () => {
               data-track-category='PREFERENCES'
               data-track-name='ConfirmPasswordInput'
             />
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               aria-label={showConfirm ? 'Hide password confirmation' : 'Show password confirmation'}
               onClick={() => setShowConfirm(!showConfirm)}
-              className='absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground'
+              className='absolute right-3 top-1/2'
               data-track-category='PREFERENCES'
               data-track-name='ToggleShowConfirmPassword'
             >
               {showConfirm ? <EyeOff className='size-4' /> : <Eye className='size-4' />}
-            </button>
+            </Button>
           </div>
 
           {error && <p className='text-sm text-destructive'>{error}</p>}
@@ -1269,6 +1282,7 @@ const PasswordSection: FC = () => {
         </div>
 
         <Button
+          size='lg'
           onClick={() => void handleSubmit()}
           disabled={isSubmitting || !currentPassword || !newPassword || !confirmPassword}
           className='w-full'
@@ -1342,9 +1356,10 @@ const DeveloperSection: FC<{ state: PreferencesState }> = ({ state }) => {
 
         {detectReactNativeWebView() && (
           <Button
+            size='xl'
             type='button'
             variant='outline'
-            className='w-full rounded-3xl h-[44px] border-border'
+            className='w-full rounded-3xl border-border'
             onClick={() => reactNativeBridge.requestNativeShell('profile_menu')}
             data-track-category='PREFERENCES'
             data-track-name='RequestNativeShell'
@@ -1368,26 +1383,30 @@ const DeveloperSection: FC<{ state: PreferencesState }> = ({ state }) => {
         <div className='text-xs flex flex-col gap-1.5 text-muted-foreground p-3 rounded-lg border border-border bg-muted/30'>
           <div>Version: {__APP_VERSION__}</div>
           {logger.zeroClientId && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={() => state.copyClientId(logger.zeroClientId!, 'Client ID')}
-              className='flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer text-left'
+              className='justify-start flex items-center gap-1 text-left'
               data-track-category='PREFERENCES'
               data-track-name='CopyClientId'
             >
               <span>Client ID: {logger.zeroClientId}</span>
               <Copy className='size-3' />
-            </button>
+            </Button>
           )}
           {logger.zeroClientGroupId && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={() => state.copyClientId(logger.zeroClientGroupId!, 'Client Group ID')}
-              className='flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer text-left'
+              className='justify-start flex items-center gap-1 text-left'
               data-track-category='PREFERENCES'
               data-track-name='CopyClientGroupId'
             >
               <span>Client Group ID: {logger.zeroClientGroupId}</span>
               <Copy className='size-3' />
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -1796,21 +1815,22 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
           <div className='flex flex-col w-full bg-background'>
             <div className='sticky top-0 z-10 bg-background p-4 flex items-center justify-between gap-3 border-b border-border'>
               {activeSection !== null ? (
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-xs'
                   onClick={() => setActiveSection(null)}
-                  className='p-1 rounded-md hover:bg-muted transition-colors'
                   aria-label='Back to preferences list'
                   data-track-category='PREFERENCES'
                   data-track-name='BackToList'
                 >
                   <ChevronLeft className='size-5 text-muted-foreground' />
-                </button>
+                </Button>
               ) : (
                 <h1 className='text-lg font-semibold text-foreground'>Preferences</h1>
               )}
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={onClose}
                 className='p-2! border border-border rounded-md hover:bg-accent'
                 title='Close'
@@ -1877,15 +1897,16 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
           <div className='flex flex-col h-[75vh]'>
             <div className='flex items-center justify-between px-4 py-3 border-b border-border shrink-0'>
               <p className='text-base font-semibold text-foreground'>Preferences</p>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 onClick={onClose}
-                className='p-1.5 rounded-md hover:bg-muted transition-colors'
                 aria-label='Close preferences'
                 data-track-category='PREFERENCES'
                 data-track-name='Close'
               >
                 <X className='size-4 text-muted-foreground' />
-              </button>
+              </Button>
             </div>
 
             <div className='flex flex-1 overflow-hidden'>

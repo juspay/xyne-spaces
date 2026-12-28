@@ -1139,7 +1139,9 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                 <div className='text-sm font-medium text-foreground'>
                   Google Play applications <span className='text-muted-foreground'>*</span>
                 </div>
-                <button
+                <Button
+                  variant='link'
+                  size='inline'
                   type='button'
                   onClick={() =>
                     setGooglePlayApplications(applications => [
@@ -1148,13 +1150,13 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                     ])
                   }
                   disabled={googlePlayApplications.length >= 20}
-                  className='inline-flex items-center gap-1 text-sm text-primary hover:text-primary/80 disabled:cursor-not-allowed disabled:opacity-50'
+                  className='inline-flex items-center gap-1'
                   data-track-category='ADD_CHANNEL_FORM'
                   data-track-name='ADD_GOOGLE_PLAY_APPLICATION'
                 >
                   <Plus className='size-4' />
                   Add application
-                </button>
+                </Button>
               </div>
               {googlePlayApplications.map((application, index) => {
                 const duplicatePackage =
@@ -1176,7 +1178,9 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                         Application {index + 1}
                       </span>
                       {googlePlayApplications.length > 1 && (
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='icon-xs'
                           type='button'
                           onClick={() =>
                             setGooglePlayApplications(applications =>
@@ -1185,13 +1189,12 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                               ),
                             )
                           }
-                          className='text-muted-foreground hover:text-destructive'
                           aria-label={`Remove application ${index + 1}`}
                           data-track-category='ADD_CHANNEL_FORM'
                           data-track-name='REMOVE_GOOGLE_PLAY_APPLICATION'
                         >
                           <Trash2 className='size-4' />
-                        </button>
+                        </Button>
                       )}
                     </div>
                     <div className='space-y-2'>
@@ -1299,7 +1302,9 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                 <div className='text-sm font-medium text-foreground'>
                   Bundle IDs <span className='text-muted-foreground'>*</span>
                 </div>
-                <button
+                <Button
+                  variant='link'
+                  size='inline'
                   type='button'
                   onClick={() =>
                     setAppStoreApplications(applications => [
@@ -1308,13 +1313,13 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                     ])
                   }
                   disabled={appStoreApplications.length >= 20}
-                  className='inline-flex items-center gap-1 text-sm text-primary hover:text-primary/80 disabled:cursor-not-allowed disabled:opacity-50'
+                  className='inline-flex items-center gap-1'
                   data-track-category='ADD_CHANNEL_FORM'
                   data-track-name='ADD_APP_STORE_APPLICATION'
                 >
                   <Plus className='size-4' />
                   Add application
-                </button>
+                </Button>
               </div>
               {appStoreApplications.map((application, index) => {
                 const duplicateBundleId =
@@ -1355,7 +1360,9 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                       )}
                     </div>
                     {appStoreApplications.length > 1 && (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='icon-xs'
                         type='button'
                         onClick={() =>
                           setAppStoreApplications(applications =>
@@ -1364,13 +1371,13 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                             ),
                           )
                         }
-                        className='mt-2 text-muted-foreground hover:text-destructive'
+                        className='mt-2'
                         aria-label={`Remove application ${index + 1}`}
                         data-track-category='ADD_CHANNEL_FORM'
                         data-track-name='REMOVE_APP_STORE_APPLICATION'
                       >
                         <Trash2 className='size-4' />
-                      </button>
+                      </Button>
                     )}
                   </div>
                 );
@@ -1765,7 +1772,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
         {onCancel && (
           <Button
             variant='outline'
-            size='default'
+            size='lg'
             type='button'
             onClick={e => {
               e.preventDefault();
@@ -1785,14 +1792,11 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
           <span className={cn('inline-flex', isSubmitDisabled && 'cursor-not-allowed')}>
             <Button
               variant='default'
-              size='default'
+              size='lg'
               loading={loading || false}
               type='submit'
               disabled={isSubmitDisabled}
-              className={cn(
-                'bg-action-primary text-action-primary-foreground disabled:opacity-50',
-                isSubmitDisabled && 'pointer-events-none',
-              )}
+              className={cn('disabled:opacity-50', isSubmitDisabled && 'pointer-events-none')}
               data-testid='create-channel-button'
               trackId={mode === 'promote' ? 'promote_group_dm_to_channel' : 'create_channel'}
               data-track-category='ADD_CHANNEL_FORM'

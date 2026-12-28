@@ -73,6 +73,7 @@ export default function ApproveDeviceScreen(): ReactElement {
         <p>Sign in to Spaces in this browser, then come back to this tab and continue.</p>
         <div className='flex gap-2'>
           <Button
+            size='lg'
             onClick={() => window.open('/auth', '_blank', 'noopener')}
             data-track-category='ask-ai'
             data-track-name='CLAW_APPROVE_APP_SIGN_IN'
@@ -80,6 +81,7 @@ export default function ApproveDeviceScreen(): ReactElement {
             Sign in
           </Button>
           <Button
+            size='lg'
             variant='outline'
             onClick={() => window.location.reload()}
             data-track-category='ask-ai'
@@ -163,6 +165,7 @@ export default function ApproveDeviceScreen(): ReactElement {
           </p>
         )}
         <Button
+          size='lg'
           type='submit'
           disabled={state === 'approving' || code.trim().length < 8}
           data-track-category='ask-ai'
@@ -171,6 +174,7 @@ export default function ApproveDeviceScreen(): ReactElement {
           {state === 'approving' ? 'Waiting for your passkey…' : 'Approve with passkey'}
         </Button>
         <Button
+          size='lg'
           type='button'
           variant='outline'
           disabled={state === 'approving'}

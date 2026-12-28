@@ -172,7 +172,7 @@ export const AppStoreDeskIntegrationCard = ({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   loading={appAction === connectionAction}
                   disabled={appAction !== null}
                   onClick={() => void handleAppConnection(app.id, !app.isActive)}
@@ -192,7 +192,7 @@ export const AppStoreDeskIntegrationCard = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => {
             setBundleIdRows([createBundleIdRow()]);
             setShowAddApps(true);
@@ -206,7 +206,7 @@ export const AppStoreDeskIntegrationCard = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => setShowRotateKey(true)}
           data-track-category='app-store-desk-integration'
           data-track-name='rotate-app-store-key'
@@ -240,37 +240,42 @@ export const AppStoreDeskIntegrationCard = ({
                 autoComplete='off'
               />
               {bundleIdRows.length > 1 && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon'
                   type='button'
                   onClick={() =>
                     setBundleIdRows(rows => rows.filter((_, rowIndex) => rowIndex !== index))
                   }
-                  className='mt-2 text-muted-foreground hover:text-destructive'
+                  className='mt-2'
                   aria-label={`Remove bundle ID ${index + 1}`}
                   data-track-category='app-store-desk-integration'
                   data-track-name='remove-app-store-bundle-id'
                 >
-                  <Trash2 size={14} />
-                </button>
+                  <Trash2 className='size-3.5' size={14} />
+                </Button>
               )}
             </div>
           ))}
-          <button
+          <Button
+            variant='link'
+            size='inline'
             type='button'
             onClick={() => setBundleIdRows(rows => [...rows, createBundleIdRow()])}
             data-track-category='app-store-desk-integration'
             data-track-name='add-app-store-bundle-id'
             disabled={bundleIdRows.length >= 20}
-            className='inline-flex items-center gap-1 self-start text-sm text-primary hover:text-primary/80 disabled:cursor-not-allowed disabled:opacity-50'
+            className='inline-flex items-center gap-1 self-start'
           >
-            <Plus size={14} />
+            <Plus className='size-3.5' size={14} />
             Add another
-          </button>
+          </Button>
           <div className='flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={() => setShowAddApps(false)}>
+            <Button size='lg' type='button' variant='outline' onClick={() => setShowAddApps(false)}>
               Cancel
             </Button>
             <Button
+              size='lg'
               type='button'
               loading={isBusy}
               disabled={!canAddApps}
@@ -313,10 +318,11 @@ export const AppStoreDeskIntegrationCard = ({
             className='w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-2 focus:ring-ring'
           />
           <div className='flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={closeRotateKey}>
+            <Button size='lg' type='button' variant='outline' onClick={closeRotateKey}>
               Cancel
             </Button>
             <Button
+              size='lg'
               type='button'
               loading={isBusy}
               disabled={!canRotateKey}

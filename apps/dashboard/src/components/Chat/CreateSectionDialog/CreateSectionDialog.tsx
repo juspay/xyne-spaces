@@ -220,16 +220,18 @@ export const CreateSectionDialog = ({
     <form onSubmit={handleSubmit} className='space-y-4 p-4' data-testid='create-section-dialog'>
       <div className='flex items-start justify-between gap-2'>
         <div className='text-xl font-medium text-foreground'>Create a section</div>
-        <button
+        <Button
+          variant='ghost'
+          size='icon-xs'
           type='button'
           onClick={onClose}
           aria-label='Close'
           data-track-category='CHAT_SIDEBAR'
           data-track-name='CLOSE_CREATE_SECTION'
-          className='-mr-1 -mt-1 shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='-mr-1 -mt-1 shrink-0'
         >
           <X className='size-5' />
-        </button>
+        </Button>
       </div>
 
       {onUseSuggestions && (
@@ -342,7 +344,7 @@ export const CreateSectionDialog = ({
       </div>
 
       <div className='flex items-center justify-end gap-3 pt-2'>
-        <Button type='button' variant='outline' size='default' onClick={onClose}>
+        <Button type='button' variant='outline' size='lg' onClick={onClose}>
           Cancel
         </Button>
         <Tooltip content={nameError ?? ''} side='top' {...(!nameError && { open: false })}>
@@ -350,7 +352,7 @@ export const CreateSectionDialog = ({
             <Button
               type='submit'
               variant='default'
-              size='default'
+              size='lg'
               trackId='create_section'
               disabled={!!nameError}
               className={cn(!!nameError && 'pointer-events-none')}

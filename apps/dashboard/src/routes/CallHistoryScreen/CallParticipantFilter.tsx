@@ -67,6 +67,7 @@ export function CallParticipantFilter({
   if (options.length === 0) {
     return (
       <Button
+        size='lg'
         type='button'
         variant='outline'
         disabled
@@ -95,6 +96,7 @@ export function CallParticipantFilter({
       className={LIST_INHERITS_POPOVER_CLASS_NAME}
       trigger={
         <Button
+          size='lg'
           type='button'
           variant='outline'
           className={cn(

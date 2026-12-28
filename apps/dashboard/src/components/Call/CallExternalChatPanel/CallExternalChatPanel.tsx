@@ -19,7 +19,7 @@ export function CallExternalChatPanel({ callExternalId }: CallExternalChatPanelP
       <div className='bg-background border-b border-border p-2 md:p-4 flex items-center gap-2'>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={() => void navigate(-1)}
           aria-label='Go back'
           data-track-category='CALLS'

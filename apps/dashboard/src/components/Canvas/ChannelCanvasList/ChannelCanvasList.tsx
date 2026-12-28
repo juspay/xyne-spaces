@@ -37,6 +37,7 @@ import {
   ChannelCanvasMoveDndProvider,
   DraggableChannelCanvas,
 } from './ChannelCanvasMoveDnd';
+import { Button } from '@/components/ui/Button';
 
 type FilterTab = 'all' | 'created_by_me' | 'shared';
 
@@ -418,8 +419,10 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
                               </span>
                             </button>
                             {onCreateCanvasInFolder && (
-                              <button
-                                className='p-1 opacity-70 group-hover:opacity-100 hover:bg-muted rounded transition-all disabled:opacity-40'
+                              <Button
+                                variant='ghost'
+                                size='icon-xs'
+                                className='opacity-70 group-hover:opacity-100'
                                 onClick={() => onCreateCanvasInFolder(folderGroup.folder)}
                                 disabled={isCreatingCanvas}
                                 title='Create canvas in folder'
@@ -429,13 +432,15 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
                                 data-track-category='CANVAS'
                                 data-track-name='Create_Canvas_In_Channel_Folder'
                               >
-                                <Plus className='w-4 h-4 text-muted-foreground' />
-                              </button>
+                                <Plus className='size-4 w-4 h-4 text-muted-foreground' />
+                              </Button>
                             )}
                             {canDeleteFolder && (
-                              <button
+                              <Button
+                                variant='destructive'
+                                size='icon-xs'
                                 type='button'
-                                className='p-1 opacity-70 group-hover:opacity-100 hover:bg-muted rounded transition-all text-destructive disabled:opacity-40'
+                                className='opacity-70 group-hover:opacity-100'
                                 onClick={event => {
                                   event.stopPropagation();
                                   onDeleteFolder(folderGroup.folder, folderCanvasCount);
@@ -448,7 +453,7 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
                                 data-track-name='DELETE_CHANNEL_CANVAS_FOLDER'
                               >
                                 <Trash2 className='size-4' />
-                              </button>
+                              </Button>
                             )}
                           </div>
                         )}

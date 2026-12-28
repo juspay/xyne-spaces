@@ -171,6 +171,7 @@ export function AgentBehaviourTabV2({
             {editable && remindersDirty && (
               <div className='flex items-center justify-end gap-3'>
                 <Button
+                  size='lg'
                   variant='ghost'
                   onClick={() => setReminders(behaviour.promptInjection)}
                   disabled={busy}

@@ -121,9 +121,9 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
           <Button
             aria-label='Close assignment availability dialog'
             variant='ghost'
-            size='sm'
+            size='icon-sm'
             onClick={onClose}
-            className='size-7 p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
+            className='p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
             data-track-category='App_Sidebar_Update_Assignment_Status_Modal'
             data-track-name='Close_Assignment_Modal'
           >
@@ -211,6 +211,7 @@ export const UpdateAssignmentStatusModal: React.FC<UpdateAssignmentStatusModalPr
         {/* Action Buttons */}
         <div className='flex gap-3 pt-2'>
           <Button
+            size='lg'
             variant='ghost'
             onClick={onClose}
             className='text-foreground hover:bg-muted'

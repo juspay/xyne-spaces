@@ -369,15 +369,17 @@ export const CallCard = ({
                 isMobile ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='icon-sm'
                         aria-label={`More actions for ${call.title || 'call'}`}
-                        className='size-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent'
+                        className='flex items-center justify-center'
                         onClick={e => e.stopPropagation()}
                         data-track-category='CALLS'
                         data-track-name='call-more-options'
                       >
                         <MoreVertical className='size-4' />
-                      </button>
+                      </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align='end' className='rounded-xl p-1.5 w-48 shadow-xs'>
                       <DropdownMenuItem
@@ -438,7 +440,9 @@ export const CallCard = ({
                           !isUserChannelMember || !handleGotoTranscript ? 'cursor-not-allowed' : ''
                         }
                       >
-                        <button
+                        <Button
+                          variant='outline'
+                          size='icon-sm'
                           aria-label='Go to call message'
                           onClick={e => {
                             e.stopPropagation();
@@ -447,10 +451,10 @@ export const CallCard = ({
                           disabled={!isUserChannelMember || !handleGotoTranscript}
                           data-track-category='CALLS'
                           data-track-name='goto-call-message'
-                          className='size-7 flex items-center justify-center border border-border rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-50 disabled:pointer-events-none'
+                          className='flex items-center justify-center'
                         >
                           <MessageSquare className='size-4' />
-                        </button>
+                        </Button>
                       </span>
                     </Tooltip>
                     <Tooltip
@@ -458,7 +462,9 @@ export const CallCard = ({
                       delayDuration={300}
                     >
                       <span className={!hasTranscript ? 'cursor-not-allowed' : ''}>
-                        <button
+                        <Button
+                          variant='outline'
+                          size='icon-sm'
                           aria-label='Download transcript'
                           onClick={e => {
                             e.stopPropagation();
@@ -467,15 +473,17 @@ export const CallCard = ({
                           disabled={!hasTranscript}
                           data-track-category='CALLS'
                           data-track-name='download-transcript'
-                          className='size-7 flex items-center justify-center border border-border rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-50 disabled:pointer-events-none'
+                          className='flex items-center justify-center'
                         >
                           <Download className='size-4' />
-                        </button>
+                        </Button>
                       </span>
                     </Tooltip>
                     {onViewExternalChat && (
                       <Tooltip content='View External Chat' delayDuration={300}>
-                        <button
+                        <Button
+                          variant='outline'
+                          size='icon-sm'
                           aria-label='View external chat'
                           onClick={e => {
                             e.stopPropagation();
@@ -483,14 +491,16 @@ export const CallCard = ({
                           }}
                           data-track-category='CALLS'
                           data-track-name='view-external-chat'
-                          className='size-7 flex items-center justify-center border border-border rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent'
+                          className='flex items-center justify-center'
                         >
                           <ArrowUpRight className='size-4' />
-                        </button>
+                        </Button>
                       </Tooltip>
                     )}
                     <Tooltip content='Start Call' delayDuration={300}>
-                      <button
+                      <Button
+                        variant='outline'
+                        size='icon-sm'
                         aria-label='Start call'
                         onClick={e => {
                           e.stopPropagation();
@@ -503,10 +513,10 @@ export const CallCard = ({
                           callId: call.externalId,
                           callStatus: call.status,
                         })}
-                        className='size-7 flex items-center justify-center border border-border rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent'
+                        className='flex items-center justify-center'
                       >
                         <PhoneDefault size={16} />
-                      </button>
+                      </Button>
                     </Tooltip>
                   </div>
                 )
@@ -516,8 +526,8 @@ export const CallCard = ({
                     <Button
                       aria-label={`More actions for ${call.title || 'call'}`}
                       variant='ghost'
-                      size='icon'
-                      className='size-7 text-muted-foreground hover:text-foreground'
+                      size='icon-sm'
+                      className='text-muted-foreground hover:text-foreground'
                       onClick={e => e.stopPropagation()}
                       data-track-category='CALLS'
                       data-track-name='call-more-options'
@@ -579,9 +589,9 @@ export const CallCard = ({
                         data-track-category='CALLS'
                         data-track-name='GOTO_TRANSCRIPT'
                         variant='outline'
-                        size='icon'
+                        size='icon-sm'
                         disabled={!isUserChannelMember || !handleGotoTranscript}
-                        className='size-7'
+                        className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                       >
                         <MessageSquare className='size-3.5 text-muted-foreground' />
                       </Button>
@@ -598,9 +608,9 @@ export const CallCard = ({
                         data-track-category='CALLS'
                         data-track-name='DOWNLOAD_TRANSCRIPT'
                         variant='outline'
-                        size='icon'
+                        size='icon-sm'
                         disabled={!hasTranscript}
-                        className='size-7'
+                        className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                       >
                         <Download className='size-3.5 text-muted-foreground' />
                       </Button>
@@ -612,8 +622,7 @@ export const CallCard = ({
                         aria-label='View external chat'
                         onClick={onViewExternalChat}
                         variant='outline'
-                        size='icon'
-                        className='size-7'
+                        size='icon-sm'
                         data-track-category='CALLS'
                         data-track-name='view-external-chat'
                       >
@@ -629,32 +638,22 @@ export const CallCard = ({
               !isMeetNotetakerCall(call) &&
               (!isRecentCall || isActiveState || isCallJoinable) && (
                 <Button
+                  size={isActiveState || isCallJoinable ? 'default' : 'sm'}
                   onClick={e => {
                     e.stopPropagation();
                     onCallClick();
                   }}
                   data-track-category='CALLS'
                   data-track-name='OPEN_CALL'
-                  variant='outline'
+                  variant={isActiveState ? 'default' : 'outline'}
                   data-testid='call-join-button'
                   className={cn(
-                    isActiveState
-                      ? 'bg-background ring-1 ring-border border-status-success hover:bg-card rounded-lg h-8'
-                      : isCallJoinable
-                        ? 'bg-background border-border hover:bg-card rounded-lg h-8'
-                        : 'size-7',
+                    !(isActiveState || isCallJoinable) && 'w-7',
                     'gap-1.5 items-center',
                   )}
                 >
                   {(isActiveState || isCallJoinable) && (
-                    <span
-                      className={cn(
-                        'font-medium text-sm',
-                        isActiveState
-                          ? 'text-status-success hover:text-status-success'
-                          : 'text-foreground',
-                      )}
-                    >
+                    <span className='font-medium text-sm'>
                       {hasCurrentUserJoined ? 'Switch' : 'Join Now'}
                     </span>
                   )}

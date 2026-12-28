@@ -262,7 +262,7 @@ export function AutoLabelWizard({
             <Button
               type='button'
               variant='ghost'
-              size='iconSm'
+              size='icon'
               className='mt-0.5'
               onClick={() => setView('create')}
               data-track-category='xyne-desk'
@@ -289,7 +289,7 @@ export function AutoLabelWizard({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={() => setView('rules')}
               data-track-category='xyne-desk'
               data-track-name='auto-label-manage-rules'
@@ -454,10 +454,12 @@ export function AutoLabelWizard({
                 );
               })}
               {canCreateLabel && (
-                <button
+                <Button
+                  size='default'
+                  variant='ghost'
                   type='button'
                   onClick={() => selectNewLabel(labelSearch.trim())}
-                  className='flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-foreground hover:bg-accent/50'
+                  className='justify-start flex items-center gap-2 text-left'
                   data-track-category='xyne-desk'
                   data-track-name='auto-label-create-new'
                 >
@@ -466,7 +468,7 @@ export function AutoLabelWizard({
                     style={{ backgroundColor: colorForName(labelSearch.trim()) }}
                   />
                   Create “{labelSearch.trim()}”
-                </button>
+                </Button>
               )}
               {filteredLabels.length === 0 && !canCreateLabel && (
                 <div className='px-2 py-3 text-xs text-muted-foreground'>
@@ -529,7 +531,7 @@ export function AutoLabelWizard({
             <Button
               type='button'
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => onOpenChange(false)}
               data-track-category='xyne-desk'
               data-track-name='auto-label-rules-close'
@@ -538,7 +540,7 @@ export function AutoLabelWizard({
             </Button>
             <Button
               type='button'
-              size='sm'
+              size='default'
               onClick={() => setView('create')}
               data-track-category='xyne-desk'
               data-track-name='auto-label-new-rule'
@@ -551,7 +553,7 @@ export function AutoLabelWizard({
           <Button
             type='button'
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={() => (step === 'label' ? setStep('filters') : onOpenChange(false))}
             data-track-category='xyne-desk'
             data-track-name='auto-label-wizard-back'
@@ -562,7 +564,7 @@ export function AutoLabelWizard({
         {view === 'create' && step === 'filters' ? (
           <Button
             type='button'
-            size='sm'
+            size='default'
             disabled={!canProceedFilters}
             onClick={() => setStep('label')}
             data-track-category='xyne-desk'
@@ -573,7 +575,7 @@ export function AutoLabelWizard({
         ) : view === 'create' ? (
           <Button
             type='button'
-            size='sm'
+            size='default'
             disabled={!canSave || saveMutation.isPending}
             onClick={() => saveMutation.mutate()}
             trackId='create_auto_label_rule'

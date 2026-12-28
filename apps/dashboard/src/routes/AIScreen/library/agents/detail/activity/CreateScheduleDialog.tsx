@@ -79,6 +79,7 @@ export function CreateScheduleDialog({
       footer={
         <>
           <Button
+            size='lg'
             variant='ghost'
             onClick={() => onOpenChange(false)}
             disabled={saving}

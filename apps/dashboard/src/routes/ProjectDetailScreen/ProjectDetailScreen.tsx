@@ -360,6 +360,7 @@ const ProjectDetailScreen = (): ReactElement => {
         <div className='text-center'>
           <p className='text-muted-foreground mb-4'>Invalid project ID</p>
           <Button
+            size='lg'
             variant='default'
             onClick={() => void navigate(backTo.path)}
             data-track-category='ProjectDetail'
@@ -421,6 +422,7 @@ const ProjectDetailScreen = (): ReactElement => {
         <div className='text-center'>
           <p className='text-muted-foreground mb-4'>Project not found</p>
           <Button
+            size='lg'
             variant='default'
             onClick={() => void navigate(backTo.path)}
             data-track-category='ProjectDetail'
@@ -438,16 +440,18 @@ const ProjectDetailScreen = (): ReactElement => {
       <div className='flex-1 overflow-auto p-8'>
         <div className='max-w-7xl mx-auto'>
           {/* Header with Back Button */}
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => void navigate(backTo.path)}
-            className='flex items-center gap-2 text-muted-foreground hover:text-foreground mb-6 transition-colors'
+            className='flex items-center gap-2 mb-6'
             data-track-category='ProjectDetail'
             data-track-name='BackToProjects'
           >
-            <ArrowLeft size={20} />
+            <ArrowLeft className='size-5' size={20} />
             <span>{backTo.label}</span>
-          </button>
+          </Button>
 
           {/* Project Details Section */}
           <div className='bg-background rounded-lg shadow-xs border border-border p-6 mb-8'>
@@ -463,6 +467,7 @@ const ProjectDetailScreen = (): ReactElement => {
               </div>
               <div className='flex gap-2'>
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={() => setShowEditProjectModal(true)}
                   data-track-category='ProjectDetail'
@@ -513,6 +518,7 @@ const ProjectDetailScreen = (): ReactElement => {
                 </h2>
                 {activeTab === 'boards' && !fromReleaseManager && (
                   <Button
+                    size='lg'
                     variant='default'
                     onClick={() => setShowBoardTypeChooser(true)}
                     data-track-category='ProjectDetail'
@@ -524,6 +530,7 @@ const ProjectDetailScreen = (): ReactElement => {
                 )}
                 {fromReleaseManager && activeTab === 'release' && (
                   <Button
+                    size='lg'
                     variant='default'
                     onClick={openConnectRepository}
                     data-track-category='ProjectDetail'
@@ -535,6 +542,8 @@ const ProjectDetailScreen = (): ReactElement => {
                 )}
                 {fromReleaseManager && activeTab === 'releases' && canCreateRelease && (
                   <Button
+                    size='lg'
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     variant='default'
                     disabled={!releaseChannelId}
                     title={releaseChannelId ? undefined : 'Configure a repository first'}
@@ -547,7 +556,7 @@ const ProjectDetailScreen = (): ReactElement => {
                   </Button>
                 )}
                 {!fromReleaseManager && activeTab === 'repos' && (
-                  <Button onClick={() => setShowAddRepositoryModal(true)}>
+                  <Button size='lg' onClick={() => setShowAddRepositoryModal(true)}>
                     <GitBranch size={16} /> Add Repository
                   </Button>
                 )}
@@ -633,7 +642,7 @@ const ProjectDetailScreen = (): ReactElement => {
                                 </span>
                                 <Button
                                   variant='outline'
-                                  size='sm'
+                                  size='default'
                                   onClick={e => {
                                     e.stopPropagation();
                                     openRepositoryConfig(repo.mainBoardId);
@@ -688,7 +697,7 @@ const ProjectDetailScreen = (): ReactElement => {
                                         </div>
                                         <Button
                                           variant='outline'
-                                          size='sm'
+                                          size='default'
                                           onClick={() => openServiceConfig(service.boardId)}
                                           data-track-category='ProjectDetail'
                                           data-track-name='EditServiceConfig'
@@ -703,7 +712,7 @@ const ProjectDetailScreen = (): ReactElement => {
                                   </div>
                                   <Button
                                     variant='ghost'
-                                    size='sm'
+                                    size='default'
                                     className='mt-2 text-primary'
                                     onClick={() => openAddService(repo.mainBoardId)}
                                     data-track-category='ProjectDetail'

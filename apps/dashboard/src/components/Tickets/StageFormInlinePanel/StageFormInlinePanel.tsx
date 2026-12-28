@@ -175,6 +175,7 @@ export const StageFormInlinePanel: React.FC<StageFormInlinePanelProps> = ({
         }
       >
         <Button
+          size='lg'
           variant='outline'
           className={embedded ? 'flex-1' : undefined}
           onClick={() => void handleSave()}
@@ -199,6 +200,7 @@ export const StageFormInlinePanel: React.FC<StageFormInlinePanelProps> = ({
           }
         >
           <Button
+            size='lg'
             className={embedded ? 'flex-1' : undefined}
             onClick={() => void handleMove()}
             disabled={!canMove || isMoving || isSaving || isUploadingDocs || conflict.isConfirming}
@@ -226,16 +228,18 @@ export const StageFormInlinePanel: React.FC<StageFormInlinePanelProps> = ({
   );
   const editAction = (
     <Tooltip content='Edit submitted form'>
-      <button
+      <Button
+        variant='ghost'
+        size='icon'
         type='button'
         onClick={() => setIsEditing(true)}
-        className='inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+        className='inline-flex shrink-0 items-center justify-center'
         aria-label='Edit submitted form'
         data-track-category='Tickets'
         data-track-name='EditSubmittedInlineStageForm'
       >
-        <Pencil size={15} />
-      </button>
+        <Pencil className='size-[15px]' size={15} />
+      </Button>
     </Tooltip>
   );
   const headerActions =

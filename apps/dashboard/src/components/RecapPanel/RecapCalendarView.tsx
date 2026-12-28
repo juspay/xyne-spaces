@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { useMemo } from 'react';
 import { format, subDays } from 'date-fns';
 import { Calendar } from '../ui/Calendar';
+import { Button } from '@/components/ui/Button';
 
 interface RecapCalendarViewProps {
   onDateSelect: (dateStr: string | null) => void;
@@ -47,15 +48,17 @@ export function RecapCalendarView({
       {/* Header with close button */}
       <div className='flex items-center justify-between px-4 py-2 bg-background border-b border-border'>
         <span className='text-xs font-semibold text-foreground'>Select Date</span>
-        <button
+        <Button
+          className='px-2 py-1 text-xs'
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={onClose}
-          className='text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded hover:bg-accent transition-colors'
           data-track-category='RECAP_CALENDAR'
           data-track-name='CloseCalendar'
         >
           Close
-        </button>
+        </Button>
       </div>
 
       {/* Calendar using react-day-picker */}

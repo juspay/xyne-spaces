@@ -294,15 +294,16 @@ const RCADetailScreen = () => {
         <div className='flex flex-col items-center justify-center h-full text-muted-foreground gap-3'>
           <ClipboardCheck className='h-12 w-12 text-muted' />
           <p className='text-sm'>RCA not found.</p>
-          <button
+          <Button
+            size='lg'
+            variant='outline'
             type='button'
-            className='px-4 py-2 border rounded-lg text-sm hover:bg-muted'
             onClick={() => void navigate('/rca')}
             data-track-category='RCA'
             data-track-name='BackToRCAListFromNotFound'
           >
             Back to list
-          </button>
+          </Button>
         </div>
       );
     }
@@ -412,6 +413,7 @@ const RCADetailScreen = () => {
           <p className='mt-2 text-sm text-muted-foreground'>{confirmDialog.message}</p>
           <div className='mt-6 flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => closeConfirmDialog(false)}
@@ -421,6 +423,7 @@ const RCADetailScreen = () => {
               Skip Save
             </Button>
             <Button
+              size='lg'
               type='button'
               onClick={() => closeConfirmDialog(true)}
               data-track-category='RCA'
@@ -441,15 +444,16 @@ const RCADetailScreen = () => {
               </p>
             </div>
             <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
-              <button
+              <Button
+                size='lg'
+                variant='outline'
                 type='button'
-                className='px-3 py-1.5 border rounded-lg text-sm hover:bg-muted'
                 onClick={() => void navigate('/rca')}
                 data-track-category='RCA'
                 data-track-name='BackToRCAListFromWorkspace'
               >
                 Back to list
-              </button>
+              </Button>
             </div>
           </div>
         </div>

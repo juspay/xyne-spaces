@@ -190,6 +190,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
       {!folderOnly && (
         <div className='flex justify-between'>
           <Button
+            size='lg'
             variant='outline'
             onClick={e => {
               e.stopPropagation();

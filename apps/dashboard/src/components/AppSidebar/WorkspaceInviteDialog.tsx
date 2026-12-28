@@ -7,6 +7,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { getInviteButtonLabel, useBulkInvite } from '../../hooks/useBulkInvite';
 import { InviteEmailField } from '../ui/InviteEmailField/InviteEmailField';
 
+import { Button } from '@/components/ui/Button';
 interface WorkspaceInviteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -82,16 +83,18 @@ const EmailInviteForm = ({ workspaceId, onDone }: EmailInviteFormProps): ReactEl
         ) : (
           <span />
         )}
-        <button
+        <Button
+          variant='default'
+          size='xl'
           type='submit'
           data-ph-capture-attribute-track-id='invite_workspace_member'
           disabled={invite.isInviting}
-          className='h-10 shrink-0 rounded-[12px] bg-[#ff6368] px-5 text-[15px] font-semibold text-white tabular-nums transition-[background-color,transform] duration-150 hover:bg-[#f2555b] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-70'
+          className='transition-[background-color,transform] duration-150 font-semibold text-[15px] shrink-0'
           data-track-category='WorkspaceInviteDialog'
           data-track-name='InviteByEmail'
         >
           {getInviteButtonLabel(invite, invite.isFinished ? 'Done' : 'Invite')}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -120,16 +123,18 @@ export const WorkspaceInviteDialog = ({
           <h2 className='text-[20px] font-semibold leading-tight tracking-normal text-foreground'>
             Invite people to Workspace
           </h2>
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             aria-label='Close invite dialog'
             onClick={() => handleOpenChange(false)}
-            className='-mr-1 flex size-6 items-center justify-center rounded-md text-[30px] font-light leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+            className='text-[30px] -mr-1 flex items-center justify-center'
             data-track-category='WorkspaceInviteDialog'
             data-track-name='Close'
           >
             &times;
-          </button>
+          </Button>
         </div>
 
         <EmailInviteForm workspaceId={workspaceId} onDone={() => handleOpenChange(false)} />

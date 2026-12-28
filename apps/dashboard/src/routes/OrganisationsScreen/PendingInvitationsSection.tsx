@@ -112,7 +112,7 @@ export const PendingInvitationsSection = ({
         </div>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => void loadInvitations()}
           data-track-category='Organisations'
           data-track-name='RELOAD_PENDING_INVITATIONS'
@@ -173,7 +173,7 @@ export const PendingInvitationsSection = ({
                     )}
                     {isEmailFailed ? (
                       <Button
-                        size='sm'
+                        size='default'
                         loading={isReviewing}
                         onClick={() => void reviewInvitation(invitation, 'approve')}
                         data-track-category='Organisations'
@@ -196,7 +196,7 @@ export const PendingInvitationsSection = ({
                           Reject
                         </Button>
                         <Button
-                          size='sm'
+                          size='default'
                           loading={isReviewing}
                           onClick={() => void reviewInvitation(invitation, 'approve')}
                           data-track-category='Organisations'

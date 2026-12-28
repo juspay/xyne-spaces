@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import Tooltip from '../../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 /** Palette cycled per group so neighbouring groups read apart at a glance. */
 const GROUP_COLORS = [
@@ -168,18 +169,20 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
     onMoveToBacklog || onSkipGroup ? (
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             title='Group actions'
             aria-label={`Actions for ${name || 'group'}`}
             data-track-category='flow_board'
             data-track-name='open_group_actions'
-            className='nodrag shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground'
+            className='shrink-0'
             onClick={event => event.stopPropagation()}
             onPointerDown={event => event.stopPropagation()}
           >
-            <MoreHorizontal size={14} />
-          </button>
+            <MoreHorizontal className='size-3.5' size={14} />
+          </Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content
@@ -364,7 +367,9 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
         {status}
         {groupMenu}
         {onToggleCollapse && (
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             onClick={event => {
               event.stopPropagation();
@@ -374,27 +379,29 @@ export const FlowGroupNode: React.FC<NodeProps<FlowGroupNodeData>> = ({ data, se
             aria-label='Collapse group'
             data-track-category='flow_board'
             data-track-name='toggle_group_collapse'
-            className='nodrag shrink-0 rounded p-0.5 transition-colors hover:bg-black/5'
+            className='shrink-0'
             style={{ color: displayColor }}
             onPointerDown={e => e.stopPropagation()}
           >
-            <ChevronDown size={13} />
-          </button>
+            <ChevronDown className='size-[13px]' size={13} />
+          </Button>
         )}
         {onUngroup && (
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             onClick={onUngroup}
             title='Ungroup steps'
             aria-label='Ungroup steps'
             data-track-category='flow_plan_editor'
             data-track-name='ungroup'
-            className='nodrag shrink-0 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100'
+            className='hover:opacity-100 shrink-0 opacity-70 transition-opacity'
             style={{ color: displayColor }}
             onPointerDown={e => e.stopPropagation()}
           >
-            <X size={12} />
-          </button>
+            <X className='size-3' size={12} />
+          </Button>
         )}
       </div>
     </div>

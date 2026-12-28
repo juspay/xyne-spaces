@@ -96,7 +96,7 @@ export const UploadModal = ({
         <>
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={close}
             disabled={uploadMutation.isPending}
             data-track-category='Claw Agents'
@@ -105,7 +105,7 @@ export const UploadModal = ({
             Cancel
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={submit}
             loading={uploadMutation.isPending}
             disabled={!filename || !content.trim()}
@@ -142,7 +142,7 @@ export const UploadModal = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => fileInputRef.current?.click()}
           disabled={uploadMutation.isPending}
           data-track-category='Claw Agents'
@@ -155,7 +155,7 @@ export const UploadModal = ({
             <Button
               type='button'
               variant='ghost'
-              size='icon'
+              size='icon-sm'
               onClick={reset}
               disabled={uploadMutation.isPending}
               aria-label='Remove file'

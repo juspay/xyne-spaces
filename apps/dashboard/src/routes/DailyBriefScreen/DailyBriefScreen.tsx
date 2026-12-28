@@ -11,7 +11,7 @@ import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-
 import { APP_DRAG_STYLE, APP_NO_DRAG_STYLE } from '../../utils/electronApp';
 import { useIsInPanelWebview } from '../../hooks/useIsInPanelWebview';
 import { useDailyBriefEnabled } from '../../hooks/useDailyBriefEnabled';
-import { BriefHistoryMenu, HEADER_ICON_CLASS } from './BriefHistoryMenu';
+import { BriefHistoryMenu } from './BriefHistoryMenu';
 import { BriefSettingsDialog } from './BriefSettingsDialog';
 import { BriefIntroBanner } from './BriefIntroBanner';
 import { BriefFeaturesDialog } from './BriefFeaturesDialog';
@@ -32,6 +32,7 @@ import {
 } from '../../services/otel/dailyBriefMetrics';
 import { globalClickTracker } from '../../services/Analytics/globalClickTracker';
 import { usePageCoverage, watchShown } from '../../hooks/usePageCoverage';
+import { Button } from '@/components/ui/Button';
 
 const REMARK_PLUGINS = [remarkGfm];
 const IS_DEV = import.meta.env.DEV;
@@ -503,16 +504,18 @@ const DailyBriefScreen = (): ReactElement => {
               : 'No brief to show yet. Use “Generate” to create one.'}
           </p>
           {briefEnabled === false && (
-            <button
+            <Button
+              variant='secondary'
+              size='sm'
               type='button'
               onClick={() => setBriefEnabled(true)}
               disabled={briefEnabling}
               data-track-category='DailyBrief'
               data-track-name='daily-brief-empty-enable'
-              className='flex h-7 items-center rounded-[8px] bg-foreground px-2.5 text-[14px] font-semibold leading-[20px] text-background shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50'
+              className='font-semibold flex items-center transition-opacity bg-foreground text-[14px] text-background shadow-xs'
             >
               {briefEnabling ? 'Turning on…' : 'Turn on morning brief'}
-            </button>
+            </Button>
           )}
         </div>
       );
@@ -611,46 +614,54 @@ const DailyBriefScreen = (): ReactElement => {
               {showRaw ? 'Rendered' : 'Raw'}
             </button>
           )}
-          <button
+          <Button
+            variant='outline'
+            size='default'
             type='button'
             onClick={() => void handleRegenerate()}
             disabled={isBusy}
             style={APP_NO_DRAG_STYLE}
             data-track-category='DailyBrief'
             data-track-name='daily-brief-regenerate'
-            className='mr-1 flex items-center gap-1.5 rounded-[8px] border border-border px-3 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50'
+            className='text-[13px] mr-1 flex items-center gap-1.5'
           >
             <ListAiGenerated size={16} className='shrink-0' />
             {actionLabel}
-          </button>
-          <button
+          </Button>
+          <Button
+            variant='ghost'
+            size='icon'
             type='button'
             aria-label='Brief settings'
+            aria-haspopup='dialog'
+            aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen(true)}
             style={APP_NO_DRAG_STYLE}
             data-track-category='DailyBrief'
             data-track-name='daily-brief-open-settings'
-            className={cn(HEADER_ICON_CLASS, settingsOpen && 'bg-accent text-foreground')}
           >
-            <Settings01 size={18} />
-          </button>
+            <Settings01 className='size-4.5' size={18} />
+          </Button>
           <BriefHistoryMenu
             history={history}
             availableDates={availableDates}
             selectedDate={activeDate}
             onSelect={handleSelectDate}
           />
-          <button
+          <Button
+            variant='ghost'
+            size='icon'
             type='button'
             aria-label='About the daily brief'
+            aria-haspopup='dialog'
+            aria-expanded={featuresOpen}
             onClick={() => setFeaturesOpen(true)}
             style={APP_NO_DRAG_STYLE}
             data-track-category='DailyBrief'
             data-track-name='daily-brief-open-features'
-            className={cn(HEADER_ICON_CLASS, featuresOpen && 'bg-accent text-foreground')}
           >
-            <InformationCircle size={18} />
-          </button>
+            <InformationCircle className='size-4.5' size={18} />
+          </Button>
         </div>
       </header>
 
@@ -677,12 +688,14 @@ const DailyBriefScreen = (): ReactElement => {
             </h1>
           )}
           {generationInFlight && !viewingToday && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => void navigate(todayPath)}
               data-track-category='DailyBrief'
               data-track-name='daily-brief-view-generating'
-              className='mb-6 flex w-full items-center justify-center gap-2 text-[13px] text-muted-foreground transition-colors hover:text-foreground'
+              className='text-[13px] mb-6 flex w-full items-center justify-center gap-2'
             >
               <span
                 className='size-1.5 animate-pulse rounded-full bg-xyne-orange-500'
@@ -690,7 +703,7 @@ const DailyBriefScreen = (): ReactElement => {
               />
               {progress ?? 'Today’s brief is generating…'}
               <span className='underline underline-offset-2'>View</span>
-            </button>
+            </Button>
           )}
           {!isBusy &&
             selected?.status === 'ready' &&

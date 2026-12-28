@@ -20,9 +20,6 @@ import {
 } from '@/services/claw/modelProviderConfig';
 import { V2Dialog } from '../../../../shared/primitives/V2Dialog';
 
-const ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
-
 const MODEL_DEFAULT = '__cli_default__';
 const MODEL_CUSTOM = '__custom__';
 
@@ -140,6 +137,7 @@ export function ProviderOrderDialog({
       footer={
         <>
           <Button
+            size='lg'
             variant='ghost'
             onClick={() => onOpenChange(false)}
             disabled={saving}
@@ -150,6 +148,8 @@ export function ProviderOrderDialog({
             Cancel
           </Button>
           <Button
+            size='lg'
+            variant='secondary'
             onClick={() => onSave({ providerOrder: draft, localHarnessModels: harnessModels })}
             loading={saving}
             className='h-auto rounded-xl bg-foreground px-3 py-2.5 text-[15px] text-background hover:bg-foreground/90'
@@ -187,38 +187,41 @@ export function ProviderOrderDialog({
                 <span className='min-w-0 flex-1 truncate text-sm font-medium leading-5 text-foreground'>
                   {PROVIDER_DISPLAY[provider] ?? provider}
                 </span>
-                <button
+                <Button
                   type='button'
+                  variant='ghost'
+                  size='icon-sm'
                   onClick={() => move(index, -1)}
                   disabled={index === 0}
                   aria-label={`Move ${provider} up`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: move provider up'
-                  className={ICON_BUTTON}
                 >
                   <ChevronBigUp className='size-4' aria-hidden />
-                </button>
-                <button
+                </Button>
+                <Button
                   type='button'
+                  variant='ghost'
+                  size='icon-sm'
                   onClick={() => move(index, 1)}
                   disabled={index === draft.length - 1}
                   aria-label={`Move ${provider} down`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: move provider down'
-                  className={ICON_BUTTON}
                 >
                   <ChevronBigDown className='size-4' aria-hidden />
-                </button>
-                <button
+                </Button>
+                <Button
                   type='button'
+                  variant='ghost'
+                  size='icon-sm'
                   onClick={() => setDraft(draft.filter(entry => entry !== provider))}
                   aria-label={`Remove ${provider}`}
                   data-track-category='Claw Agents'
                   data-track-name='Agent detail v2: remove provider'
-                  className={ICON_BUTTON}
                 >
                   <MultipleCrossCancelDefault className='size-4' aria-hidden />
-                </button>
+                </Button>
               </div>
             ))}
           </div>

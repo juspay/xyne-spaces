@@ -331,7 +331,7 @@ export const UserList = ({
                           variant='outline'
                           size='sm'
                           onClick={() => void handleAddUser(user)}
-                          className='shrink-0 h-7 w-[140px] text-xs'
+                          className='shrink-0 w-[140px] text-xs'
                           data-track-category='UserGroups'
                           data-track-name='AddUserToChannel'
                           data-track-metadata={JSON.stringify({ userId: user.id })}

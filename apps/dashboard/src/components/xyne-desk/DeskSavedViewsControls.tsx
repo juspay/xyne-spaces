@@ -19,6 +19,7 @@ import { columnKeysFromValues, valuesToFilters } from '../../utils/savedViewSeri
 import type { DeskTicketSavedView } from '../../hooks/useDeskTicketSavedViews';
 import type { TicketFilters } from '../Tickets/TicketFilters/types';
 import type { ResolvedDisplayFormField } from '../../utils/board/resolveDisplayFormFields';
+import { Button } from '@/components/ui/Button';
 
 interface DeskSavedViewsControlsProps {
   savedViews: DeskTicketSavedView[];
@@ -345,15 +346,17 @@ export function DeskSavedViewsControls({
               : 'Private'}
             )
           </span>
-          <button
+          <Button
+            size='inline'
+            variant='ghost'
             onClick={() => onActiveViewChange(null)}
-            className='shrink-0 ml-0.5 rounded hover:bg-foreground/10 p-0.5 transition-colors text-muted-foreground hover:text-foreground'
+            className='p-0.5 shrink-0 ml-0.5'
             title='Exit view'
             data-track-category={trackCategory}
             data-track-name='ExitDeskView'
           >
             ×
-          </button>
+          </Button>
         </div>
       )}
 
@@ -395,14 +398,16 @@ export function DeskSavedViewsControls({
                 <span className='font-medium text-foreground'>&quot;{activeView.name}&quot;</span> —
                 save a copy?
               </p>
-              <button
+              <Button
+                variant='secondary'
+                size='sm'
                 onClick={() => setShowSaveForm(true)}
                 data-track-category={trackCategory}
                 data-track-name='StartSaveAsFromPublicDeskView'
-                className='text-xs font-semibold px-3 h-7 rounded-md bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-colors'
+                className='font-semibold text-xs'
               >
                 Save as new view
-              </button>
+              </Button>
             </div>
           )}
 
@@ -419,43 +424,51 @@ export function DeskSavedViewsControls({
                     Save your filter changes back to this view?
                   </p>
                   <div className='flex items-center gap-2'>
-                    <button
+                    <Button
+                      variant='secondary'
+                      size='sm'
                       onClick={() => void handleUpdate()}
                       disabled={updateLoading}
                       data-track-category={trackCategory}
                       data-track-name='ConfirmUpdateDeskView'
-                      className='text-xs font-semibold px-3 h-7 rounded-md bg-secondary text-secondary-foreground hover:bg-secondary/80 disabled:opacity-50 transition-colors'
+                      className='font-semibold text-xs'
                     >
                       {updateLoading ? 'Saving…' : 'Yes, update'}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant='ghost'
+                      size='sm'
                       onClick={() => setShowUpdateConfirm(false)}
                       data-track-category={trackCategory}
                       data-track-name='CancelUpdateDeskView'
-                      className='text-xs font-medium px-2 h-7 text-muted-foreground hover:text-foreground transition-colors'
+                      className='text-xs'
                     >
                       Cancel
-                    </button>
+                    </Button>
                   </div>
                 </div>
               ) : (
                 <div className='flex items-center gap-2'>
-                  <button
+                  <Button
+                    variant='outline'
+                    size='sm'
                     onClick={() => setShowUpdateConfirm(true)}
                     data-track-category={trackCategory}
                     data-track-name='StartUpdateDeskView'
-                    className='text-xs font-medium px-3 h-7 rounded-md border border-border bg-background hover:bg-muted transition-colors'
+                    className='text-xs'
                   >
                     Update view
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant='outline'
+                    size='sm'
                     onClick={() => setShowSaveForm(true)}
                     data-track-category={trackCategory}
                     data-track-name='StartSaveNewDeskView'
-                    className='text-xs font-medium px-3 h-7 rounded-md border border-border bg-background hover:bg-muted transition-colors'
+                    className='text-xs'
                   >
                     Save as new
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
@@ -491,7 +504,9 @@ export function DeskSavedViewsControls({
                 />
               )}
               <div className='flex justify-end gap-2 pt-1'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='sm'
                   onClick={() => {
                     setShowSaveForm(false);
                     setSaveViewName('');
@@ -499,19 +514,21 @@ export function DeskSavedViewsControls({
                   }}
                   data-track-category={trackCategory}
                   data-track-name='CancelDeskSaveView'
-                  className='text-[13px] font-medium text-muted-foreground px-2 h-7 hover:text-foreground'
+                  className='text-[13px]'
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant='secondary'
+                  size='sm'
                   onClick={() => void handleSave()}
                   disabled={!saveViewName.trim() || saveLoading}
                   data-track-category={trackCategory}
                   data-track-name='ConfirmDeskSaveView'
-                  className='text-[13px] font-semibold px-4 h-7 rounded-md bg-secondary text-secondary-foreground disabled:opacity-40 disabled:cursor-not-allowed hover:bg-secondary/80 transition-colors'
+                  className='font-semibold text-[13px]'
                 >
                   {saveLoading ? 'Saving…' : 'Save'}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -603,21 +620,23 @@ export function DeskSavedViewsControls({
                         )}
                       </div>
                       {isOwn && (
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='icon-xs'
                           type='button'
                           onClick={e => {
                             e.stopPropagation();
                             setViewToDelete(view);
                           }}
-                          className='ml-2 p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors shrink-0 opacity-0 group-hover:opacity-100'
+                          className='ml-2 shrink-0 opacity-0 group-hover:opacity-100'
                           title='Delete view'
                           aria-label='Delete view'
                           data-track-category={trackCategory}
                           data-track-name='OpenDeleteDeskViewDialog'
                           tabIndex={-1}
                         >
-                          <Trash size={12} />
-                        </button>
+                          <Trash className='size-3' size={12} />
+                        </Button>
                       )}
                     </div>
                   );
@@ -677,22 +696,25 @@ export function DeskSavedViewsControls({
               </div>
             )}
             <div className='flex items-center justify-end gap-3 border-t border-border px-6 py-4'>
-              <button
+              <Button
+                size='lg'
+                variant='outline'
                 onClick={() => setViewToDelete(null)}
                 data-track-category={trackCategory}
                 data-track-name='CancelDeleteDeskView'
-                className='text-sm font-medium h-9 px-4 rounded-lg border border-border hover:bg-muted transition-colors'
               >
                 Keep view
-              </button>
-              <button
+              </Button>
+              <Button
+                size='lg'
+                className='font-semibold'
+                variant='destructive'
                 onClick={() => void handleDeleteConfirm()}
                 data-track-category={trackCategory}
                 data-track-name='ConfirmDeleteDeskView'
-                className='text-sm font-semibold h-9 px-4 rounded-lg bg-destructive text-white hover:bg-destructive/90 transition-colors'
               >
                 Delete view
-              </button>
+              </Button>
             </div>
           </div>
         )}

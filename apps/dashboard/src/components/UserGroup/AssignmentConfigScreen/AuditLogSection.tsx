@@ -418,27 +418,26 @@ export const AuditLogSection = ({
             Every change made to this configuration.
           </p>
         </div>
-        <button
+        <Button
+          variant='outline'
+          size='sm'
           type='button'
           onClick={handleRefresh}
           disabled={isLoading}
           aria-label='Fetch the latest changes'
-          className={cn(
-            'mt-0.5 flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground transition-colors',
-            isLoading ? 'cursor-wait opacity-50' : 'hover:bg-muted hover:text-foreground',
-          )}
+          className='text-xs mt-0.5'
           data-track-category='AuditTrail'
           data-track-name='RefreshAuditLogs'
         >
           <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
           Refresh
-        </button>
+        </Button>
       </div>
 
       {loadError && logs.length === 0 ? (
         <div className='flex flex-col items-center gap-3 border-t border-border py-8'>
           <p className='text-[13px] text-muted-foreground'>Couldn&apos;t load changes.</p>
-          <Button variant='outline' size='sm' onClick={handleRefresh} className='text-xs'>
+          <Button variant='outline' size='default' onClick={handleRefresh} className='text-xs'>
             <RefreshCw className='size-3.5' />
             Retry
           </Button>
@@ -565,7 +564,7 @@ export const AuditLogSection = ({
             <div className='mt-2'>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 className='w-full text-xs'
                 onClick={handleLoadMore}
                 disabled={isLoading}

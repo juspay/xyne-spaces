@@ -12,6 +12,7 @@ import { cn } from '../../../utils/classNames';
 import { Tooltip } from '../../ui/Tooltip';
 import { groupByLabel, optionKey, splitGroupByChoices } from './groupBy';
 import type { HeaderLayoutView, TicketsHeaderProps } from './TicketsHeader.types';
+import { Button } from '@/components/ui/Button';
 
 type CustomiseViewPopoverProps = Pick<
   TicketsHeaderProps,
@@ -192,22 +193,19 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
     >
       <Tooltip content='Customise view' side='bottom'>
         <PopoverPrimitive.Trigger asChild>
-          <button
+          <Button
+            variant='outline'
+            size='icon'
             type='button'
             aria-label='Customise view'
             title='Customise view'
-            className={cn(
-              'flex size-[30px] shrink-0 items-center justify-center rounded-lg border transition-colors hover:border-muted-foreground/40 hover:text-foreground',
-              open
-                ? 'border-muted-foreground/40 bg-muted text-foreground'
-                : 'border-border bg-transparent text-muted-foreground',
-            )}
+            className='shrink-0'
             data-testid='customise-view-btn'
             data-track-category='Tickets'
             data-track-name='OpenCustomizeView'
           >
             <Sliders className='size-[15px]' />
-          </button>
+          </Button>
         </PopoverPrimitive.Trigger>
       </Tooltip>
       <PopoverPrimitive.Portal>
@@ -390,17 +388,19 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
                           {active && <Check className='size-3 text-foreground' />}
                         </button>
                         {item.isOwn && (
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-xs'
                             type='button'
                             title='Delete saved filter'
                             aria-label='Delete saved filter'
                             onClick={() => props.savedFilters?.onDelete(item)}
-                            className='ml-1 hidden size-5 items-center justify-center rounded text-muted-foreground/60 hover:bg-foreground/10 hover:text-foreground group-hover:flex'
+                            className='ml-1 hidden items-center justify-center size-5 group-hover:flex'
                             data-track-category='saved-views'
                             data-track-name='delete-saved-view'
                           >
                             <Cross className='size-3' />
-                          </button>
+                          </Button>
                         )}
                       </div>
                     );
@@ -411,17 +411,19 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
           ) : (
             <div>
               <div className='flex h-[38px] items-center gap-2 border-b border-border/60 px-[10px]'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-xs'
                   type='button'
                   title='Back'
                   aria-label='Back'
                   onClick={() => setStep('main')}
-                  className='flex size-6 items-center justify-center rounded-md text-foreground/80 hover:bg-muted hover:text-foreground'
+                  className='flex items-center justify-center'
                   data-track-category='Tickets'
                   data-track-name='CloseColumnsStep'
                 >
                   <ChevronLeft className='size-4' />
-                </button>
+                </Button>
                 <span className='text-[12.5px] font-semibold text-foreground'>{columnsLabel}</span>
                 <span className='flex-1' />
                 <span className='font-mono text-[11px] text-muted-foreground/80'>
@@ -478,18 +480,20 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
             </div>
           )}
           <div className='flex items-center justify-between border-t border-border/60 px-3 py-[9px]'>
-            <button
+            <Button
+              className='text-[12px]'
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => {
                 props.onResetColumns();
                 props.onGroupByChange('none');
               }}
-              className='text-[12px] font-medium text-muted-foreground hover:text-foreground'
               data-track-category='Tickets'
               data-track-name='ResetCustomizeView'
             >
               Reset
-            </button>
+            </Button>
           </div>
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>

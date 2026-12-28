@@ -6,6 +6,7 @@ import { mapFromFormFieldType } from '../BoardEditScreen/BoardEditScreen.types';
 import type { GlobalFieldListResult } from '../../../services/Form/formService';
 import { Popover } from '../../ui/Popover';
 import { Tooltip } from '../../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 export interface GlobalFieldSuggestion {
   id: string;
@@ -196,15 +197,17 @@ export const GlobalFieldNameAutocomplete = ({
               content='Make an editable copy for this form only. Other forms keep using the shared field.'
               side='bottom'
             >
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
-                className='shrink-0 cursor-pointer text-[12px] text-muted-foreground transition-colors hover:text-[#6276be] focus-visible:text-[#6276be] focus-visible:outline-hidden'
+                className='text-[12px] shrink-0'
                 onClick={onCreateNew}
                 data-track-category='form'
                 data-track-name='create-as-new-global-field'
               >
                 Create a copy
-              </button>
+              </Button>
             </Tooltip>
           )}
         </div>
@@ -223,15 +226,17 @@ export const GlobalFieldNameAutocomplete = ({
           <span aria-hidden>·</span>
           {firstExactMatch && exactMatches.length === 1 && (
             <>
-              <button
+              <Button
+                variant='link'
+                size='inline'
                 type='button'
-                className='shrink-0 font-medium text-[#6276be] hover:underline'
+                className='shrink-0'
                 onClick={() => handleSelect(firstExactMatch)}
                 data-track-category='form'
                 data-track-name='use-exact-global-field-match'
               >
                 Use it
-              </button>
+              </Button>
               {suggestions.length > 1 && <span aria-hidden>·</span>}
             </>
           )}
@@ -255,14 +260,16 @@ export const GlobalFieldNameAutocomplete = ({
                 localInputRef.current?.focus();
               }}
               trigger={
-                <button
+                <Button
+                  variant='link'
+                  size='inline'
                   type='button'
-                  className='shrink-0 font-medium text-[#6276be] hover:underline'
+                  className='shrink-0'
                   data-track-category='form'
                   data-track-name='view-global-field-suggestions'
                 >
                   View
-                </button>
+                </Button>
               }
             >
               <div

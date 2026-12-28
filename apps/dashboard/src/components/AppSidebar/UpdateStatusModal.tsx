@@ -276,9 +276,9 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
           <Button
             aria-label='Close status dialog'
             variant='ghost'
-            size='sm'
+            size='icon-sm'
             onClick={onClose}
-            className='size-7 p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
+            className='p-0 text-muted-foreground hover:text-foreground rounded-lg border border-border hover:bg-muted'
             data-track-category='Update_User_Status_Modal'
             data-track-name='Close_Status_Modal'
           >
@@ -293,13 +293,13 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
             <div className='relative'>
               <Popover.Root open={emojiPickerOpen} modal={true} onOpenChange={setEmojiPickerOpen}>
                 <Popover.Trigger asChild>
-                  <button className='absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-muted-foreground'>
+                  <Button variant='ghost' size='inline' className='absolute left-3 top-1/2'>
                     {selectedEmoji ? (
                       <span className='text-lg'>{renderEmoji(selectedEmoji)}</span>
                     ) : (
                       <SmilePlus className='size-4' />
                     )}
-                  </button>
+                  </Button>
                 </Popover.Trigger>
                 <Popover.Portal>
                   <Popover.Content
@@ -413,13 +413,13 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
             <div className='relative flex items-center gap-2 px-3 py-2 rounded-lg border border-input bg-background'>
               <Popover.Root open={emojiPickerOpen} modal={true} onOpenChange={setEmojiPickerOpen}>
                 <Popover.Trigger asChild>
-                  <button className='shrink-0 text-muted-foreground hover:text-muted-foreground'>
+                  <Button variant='ghost' size='inline' className='shrink-0'>
                     {selectedEmoji ? (
                       <span className='text-lg'>{renderEmoji(selectedEmoji)}</span>
                     ) : (
                       <SmilePlus className='size-5' />
                     )}
-                  </button>
+                  </Button>
                 </Popover.Trigger>
                 <Popover.Portal>
                   <Popover.Content
@@ -464,16 +464,18 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
               />
 
               {isEditingMode && (
-                <button
+                <Button
+                  size='lg'
+                  variant='ghost'
                   onClick={handleClearStatus}
                   data-ph-capture-attribute-track-id='clear_user_status'
-                  className='h-auto p-0 shrink-0 flex items-center gap-1 text-muted-foreground hover:text-muted-foreground hover:bg-transparent'
+                  className='shrink-0 flex items-center gap-1'
                   data-track-category='Update_User_Status_Modal'
                   data-track-name='Clear_Status_In_Modal'
                 >
                   <span className='text-xs opacity-60'>(Clear status)</span>
                   <X className='size-4' />
-                </button>
+                </Button>
               )}
             </div>
 
@@ -541,6 +543,7 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
             {/* Action Buttons */}
             <div className='flex gap-3 pt-2'>
               <Button
+                size='lg'
                 variant='ghost'
                 onClick={onClose}
                 className='text-foreground hover:bg-muted'
@@ -550,12 +553,14 @@ export const UpdateStatusModal: React.FC<UpdateStatusModalProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
+                variant='default'
                 onClick={() => {
                   void handleSave();
                 }}
                 trackId='save_user_status'
                 disabled={!selectedEmoji && !statusText.trim()}
-                className='ml-auto px-6 bg-action-primary text-action-primary-foreground disabled:opacity-50 disabled:cursor-not-allowed'
+                className='ml-auto px-6 disabled:opacity-50 disabled:cursor-not-allowed'
                 data-track-category='Update_User_Status_Modal'
                 data-track-name='Save_Status'
                 data-track-metadata={JSON.stringify({ statusText, expiryOption })}

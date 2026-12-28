@@ -481,7 +481,7 @@ export const ResourceAccessModal = ({
         {!isWorkspaceAdminOrOwner ? null : selectedUser?.status === UserStatus.INACTIVE ? (
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={handleActivateClick}
             disabled={activationLoading}
             data-track-category='USER_ACTIVATION'
@@ -493,7 +493,7 @@ export const ResourceAccessModal = ({
         ) : (
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={handleDeactivateClick}
             disabled={activationLoading}
             className='text-destructive hover:bg-destructive/10 hover:text-destructive'
@@ -506,7 +506,7 @@ export const ResourceAccessModal = ({
         )}
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={onClose}
           className='-mr-2 text-muted-foreground'
           aria-label='Close'
@@ -532,6 +532,7 @@ export const ResourceAccessModal = ({
           />
         </div>
         <Button
+          size='lg'
           variant='outline'
           onClick={() => setOnlyGranted(prev => !prev)}
           aria-pressed={onlyGranted}
@@ -597,7 +598,7 @@ export const ResourceAccessModal = ({
                         <DropdownMenuTrigger asChild>
                           <Button
                             variant='outline'
-                            size='sm'
+                            size='default'
                             className={cn(
                               'w-full justify-between text-xs',
                               level === 'NONE' && 'font-normal text-muted-foreground',
@@ -647,6 +648,7 @@ export const ResourceAccessModal = ({
         </p>
         <Button
           variant='outline'
+          size='lg'
           onClick={onClose}
           data-track-category='RESOURCE_ACCESS'
           data-track-name='CANCEL_RESOURCE_ACCESS'
@@ -655,6 +657,7 @@ export const ResourceAccessModal = ({
           Cancel
         </Button>
         <Button
+          size='lg'
           onClick={() => void handleSave()}
           data-track-category='RESOURCE_ACCESS'
           data-track-name='SAVE_RESOURCE_ACCESS'
@@ -682,6 +685,7 @@ export const ResourceAccessModal = ({
         </p>
         <div className='flex gap-3 justify-end'>
           <Button
+            size='lg'
             variant='outline'
             onClick={handleCancelAction}
             data-track-category='USER_ACTIVATION'
@@ -691,6 +695,7 @@ export const ResourceAccessModal = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant={pendingAction === 'activate' ? 'default' : 'destructive'}
             onClick={() => void handleConfirmAction()}
             data-track-category='USER_ACTIVATION'

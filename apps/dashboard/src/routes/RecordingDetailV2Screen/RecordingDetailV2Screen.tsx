@@ -1347,9 +1347,9 @@ export default function RecordingDetailV2Screen({
               <Button
                 type='button'
                 variant='ghost'
-                size='iconSm'
+                size='icon'
                 onClick={() => goBack({ replace: true })}
-                className='size-8 shrink-0 rounded-lg text-muted-foreground hover:text-foreground'
+                className='shrink-0 rounded-lg text-muted-foreground hover:text-foreground'
                 aria-label='Back to activity'
                 data-track-category='RecordingDetailV2'
                 data-track-name='back_to_activity'
@@ -1364,15 +1364,17 @@ export default function RecordingDetailV2Screen({
               <nav aria-label='Breadcrumb' className='min-w-0'>
                 <ol className='flex items-center gap-1.5 text-sm'>
                   <li>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={() => goBack()}
-                      className='flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground duration-300'
+                      className='duration-300 flex items-center gap-1.5'
                       data-track-category='RecordingDetailV2'
                       data-track-name='breadcrumb_recordings'
                     >
                       Recordings
-                    </button>
+                    </Button>
                   </li>
                   <li aria-hidden='true' className='text-muted-foreground'>
                     /
@@ -1392,9 +1394,9 @@ export default function RecordingDetailV2Screen({
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={() => setShowShareModal(true)}
-                    className='size-8 rounded-lg text-muted-foreground hover:text-foreground'
+                    className='rounded-lg text-muted-foreground hover:text-foreground'
                     aria-label='Share recording'
                     data-track-category='RecordingDetailV2'
                     data-track-name='share_recording'
@@ -1408,9 +1410,9 @@ export default function RecordingDetailV2Screen({
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     onClick={handleAskAI}
-                    className='size-8 rounded-lg text-muted-foreground hover:text-foreground'
+                    className='rounded-lg text-muted-foreground hover:text-foreground'
                     aria-label='Ask AI about this recording'
                     data-track-category='RecordingDetailV2'
                     data-track-name='ask_ai_recording'
@@ -1561,10 +1563,10 @@ export default function RecordingDetailV2Screen({
                 <Button
                   type='button'
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={markMoment}
                   disabled={!ownsLiveSession}
-                  className='h-8 gap-2 rounded-full px-5 text-sm font-medium'
+                  className='gap-2 rounded-full px-5 text-sm font-medium disabled:pointer-events-auto disabled:cursor-not-allowed'
                   title={
                     ownsLiveSession
                       ? 'Mark this moment'
@@ -1573,7 +1575,13 @@ export default function RecordingDetailV2Screen({
                   data-track-category='RecordingDetailV2'
                   data-track-name='mark_moment'
                 >
-                  <Flag size={15} strokeWidth={2.2} variant='Solid' aria-hidden='true' />
+                  <Flag
+                    className=''
+                    size={15}
+                    strokeWidth={2.2}
+                    variant='Solid'
+                    aria-hidden='true'
+                  />
                   Mark this moment
                 </Button>
               ) : // Disabled (LLM)

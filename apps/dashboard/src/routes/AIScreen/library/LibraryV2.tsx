@@ -176,6 +176,7 @@ const LibraryV2 = ({
           </div>
           {activeTab.id === 'skills' && (
             <Button
+              size='lg'
               type='button'
               variant='outline'
               className='shrink-0'
@@ -192,13 +193,20 @@ const LibraryV2 = ({
                 {/* A disabled button gets no hover or focus, so the wrapper carries the tooltip. */}
                 {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- its tooltip must open from the keyboard */}
                 <span className='shrink-0' tabIndex={0}>
-                  <Button type='button' variant='outline' disabled>
+                  <Button
+                    size='lg'
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
+                    type='button'
+                    variant='outline'
+                    disabled
+                  >
                     Add agent
                   </Button>
                 </span>
               </Tooltip>
             ) : (
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 className='shrink-0'
@@ -211,6 +219,7 @@ const LibraryV2 = ({
             ))}
           {activeTab.create && (
             <Button
+              size='lg'
               type='button'
               className='shrink-0'
               onClick={() => {
@@ -341,16 +350,18 @@ const LibraryV2 = ({
                 Import a skill from skills.sh or a GitHub repo.
               </p>
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='icon-sm'
               type='button'
               aria-label='Close'
               onClick={() => setImportSkillOpen(false)}
               data-track-category='Claw Agents'
               data-track-name='Import skill closed'
-              className='grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+              className='grid shrink-0 place-items-center'
             >
-              <X size={15} />
-            </button>
+              <X className='size-[15px]' size={15} />
+            </Button>
           </div>
           <div className='flex min-h-0 flex-1 flex-col overflow-auto px-6 pb-6'>
             {importSkillOpen && <AddSkillList />}

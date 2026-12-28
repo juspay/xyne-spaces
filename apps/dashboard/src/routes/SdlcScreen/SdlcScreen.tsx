@@ -1626,7 +1626,7 @@ export default function SdlcScreen(): ReactElement {
         {/* Ask AI, then call, then ticket: the order a thread's own actions take, so
             opening one leaves these where they were. */}
         <Button
-          size='icon'
+          size='icon-lg'
           variant='ghost'
           aria-label='Ask AI'
           title='Ask AI'
@@ -1642,7 +1642,8 @@ export default function SdlcScreen(): ReactElement {
             {/* Only the people picked are invited, and the call becomes a discussion in
               what it is for — never a call the whole hub is rung for. */}
             <Button
-              size='icon'
+              className='disabled:pointer-events-auto disabled:cursor-not-allowed'
+              size='icon-lg'
               variant='ghost'
               aria-label={`Start a call in ${scope.name}`}
               title={isHubMember ? `Start a call in ${scope.name}` : 'Join the hub to start a call'}
@@ -1658,7 +1659,7 @@ export default function SdlcScreen(): ReactElement {
               <PhoneDefault size={16} />
             </Button>
             <Button
-              size='icon'
+              size='icon-lg'
               variant='ghost'
               aria-label='Create issue'
               title='Create issue'
@@ -2063,19 +2064,21 @@ export default function SdlcScreen(): ReactElement {
       const name = sdlcItemName(item);
       const icon = discussedItemIcon(item, iconClass);
       return (
-        <button
+        <Button
+          size='lg'
+          variant='ghost'
           type='button'
           onClick={() => openItemConversations({ type: item.kind, id: item.id, name })}
           title={`Conversations on ${name}`}
           aria-label={`Conversations on ${name}`}
-          className='inline-flex min-w-15 max-w-36 shrink items-center gap-1 rounded bg-foreground/6 px-1 py-px text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-foreground/11 hover:text-foreground'
+          className='justify-start text-[10.5px] inline-flex min-w-15 max-w-36 shrink items-center gap-1'
           data-track-category='SdlcHub'
           data-track-name='FolderConversationsOpenedFromList'
           data-track-metadata={JSON.stringify({ ownerType: item.kind })}
         >
           {icon}
           <span className='truncate'>{name}</span>
-        </button>
+        </Button>
       );
     },
     [openItemConversations, selectedTrack],
@@ -2473,6 +2476,7 @@ export default function SdlcScreen(): ReactElement {
             in Chat.
           </p>
           <Button
+            size='lg'
             className='mt-6'
             onClick={() => setHubDialog('create')}
             data-track-category='SdlcHub'
@@ -2578,7 +2582,7 @@ export default function SdlcScreen(): ReactElement {
           title={folder.name}
           description={`${folder.name} artifacts for this repository.`}
           action={
-            <Button onClick={() => openArtifactCreate(folder)}>
+            <Button size='lg' onClick={() => openArtifactCreate(folder)}>
               <Plus />
               New {folder.name}
             </Button>
@@ -3053,18 +3057,20 @@ export default function SdlcScreen(): ReactElement {
               {relatedCanvasIds.length > 0 ? `${relatedCanvasIds.length} linked` : ''}
             </span>
             {relatedCanvasIds.length > 0 && (
-              <button
+              <Button
+                className='text-xs'
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => {
                   setRelatedCanvases([]);
                   setRelatedChipsExpanded(false);
                 }}
-                className='text-xs text-muted-foreground hover:text-foreground'
                 data-track-category='SdlcHub'
                 data-track-name='RelatedArtifactsCleared'
               >
                 Clear
-              </button>
+              </Button>
             )}
           </div>
           {!artifactTrack ? (
@@ -3146,7 +3152,9 @@ export default function SdlcScreen(): ReactElement {
                           className='inline-flex h-[26px] items-center gap-1.5 rounded-md border bg-muted/60 pl-2.5 pr-1.5 text-[12.5px]'
                         >
                           <span className='max-w-40 truncate'>{title}</span>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-xs'
                             type='button'
                             aria-label='Remove related artifact'
                             data-track-category='SdlcHub'
@@ -3156,24 +3164,26 @@ export default function SdlcScreen(): ReactElement {
                                 prev.filter(existing => existing.id !== id),
                               )
                             }
-                            className='flex size-4 items-center justify-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
+                            className='flex items-center justify-center'
                           >
-                            <X size={10} />
-                          </button>
+                            <X className='size-2.5' size={10} />
+                          </Button>
                         </span>
                       );
                     },
                   )}
                   {relatedCanvasIds.length > 3 && (
-                    <button
+                    <Button
+                      variant='outline'
+                      size='sm'
                       type='button'
                       onClick={() => setRelatedChipsExpanded(prev => !prev)}
-                      className='inline-flex h-[26px] items-center rounded-md border border-dashed px-2.5 text-[12.5px] text-muted-foreground hover:border-foreground/40 hover:text-foreground'
+                      className='text-[12.5px] inline-flex items-center'
                       data-track-category='SdlcHub'
                       data-track-name='RelatedArtifactsExpandToggled'
                     >
                       {relatedChipsExpanded ? 'Show less' : `+${relatedCanvasIds.length - 3} more`}
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -3205,18 +3215,20 @@ export default function SdlcScreen(): ReactElement {
       </div>
 
       <div className='sticky bottom-0 -mx-6 mt-auto flex items-center gap-2.5 rounded-b-lg border-t border-border bg-background px-6 py-3.5'>
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={resetArtifactDialog}
-          className='text-[12.5px] text-muted-foreground hover:text-foreground'
           data-track-category='SdlcHub'
           data-track-name='ArtifactDialogCancelled'
         >
           Cancel
-        </button>
+        </Button>
         <div className='ml-auto flex items-center gap-2'>
           {newDocDialog && (
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={resetArtifactDialog}
@@ -3228,9 +3240,9 @@ export default function SdlcScreen(): ReactElement {
           )}
           {!newDocDialog && (
             <Button
+              size='default'
               type='button'
               variant='outline'
-              className='h-[34px]'
               loading={busy === 'artifact'}
               onClick={() => {
                 if (artifactSubmitBlocked()) return;
@@ -3249,6 +3261,7 @@ export default function SdlcScreen(): ReactElement {
           )}
           {/* The primary action in every hub create dialog: AI is the opt-in. */}
           <Button
+            size='lg'
             type='submit'
             loading={busy === 'artifact-blank'}
             {...(!newDocDialog && {
@@ -3276,19 +3289,21 @@ export default function SdlcScreen(): ReactElement {
    *  description works. */
   const renderTrackName = (track: { id: string; name: string }): ReactElement =>
     nameDraft === null ? (
-      <button
+      <Button
+        size='lg'
+        variant='ghost'
         type='button'
         onClick={() => {
           nameAbandoned.current = false;
           setNameDraft(track.name);
         }}
-        className='-mx-1 min-w-0 truncate rounded px-1 text-left text-xl font-semibold leading-8 tracking-tight transition-colors hover:bg-muted/50'
+        className='justify-start font-semibold text-xl -mx-1 min-w-0 truncate text-left'
         title='Rename track'
         data-track-category='SdlcHub'
         data-track-name='TrackNameEditOpened'
       >
         {track.name}
-      </button>
+      </Button>
     ) : (
       // No percentage caps here: the heading is only as wide as this field, so a cap
       // "100% of the heading" pointed back at the field and cut off its last letters.
@@ -3353,9 +3368,11 @@ export default function SdlcScreen(): ReactElement {
         sideOffset={6}
         className='w-[168px] p-1'
         trigger={
-          <button
+          <Button
+            variant='ghost'
+            size='sm'
             type='button'
-            className='flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+            className='text-[13px] flex shrink-0 items-center gap-1.5'
             aria-label={`Track status: ${
               TRACK_STATUS_OPTIONS.find(o => o.value === track.status)?.label ?? track.status
             }. Change status`}
@@ -3371,7 +3388,7 @@ export default function SdlcScreen(): ReactElement {
             />
             {TRACK_STATUS_OPTIONS.find(o => o.value === track.status)?.label ?? track.status}
             <ChevronDown className='size-3 text-muted-foreground' />
-          </button>
+          </Button>
         }
       >
         {TRACK_STATUS_OPTIONS.map(option => (
@@ -3851,7 +3868,9 @@ export default function SdlcScreen(): ReactElement {
                                     {folder.name}
                                   </span>
                                 </button>
-                                <button
+                                <Button
+                                  variant='ghost'
+                                  size='icon-xs'
                                   type='button'
                                   title='Rename (F2)'
                                   aria-label={`Rename ${folder.name}`}
@@ -3860,12 +3879,12 @@ export default function SdlcScreen(): ReactElement {
                                     setRenameTypeId(folder.id);
                                     setRenameTypeName(folder.name);
                                   }}
-                                  className='absolute right-2 top-1/2 hidden size-6 -translate-y-1/2 items-center justify-center rounded-md hover:bg-sidebar-border hover:text-sidebar-accent-foreground group-hover:flex'
+                                  className='absolute right-2 top-1/2 hidden items-center justify-center group-hover:flex'
                                   data-track-category='SdlcHub'
                                   data-track-name='ArtifactTypeRenameStarted'
                                 >
-                                  <Pencil size={13} />
-                                </button>
+                                  <Pencil className='size-[13px]' size={13} />
+                                </Button>
                               </>
                             )}
                           </div>
@@ -3993,17 +4012,19 @@ export default function SdlcScreen(): ReactElement {
                     {/* The way back to the track is the explorer's, in the sidebar — but
                         a folder in a window of its own has no sidebar, so it is here. */}
                     {isDocumentWindow && (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='icon-sm'
                         type='button'
                         onClick={closeFolderPage}
                         title={`Back to ${selectedTrack?.name ?? 'the track'}`}
                         aria-label={`Back to ${selectedTrack?.name ?? 'the track'}`}
-                        className='flex size-7 shrink-0 items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                        className='flex shrink-0 items-center justify-center'
                         data-track-category='SdlcHub'
                         data-track-name='FolderPageClosed'
                       >
                         <ChevronRight size={16} className='rotate-180' />
-                      </button>
+                      </Button>
                     )}
                     {/* The folder page's tabs. */}
                     <div
@@ -4027,10 +4048,12 @@ export default function SdlcScreen(): ReactElement {
                         {wikiScope.name}
                       </h1>
                     ) : (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='inline'
                         type='button'
                         onClick={closeCanvas}
-                        className='min-w-10 max-w-56 truncate text-sm text-muted-foreground transition-colors hover:text-foreground'
+                        className='min-w-10 max-w-56 truncate'
                         data-track-category='SdlcHub'
                         data-track-name='CanvasClosedInline'
                         data-track-metadata={JSON.stringify({ canvasId: selectedCanvasId })}
@@ -4039,7 +4062,7 @@ export default function SdlcScreen(): ReactElement {
                           (section === 'artifacts'
                             ? (activeTypeFolder?.name ?? 'Artifacts')
                             : (SECTIONS.find(item => item.id === section)?.label ?? 'Overview'))}
-                      </button>
+                      </Button>
                     )}
                     {/* A Wiki page's title is the line right under this bar, and the marked row
                         in the tree, so it is not repeated here. */}
@@ -4089,9 +4112,9 @@ export default function SdlcScreen(): ReactElement {
               <div className='flex shrink-0 items-center gap-1.5 empty:hidden'>
                 {canReturnToReleaseThread && showRightPanel ? (
                   <Button
-                    size='icon'
+                    size='icon-sm'
                     variant='ghost'
-                    className='size-7 rounded-lg'
+                    className='rounded-lg'
                     aria-label='Release chat'
                     title='Back to the release chat'
                     onClick={() => openPanelTicket(null)}
@@ -4103,9 +4126,9 @@ export default function SdlcScreen(): ReactElement {
                 ) : null}
                 {selectedCanvasId && !openFolder && isElectronApp() && !isDocumentWindow ? (
                   <Button
-                    size='icon'
+                    size='icon-sm'
                     variant='ghost'
-                    className='size-7 rounded-lg'
+                    className='rounded-lg'
                     aria-label='Open in new window'
                     title='Open in new window'
                     onClick={() => openCanvasInWindow(selectedCanvasId, true)}
@@ -4118,9 +4141,9 @@ export default function SdlcScreen(): ReactElement {
                 {/* A track's page has its own Chat beside New in the file list. */}
                 {chatPanelAvailable && !showRightPanel && !onTrackPage ? (
                   <Button
-                    size='icon'
+                    size='icon-sm'
                     variant='ghost'
-                    className='size-7 rounded-lg'
+                    className='rounded-lg'
                     aria-label='Discussions'
                     title='Discussions'
                     onClick={() => openConversations()}
@@ -4222,7 +4245,7 @@ export default function SdlcScreen(): ReactElement {
                       </span>
                       {isHubAdmin && (
                         <Button
-                          size='sm'
+                          size='default'
                           variant='outline'
                           onClick={() =>
                             archiveArtifact(
@@ -4672,10 +4695,11 @@ export default function SdlcScreen(): ReactElement {
             data-track-name='TrackDescriptionChanged'
           />
           <div className='mt-6 flex justify-end gap-2'>
-            <Button type='button' variant='outline' onClick={() => setTrackDialog(false)}>
+            <Button size='lg' type='button' variant='outline' onClick={() => setTrackDialog(false)}>
               Cancel
             </Button>
             <Button
+              size='lg'
               type='submit'
               loading={busy === 'track-create'}
               disabled={!trackName.trim()}
@@ -4709,7 +4733,9 @@ export default function SdlcScreen(): ReactElement {
                 {channel.name} · {typeFolders.length} types
               </span>
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='icon-sm'
               type='button'
               title='Close'
               aria-label='Close'
@@ -4717,12 +4743,12 @@ export default function SdlcScreen(): ReactElement {
                 setDeriveSource(null);
                 setDeriveTypeId(null);
               }}
-              className='flex size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-muted hover:text-foreground'
+              className='flex items-center justify-center'
               data-track-category='SdlcHub'
               data-track-name='DeriveTypePickerClosed'
             >
-              <X size={15} />
-            </button>
+              <X className='size-[15px]' size={15} />
+            </Button>
           </div>
           <div className='h-[280px] overflow-y-auto px-6 pb-3.5'>
             <div className='grid grid-cols-2 gap-2'>
@@ -4766,9 +4792,9 @@ export default function SdlcScreen(): ReactElement {
             </span>
             <div className='ml-auto flex items-center gap-2'>
               <Button
+                size='default'
                 type='button'
                 variant='outline'
-                className='h-[34px]'
                 onClick={() => {
                   setDeriveSource(null);
                   setDeriveTypeId(null);
@@ -4779,8 +4805,8 @@ export default function SdlcScreen(): ReactElement {
                 Cancel
               </Button>
               <Button
+                size='default'
                 type='button'
-                className='h-[34px]'
                 disabled={!deriveTypeId}
                 onClick={() => {
                   const folder = typeFolders.find(item => item.id === deriveTypeId);
@@ -4862,6 +4888,7 @@ export default function SdlcScreen(): ReactElement {
           />
           <div className='mt-6 flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => {
@@ -4871,7 +4898,12 @@ export default function SdlcScreen(): ReactElement {
             >
               Cancel
             </Button>
-            <Button type='submit' loading={busy === 'artifact-type'} disabled={!typeName.trim()}>
+            <Button
+              size='lg'
+              type='submit'
+              loading={busy === 'artifact-type'}
+              disabled={!typeName.trim()}
+            >
               <Plus />
               Create type
             </Button>
@@ -4943,17 +4975,19 @@ export default function SdlcScreen(): ReactElement {
                     : 'Adding to this track'}
               </p>
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='icon-sm'
               type='button'
               title='Close'
               aria-label='Close'
               onClick={closeAddItemDialog}
-              className='flex size-7 shrink-0 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-muted hover:text-foreground'
+              className='flex shrink-0 items-center justify-center'
               data-track-category='SdlcHub'
               data-track-name='AddItemDialogClosed'
             >
-              <X size={15} />
-            </button>
+              <X className='size-[15px]' size={15} />
+            </Button>
           </div>
           {addItemParent && (
             <Tabs
@@ -4974,16 +5008,18 @@ export default function SdlcScreen(): ReactElement {
             {addItemView === 'artifact' && artifactDialog && (
               <div className='flex flex-1 flex-col'>
                 {addItemParent && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     onClick={() => resetArtifactDialog()}
-                    className='mb-3 flex items-center gap-1 text-[12.5px] text-muted-foreground transition-colors hover:text-foreground'
+                    className='text-[12.5px] mb-3 flex items-center gap-1'
                     data-track-category='SdlcHub'
                     data-track-name='ArtifactTypeReopened'
                   >
                     <ChevronRight className='size-3.5 rotate-180' />
                     {artifactDialog.name}
-                  </button>
+                  </Button>
                 )}
                 {artifactDetailsStep}
               </div>
@@ -5076,18 +5112,20 @@ export default function SdlcScreen(): ReactElement {
                         >
                           <FileText className='size-3.5 shrink-0 text-muted-foreground' />
                           <span className='min-w-0 flex-1 truncate'>{file.name}</span>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-xs'
                             type='button'
                             onClick={() =>
                               setPendingUploads(current => current.filter((_, i) => i !== index))
                             }
-                            className='shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground'
+                            className='shrink-0'
                             aria-label={`Remove ${file.name}`}
                             data-track-category='SdlcHub'
                             data-track-name='UploadFileRemoved'
                           >
                             <X className='size-3.5' />
-                          </button>
+                          </Button>
                         </li>
                       ))}
                     </ul>
@@ -5095,6 +5133,7 @@ export default function SdlcScreen(): ReactElement {
                 </div>
                 <div className='sticky bottom-0 -mx-6 mt-auto flex justify-end gap-2 rounded-b-lg border-t border-border bg-background px-6 py-3.5'>
                   <Button
+                    size='lg'
                     type='button'
                     variant='outline'
                     onClick={closeAddItemDialog}
@@ -5104,6 +5143,7 @@ export default function SdlcScreen(): ReactElement {
                     Cancel
                   </Button>
                   <Button
+                    size='lg'
                     type='button'
                     disabled={pendingUploads.length === 0}
                     onClick={() =>
@@ -5191,6 +5231,7 @@ export default function SdlcScreen(): ReactElement {
                 <div className='flex-1' />
                 <div className='sticky bottom-0 -mx-6 mt-auto flex justify-end gap-2 rounded-b-lg border-t border-border bg-background px-6 py-3.5'>
                   <Button
+                    size='lg'
                     type='button'
                     variant='outline'
                     onClick={closeAddItemDialog}
@@ -5200,6 +5241,7 @@ export default function SdlcScreen(): ReactElement {
                     Cancel
                   </Button>
                   <Button
+                    size='lg'
                     type='submit'
                     disabled={!linkUrl.trim()}
                     data-track-category='SdlcHub'
@@ -5252,6 +5294,7 @@ export default function SdlcScreen(): ReactElement {
           />
           <div className='mt-6 flex justify-end gap-2'>
             <Button
+              size='lg'
               type='button'
               variant='outline'
               onClick={() => {
@@ -5265,6 +5308,7 @@ export default function SdlcScreen(): ReactElement {
               Cancel
             </Button>
             <Button
+              size='lg'
               type='submit'
               loading={busy === 'sdlc-folder'}
               disabled={!newFolderName.trim()}
@@ -5306,7 +5350,9 @@ export default function SdlcScreen(): ReactElement {
               </span>
               {/* Icons: this bar sits directly above the canvas's own toolbar, and
                   two worded buttons made the two rows compete. */}
-              <button
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 type='button'
                 onClick={event => {
                   const id = readerCanvasId;
@@ -5315,13 +5361,14 @@ export default function SdlcScreen(): ReactElement {
                 }}
                 title='Open in a new window'
                 aria-label='Open in a new window'
-                className='rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
                 data-track-category='SdlcHub'
                 data-track-name='ArtifactReaderOpenedInWindow'
               >
                 <ExternalLink className='size-4' />
-              </button>
-              <button
+              </Button>
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 type='button'
                 onClick={() => {
                   const id = readerCanvasId;
@@ -5330,22 +5377,23 @@ export default function SdlcScreen(): ReactElement {
                 }}
                 title='Open the artifact'
                 aria-label='Open the artifact'
-                className='rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
                 data-track-category='SdlcHub'
                 data-track-name='ArtifactReaderOpened'
               >
                 <Maximize2 className='size-4' />
-              </button>
-              <button
+              </Button>
+              <Button
+                variant='ghost'
+                size='icon-xs'
                 type='button'
                 onClick={closeReader}
                 aria-label='Close'
-                className='-mr-1 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+                className='-mr-1'
                 data-track-category='SdlcHub'
                 data-track-name='ArtifactReaderClosed'
               >
                 <X className='size-4' />
-              </button>
+              </Button>
             </div>
             <div className='min-h-0 flex-1 overflow-hidden'>
               <StableCanvasScreen
@@ -5444,6 +5492,7 @@ export default function SdlcScreen(): ReactElement {
               />
               <div className='mt-4 flex justify-end'>
                 <Button
+                  size='lg'
                   type='submit'
                   loading={busy === 'link'}
                   disabled={!relatedSourceId || !linkTargetId}
@@ -5586,7 +5635,7 @@ function ArtifactCard({
         </span>
         <div className='flex items-center gap-2'>
           <Button
-            size='sm'
+            size='default'
             variant='outline'
             onKeyDown={event => event.stopPropagation()}
             onClick={event => {
@@ -5597,7 +5646,7 @@ function ArtifactCard({
             Create Ticket
           </Button>
           <Button
-            size='sm'
+            size='default'
             onKeyDown={event => event.stopPropagation()}
             onClick={event => {
               event.stopPropagation();

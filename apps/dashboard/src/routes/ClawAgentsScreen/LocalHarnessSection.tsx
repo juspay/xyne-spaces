@@ -129,7 +129,7 @@ const HarnessCard = ({
 
       <div className='mt-auto flex justify-end'>
         <Button
-          size='sm'
+          size='default'
           variant={connected ? 'secondary' : 'default'}
           loading={busy}
           disabled={locked || !signedIn}
@@ -291,17 +291,19 @@ const LocalHarnessSection = (): ReactElement | null => {
         <p className='truncate text-xs text-muted-foreground'>
           This device: <span className='font-medium text-foreground'>{status.deviceName}</span>
         </p>
-        <button
+        <Button
+          variant='ghost'
+          size='icon'
           type='button'
           onClick={() => void rescan()}
           disabled={busy !== null}
           data-track-category='Claw Settings'
           data-track-name='Rescan local harnesses'
           aria-label='Rescan this machine for coding CLIs'
-          className='flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
+          className='flex items-center justify-center'
         >
           <RefreshCw className={cn('size-4', busy === 'rescan' && 'animate-spin')} />
-        </button>
+        </Button>
       </div>
 
       {api.connectComputer && (
@@ -322,7 +324,7 @@ const LocalHarnessSection = (): ReactElement | null => {
             </div>
           </div>
           <Button
-            size='sm'
+            size='default'
             variant={status.computerConnected ? 'secondary' : 'default'}
             loading={busy === 'computer'}
             disabled={busy !== null}

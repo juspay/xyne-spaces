@@ -339,24 +339,21 @@ const AttachmentCitationPreviewInner: React.FC = () => {
               )}
             </div>
             <div className='flex items-center gap-2 shrink-0'>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 onClick={handleDownload}
-                className='p-1.5 rounded-md text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors'
                 title='Download'
                 aria-label='Download'
                 data-track-category='CitationPreview'
                 data-track-name='DOWNLOAD_FILE'
               >
-                <Download className='h-4 w-4' />
-              </button>
+                <Download className='size-4 h-4 w-4' />
+              </Button>
               <Dialog.Close asChild>
-                <button
-                  className='p-1.5 rounded-md text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors'
-                  title='Close'
-                  aria-label='Close'
-                >
-                  <X className='h-4 w-4' />
-                </button>
+                <Button variant='ghost' size='icon-sm' title='Close' aria-label='Close'>
+                  <X className='size-4 h-4 w-4' />
+                </Button>
               </Dialog.Close>
             </div>
           </div>
@@ -414,3 +411,5 @@ export const AttachmentCitationPreview: React.FC = () => (
 
 export default AttachmentCitationPreview;
 import { Event, logger } from '../../utils/logger';
+
+import { Button } from '@/components/ui/Button';

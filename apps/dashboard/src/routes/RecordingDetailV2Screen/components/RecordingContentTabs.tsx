@@ -292,7 +292,7 @@ export const RecordingContentTabs = ({
             <Button
               type='button'
               variant='ghost'
-              size='sm'
+              size='default'
               onClick={() => onDismissDefaultTemplateOffer?.()}
               className='text-muted-foreground'
               data-track-category='RecordingDetailV2'
@@ -302,7 +302,7 @@ export const RecordingContentTabs = ({
             </Button>
             <Button
               type='button'
-              size='sm'
+              size='default'
               onClick={() => onAcceptDefaultTemplateOffer?.()}
               data-track-category='RecordingDetailV2'
               data-track-name='accept_default_template_offer'

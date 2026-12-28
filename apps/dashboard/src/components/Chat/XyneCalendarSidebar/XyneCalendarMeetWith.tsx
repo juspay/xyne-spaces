@@ -7,6 +7,7 @@ import { searchUsers, useActiveUsers } from '../../../hooks/useUsers';
 import Avatar from '../../ui/Avatar/Avatar';
 import { cn } from '../../../utils/classNames';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
+import { Button } from '@/components/ui/Button';
 
 const MAX_SUGGESTIONS = 6;
 const PENDING_COLOR = '#94a3b8';
@@ -138,7 +139,9 @@ export const XyneCalendarMeetWith = memo(
                 {isPrivate && (
                   <LockClose className='size-3 shrink-0 text-muted-foreground' aria-hidden='true' />
                 )}
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-xs'
                   type='button'
                   aria-label={`Remove ${displayName}`}
                   onClick={event => {
@@ -147,10 +150,10 @@ export const XyneCalendarMeetWith = memo(
                   }}
                   data-track-category='Calendar'
                   data-track-name='MEET_WITH_REMOVE'
-                  className='flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground'
+                  className='flex shrink-0 items-center justify-center rounded-full'
                 >
-                  <MultipleCrossCancelDefault size={10} aria-hidden='true' />
-                </button>
+                  <MultipleCrossCancelDefault className='size-2.5' size={10} aria-hidden='true' />
+                </Button>
               </span>
             );
           })}
@@ -176,7 +179,9 @@ export const XyneCalendarMeetWith = memo(
           />
 
           {selectedUsers.length > 1 && (
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={event => {
                 event.stopPropagation();
@@ -184,10 +189,10 @@ export const XyneCalendarMeetWith = memo(
               }}
               data-track-category='Calendar'
               data-track-name='MEET_WITH_CLEAR'
-              className='shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              className='px-1.5 py-0.5 text-xs shrink-0'
             >
               Clear
-            </button>
+            </Button>
           )}
         </div>
 

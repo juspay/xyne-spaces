@@ -97,6 +97,7 @@ export const AddDriveLinkModal = ({
 
         <div className='mt-4 flex items-center justify-end gap-2'>
           <Button
+            size='lg'
             type='button'
             variant='ghost'
             onClick={handleClose}
@@ -106,6 +107,7 @@ export const AddDriveLinkModal = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             type='submit'
             disabled={!valid || !collectionId}
             data-track-category='knowledge-base'

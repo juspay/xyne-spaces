@@ -518,8 +518,8 @@ export function CanvasInlineCommentThread({
       {editable && currentThread?.status === CanvasCommentThreadStatus.RESOLVED && (
         <Button
           variant='ghost'
-          size='iconSm'
-          className='size-6 text-muted-foreground'
+          size='icon-xs'
+          className='text-muted-foreground'
           onClick={() => setThreadStatus(CanvasCommentThreadStatus.OPEN)}
           data-track-category='CANVAS'
           data-track-name='REOPEN_INLINE_COMMENT_THREAD'
@@ -531,8 +531,8 @@ export function CanvasInlineCommentThread({
       )}
       <Button
         variant='ghost'
-        size='iconSm'
-        className='size-6 text-muted-foreground'
+        size='icon-xs'
+        className='text-muted-foreground'
         onClick={onClose}
         data-track-category='CANVAS'
         data-track-name='CLOSE_INLINE_COMMENT_THREAD'
@@ -615,7 +615,7 @@ export function CanvasInlineCommentThread({
                         actions={
                           <Button
                             variant='ghost'
-                            size='sm'
+                            size='default'
                             disabled={commentMutations.pendingCommentId !== null}
                             onClick={() => setEditingCommentId(null)}
                             data-track-category='CANVAS'

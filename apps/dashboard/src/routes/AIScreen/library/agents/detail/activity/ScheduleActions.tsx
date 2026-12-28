@@ -7,9 +7,7 @@ import {
   canResumeJob,
   type EditableScheduledJob,
 } from './scheduledJobEdit';
-
-const ICON_BUTTON =
-  'flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
+import { Button } from '@/components/ui/Button';
 
 export function ScheduleActions({
   job,
@@ -28,8 +26,10 @@ export function ScheduleActions({
   return (
     <span className='flex shrink-0 items-center gap-0.5'>
       {canEditJob(job) && (
-        <button
+        <Button
           type='button'
+          variant='ghost'
+          size='icon-sm'
           onClick={onEdit}
           disabled={busy}
           aria-label={`Edit ${name}`}
@@ -37,14 +37,15 @@ export function ScheduleActions({
           data-track-category='Claw Agents'
           data-track-name='Schedule: open edit'
           data-testid='schedule-edit'
-          className={ICON_BUTTON}
         >
           <Pencil className='size-3.5' aria-hidden />
-        </button>
+        </Button>
       )}
       {canPauseJob(job) && (
-        <button
+        <Button
           type='button'
+          variant='ghost'
+          size='icon-sm'
           onClick={onPause}
           disabled={busy}
           aria-label={`Pause ${name}`}
@@ -52,14 +53,15 @@ export function ScheduleActions({
           data-track-category='Claw Agents'
           data-track-name='Schedule: pause'
           data-testid='schedule-pause'
-          className={ICON_BUTTON}
         >
           <Pause className='size-3.5' aria-hidden />
-        </button>
+        </Button>
       )}
       {canResumeJob(job) && (
-        <button
+        <Button
           type='button'
+          variant='ghost'
+          size='icon-sm'
           onClick={onResume}
           disabled={busy}
           aria-label={`Resume ${name}`}
@@ -67,10 +69,9 @@ export function ScheduleActions({
           data-track-category='Claw Agents'
           data-track-name='Schedule: resume'
           data-testid='schedule-resume'
-          className={ICON_BUTTON}
         >
           <Play className='size-3.5' aria-hidden />
-        </button>
+        </Button>
       )}
     </span>
   );
