@@ -11,6 +11,7 @@ import { findOrCreateAppBotOrgMember } from '@/bypassAcl/workspace/utils';
 import { claimAppSigningSecret } from '@/bypassAcl/appServices';
 import { syncInstalledCommandsTx } from '@/bypassAcl/transactions/appUtils';
 import { isSpacesAppClawAgent } from '@/services/clawAgentService';
+import { ContractError } from '@/framework/api';
 
 /**
  * Install an external app
@@ -89,9 +90,9 @@ export async function installApp(appId: string, workspaceId: string) {
     // The bot is found by the app's id, never its name: two apps can have names that reduce to the same address.
     const providerUserId = `xyne-app-${appId}`;
     let appUser = await repositories.users.findByProviderUserId(providerUserId, workspaceId);
-    let email = appUser?.email ?? `${botName}-${workspaceId}@app.xyne.ai`;
+    const email = appUser?.email ?? `${botName}-${workspaceId}@app.xyne.ai`;
     if (!appUser && (await repositories.users.findByEmail(email, workspaceId))) {
-      email = `${botName}-${appId}-${workspaceId}@app.xyne.ai`;
+      throw new ContractError(409, { error: 'App with this name already exists', code: 'DUPLICATE_APP_NAME' });
     }
 
     // Reuse an existing orgMember/app-user if present (idempotent — survives prior manual cleanup).
