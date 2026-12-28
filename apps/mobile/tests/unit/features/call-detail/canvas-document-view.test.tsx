@@ -10,6 +10,10 @@ jest.mock('@/src/utils/canvasUrl', () => ({
   openDashboardCanvas: jest.fn(),
 }));
 
+jest.mock('@/src/utils/mtlsTransportPolicy', () => ({
+  isApprovedTransportDestination: (url: string) => url.startsWith('https://app.example/'),
+}));
+
 jest.mock('lucide-react-native', () => {
   const React = require('react') as typeof import('react');
   const { Text } = require('react-native') as typeof import('react-native');
@@ -126,5 +130,24 @@ describe('CallTimelineCard', () => {
       expect.objectContaining({ recordingId: 'r1' }),
       0,
     );
+  });
+  it('shows images only from our own server, and others as a link to tap', () => {
+    const image = (id: string, url: string): CanvasBlock => ({
+      id,
+      type: 'image',
+      props: { url, name: `${id}.png` },
+      content: [],
+      children: [],
+    });
+    const ownServer = 'https://app.example/attachments/a1/download';
+    render(
+      <CanvasDocumentView
+        blocks={[image('own', ownServer), image('tracker', 'https://tracker.example/pixel.png')]}
+      />,
+    );
+    // The outside host's picture never loads: it is a row with its name, like a file.
+    expect(screen.getByText('tracker.png')).toBeTruthy();
+    expect(screen.queryByText('own.png')).toBeNull();
+    expect(screen.getAllByLabelText('own.png')).toHaveLength(1);
   });
 });

@@ -15,6 +15,7 @@ import { extractCanvasViewIdFromLink, openDashboardCanvas } from '@/src/utils/ca
 import { isSafeExternalUrl } from '@/src/utils/webViewSecurity';
 
 import type { CanvasBlock, CanvasInline, InlineStyles } from '../utils/canvas-document';
+import { isApprovedTransportDestination } from '@/src/utils/mtlsTransportPolicy';
 
 export type CitationTarget = Extract<CanvasInline, { kind: 'citation' }>;
 
@@ -280,7 +281,10 @@ function MediaBlock({ block, ctx }: { block: CanvasBlock; ctx: RenderContext }):
   const url = typeof block.props['url'] === 'string' ? block.props['url'] : '';
   const caption = typeof block.props['caption'] === 'string' ? block.props['caption'] : '';
   const name = typeof block.props['name'] === 'string' ? block.props['name'] : '';
-  const isImage = block.type === 'image' && /^https?:\/\//.test(url);
+  // Inline only from our own server over https. Any other host would learn who opened the
+  // notes, and when, the moment they show; those become a link to tap, like files.
+  const isImage =
+    block.type === 'image' && url.startsWith('https://') && isApprovedTransportDestination(url);
   return (
     <View style={{ marginVertical: 6, gap: 6 }}>
       {isImage ? (
