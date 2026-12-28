@@ -9,6 +9,7 @@ import { replaceDrafts } from '@/src/components/input-composer/utils/drafts';
 import { clearDismissedTwinDrafts } from '@/src/features/drafts-sent/twin-draft-dismissed';
 import { mmkvStorageAdapter } from './mmkvStorageAdapter';
 import { getStorageMember, setStorageMember, type StorageMember } from './registerSyncStorage';
+import { websocketService } from './websocketService';
 
 type WorkspaceSwitchLifecycle = {
   onBeforeWorkspaceSwitch?: () => void;
@@ -84,6 +85,8 @@ function closeWorkspaceCachePersistence(): void {
 /** Clears in-memory actors without tearing down Zero DB (safe before shell remount). */
 export function syncResetWorkspaceSessionState(): void {
   notifyBeforeWorkspaceSwitch();
+  // Also one that is still connecting: it would come up as the last member.
+  websocketService.disconnect();
   closeWorkspaceCachePersistence();
   stateMachineActor.send({ type: 'RESET_WORKSPACE_SESSION' });
   clearQueryCacheSessionState();
