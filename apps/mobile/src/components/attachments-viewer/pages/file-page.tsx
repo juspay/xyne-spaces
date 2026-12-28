@@ -378,7 +378,10 @@ const DocumentFilePage = ({ attachment }: FilePageProps): ReactElement => {
   const readText = category === 'text' || category === 'code' || category === 'csv';
   const { uri, text, isLoading, error, refetch } = useMtlsAttachmentFile(
     attachment.id,
-    attachment.originalFilename,
+    // The web view goes by the file's extension, so a PDF is only ever opened as one.
+    category === 'pdf'
+      ? `${attachment.originalFilename?.trim().replace(/\.pdf$/i, '') || 'document'}.pdf`
+      : attachment.originalFilename,
     { readText },
   );
 
