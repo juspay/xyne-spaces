@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { EnrichedMarkdownText } from 'react-native-enriched-markdown';
 
 import { COMPOSER_MD4C_FLAGS } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
+import { linkRemoteImages } from '@/src/utils/markdownNativePreparation';
 
 import type { BriefCitation } from '../api/dailyBriefApi';
 import type { BriefRenderContext } from '../hooks/useBriefRenderContext';
@@ -46,7 +47,7 @@ export const BriefLine = memo(function BriefLine({
     <View>
       {prepared.markdown !== null && (
         <EnrichedMarkdownText
-          markdown={prepared.markdown}
+          markdown={linkRemoteImages(prepared.markdown)}
           markdownStyle={context.markdownStyle}
           md4cFlags={COMPOSER_MD4C_FLAGS}
           onLinkPress={event => handlers.onLinkPress(event.url)}

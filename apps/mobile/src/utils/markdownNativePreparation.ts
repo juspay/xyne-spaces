@@ -203,11 +203,29 @@ const endsWithFencedCodeBlock = (segments: Array<{ text: string; fenced: boolean
   return false;
 };
 
+// Code, a plain web image, or any other `![` that does not start one of our own emoji files.
+const CODE_OR_IMAGE =
+  /(?<!`)(`+)(?!`)[^`]+\1(?!`)|(?<![!\\])!\[([^[\]]*)\]\((https?:[^()[\]\s]+)\)|!\[(?!(?:\\[\\[\]]|[^\\[\]`<])*\]\(file:\/\/\/[\w./%~-]+\/emojis\/[\w.-]+\))/gi;
+
+/**
+ * The native renderer downloads images without a tap, which tells their host who read the
+ * message and when. Turns web images into links and splits every other `![` with an invisible
+ * character, so only our own emoji files stay images. Must run last, on the text being rendered.
+ */
+export const linkRemoteImages = (markdown: string): string => {
+  if (!markdown.includes('![')) return markdown;
+  return markdown.replace(
+    CODE_OR_IMAGE,
+    (token: string, _ticks: string, alt?: string, url?: string) =>
+      url ? `[${alt?.trim() || url}](${url})` : token.replace(/!\[/g, '!\u2060['),
+  );
+};
+
 /**
  * md4c treats a lone newline as a soft break (rendered as a space). Promote
  * single newlines outside fenced code blocks to CommonMark hard breaks.
  */
-export function prepareChatMarkdownForMd4c(markdown: string): string {
+const applyChatHardBreaks = (markdown: string): string => {
   const normalizedMarkdown = markdown.replace(/\r\n?/g, '\n');
   if (
     !normalizedMarkdown.includes('\n') &&
@@ -231,4 +249,8 @@ export function prepareChatMarkdownForMd4c(markdown: string): string {
   }
 
   return applyHardBreaksToInlineMarkdown(normalizedMarkdown);
-}
+};
+
+/** The one preparation step for chat markdown handed to the native renderer. */
+export const prepareChatMarkdownForMd4c = (markdown: string): string =>
+  linkRemoteImages(applyChatHardBreaks(markdown));
