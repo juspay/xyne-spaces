@@ -8,6 +8,7 @@ import {
 } from '@xyne/shared/hooks';
 import { Input } from '@/components/ui/Input';
 import type {
+  SpacesMcpClaw,
   SpacesMcpCodeRequest,
   SpacesMcpSignInResult,
   SpacesMcpStatus,
@@ -32,6 +33,10 @@ function desktopBridge(): {
   verify: NonNullable<Window['electronAPI']>['verifySpacesMcpKey'];
   submitCode: NonNullable<Window['electronAPI']>['submitSpacesMcpCode'];
   resendCode: NonNullable<Window['electronAPI']>['resendSpacesMcpCode'];
+  /** Claw approval: absent in desktop builds before it */
+  approveClaw: NonNullable<Window['electronAPI']>['approveSpacesMcpClaw'];
+  cancelClaw: NonNullable<Window['electronAPI']>['cancelSpacesMcpClaw'];
+  openExternal: (url: string) => void;
 } | null {
   const api = window.electronAPI;
   if (typeof api?.getSpacesMcpStatus !== 'function' || typeof api.signInSpacesMcp !== 'function') {
@@ -44,7 +49,84 @@ function desktopBridge(): {
     verify: api.verifySpacesMcpKey,
     submitCode: api.submitSpacesMcpCode,
     resendCode: api.resendSpacesMcpCode,
+    approveClaw: api.approveSpacesMcpClaw,
+    cancelClaw: api.cancelSpacesMcpClaw,
+    openExternal: api.openExternal,
   };
+}
+
+/** How often the page asks whether the Claw approval went through, while it waits. */
+const CLAW_CHECK_MS = 5_000;
+
+/**
+ * Approving this computer for Xyne Claw, once the MCP is signed in: the code to enter on the
+ * approval page the desktop app opened, or a button to start it.
+ */
+function ClawApproval({
+  claw,
+  busy,
+  onAllow,
+  onOpen,
+  onNotNow,
+}: {
+  claw: SpacesMcpClaw | undefined;
+  busy: boolean;
+  onAllow: (() => void) | undefined;
+  onOpen: (link: string) => void;
+  onNotNow: (() => void) | undefined;
+}): ReactElement | null {
+  if (claw?.state === 'approved') {
+    return (
+      <p className='text-sm leading-[22px] text-foreground/80'>
+        Claw is allowed on this computer, so your agents can use the Claw tools.
+      </p>
+    );
+  }
+  if (claw?.state === 'pending') {
+    return (
+      <div className='flex flex-col gap-2 border-t border-border pt-3'>
+        <p className='text-sm leading-[22px] text-foreground/80'>
+          To use the Claw tools, approve this computer on the page that opened in your browser:
+          enter the code{' '}
+          <span className='font-mono font-medium tracking-[0.2em] text-foreground'>
+            {claw.code}
+          </span>{' '}
+          and confirm with your passkey. It works until {formatTime(claw.expiresAt)}.
+        </p>
+        <div className='flex flex-wrap gap-2'>
+          <ActionButton
+            label='Open the page again'
+            onClick={() => onOpen(claw.link)}
+            busy={busy}
+            trackName='Spaces MCP: open Claw approval page'
+          />
+          {onNotNow && (
+            <ActionButton
+              label='Not now'
+              onClick={onNotNow}
+              busy={busy}
+              trackName='Spaces MCP: Claw approval not now'
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+  if (!onAllow) return null;
+  return (
+    <div className='flex flex-col gap-2 border-t border-border pt-3'>
+      <p className='text-sm leading-[22px] text-foreground/80'>
+        The Claw tools need this computer approved for Claw, once and every 30 days, with your
+        passkey in a browser. Everything else works without it.
+      </p>
+      <ActionButton
+        label='Allow Claw on this computer'
+        onClick={onAllow}
+        busy={busy}
+        trackName='Spaces MCP: allow Claw from desktop app'
+      />
+    </div>
+  );
 }
 
 function formatTime(epochMs: number): string {
@@ -288,7 +370,7 @@ export function McpSignIn(): ReactElement {
   const [bridge] = useState(desktopBridge);
   const [status, setStatus] = useState<SpacesMcpStatus | null>(null);
   const [busy, setBusy] = useState<
-    'checking' | 'signing-in' | 'verifying' | 'sending' | 'signing-out' | null
+    'checking' | 'signing-in' | 'verifying' | 'sending' | 'signing-out' | 'claw' | null
   >(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -311,9 +393,22 @@ export function McpSignIn(): ReactElement {
     void check();
   }, [check]);
 
+  // While the Claw approval waits, look again now and then, so the page shows when it went through
+  const clawPending = status?.state === 'signed_in' && status.claw?.state === 'pending';
+  useEffect(() => {
+    if (!bridge || !clawPending) return;
+    const timer = setInterval(() => {
+      void bridge
+        .getStatus()
+        .then(setStatus)
+        .catch(() => undefined);
+    }, CLAW_CHECK_MS);
+    return (): void => clearInterval(timer);
+  }, [bridge, clawPending]);
+
   /** A step of signing in: shows the status it leads to, and why it failed. Resolves with whether it worked. */
   const run = async (
-    step: 'signing-in' | 'verifying' | 'sending',
+    step: 'signing-in' | 'verifying' | 'sending' | 'claw',
     call: (() => Promise<SpacesMcpSignInResult>) | undefined,
   ): Promise<boolean> => {
     if (!call) return false;
@@ -336,6 +431,15 @@ export function McpSignIn(): ReactElement {
   const resend = async (maskedEmail: string): Promise<void> => {
     if (await run('sending', bridge?.resendCode))
       setNotice(`A new code was sent to ${maskedEmail}.`);
+  };
+
+  const notNow = async (): Promise<void> => {
+    if (!bridge?.cancelClaw) return;
+    try {
+      setStatus(await bridge.cancelClaw());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const signOut = async (): Promise<void> => {
@@ -413,9 +517,20 @@ export function McpSignIn(): ReactElement {
                     ? 'Sending a new code…'
                     : busy === 'signing-out'
                       ? 'Signing out…'
-                      : (described?.text ?? 'Checking…')}
+                      : busy === 'claw'
+                        ? 'Opening the Claw approval page…'
+                        : (described?.text ?? 'Checking…')}
           </span>
         </div>
+        {status?.state === 'signed_in' && (
+          <ClawApproval
+            claw={status.claw}
+            busy={busy !== null}
+            onAllow={bridge.approveClaw && ((): void => void run('claw', bridge.approveClaw))}
+            onOpen={link => bridge.openExternal(link)}
+            onNotNow={bridge.cancelClaw && ((): void => void notNow())}
+          />
+        )}
         {code && (
           <CodeEntry
             code={code}
