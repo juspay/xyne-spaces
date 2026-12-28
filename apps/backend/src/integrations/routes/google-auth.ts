@@ -1186,7 +1186,12 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
   const stateData = input.query.state ? await getOAuthState(input.query.state as string) : null;
   const workspaceId = stateData?.workspaceId ?? stateData?.channelData?.workspaceId;
   const userId = stateData?.userId ?? stateData?.channelData?.userId;
-  const held = await holdForStarter(input, '/integrations/google/auth/callback', { userId, workspaceId });
+  // The recording connections are not held: the callback already requires the Google account to be
+  // the starter's own email, and the mobile app consents in a browser with no Spaces session.
+  const boundByEmail = stateData?.mode === 'recording-email' || stateData?.mode === 'recording-doc';
+  const held = boundByEmail
+    ? null
+    : await holdForStarter(input, '/integrations/google/auth/callback', { userId, workspaceId });
   if (held) return held;
   const scope = userId && workspaceId ? { userId, workspaceId } : null;
   return runGoogleAuthCallbackInWorkspace(scope, input, reply);
