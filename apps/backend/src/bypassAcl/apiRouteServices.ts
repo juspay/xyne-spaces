@@ -2123,7 +2123,7 @@ export async function validateYSweetAccessForNamedUser(body: unknown): Promise<{
 // ---------------------------------------------------------------------------
 
 /** The tables a workflow webhook's trigger reads and writes (the workflow and its runs). */
-const WORKFLOW_WEBHOOK_TABLES: TableName[] = ['Workflow', 'WorkflowExecution', 'WorkflowExecutionState', 'WorkflowMapping'];
+const WORKFLOW_WEBHOOK_TABLES: TableName[] = ['Workflow', 'WorkflowExecution', 'WorkflowExecutionState', 'WorkflowMapping', 'WorkflowAttachment', 'WorkflowAttachmentLink'];
 
 export type WorkflowWebhookRouteKey = 'GET /webhooks/:workflowId' | 'POST /webhooks/:workflowId';
 

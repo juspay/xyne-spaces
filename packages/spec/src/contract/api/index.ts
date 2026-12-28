@@ -668,6 +668,7 @@ export const auth = defineAuth(api, {
     credentials: 'session',
     maintenance: 'session',
     webhooks: { handshake: 'public', receive: 'public' },
+    sharing: 'session',
   },
   clawAgents: {
     appToken: 'claw-service',

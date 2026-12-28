@@ -2,6 +2,7 @@ import { type AnyRouteContract, type RouteTable, route } from '../../../core/api
 import { workflows } from './workflows.js';
 import { executions } from './executions.js';
 import { workflowsV2Analytics, workflowsV2Credentials, workflowsV2Maintenance, workflowsV2Schema, workflowsV2Webhooks } from './settings.js';
+import { workflowsV2Sharing } from './sharing.js';
 
 /** `T`'s contracts without their schemas' types. */
 type Twins<T> = { readonly [K in keyof T]: T[K] extends AnyRouteContract ? AnyRouteContract : Twins<T[K]> };
@@ -60,4 +61,5 @@ export const workflowsV2 = route('/workflows-v2', {
   credentials: workflowsV2Credentials,
   maintenance: workflowsV2Maintenance,
   webhooks: workflowsV2Webhooks,
+  sharing: workflowsV2Sharing,
 });

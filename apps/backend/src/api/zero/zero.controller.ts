@@ -107,8 +107,10 @@ function internalError(error: unknown): ContractError {
 /** Zero's answers are its own (objects or tuples). */
 type ZeroAnswer = Record<string, unknown> | unknown[];
 
+// No rate limit on push and query: zero/server.ts counts these itself (services/zeroRateLimiter.ts).
+
 /** POST /zero/push: zero-cache's mutation push. */
-export const zeroPush = controller(api.zero.push, async (input) => {
+export const zeroPush = controller(api.zero.push, { rateLimit: 'none' }, async (input) => {
   try {
     return (await handleMutate(webRequestFor(input), input.transitCaller)) as ZeroAnswer;
   } catch (error) {
@@ -117,7 +119,7 @@ export const zeroPush = controller(api.zero.push, async (input) => {
 });
 
 /** POST /zero/query: zero-cache's query transform. */
-export const zeroQuery = controller(api.zero.query, async (input) => {
+export const zeroQuery = controller(api.zero.query, { rateLimit: 'none' }, async (input) => {
   try {
     return (await handleQueries(webRequestFor(input))) as ZeroAnswer;
   } catch (error) {

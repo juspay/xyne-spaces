@@ -1,257 +1,357 @@
-import rateLimit, { ipKeyGenerator, RateLimitRequestHandler } from 'express-rate-limit';
-
-// General per-IP API rate limiting lives in infra (Cloud Armor), not in the app.
-// Never mounted; kept commented out for reference.
-// /**
-//  * General rate limiter for all API endpoints
-//  * Applied to: /api/auth/*, /api/tickets/*, /api/public/users/*, and all other API routes
-//  * Combines API key, auth, and general API protection
-//  */
-// export const generalLimiter: RateLimitRequestHandler = rateLimit({
-//   windowMs: 5 * 60 * 1000, // 5 minutes
-//   max: 100, // General limit for all API requests
-//   message: {
-//     success: false,
-//     error: 'Too many requests from this IP. Please try again later.',
-//     timestamp: new Date().toISOString(),
-//   },
-//   standardHeaders: true,
-//   legacyHeaders: false,
-// });
-
-/** Per-user limiter for office-document-to-PDF conversion: each request can spawn a LibreOffice process, so this caps request rate on top of the in-process concurrency cap in officeConversionService. */
-export const officeConversionLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 10,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: {
-    success: false,
-    error: 'Too many conversion requests. Please slow down and try again shortly.',
-    timestamp: new Date().toISOString(),
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import rateLimit, { ipKeyGenerator, MemoryStore, type ClientRateLimitInfo, type Options, type Store } from 'express-rate-limit';
+import { config } from '@/config/env';
+import { logger } from '@/utils/logger';
 
 /**
- * Chat-project CRUD. Keyed by user, not IP: these are authenticated routes and
- * an IP-keyed budget is shared by everyone behind one office NAT, so a busy
- * office would throttle itself. 60/minute is far above what the sidebar needs
- * — the project list is cached client-side — while still capping a loop.
+ * Every rate limit number lives in RATE_LIMITS below, one row per limit.
+ *
+ * A typed route names its row with `rateLimit: '<name>'`. A route that names none gets its
+ * login's default from framework/api.ts (DEFAULT_RATE_LIMIT), so no route is left without a limit.
+ *
+t * `enforce: 'env'` blocks only when NEW_RATE_LIMIT_ENFORCE=true. Otherwise the first request over the limit
+ * in a window writes one "[RATE-LIMIT] over limit" line and the request goes on. To start blocking, set
+ * NEW_RATE_LIMIT_ENFORCE=true and restart the pods (no build needed). `enforce: false` always only logs.
  */
-export const chatProjectsLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000,
-  max: 60,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: {
-    success: false,
-    error: 'Too many project requests. Please slow down and try again shortly.',
-    timestamp: new Date().toISOString(),
+
+type RateLimitRow = {
+  max: number;
+  windowSec: number;
+  /** What a count is kept for: the user, the app install, the workspace login, or the caller's IP. */
+  by: 'user' | 'install' | 'login' | 'ip';
+  /** 'redis' is one count across all pods; 'pod' is a count kept in each pod's memory. */
+  count: 'redis' | 'pod';
+  /** true always blocks; 'env' blocks only when NEW_RATE_LIMIT_ENFORCE=true, else it only logs; false only logs. */
+  enforce: boolean | 'env';
+  message?: object | (() => object);
+};
+
+export const RATE_LIMITS = {
+  // New limits: they block only when NEW_RATE_LIMIT_ENFORCE=true, else they only log.
+  default: { max: 450, windowSec: 60, by: 'user', count: 'redis', enforce: 'env' },
+  claw: { max: 450, windowSec: 60, by: 'user', count: 'redis', enforce: 'env' },
+  app: { max: 450, windowSec: 60, by: 'install', count: 'redis', enforce: 'env' },
+  // Log only whatever the env says, until req.ip is the real client's (today it is the proxy's, so everyone would share one count); then change to 'env'.
+  public: { max: 300, windowSec: 60, by: 'ip', count: 'redis', enforce: false },
+  login: { max: 60, windowSec: 60, by: 'ip', count: 'redis', enforce: false },
+  sessionRefresh: { max: 300, windowSec: 60, by: 'ip', count: 'redis', enforce: false },
+  ai: { max: 20, windowSec: 60, by: 'user', count: 'redis', enforce: 'env' },
+  activityLog: { max: 60, windowSec: 60, by: 'user', count: 'redis', enforce: 'env' },
+  officeConversion: {
+    max: 10,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: () => ({
+      success: false,
+      error: 'Too many conversion requests. Please slow down and try again shortly.',
+      timestamp: new Date().toISOString(),
+    }),
   },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-/**
- * Per-install limiter for the workflow routes an app may call. Keyed on the install, not the
- * IP, so apps behind one egress don't share a bucket; the ceiling sits above a polling
- * client (`GET /conversations/:id` with `waitMs`) and only stops a stuck loop.
- */
-export const appWorkflowLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000,
-  max: 300,
-  keyGenerator: (req): string =>
-    (req as { auth?: { installedAppId?: string } }).auth?.installedAppId ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: {
-    success: false,
-    error: 'Too many workflow requests. Please slow down and try again shortly.',
-    timestamp: new Date().toISOString(),
+  chatProjects: {
+    max: 60,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: () => ({
+      success: false,
+      error: 'Too many project requests. Please slow down and try again shortly.',
+      timestamp: new Date().toISOString(),
+    }),
   },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-export const designSharesLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000,
-  max: 300,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: {
-    success: false,
-    error: 'Too many share requests. Please slow down and try again shortly.',
-    timestamp: new Date().toISOString(),
+  designShares: {
+    max: 300,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: () => ({
+      success: false,
+      error: 'Too many share requests. Please slow down and try again shortly.',
+      timestamp: new Date().toISOString(),
+    }),
   },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-export const aiTitleLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 15,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: {
-    success: false,
-    error: 'Too many title requests. Please slow down and try again shortly.',
-    timestamp: new Date().toISOString(),
+  aiTitle: {
+    max: 15,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: () => ({
+      success: false,
+      error: 'Too many title requests. Please slow down and try again shortly.',
+      timestamp: new Date().toISOString(),
+    }),
   },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-/** Per-user limiter for the self-serve Slack migration API (~2 req/s/user): above polling, blocks refresh/script spam. */
-export const slackMigrationLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 120,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: {
-    success: false,
-    error: 'Too many migration requests. Please slow down and try again shortly.',
-    timestamp: new Date().toISOString(),
+  slackMigration: {
+    max: 120,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: () => ({
+      success: false,
+      error: 'Too many migration requests. Please slow down and try again shortly.',
+      timestamp: new Date().toISOString(),
+    }),
   },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-/**
- * Rate limiter for webhook endpoints
- * Applied to: /api/webhooks/* and external source sync routes
- */
-export const webhookLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 5 * 60 * 1000, // 5 minutes
-  max: 5000, // Allow more for legitimate webhook traffic but prevent abuse
-  message: {
-    success: false,
-    error: 'Webhook rate limit exceeded. Please try again later.',
-    timestamp: new Date().toISOString(),
+  searchFeedback: {
+    max: 5,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many feedback posts. Please wait a minute and try again.' },
   },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-// DISABLED: route removed (POST /api/vespaSearch/related); kept for reference. Re-enable by uncommenting.
-// /** Per-user limiter for the composer's related-context lookup: each call runs up to two Jev calls and four searches. The client sends one per pause in typing — a request it cancels still counts — so this sits well above steady typing and only stops a stuck loop or a script. */
-// export const relatedContextLimiter: RateLimitRequestHandler = rateLimit({
-//   windowMs: 60 * 1000, // 1 minute
-//   max: 120,
-//   keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-//   // A function, so the timestamp is when the limit was hit rather than server start.
-//   message: () => ({
-//     success: false,
-//     error: 'Too many related-context requests. Please slow down.',
-//     timestamp: new Date().toISOString(),
-//   }),
-//   standardHeaders: true,
-//   legacyHeaders: false,
-// });
-
-// DISABLED: route removed (POST /api/vespaSearch/discussion-title); kept for reference. Re-enable by uncommenting.
-// export const discussionTitleLimiter: RateLimitRequestHandler = rateLimit({
-//   windowMs: 60 * 1000,
-//   max: 120,
-//   keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-//   message: () => ({
-//     success: false,
-//     error: 'Too many discussion title requests. Please slow down.',
-//     timestamp: new Date().toISOString(),
-//   }),
-//   standardHeaders: true,
-//   legacyHeaders: false,
-// });
-
-/** Per-IP limiter for starting an SDK SSO sign-in: unauthenticated, and each call writes two Redis keys. */
-export const sdkSsoInitLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 5 * 60 * 1000, // 5 minutes
-  max: 20,
-  keyGenerator: (req): string => ipKeyGenerator(req.ip ?? 'unknown'),
-  message: () => ({
-    error: 'rate_limited',
-    message: 'Too many sign-in requests. Please try again later.',
-  }),
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-/** Per-IP limiter for SDK SSO polling: the SDK polls every 2s, so this allows a few flows at once and stops a loop. */
-export const sdkSsoPollLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 120,
-  keyGenerator: (req): string => ipKeyGenerator(req.ip ?? 'unknown'),
-  message: () => ({
-    error: 'slow_down',
-    message: 'Polling too fast. Please slow down.',
-  }),
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-/** Per-IP limiter for SDK SSO refresh and sign-out: a client refreshes about once a day, so this only stops a loop or guessing. */
-export const sdkSsoRefreshLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 30,
-  keyGenerator: (req): string => ipKeyGenerator(req.ip ?? 'unknown'),
-  message: () => ({
-    error: 'rate_limited',
-    message: 'Too many refresh requests. Please try again later.',
-  }),
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-// DISABLED: route removed (POST /api/assistant/route); kept for reference. Re-enable by uncommenting.
-// /** Per-user limiter for Ask AI routing (one Jev call per typed message). */
-// export const assistantRouteLimiter: RateLimitRequestHandler = rateLimit({
-//   windowMs: 60 * 1000, // 1 minute
-//   max: 120,
-//   keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-//   message: () => ({
-//     success: false,
-//     error: 'Too many assistant routing requests. Please slow down.',
-//     timestamp: new Date().toISOString(),
-//   }),
-//   standardHeaders: true,
-//   legacyHeaders: false,
-// });
-
-/** Per-user limiter for search feedback. Each post @-mentions the whole search group, so a script or a stuck key must not be able to flood them. */
-export const searchFeedbackLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 5,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: {
-    success: false,
-    error: 'Too many feedback posts. Please wait a minute and try again.',
+  tts: {
+    max: 120,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: () => ({
+      success: false,
+      error: 'Too many text-to-speech requests. Please slow down.',
+      timestamp: new Date().toISOString(),
+    }),
   },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-export const ttsLimiter: RateLimitRequestHandler = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 120,
-  keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-  message: () => ({
-    success: false,
-    error: 'Too many text-to-speech requests. Please slow down.',
-    timestamp: new Date().toISOString(),
-  }),
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-const brainLimiterFor = (max: number): RateLimitRequestHandler =>
-  rateLimit({
-    windowMs: 60 * 1000,
-    max,
-    keyGenerator: (req): string => req.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+  brainRead: {
+    max: 120,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
     message: { success: false, error: 'Too many requests to your Brain. Please slow down and try again shortly.' },
-    standardHeaders: true,
+  },
+  brainBuild: {
+    max: 600,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many requests to your Brain. Please slow down and try again shortly.' },
+  },
+  brainUpload: {
+    max: 30,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many requests to your Brain. Please slow down and try again shortly.' },
+  },
+  appWorkflow: {
+    max: 300,
+    windowSec: 60,
+    by: 'install',
+    count: 'redis',
+    enforce: true,
+    message: () => ({
+      success: false,
+      error: 'Too many workflow requests. Please slow down and try again shortly.',
+      timestamp: new Date().toISOString(),
+    }),
+  },
+  webhook: {
+    max: 5000,
+    windowSec: 5 * 60,
+    by: 'ip',
+    count: 'pod',
+    enforce: true,
+    message: () => ({
+      success: false,
+      error: 'Webhook rate limit exceeded. Please try again later.',
+      timestamp: new Date().toISOString(),
+    }),
+  },
+  sdkSsoInit: {
+    max: 20,
+    windowSec: 5 * 60,
+    by: 'ip',
+    count: 'pod',
+    enforce: true,
+    message: () => ({ error: 'rate_limited', message: 'Too many sign-in requests. Please try again later.' }),
+  },
+  sdkSsoPoll: {
+    max: 120,
+    windowSec: 60,
+    by: 'ip',
+    count: 'pod',
+    enforce: true,
+    message: () => ({ error: 'slow_down', message: 'Polling too fast. Please slow down.' }),
+  },
+  sdkSsoRefresh: {
+    max: 30,
+    windowSec: 60,
+    by: 'ip',
+    count: 'pod',
+    enforce: true,
+    message: () => ({ error: 'rate_limited', message: 'Too many refresh requests. Please try again later.' }),
+  },
+  transitRegister: { max: 30, windowSec: 60, by: 'login', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
+  transitVerify: { max: 20, windowSec: 60, by: 'login', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
+} as const satisfies Record<string, RateLimitRow>;
+
+export type RateLimitName = keyof typeof RATE_LIMITS;
+
+/** `config.rateLimit?.` has a `?.` because many tests mock config without it. */
+function isEnforced(row: RateLimitRow): boolean {
+  return row.enforce === true || (row.enforce === 'env' && config.rateLimit?.enforceNew === true);
+}
+
+// ─── Keys ───────────────────────────────────────────────────────────────────────
+
+function keyOf(row: RateLimitRow, req: Request): string {
+  const id =
+    row.by === 'user'
+      ? req.user?.id
+      : row.by === 'install'
+        ? (req as { auth?: { installedAppId?: string } }).auth?.installedAppId
+        : row.by === 'login'
+          ? (req.user?.wsa ??
+            // Legacy (token without wsa): remove once every access token carries it.
+            req.user?.sid ??
+            req.user?.id)
+          : undefined;
+  return id ? `u:${id}` : `ip:${ipKeyGenerator(req.ip ?? 'unknown')}`;
+}
+
+// ─── Store ──────────────────────────────────────────────────────────────────────
+
+const REDIS_TIMEOUT_MS = 200;
+const REDIS_PAUSE_MS = 5000;
+/** Until when Redis is skipped after a failure; shared by all stores, so the warning is at most once per pause. */
+let redisPausedUntil = 0;
+
+/**
+ * Counts in Redis so all pods share one count. When Redis is not usable (not ready, slow, failing,
+ * or in tests) it counts in memory instead, and never throws.
+ */
+class RedisStore implements Store {
+  localKeys = false;
+  private windowMs = 60_000;
+  private readonly memory = new MemoryStore();
+
+  constructor(private readonly name: string) {}
+
+  init(options: Options): void {
+    this.windowMs = options.windowMs;
+    this.memory.init(options);
+  }
+
+  async increment(key: string): Promise<ClientRateLimitInfo> {
+    if (config.env === 'test' || Date.now() < redisPausedUntil) return this.memory.increment(key);
+    try {
+      // Imported here, not at the top: importing it opens a connection, and this file is loaded by the framework's tests and scripts.
+      const { redisService } = await import('@/services/redisService');
+      const client = redisService.getClient();
+      if (client.status !== 'ready') return this.memory.increment(key);
+      const k = `ratelimit:${this.name}:${key}`;
+      const pending = client.multi().incr(k).pexpire(k, this.windowMs, 'NX').pttl(k).exec();
+      pending.catch(() => undefined);
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), REDIS_TIMEOUT_MS);
+      });
+      let results: Awaited<typeof pending>;
+      try {
+        results = await Promise.race([pending, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!results || results.some(([err]) => err)) throw new Error('Redis transaction failed');
+      const totalHits = Number(results[0][1]);
+      const ttl = Number(results[2][1]);
+      return { totalHits, resetTime: new Date(Date.now() + (ttl > 0 ? ttl : this.windowMs)) };
+    } catch (err) {
+      redisPausedUntil = Date.now() + REDIS_PAUSE_MS;
+      logger.warn('[RATE-LIMIT] Redis unavailable, counting in memory', {
+        limit: this.name,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return this.memory.increment(key);
+    }
+  }
+
+  async decrement(key: string): Promise<void> {
+    try {
+      await this.memory.decrement(key);
+      if (config.env === 'test' || Date.now() < redisPausedUntil) return;
+      const { redisService } = await import('@/services/redisService');
+      const client = redisService.getClient();
+      if (client.status === 'ready') await client.decr(`ratelimit:${this.name}:${key}`);
+    } catch {
+      // Best effort.
+    }
+  }
+
+  async resetKey(key: string): Promise<void> {
+    try {
+      await this.memory.resetKey(key);
+      if (config.env === 'test' || Date.now() < redisPausedUntil) return;
+      const { redisService } = await import('@/services/redisService');
+      const client = redisService.getClient();
+      if (client.status === 'ready') await client.del(`ratelimit:${this.name}:${key}`);
+    } catch {
+      // Best effort.
+    }
+  }
+}
+
+// ─── Refusal and the step ───────────────────────────────────────────────────────
+
+/**
+ * express-rate-limit's `handler` for a typed route's limiter: the limiter's own 429 answer, unless
+ * the request's other caller set `res.locals.onRateLimited` (the SDK API, which answers in its
+ * own error envelope).
+ */
+export const rateLimitRefusal = (req: Request, res: Response, next: NextFunction, options: { statusCode: number; message: unknown }): void => {
+  const onRateLimited = (res.locals as { onRateLimited?: (next: NextFunction) => void }).onRateLimited;
+  if (onRateLimited) {
+    onRateLimited(next);
+    return;
+  }
+  const message = typeof options.message === 'function' ? (options.message as (r: Request, s: Response) => unknown)(req, res) : options.message;
+  res.status(options.statusCode).send(message);
+};
+
+const steps = new Map<RateLimitName, RequestHandler>();
+
+/** The limiter for a row, built once: routes that share a name share the count. */
+export function rateLimitStep(name: RateLimitName): RequestHandler {
+  const cached = steps.get(name);
+  if (cached) return cached;
+  const row: RateLimitRow = RATE_LIMITS[name];
+  const enforced = isEnforced(row);
+  const limiter = rateLimit({
+    windowMs: row.windowSec * 1000,
+    limit: row.max,
+    keyGenerator: (req) => keyOf(row, req),
+    message: row.message ?? { error: 'Too many requests' },
+    standardHeaders: enforced,
     legacyHeaders: false,
+    passOnStoreError: true,
+    ...(row.count === 'redis' ? { store: new RedisStore(name) } : {}),
+    handler: (req, res, next, options) => {
+      const info = (req as { rateLimit?: { used: number; limit: number } }).rateLimit;
+      // The first request over the limit only, so one line per caller and window.
+      if (info && info.used === info.limit + 1) {
+        logger.warn('[RATE-LIMIT] over limit', {
+          limit: name,
+          route: req.apiContract?.key,
+          by: row.by,
+          userId: req.user?.id,
+          installedAppId: (req as { auth?: { installedAppId?: string } }).auth?.installedAppId,
+          max: row.max,
+          windowSec: row.windowSec,
+          blocked: enforced,
+        });
+      }
+      if (enforced) rateLimitRefusal(req, res, next, options);
+      else next();
+    },
   });
-
-/** Per-user limiter for the Brain's searches and reads: each search is up to 18 Vespa queries. Far above what an answer needs. */
-export const brainReadLimiter = brainLimiterFor(120);
-
-/** Per-user limiter for a build's calls: a batch reads and writes many pages, one at a time. */
-export const brainBuildLimiter = brainLimiterFor(600);
-
-/** Per-user limiter for uploads into a Brain (up to 50 files each). */
-export const brainUploadLimiter = brainLimiterFor(30);
+  steps.set(name, limiter);
+  return limiter;
+}
