@@ -1645,7 +1645,7 @@ export class ConversationController {
       const conversation = await this.conversationRepository.findById(conversationId);
       const channelId = conversation?.channelId;
       if (!channelId) return;
-      await clearConversationAgentProgress(conversationId, channelId);
+      await clearConversationAgentProgress(conversation.workspaceId, conversationId, channelId);
     } catch (error) {
       logger.error('[clearConversationAgentProgress] failed:', error);
       throw error;
@@ -1754,7 +1754,7 @@ export class ConversationController {
         }
       }
 
-      const data = await readAgentProgress(conversationId);
+      const data = await readAgentProgress(progressChannel.workspaceId, conversationId);
       return { success: true, data };
     } catch (error) {
       // A refusal decided above, answered as it is.

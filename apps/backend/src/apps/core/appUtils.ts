@@ -81,24 +81,29 @@ export async function installApp(appId: string, workspaceId: string) {
       .replace(/[^a-z0-9-]/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-|-$/g, '');
-    const email = `${botName}-${workspaceId}@app.xyne.ai`;
-
     const workspace = await db.workspace.findUnique({ where: { id: workspaceId }, select: { orgId: true } });
     if (!workspace) {
       throw new Error(`[INSTALL-APP] Workspace ${workspaceId} not found`);
     }
 
+    // The bot is found by the app's id, never its name: two apps can have names that reduce to the same address.
+    const providerUserId = `xyne-app-${appId}`;
+    let appUser = await repositories.users.findByProviderUserId(providerUserId, workspaceId);
+    let email = appUser?.email ?? `${botName}-${workspaceId}@app.xyne.ai`;
+    if (!appUser && (await repositories.users.findByEmail(email, workspaceId))) {
+      email = `${botName}-${appId}-${workspaceId}@app.xyne.ai`;
+    }
+
     // Reuse an existing orgMember/app-user if present (idempotent — survives prior manual cleanup).
     // Resolves the app's own bot membership, not the installer's.
     const orgMember = await findOrCreateAppBotOrgMember(email, workspace.orgId);
-    let appUser = await repositories.users.findByEmail(email, workspaceId);
     if (!appUser) {
       // AGENT vs APP is set once at creation; a failed lookup throws so the install can be retried.
       const userType = (await isSpacesAppClawAgent(appId)) ? UserType.AGENT : UserType.APP;
       appUser = await repositories.users.create({
         name: app.name,
         email,
-        providerUserId: `xyne-app-${appId}`,
+        providerUserId,
         authProvider: AuthProvider.API_KEY,
         userType,
         status: 'ACTIVE',

@@ -1300,7 +1300,7 @@ class WebSocketService {
     const entries: Record<string, AgentProgressEntry[]> = {};
     await Promise.all(
       conversationIds.map(async (id) => {
-        entries[id] = await readAgentProgress(id);
+        entries[id] = await readAgentProgress(socket.workspaceId!, id);
       }),
     );
     // The ids were authorized by canAccessConversation, which only passes the socket's own workspace.
