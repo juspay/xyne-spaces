@@ -85,8 +85,8 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
 type BoundPurpose =
-  | "approve" | "admin" | "org-admin" | "agent-grant" | "llm-endpoint"
-  | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection";
+  | "approve" | "admin" | "org-admin" | "org-address" | "agent-grant" | "llm-endpoint"
+  | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection" | "share";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
   const text = ["claw-webauthn/v1", purpose, ...approved, nonce].join("\n");
@@ -395,7 +395,7 @@ function revokeTarget(ending: Revoke): string {
   return "all";
 }
 
-type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON: string; authenticatorData: string; signature: string } };
+export type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON: string; authenticatorData: string; signature: string } };
 
 /**
  * The user's passkey approving, for `purpose`, a challenge asked for with `body` that must bind
@@ -442,9 +442,10 @@ async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch | nul
  * which checks it and uses it once. Call from a click.
  */
 async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, action: string, target: string): Promise<string> {
-  const proof = await passkeyProof(api, user, vouch, "admin", { action, target }, [action, target]);
-  return b64url(enc.encode(JSON.stringify(proof)));
+  return passkeyHeader(await passkeyProof(api, user, vouch, "admin", { action, target }, [action, target]));
 }
+
+const passkeyHeader = (proof: PasskeyProof) => b64url(enc.encode(JSON.stringify(proof)));
 
 /** Someone else's connection (`agent:<id>`, `global`, `subagent:<id>`) on a server, for an agent. */
 export type AgentGrant = { server: string; credential: string };
@@ -497,6 +498,14 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
+    /**
+     * That header's value for approving where one of the connectors of `org`, the user's org, goes
+     * (`target`: connectorApprovalTarget). The passkey signs `org`, the action and `target`.
+     */
+    connectorAddressPasskey: async (user: User, org: string, target: string) => {
+      const action = "mcp-connector-approve";
+      return passkeyHeader(await passkeyProof(api, user, vouch, "org-address", { action, target }, [org, action, target]));
+    },
     /** Grants of others' credentials in the user's org, or only `agentId`'s. */
     agentGrants: (agentId?: string) => api("agent-grants", agentId ? { agent: agentId } : {}, AgentGrantList),
     /**
@@ -614,6 +623,16 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       await delegateWith("delegate-connection", user, { server, feature, until: nowSeconds() + DELEGATION_SECONDS });
     },
     connectionDelegations: () => api("connection-delegations", {}, ConnectionDelegationList),
+    /**
+     * Copy the model key at `from` to the shared key claw-auth made for it (`step`), approved with
+     * the user's passkey: the proof goes back with the share request, and the data plane copies
+     * nothing without it. Rejects with CredentialPlaceError when `step` names another key.
+     */
+    approveShare: async (user: User, from: CredentialPlace, step: ShareStep): Promise<PasskeyProof> => {
+      const share: KeyShare = { from: from.path, ...(from.agent ? { fromAgent: from.agent } : {}), to: `creds/shared/${step.sharedId}` };
+      if (canonicalJson(share) !== canonicalJson(step.share)) throw new CredentialPlaceError();
+      return passkeyProof(api, user, vouch, "share", { share }, [await sha256Hex(canonicalJson(share))]);
+    },
   };
 }
 
@@ -658,7 +677,7 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
 export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & (
   | { task: string; attached?: AttachedItem[] | undefined }
   | { sealedTask: string; intakeKey: string; command?: string | undefined; attached?: AttachedItem[] | undefined }
-  | { message: string; click?: CardClick | undefined }
+  | { message: string; command?: string | undefined; click?: CardClick | undefined }
 );
 
 /** An attached item as the run's request sends it; only `type`, `id` and `threadId` are signed. */
@@ -694,7 +713,7 @@ export async function runStartSignature(run: RunStart): Promise<string> {
   const attached = "message" in run ? undefined : await attachedClaim(run.attached);
   const what =
     "message" in run
-      ? { message: run.message, ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) }
+      ? { message: run.message, ...(run.command ? { command: run.command } : {}), ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) }
       : {
           ...("sealedTask" in run ? { sealedTask: await sha256HexBytes(unb64url(run.sealedTask)), intakeKey: run.intakeKey, ...(run.command ? { command: run.command } : {}) } : { task: await sha256Hex(run.task) }),
           ...(attached ? { attached } : {}),
@@ -719,10 +738,11 @@ export async function sealedRunSignature(conversationId: string, agent: string, 
 /**
  * The run answering the Spaces message `messageId` in `conversationId` (runStartSignature). Spaces
  * names the agent it went to; `agent` only when Spaces doesn't send it along (the "approve and run"
- * button on the agent's reply).
+ * button on the agent's reply). `command` is the one the message is (task-command-names.ts
+ * `messageCommand`): a control command is carried out instead of a run.
  */
-export async function messageRunSignature(conversationId: string, messageId: string, agent?: string): Promise<string> {
-  return runStartSignature({ conversation: conversationId, message: messageId, agent });
+export async function messageRunSignature(conversationId: string, messageId: string, agent?: string, command?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, message: messageId, command, agent });
 }
 
 /**
@@ -801,8 +821,9 @@ export async function argsHash(params: unknown): Promise<string> {
   return sha256Hex(canonicalJson(params ?? {}));
 }
 
-/** A write to approve: the tool call as the pending action names it. */
+/** A write to approve: the tool call as the pending action names it, in `org`, the signer's. */
 export type ToolCall = {
+  org?: string | undefined;
   server: string;
   tool: string;
   params: unknown;
@@ -813,12 +834,13 @@ export type ToolCall = {
 
 /**
  * A signature that approves one write: exactly this tool with these arguments (their canonical
- * SHA-256), in `conversation`, for `agent` / `subagent` when the pending action names them. The
+ * SHA-256), in `org`, in `conversation`, for `agent` / `subagent` when the pending action names them. The
  * data plane runs it once; claw-auth can't change the call.
  */
 export async function toolSignature(call: ToolCall): Promise<string> {
   return deviceSignature({
     op: "tool",
+    ...forOrg(call.org),
     server: call.server,
     tool: call.tool,
     args: await argsHash(call.params),
@@ -844,19 +866,54 @@ export async function connectionSignatureHeaders(c: Parameters<typeof connection
 // ── Model keys and connector credentials: never sent to claw-auth in plain text ─────────────────────────
 // A key the person types is encrypted here to the data plane's intake key and the box signed by
 // this device (op "credential"); claw-auth relays the box, the data plane opens and seals it
-// (plane/credentials.rs obtain). Connecting an account signs its flow id the same way, and copying
-// a key to a shared row signs both rows (op "share").
+// (plane/credentials.rs obtain). Connecting an account signs its flow id the same way. Where a
+// credential goes is worked out here from the screen (`credentialPlace`), and claw-auth's answer
+// must name the same place. Copying a key to a shared row takes the passkey (deviceClient approveShare).
 
 /** Where a typed key goes, as claw-auth's intake endpoint names it. */
 export type CredentialIntake = { keyId: string; publicKey: string; org: string; user: string; agent?: string | undefined; path: string; kind: string };
 
-/** The box the data plane opens: an ephemeral P-256 key and the key sealed for its owner, path and kind. */
-export async function sealTypedKey(intake: CredentialIntake, typed: { value: string; baseUrl?: string | undefined }): Promise<IntakeBox> {
+/** Where the credential on screen is kept: its path and kind, which agent or subagent it is for, and who owns it when that isn't the person. */
+export type CredentialPlace = { path: string; kind: string; agent?: string; owner?: "agent" | "subagent" | "org" };
+
+/** A connector as the screen lists it. */
+export type ConnectorRef = { id: string; type: string };
+
+const keyKind = (provider: string, authType?: string | null) => (authType === "oauth_token" ? `${provider}-oauth` : provider);
+
+/** The place of each credential a person can save (claw-auth's provider-credential-scope.ts and mcp-credential-vault.ts). */
+export const credentialPlace = {
+  userKey: (provider: string, authType?: string | null): CredentialPlace => ({ path: `creds/user/${provider}`, kind: keyKind(provider, authType) }),
+  agentKey: (agentId: string, provider: string, authType?: string | null): CredentialPlace => ({ path: `creds/agent/${provider}`, kind: keyKind(provider, authType), agent: agentId, owner: "agent" }),
+  userConnector: (server: ConnectorRef): CredentialPlace => ({ path: `creds/mcp/user/${server.id}`, kind: `mcp:${server.type}` }),
+  agentConnector: (agentId: string, server: ConnectorRef, slug: string): CredentialPlace => ({ path: `creds/mcp/agent/${server.id}/${slug}`, kind: `mcp:${server.type}`, agent: agentId, owner: "agent" }),
+  subagentConnector: (subagentId: string, server: ConnectorRef, slug: string): CredentialPlace => ({ path: `creds/mcp/subagent/${server.id}/${slug}`, kind: `mcp:${server.type}`, agent: subagentId, owner: "subagent" }),
+  orgConnector: (server: ConnectorRef): CredentialPlace => ({ path: `creds/mcp/global/${server.id}`, kind: `mcp:${server.type}`, owner: "org" }),
+};
+
+/** claw-auth's answer names another credential than the one on screen; `message` is ready to show. */
+export class CredentialPlaceError extends Error {
+  constructor() {
+    super("Claw's answer doesn't match the credential on this screen, so nothing was saved. Reload the page and try again.");
+    this.name = "CredentialPlaceError";
+  }
+}
+
+/** Rejects with CredentialPlaceError unless `named`, claw-auth's answer, is the credential on screen. */
+export function checkPlace(named: { path: string; kind: string; agent?: string | undefined; user?: string | undefined }, place: CredentialPlace): void {
+  const same = named.path === place.path && named.kind === place.kind && (named.agent || undefined) === place.agent;
+  if (!same || (place.owner && named.user !== undefined && named.user !== place.owner)) throw new CredentialPlaceError();
+}
+
+/** The box the data plane opens: an ephemeral P-256 key and the key sealed for its owner, path and kind, which must be `place`'s. */
+export async function sealTypedKey(intake: CredentialIntake, place: CredentialPlace, typed: { value: string; baseUrl?: string | undefined }): Promise<IntakeBox> {
+  checkPlace(intake, place);
   return sealForIntake(intake, { value: typed.value, ...(typed.baseUrl ? { baseUrl: typed.baseUrl } : {}) });
 }
 
 /** The same box for a connector's typed fields (plane/connect.rs obtain): kind `mcp:<serverType>`. */
-export async function sealConnectorFields(intake: CredentialIntake, fields: Record<string, string>): Promise<IntakeBox> {
+export async function sealConnectorFields(intake: CredentialIntake, place: CredentialPlace, fields: Record<string, string>): Promise<IntakeBox> {
+  checkPlace(intake, place);
   return sealForIntake(intake, { fields });
 }
 
@@ -1000,16 +1057,30 @@ export async function credentialSignature(c: { path: string; kind: string; agent
   return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
 }
 
+/** What a connector's credential is called in a box and a signature (data plane connect.rs `intake_kind`). */
+const connectorKind = (serverType: string) => `mcp:${serverType}`;
+
+/**
+ * This device's signature starting the sign-in to `serverType`, the connector the person picked
+ * (op "oauth-start"), for their own credential named by `intake` (the org, person and path a typed
+ * connector's box is sealed for). An intake for another connector, or not a person's, is not signed.
+ */
+export async function oauthStartSignature(intake: CredentialIntake, serverType: string): Promise<string> {
+  const kind = connectorKind(serverType);
+  if (intake.kind !== kind || !intake.path.startsWith("creds/mcp/user/")) throw new Error("This sign-in is for another connector. Try again.");
+  return deviceSignature({ op: "oauth-start", org: intake.org, user: intake.user, path: intake.path, kind });
+}
+
 /** This device's signature for forking `conversationId` into another of this user's conversations
  *  with the same agent (op "refs-copy"): the data plane copies its history only with it. */
 export async function forkSignature(conversationId: string): Promise<string> {
   return deviceSignature({ op: "refs-copy", from: conversationId });
 }
 
-/** This device's signature copying one model key to a shared row (op "share"). */
-export async function shareSignature(s: { op: "share"; from: string; fromAgent?: string | undefined; to: string }): Promise<string> {
-  return deviceSignature({ op: "share", from: s.from, ...(s.fromAgent ? { fromAgent: s.fromAgent } : {}), to: s.to });
-}
+/** Copying one model key to a shared one, as the passkey approves it (the data plane's `share_hash`). */
+export type KeyShare = { from: string; fromAgent?: string; to: string };
+/** claw-auth's answer to a share that copies a key: the shared key it made, and what to approve. */
+export type ShareStep = { needsApproval: true; sharedId: string; share: KeyShare };
 
 // ── Agent texts: prompts, skills, instructions (plane/texts.rs) ───────────────
 // Typed here, sealed to the data plane's intake key under its own HKDF info and AAD (so a text box
@@ -1085,28 +1156,63 @@ export async function withSealedTexts<P extends object>(
   return out as unknown as P;
 }
 
+/** claw-auth's /users/me, for the org this session acts in. */
+const Me = z.object({ orgId: z.string().min(1).optional() });
+const orgs = new Map<string, Promise<string | undefined>>();
+
+/**
+ * The org this browser's session acts in, which every text signature names, from claw-auth at
+ * `baseUrl` (`…/api/v1`), in the workspace `headers` name if any. Kept until forgetClawOrg; undefined when claw-auth doesn't say.
+ */
+export function clawOrg(baseUrl: string, headers: Record<string, string> = {}): Promise<string | undefined> {
+  const key = `${baseUrl} ${headers["x-workspace-id"] ?? ""}`;
+  const known = orgs.get(key) ?? fetchData(`${baseUrl}/users/me`, Me, undefined, headers).then((me) => me.orgId);
+  orgs.set(key, known);
+  known.catch(() => orgs.delete(key));
+  return known;
+}
+
+/** Ask for the org again (the data plane said a signature named another one). */
+export const forgetClawOrg = (): void => orgs.clear();
+
+const forOrg = (org: string | undefined) => (org ? { org } : {});
+
 /** Saving one text (op "text"): `box` is sealText's `sealed`; the signature names its SHA-256 hex. */
-export async function textSignature(t: { kind: string; slot: string; box: string; base?: number | undefined; activate: boolean }): Promise<string> {
+export async function textSignature(t: { org: string | undefined; kind: string; slot: string; box: string; base?: number | undefined; activate: boolean }): Promise<string> {
   const sealed = await sha256HexBytes(unb64url(t.box));
-  return deviceSignature({ op: "text", kind: t.kind, slot: t.slot, sealed, ...(t.base !== undefined ? { base: t.base } : {}), activate: t.activate });
+  return deviceSignature({ op: "text", ...forOrg(t.org), kind: t.kind, slot: t.slot, sealed, ...(t.base !== undefined ? { base: t.base } : {}), activate: t.activate });
 }
 
 /** Opening `ids` (`t_…` or `t_…@n`, in request order) for `transitKey` (the `x-claw-transit-key` value). */
-export async function textOpenSignature(transitKey: string, ids: readonly string[]): Promise<string> {
-  return deviceSignature({ op: "text-open", transitKey, texts: await sha256Hex(ids.join("\n")) });
+export async function textOpenSignature(org: string | undefined, transitKey: string, ids: readonly string[]): Promise<string> {
+  return deviceSignature({ op: "text-open", ...forOrg(org), transitKey, texts: await sha256Hex(ids.join("\n")) });
 }
 
 /** Making a saved or proposed version active (a rollback, an approved proposal), or rejecting a proposal. */
-export async function textActivateSignature(id: string, version: number, action: "activate" | "reject"): Promise<string> {
-  return deviceSignature({ op: "text-activate", id, version, action });
+export async function textActivateSignature(org: string | undefined, id: string, version: number, action: "activate" | "reject"): Promise<string> {
+  return deviceSignature({ op: "text-activate", ...forOrg(org), id, version, action });
 }
 
 /** Copying text `from` (`t_…` or `t_…@n`) into the text of slot `toSlot`. */
-export async function textCopySignature(from: string, toSlot: string): Promise<string> {
-  return deviceSignature({ op: "text-copy", from, toSlot });
+export async function textCopySignature(org: string | undefined, from: string, toSlot: string): Promise<string> {
+  return deviceSignature({ op: "text-copy", ...forOrg(org), from, toSlot });
+}
+
+/** A skill file's path as claw-auth stores it (normalizeSkillRelativePath). */
+const storedPath = (path: string) => path.trim().replace(/\\/g, "/").split("/").filter((s) => s && s !== ".").join("/");
+
+/** The texts of the files of a skill (as its file list names them) that an upload of `files` removes. */
+export function removedFileTexts(current: ReadonlyArray<{ relativePath: string; textId?: string | undefined }>, files: ReadonlyArray<{ relativePath: string }>): string[] {
+  const kept = new Set(files.map((f) => storedPath(f.relativePath)));
+  return current.flatMap((f) => (f.textId && !kept.has(f.relativePath) ? [f.textId] : []));
+}
+
+/** Deleting texts `ids` with every version, whatever their order. */
+export async function textDeleteSignature(org: string | undefined, ids: readonly string[]): Promise<string> {
+  return deviceSignature({ op: "text-delete", ...forOrg(org), texts: await sha256Hex([...ids].sort().join("\n")) });
 }
 
 /** Approving anchored edits on version `base` of text `id`: the signature names the edits' canonical SHA-256. */
-export async function textEditSignature(id: string, base: number, edits: ReadonlyArray<{ oldText: string; newText: string }>): Promise<string> {
-  return deviceSignature({ op: "text-edit", id, base, edits: await sha256Hex(canonicalJson(edits)) });
+export async function textEditSignature(org: string | undefined, id: string, base: number, edits: ReadonlyArray<{ oldText: string; newText: string }>): Promise<string> {
+  return deviceSignature({ op: "text-edit", ...forOrg(org), id, base, edits: await sha256Hex(canonicalJson(edits)) });
 }

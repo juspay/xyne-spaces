@@ -20,7 +20,7 @@ import { readSealedLines, recordPath, SEALED_SESSION_EXT, writeSealedLines } fro
 const MAX_WALK_ENTRIES = 20_000;
 
 /** Every sealed transcript under a session dir, at any depth (subagents too). */
-export async function findSealedSessionFiles(dir: string): Promise<string[]> {
+async function findSealedSessionFiles(dir: string): Promise<string[]> {
   const out: string[] = [];
   let seen = 0;
   const walk = async (d: string, depth: number): Promise<void> => {

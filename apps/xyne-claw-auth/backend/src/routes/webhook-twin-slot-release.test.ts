@@ -22,6 +22,10 @@ describe("twin slot release scope", () => {
     );
   });
 
+  it("goes by the owner only for a mentioned twin: one that is written to took the conversation's slot", () => {
+    expect(webhookSrc).toContain('resultUserScope = ctx?.agentSlug === "digital-twin" && ctx.responseMode === "approval" ?');
+  });
+
   it("never releases a twin-reachable slot with the bare 2-arg form", () => {
     // The bare `releaseSlot(resultConversationId, resultAgentSlug)` is the bug
     // shape — it mis-keys a twin slot to the 2-part key. It must not reappear.

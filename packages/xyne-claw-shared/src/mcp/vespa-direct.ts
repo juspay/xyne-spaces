@@ -18,6 +18,7 @@ import { configuredFetch } from "./safe-fetch.js";
  */
 
 import { isCanvasChunk } from "./canvas-blob.js";
+import { quotedLine, quotedText } from "./quoted-text.js";
 
 /** The hit fields that can hold canvas-key chunks (`CC:v1|…`). */
 const CANVAS_CHUNK_FIELDS = ["chunks", "claw_chunks", "chunks_summary"];
@@ -237,6 +238,10 @@ function str(...vals: unknown[]): string | undefined {
   return undefined;
 }
 
+/** A hit's one-line details, each string as quotedLine. */
+const quotedValues = (values: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === "string" ? quotedLine(v) : v]));
+
 export function transformHit(
   hit: Record<string, unknown>,
   includeRawFields = false,
@@ -376,11 +381,11 @@ export function transformHit(
   return {
     id: String(f["docId"] ?? hit["id"] ?? ""),
     type: docType,
-    title,
-    ...(subtitle ? { subtitle } : {}),
-    ...(context ? { context } : {}),
+    title: quotedLine(title),
+    ...(subtitle ? { subtitle: quotedLine(subtitle) } : {}),
+    ...(context ? { context: quotedText(context) } : {}),
     relevanceScore: relevance,
-    metadata: {
+    metadata: quotedValues({
       ...(tsStr ? { timestamp: tsStr } : {}),
       ...(f["updatedAt"] ? { updatedAt: String(f["updatedAt"]) } : {}),
       ...(f["channelName"] ? { channelName: String(f["channelName"]) } : {}),
@@ -392,8 +397,8 @@ export function transformHit(
       ...(f["visibility"] ? { visibility: String(f["visibility"]) } : {}),
       ...(typeof f["memberCount"] === "number" ? { memberCount: f["memberCount"] } : {}),
       ...(f["lastActivityAt"] ? { lastActivityAt: String(f["lastActivityAt"]) } : {}),
-    },
-    searchContext: {
+    }),
+    searchContext: quotedValues({
       ...(channelId ? { channelId } : {}),
       ...(conversationId ? { conversationId } : {}),
       ...(messageId ? { messageId } : {}),
@@ -441,7 +446,7 @@ export function transformHit(
       ...(collectionId ? { collectionId } : {}),
       ...(folderId ? { folderId } : {}),
       ...(projectId ? { projectId } : {}),
-    },
+    }),
     ...("matchfeatures" in f || "rankfeatures" in f
       ? {
           debugInfo: {

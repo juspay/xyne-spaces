@@ -18,7 +18,7 @@ import { PER_CALL_AUTH_SERVER_TYPES, spacesCallAuthMeta } from "xyne-claw-shared
 import { getAgentBotAuth, type AgentBotAuth } from "../lib/spaces-bot.js";
 import { EXTRA_CONNECTORS } from "./extra-connectors.js";
 import { mcpExecutor, mcpServiceConfigured } from "./executor.js";
-import { connectionActor, executeSpacesCall } from "../lib/data-plane.js";
+import { connectionActor, DataPlaneError, executeSpacesCall } from "../lib/data-plane.js";
 import { SPACES_USER_TOKEN_REQUIRED } from "../lib/flow-action-error.js";
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import type { DispatchFlags, DispatchRequest } from "xyne-claw-shared/mcp/protocol";
@@ -478,7 +478,11 @@ async function withListCutoff(
   const listing = list();
   listing.then(
     () => toolListSkipUntil.delete(key),
-    () => toolListSkipUntil.set(key, Date.now() + MCP_LIST_TOOLS_BACKOFF_MS),
+    (err: unknown) => {
+      // The MCP service was busy (429): nothing is wrong with this server, so the next run lists it.
+      if (err instanceof DataPlaneError && err.status === 429) toolListSkipUntil.delete(key);
+      else toolListSkipUntil.set(key, Date.now() + MCP_LIST_TOOLS_BACKOFF_MS);
+    },
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cutoff = new Promise<never>((_, reject) => {
@@ -579,8 +583,6 @@ export interface DispatchCredentials {
   credentials: Record<string, unknown>;
   /** The connection's vault-sealed row: the data plane opens it, claw-auth never does. */
   sealed?: SealedMcpCredential;
-  /** Values for fields the stored credentials leave empty (the deployment's Bitbucket URL). */
-  defaults?: Record<string, unknown>;
 }
 
 /**
@@ -639,10 +641,7 @@ async function buildDispatch(
     // Claw's own tools for the connector run in their own session (connector-tools-server)
     // next to the upstream server's, with the same credentials.
     ...(opts.connectorTools ? { connectorTools: true } : definition.httpTemplate ? { httpTemplate: definition.httpTemplate } : {}),
-    credentials: {
-      ...(creds.sealed ? { sealed: creds.sealed.handle } : { inline }),
-      ...(creds.defaults ? { defaults: creds.defaults } : {}),
-    },
+    credentials: creds.sealed ? { sealed: creds.sealed.handle } : { inline },
   };
   return {
     session: { key: opts.connectorTools ? `${ref.key}${CONNECTOR_TOOLS_KEY_SUFFIX}` : ref.key, serverType: ref.serverType, fingerprint },

@@ -396,6 +396,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     // hitting session_locked — the drain re-dispatch must NOT re-persist it, or the
     // retried turn shows up as a duplicate root user row (a branch).
     alreadyPersisted: true,
+    startedByPerson: await agentRunRepository.startedByPerson(state.rootSessionId, dispatchPayload.userId).catch(() => false),
     ts: Date.now(),
   };
   const enq = await enqueueMessage(queuedMsg);
@@ -625,6 +626,8 @@ async function dispatchRetry(rootSessionId: string, reason: string): Promise<voi
       ...dispatchPayload,
       sessionId: retry.sessionId,
       conversationId: retry.conversationId,
+      // With no root row to copy, the run start writes the retry's own.
+      ...(retryRow ? {} : { __persistedByCaller: false, __skipUserMessagePersist: true }),
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),
     };
     const { runApproval, runMessage, runCard, spacesAgent } = state.sessionContext;

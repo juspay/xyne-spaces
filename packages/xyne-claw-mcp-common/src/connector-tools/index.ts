@@ -13,12 +13,13 @@ import { handleGrafanaListMetrics, handleGrafanaQueryDatabase, handleGrafanaQuer
 import { handleRunMonitor } from "./postman.js";
 import { handleSlackFindChannel } from "./slack-tools.js";
 
-/** Run one of these tools against the connection's credentials. */
+/** Run one of these tools against the connection's credentials; `hide` takes their values out of an error that comes back as text. */
 export async function runConnectorTool(
   serverType: string,
   tool: string,
   credentials: Record<string, unknown>,
   params: Record<string, unknown>,
+  hide: (text: string) => string,
 ): Promise<ConnectorToolResult> {
   if (serverType === "bitbucket") {
     if (tool === "upload-pr-screenshot") return handleUploadPrScreenshot(credentials, params);
@@ -34,7 +35,7 @@ export async function runConnectorTool(
   if (serverType === "postman" && tool === "runMonitor") return { content: await handleRunMonitor(credentials, params) };
   // Slack: private-aware, paginated channel resolver (name → ID).
   if (serverType === "slack" && tool === "slack_find_channel") return { content: await handleSlackFindChannel(credentials, params) };
-  if (isGrafanaFamilyType(serverType) && tool.startsWith("grafana-")) return runGrafanaTool(tool, credentials, params);
+  if (isGrafanaFamilyType(serverType) && tool.startsWith("grafana-")) return runGrafanaTool(tool, credentials, params, hide);
   throw new Error(`Unknown connector tool ${serverType}/${tool}`);
 }
 
@@ -42,9 +43,9 @@ export async function runConnectorTool(
  * Grafana tools for any grafana-family connector. The static connector stores
  * {url, token}; others may name the base URL and service-account token
  * differently, so common aliases are mapped. A failed query comes back as text
- * ("Error: …") for the model, not as a failed call.
+ * ("Error: …", without the credentials' values) for the model, not as a failed call.
  */
-async function runGrafanaTool(tool: string, credentials: Record<string, unknown>, params: Record<string, unknown>): Promise<ConnectorToolResult> {
+async function runGrafanaTool(tool: string, credentials: Record<string, unknown>, params: Record<string, unknown>, hide: (text: string) => string): Promise<ConnectorToolResult> {
   const creds: Record<string, unknown> = {
     ...credentials,
     url: credentials["url"] ?? credentials["baseUrl"] ?? credentials["grafanaUrl"],
@@ -67,6 +68,6 @@ async function runGrafanaTool(tool: string, credentials: Record<string, unknown>
         return { content: `Unknown grafana tool: ${tool}` };
     }
   } catch (err) {
-    return { content: `Error: ${errMsg(err)}` };
+    return { content: `Error: ${hide(errMsg(err))}` };
   }
 }

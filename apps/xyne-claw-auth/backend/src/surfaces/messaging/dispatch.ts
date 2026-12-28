@@ -27,7 +27,7 @@ import { runFor } from "../../lib/run-control.js";
  *    length, no preamble or sign-off, no emoji unless they use them, long
  *    content goes in a file) rather than document formatting.
  *  - The cards. Some Spaces cards now have a messenger counterpart (questions,
- *    connector sign-ins, code/diff/chart — widgets.ts), and the model must
+ *    connector links, code/diff/chart — widgets.ts), and the model must
  *    lean on those; every other card is dropped, and a tool claiming one
  *    "will be shown" must be contradicted or the person is told to look at
  *    nothing. A write approval is real and must not be suppressed: the run
@@ -83,7 +83,7 @@ export function channelSurfaceInstructions(channel: MessagingChannelKey): string
     tappable
       ? "- ask-user-question works here: each question arrives as tap-to-answer buttons, a list or a short form. Keep options short (under 20 characters reads best). After asking, say in one short line that you need their pick, and stop."
       : "- ask-user-question works here: each question arrives as a numbered list they answer by replying with the number. Keep options short. After asking, say in one short line that you need their pick, and stop.",
-    "- suggest-connectors works here: the person gets a Connect link that opens the sign-in, and once they finish you're asked to carry on. Say in one line what connecting will let you do. Never paste a sign-in link yourself.",
+    "- suggest-connectors works here: the Connect link opens the connector in Xyne Spaces. Ask the person to reply here after connecting. Say in one line what connecting will let you do. Never paste a sign-in link yourself.",
     "- Code, diffs and charts posted with the presentation tools arrive as a code block, a file or a few lines of numbers. Don't repeat them in your text.",
     "- describe-agent works here: an agent or a roster of agents arrives as a list they can tap to start talking to one. Keep your text to a line about why.",
     "- Nothing else card-like exists here — no other pickers, plan cards, agent drafts or tables. A tool that says such a card \"will be shown with your reply\" is wrong here: don't call it again, write the content out in a few short lines instead, and never refer to something the text itself does not contain (\"see below\", \"click Connect\" when nothing was sent).",
@@ -206,6 +206,8 @@ export interface ChannelRunInput {
   providerOverride?: { provider: string; model?: string };
   /** /queue <message>: wait behind the active run instead of interrupting it. */
   explicitQueueOnly?: boolean;
+  /** `userId` sent this message, and `task` has no one else's words in it (StartRunInput.startedByPerson). */
+  startedByPerson?: boolean;
 }
 
 export interface ChannelRun {
@@ -213,6 +215,7 @@ export interface ChannelRun {
   sessionContext: SessionContext;
   /** A /goal loop turn after the first (StartRunInput.goalTurn): the data plane writes its text. */
   goalTurn?: GoalTurn;
+  startedByPerson?: boolean;
 }
 
 export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRun> {
@@ -270,6 +273,7 @@ export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRu
       triggerSource: input.target.channel,
       channelDelivery: input.target,
     },
+    ...(input.startedByPerson ? { startedByPerson: true } : {}),
   };
 }
 
@@ -277,6 +281,7 @@ export async function postChannelRun(run: ChannelRun): Promise<string> {
   const started = await runFor(run.body, {
     userId: run.body.userId ? String(run.body.userId) : undefined,
     ...(run.goalTurn ? { goalTurn: run.goalTurn } : {}),
+    startedByPerson: run.startedByPerson,
     // Reached from the channel's socket listener (account-manager.ts), outside any request.
     background: true,
   });

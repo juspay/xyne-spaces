@@ -6,7 +6,8 @@
  * Replicates POST /digital-twin/enable (which is requireUserAuth → self-only)
  * for a list of users, for ops/onboarding. Enabling can be done in pure SQL, but
  * the backfill MUST enqueue BullMQ jobs (Redis) — that's why this is a script.
- * Run it INSIDE the claw-auth pod (needs DB + Redis).
+ * It is not in the service's image. Run it from a checkout that reaches the target's DB and Redis,
+ * with its settings in the environment (or `--env-file=.env` after `npx tsx`).
  *
  * Usage:
  *   # by email (resolved to claw_auth user ids):

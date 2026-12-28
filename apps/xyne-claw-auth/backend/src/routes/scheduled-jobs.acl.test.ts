@@ -82,7 +82,6 @@ vi.mock("../surfaces/spaces/user-auth.js", () => ({
     access.clawAgentId ? { agentToken: `bot-of-${access.clawAgentId}` } : null,
 }));
 vi.mock("../lib/mention-lookups.js", () => ({ buildSpacesMentionLookups: vi.fn() }));
-vi.mock("../services/dashboardShareRefreshService.js", () => ({ isDashboardCommand: (c?: string) => c === "/dashboard", refreshScheduledDashboardShare: vi.fn(async () => ({ share: null, reason: "missing_html" })) }));
 // The data plane holds each text: here it hands back a marker and keeps what it was given.
 vi.mock("../lib/data-plane.js", () => ({
   storeText: vi.fn(async (actor: { userId: string }, kind: string, row: { jobId: string }, source: Record<string, unknown>, opts: { base?: number }) => {
@@ -155,7 +154,6 @@ type Principal = import("../acl/principal.js").Principal;
 const { handleScheduledJobResult, scheduledJobsRouter } = await import("./scheduled-jobs.js");
 const { getAgentBotAuth } = await import("../lib/spaces-bot.js");
 const { deliverToJobThread } = await import("../lib/scheduled-job-card.js");
-const { refreshScheduledDashboardShare } = await import("../services/dashboardShareRefreshService.js");
 
 const ORG1 = "org-1";
 const ORG2 = "org-2";
@@ -537,23 +535,6 @@ describe("a job's result (handleScheduledJobResult)", () => {
     expect(state.tables["ScheduledJobRun"]).toEqual([expect.objectContaining({ result: "⟦ref:r_out⟧" })]);
     expect(vi.mocked(deliverToJobThread).mock.calls.at(-1)![2]).toMatchObject({ markdownText: "Three new tickets today" });
     expect(JSON.stringify([state.finalized, state.messages, state.tables["ScheduledJobRun"]])).not.toContain("Three new tickets");
-  });
-
-  it("refreshes a dashboard share for a run whose task began with /dashboard (its row's command), not for another", async () => {
-    const asRun = <T>(fn: () => Promise<T>) => runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId: "sess-job-a", agentSlug: "helper" }, fn);
-    const deliver = async () => {
-      state.tables["ScheduledJobRun"] = [];
-      const payload = { sessionId: "sess-job-a", status: "completed", result: "done", attachments: [{ fileName: "a.html", mimeType: "text/html", data: "PGh0bWw+" }] };
-      const out = await asRun(() => handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", payload, payload));
-      await asRun(() => out.after!());
-    };
-    Object.assign(state.tables["AgentRun"]![0]!, { conversationId: "chat-of-a", task: "⟦ref:r_task⟧", metadata: { command: "/dashboard" } });
-    await deliver();
-    expect(vi.mocked(refreshScheduledDashboardShare)).toHaveBeenCalledWith(expect.objectContaining({ command: "/dashboard", ownerUserId: "user-a" }));
-    vi.mocked(refreshScheduledDashboardShare).mockClear();
-    state.tables["AgentRun"]![0]!["metadata"] = null;
-    await deliver();
-    expect(vi.mocked(refreshScheduledDashboardShare)).not.toHaveBeenCalled();
   });
 
   it("refuses a session with no row: nothing ties it to the job", async () => {

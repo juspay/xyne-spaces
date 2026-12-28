@@ -11,6 +11,7 @@ import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
 import { mintOwnRunToken } from '@/claw/events';
+import { automationRunConversation } from '@/claw/ownRunConversation';
 import { mintClawRevoke } from '@/claw/deviceRevoke';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
@@ -111,7 +112,6 @@ export interface ClawRunRequest {
   }>;
   messageAttachmentIds?: string[];
   webSearchEnabled: boolean;
-  deepResearchEnabled: boolean;
   /** Single search + single answer pass instead of the full agentic tool
    *  loop — see xyne-claw-auth's run-stream.ts POST / instant branch. */
   instant?: boolean;
@@ -633,13 +633,6 @@ function buildAdditionalInstructions(req: ClawRunRequest): UnreadableText | unde
         `Use it when the user asks about recent events, current data, or any topic requiring up-to-date information beyond your training data.`
     );
   }
-  if (req.deepResearchEnabled) {
-    parts.push(
-      `The user has enabled deep research. You have access to the deep-research tool for comprehensive multi-step research. ` +
-        `Use it for complex research questions that require thorough investigation, multiple sources, and a detailed report. ` +
-        `This tool takes 1-10 minutes to complete and generates a comprehensive report.`
-    );
-  }
   if (req.dashboardContext) {
     parts.push(req.dashboardContext);
   }
@@ -766,7 +759,6 @@ export async function runClawAgentStream(
       attachments: normalizedAttachments,
     }),
     ...(request.webSearchEnabled && { webSearchEnabled: true }),
-    ...(request.deepResearchEnabled && { deepResearchEnabled: true }),
     ...(request.instant && { instant: true }),
     ...(request.researchContext && { researchContext: request.researchContext }),
     ...(request.thinkingLevel && { thinkingLevel: request.thinkingLevel }),
@@ -781,10 +773,8 @@ export async function runClawAgentStream(
     ...(request.openItems !== undefined && { openItems: request.openItems }),
     agentConfig: {
       webSearchEnabled: String(request.webSearchEnabled),
-      deepResearchEnabled: String(request.deepResearchEnabled),
       ...(request.answerScope && { answerScope: request.answerScope }),
       ...(request.answerContext && { answerContext: request.answerContext }),
-      ...(config.xyneAiExtended.url && { XYNE_AI_EXTENDED_URL: config.xyneAiExtended.url }),
       ...(request.conversationId && { SPACES_CONVERSATION_ID: request.conversationId }),
       ...(request.canvasId && { SPACES_CANVAS_ID: request.canvasId }),
     },
@@ -1949,6 +1939,8 @@ export interface ClawDesignShareInput {
   attachmentId: string;
   conversationId: string;
   title?: string;
+  /** Left out: a live link keeps its end date, a new one gets claw-auth's default. */
+  expiresInDays?: 1 | 7 | 30 | 90;
 }
 
 export async function publishClawDesignShare(
@@ -1958,7 +1950,7 @@ export async function publishClawDesignShare(
   return clawProjectRequest(
     req,
     DESIGN_SHARES_PATH,
-    { method: 'POST', body: { ...input, expiresInDays: null } },
+    { method: 'POST', body: { ...input } },
     'Failed to publish design'
   );
 }
@@ -2304,12 +2296,14 @@ export async function agentRunNote(workspaceId: string, slug: string, place: Bot
  * lets it start (`clawRunAgent`, claw/events.ts mintOwnRunToken). Empty when the agent isn't added to
  * the workspace: Claw then refuses the run. Throws when it can't be looked up, tried twice.
  * A caller that has already found the agent gives its `appId`, which saves the lookup.
+ * `conversation` is the one the run starts in (claw/ownRunConversation.ts).
  */
 export async function ownRunNotes(
   workspaceId: string,
   slug: string,
   place: Omit<BotNotePlace, 'kind' | 'person'>,
-  appId?: string
+  appId?: string,
+  conversation?: string
 ): Promise<{ headers: Record<string, string>; body: { clawRunAgent?: string } }> {
   const find = () => (appId ? findAgentInstall(appId, workspaceId) : agentInstallBySlug(workspaceId, slug));
   const install = await find()
@@ -2325,7 +2319,7 @@ export async function ownRunNotes(
     logger.warn("[ClawAgentService] agent isn't added to the workspace: its own run goes without a note, and Claw refuses it", { slug, workspaceId });
     return { headers: {}, body: {} };
   }
-  const clawRunAgent = mintOwnRunToken(install);
+  const clawRunAgent = mintOwnRunToken(install, conversation);
   if (!clawRunAgent) logger.warn("[ClawAgentService] no signing key: the agent's own run goes without a note, and Claw refuses it", { slug, workspaceId });
   return { headers: botNoteHeader(install, { kind: 'automation', ...place }), body: clawRunAgent ? { clawRunAgent } : {} };
 }
@@ -2593,7 +2587,7 @@ async function dispatchClawAgent(
   const sessionId = req.sessionId ?? randomUUID();
   const [task, notes] = await Promise.all([
     runTextValue(req.task, workspaceId, 'task'),
-    ownRunNotes(workspaceId, req.agentSlug, { channel: req.channelId }, spacesAppId),
+    ownRunNotes(workspaceId, req.agentSlug, { channel: req.channelId }, spacesAppId, automationRunConversation(sessionId)),
   ]);
   const payload = {
     sessionId,

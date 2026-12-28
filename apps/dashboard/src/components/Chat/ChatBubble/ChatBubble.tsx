@@ -1088,7 +1088,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       className='mt-1'
       label={clawApproval.passkey ? 'Approve and run' : 'Set up passkey and run'}
       doneText='Approved. The agent is picking up your message.'
-      onApproved={() => startAfterApproval(clawApproval)}
+      onApproved={() => startAfterApproval(zero, clawApproval)}
     />
   ) : null;
   const textTrailer =

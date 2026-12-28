@@ -9,6 +9,7 @@
  * Output: a list of "threads", each a `{ externalId, title, kind, messages }`
  * where messages is `[{ id, role, text }]` — exactly what /eval-extract eats.
  */
+import { stripTags } from "xyne-claw-shared/text-clean";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
 import { listConversationEmails, listConversations } from "xyne-claw-shared/mcp/spaces-api/conversations";
@@ -31,9 +32,9 @@ function htmlToText(raw: string): string {
   if (!raw) return "";
   let b = raw;
   // Hidden tracking spans Spaces injects (transparent / zero line-height).
-  b = b.replace(/<span[^>]*(?:color:\s*transparent|line-height:\s*0)[^>]*>[\s\S]*?<\/span>/gi, " ");
+  b = b.replace(/<span[^<>]*(?:color:\s*transparent|line-height:\s*0)[^<>]*>[\s\S]*?<\/span>/gi, " ");
   b = b.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>/gi, "\n").replace(/<\/div>/gi, "\n");
-  b = b.replace(/<[^>]+>/g, " ");
+  b = stripTags(b, " ");
   b = b.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&#39;/gi, "'").replace(/&quot;/gi, '"');
   return b;
 }

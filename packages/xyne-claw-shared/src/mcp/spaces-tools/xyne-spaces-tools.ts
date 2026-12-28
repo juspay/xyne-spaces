@@ -20,6 +20,7 @@ import {
   type SpacesAuthContext,
   SpacesApiError,
 } from "../xyne-spaces-client.js";
+import { replaceTags, stripTags, trimLineEnds } from "../../text-clean.js";
 import {
   getClawAttachment,
   getClawMessage,
@@ -74,6 +75,7 @@ import {
 } from "../spaces-api/canvases-calls.js";
 import { mutateMarkdownSection } from "../markdown-section.js";
 import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
+import { quotedLine, quotedText } from "../quoted-text.js";
 import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../vespa-direct.js";
 import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
 import { brainTools } from "./brain-tools.js";
@@ -727,6 +729,19 @@ function decodeHtmlEntities(s: string): string {
     .replace(/&amp;/gi, "&");
 }
 
+const SNIPPET_TAGS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/<\/?hi>/gi, "**"],
+  [/<h1[^>]*>/gi, "\n\n# "],
+  [/<h2[^>]*>/gi, "\n\n## "],
+  [/<h3[^>]*>/gi, "\n\n### "],
+  [/<h[4-6][^>]*>/gi, "\n\n#### "],
+  [/<li[^>]*>/gi, "\n- "],
+  [/<\/?(strong|b)\b[^>]*>/gi, "**"],
+  [/<\/?(em|i)\b[^>]*>/gi, "*"],
+  [/<br\s*\/?>/gi, "\n"],
+  [/<\/(p|div|h[1-6]|li|ul|ol|blockquote|tr)>/gi, "\n"],
+];
+
 /**
  * Convert rich-text HTML (Spaces message bodies, ticket descriptions) and Vespa
  * snippets to clean, readable markdown-ish plain text for the model — WITHOUT
@@ -739,9 +754,14 @@ function decodeHtmlEntities(s: string): string {
  *  - `<br>` and block closers (`</p></div></li></ul>…`) → newlines
  *  - every other tag removed; HTML entities decoded; blank runs collapsed
  * Plain-text messages (no tags) are returned trimmed unchanged (fast path).
+ * Lines after the first are indented and citation marks taken out (quoted-text.ts).
  */
 function cleanSnippet(text: string): string {
   if (!text || typeof text !== "string") return text ?? "";
+  return quotedText(snippetText(text));
+}
+
+function snippetText(text: string): string {
   // Flow JSON (app/bot block messages) hide their real content in a
   // `data-flow-json` attribute; the tag-strip below would drop it, so flatten
   // the block tree first. Falls through to normal handling when empty.
@@ -750,21 +770,10 @@ function cleanSnippet(text: string): string {
     if (flowText) return flowText;
   }
   // Fast path: nothing tag-shaped → just decode entities + trim.
-  if (!/<[a-z!/][^>]*>/i.test(text)) return decodeHtmlEntities(text).trim();
-  const s = text
-    .replace(/<\/?hi>/gi, "**")
-    .replace(/<h1[^>]*>/gi, "\n\n# ")
-    .replace(/<h2[^>]*>/gi, "\n\n## ")
-    .replace(/<h3[^>]*>/gi, "\n\n### ")
-    .replace(/<h[4-6][^>]*>/gi, "\n\n#### ")
-    .replace(/<li[^>]*>/gi, "\n- ")
-    .replace(/<\/?(strong|b)\b[^>]*>/gi, "**")
-    .replace(/<\/?(em|i)\b[^>]*>/gi, "*")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|h[1-6]|li|ul|ol|blockquote|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "");
-  return decodeHtmlEntities(s)
-    .replace(/[ \t]+\n/g, "\n")
+  if (!/<[a-z!/][^>]*>/i.test(text.slice(0, text.lastIndexOf(">") + 1))) return decodeHtmlEntities(text).trim();
+  let s = text;
+  for (const [tag, by] of SNIPPET_TAGS) s = replaceTags(s, tag, by);
+  return trimLineEnds(decodeHtmlEntities(stripTags(s)))
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -792,7 +801,7 @@ function formatSearchResult(r: SearchResult, chunkIndex: number | null): string 
       : r.type === "canvas" || subApp === "CANVAS"
         ? "canvas"
         : r.type;
-  const lines = [`[${displayType}] ${r.title}${r.subtitle ? ` — ${r.subtitle}` : ""}`];
+  const lines = [quotedLine(`[${displayType}] ${r.title}${r.subtitle ? ` — ${r.subtitle}` : ""}`)];
   if (r.context && typeof r.context === "string") lines.push(`  ${cleanSnippet(r.context)}`);
   const meta = r.metadata;
   const detail: string[] = [];
@@ -1749,7 +1758,7 @@ const spacesMessageDetail: ToolDef = {
         ...(typeof convMeta?.replyCount === "number" ? [`Thread replies: ${convMeta.replyCount}`] : []),
         ...(reactions ? [`Reactions: ${reactions}`] : []),
         // Message body is rich-text HTML — clean to markdown-ish plain text.
-        `\n${cleanSnippet(m.content ?? "")}`,
+        `\n    ${cleanSnippet(m.content ?? "")}`,
       ];
 
       if (m.hasAttachment) {
@@ -1898,7 +1907,7 @@ const spacesChannels: ToolDef = {
       const lines = rows.map((c, idx) => {
         const convId = c.latestConversationId ?? undefined;
         const parts = [`#${c.name} (id: ${c.id}) (${c.scopeType}, ${c.visibility})${c.isArchived ? " [archived]" : ""}`];
-        if (c.description) parts.push(`  ${c.description}`);
+        if (c.description) parts.push(`  ${quotedText(c.description)}`);
         // The count is always shown; names only on includeMembers, paged to stay bounded.
         const countLabel = `${c.memberCount}`;
         if (includeMembers && c.memberCount > 0) {
@@ -2468,7 +2477,7 @@ const spacesProjects: ToolDef = {
 
       const lines = rows.map((p, idx) => {
         const parts = [`${p.name}${p.code ? ` [${p.code}]` : ""}`];
-        if (p.description) parts.push(`  ${p.description}`);
+        if (p.description) parts.push(`  ${quotedText(p.description)}`);
         parts.push(`  ID: ${p.id}`);
         if (p.updatedAt) parts.push(`  Updated: ${toIST(p.updatedAt)}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
@@ -2858,7 +2867,7 @@ const spacesCalls: ToolDef = {
       const lines = rows.map((c, idx) => {
         const parts = [c.title ?? "(untitled call)"];
         parts.push(`  Type: ${c.callType ?? "VIDEO"} · Status: ${c.status}`);
-        if (c.description) parts.push(`  ${c.description}`);
+        if (c.description) parts.push(`  ${quotedText(c.description)}`);
         if (c.channelId) parts.push(`  ChannelID: ${c.channelId}`);
         if (c.organizerId) parts.push(`  Organizer: ${formatUserRef(c.organizerId, userInfo)}`);
         if (c.createdByUserId && c.createdByUserId !== c.organizerId) {
@@ -2963,7 +2972,7 @@ const spacesBoards: ToolDef = {
 
       const lines = rows.map((b) => {
         const parts = [b.name];
-        if (b.description) parts.push(`  ${b.description}`);
+        if (b.description) parts.push(`  ${quotedText(b.description)}`);
         if (b.projectName) parts.push(`  Project: ${b.projectName}`);
         parts.push(`  ID: ${b.id}`);
         if (b.updatedAt) parts.push(`  Updated: ${toIST(b.updatedAt)}`);
@@ -4151,7 +4160,7 @@ const spacesMeetingInsights: ToolDef = {
             // The matched transcript excerpt (Vespa's best-scoring chunk), not a
             // substring of it — no cap here, highlights preserved. Oversized
             // output is handled centrally by claw's promoteIfOversized().
-            subLines.push(cleanSnippet(context));
+            subLines.push(`  ${cleanSnippet(context)}`);
           }
 
           const meta = r.metadata ?? {};
@@ -4743,11 +4752,14 @@ const spacesSdlcCreatePullRequest = sdlcTool({
 
 // ── spaces-emails ──────────────────────────────────────────────────
 
-const GMAIL_QUOTE_START = /<(?:div|blockquote)[^>]*\bclass=["']?[^"'>]*\b(?:gmail_attr|gmail_quote)\b/i;
-
+/** The mail without its quoted history: up to the first `<div>` or `<blockquote>` with a Gmail quote class. */
 function stripGmailQuote(body: string): string {
-  const quoteStart = body.search(GMAIL_QUOTE_START);
-  return quoteStart === -1 ? body : body.slice(0, quoteStart);
+  for (const tag of body.matchAll(/<(?:div|blockquote)[^>]*/gi)) {
+    for (const cls of tag[0].matchAll(/\bclass=["']?((?:(?!\bclass=)[^"'])*)/gi)) {
+      if (/\b(?:gmail_attr|gmail_quote)\b/i.test(cls[1] ?? "")) return body.slice(0, tag.index);
+    }
+  }
+  return body;
 }
 
 const spacesEmails: ToolDef = {
@@ -4805,22 +4817,16 @@ const spacesEmails: ToolDef = {
 
       const lines = chronologicalRows.map((e, idx) => {
         const parts = [`[${idx + 1}] ${e.type === "DEFAULT" ? "\u{1F4E5} Inbound" : "\u{1F4E4} Outbound"}`];
-        parts.push(`  Subject: ${e.subject}`);
-        parts.push(`  From: ${e.from}`);
+        parts.push(`  Subject: ${quotedLine(e.subject)}`);
+        parts.push(`  From: ${quotedLine(e.from)}`);
         parts.push(`  To: ${Array.isArray(e.to) ? e.to.join(", ") : e.to}`);
         if (e.cc && e.cc.length > 0) parts.push(`  CC: ${e.cc.join(", ")}`);
         if (e.bcc && e.bcc.length > 0) parts.push(`  BCC: ${e.bcc.join(", ")}`);
         parts.push(`  Date: ${toIST(e.createdAt)}`);
         const body = e.body
-          ? stripGmailQuote(e.body)
-              
-              .replace(/<[^>]+>/g, " ")
-              
-              .replace(/\s+/g, " ")
-              
-              .trim()
+          ? stripTags(stripGmailQuote(e.body), " ").replace(/\s+/g, " ").trim()
           : "(no body)";
-        parts.push(`  Body: ${body}`);
+        parts.push(`  Body: ${quotedText(body)}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
       });
 
@@ -8505,15 +8511,18 @@ const spacesAutomationCreate: ToolDef = {
 
     const a = res.data?.automation;
     if (!a) return err("Automation was not created (no automation returned).");
-    return ok(
-      [
-        `Created automation "${a.name}" as ${a.status}.`,
-        `ID: ${a.id}`,
-        ``,
-        `It is NOT running yet. Call spaces-automation-submit with this id to request approval;`,
-        `an admin must approve it before it goes ACTIVE.`,
-        ...assignedIdsNote(assigned),
-      ].join("\n"),
+    return withFacts(
+      ok(
+        [
+          `Created automation "${a.name}" as ${a.status}.`,
+          `ID: ${a.id}`,
+          ``,
+          `It is NOT running yet. Call spaces-automation-submit with this id to request approval;`,
+          `an admin must approve it before it goes ACTIVE.`,
+          ...assignedIdsNote(assigned),
+        ].join("\n"),
+      ),
+      { id: a.id, kind: "automation" },
     );
   }),
 };
@@ -8572,16 +8581,19 @@ const spacesAutomationUpdate: ToolDef = {
     if (!a) return err("Update did not return an automation.");
 
     const newVersion = a.id !== id;
-    return ok(
-      [
-        newVersion
-          ? `Created a NEW DRAFT VERSION (${a.id}) in the same lineage. The original (${id}) is unchanged and still live if it was active.`
-          : `Updated DRAFT ${a.id} in place.`,
-        `Name: ${a.name} · Status: ${a.status}`,
-        ``,
-        `Not live yet — call spaces-automation-submit with id ${a.id} to request approval.`,
-        ...assignedIdsNote(assigned),
-      ].join("\n"),
+    return withFacts(
+      ok(
+        [
+          newVersion
+            ? `Created a NEW DRAFT VERSION (${a.id}) in the same lineage. The original (${id}) is unchanged and still live if it was active.`
+            : `Updated DRAFT ${a.id} in place.`,
+          `Name: ${a.name} · Status: ${a.status}`,
+          ``,
+          `Not live yet — call spaces-automation-submit with id ${a.id} to request approval.`,
+          ...assignedIdsNote(assigned),
+        ].join("\n"),
+      ),
+      { id: a.id, kind: "automation" },
     );
   }),
 };

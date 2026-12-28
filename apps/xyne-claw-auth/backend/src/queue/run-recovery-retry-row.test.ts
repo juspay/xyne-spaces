@@ -47,6 +47,7 @@ vi.mock("../repositories/index.js", () => ({
   },
 }));
 
+const { agentRunRepository } = await import("../repositories/index.js");
 const { initRunRecoveryWorker, registerRunRecovery } = await import("./run-recovery-worker.js");
 initRunRecoveryWorker();
 
@@ -76,6 +77,13 @@ describe("a recovery retry the run start refuses", () => {
     m.started = { ok: true, sessionId: "started" };
     await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
     expect(m.failed).toEqual([]);
+  });
+
+  it("leaves the row to the run start when there is no root row to copy", async () => {
+    vi.mocked(agentRunRepository.startRetry).mockResolvedValueOnce(null);
+    m.started = { ok: true, sessionId: "started" };
+    await m.processor!({ data: { type: "dispatch", rootSessionId: "root-1", reason: "no heartbeat" } });
+    expect(m.dispatched).toMatchObject([{ __persistedByCaller: false, __skipUserMessagePersist: true }]);
   });
 });
 

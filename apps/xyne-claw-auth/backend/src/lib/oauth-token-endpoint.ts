@@ -7,19 +7,23 @@
  * row back (/internal/mcp-credentials/store).
  */
 
+import { CONFIG } from "../config.js";
+
+/** The connector's page in Xyne Spaces, where a browser connects it; Claw's connector list when the workspace isn't known. */
+export function connectorDashboard(server: string, workspaceId: string | null): string {
+  const base = CONFIG.spacesAppUrl?.replace(/\/+$/, "");
+  return base && workspaceId ? `${base}/${encodeURIComponent(workspaceId)}/ai/library/mcp/${encodeURIComponent(server)}` : `${CONFIG.frontendUrl}v3/mcp`;
+}
+
 export interface OAuthTokenProvider {
   /** McpServer.type used to find the user's connection row. */
   serverType: string;
-  /**
-   * Build the provider consent URL — the body of the connector's
-   * `POST /users/:userId/oauth/<type>/authorize` route, exposed so an internal
-   * caller (routes/app-connectors-internal.ts) can start the same flow without
-   * an HTTP hop to itself. `returnTo` is validated inside (lib/oauth-return.ts).
-   */
-  authorize?(userId: string, opts?: OAuthAuthorizeOptions): Promise<string>;
+  authorize?(userId: string, opts: OAuthAuthorizeOptions): Promise<string>;
 }
 
 export interface OAuthAuthorizeOptions {
+  /** The person's browser signed this start (op "oauth-start"). */
+  deviceSignature: string;
   returnTo?: string | undefined;
   /** The desktop app's hand-back, `{ scheme, proof }` (lib/oauth-state.ts); checked there. */
   app?: unknown;

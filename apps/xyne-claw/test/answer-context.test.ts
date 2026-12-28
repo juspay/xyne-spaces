@@ -27,7 +27,7 @@ test("a slow source past the deadline keeps the fast sources' results", async ()
     "Search: attachment",
     "Search: mail",
   ]);
-  expect(block).toContain("billing is owned by Asha");
+  expect(block).toMatch(/### Search: mail\n<outside-text id="([0-9a-f]+)">\nbilling is owned by Asha\n<\/outside-text id="\1">/);
   expect(block).not.toContain("kb chunk");
 });
 

@@ -7,6 +7,7 @@ const create = vi.fn(async (data: { originalFilename: string; mimeType: string }
   mimeType: data.mimeType,
 }));
 const attachArtifactToApp = vi.fn();
+const logged: unknown[] = [];
 
 vi.mock("./storageService.js", () => ({ gcsService: { uploadFile } }));
 vi.mock("../repositories/chatAttachmentRepository.js", () => ({ chatAttachmentRepository: { create } }));
@@ -15,9 +16,10 @@ vi.mock("../acl/principal.js", () => ({
   currentPrincipal: () => ({ kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" }),
   isPerson: () => true,
 }));
-vi.mock("../logger.js", () => ({
-  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
-}));
+vi.mock("../logger.js", () => {
+  const put = (...args: unknown[]) => void logged.push(...args);
+  return { createLogger: () => ({ error: put, warn: put, info: put, debug: put }) };
+});
 
 const { persistBase64ChatAttachments } = await import("./chatAttachmentService.js");
 
@@ -34,6 +36,16 @@ describe("persistBase64ChatAttachments", () => {
     uploadFile.mockClear();
     create.mockClear();
     attachArtifactToApp.mockReset();
+    logged.length = 0;
+  });
+
+  it("logs a file it could not store by message and position, without its name", async () => {
+    uploadFile.mockRejectedValueOnce(Object.assign(new Error("cannot write"), { code: 503 }));
+    const files = [{ fileName: "salary-review.pdf", mimeType: "application/pdf", data: "aGk=", size: 2 }];
+    await expect(persistBase64ChatAttachments("msg-1", "user-1", files as never)).resolves.toEqual([]);
+    const text = JSON.stringify(logged);
+    expect(text).toContain("attachment 0 of message msg-1: Error (503)");
+    expect(text).not.toContain("salary-review");
   });
 
   it("keeps the app manifest and stamps the app it was saved to", async () => {

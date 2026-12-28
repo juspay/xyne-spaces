@@ -43,6 +43,7 @@ import {
   ShareNetworkIcon,
 } from "@phosphor-icons/react";
 import type { AgentLight } from "../../lib/types";
+import { ShareKeySummary } from "./ShareKeySummary";
 
 /* =================================================================== */
 /*  CONFIG                                                              */
@@ -242,6 +243,7 @@ function AIProvidersSection({
       {shareDialog && (
         <ShareToAgentsDialog
           provider={shareDialog}
+          sharedAs={credMap.get(shareDialog)?.sharedCredentialName}
           userId={userId}
           onClose={() => setShareDialog(null)}
           onMutate={onMutate}
@@ -261,18 +263,21 @@ function AIProvidersSection({
  *  the same account keep invalidating each other's OAuth sessions. */
 function ShareToAgentsDialog({
   provider,
+  sharedAs,
   userId,
   onClose,
   onMutate,
 }: {
   provider: string;
+  /** The shared key the user's own already is, if any. */
+  sharedAs: string | undefined;
   userId: string;
   onClose: () => void;
   onMutate: () => void;
 }) {
   const meta = PROVIDER_META[provider];
   const displayName = meta?.name ?? provider;
-  const [name, setName] = useState(`${displayName} (shared)`);
+  const [name, setName] = useState(sharedAs ?? `${displayName} (shared)`);
   const [agents, setAgents] = useState<AgentLight[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -369,6 +374,12 @@ function ShareToAgentsDialog({
           <div className="text-[11px] text-xyne-fg-tertiary">
             You can bind agents you own (admins can bind any). Binding replaces the agent&apos;s own {displayName} credential.
           </div>
+          <ShareKeySummary
+            source={`Your ${displayName} key`}
+            target={sharedAs ?? (name.trim() || `${provider} (shared)`)}
+            agents={(agents ?? []).filter((a) => selected.has(a.id)).map((a) => a.name)}
+            copies={!sharedAs}
+          />
           {err && <div className="text-[12px] text-xyne-error-fg">{err}</div>}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={onClose} disabled={busy}>

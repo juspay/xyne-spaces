@@ -135,6 +135,7 @@ describe("devices router callers", () => {
       ["passkeys-reset", { target: "claw-user-2", ...proof }],
       ["delegate", { delegation, ...proof }],
       ["challenge", { purpose: "delegate", delegation }],
+      ["challenge", { purpose: "share", share: { from: "creds/agent/claude", fromAgent: "agent-5", to: "creds/shared/sh-1" } }],
       ["challenge", { purpose: "add-passkey", passkey: "ab".repeat(32) }],
       ["challenge", { purpose: "passkeys-reset", target: "claw-user-2" }],
     ];
@@ -169,6 +170,13 @@ describe("devices router callers", () => {
     expect((await call("admins-change", { ...change, action: "org-admin-promote" }, user)).status).toBe(400);
     expect((await call("challenge", { purpose: "org-admin", action: "org-admin-add", target: "claw-user-2" }, user)).status).toBe(200);
     expect((await call("admins-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
+  });
+
+  it("relays the challenge for a connector's address, for the session's user and org", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    const ask = { purpose: "org-address", action: "mcp-connector-approve", target: "acme https://mcp.acme.example" };
+    expect((await call("challenge", { ...ask, org: "other" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("challenge", { orgId: "org-1", userId: "user-1" }, ask);
   });
 
   it("relays the org's push list: the entries and a passkey-approved change, for the session's user and org", async () => {

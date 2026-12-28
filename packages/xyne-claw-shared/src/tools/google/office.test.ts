@@ -1,0 +1,48 @@
+import JSZip from "jszip";
+import { expect, it } from "vitest";
+import { xlsxToText } from "./office.js";
+
+it.each([
+  ["Id first", 'Id="rId1" Type="t" Target="worksheets/data.xml"'],
+  ["Target first", 'Target="/xl/worksheets/data.xml" Type="t" Id="rId1"'],
+])("reads a workbook whose sheet links have %s", async (_order, attributes) => {
+  const zip = new JSZip();
+  zip.file("xl/workbook.xml", '<workbook><sheets><sheet name="Plan" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  zip.file("xl/_rels/workbook.xml.rels", `<Relationships><Relationship ${attributes}/></Relationships>`);
+  zip.file("xl/worksheets/data.xml", '<worksheet><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>');
+  expect(xlsxToText(await zip.generateAsync({ type: "nodebuffer" }))).toBe("--- Sheet: Plan ---\n7");
+});
+
+it.each([
+  ["a time with seconds", 43_201 / 86_400, "12:00:01"],
+  ["a time without seconds", 0.5, "12:00"],
+  ["midnight", 0, "00:00"],
+  ["a date", 45_292, "2024-01-01"],
+  ["a date and time", 45_292.5, "2024-01-01 12:00"],
+  ["a date and time with seconds", 45_292 + 43_259 / 86_400, "2024-01-01 12:00:59"],
+])("shows %s as the sheet does", async (_what, serial, text) => {
+  const zip = new JSZip();
+  zip.file("xl/workbook.xml", '<workbook><sheets><sheet name="Plan" sheetId="1" r:id="rId1"/></sheets></workbook>');
+  zip.file("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="rId1" Type="t" Target="worksheets/data.xml"/></Relationships>');
+  zip.file("xl/styles.xml", '<styleSheet><cellXfs count="1"><xf numFmtId="22"/></cellXfs></styleSheet>');
+  zip.file("xl/worksheets/data.xml", `<worksheet><sheetData><row r="1"><c r="A1" s="0"><v>${serial}</v></c></row></sheetData></worksheet>`);
+  expect(xlsxToText(await zip.generateAsync({ type: "nodebuffer" }))).toBe(`--- Sheet: Plan ---\n${text}`);
+});
+
+const sheet = (value: number) => `<worksheet><sheetData><row r='1'><c r='B1'><v>${value}</v></c></row></sheetData></worksheet>`;
+const twoSheets = (second: string) => {
+  const zip = new JSZip();
+  zip.file("xl/workbook.xml", `<workbook><sheets><sheet name="One" sheetId="1" r:id="rId1"/><sheet name='Q&amp;A' sheetId='2' r:id='rId2'/></sheets></workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Type="t" Target="worksheets/sheet1.xml"/><Relationship Id='rId2' Type='t' Target='${second}'/></Relationships>`);
+  zip.file("xl/worksheets/sheet1.xml", sheet(1));
+  zip.file("xl/worksheets/sheet2.xml", sheet(2));
+  return zip.generateAsync({ type: "nodebuffer" });
+};
+
+it("reads attributes in single quotes", async () => {
+  expect(xlsxToText(await twoSheets("worksheets/sheet2.xml"))).toBe("--- Sheet: One ---\n,1\n\n--- Sheet: Q&A ---\n,2");
+});
+
+it("names a sheet the file doesn't hold", async () => {
+  expect(xlsxToText(await twoSheets("worksheets/none.xml"))).toBe("--- Sheet: One ---\n,1\n\n--- Sheet: Q&A ---\n(This sheet could not be found in the file, so its content is missing here.)");
+});

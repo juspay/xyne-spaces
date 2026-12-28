@@ -7,8 +7,7 @@ WORKSPACE_REPO_URL="${WORKSPACE_REPO_URL:-}"
 WORKSPACE_REPO_REF="${WORKSPACE_REPO_REF:-main}"
 WORKSPACE_SETUP_COMMAND="${WORKSPACE_SETUP_COMMAND:-}"
 CDP_PORT=9222
-CDP_EXTERNAL_PORT="${CDP_EXTERNAL_PORT:-9223}"
-PW_MCP_PORT="${PW_MCP_PORT:-8931}"
+PW_MCP_PORT=8932
 
 mkdir -p "$SSH_DIR" "$WORKSPACE_ROOT"
 chmod 700 "$SSH_DIR"
@@ -61,7 +60,6 @@ start_browser() {
   ( setsid /usr/bin/chromium \
       --headless=new \
       --remote-debugging-port=${CDP_PORT} \
-      --remote-allow-origins=* \
       --disable-dev-shm-usage \
       --no-sandbox \
       --user-data-dir=/tmp/chromium-cdp-profile \
@@ -69,42 +67,22 @@ start_browser() {
   ) > /tmp/workspace-chromium-cdp.log 2>&1 &
   disown
 
-  cat > /tmp/cdp-forwarder.js <<'EOF'
-const net = require('net');
-const ext = parseInt(process.env.CDP_EXTERNAL_PORT || '9223', 10);
-const internal = parseInt(process.env.CDP_PORT || '9222', 10);
-net.createServer((sock) => {
-  const up = net.connect(internal, '127.0.0.1');
-  sock.pipe(up);
-  up.pipe(sock);
-  sock.on('error', () => up.destroy());
-  up.on('error', () => sock.destroy());
-  sock.on('close', () => up.destroy());
-  up.on('close', () => sock.destroy());
-}).listen(ext, '0.0.0.0');
-EOF
-  ( CDP_PORT=${CDP_PORT} CDP_EXTERNAL_PORT=${CDP_EXTERNAL_PORT} setsid node /tmp/cdp-forwarder.js </dev/null
-  ) > /tmp/workspace-cdp-forwarder.log 2>&1 &
-  disown
-
-  ( wait_for chromium-cdp /tmp/cdp-up "curl -sf -m 2 http://127.0.0.1:${CDP_EXTERNAL_PORT}/json/version" \
-      && printf '%s' "${CDP_EXTERNAL_PORT}" > /tmp/cdp-port ) &
+  ( wait_for chromium-cdp /tmp/cdp-up "curl -sf -m 2 http://127.0.0.1:${CDP_PORT}/json/version" ) &
   disown
 }
 
 # The Playwright MCP server behind the agent's browser tools, on the Chromium above. The claw
-# runtime calls it through the sandbox router. It is started again if it ends. Its files go to /tmp/.playwright-mcp.
+# runtime calls it through the sandbox router and the workspace server's port 8931. It is started again if it ends. Its files go to /tmp/.playwright-mcp.
 start_playwright_mcp() {
   ( cd /tmp && while true; do
       setsid -w playwright-mcp --headless --isolated \
-        --host 0.0.0.0 --port ${PW_MCP_PORT} \
+        --host 127.0.0.1 --port ${PW_MCP_PORT} \
         --cdp-endpoint http://127.0.0.1:${CDP_PORT} </dev/null || true
       sleep 1
     done ) > /tmp/workspace-playwright-mcp.log 2>&1 &
   disown
 
-  ( wait_for playwright-mcp /tmp/pw-mcp-up "curl -s -m 2 -o /dev/null http://127.0.0.1:${PW_MCP_PORT}/" \
-      && printf '%s' "${PW_MCP_PORT}" > /tmp/pw-mcp-port ) &
+  ( wait_for playwright-mcp /tmp/pw-mcp-up "curl -s -m 2 -o /dev/null http://127.0.0.1:${PW_MCP_PORT}/" ) &
   disown
 }
 
@@ -147,4 +125,4 @@ run_background() {
 disown
 
 cd /app
-exec node --import tsx/esm /app/src/main.ts
+exec node --disable-sigusr1 --import tsx/esm /app/src/main.ts

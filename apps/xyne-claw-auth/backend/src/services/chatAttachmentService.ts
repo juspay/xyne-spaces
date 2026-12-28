@@ -1,6 +1,6 @@
 import { openFile, type RunAttachment } from "../lib/delivered-files.js";
 import { randomUUID } from "node:crypto";
-import { errMsg } from "../lib/errors.js";
+import { errKind } from "../lib/errors.js";
 import { gcsService } from "./storageService.js";
 import { chatAttachmentRepository } from "../repositories/chatAttachmentRepository.js";
 import { createLogger } from "../logger.js";
@@ -217,7 +217,7 @@ export async function persistBase64ChatAttachments(
         ...(build ? { app: build } : {}),
       });
     } catch (err) {
-      log.warn(`[callback] failed to persist attachment ${attachment.fileName}: ${errMsg(err)}`);
+      log.warn(`[callback] failed to persist attachment ${attachments.indexOf(attachment)} of message ${chatMessageId}: ${errKind(err)}`);
     }
   }
   return results;

@@ -13,6 +13,7 @@ import {
   mcpRequiresCredentials,
   startMcpOAuth,
 } from '../../../services/claw/clawMcpService';
+import { clawAdminActionErrorText } from '../../../services/claw/clawDevice';
 import type { McpServer } from '../../../services/claw/clawMcpTypes';
 import { PluginAddonDefault } from '@xyne/icons';
 import {
@@ -58,7 +59,7 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
   const { entries, connectedServerIds, refetch } = useMcpCatalog();
   const { ensureFieldsFor } = useMcpCredentialFields();
   const [busyType, setBusyType] = useState<string | null>(null);
-  const [errorType, setErrorType] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ serverType: string; text: string } | null>(null);
   const [credentialsFor, setCredentialsFor] = useState<McpServer | null>(null);
 
   useEffect(() => {
@@ -78,7 +79,7 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
   const handleConnect = async (serverType: string): Promise<void> => {
     const server = serverFor(serverType);
     if (!server || !user?.id) return;
-    setErrorType(null);
+    setFailed(null);
 
     // Resolved from the registry, not the connector's DB columns: those are
     // unset in some environments and the form would be skipped entirely.
@@ -93,11 +94,14 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
         openOAuthConsent(await startMcpOAuth(user.id, server.type));
         return;
       } else {
-        await createMcpConnection(user.id, server.id);
+        await createMcpConnection(user.id, server);
         refetch();
       }
-    } catch {
-      setErrorType(serverType);
+    } catch (err) {
+      setFailed({
+        serverType,
+        text: clawAdminActionErrorText(err, 'Could not connect. Try again.'),
+      });
     } finally {
       setBusyType(null);
     }
@@ -152,10 +156,8 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
                         {item.description}
                       </span>
                     )}
-                    {errorType === item.serverType && (
-                      <span className='text-xs leading-5 text-destructive'>
-                        Could not connect. Try again.
-                      </span>
+                    {failed?.serverType === item.serverType && (
+                      <span className='text-xs leading-5 text-destructive'>{failed.text}</span>
                     )}
                   </div>
                 </Link>

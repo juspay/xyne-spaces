@@ -40,8 +40,6 @@ import {
   type ScheduledJobData,
 } from "../queue/scheduled-jobs-queue.js";
 import { handleRunCompletion } from "../queue/run-recovery-worker.js";
-import { isDashboardCommand, refreshScheduledDashboardShare } from "../services/dashboardShareRefreshService.js";
-import { designShareUrl } from "./design-shares.js";
 import { deliverToJobThread } from "../lib/scheduled-job-card.js";
 import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared";
 // cron-parser v4 is CJS (`module.exports = CronParser`). Node's native ESM
@@ -1277,8 +1275,6 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
 }
 
 async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultPayload, payload: ScheduledJobResultPayload): Promise<void> {
-  let resultChatMessageId: string | null = null;
-  let resultCommand: string | undefined;
   const errorClass = payload.error ? runErrorClass(payload.error) : null;
 
   // Finalize AgentRun + save assistant ChatMessage (fire-and-forget)
@@ -1296,9 +1292,8 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
 
     if (payload.result?.trim() || payload.attachments?.length) {
       const run = await agentRunRepository.findBySessionId(payload.sessionId).catch(() => null);
-      resultCommand = (run?.metadata as { command?: string } | null | undefined)?.command;
       if (run?.conversationId && run.agentSlug && run.userId) {
-        const message = await chatMessageRepository.create({
+        await chatMessageRepository.create({
           conversationId: run.conversationId,
           agentSlug: run.agentSlug,
           userId: run.userId,
@@ -1308,9 +1303,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
           orgId: run.orgId ?? null,
         }).catch((err) => {
           log.warn(`[scheduled-jobs/result] Job ${id}: failed to persist assistant message:`, err instanceof Error ? err.message : err);
-          return null;
         });
-        resultChatMessageId = message?.id ?? null;
       }
     }
   }
@@ -1358,32 +1351,6 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
   if (!row) {
     log.warn(`[scheduled-jobs/result] Job ${id} not found`);
     return;
-  }
-
-  let dashboardShareAnnouncement: string | null = null;
-  if (payload.status === "completed" && isDashboardCommand(resultCommand) && resultChatMessageId) {
-    try {
-      const refreshed = await refreshScheduledDashboardShare({
-        command: resultCommand,
-        chatMessageId: resultChatMessageId,
-        ownerUserId: row.userId,
-        orgId: row.orgId,
-        conversationId: row.conversationId,
-        attachments: payload.attachments,
-      });
-      if (refreshed.share) {
-        const share = refreshed.share;
-        if (share.linkChanged) {
-          const link = designShareUrl(share.sharePath);
-          dashboardShareAnnouncement = `**Live dashboard:** ${link}\nThe same link updates after each successful refresh.`;
-        }
-        log.info(`[scheduled-jobs/result] Job ${id}: refreshed dashboard share=${share.id} conversation=${row.conversationId}`);
-      } else {
-        log.warn(`[scheduled-jobs/result] Job ${id}: /dashboard share not refreshed reason=${refreshed.reason}`);
-      }
-    } catch (err) {
-      log.warn(`[scheduled-jobs/result] Job ${id}: dashboard share refresh failed:`, err instanceof Error ? err.message : err);
-    }
   }
 
   if (payload.sessionId && payload.status === "completed") {
@@ -1501,12 +1468,6 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     }
   }
   resultText = cleanSpacesAnswer(expandSpacesMentions(resultText));
-  if (dashboardShareAnnouncement) {
-    resultText = resultText.trim()
-      ? `${resultText.trim()}\n\n${dashboardShareAnnouncement}`
-      : dashboardShareAnnouncement;
-  }
-
   try {
     // Spaces' app API requires `workspaceId` on postMessage and openDm. We
     // capture it at job-creation time (scheduled_jobs.workspaceId). Rows

@@ -905,8 +905,8 @@ _Xyne AI assistant, memory, knowledge base, and agents_
 action bar
 
 **Actions:** Ask questions · Summarize context · Generate next actions · Start a
-new chat session · Browse chat history · Toggle web search or deep research ·
-Add context to a query · Attach files · Stop AI response
+new chat session · Browse chat history · Toggle web search · Add context to a
+query · Attach files · Stop AI response
 
 **Steps:**
 
@@ -933,15 +933,13 @@ Add context to a query · Attach files · Stop AI response
     documents as context for your next query.
 13. Click the web search toggle to include real-time web results alongside your
     workspace data.
-14. Click the Deep Research button to switch to a thorough multi-step research
-    mode — great for complex questions that need extended reasoning.
-15. Click the Create Canvas button to have the AI write directly into a new
+14. Click the Create Canvas button to have the AI write directly into a new
     canvas document instead of replying inline.
-16. Click the attach button in the input area to attach files — images, PDFs, or
+15. Click the attach button in the input area to attach files — images, PDFs, or
     code files — as direct input for your query.
-17. Click the stop button while the AI is responding to halt generation
+16. Click the stop button while the AI is responding to halt generation
     immediately.
-18. Xyne AI uses Memory v2 — it remembers key facts about your workspace across
+17. Xyne AI uses Memory v2 — it remembers key facts about your workspace across
     sessions. Open the Memories panel to review or edit what it knows.
 
 > **Tip:** Use the Custom Instructions tab (inside Settings) to tell Xyne AI

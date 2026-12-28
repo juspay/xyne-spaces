@@ -227,6 +227,16 @@ describe("digital twin router", () => {
     });
   });
 
+  it("GET /graph returns only the nodes tagged with the user, and edges between them", async () => {
+    m.memory["getMemoryGraph"] = vi.fn(async () => ({
+      nodes: [{ id: "mine", tags: ["user:u1"] }, { id: "theirs", tags: ["user:u2"] }, { id: "untagged" }],
+      edges: [{ source: "mine", target: "untagged", linkType: "semantic" }, { source: "mine", target: "mine", linkType: "entity" }],
+    }));
+    const { done, json } = call("get", "/graph");
+    await done;
+    expect(json).toHaveBeenCalledWith({ success: true, data: { nodes: [{ id: "mine" }], edges: [{ source: "mine", target: "mine", linkType: "entity" }] } });
+  });
+
   it("PATCH /settings trims the suffix, writes by user id and echoes the persisted values", async () => {
     m.user.update.mockResolvedValue({
       digitalTwinResponseSuffix: "hi",

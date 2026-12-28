@@ -240,7 +240,6 @@ export interface ReactArtifactManifest {
  * a jsonb column.
  */
 function stripControlChars(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
 }
 
@@ -1049,7 +1048,7 @@ export const createReactArtifactTool: ToolDefinition = {
       }
       if (!base.value.detail.isOwner) {
         return (
-          `Error: "${base.value.detail.title}" belongs to someone else, so you can read it but not ` +
+          `Error: this app belongs to someone else, so you can read it but not ` +
           "change it. Offer to build the user their own app based on it with mode \"create\"."
         );
       }

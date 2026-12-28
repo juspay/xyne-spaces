@@ -12,8 +12,11 @@ import {
 } from './clawRequest';
 import {
   clawAdminPasskeyHeaders,
+  clawConnectorAddressPasskeyHeaders,
   clawTextActivateSignature,
+  credentialPlace,
   withSealedClawTexts,
+  type ConnectorRef,
 } from './clawDevice';
 import { connectorApprovalTarget } from '../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
 import type {
@@ -209,16 +212,20 @@ export async function listMcpPublishRequests(userId: string): Promise<McpPublish
 }
 
 /**
- * Approves the version reviewed (a later edit is a conflict) and the address it goes to, with the
- * admin's passkey (from the click).
+ * Approves the version reviewed (a later edit is a conflict) and its URL and headers as shown, for
+ * the connector's org, with the admin's passkey (from the click).
  */
 export async function approveServerPublish(
   userId: string,
   server: McpPublishRequest,
 ): Promise<void> {
-  const target = connectorApprovalTarget(server.type, server.httpConfigTemplate?.url ?? '');
-  if (!target) throw new Error("The connector's URL must start with a fixed https host");
-  const headers = await clawAdminPasskeyHeaders('mcp-connector-approve', target);
+  const target = await connectorApprovalTarget(server.type, server.httpConfigTemplate);
+  if (!target) {
+    throw new Error(
+      "The connector's URL must start with a fixed https host, and its URL and headers must be plain ASCII text",
+    );
+  }
+  const headers = await clawConnectorAddressPasskeyHeaders(server.orgId, target);
   await clawApiRequest<unknown>(
     `/servers/publish-requests/${encodeURIComponent(server.id)}/approve`,
     {
@@ -304,11 +311,12 @@ export async function getMcpGlobalCredentials(
 
 export async function setMcpGlobalCredentials(
   userId: string,
-  type: string,
+  server: ConnectorRef,
   credentials: Record<string, string>,
 ): Promise<void> {
-  const path = `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`;
-  const box = await connectorCredentialsBody(`${path}/intake`, userId, credentials);
+  const path = `/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
+  const place = credentialPlace.orgConnector(server);
+  const box = await connectorCredentialsBody(`${path}/intake`, userId, place, credentials);
   await clawApiRequest<unknown>(path, { userId, method: 'PUT', body: JSON.stringify(box) });
 }
 

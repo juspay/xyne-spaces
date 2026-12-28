@@ -14,51 +14,77 @@ const PREVIEW_POLICY = [
   "form-action 'none'",
 ].join("; ");
 
-/** `html` as a page blob, with PREVIEW_POLICY ahead of everything in it. */
-export function previewBlob(html: string): Blob {
-  return new Blob([`<!doctype html><meta http-equiv="Content-Security-Policy" content="${PREVIEW_POLICY}">${html}`], { type: "text/html;charset=utf-8" });
-}
+/** `html` with PREVIEW_POLICY, and no referrer for what it loads, ahead of everything in it. */
+const withPolicy = (html: string): string =>
+  `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PREVIEW_POLICY}"><meta name="referrer" content="no-referrer">${html}`;
 
-const escapeAttribute = (value: string): string =>
-  value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+/**
+ * The page that shows a previewed file, in a frame (public/preview.html). It is served sandboxed and
+ * without a script policy, so every other Claw page can keep a strict one.
+ */
+export const PREVIEW_PAGE = `${import.meta.env.BASE_URL}preview.html`;
+
+/** Generated scripts execute in an opaque origin and cannot access Claw's cookies or DOM. Never add allow-same-origin. */
+export const PREVIEW_SANDBOX = "allow-scripts allow-forms allow-modals";
+
+/**
+ * Sends `html` to the preview page in `frame()`, which is framed in `page`, each time it asks: at
+ * first, and when the file reloads itself. Returns a function that ends this.
+ */
+export function sendToPreview(page: Window, frame: () => Window | null | undefined, html: string): () => void {
+  const onMessage = (event: MessageEvent): void => {
+    if (!event.source || event.source !== frame() || event.data?.type !== "xyne-preview-ready") return;
+    event.ports[0]?.postMessage(withPolicy(html));
+  };
+  page.addEventListener("message", onMessage);
+  return () => page.removeEventListener("message", onMessage);
+}
 
 /** How long a tab has to load its blob before the URL is revoked. */
 const TAB_URL_MS = 60_000;
 
-function openBlobs(top: Blob, ...urls: string[]): void {
-  const url = URL.createObjectURL(top);
+function openBlob(blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   window.open(url, "_blank", "noopener,noreferrer");
-  window.setTimeout(() => [url, ...urls].forEach((u) => URL.revokeObjectURL(u)), TAB_URL_MS);
+  window.setTimeout(() => URL.revokeObjectURL(url), TAB_URL_MS);
 }
 
 /**
- * Opens an HTML file in a new tab: a page of ours that shows it in a sandboxed frame without an
- * origin. The file keeps to this page's policy as well as its own, so both have PREVIEW_POLICY.
+ * Opens an HTML file in a new tab: an empty page of ours, under this page's policy, that frames the
+ * preview page. The file is never the tab's own page.
  */
 export function openHtmlInNewTab(html: string, title: string): void {
-  const fileUrl = URL.createObjectURL(previewBlob(html));
-  const page = `<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="${PREVIEW_POLICY}; frame-src blob:">
-<title>${escapeAttribute(title)}</title>
-<style>html,body,iframe{width:100%;height:100%;margin:0;border:0}body{overflow:hidden;background:#fff}</style></head>
-<body><iframe title="${escapeAttribute(title)}" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer" src="${escapeAttribute(fileUrl)}"></iframe></body></html>`;
-  openBlobs(new Blob([page], { type: "text/html" }), fileUrl);
+  const tab = window.open("", "_blank");
+  if (!tab) return;
+  tab.opener = null;
+  tab.document.title = title;
+  const viewport = tab.document.createElement("meta");
+  viewport.name = "viewport";
+  viewport.content = "width=device-width, initial-scale=1";
+  tab.document.head.append(viewport);
+  const frame = tab.document.createElement("iframe");
+  frame.title = title;
+  frame.setAttribute("sandbox", PREVIEW_SANDBOX);
+  frame.referrerPolicy = "no-referrer";
+  frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff";
+  frame.src = PREVIEW_PAGE;
+  sendToPreview(tab, () => frame.contentWindow, html);
+  tab.document.body.append(frame);
 }
 
 /** Types a browser shows without running anything in them. */
 const SHOWN_AS_IS = /^(?:image\/(?:png|jpe?g|gif|webp|avif|bmp)|application\/pdf|audio\/[\w.+-]+|video\/[\w.+-]+)$/;
 const SHOWN_AS_TEXT = /^(?:text\/|application\/(?:json|javascript|xml)$|.*\+(?:xml|json)$)/;
 
-/** Opens a file in a new tab: HTML and SVG framed (openHtmlInNewTab), other markup and code as plain text. Anything unknown is downloaded. */
+/** Opens a file in a new tab: HTML and SVG on the preview page, other markup and code as plain text. Anything unknown is downloaded. */
 export async function openFileInNewTab(file: Blob, name: string): Promise<void> {
   const type = file.type.split(";")[0]!.trim().toLowerCase();
   if (type === "text/html") return openHtmlInNewTab(await file.text(), name);
   if (type === "image/svg+xml") {
     return openHtmlInNewTab(`<img alt="" style="max-width:100%" src="data:image/svg+xml,${encodeURIComponent(await file.text())}">`, name);
   }
-  if (SHOWN_AS_IS.test(type)) return openBlobs(new Blob([file], { type }));
-  if (SHOWN_AS_TEXT.test(type)) return openBlobs(new Blob([file], { type: "text/plain;charset=utf-8" }));
+  if (SHOWN_AS_IS.test(type)) return openBlob(new Blob([file], { type }));
+  if (SHOWN_AS_TEXT.test(type)) return openBlob(new Blob([file], { type: "text/plain;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
   link.download = name;

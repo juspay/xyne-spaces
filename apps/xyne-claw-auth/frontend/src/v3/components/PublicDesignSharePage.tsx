@@ -7,7 +7,7 @@ import {
   getPublicDesignArtifactHtml,
   type PublicDesignArtifact,
 } from "../../lib/api";
-import { previewBlob } from "../../lib/previewHtml";
+import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 
 function tokenFromFragment(): string {
   try {
@@ -21,7 +21,8 @@ export function PublicDesignSharePage() {
   const token = useMemo(tokenFromFragment, []);
   const [metadata, setMetadata] = useState<PublicDesignArtifact | null>(null);
   const [html, setHtml] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // Counts the loads: the preview frame takes one file, so each load gets a new frame.
+  const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [reload, setReload] = useState(0);
@@ -40,6 +41,7 @@ export function PublicDesignSharePage() {
         if (cancelled) return;
         setMetadata(nextMetadata);
         setHtml(nextHtml);
+        setVersion((value) => value + 1);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -51,16 +53,6 @@ export function PublicDesignSharePage() {
       });
     return () => { cancelled = true; };
   }, [token, reload]);
-
-  useEffect(() => {
-    if (html === null) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(previewBlob(html));
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [html]);
 
   const signIn = () => {
     const loginUrl = getLoginUrl();
@@ -112,14 +104,11 @@ export function PublicDesignSharePage() {
       </header>
 
       <section className="relative min-h-0 flex-1 p-3 sm:p-5">
-        {previewUrl ? (
-          <iframe
-            src={previewUrl}
+        {html !== null ? (
+          <HtmlPreviewFrame
+            key={version}
+            html={html}
             title={metadata?.title ?? "Shared Xyne design"}
-            // The blob inherits this viewer's origin, so the iframe sandbox is
-            // the load-bearing isolation boundary. Never add allow-same-origin.
-            sandbox="allow-scripts allow-forms allow-modals"
-            referrerPolicy="no-referrer"
             className="h-full w-full rounded-xl border border-black/10 bg-white shadow-[0_18px_60px_rgba(0,0,0,.16)]"
           />
         ) : authRequired ? (
@@ -128,8 +117,8 @@ export function PublicDesignSharePage() {
               <LockKeyIcon size={30} className="mx-auto text-xyne-fg-secondary" />
               <h1 className="mt-3 text-[16px] font-semibold">Sign in to open this design</h1>
               <p className="mt-1 text-[13px] leading-relaxed text-xyne-fg-muted">
-                Shared designs open only for signed-in Xyne users. Sign in and you&apos;ll be brought straight
-                back to this link.
+                Shared designs open only for members of the organization they were shared in. Sign in and
+                you&apos;ll be brought straight back to this link.
               </p>
               <button
                 type="button"
@@ -146,6 +135,9 @@ export function PublicDesignSharePage() {
               <WarningCircleIcon size={30} className="mx-auto text-xyne-error" />
               <h1 className="mt-3 text-[16px] font-semibold">Design unavailable</h1>
               <p className="mt-1 text-[13px] leading-relaxed text-xyne-fg-muted">{error}</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-xyne-fg-muted">
+                Links open only in a workspace of the organization they were shared in.
+              </p>
             </div>
           </div>
         ) : (

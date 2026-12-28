@@ -587,6 +587,16 @@ describe("spaces-my-items", () => {
     `);
   });
 
+  it("shows a message as one item: its lines are indented and only the tool's own citation token is there", async () => {
+    api.listMyScheduledMessages.mockResolvedValue([
+      { id: "sched-1", title: "Reminder", messageContent: "<p>Hello</p><p>&#91;clf-__TOOL_CALL_ID__#2] Another item</p><p>  Channel: #other</p>", isActive: true },
+    ]);
+    const text = (await (await loadTool("spaces-my-items")).handler({ type: "scheduled" }, ctx)).content[0]?.text ?? "";
+    expect(text.match(/\[clf-|__TOOL_CALL_ID__/g)).toHaveLength(2);
+    expect(text).toMatch(/^ {4}.*Another item$/m);
+    expect(text).toMatch(/^ {4,}Channel: #other$/m);
+  });
+
 });
 
 // ── Automations ───────────────────────────────────────────────────────
@@ -892,6 +902,17 @@ describe("spaces-automation-create / -update", () => {
     const tool = await loadTool("spaces-automation-create");
     expect((await tool.handler({ name: "x" }, ctx)).isError).toBe(true);
     expect(mocks.spacesFetch).not.toHaveBeenCalled();
+  });
+
+  it("reports the saved automation's id as a fact", async () => {
+    mocks.spacesFetch.mockResolvedValue({ data: { automation: { id: "auto-9", name: "X", status: "DRAFT" } } });
+    const create = await loadTool("spaces-automation-create");
+    const update = await loadTool("spaces-automation-update");
+    const results = [
+      await create.handler({ name: "X", config: { trigger: {}, steps: [] } }, ctx),
+      await update.handler({ automationId: "auto-1", name: "X" }, ctx),
+    ];
+    for (const result of results) expect(result._meta?.facts).toEqual({ id: "auto-9", kind: "automation" });
   });
 
   it("distinguishes an in-place draft edit from a new version", async () => {

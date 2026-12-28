@@ -1,8 +1,6 @@
-import { buildSandboxStoreKey } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
 import { errMsg } from "./errors.js";
-import { cloneBranchSession } from "../routes/lib/branching.js";
-import { encryptionTransferToken } from "./encryption-scope-token.js";
+import { cloneSession } from "./run-control.js";
 
 export const FORK_SUMMARY_MAX_CHARS = 20_000;
 
@@ -16,22 +14,18 @@ export interface ForkRequest {
 export interface ForkSource {
   conversationId: string;
   channelId?: string;
-  agentSlug: string;
+  /** The agent and person (canonical id) the session is sealed for: the copy is re-sealed from
+   *  this thread to the target for the same two. */
+  agent: { id: string; orgId: string; slug: string };
   userId: string;
-  /**
-   * The owner the session is sealed for (canonical Claw user, agent row, org). With
-   * encryption on, the copy is re-sealed from this thread to the target for the same
-   * user and agent; without these it can't be copied.
-   */
-  owner?: { orgId: string; agentId: string; clawUserId: string };
-  /** The approver's device signature for the fork tool's card: the data plane copies the
-   *  thread's references only with it. Without it the new thread starts from the summary. */
-  forkSignature?: string | undefined;
+  /** The approver's device signature for the fork tool's card: the session is copied only with it.
+   *  Without it the new thread starts from the summary. */
+  deviceSignature?: string | undefined;
 }
 
 export interface ForkDeps {
   post: (body: Record<string, unknown>) => Promise<{ conversationId?: string }>;
-  clone?: typeof cloneBranchSession;
+  clone?: typeof cloneSession;
 }
 
 export type ForkResult =
@@ -85,22 +79,16 @@ export async function applyConversationFork(
   const targetConversationId = "conversationId" in target ? target.conversationId : str(posted.conversationId);
   if (!targetConversationId) return { ok: false, error: "the target did not return a conversation id" };
 
-  const sourceKey = buildSandboxStoreKey(source.userId, source.conversationId, source.agentSlug);
-  const targetKey = buildSandboxStoreKey(source.userId, targetConversationId, source.agentSlug);
-  let memory: "copied" | "kept" | "failed" = "failed";
-  if (sourceKey && targetKey) {
-    const clone: { success: boolean; targetExisted?: boolean } = await (deps.clone ?? cloneBranchSession)({
-      sourceConversationId: sourceKey,
-      targetConversationId: targetKey,
-      branchMode: "full",
-      // Same user and agent, another thread: the user already holds both.
-      encryptionTransferToken: source.owner
-        ? encryptionTransferToken(source.owner.orgId, { userId: source.owner.clawUserId, agentId: source.owner.agentId }, source.conversationId, targetConversationId)
-        : undefined,
-      forkSignature: source.forkSignature,
-    }).catch((err: unknown) => ({ success: false, error: errMsg(err) }));
-    if (clone.success) memory = clone.targetExisted ? "kept" : "copied";
-  }
+  const clone = await (deps.clone ?? cloneSession)({
+    agent: source.agent,
+    userId: source.userId,
+    conversationId: source.conversationId,
+    source: source.conversationId,
+    target: targetConversationId,
+    fork: {},
+    deviceSignature: source.deviceSignature,
+  });
+  const memory = !clone.success ? "failed" : clone.targetExisted ? "kept" : "copied";
 
   const link = "channelId" in target ? spacesThreadLink(target.channelId, targetConversationId) : null;
   const where = link ? `[the new thread](${link})` : "the target thread";

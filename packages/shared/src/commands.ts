@@ -109,15 +109,6 @@ export const COMMAND_REGISTRY: readonly CommandDef[] = [
     surfaces: BOTH,
   },
   {
-    name: "dashboard",
-    label: "Dashboard",
-    help: "Live-data dashboard snapshot, refreshable on a schedule",
-    argsHint: "<brief>",
-    section: "producing",
-    kind: "task-prefix",
-    surfaces: BOTH,
-  },
-  {
     name: "explainer",
     label: "Explainer",
     help: "Narrated explainer video",

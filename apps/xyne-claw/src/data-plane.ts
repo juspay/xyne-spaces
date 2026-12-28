@@ -39,8 +39,10 @@ import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
 import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
+import { bodyHash } from "xyne-claw-shared/mcp/protocol";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { slowReplyDispatcher } from "./http-dispatcher.js";
+import { markOutside, markOutsideRefs, outsidePart } from "./outside-text.js";
 import { internalFetch, registerInternalOrigin } from "./safe-fetch.js";
 
 const log = createLogger("data-plane");
@@ -244,7 +246,7 @@ function proof(runId: string, path: string, body: string): string {
     run: runId,
     htm: "POST",
     htu: path,
-    bh: createHash("sha256").update(body).digest("base64url"),
+    bh: bodyHash(body),
     iat: now,
     exp: now + PROOF_LIFETIME_SECONDS,
     jti: randomUUID(),
@@ -253,11 +255,11 @@ function proof(runId: string, path: string, body: string): string {
   return `${input}.${b64url(sign("sha256", Buffer.from(input), { key: POD_KEY.privateKey, dsaEncoding: "ieee-p1363" }))}`;
 }
 
-/** The data plane's headers for a call as the runtime, for `run` when given (with its proof). */
+/** The data plane's headers for a call as the runtime: `run`'s proof names the body, else (the claim) the assertion does. */
 function dataPlaneHeaders(path: string, body: string, run: DataPlaneRun | undefined): Record<string, string> {
   return {
     "content-type": "application/json",
-    ...serviceAuthHeaders("POST", path, { aud: "xyne-claw-data-plane" }),
+    ...serviceAuthHeaders("POST", path, { aud: "xyne-claw-data-plane", ...(run ? {} : { bodyHash: bodyHash(body) }) }),
     ...(run ? { [PROOF_HEADER]: proof(run.runId, path, body) } : {}),
   };
 }
@@ -321,6 +323,52 @@ export class RunNotStartedError extends Error {
   constructor(message: string, readonly refused = false, readonly held = false) {
     super(message);
   }
+}
+
+/** The data plane refused what a person's device should have signed (a command, a session's copy): its reason. */
+export class SignatureRefusedError extends Error {
+  constructor(what: string, readonly reason: string) {
+    super(`data plane: ${what} refused: ${reason}`);
+  }
+}
+
+/** Ask the data plane about something signed outside a run: `scopeToken` names the person, agent and conversation. */
+function askSigned<T>(path: string, scopeToken: string, claims: Record<string, unknown>, reply: z.ZodType<T>, what: string, more: Record<string, string> = {}): Promise<T> {
+  const body = JSON.stringify(claims);
+  const headers = { ...dataPlaneHeaders(path, body, undefined), "x-claw-scope-token": scopeToken, ...more };
+  return postJson(`${SERVER.dataPlaneUrl}${path}`, headers, body, reply, `data plane ${path}`, AbortSignal.timeout(CALL_TIMEOUT_MS), (status, err) =>
+    status === 403 ? new SignatureRefusedError(what, err.error ?? "refused") : undefined,
+  );
+}
+
+const CheckedCommand = z.object({ user: z.string().min(1), agent: z.string().min(1), conversation: z.string().min(1) });
+
+/**
+ * Who sent `command` in a Spaces message, to which agent and where, by the message's device
+ * signature (the data plane's plane/commands.rs). It answers once per message and agent.
+ */
+export async function checkCommand(
+  command: string,
+  signed: { scopeToken: string; deviceSignature: string; message: string; spacesAgent?: string | undefined },
+): Promise<z.infer<typeof CheckedCommand>> {
+  const { scopeToken, ...claims } = signed;
+  return askSigned("/v1/commands/check", scopeToken, { ...claims, command }, CheckedCommand, "command");
+}
+
+const CheckedCopy = z.object({ user: z.string().min(1), agent: z.string().min(1), from: z.string().min(1), to: z.string().min(1) });
+
+/**
+ * The copy of a session a person's device asked for, by conversation: a new branch of the same one
+ * (`branch`, its session's store key), or with `transferToken` the whole session for another. The
+ * data plane binds the signature to this one copy (its plane/api.rs, sessions/check-copy).
+ */
+export async function checkCopy(
+  signed: { scopeToken: string; deviceSignature: string },
+  copy: { branch: string } | { transferToken: string },
+): Promise<z.infer<typeof CheckedCopy>> {
+  const { scopeToken, deviceSignature } = signed;
+  const [claims, headers] = "branch" in copy ? [{ deviceSignature, branch: copy.branch }, {}] : [{ deviceSignature }, { "x-claw-transfer-token": copy.transferToken }];
+  return askSigned("/v1/sessions/check-copy", scopeToken, claims, CheckedCopy, "session copy", headers);
 }
 
 const notStarted = (what: string) => (status: number, err: ErrorReply) => new RunNotStartedError(`${what}: ${status} ${err.error ?? ""}`.trim(), status < 500, err.code === "lease-held");
@@ -546,12 +594,13 @@ export async function sealPendingAction(action: Record<string, unknown>): Promis
  * A tool end's seals: the result's open text blocks, the free-text args, the runtime's plain
  * debug and the artifact titles in one putTexts call; its plain citations in a reply one beside
  * it, which claw-auth may reveal for a thread post in a run with no browser key. Returns the history
- * copy (markers, images and details as the tool gave them) for pi, and the card claw-auth
- * stores. The facts are computed on the plain result before it is sealed.
+ * copy (markers, images and details as the tool gave them) for pi, with the text from outside
+ * between its marks (outside-text.ts), and the card claw-auth stores, without them. The facts are
+ * computed on the plain result before it is sealed.
  */
 export async function sealToolEnd(
   run: DataPlaneRun,
-  tool: { name: string },
+  tool: { name: string; mcpToolName?: string; source?: string },
   toolCallId: string | undefined,
   args: unknown,
   result: unknown,
@@ -566,6 +615,9 @@ export async function sealToolEnd(
   const tokens = [...new Set([...texts.flatMap((t) => t.match(CLF_TOKEN_RE) ?? []), ...(Array.isArray(priorTokens) ? priorTokens.filter((t): t is string => typeof t === "string") : [])])];
   const plainResult = texts.join("\n");
   const artifact = isError ? null : artifactSignal(tool.name, result);
+  const outside = (result as { details?: { ownText?: unknown } } | null)?.details?.ownText === true ? "none" : outsidePart(tool);
+  // Our words around a reference: the model's copy is sealed with the marks inside, around the reference.
+  const mixed = outside === "refs" ? texts.filter(hasMarker) : [];
   const { out: cardArgs, leaves } = stringLeaves(args);
   const held = toolCallId ? heldFor(toolCallId) : {};
   const plainCitations = (held.citations ?? []).map((c, i) => ({ c, i })).filter(({ c }) => !isSealedJson(c));
@@ -573,6 +625,7 @@ export async function sealToolEnd(
 
   const items = [
     ...texts,
+    ...mixed.map(markOutsideRefs),
     ...leaves.map((l) => l.text),
     ...(plainDebug ? [JSON.stringify(plainDebug)] : []),
     ...(artifact ? [artifact.title] : []),
@@ -585,6 +638,7 @@ export async function sealToolEnd(
   let i = 0;
   const next = () => sealed[i++]!.marker;
   const blockMarkers = texts.map(next);
+  const mixedMarkers = new Map(mixed.map((t) => [t, next()]));
   for (const leaf of leaves) leaf.set(next());
   const citations = held.citations?.slice();
   plainCitations.forEach(({ i: at }, k) => { citations![at] = { sealedJson: sealedCitations[k]!.marker }; });
@@ -594,10 +648,15 @@ export async function sealToolEnd(
   let b = 0;
   const sealedBlocks = blocks.map((block) => (open(block) ? { ...block, text: blockMarkers[b++]! } : block));
   const details = (result as { details?: unknown } | null)?.details;
-  const history = blocks.some(open)
+  const forModel = (block: unknown, sealed: unknown): unknown => {
+    if (outside === "none" || !isTextBlock(block) || !isTextBlock(sealed) || !block.text.trim()) return sealed;
+    if (outside === "whole" || !open(block)) return { ...sealed, text: markOutside(sealed.text.trim()) };
+    return { ...sealed, text: mixedMarkers.get(block.text) ?? sealed.text };
+  };
+  const history = blocks.some(open) || (outside !== "none" && blocks.some(isTextBlock))
     ? {
         ...(result as object),
-        content: sealedBlocks,
+        content: blocks.map((block, k) => forModel(block, sealedBlocks[k])),
         // The citation tokens stay readable in the details: the session's valid tokens are
         // collected from the history (extractSessionClfTokens) and checked by claw-auth.
         ...(tokens.length > 0 ? { details: { ...(details && typeof details === "object" ? details : {}), clfTokens: tokens } } : {}),
@@ -631,7 +690,7 @@ export async function sealToolEnd(
  * into the history, and its card kept for the tool's end event (takeToolCard). Everything
  * inside (spill, sift, citations) still sees the text.
  */
-export function sealToolResults<T extends { execute: ToolExecute; name: string }>(tools: T[]): T[] {
+export function sealToolResults<T extends { execute: ToolExecute; name: string; mcpToolName?: string; source?: string }>(tools: T[]): T[] {
   return tools.map((tool) => {
     const orig = tool.execute.bind(tool) as unknown as (...args: unknown[]) => Promise<unknown>;
     const execute = async (...args: unknown[]): Promise<unknown> => {

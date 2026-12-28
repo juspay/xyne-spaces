@@ -24,6 +24,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { hideValues } from "../hide-values.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -32,6 +33,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 const API_KEY = process.env["TWITTERAPI_IO_KEY"];
+const hide = hideValues({ key: API_KEY });
 const BASE = "https://api.twitterapi.io";
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -68,7 +70,7 @@ async function apiGet(path: string, params: Record<string, string | undefined>):
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) throw new Error(`TwitterAPI.io ${res.status}: ${JSON.stringify(json).slice(0, 300)}`);
+  if (!res.ok) throw new Error(`TwitterAPI.io ${res.status}: ${hide(JSON.stringify(json)).slice(0, 300)}`);
   return json;
 }
 

@@ -70,6 +70,8 @@ export async function beginChatRun(input: BeginChatRunInput): Promise<void> {
     conversationId: input.conversationId,
     ...(input.channelId ? { channelId: input.channelId } : {}),
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    // Both chat routes take the person's own turn only (their guards).
+    startedByPerson: true,
   });
 }
 
