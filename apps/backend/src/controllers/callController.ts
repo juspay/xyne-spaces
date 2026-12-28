@@ -27,6 +27,7 @@ import type { Readable } from 'node:stream';
 import { uploadSingle } from '@/middleware/upload';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callEncryptionService } from '@/services/callEncryptionService';
+import { openCallRoom } from '@/services/callRoom';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { listWorkspaceUserIds } from '@/bypassAcl/workspace/api';
 import { isRecording, isRecordingType } from '@/utils/callTypeUtils';
@@ -919,47 +920,13 @@ export class CallController {
           throw new ContractError(404, { success: false, error: 'Channel not found' });
         }
 
-        // Resolved from the call's creator, not the joining participant — so the agent
-        // choice is deterministic regardless of which participant's join happens to
-        // trigger this block, rather than depending on join order.
-        const activeCall = call;
         if (roomInfo) {
           logger.info(`Found existing room ${callId}, deleting before creating new one`);
           await livekitService.deleteRoom(callId);
           logger.info(`Deleted existing room ${callId}`);
         }
 
-        const joinAgentName = await livekitService.resolveAgentNameForUser(activeCall.createdByUserId, { roomName: callId });
-
-        // Prepare room metadata
-        const roomMetadata = JSON.stringify({
-          channelId: channel.id,
-          createdBy: activeCall.createdByUserId,
-          ...(activeCall.status === CallStatus.SCHEDULED && { scheduledCallId: activeCall.id }),
-          ...(joinAgentName && { agentName: joinAgentName }),
-        });
-
-        // Create LiveKit room
-        await livekitService.createRoom({
-          name: callId,
-          maxParticipants: LIVEKIT_ROOM_MAX_PARTICIPANTS,
-          emptyTimeout: 120,
-          metadata: roomMetadata,
-        });
-
-        if (joinAgentName) {
-          const dispatch = await livekitService.dispatchTranscriptionAgentForCall(callId, joinAgentName);
-          await repositories.calls.update(activeCall.id, {
-            metadata: {
-              ...(activeCall.metadata as Record<string, unknown> ?? {}),
-              agentName: joinAgentName,
-              ...(dispatch?.dispatchId && { dispatchId: dispatch.dispatchId }),
-              dispatchStatus: dispatch ? 'dispatched' : 'failed',
-            },
-          });
-        } else {
-          logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
-        }
+        await openCallRoom(call);
       }
 
       // Removed users re-enter through the admit queue.

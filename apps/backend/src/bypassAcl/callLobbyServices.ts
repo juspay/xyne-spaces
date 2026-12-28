@@ -21,6 +21,7 @@ import {
   type RouteAnswer,
 } from '@/framework/api';
 import { callEncryptionService } from '@/services/callEncryptionService';
+import { openCallRoom } from '@/services/callRoom';
 import { callInviteRoutingService } from '@/services/callInviteRoutingService';
 import {
   externalCallTokenService,
@@ -405,6 +406,8 @@ export async function externalJoinCallInCallWorkspace(input: LobbyInput<typeof a
       }
 
       const callRecord = await repositories.calls.findById(call.callId);
+      // The room closes once everyone has left. A guest let in after that gets it back set up as a member's join does.
+      if (callRecord && !(await livekitService.getRoomInfo(call.roomName))) await openCallRoom(callRecord);
       const hostControls = getHostControls(callRecord);
       const hostControlledSources = hasTurnedOffHostControl(hostControls)
         ? allowedSourcesForHostControls(hostControls)

@@ -4,7 +4,7 @@ import { AccessToken, AgentDispatchClient, RoomServiceClient, TokenVerifier, Twi
 const LIVEKIT = 'wss://livekit.example.com';
 const mockConfig = {
   enc: { enableDbEncryption: true },
-  livekit: { url: LIVEKIT, apiKey: 'ck', apiSecret: 'cs' },
+  livekit: { url: LIVEKIT, apiKey: 'ck', apiSecret: 'cs' } as { url: string; apiKey: string; apiSecret: string; webhookApiKey?: string; webhookApiSecret?: string },
   internal: { transitProxyEgressUrl: 'http://egress:3021', transitProxyEgressKeyVersion: 3, transitProxyEgressTimeoutMs: 15000 },
 };
 const mockSealEvent = jest.fn(async (input: unknown) => ({ sealed: JSON.stringify(input) }));
@@ -345,6 +345,20 @@ describe('with no gateway and encryption off', () => {
     await expect(gatewayVerifiesWebhook(Buffer.from('{}'), await signed(pair.apiSecret))).resolves.toBe(false);
     await expect(gatewayVerifiesWebhook(body, await signed('another-secret'))).resolves.toBe(false);
     await expect(gatewayVerifiesWebhook(body, 'not a token')).resolves.toBe(false);
+  });
+
+  it("accepts a webhook signed with the webhooks' own pair or the main one, and no other", async () => {
+    mockConfig.livekit = { ...mockConfig.livekit, webhookApiKey: 'webhook-key', webhookApiSecret: 'webhook-secret' };
+    const body = Buffer.from('{"event":"room_started"}');
+    const signed = async (key: string, secret: string) => {
+      const token = new AccessToken(key, secret);
+      token.sha256 = createHash('sha256').update(body).digest('base64');
+      return token.toJwt();
+    };
+    await expect(gatewayVerifiesWebhook(body, await signed('webhook-key', 'webhook-secret'))).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(body, await signed(pair.apiKey, pair.apiSecret))).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), await signed('webhook-key', 'webhook-secret'))).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, await signed('webhook-key', pair.apiSecret))).resolves.toBe(false);
   });
 
   it('uses the encryption service when there is a gateway', async () => {

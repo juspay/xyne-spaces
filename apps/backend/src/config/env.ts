@@ -231,6 +231,10 @@ const envSchema = Joi.object({
   LIVEKIT_API_SECRET: Joi.string().allow('').invalid('devsecret').default('').messages({
     'any.invalid': 'LIVEKIT_API_SECRET must not be the published development secret',
   }),
+  // The pair LiveKit signs its webhooks with, when it has one of its own (held as the pair above is). Without
+  // it, webhooks are checked with the pair above, which is accepted either way.
+  LIVEKIT_WEBHOOK_API_KEY: Joi.string().allow('').default(''),
+  LIVEKIT_WEBHOOK_API_SECRET: Joi.string().allow('').default(''),
   LIVEKIT_URL: Joi.string().default('ws://localhost:7880'),
   LIVEKIT_CLIENT_URL: Joi.string().default('http://localhost:7880'),
   LIVEKIT_SERVER_URL: Joi.string().default('ws://localhost:7880'),
@@ -1304,6 +1308,8 @@ export const config = {
     // Ciphertext, only passed on, with the egress gateway; the plain pair without it (sendLivekit).
     apiKey: envVars.LIVEKIT_API_KEY,
     apiSecret: envVars.LIVEKIT_API_SECRET,
+    webhookApiKey: envVars.LIVEKIT_WEBHOOK_API_KEY,
+    webhookApiSecret: envVars.LIVEKIT_WEBHOOK_API_SECRET,
     url: envVars.LIVEKIT_URL,
     clientUrl: envVars.LIVEKIT_CLIENT_URL,
     serverUrl: envVars.LIVEKIT_SERVER_URL,
