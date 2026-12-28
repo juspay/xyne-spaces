@@ -11,7 +11,7 @@ jest.mock('@/database/repositories/collectionRepository', () => ({
   CollectionRepository: jest.fn().mockImplementation(() => ({ createFileItem: mockCreateFileItem, createItemVersion: jest.fn() })),
 }));
 jest.mock('@/bypassAcl/brainServices', () => ({ ensureBrainCollection: mockEnsure }));
-jest.mock('@/services/encryption/sealedFile', () => ({ storeSealedTextFile: mockStore }));
+jest.mock('@/services/storage', () => ({ uploadSealedFile: mockStore }));
 jest.mock('@/queues/vespaQueue', () => ({ vespaQueue: { addJob: mockAddJob } }));
 jest.mock('@/services/callShareService', () => ({ callShareService: {} }));
 jest.mock('@/utils/logger', () => ({ logger: { warn: jest.fn(), info: jest.fn(), error: jest.fn() } }));
@@ -39,19 +39,19 @@ beforeEach(() => {
 describe('writeChatSource', () => {
   it('stores the sealed note in sources/chats and queues its file job', async () => {
     mockItems.findFirst.mockResolvedValue(null);
-    await expect(writeChatSource({ userId: 'u1', workspaceId: 'w1', fileName, markdown: sealed })).resolves.toEqual({
+    await expect(writeChatSource({ userId: 'u1', workspaceId: 'w1', fileName, file: sealed })).resolves.toEqual({
       sourceId: sourceIdOf('f1', 1),
       fileId: 'f1',
       created: true,
     });
-    expect(mockStore).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w1', value: sealed, fileName, folderId: 'chats-folder' }));
+    expect(mockStore).toHaveBeenCalledWith({ kind: 'value', value: sealed }, 'w1', expect.objectContaining({ filename: fileName, scopeId: 'chats-folder' }));
     expect(mockCreateFileItem).toHaveBeenCalledWith(expect.objectContaining({ collectionId: 'chats-folder', name: fileName, ownerId: 'u1' }));
     expect(mockAddJob).toHaveBeenCalledWith(expect.objectContaining({ docId: 'f1', jobType: 'feed', workspaceId: 'w1' }));
   });
 
   it('keeps the note already there when the same note is saved again', async () => {
     mockItems.findFirst.mockResolvedValue({ id: 'i1', fileId: 'f1', versionNumber: 1 });
-    await expect(writeChatSource({ userId: 'u1', workspaceId: 'w1', fileName, markdown: sealed })).resolves.toEqual({
+    await expect(writeChatSource({ userId: 'u1', workspaceId: 'w1', fileName, file: sealed })).resolves.toEqual({
       sourceId: sourceIdOf('f1', 1),
       fileId: 'f1',
       created: false,
@@ -62,7 +62,7 @@ describe('writeChatSource', () => {
 
   it('refuses a file name that is not the date and a code', async () => {
     for (const bad of ['Checkout retries.md', '2026-12-23 chat-0123abcd.txt', '../2026-12-23 chat-0123abcd.md']) {
-      await expect(writeChatSource({ userId: 'u1', workspaceId: 'w1', fileName: bad, markdown: sealed })).rejects.toBeInstanceOf(BrainWriteError);
+      await expect(writeChatSource({ userId: 'u1', workspaceId: 'w1', fileName: bad, file: sealed })).rejects.toBeInstanceOf(BrainWriteError);
     }
     expect(mockEnsure).not.toHaveBeenCalled();
     expect(mockStore).not.toHaveBeenCalled();

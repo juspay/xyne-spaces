@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
 let answer: unknown = { sourceId: "s_0123456789ab", created: true };
-vi.mock("./brain-tools.js", () => ({
+vi.mock("./brain-tools.js", async (original) => ({
+  ...(({ fileText }) => ({ fileText }))(await original<typeof import("./brain-tools.js")>()),
   brainFetch: async (path: string, body: Record<string, unknown>) => {
     calls.push({ path, body });
     if (answer instanceof Error) throw answer;
     return answer;
   },
 }));
+vi.mock("../xyne-spaces-client.js", () => ({ spacesFetch: vi.fn() }));
 
 import { SPACES_BRAIN_CHAT_TOOL_NAMES, spacesMcpToolNames } from "../spaces-tool-names.js";
 import { xyneSpacesAdapter } from "../connectors/adapters/xyne-spaces.js";
@@ -25,7 +27,7 @@ describe("spaces-brain-add-chat-note", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("sends the note as a source file: a dated name with no title in it, the text in markdown", async () => {
+  it("sends the note as a source file: a dated name with no title in it, the text as a file (base64)", async () => {
     const out = await spacesBrainAddChatNote.handler({ title: "Checkout retries", note: "- Asha K owns the retry change (the user said)." }, ctx);
     expect(out.isError).toBeFalsy();
     expect(text(out)).toContain("s_0123456789ab");
@@ -33,7 +35,7 @@ describe("spaces-brain-add-chat-note", () => {
     const { path, body } = calls[0]!;
     expect(path).toBe("/source/chat");
     expect(body["fileName"]).toMatch(/^2026-12-23 chat-[0-9a-f]{8}\.md$/);
-    expect(body["markdown"]).toBe(
+    expect(Buffer.from(String(body["file"]), "base64").toString("utf8")).toBe(
       "# Checkout retries\n\nSaved from an Ask AI chat on 2026-12-23 09:15 UTC, with the person's approval.\n\n- Asha K owns the retry change (the user said).\n",
     );
   });

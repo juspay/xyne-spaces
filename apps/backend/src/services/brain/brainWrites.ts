@@ -352,7 +352,7 @@ export async function writeChatSource(args: {
   userId: string;
   workspaceId: string;
   fileName: string;
-  markdown: UnreadableString;
+  file: UnreadableString;
 }): Promise<{ sourceId: string; fileId: string; created: boolean }> {
   if (!CHAT_FILE_NAME_RE.test(args.fileName)) throw new BrainWriteError(400, 'A chat note file name is "<date> chat-<code>.md"');
   const brain = await ensureBrainCollection(args.userId, args.workspaceId);
@@ -362,7 +362,7 @@ export async function writeChatSource(args: {
     rootId: brain.root.id,
     folderId: brain.byPath['sources/chats']!,
     fileName: args.fileName,
-    markdown: args.markdown,
+    file: args.file,
     keepExisting: true,
   });
   return { sourceId: sourceIdOf(r.fileId, r.version), fileId: r.fileId, created: r.created };

@@ -90,7 +90,7 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     const title = typeof params["title"] === "string" ? params["title"] : "";
     const full = typeof params["note"] === "string" ? params["note"] : "";
     // A longer note is refused when it runs; the card still never grows past the cap.
-    const note = full.length > MAX_APPROVAL_VALUE_CHARS ? `${full.slice(0, MAX_APPROVAL_VALUE_CHARS)}\n… (too long: it will be refused)` : full;
+    const note = full.length > CHAT_NOTE_CARD_MAX_CHARS ? `${full.slice(0, CHAT_NOTE_CARD_MAX_CHARS)}\n… (too long: it will be refused)` : full;
     const fence = (text: string): string => "`".repeat(Math.max(3, longestBacktickRun(text) + 1));
     return [
       `**Save to your brain**`,
@@ -180,6 +180,15 @@ export function formatActionDescription(tool: string, params: Record<string, unk
   }
 
   return [`**${tool}**`, "", ...approvalFields(params)].join("\n");
+}
+
+/** The most of a chat note its card shows: the tool refuses a longer note. */
+const CHAT_NOTE_CARD_MAX_CHARS = 20_000;
+
+function longestBacktickRun(text: string): number {
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  return longest;
 }
 
 export function readPendingWriteAction(raw: unknown): PendingWriteAction | null {

@@ -772,7 +772,7 @@ export const clawBrainChatSource = controller(api.vespaSearch.claw.brainChatSour
   const p = brainWriterOf(ctx);
   return brainWrite(async () => ({
     success: true as const,
-    ...(await writeChatSource({ userId: p.userId, workspaceId: p.workspaceId, fileName: body.fileName, markdown: body.markdown })),
+    ...(await writeChatSource({ userId: p.userId, workspaceId: p.workspaceId, fileName: body.fileName, file: body.file })),
   }));
 });
 

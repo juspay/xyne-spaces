@@ -9,7 +9,7 @@
  */
 import { buildChatNoteSource, chatNoteFileName, chatNoteProblem } from "@xyne/brain-core";
 import { errMsg } from "../errors.js";
-import { brainFetch } from "./brain-tools.js";
+import { brainFetch, fileText } from "./brain-tools.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
 type ToolResult = Awaited<ReturnType<ToolDef["handler"]>>;
@@ -49,7 +49,7 @@ export const spacesBrainAddChatNote: ToolDef = {
     try {
       const saved = await brainFetch<{ sourceId: string; created: boolean }>("/source/chat", {
         fileName: chatNoteFileName(note),
-        markdown: buildChatNoteSource(note).text,
+        file: fileText(buildChatNoteSource(note).text),
       });
       return ok(
         saved.created
