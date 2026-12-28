@@ -713,11 +713,11 @@ class NotificationService {
    * Send mention notifications for canvas mentions.
    * Mirrors message mention flow: when canvas is in a channel, use "You were mentioned in #channelName".
    * Respects global pause and channel notification level (NONE = silenced).
+   * The canvas title is an UnreadableString: the text says "a canvas", never the title.
    */
   async createCanvasMentionNotifications(
     userIds: string[],
     canvasId: string,
-    canvasTitle: string,
     senderId: string,
     senderName: string,
     workspaceId: string,
@@ -751,10 +751,10 @@ class NotificationService {
     // Mirror message mentions for canvas body; make comment mentions explicit.
     const isCommentMention = mentionContext === 'comment';
     const title = isCommentMention
-      ? `You were mentioned in a comment on ${canvasTitle}`
+      ? 'You were mentioned in a comment on a canvas'
       : channelName
         ? `You were mentioned in #${channelName}`
-        : `You were mentioned in ${canvasTitle}`;
+        : 'You were mentioned in a canvas';
     const message = isCommentMention
       ? ''
       : channelName
@@ -769,7 +769,6 @@ class NotificationService {
       relatedEntityId: canvasId,
       metadata: {
         canvasId,
-        canvasTitle,
         senderId,
         ...(!isCommentMention ? { senderName } : {}),
         workspaceId,

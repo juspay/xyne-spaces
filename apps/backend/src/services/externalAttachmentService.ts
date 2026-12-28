@@ -160,6 +160,14 @@ class DefaultAuthHandler implements AuthHandler {
   }
 }
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return 'invalid-url';
+  }
+}
+
 /** Split a `gs://`/`s3://` URI into bucket+key; a bare key (no scheme) returns `{ key }` (default bucket). */
 function parseStorageUri(uri: string): { bucket?: string; key: string } {
   const m = /^[a-z0-9]+:\/\/([^/]+)\/(.+)$/i.exec(uri);
@@ -201,13 +209,13 @@ export class ExternalAttachmentService {
     const fromStorageCount = attachments.filter((a) => a.storageSourcePath).length;
     logger.info(
       fromStorageCount === attachments.length
-        ? `Moving ${attachments.length} attachment(s) storage→storage (already collected — not re-downloading from Slack) for source: ${sourceName}`
-        : `Downloading ${attachments.length} attachments for source: ${sourceName}`,
+        ? `Moving ${attachments.length} attachment(s) storage→storage (already collected — not re-downloading from Slack) for source: ${logSourceName(sourceName)}`
+        : `Downloading ${attachments.length} attachments for source: ${logSourceName(sourceName)}`,
     );
 
     const source = await this.externalSourceRepo.findByName(sourceName);
-    if (!source) throw new Error(`External source not found: ${sourceName}`);
-    if (!source.isActive) throw new Error(`External source is inactive: ${sourceName}`);
+    if (!source) throw new Error(`External source not found: ${logSourceName(sourceName)}`);
+    if (!source.isActive) throw new Error(`External source is inactive: ${logSourceName(sourceName)}`);
 
     // Auth headers are only needed when at least one attachment will be
     // URL-fetched. Skip the decrypt+handler dance if every entry already
@@ -225,7 +233,7 @@ export class ExternalAttachmentService {
         }
       } catch (error) {
         logger.error(`Failed to decrypt credentials for source: ${logSourceName(sourceName)}`, error);
-        throw new Error(`Invalid credentials for source: ${sourceName}`);
+        throw new Error(`Invalid credentials for source: ${logSourceName(sourceName)}`);
       }
     }
 
@@ -233,7 +241,7 @@ export class ExternalAttachmentService {
       ...options,
       scopeType: options.scopeType || 'EXTERNAL_MESSAGE',
       scopeId: options.scopeId || source.sourceType,
-    });
+    }, source.id);
   }
 
   /**
@@ -243,10 +251,11 @@ export class ExternalAttachmentService {
     attachments: ExternalAttachment[],
     headers: Record<string, string>,
     authHandler: AuthHandler,
-    options: DownloadAttachmentsOptions
+    options: DownloadAttachmentsOptions,
+    sourceId: string
   ): Promise<DownloadedAttachment[]> {
-    const downloadPromises = attachments.map(attachment =>
-      this.downloadSingleAttachment(attachment, headers, authHandler, options)
+    const downloadPromises = attachments.map((attachment, index) =>
+      this.downloadSingleAttachment(attachment, headers, authHandler, options, `attachment ${index} of source ${sourceId}`)
     );
 
     // Use Promise.allSettled to handle partial failures
@@ -259,10 +268,10 @@ export class ExternalAttachmentService {
       if (result.status === 'fulfilled' && result.value) {
         successful.push(result.value);
       } else {
-        const fileName = attachments[index]?.fileName || `attachment-${index}`;
+        const label = `attachment ${index} of source ${sourceId}`;
         const reason = result.status === 'rejected' ? result.reason : 'Unknown error';
-        failed.push(`${fileName}: ${reason}`);
-        logger.error(`Failed to download attachment ${fileName}:`, reason);
+        failed.push(`${label}: ${reason}`);
+        logger.error(`Failed to download ${label}:`, reason);
       }
     });
 
@@ -281,7 +290,8 @@ export class ExternalAttachmentService {
     attachment: ExternalAttachment,
     authHeaders: Record<string, string>,
     authHandler: AuthHandler,
-    options: DownloadAttachmentsOptions
+    options: DownloadAttachmentsOptions,
+    label: string
   ): Promise<DownloadedAttachment | null> {
     const {
       maxFileSize = ExternalAttachmentService.DEFAULT_MAX_FILE_SIZE,
@@ -337,7 +347,7 @@ export class ExternalAttachmentService {
       const { bucket, key } = parseStorageUri(attachment.storageSourcePath);
       const sourceStore = bucket ? getStorageService(bucket) : storageService;
       logger.info('Moving attachment storage→storage (streamed, decrypted; no Slack fetch)', {
-        from: attachment.storageSourcePath, fileName, scopeId,
+        attachment: label, scopeId,
       });
       const raw = await sourceStore.createReadStream(key);
       const source = attachment.storageSourceEncrypted ? decryptStream(raw) : raw;
@@ -372,8 +382,8 @@ export class ExternalAttachmentService {
         throw new Error(`File too large: ${buffer.length} bytes (max: ${maxFileSize})`);
       }
     } else {
-      if (!fileUrl) throw new Error(`No URL or buffer for attachment: ${fileName}`);
-      logger.debug(`Downloading attachment: ${fileName} from ${fileUrl}`);
+      if (!fileUrl) throw new Error(`No URL or buffer for ${label}`);
+      logger.debug(`Downloading ${label} from ${hostOf(fileUrl)}`);
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -388,7 +398,7 @@ export class ExternalAttachmentService {
           response = await safeWebhookFetch(url, { method: 'GET', headers, signal: controller.signal });
           const location = response.headers.get('location');
           if (response.status < 300 || response.status >= 400 || !location) break;
-          if (hop >= MAX_ATTACHMENT_REDIRECTS) throw new Error(`Too many redirects downloading ${fileName}`);
+          if (hop >= MAX_ATTACHMENT_REDIRECTS) throw new Error(`Too many redirects downloading ${label}`);
           url = new URL(location, url).toString();
         }
       } finally {
@@ -448,8 +458,8 @@ export class ExternalAttachmentService {
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      logger.error(`Failed to process attachment ${fileName}:`, errorMessage);
-      throw new Error(`Download failed for ${fileName}: ${errorMessage}`);
+      logger.error(`Failed to process ${label}:`, errorMessage);
+      throw new Error(`Download failed for ${label}: ${errorMessage}`);
     }
   }
 

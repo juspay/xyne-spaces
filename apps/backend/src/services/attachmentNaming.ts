@@ -46,8 +46,9 @@ function legacyOptions(options: NamedUploadOptions) {
   };
 }
 
-function logStored(mode: 'row_id' | 'no_row_id' | 'name_taken', options: NamedUploadOptions, path: string): void {
-  const entry = { mode, rowId: options.rowId, thumb: options.thumb === true, path };
+/** The object's path is left out: under the legacy name it carries the file name. */
+function logStored(mode: 'row_id' | 'no_row_id' | 'name_taken', options: NamedUploadOptions): void {
+  const entry = { mode, rowId: options.rowId, thumb: options.thumb === true };
   if (mode === 'name_taken') logger.warn('[ATTACHMENT-NAMING] stored under legacy name', entry);
   else logger.info('[ATTACHMENT-NAMING] stored', entry);
 }
@@ -63,13 +64,13 @@ export async function uploadAttachmentStream(
   const path = namedPath(options);
   if (!path) {
     const result = await storageService.uploadStream(stream, legacyOptions(options));
-    logStored('no_row_id', options, result.path);
+    logStored('no_row_id', options);
     return result;
   }
 
   if (options.checkExisting && (await storageService.fileExists(path))) {
     const result = await storageService.uploadStream(stream, legacyOptions(options));
-    logStored('name_taken', options, result.path);
+    logStored('name_taken', options);
     return result;
   }
 
@@ -79,7 +80,7 @@ export async function uploadAttachmentStream(
     ifNotExists: true,
     ...(options.metadata && { metadata: options.metadata }),
   });
-  logStored('row_id', options, result.path);
+  logStored('row_id', options);
   return result;
 }
 
@@ -91,7 +92,7 @@ export async function uploadAttachmentBuffer(buffer: Buffer, options: NamedUploa
   const path = namedPath(options);
   if (!path) {
     const result = await storageService.uploadFile(buffer, legacyOptions(options));
-    logStored('no_row_id', options, result.path);
+    logStored('no_row_id', options);
     return result;
   }
 
@@ -102,12 +103,12 @@ export async function uploadAttachmentBuffer(buffer: Buffer, options: NamedUploa
       ifNotExists: true,
       ...(options.metadata && { metadata: options.metadata }),
     });
-    logStored('row_id', options, result.path);
+    logStored('row_id', options);
     return result;
   } catch (error) {
     if (!isPreconditionFailed(error)) throw error;
     const result = await storageService.uploadFile(buffer, legacyOptions(options));
-    logStored('name_taken', options, result.path);
+    logStored('name_taken', options);
     return result;
   }
 }

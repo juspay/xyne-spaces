@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { api } from '@xyne/spec';
 import { controller, file, stream, type Reply } from '@/framework/api';
 import { logger } from '@/utils/logger';
@@ -135,9 +136,7 @@ async function processMicrosoftNotification(notification: MicrosoftNotification)
     const creds = parseCalendarCredentials(subscription.credentials);
     if (creds?.clientState && creds.clientState !== clientState) {
       logger.error(`${MICROSOFT_TAG} ClientState mismatch`, {
-        subscriptionId,
-        expected: creds.clientState.substring(0, 8) + '...',
-        received: clientState?.substring(0, 8) + '...',
+        subscriptionIdHash: createHash('sha256').update(subscriptionId).digest('hex').slice(0, 12),
       });
       return;
     }

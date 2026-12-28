@@ -1275,6 +1275,23 @@ export function createMutators(
     );
   };
 
+  /**
+   * The metadata a client sent, without the reminder's `messagePreview` (`reminder.messagePreview`
+   * from mobile, `reminder.context.messagePreview` from the dashboard): a readable copy of the
+   * message (an UnreadableString) that older clients still send. The reminder reads the message
+   * itself when it fires.
+   */
+  const withoutMessagePreview = <T,>(metadata: T): T => {
+    const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+    if (!isRecord(metadata) || !isRecord(metadata.reminder)) return metadata;
+    const { messagePreview: _fromMobile, ...reminder } = metadata.reminder;
+    if (isRecord(reminder.context)) {
+      const { messagePreview: _fromDashboard, ...context } = reminder.context;
+      reminder.context = context;
+    }
+    return { ...metadata, reminder } as T;
+  };
+
   const buildCompletedBookmarkMetadata = (
     metadata: unknown,
     completedAt: number,
@@ -10918,7 +10935,8 @@ export function createMutators(
     },
     bookmark: {
       add: defineContractMutator('bookmark.add',
-        async ({ tx, args: { entityId, entityType, metadata, timestamp, bookmarkId } }) => {
+        async ({ tx, args: { entityId, entityType, metadata: sent, timestamp, bookmarkId } }) => {
+          const metadata = withoutMessagePreview(sent);
           const existing = await getBookmarkIncludingDeleted(tx, entityId, entityType);
 
           if (existing) {
@@ -10993,7 +11011,8 @@ export function createMutators(
         },
       ),
       updateMetadata: defineContractMutator('bookmark.updateMetadata',
-        async ({ tx, args: { entityId, entityType, metadata, timestamp } }) => {
+        async ({ tx, args: { entityId, entityType, metadata: sent, timestamp } }) => {
+          const metadata = withoutMessagePreview(sent);
           const bookmark = await getActiveBookmark(tx, entityId, entityType);
 
           if (!bookmark) {

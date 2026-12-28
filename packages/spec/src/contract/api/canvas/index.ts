@@ -131,7 +131,6 @@ export const canvas = route('/canvas', {
       mentionId: z.unknown().optional(),
       blockId: z.unknown().optional(),
       commentThreadId: z.unknown().optional(),
-      canvasTitle: z.unknown().optional(),
       mentionContext: z.unknown().optional(),
       slackUrl: z.unknown().optional(),
     }),

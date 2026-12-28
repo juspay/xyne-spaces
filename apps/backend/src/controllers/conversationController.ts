@@ -733,7 +733,7 @@ export class ConversationController {
         conversationId: conversation.conversationId,
         channelId,
         messageId: message.messageId,
-        senderName: senderInfo.name,
+        senderId: message.senderId,
       });
 
       // Real-time broadcast via WebSocket (using session method for now)
@@ -1294,7 +1294,7 @@ export class ConversationController {
           // Remove description parameter from stored content
           storedContent = commandParts[0].trim();
           logger.info(
-            `✂️ [BOT-CMD] Simplified stored content: ${storedContent.substring(0, 100)}...`
+            `✂️ [BOT-CMD] Simplified stored content for ${parseResult.botName} (${storedContent.length} chars)`
           );
         }
       }

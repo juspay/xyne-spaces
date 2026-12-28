@@ -14,7 +14,6 @@ import {
   REMINDER_TIME_OPTIONS,
   calculateCustomReminderTime,
   calculateReminderTime,
-  createReminderMessagePreview,
   formatReminderDueIn,
   formatDateWithTime,
   getReminderFromMetadata,
@@ -149,7 +148,6 @@ export const BookmarkItem = ({
 
   const applyReminderAt = (remindAt: Date): void => {
     const reminderContext = {
-      messagePreview: createReminderMessagePreview(message.content),
       conversationId: message.conversationId,
       initialMessageId: message.conversation?.initialMessageId,
       ...(channel?.id && { channelId: channel.id }),

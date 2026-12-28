@@ -269,7 +269,7 @@ async function readHeadAndRewind(
  */
 async function screenExecutableContent(
   stream: Readable,
-  originalName: string,
+  _originalName: string,
   mimetype: string | undefined,
 ): Promise<Readable> {
   const { head, body } = await readHeadAndRewind(stream, SNIFF_BYTES);
@@ -278,7 +278,6 @@ async function screenExecutableContent(
   if (!reason) return body;
 
   logger.warn('[UPLOAD] Rejected executable content', {
-    originalName,
     declaredMimetype: mimetype,
     detected: reason,
   });
@@ -423,7 +422,7 @@ export function __setArchiveScreeningModeForTest(mode: ArchiveScreeningMode): vo
  */
 function screenArchiveContent(
   stream: Readable,
-  originalName: string,
+  _originalName: string,
 ): { body: Readable; verdict: Promise<void> } {
   const body = new PassThrough();
   const toInspector = new PassThrough();
@@ -437,10 +436,9 @@ function screenArchiveContent(
   const verdict = inspectZipEntries(toInspector, 1, { entries: 0, bytes: 0 }).catch((err) => {
     const violation = err instanceof ArchiveViolation ? err : null;
     logger.warn('[UPLOAD] Archive content violation', {
-      originalName,
       mode: archiveScreeningMode,
       reason: violation?.reason ?? String(err),
-      entryPath: violation?.entryPath,
+      entryExtension: violation ? extensionOf(violation.entryPath) : undefined,
     });
     toInspector.destroy();
     if (archiveScreeningMode === 'shadow') return;
@@ -489,8 +487,6 @@ async function uploadScreened<R extends { path: string }>(
     if (uploadOutcome.status === 'fulfilled') {
       await storageService.deleteFile(uploadOutcome.value.path).catch((err) => {
         logger.error('[UPLOAD] Failed to remove rejected archive from storage', {
-          originalName,
-          storagePath: uploadOutcome.value.path,
           error: err,
         });
       });
@@ -512,7 +508,7 @@ const uploadFileFilter: multer.Options['fileFilter'] = (_req, file, cb) => {
     logger.warn('[UPLOAD] Rejected file type', {
       reason: verdict,
       mimetype: file.mimetype,
-      originalname: file.originalname,
+      extension: extensionOf(file.originalname ?? ''),
     });
     cb(null, false);
     return;
@@ -553,7 +549,7 @@ const officeConversionFileFilter: multer.Options['fileFilter'] = (_req, file, cb
   if (!OFFICE_CONVERSION_EXTENSIONS.has(ext) && !OFFICE_CONVERSION_MIME_TYPES.has(mime)) {
     logger.warn('[UPLOAD] Rejected non-office file for conversion', {
       mimetype: file.mimetype,
-      originalname: file.originalname,
+      extension: ext,
     });
     cb(null, false);
     return;
@@ -708,7 +704,6 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
         traceLabel,
         requestId,
         fieldName: file.fieldname,
-        originalName,
         mimeType: file.mimetype || 'application/octet-stream',
       });
 
@@ -717,7 +712,6 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
           traceLabel,
           requestId,
           fieldName: file.fieldname,
-          originalName,
         });
       });
 
@@ -726,7 +720,6 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
           traceLabel,
           requestId,
           fieldName: file.fieldname,
-          originalName,
           error: error,
         });
       });
@@ -765,8 +758,7 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
         traceLabel,
         requestId,
         fieldName: file.fieldname,
-        originalName,
-        storagePath: result.path,
+        rowId,
         storedBytes: result.size,
         durationMs: Date.now() - startedAt,
       });
@@ -841,10 +833,10 @@ function makeCollectionStreamingStorage(scopeIdParam: string, accepts?: (fileNam
         ? store(file.stream)
         : uploadScreened(file.stream, file.originalname, file.mimetype, store);
       stored.then((result) => {
-        logger.info(`[COLLECTION-UPLOAD] Streamed to GCS: ${file.originalname} -> ${result.path} (${result.size} bytes)`);
+        logger.info(`[COLLECTION-UPLOAD] Streamed to GCS (${result.size} bytes, ${file.mimetype})`);
         cb(null, { path: result.path, filename: result.filename, size: result.size });
       }).catch((error) => {
-        logger.error(`[COLLECTION-UPLOAD] Stream failed for ${file.originalname}:`, error);
+        logger.error(`[COLLECTION-UPLOAD] Stream failed (${file.mimetype}):`, error);
         cb(error instanceof Error ? error : new Error(String(error)));
       });
     },
@@ -1100,7 +1092,7 @@ export const uploadSingle = (options: UploadSingleOptions = {}) => {
 
       const file = req.file as Express.Multer.File | undefined;
       if (file) {
-        logger.info(`[MULTER] Single file proxied to storage: ${file.originalname} -> ${file.path}`);
+        logger.info(`[MULTER] Single file proxied to storage (${file.size} bytes, ${file.mimetype})`);
       }
 
       next();
@@ -1151,11 +1143,11 @@ const makeUploadMultiple = (streamConfig: multer.Multer) => (req: any, res: any,
     logger.info(`fixingAttachment 💾 [MULTER] Files proxied to storage: ${files.length} files, ${thumbnails.length} thumbnails`);
 
     files.forEach((file: Express.Multer.File, index: number) => {
-      logger.info(`fixingAttachment 📁 [MULTER] File ${index + 1} proxied: ${file.originalname} -> ${file.path}`);
+      logger.info(`fixingAttachment 📁 [MULTER] File ${index + 1} proxied: attachment ${file.attachmentId} (${file.size} bytes, ${file.mimetype})`);
     });
 
     thumbnails.forEach((thumbnail: Express.Multer.File, index: number) => {
-      logger.info(`fixingAttachment 🖼️ [MULTER] Thumbnail ${index + 1} proxied: ${thumbnail.originalname} -> ${thumbnail.path}`);
+      logger.info(`fixingAttachment 🖼️ [MULTER] Thumbnail ${index + 1} proxied (${thumbnail.size} bytes, ${thumbnail.mimetype})`);
     });
 
     logger.info('fixingAttachment ✅ [MULTER] All files successfully proxied to storage');

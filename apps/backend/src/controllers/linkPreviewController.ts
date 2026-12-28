@@ -30,7 +30,7 @@ export class LinkPreviewController {
         });
       }
 
-      logger.info(`Fetching link preview for: ${url}`);
+      logger.info(`Fetching link preview for host: ${new URL(url).hostname}`);
 
       // Fetch metadata
       const workspaceId = input.user?.workspaceId;

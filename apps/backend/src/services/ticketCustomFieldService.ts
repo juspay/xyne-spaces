@@ -380,7 +380,7 @@ export const buildPartialCustomFieldWritePayload = async (
         fieldName,
         expectedType: field.fieldType,
         receivedType: Array.isArray(rawValue) ? 'array' : typeof rawValue,
-        reason,
+        reasonCode: 'INVALID_VALUE',
       });
     }
   }

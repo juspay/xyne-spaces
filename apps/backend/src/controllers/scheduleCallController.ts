@@ -626,7 +626,7 @@ export class ScheduleCallController {
         ? normalizeEmailList(externalInvitees)
         : undefined;
 
-      logger.info(`[updateScheduledCall] request | externalId=${externalId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${JSON.stringify(normalizedExternalInvitees)} startsAt=${startsAt} endsAt=${endsAt}`);
+      logger.info(`[updateScheduledCall] request | externalId=${externalId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${normalizedExternalInvitees?.length ?? 'unchanged'} startsAt=${startsAt} endsAt=${endsAt}`);
 
       const call = await repositories.calls.findByExternalId(externalId);
       if (!call) {
@@ -945,7 +945,7 @@ export class ScheduleCallController {
         ? normalizeEmailList(externalInvitees)
         : undefined;
 
-      logger.info(`[updateRecurringSeries] request | seriesId=${seriesId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${JSON.stringify(normalizedExternalInvitees)} title=${title}`);
+      logger.info(`[updateRecurringSeries] request | seriesId=${seriesId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${normalizedExternalInvitees?.length ?? 'unchanged'}`);
 
       const db = DatabaseClient.getInstance();
       const series = await repositories.recurringCallSeries.findById(seriesId);

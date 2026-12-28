@@ -271,7 +271,7 @@ export class InvitationService {
       },
     });
 
-    logger.info(`[InvitationService] Created invitation with id=${invitation.id}, invitationId=${invitationLinkId} for ${email}`);
+    logger.info(`[InvitationService] Created invitation with id=${invitation.id}`);
 
     // Direct admin invite: create the org member now (idempotent) so the invite
     // email + temp password can go out immediately instead of queueing for approval.
@@ -375,9 +375,9 @@ export class InvitationService {
     });
 
     if (result.success) {
-      logger.info(`[InvitationService] Invitation email sent to ${to}, messageId: ${result.messageId}`);
+      logger.info(`[InvitationService] Invitation email sent, messageId: ${result.messageId}`);
     } else {
-      logger.error(`[InvitationService] Failed to send invitation email to ${to}: ${result.error}`);
+      logger.error(`[InvitationService] Failed to send invitation email: ${result.error}`);
     }
 
     return result;
@@ -660,7 +660,7 @@ export class InvitationService {
       where: { invitationId: invitationId },
     });
 
-    logger.info(`[DEBUG] [acceptInvitation] Looking up invitationId=${invitationId} → found=${!!invitation}`);
+    logger.info(`[DEBUG] [acceptInvitation] Looking up invitation → found=${!!invitation} id=${invitation?.id ?? 'none'}`);
 
     if (!invitation) {
       throw new Error('Invitation not found');
@@ -668,18 +668,18 @@ export class InvitationService {
 
     // Check if invitation is expired
     if (invitation.expiredAt && invitation.expiredAt < new Date()) {
-      logger.warn(`[DEBUG] [acceptInvitation] Invitation ${invitationId} expired at ${invitation.expiredAt.toISOString()}`);
+      logger.warn(`[DEBUG] [acceptInvitation] Invitation ${invitation.id} expired at ${invitation.expiredAt.toISOString()}`);
       throw new Error('Invitation has expired');
     }
 
     // Verify the email matches
     if (invitation.email.toLowerCase() !== userData.email.toLowerCase()) {
-      logger.warn(`[DEBUG] [acceptInvitation] Email mismatch: invitation.email=${invitation.email} vs userData.email=${userData.email}`);
+      logger.warn(`[DEBUG] [acceptInvitation] Email mismatch for invitation ${invitation.id} (userId=${userData.id})`);
       throw new Error('Email does not match the invitation');
     }
 
     if (invitation.acceptedAt) {
-      logger.warn(`[DEBUG] [acceptInvitation] Invitation ${invitationId} was already accepted at ${invitation.acceptedAt.toISOString()}`);
+      logger.warn(`[DEBUG] [acceptInvitation] Invitation ${invitation.id} was already accepted at ${invitation.acceptedAt.toISOString()}`);
       throw new Error('Invitation has already been accepted');
     }
 
@@ -762,7 +762,7 @@ export class InvitationService {
     // Reconcile role-based resource permissions via the centralized permission matrix.
     // Not add-only: a re-accepted invitation can demote an existing user (workspace or org role).
     await reconcileUserPermissions(newWorkspaceUser.id, newWorkspaceUser.id);
-    logger.info(`[InvitationService] Permission grants completed for ${invitation.role} user ${userData.email}`);
+    logger.info(`[InvitationService] Permission grants completed for ${invitation.role} user ${newWorkspaceUser.id}`);
 
     if (
       invitation.role === 'GUEST' &&
@@ -779,7 +779,7 @@ export class InvitationService {
       }
     }
 
-    logger.info(`[InvitationService] User ${userData.email} accepted invitation to workspace ${invitation.workspaceId}`);
+    logger.info(`[InvitationService] User ${newWorkspaceUser.id} accepted invitation ${invitation.id} to workspace ${invitation.workspaceId}`);
 
     if (invitation.role !== 'GUEST' && invitation.workspaceId) {
       await ensureUserInGeneralChannel(

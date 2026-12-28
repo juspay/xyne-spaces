@@ -381,7 +381,7 @@ export const appDeskInbound = controller(
     checks: { permission: appPermission('desk:write'), channel: botChannel({ allowDm: false }) },
     upload: uploadMultiple,
     invalidRequest: (issues) => {
-      logger.warn('[AppDeskInbound] returning 400: payload validation failed', { schemaIssues: issues });
+      logger.warn('[AppDeskInbound] returning 400: payload validation failed', { schemaIssues: issues.map(issue => ({ path: issue.path, code: issue.code })) });
       return new ContractError(400, { error: 'Validation error', code: 'VALIDATION_ERROR', details: issues });
     },
   },
@@ -406,7 +406,7 @@ export const appDeskInbound = controller(
           logger.warn('[AppDeskInbound] additionalFormFields is not valid JSON - ignoring all additional form fields', {
             channelId: requestBody.channelId,
             threadId: requestBody.threadId,
-            rawAdditionalFormFields: rawAdditionalFormFields.slice(0, 500),
+            rawAdditionalFormFieldsLength: rawAdditionalFormFields.length,
           });
           additionalFormFieldValidationErrors.push({
             error: 'additionalFormFields must be valid JSON',
@@ -417,7 +417,7 @@ export const appDeskInbound = controller(
           const checked = additionalFormFieldsRecord.safeParse(parsed);
           if (!checked.success) {
             const details = checked.error.issues.map(issue => ({ ...issue, path: ['additionalFormFields', ...issue.path] }));
-            logger.warn('[AppDeskInbound] returning 400: payload validation failed', { schemaIssues: details });
+            logger.warn('[AppDeskInbound] returning 400: payload validation failed', { schemaIssues: details.map(issue => ({ path: issue.path, code: issue.code })) });
             throw new ContractError(400, { error: 'Validation error', code: 'VALIDATION_ERROR', details });
           }
           additionalFormFields = checked.data;
@@ -433,10 +433,10 @@ export const appDeskInbound = controller(
         channelId: requestBody.channelId,
         threadId: requestBody.threadId,
         externalId: requestBody.externalId,
-        senderName: requestBody.senderName,
-        senderEmail: requestBody.senderEmail,
+        hasSenderName: !!requestBody.senderName,
+        hasSenderEmail: !!requestBody.senderEmail,
         bodyLength: typeof requestBody.body === 'string' ? requestBody.body.length : 0,
-        additionalFormFields,
+        additionalFormFieldNames: additionalFormFields ? Object.keys(additionalFormFields) : [],
         receivedKeys: Object.keys(requestBody),
         fileFields: uploaded ? { files: files.length, thumbnails: thumbnails.length } : undefined,
       });
@@ -543,16 +543,16 @@ export const appDeskInbound = controller(
         logger.warn('[AppDeskInbound] senderName/senderEmail not sent - using app bot user as sender', {
           channelId,
           threadId,
-          senderNameReceived: senderName,
-          senderEmailReceived: senderEmail,
-          fallbackEmailFrom: emailFrom,
+          hasSenderName: !!senderName,
+          hasSenderEmail: !!senderEmail,
+          botUserId: userId,
         });
       }
       if (!senderEmail) {
         logger.warn('[AppDeskInbound] senderEmail not sent - reporterEmail will not be set; fromEmailAddress falls back to senderName', {
           channelId,
           threadId,
-          senderNameReceived: senderName,
+          hasSenderName: !!senderName,
         });
       }
       const uploadedFiles = files.length > 0 ? await uploadFiles(files) : [];
@@ -575,9 +575,9 @@ export const appDeskInbound = controller(
         logger.warn('[AppDeskInbound] channel has no sendAsEmail - recipient email resolved via fallback', {
           channelId,
           threadId,
-          mailboxSourceDisplayName: mailboxSource?.displayName,
-          ownerUserEmail: ownerUser?.email,
-          recipientEmail,
+          mailboxSourceId: mailboxSource?.id,
+          ownerUserId: ownerUser?.id,
+          hasOwnerUserEmail: !!ownerUser?.email,
         });
       }
 
@@ -587,8 +587,6 @@ export const appDeskInbound = controller(
         externalId: appExternalId,
         externalMessageId,
         externalIdProvided: !!bodyExternalId,
-        from: emailFrom,
-        recipientEmail,
         hasBody: emailBody.length > 0,
         fileCount: uploadedFiles.length,
         appUserId: userId,
@@ -729,7 +727,7 @@ export const appDeskInbound = controller(
               boardId: existingTicket.boardId,
               receivedFieldNames: Object.keys(additionalFormFields),
               savedFieldNames: customFieldValues?.fieldValues.map(fv => fv.fieldName) ?? [],
-              validationErrors: partialResult.validationErrors,
+              validationErrorCount: partialResult.validationErrors.length,
             });
 
             if (customFieldValues && customFieldValues.fieldValues.length > 0) {
@@ -754,7 +752,7 @@ export const appDeskInbound = controller(
           fileCount: uploadedFiles.length,
           additionalFormFieldsCount: additionalFormFields ? Object.keys(additionalFormFields).length : 0,
           savedFieldNames: customFieldValues?.fieldValues.map(fv => fv.fieldName) ?? [],
-          validationErrors: additionalFormFieldValidationErrors,
+          validationErrorCount: additionalFormFieldValidationErrors.length,
         });
         return {
           ticketId: existingTicket?.id,
@@ -816,7 +814,7 @@ export const appDeskInbound = controller(
           boardId: effectiveBoardId,
           receivedFieldNames: Object.keys(additionalFormFields),
           savedFieldNames: customFieldValues?.fieldValues.map(fv => fv.fieldName) ?? [],
-          validationErrors: partialResult.validationErrors,
+          validationErrorCount: partialResult.validationErrors.length,
         });
       }
 
@@ -920,7 +918,7 @@ export const appDeskInbound = controller(
         fileCount: uploadedFiles.length,
         additionalFormFieldsCount: additionalFormFields ? Object.keys(additionalFormFields).length : 0,
         savedFieldNames: customFieldValues?.fieldValues.map(fv => fv.fieldName) ?? [],
-        validationErrors: additionalFormFieldValidationErrors,
+        validationErrorCount: additionalFormFieldValidationErrors.length,
       });
 
       reply.status(201);

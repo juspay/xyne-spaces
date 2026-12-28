@@ -317,7 +317,8 @@ export class MicrosoftAuthController {
             launchParams.set('invitationId', peekedState.invitationId);
           }
           const launchUrl = `${frontendUrl}/launch?${launchParams.toString()}`;
-          logger.info(`${tag()} Microsoft OAuth login handed off to Electron (outcome=electron_handoff) — redirecting to launch page: ${launchUrl}`);
+          // The launch URL carries the live code and state: it is never logged.
+          logger.info(`${tag()} Microsoft OAuth login handed off to Electron (outcome=electron_handoff)`);
           return redirect(launchUrl);
         }
 

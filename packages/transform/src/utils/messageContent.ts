@@ -13,6 +13,8 @@
  * dashboard (browser), backend (Node), and lotus (React Native).
  */
 
+import { removeElements, replaceTags } from './htmlScan.js';
+
 export const MAX_MESSAGE_CONTENT_LENGTH = 40000;
 
 /**
@@ -23,14 +25,15 @@ export const MAX_MESSAGE_CONTENT_LENGTH = 40000;
 export function getMessageContentLength(html: string): number {
   if (!html) return 0;
 
-  const text = html
-    // Drop script/style contents entirely.
-    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, '')
-    // Treat <br> and block-closing tags as a whitespace boundary.
-    .replace(/<\/(p|div|li|h[1-6]|blockquote|pre|tr)>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, ' ')
+  // Drop script/style contents entirely (plain scans: the text is the sender's, and a lazy pattern is quadratic on it).
+  const text = replaceTags(
+    removeElements(removeElements(html, 'script'), 'style')
+      // Treat <br> and block-closing tags as a whitespace boundary.
+      .replace(/<\/(p|div|li|h[1-6]|blockquote|pre|tr)>/gi, ' ')
+      .replace(/<br\s*\/?>/gi, ' '),
     // Strip all remaining tags.
-    .replace(/<[^>]+>/g, '')
+    (tag) => (tag === '<>' ? null : ''),
+  )
     // Decode the most common HTML entities to their single visible character.
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')

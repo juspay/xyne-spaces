@@ -336,6 +336,10 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
     return deliver(sealed, request.operation, target.type, timeout);
   }
 
+  // With encryption on, a request out of the cluster goes only through the gateway, as sendLivekit does.
+  if (!request.inCluster && config.enc.enableDbEncryption) {
+    throw new Error(`${request.operation} needs TRANSIT_PROXY_EGRESS_URL when encryption is on`);
+  }
   const method = request.direct.method ?? 'POST';
   // GET and HEAD carry no body (fetch refuses one), as the egress proxy sends none for GET.
   const hasBody = method !== 'GET' && method !== 'HEAD';

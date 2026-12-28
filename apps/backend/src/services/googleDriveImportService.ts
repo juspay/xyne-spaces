@@ -177,12 +177,12 @@ async function driveJson<T>(
   const res = await driveFetch(`${DRIVE_API}${path}?${qs}`, authHeader(accessToken));
   if (res.status === 401) {
     const body = await res.text().catch(() => '');
-    logger.warn('[DRIVE_IMPORT] Drive API rejected the access token', { path, status: res.status, body: body.slice(0, 300) });
+    logger.warn('[DRIVE_IMPORT] Drive API rejected the access token', { path, status: res.status, bodyLen: body.length });
     throw new DriveUnauthorizedError();
   }
   if (res.status === 403 || res.status === 404) {
     const body = await res.text().catch(() => '');
-    logger.warn('[DRIVE_IMPORT] Drive API access denied', { path, status: res.status, body: body.slice(0, 600) });
+    logger.warn('[DRIVE_IMPORT] Drive API access denied', { path, status: res.status, bodyLen: body.length });
     throw new DriveNotAccessibleError();
   }
   if (!res.ok) {
@@ -288,9 +288,8 @@ export async function downloadFile(
       const body = await res.text().catch(() => '');
       logger.warn('[DRIVE_IMPORT] Download rejected the access token', {
         id: file.id,
-        name: file.name,
         status: res.status,
-        body: body.slice(0, 300),
+        bodyLen: body.length,
       });
       throw new DriveUnauthorizedError();
     }
@@ -304,10 +303,9 @@ export async function downloadFile(
       const body = await res.text().catch(() => '');
       logger.warn('[DRIVE_IMPORT] Download denied by Drive', {
         id: file.id,
-        name: file.name,
         mimeType: file.mimeType,
         status: res.status,
-        body: body.slice(0, 600),
+        bodyLen: body.length,
       });
       throw new DriveNotAccessibleError(
         `"${file.name}" could not be downloaded (HTTP ${String(res.status)}). ` +
