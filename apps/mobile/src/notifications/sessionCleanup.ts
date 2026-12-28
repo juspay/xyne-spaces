@@ -2,13 +2,14 @@ import * as Notifications from 'expo-notifications';
 import notifee from 'react-native-notify-kit';
 
 import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
-import { deleteKeys, getAllKeys } from '@/src/services/localStorage';
+import { deleteKeys, getAllKeys, setBoolean } from '@/src/services/localStorage';
 import { callKitService } from '@/src/services/CallKitService';
 import {
   clearPendingCallActionForSession,
   getCallLaunchLifecycleGeneration,
 } from '@/src/services/callLaunchLifecycle';
 
+import { PUSH_TOKEN_STALE_KEY } from './config';
 import { clearNotificationAvatarCache } from './display/resolveNotificationAvatar';
 import { clearNotificationNavigationState } from './tapNavigation';
 import { notificationService } from './NotificationService';
@@ -43,6 +44,7 @@ export async function clearNotificationSessionArtifacts(): Promise<void> {
   clearNotificationNavigationState();
   resetSosAlerts();
   clearNotificationAvatarCache();
+  setBoolean(PUSH_TOKEN_STALE_KEY, true);
   const callLaunchGeneration = getCallLaunchLifecycleGeneration();
 
   const userScopedKeys = getUserNotificationStorageKeys(getAllKeys());

@@ -258,6 +258,16 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             return
         }
 
+        // The server keeps sending when it never heard of the sign-out. iOS cannot drop the
+        // banner, so show one that says nothing about the message.
+        if isSignedOut() {
+            let neutral = UNMutableNotificationContent()
+            neutral.body = "Sign in to see your notifications"
+            self.bestAttemptContent = neutral
+            deliverBestAttemptContent(reason: "signed-out")
+            return
+        }
+
         // Debug Marker: temporary visible prefix to confirm NSE execution on-device.
         // bestAttemptContent.title = "[NSE] " + bestAttemptContent.title
 
@@ -1127,16 +1137,16 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         log("SOS persisted id=\(notificationId) key=\(key) ok=\(ok)")
     }
 
+    private func isSignedOut() -> Bool {
+        NotificationCacheGetString(
+            Constants.appGroupId,
+            Constants.mmkvId,
+            Constants.authTokenSignedOutHandoffKey
+        ) == Constants.authTokenSignedOutState
+    }
+
     private func currentSharedUserId() -> String? {
-        guard
-            NotificationCacheGetString(
-                Constants.appGroupId,
-                Constants.mmkvId,
-                Constants.authTokenSignedOutHandoffKey
-            ) != Constants.authTokenSignedOutState
-        else {
-            return nil
-        }
+        guard !isSignedOut() else { return nil }
 
         return firstNonEmpty([
             NotificationCacheGetString(

@@ -1,8 +1,11 @@
 import messaging from '@react-native-firebase/messaging';
 
+import { deleteKeys, getBoolean } from '@/src/services/localStorage';
+
 import {
   APNS_TOKEN_POLL_INTERVAL_MS,
   APNS_TOKEN_TIMEOUT_MS,
+  PUSH_TOKEN_STALE_KEY,
   getSupportedPlatform,
 } from '../config';
 
@@ -73,6 +76,13 @@ export async function resolvePushToken(): Promise<string | null> {
   const platform = getSupportedPlatform();
   if (!platform) {
     return null;
+  }
+
+  // The server may still send the last member's notifications to the old token. Deleting it
+  // stops them, and the new member gets a new one. A failure is tried again with the next boot.
+  if (getBoolean(PUSH_TOKEN_STALE_KEY)) {
+    await messaging().deleteToken();
+    deleteKeys([PUSH_TOKEN_STALE_KEY]);
   }
 
   return platform === 'ios' ? await resolveIosToken() : await resolveAndroidToken();
