@@ -67,7 +67,7 @@ const DESTRUCTIVE_COLOR = '#dc2626';
 const channelHtmlToPlainText = (html: string): string => {
   let s = html.replace(/<br\s*\/?>/gi, '\n');
   s = s.replace(/<\/(p|div|h[1-6]|li)>/gi, '\n');
-  s = s.replace(/<img[^>]*data-emoji="true"[^>]*alt="([^"]*)"[^>]*>/gi, '$1');
+  s = s.replace(/<img[^<>]*data-emoji="true"[^<>]*alt="([^"]*)"[^<>]*>/gi, '$1');
   s = stripHtmlTags(s, HTML_TAG_OR_EMPTY);
   s = decodeBasicEntitiesExact(s);
   return s.trim();

@@ -146,7 +146,7 @@ export const buildReminderMessagePreview = (
       previewableMessage(content)
         .replace(/<br\s*\/?>/gi, '\n')
         .replace(/<\/(p|div|h[1-6]|li)>/gi, '\n')
-        .replace(/<img[^>]*data-emoji="true"[^>]*alt="([^"]*)"[^>]*>/gi, '$1'),
+        .replace(/<img[^<>]*data-emoji="true"[^<>]*alt="([^"]*)"[^<>]*>/gi, '$1'),
       HTML_TAG_OR_EMPTY,
     ),
   )

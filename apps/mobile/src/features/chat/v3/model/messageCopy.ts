@@ -16,7 +16,7 @@ const stripComposerHtmlForContentCheck = (html: string): string =>
 export const channelHtmlToPlainText = (html: string): string => {
   let text = html.replace(/<br\s*\/?\s*>/gi, '\n');
   text = text.replace(/<\/(p|div|h[1-6]|li)>/gi, '\n');
-  text = text.replace(/<img[^>]*data-emoji="true"[^>]*alt="([^"]*)"[^>]*>/gi, '$1');
+  text = text.replace(/<img[^<>]*data-emoji="true"[^<>]*alt="([^"]*)"[^<>]*>/gi, '$1');
   return decodeBasicEntitiesExact(stripHtmlTags(text, HTML_TAG_OR_EMPTY)).trim();
 };
 

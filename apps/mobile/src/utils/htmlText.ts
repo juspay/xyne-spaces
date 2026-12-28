@@ -26,7 +26,9 @@ export const HTML_TAG_OR_EMPTY = /<[^>]*>/g;
 
 /** Removes every HTML tag, including tags reassembled by a previous removal. */
 export function stripHtmlTags(html: string, tagPattern: RegExp = HTML_TAG): string {
-  return replaceUntilStable(html, tagPattern);
+  // No tag can start after the last `>`; searching there is slow for a run of `<`.
+  const end = html.lastIndexOf('>') + 1;
+  return replaceUntilStable(html.slice(0, end), tagPattern) + html.slice(end);
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
