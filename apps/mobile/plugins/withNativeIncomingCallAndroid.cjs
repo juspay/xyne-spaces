@@ -1537,6 +1537,34 @@ internal object AuthContextStore {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     return prefs.contains(CIPHERTEXT_KEY) || !prefs.getString(LEGACY_TOKEN_KEY, null).isNullOrBlank()
   }
+
+  private val WORKSPACE_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
+
+  /**
+   * Headers that sign a native request in as the stored session. The API's user routes read
+   * the session only from the workspace cookie (xyne_ws_<workspaceId>_token, the workspace
+   * named by x-workspace-id) and never from Authorization, so a Bearer alone gets a 401.
+   * The workspace is the token's own workspaceId claim; the server still verifies the token.
+   */
+  fun sessionHeaders(token: String): Map<String, String> {
+    val workspaceId = try {
+      val payload = token.split(".").getOrNull(1).orEmpty()
+      val json = String(
+        Base64.decode(payload, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP),
+        Charsets.UTF_8
+      )
+      org.json.JSONObject(json).optString("workspaceId", "")
+    } catch (e: Exception) {
+      ""
+    }
+    if (!WORKSPACE_ID.matches(workspaceId)) {
+      return mapOf("Authorization" to "Bearer " + token)
+    }
+    return mapOf(
+      "Cookie" to "xyne_ws_" + workspaceId + "_token=" + token + "; xyne_last_workspace=" + workspaceId,
+      "x-workspace-id" to workspaceId
+    )
+  }
 }
 
 class AuthContextModule(reactContext: ReactApplicationContext) :
@@ -2113,10 +2141,7 @@ class IncomingCallNotificationReceiver : BroadcastReceiver() {
     val response = client.makeMtlsRequest(
       urlString = "$apiBaseUrl/calls/$callId/decline",
       method = "POST",
-      headers = mapOf(
-        "Authorization" to "Bearer $authToken",
-        "Content-Type" to "application/json"
-      ),
+      headers = AuthContextStore.sessionHeaders(authToken) + ("Content-Type" to "application/json"),
       body = "{}"
     )
     if (response.statusCode in 200..299) {
@@ -2520,10 +2545,7 @@ class LotusIncomingCallMessagingService : FirebaseMessagingService() {
         val response = MtlsNetworkClient(appContext).makeMtlsRequest(
           urlString = "$apiBaseUrl/calls/$callId/ring-status",
           method = "POST",
-          headers = mapOf(
-            "Authorization" to "Bearer " + authToken,
-            "Content-Type" to "application/json"
-          ),
+          headers = AuthContextStore.sessionHeaders(authToken) + ("Content-Type" to "application/json"),
           body = JSONObject().put("ringStatus", ringStatus).toString()
         )
         Log.d(TAG, "Ring status " + ringStatus + " reported: " + response.statusCode)

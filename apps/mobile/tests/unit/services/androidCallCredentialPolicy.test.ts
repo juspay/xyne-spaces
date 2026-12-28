@@ -295,4 +295,14 @@ describe('Android incoming-call credential handoff policy', () => {
       'the plaintext key is removed after the upgrade, so reading it reports nothing',
     );
   });
+  it('signs native call requests in with the workspace cookie, not a Bearer alone', () => {
+    // User routes read the session only from xyne_ws_<workspaceId>_token; a Bearer gets a 401.
+    const helper = SOURCE.match(/fun sessionHeaders[\s\S]*?\n  \}\n/)?.[0] ?? '';
+    assert.match(helper, /"xyne_ws_" \+ workspaceId \+ "_token="/);
+    assert.match(helper, /"x-workspace-id" to workspaceId/);
+    for (const name of ['private fun reportRingStatus', 'private suspend fun declineCall']) {
+      const body = SOURCE.slice(SOURCE.indexOf(name), SOURCE.indexOf(name) + 1800);
+      assert.match(body, /AuthContextStore\.sessionHeaders\(authToken\)/, name);
+    }
+  });
 });
