@@ -23,7 +23,7 @@ const { memoryDb } = await import("../acl/memory-db.testkit.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { servicePrincipal } = await import("../acl/identity.js");
 const { appEventSender, beforeSender } = await import("../routes/webhook-acl.js");
-const { findAgentInstall, getAgentAuth } = await import("./spaces-agent-client.js");
+const { findAgentInstall, getAgentAuth, shareGrantsWithBot } = await import("./spaces-agent-client.js");
 
 const install = { appId: "app-1", workspaceId: "ws-1", botUserId: "bot-1" };
 let db: ReturnType<typeof memoryDb>;
@@ -60,5 +60,30 @@ describe("an install Spaces says is gone", () => {
     m.fetch.mockResolvedValue(new Response(JSON.stringify({ error: "gone" }), { status: 404 }));
     await expect(runAs(servicePrincipal(name), () => getAgentAuth(install))).rejects.toMatchObject({ status: 404 });
     expect(db.tables["AgentSpacesInstall"]).toEqual([]);
+  });
+});
+
+describe("the collections an agent is granted", () => {
+  const share = (agent: object) => {
+    m.client = { agent: { findUnique: async () => ({ spacesAppId: null, kbScope: "COLLECTIONS", collections: [{ collectionId: "c1" }, { collectionId: "c1" }], ...agent }) } };
+    return shareGrantsWithBot("person-session", "agent-1");
+  };
+
+  it("are shared with its bot as the person who saved them, and a refusal doesn't fail the save", async () => {
+    m.fetch.mockResolvedValue(new Response("{}", { status: 500 }));
+    await share({ spacesAppId: "app-1" });
+    const [url, init] = m.fetch.mock.calls[0]!;
+    expect(url).toMatch(/\/api\/claw-agents\/share-collections$/);
+    expect(JSON.parse(init.body)).toEqual({ appId: "app-1", collectionIds: ["c1"] });
+    expect(Object.values(init.headers)).toContain("person-session");
+  });
+
+  it("are not shared before it has a bot, and stop being shared when it reads as the user or has none left", async () => {
+    await share({});
+    expect(m.fetch).not.toHaveBeenCalled();
+    m.fetch.mockImplementation(async () => new Response("{}", { status: 200 }));
+    await share({ spacesAppId: "app-1", kbScope: "USER" });
+    await share({ spacesAppId: "app-1", collections: [] });
+    expect(m.fetch.mock.calls.map(([, init]) => JSON.parse(init.body).collectionIds)).toEqual([[], []]);
   });
 });

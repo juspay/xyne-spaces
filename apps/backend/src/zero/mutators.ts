@@ -240,8 +240,8 @@ import {
 import { generateKeyBetween } from 'fractional-indexing';
 import { zql } from './queries';
 import { hasProjectAdminAccess } from './acl/core/admin-access';
-import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
-import { fileSchema, SubApp } from '@/vespa/src/types';
+import { syncCollectionAccessToVespa } from '@/services/collectionAccess';
+import { SubApp } from '@/vespa/src/types';
 import {
   assertFlowStepSkippable,
   onFlowPlanUpdated,
@@ -16132,6 +16132,8 @@ export function createMutators(
             for (const folder of folders) {
               await tx.mutate.collections.update({ id: folder.id, isPrivate, updatedAt: timestamp });
             }
+            // Each file's Vespa document carries the root's visibility, which search checks.
+            asyncTasks.push(() => syncCollectionAccessToVespa(id, 'MUTATOR-UPDATE-COLLECTION'));
           }
         },
       ),
@@ -16438,39 +16440,7 @@ export function createMutators(
             });
           }
 
-          // Sync updated permissions to Vespa for all files in the collection
-          asyncTasks.push(async () => {
-            try {
-              const allPerms = await db.collectionPermission.findMany({
-                where: { collectionId },
-                select: { userId: true },
-              });
-              const newPermissions = allPerms
-                .map(p => p.userId)
-                .filter((id): id is string => id !== null);
-
-              const files = await db.collectionItem.findMany({
-                where: { rootCollectionId: collectionId, isLatest: true, deletedAt: null },
-                select: { fileId: true },
-              });
-
-              await Promise.all(
-                files.map(file =>
-                  orchestratorWrites.update(
-                    [{ docId: file.fileId, fields: { permissions: newPermissions } }],
-                    fileSchema,
-                  ).catch(err => {
-                    logger.warn(`[MUTATOR-GRANT-PERMISSION] Vespa update failed for ${file.fileId}`, {
-                      error: err instanceof Error ? err.message : String(err),
-                    });
-                  }),
-                ),
-              );
-              logger.info(`[MUTATOR-GRANT-PERMISSION] Synced Vespa permissions for ${files.length} files in collection ${collectionId}`);
-            } catch (error) {
-              logger.error(`[MUTATOR-GRANT-PERMISSION] Failed to sync Vespa permissions for collection ${collectionId}:`, error);
-            }
-          });
+          asyncTasks.push(() => syncCollectionAccessToVespa(collectionId, 'MUTATOR-GRANT-PERMISSION'));
 
           if (userId) {
             asyncTasks.push(async () => {
@@ -16521,39 +16491,7 @@ export function createMutators(
 
           await tx.mutate.collection_permissions.delete({ id });
 
-          // Sync updated permissions to Vespa for all files in the collection
-          asyncTasks.push(async () => {
-            try {
-              const allPerms = await db.collectionPermission.findMany({
-                where: { collectionId },
-                select: { userId: true },
-              });
-              const newPermissions = allPerms
-                .map(p => p.userId)
-                .filter((id): id is string => id !== null);
-
-              const files = await db.collectionItem.findMany({
-                where: { rootCollectionId: collectionId, isLatest: true, deletedAt: null },
-                select: { fileId: true },
-              });
-
-              await Promise.all(
-                files.map(file =>
-                  orchestratorWrites.update(
-                    [{ docId: file.fileId, fields: { permissions: newPermissions } }],
-                    fileSchema,
-                  ).catch(err => {
-                    logger.warn(`[MUTATOR-REVOKE-PERMISSION] Vespa update failed for ${file.fileId}`, {
-                      error: err instanceof Error ? err.message : String(err),
-                    });
-                  }),
-                ),
-              );
-              logger.info(`[MUTATOR-REVOKE-PERMISSION] Synced Vespa permissions for ${files.length} files in collection ${collectionId}`);
-            } catch (error) {
-              logger.error(`[MUTATOR-REVOKE-PERMISSION] Failed to sync Vespa permissions for collection ${collectionId}:`, error);
-            }
-          });
+          asyncTasks.push(() => syncCollectionAccessToVespa(collectionId, 'MUTATOR-REVOKE-PERMISSION'));
         },
       ),
     },

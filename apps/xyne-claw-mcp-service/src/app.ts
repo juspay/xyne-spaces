@@ -176,20 +176,23 @@ const sealedOk = (v: unknown): v is SpacesCall["sealed"] =>
       typeof e["door"] === "string" &&
       (e["body"] === undefined || typeof e["body"] === "string"),
   );
+const filesOk = (v: unknown): v is SpacesCall["files"] =>
+  v === undefined ||
+  (isRecord(v) && Object.entries(v).every(([id, f]) => /^download GET \S+$/.test(id) && isRecord(f) && typeof f["contentType"] === "string" && typeof f["data"] === "string"));
 const recorded = (e: unknown): e is Record<string, unknown> => isRecord(e) && nat(e["status"]) && "answer" in e;
 const HOST_OPS = new Set<string>([...SPACES_HOST_OPS, "clock"]);
 
 /** The data plane's call record for a Spaces call round; null when any field is off. */
 function parseSpaces(v: unknown): SpacesCall | null {
   if (!isRecord(v) || !isRecord(v["record"])) return null;
-  const { round, lane, opened, sealed } = v;
+  const { round, lane, opened, sealed, files } = v;
   const { gets, bodies, host } = v["record"];
   if (!nat(round) || round < 1 || typeof lane !== "string" || parseLane(lane) === undefined) return null;
-  if (!strings(opened) || !sealedOk(sealed)) return null;
+  if (!strings(opened) || !sealedOk(sealed) || !filesOk(files)) return null;
   if (!Array.isArray(gets) || !gets.every((e) => recorded(e) && typeof e["key"] === "string" && e["key"].startsWith("GET "))) return null;
   if (!Array.isArray(bodies) || !bodies.every((e) => recorded(e) && nat(e["k"]) && typeof e["method"] === "string" && typeof e["path"] === "string" && typeof e["digest"] === "string")) return null;
   if (!Array.isArray(host) || !host.every((e) => recorded(e) && nat(e["k"]) && HOST_OPS.has(e["op"] as string))) return null;
-  return { round, lane, opened, sealed, record: { gets, bodies, host } as SpacesCallRecord };
+  return { round, lane, opened, sealed, ...(files ? { files } : {}), record: { gets, bodies, host } as SpacesCallRecord };
 }
 
 /** The Grafana Explore / Bitbucket PR link for an upstream call, from the connection's URL. */
@@ -279,7 +282,8 @@ export function createMcpServiceApp(
     (req as RawRequest).assertion = assertion;
     next();
   });
-  app.use(express.raw({ type: () => true, limit: process.env["MCP_SERVICE_BODY_LIMIT"] ?? "25mb" }));
+  // Room for a call record (16 MB) and the files the data plane opened (SPACES_MAX_FILE_BYTES, as base64).
+  app.use(express.raw({ type: () => true, limit: process.env["MCP_SERVICE_BODY_LIMIT"] ?? "64mb" }));
   app.use((req: Request, res: Response, next: NextFunction) => {
     const { assertion } = req as RawRequest;
     if (!assertion) return refuse(req, res, "missing");
