@@ -24,16 +24,15 @@ import {
   createRoomEncryptionOptions,
 } from '../utils/callEncryption';
 import {
-  parseAIDataMessage,
   decodeDataPayload,
   AI_DATA_TOPIC,
   AI_MESSAGE_TYPES,
   type AIInviteUser,
-  type AIEvent,
 } from '@xyne/shared';
 import { callService } from '../services/Call/callService';
 import { callRuntimeNativeService } from '../services/CallRuntimeNativeService';
 import { logCallAction } from '../services/Call/callActionLog';
+import { aiControlEventFromData } from './aiControlMessages';
 import { CallType } from '@xyne/shared';
 // import { playAudio, AUDIO_PATHS } from '../utils/audioPlayer'; // Sounds handled natively by CallKeep
 import { Alert } from 'react-native';
@@ -585,92 +584,8 @@ export const roomMachine = setup({
             const data = decodeDataPayload(payload);
             if (!data) return;
 
-            // Handle message types not covered by the shared parser directly
-            switch (data.type) {
-              // Control transfer: current controller approved a request — update controller for all
-              case 'ai_control_transfer':
-                if (data.new_controller_id) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: data.new_controller_id,
-                    controllerName: data.new_controller_name ?? null,
-                  } as const);
-                }
-                return;
-
-              // Denial broadcast: requester's pending state should be cleared for all
-              case 'ai_control_request_denied':
-                sendBack({ type: 'AI_CONTROL_REQUEST_DENIED' } as const);
-                return;
-
-              // Voice toggle from another participant: sync AI enabled state + controller
-              case 'ai_voice_toggle':
-                if (data.enabled && data.participantId) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: data.participantId,
-                    controllerName: data.participantName ?? null,
-                  } as const);
-                } else if (!data.enabled) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: null,
-                    controllerName: null,
-                  } as const);
-                }
-                return;
-            }
-
-            // Parse into AI event using shared parser for remaining types
-            const event: AIEvent | null = parseAIDataMessage(data);
-            if (!event) return;
-
-            // Handle different AI event types
-            switch (event.type) {
-              case 'AI_INVITE':
-                // Only process on 'ai-actions' topic
-                if (_topic === AI_DATA_TOPIC && event.type === 'AI_INVITE') {
-                  sendBack({
-                    type: 'AI_INVITE_ACTION',
-                    users: event.users,
-                    suggestedMessage: event.suggestedMessage,
-                  } as const);
-                }
-                break;
-
-              case 'AI_CREATE_TICKET':
-                // Only process on 'ai-actions' topic
-                if (_topic === AI_DATA_TOPIC && event.type === 'AI_CREATE_TICKET') {
-                  sendBack({
-                    type: 'AI_CREATE_TICKET_ACTION',
-                    title: event.title,
-                    description: event.description,
-                    ...(event.assignedToName && { assignedToName: event.assignedToName }),
-                    ...(event.boardId && { boardId: event.boardId }),
-                  } as const);
-                }
-                break;
-
-              case 'AI_CONTROLLER_CHANGED':
-                if (event.type === 'AI_CONTROLLER_CHANGED') {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: event.controller,
-                    controllerName: event.controllerName,
-                  } as const);
-                }
-                break;
-
-              case 'AI_CONTROL_REQUEST':
-                if (event.type === 'AI_CONTROL_REQUEST') {
-                  sendBack({
-                    type: 'AI_CONTROL_REQUEST',
-                    requesterId: event.requesterId,
-                    requesterName: event.requesterName,
-                  } as const);
-                }
-                break;
-            }
+            const event = aiControlEventFromData(data, _participant, _topic);
+            if (event) sendBack(event);
           },
         );
 
@@ -1047,80 +962,8 @@ export const roomMachine = setup({
         const data = decodeDataPayload(payload);
         if (!data) return;
 
-        switch (data.type) {
-          case 'ai_control_transfer':
-            if (data.new_controller_id) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: data.new_controller_id,
-                controllerName: data.new_controller_name ?? null,
-              } as const);
-            }
-            return;
-
-          case 'ai_control_request_denied':
-            sendBack({ type: 'AI_CONTROL_REQUEST_DENIED' } as const);
-            return;
-
-          case 'ai_voice_toggle':
-            if (data.enabled && data.participantId) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: data.participantId,
-                controllerName: data.participantName ?? null,
-              } as const);
-            } else if (!data.enabled) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: null,
-                controllerName: null,
-              } as const);
-            }
-            return;
-        }
-
-        const event: AIEvent | null = parseAIDataMessage(data);
-        if (!event) return;
-
-        switch (event.type) {
-          case 'AI_INVITE':
-            if (_topic === AI_DATA_TOPIC) {
-              sendBack({
-                type: 'AI_INVITE_ACTION',
-                users: event.users,
-                suggestedMessage: event.suggestedMessage,
-              } as const);
-            }
-            break;
-
-          case 'AI_CREATE_TICKET':
-            if (_topic === AI_DATA_TOPIC) {
-              sendBack({
-                type: 'AI_CREATE_TICKET_ACTION',
-                title: event.title,
-                description: event.description,
-                ...(event.assignedToName && { assignedToName: event.assignedToName }),
-                ...(event.boardId && { boardId: event.boardId }),
-              } as const);
-            }
-            break;
-
-          case 'AI_CONTROLLER_CHANGED':
-            sendBack({
-              type: 'AI_CONTROLLER_CHANGED',
-              controller: event.controller,
-              controllerName: event.controllerName,
-            } as const);
-            break;
-
-          case 'AI_CONTROL_REQUEST':
-            sendBack({
-              type: 'AI_CONTROL_REQUEST',
-              requesterId: event.requesterId,
-              requesterName: event.requesterName,
-            } as const);
-            break;
-        }
+        const event = aiControlEventFromData(data, _participant, _topic);
+        if (event) sendBack(event);
       };
 
       room.on(LiveKitRoomEvent.DataReceived, handleDataReceived);
