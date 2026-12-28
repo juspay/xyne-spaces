@@ -25,6 +25,7 @@ import {
   registerWithEmail,
   requestEnterpriseWorkspaceJoin,
   resendRegistrationCode,
+  retrySignOut,
   signOutUser,
   subscribeToSessionEnded,
   subscribeToSessionRefreshed,
@@ -95,6 +96,7 @@ import {
   getAuthSessionGeneration,
   enqueueAuthNativeMutation,
   isAuthOperationCurrent,
+  isAuthScopeCurrent,
   isAuthSessionCurrent,
   enqueueAuthCookieMutation,
   trackAuthSessionOperation,
@@ -1885,6 +1887,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       );
       if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) {
         return;
+      }
+      if (user && sessionToken && !remoteRevocationConfirmed) {
+        retrySignOut(user, sessionToken, () => isAuthScopeCurrent(generation, operation));
       }
       recordUserLogout();
 
