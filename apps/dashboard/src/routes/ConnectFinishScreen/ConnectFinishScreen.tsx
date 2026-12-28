@@ -1,5 +1,6 @@
 import { ReactElement, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import axios from 'axios';
 import { API_BASE_URL, DEEP_LINK_PROTOCOL } from '../../config';
 import { apiInstance } from '../../services/clients/apiClient';
@@ -28,6 +29,8 @@ const ConnectFinishScreen = (): ReactElement => {
   const workspaceId = searchParams.get('workspaceId') ?? '';
   // Approval is single use, so ask once even when the effect runs twice.
   const asked = useRef(false);
+  const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
     if (asked.current) return;
@@ -52,6 +55,19 @@ const ConnectFinishScreen = (): ReactElement => {
     };
     void approve();
   }, [id, workspaceId]);
+
+  // In the desktop app this screen replaced the app's own, and there is no tab to close: once there
+  // is a result, say it and go back.
+  useEffect(() => {
+    if (!window.electronAPI || outcome === 'working') return;
+    // One toast id, so a repeated run shows it once.
+    if (outcome === 'opened')
+      toast('Finishing the connection in your browser', { id: 'connect-finish' });
+    else toast.error(MESSAGES[outcome], { id: 'connect-finish' });
+    // 'default' is the app's first location: nothing to go back to.
+    if (location.key === 'default') void navigate('/', { replace: true });
+    else void navigate(-1);
+  }, [outcome, location.key, navigate]);
 
   const appLink = `${DEEP_LINK_PROTOCOL}://connect-finish?${searchParams.toString()}`;
 
