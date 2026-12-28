@@ -374,3 +374,13 @@ export const createMarkdownComponents = (
     );
   },
 });
+
+// Guarded markdown components for untrusted content (e.g. call guests)
+const { img: guardedImg, a: guardedLink } = createMarkdownComponents('untrusted') as Required<
+  Pick<Components, 'img' | 'a'>
+>;
+
+/**
+ * For markdown an outsider can write (call guests): remote images become links instead of loading, and external links open outside the page.
+ */
+export const untrustedMarkdownComponents: Components = { img: guardedImg, a: guardedLink };
