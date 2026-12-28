@@ -1,6 +1,7 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { CALL_AUDIT_RUN_LIMITS } from '@xyne/shared';
+import { PlusDefault } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
 import { Field } from '@/components/ui/Field/Field';
 import {
@@ -10,12 +11,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/Select';
+import { useHasResourceAccess } from '@/hooks/usePermissions';
 import type { AuditDesk } from '@/services/clients/callAuditApi';
 import { cn } from '@/utils/classNames';
 import { AgentPicker } from './AgentPicker';
 import { CALL_AUDIT_TRACK, CALL_RANGES, pluralize } from './callAudit.utils';
 import { DeskCalls } from './DeskCalls';
 import { LoadError } from './LoadError';
+import { RuleBookDialog } from './RuleBookDialog';
 import { useDeskAudit } from './useDeskAudit';
 
 const FIELD_IDS = {
@@ -34,6 +37,8 @@ interface SelectFieldProps {
   placeholder?: string;
   error?: string | undefined;
   trackName: string;
+  /** Shown beside the select. */
+  action?: ReactNode;
   /** Shown under the select. */
   children?: ReactNode;
 }
@@ -47,27 +52,31 @@ const SelectField = ({
   placeholder,
   error,
   trackName,
+  action,
   children,
 }: SelectFieldProps): ReactElement => (
   <Field label={label} htmlFor={id} error={error} className='gap-1.5'>
-    <Select value={value} onValueChange={onChange} disabled={options.length === 0}>
-      <SelectTrigger
-        id={id}
-        className='w-full'
-        aria-invalid={!!error || undefined}
-        data-track-category={CALL_AUDIT_TRACK}
-        data-track-name={trackName}
-      >
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map(option => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <div className='flex gap-2'>
+      <Select value={value} onValueChange={onChange} disabled={options.length === 0}>
+        <SelectTrigger
+          id={id}
+          className='w-full min-w-0 [&>span]:truncate'
+          aria-invalid={!!error || undefined}
+          data-track-category={CALL_AUDIT_TRACK}
+          data-track-name={trackName}
+        >
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(option => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {action}
+    </div>
     {children}
   </Field>
 );
@@ -77,6 +86,12 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
   const audit = useDeskAudit(desks);
   const [uncheckedIds, setUncheckedIds] = useState<ReadonlySet<string>>(new Set());
   const [showMissing, setShowMissing] = useState(false);
+  const canEditRuleBooks = useHasResourceAccess('SUPPORT');
+  /** The rule book being written; `id` is null for a new one, and stays while the dialog closes. */
+  const [editor, setEditor] = useState<{ open: boolean; id: string | null }>({
+    open: false,
+    id: null,
+  });
   const { deskId, ruleBookId, agentIds, setPicks, ruleBooks, agents, calls } = audit;
 
   const listedCalls = calls.data?.calls ?? [];
@@ -94,6 +109,14 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
     if (!deskId) return 'Pick a desk first';
     if (agents.isPending) return 'Loading agents...';
     return agents.data?.length === 0 ? 'No agents' : 'Pick agents';
+  };
+
+  const closeEditor = (): void => setEditor(current => ({ ...current, open: false }));
+  const handleRuleBookDone = async (savedId: string | null): Promise<void> => {
+    // The picker can only show a book that is in its list.
+    await ruleBooks.refetch();
+    setPicks({ ruleBook: savedId ?? '' });
+    closeEditor();
   };
 
   const handleRun = (): void => {
@@ -146,6 +169,35 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
               placeholder={ruleBooks.isPending ? 'Loading rule books...' : 'Pick a rule book'}
               error={ruleBooks.data?.length ? shownError('ruleBook') : undefined}
               trackName='Open_Rule_Books'
+              action={
+                canEditRuleBooks && (
+                  <>
+                    {ruleBookId && (
+                      <Button
+                        type='button'
+                        variant='outline'
+                        aria-label='Edit rule book'
+                        onClick={() => setEditor({ open: true, id: ruleBookId })}
+                        data-track-category={CALL_AUDIT_TRACK}
+                        data-track-name='Edit_Rule_Book'
+                      >
+                        Edit
+                      </Button>
+                    )}
+                    <Button
+                      type='button'
+                      variant='outline'
+                      aria-label='New rule book'
+                      onClick={() => setEditor({ open: true, id: null })}
+                      data-track-category={CALL_AUDIT_TRACK}
+                      data-track-name='New_Rule_Book'
+                    >
+                      <PlusDefault aria-hidden />
+                      New
+                    </Button>
+                  </>
+                )
+              }
             >
               {ruleBooks.isLoadingError && (
                 <LoadError what='rule books' onRetry={() => void ruleBooks.refetch()} />
@@ -157,7 +209,10 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
                     showMissing ? 'text-destructive' : 'text-muted-foreground',
                   )}
                 >
-                  No rule books yet. A Support admin has to add one first.
+                  No rule books yet.{' '}
+                  {canEditRuleBooks
+                    ? 'Add one with the rules to check calls against.'
+                    : 'A Support admin has to add one first.'}
                 </p>
               )}
             </SelectField>
@@ -205,6 +260,13 @@ export const DeskAuditForm = ({ desks }: { desks: AuditDesk[] }): ReactElement =
           />
         </div>
       </div>
+
+      <RuleBookDialog
+        open={editor.open}
+        ruleBookId={editor.id}
+        onClose={closeEditor}
+        onDone={handleRuleBookDone}
+      />
 
       <div className='border-t border-border'>
         <div className='mx-auto flex w-full max-w-[800px] items-center justify-end gap-3 px-4 py-3 md:px-6'>

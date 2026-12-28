@@ -2,6 +2,8 @@ import { apiInstance } from './apiClient';
 
 const BASE = '/call-audit';
 const deskPath = (deskId: string): string => `${BASE}/desks/${encodeURIComponent(deskId)}`;
+const ruleBookPath = (ruleBookId: string): string =>
+  `${BASE}/rule-books/${encodeURIComponent(ruleBookId)}`;
 
 /** The last N calls of each agent, or every call of the last N days. */
 export interface CallRange {
@@ -15,6 +17,7 @@ export const CALL_AUDIT_QUERY_KEYS = {
   deskCalls: (deskId: string, agentIds: string[], range: CallRange) =>
     ['call-audit-desk-calls', deskId, agentIds, range] as const,
   ruleBooks: ['call-audit-rule-books'] as const,
+  ruleBook: (ruleBookId: string) => ['call-audit-rule-book', ruleBookId] as const,
 };
 
 export interface AuditDesk {
@@ -51,6 +54,22 @@ export interface RuleBookSummary {
   ruleCount: number;
 }
 
+export interface RuleBook {
+  id: string;
+  name: string;
+  description: string | null;
+  /** Sent back with a save: it is refused when someone else saved the book in between. */
+  updatedAt: string;
+  rules: { id: string; name: string; content: string }[];
+}
+
+/** What a save sends: the whole book. A rule without an id is new. */
+export interface RuleBookInput {
+  name: string;
+  description: string;
+  rules: { id?: string; name: string; content: string }[];
+}
+
 /** The call desks the user manages. */
 export async function listAuditDesks(): Promise<AuditDesk[]> {
   const res = await apiInstance.get<{ desks: AuditDesk[] }>(`${BASE}/desks`);
@@ -77,4 +96,27 @@ export async function listAuditCalls(
 export async function listRuleBooks(): Promise<RuleBookSummary[]> {
   const res = await apiInstance.get<{ ruleBooks: RuleBookSummary[] }>(`${BASE}/rule-books`);
   return res.data.ruleBooks;
+}
+
+export async function getRuleBook(ruleBookId: string): Promise<RuleBook> {
+  const res = await apiInstance.get<{ ruleBook: RuleBook }>(ruleBookPath(ruleBookId));
+  return res.data.ruleBook;
+}
+
+export async function createRuleBook(input: RuleBookInput): Promise<RuleBook> {
+  const res = await apiInstance.post<{ ruleBook: RuleBook }>(`${BASE}/rule-books`, input);
+  return res.data.ruleBook;
+}
+
+/** Saves over `book`, as it was when it was opened. */
+export async function updateRuleBook(book: RuleBook, input: RuleBookInput): Promise<RuleBook> {
+  const res = await apiInstance.put<{ ruleBook: RuleBook }>(ruleBookPath(book.id), {
+    ...input,
+    updatedAt: book.updatedAt,
+  });
+  return res.data.ruleBook;
+}
+
+export async function deleteRuleBook(ruleBookId: string): Promise<void> {
+  await apiInstance.delete(ruleBookPath(ruleBookId));
 }

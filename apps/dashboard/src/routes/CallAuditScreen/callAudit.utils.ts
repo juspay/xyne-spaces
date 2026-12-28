@@ -17,6 +17,10 @@ export const DEFAULT_CALL_RANGE = CALL_RANGES[0]!;
 export const pluralize = (count: number, noun: string): string =>
   `${count} ${count === 1 ? noun : `${noun}s`}`;
 
+/** Whether an API call failed with this HTTP status. */
+export const failedWith = (error: unknown, status: number): boolean =>
+  (error as { status?: number } | null)?.status === status;
+
 /** The item with this id, or the only one there is. */
 export function pickById<T extends { id: string }>(
   items: T[] | undefined,
