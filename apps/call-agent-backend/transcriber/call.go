@@ -2,15 +2,10 @@ package transcriber
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/livekit/protocol/livekit"
-	lksdk "github.com/livekit/server-sdk-go/v2"
-	"github.com/pion/webrtc/v4"
 )
 
 const (
@@ -41,8 +36,8 @@ type call struct {
 	auth       *callAuth // the grant and scope token the encryption service needs
 	services   *services
 	transcript *transcript
-	room       *lksdk.Room
-	sif        []byte // ends the frames the server injects
+	out        publisher // where its packets go: the LiveKit room, or the backend's socket
+	sif        []byte    // ends the frames a LiveKit server injects
 	enabled    atomic.Bool
 	streaming  bool // speech is transcribed as it goes, not once it ends
 
@@ -54,69 +49,33 @@ type call struct {
 	closed bool              // no more tracks
 }
 
-// Run transcribes the job's call until the room is gone, the server ends the job (`ended`) or
-// the worker shuts down (`shutdown`): then the backend's redispatch brings another agent, which
-// continues from what this one stored.
-func (t *Transcriber) Run(shutdown context.Context, url, token string, job *livekit.Job, ended <-chan struct{}) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	c := &call{id: job.Room.GetName(), services: t.services, streaming: t.streaming, ctx: ctx, tracks: map[string]func(){}}
+// publisher sends a packet the encryption service made to the recording's listeners, as it is.
+type publisher interface {
+	publishPacket(p packet) error
+}
+
+// start opens the recording `callID` with the ticket the backend gave for it (a LiveKit dispatch,
+// or its own for a socket) and loads what an earlier agent of the recording stored.
+func (t *Transcriber) start(ctx context.Context, callID, ticket string, out publisher) (*call, error) {
+	c := &call{id: callID, services: t.services, streaming: t.streaming, ctx: ctx, out: out, tracks: map[string]func(){}}
 	var err error
-	if c.session, err = t.services.session(ctx, c.id, job.DispatchId); err != nil {
-		return err
+	if c.session, err = t.services.session(ctx, callID, ticket); err != nil {
+		return nil, err
 	}
-	c.auth = newCallAuth(c.id, c.session)
-	c.transcript = newTranscript(t.services, t.bucket, c.id, c.auth)
+	c.auth = newCallAuth(callID, c.session)
+	c.transcript = newTranscript(t.services, t.bucket, callID, c.auth)
 	if err := c.transcript.load(ctx); err != nil {
-		return err
+		return nil, err
 	}
+	return c, nil
+}
 
-	// Whether the room's end is the call's: it can also be this agent's own connection.
-	left := make(chan bool, 1)
-	metadata := make(chan string, 16)
-	joined := make(chan struct{})
-	cb := lksdk.NewRoomCallback()
-	cb.OnTrackSubscribed = func(remote *webrtc.TrackRemote, pub *lksdk.RemoteTrackPublication, rp *lksdk.RemoteParticipant) {
-		if remote.Kind() != webrtc.RTPCodecTypeAudio {
-			_ = pub.SetSubscribed(false) // video is never needed
-			return
-		}
-		select {
-		case <-joined:
-			c.follow(pub.SID(), remote, rp)
-		case <-ctx.Done(): // it never joined
-		}
-	}
-	cb.OnTrackUnsubscribed = func(_ *webrtc.TrackRemote, pub *lksdk.RemoteTrackPublication, _ *lksdk.RemoteParticipant) {
-		c.unfollow(pub.SID())
-	}
-	cb.OnRoomMetadataChanged = func(m string) {
-		select {
-		case metadata <- m:
-		case <-ctx.Done():
-		}
-	}
-	cb.OnDisconnected = func() {
-		// The server's own reason: the callback's reports a deleted room as "other reasons".
-		reason := c.room.DisconnectReason()
-		slog.Info("room_left", "call_id", c.id, "reason", reason.String())
-		select {
-		case left <- callOver(reason):
-		default:
-		}
-	}
-	// One attempt: a failed join fails the job, and the backend redispatches the call.
-	c.room = lksdk.NewRoom(cb)
-	if err := c.room.JoinWithToken(url, token); err != nil {
-		return err
-	}
-	defer c.room.Disconnect()
-	c.sif = c.room.SifTrailer()
-	c.enabled.Store(transcriptionEnabled(c.room.Metadata(), true))
-	close(joined)
-	slog.Info("call_joined", "call_id", c.id, "job_id", job.Id, "resumed", c.transcript.stored != nil)
+// run stores the transcript as it grows until the recording ends: `left` says whether its end is
+// the recording's or only this agent's connection, `ended` that the server ended the job. On
+// `shutdown` it hands off to the agent the backend brings next. `metadata` is the room's, when
+// there is one.
+func (c *call) run(shutdown context.Context, cancel func(), left <-chan bool, ended <-chan struct{}, metadata <-chan string) error {
 	c.announce()
-
 	save := time.NewTicker(saveEvery)
 	defer save.Stop()
 	for over := false; ; {
@@ -127,7 +86,7 @@ func (t *Transcriber) Run(shutdown context.Context, url, token string, job *live
 			}
 			continue
 		case <-save.C:
-			if err := c.transcript.save(ctx); err != nil {
+			if err := c.transcript.save(c.ctx); err != nil {
 				slog.Error("transcript_save_failed", "call_id", c.id, "error", err)
 			}
 			continue
@@ -171,26 +130,28 @@ func (c *call) finish(over bool, cancel func()) error {
 	return c.services.transcriptReady(ctx, c.id, c.session.Token, c.transcript.report(err))
 }
 
-func (c *call) follow(sid string, remote *webrtc.TrackRemote, rp *lksdk.RemoteParticipant) {
+// listen starts transcribing a speaker's audio, which its input hands to the track returned; nil
+// when the recording is closing or already listens to `key`.
+func (c *call) listen(key string, speaker func() speakerRef) *track {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.tracks[sid] != nil {
-		return
+	if c.closed || c.tracks[key] != nil {
+		return nil
 	}
 	gone := make(chan struct{})
-	c.tracks[sid] = sync.OnceFunc(func() { close(gone) })
-	t := &track{call: c, quiet: true, speaker: func() speakerRef { return speakerRef{Name: rp.Name(), Identity: rp.Identity()} }}
-	slog.Info("track_followed", "call_id", c.id, "participant", rp.Identity())
-	go t.read(remote)
+	c.tracks[key] = sync.OnceFunc(func() { close(gone) })
+	t := &track{call: c, quiet: true, speaker: speaker}
+	slog.Info("track_followed", "call_id", c.id, "participant", speaker().Identity)
 	c.working.Go(func() { t.listen(c.ctx, gone) })
+	return t
 }
 
-func (c *call) unfollow(sid string) {
+func (c *call) unfollow(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if end := c.tracks[sid]; end != nil {
+	if end := c.tracks[key]; end != nil {
 		end()
-		delete(c.tracks, sid)
+		delete(c.tracks, key)
 	}
 }
 
@@ -232,38 +193,8 @@ func (c *call) announce() {
 	c.publish(p)
 }
 
-type rawPacket struct{ *livekit.DataPacket }
-
-func (p rawPacket) ToProto() *livekit.DataPacket { return p.DataPacket }
-
-// publish sends a packet the encryption service made to everyone in the room, as it is.
 func (c *call) publish(p packet) {
-	data := &livekit.DataPacket{Value: &livekit.DataPacket_EncryptedPacket{EncryptedPacket: &livekit.EncryptedPacket{
-		EncryptionType: livekit.Encryption_GCM, Iv: p.IV, EncryptedValue: p.Value,
-	}}}
-	if err := c.room.LocalParticipant.PublishDataPacket(rawPacket{data}, lksdk.WithDataPublishReliable(true)); err != nil {
+	if err := c.out.publishPacket(p); err != nil {
 		slog.Warn("publish_failed", "call_id", c.id, "error", err)
 	}
-}
-
-// transcriptionEnabled is what the room metadata (the backend's, changed by the host) says. When it
-// cannot be read or says nothing, the host's last choice, `current`, stands.
-func transcriptionEnabled(metadata string, current bool) bool {
-	var m struct {
-		TranscriptionEnabled *bool `json:"transcriptionEnabled"`
-	}
-	if json.Unmarshal([]byte(metadata), &m) != nil || m.TranscriptionEnabled == nil {
-		return current
-	}
-	return *m.TranscriptionEnabled
-}
-
-// callOver reports whether the server ended the call for this agent. After any other reason, a lost
-// connection above all, the call may still be going on.
-func callOver(reason livekit.DisconnectReason) bool {
-	switch reason {
-	case livekit.DisconnectReason_ROOM_DELETED, livekit.DisconnectReason_ROOM_CLOSED, livekit.DisconnectReason_PARTICIPANT_REMOVED:
-		return true
-	}
-	return false
 }

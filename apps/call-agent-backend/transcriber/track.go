@@ -1,15 +1,12 @@
 package transcriber
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/pion/webrtc/v4"
 )
 
 const (
@@ -51,26 +48,17 @@ type track struct {
 	heard    atomic.Int64             // UnixMilli its speech is captioned up to, when streaming
 }
 
-// read collects the track's packets until the track is gone.
-func (t *track) read(remote *webrtc.TrackRemote) {
-	pace := pace{last: frame{arrived: time.Now()}}
-	for {
-		pkt, _, err := remote.ReadRTP()
-		if err != nil {
-			return
-		}
-		// The server fills a mute with frames of its own, which end with the room's trailer.
-		injected := len(t.call.sif) > 0 && bytes.HasSuffix(pkt.Payload, t.call.sif)
-		if len(pkt.Payload) == 0 || injected || !t.call.enabled.Load() {
-			continue
-		}
-		f := frame{Seq: pkt.SequenceNumber, TS: pkt.Timestamp, Payload: pkt.Payload, arrived: time.Now()}
-		if pace.allows(f) {
-			t.add(f)
-		} else if !pace.warned {
-			pace.warned = true
-			slog.Warn("audio_faster_than_time", "call_id", t.call.id, "speaker", t.speaker().Identity)
-		}
+// take keeps a frame an input received, unless transcription is off or it runs ahead of time (`p`
+// is the input's pace).
+func (t *track) take(p *pace, f frame) {
+	if !t.call.enabled.Load() {
+		return
+	}
+	if p.allows(f) {
+		t.add(f)
+	} else if !p.warned {
+		p.warned = true
+		slog.Warn("audio_faster_than_time", "call_id", t.call.id, "speaker", t.speaker().Identity)
 	}
 }
 

@@ -94,8 +94,13 @@ export const LiveRecordingControlBar = ({
   const pauseStartedAt = useRecordingStore(context => context.pauseStartedAt);
   const accumulatedPausedMs = useRecordingStore(context => context.accumulatedPausedMs);
   const markedMoments = useRecordingStore(context => context.markedMoments);
-  const { isCameraEnabled, isScreenShareEnabled, onToggleCamera, onToggleScreenShare } =
-    useRecordingVideoControls();
+  const {
+    canRecordVideo,
+    isCameraEnabled,
+    isScreenShareEnabled,
+    onToggleCamera,
+    onToggleScreenShare,
+  } = useRecordingVideoControls();
 
   const ownsSession =
     activeExternalId === recording.externalId &&
@@ -225,7 +230,7 @@ export const LiveRecordingControlBar = ({
       >
         {isPaused ? 'Paused' : 'Live'}
       </span>
-      {ownsSession && (
+      {ownsSession && canRecordVideo && (
         <div className='flex items-center gap-1.5'>
           <span className='h-6 w-px shrink-0 bg-border' aria-hidden='true' />
           <Tooltip content={isCameraEnabled ? 'Turn off camera' : 'Turn on camera'} side='bottom'>

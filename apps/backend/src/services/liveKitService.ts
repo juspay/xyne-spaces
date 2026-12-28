@@ -276,6 +276,12 @@ export class LiveKitService {
     return (value ?? {}) as unknown as Record<string, ConfiguredTranscriptionAgent>;
   }
 
+  /** Where the default role's agent listens: its health URL without `/health`. */
+  async defaultTranscriptionAgentUrl(): Promise<string | null> {
+    const url = (await this.getConfiguredAgentRoles())[DEFAULT_TRANSCRIPTION_AGENT_ROLE]?.url;
+    return url ? url.replace(/\/health\/?$/, '') : null;
+  }
+
   /**
    * Fast pre-filter, not a replacement for the ~9s post-dispatch claim-check below: a
    * bounded-timeout HTTP GET against the agent's own self-reported health. Any error,

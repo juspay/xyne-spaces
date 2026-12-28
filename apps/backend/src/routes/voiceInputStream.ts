@@ -20,12 +20,16 @@ const openSessions = new Map<string, number>();
 // (cookies ride along on the WS handshake) and stream audio/results under their
 // identity. Require the handshake's Origin to be one of our own allowed origins,
 // same allowlist the HTTP CORS middleware uses.
-function isAllowedOrigin(req: IncomingMessage): boolean {
+export function isAllowedOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   return !!origin && config.cors.origin.includes(origin);
 }
 
-async function authenticateUpgrade(req: IncomingMessage): Promise<VoiceInputUser | null> {
+/** The user of a WebSocket upgrade, from its session cookie, as the HTTP routes authenticate. */
+export async function authenticateUpgrade(
+  req: IncomingMessage,
+  path: string = VOICE_STREAM_PATH
+): Promise<VoiceInputUser | null> {
   const cookies: Record<string, string> = {};
   const cookieHeader = req.headers.cookie;
   if (cookieHeader) {
@@ -50,7 +54,7 @@ async function authenticateUpgrade(req: IncomingMessage): Promise<VoiceInputUser
     hostname: (req.headers.host ?? 'unknown').split(':')[0],
     get: (h: string) => (req.headers as Record<string, string | undefined>)[h.toLowerCase()],
     method: 'GET',
-    path: VOICE_STREAM_PATH,
+    path,
     body: {},
   } as any;
 

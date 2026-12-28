@@ -107,6 +107,7 @@ export function RecordingControlBar({
   startTime,
   pauseStartedAt,
   accumulatedPausedMs,
+  canRecordVideo,
   isCameraEnabled,
   isScreenShareEnabled,
   onStart,
@@ -180,28 +181,32 @@ export function RecordingControlBar({
               )}
             </button>
 
-            <MediaToggleButton
-              isOn={isCameraEnabled}
-              disabled={isPaused}
-              onClick={onToggleCamera}
-              onLabel='Turn off camera'
-              offLabel='Turn on camera'
-              onIcon={Video}
-              offIcon={VideoOff}
-              trackName='camera'
-            />
+            {canRecordVideo && (
+              <>
+                <MediaToggleButton
+                  isOn={isCameraEnabled}
+                  disabled={isPaused}
+                  onClick={onToggleCamera}
+                  onLabel='Turn off camera'
+                  offLabel='Turn on camera'
+                  onIcon={Video}
+                  offIcon={VideoOff}
+                  trackName='camera'
+                />
 
-            {canShareScreen() && (
-              <MediaToggleButton
-                isOn={isScreenShareEnabled}
-                disabled={isPaused}
-                onClick={onToggleScreenShare}
-                onLabel='Stop sharing screen'
-                offLabel='Share screen'
-                onIcon={Monitor}
-                offIcon={MonitorOff}
-                trackName='screen_share'
-              />
+                {canShareScreen() && (
+                  <MediaToggleButton
+                    isOn={isScreenShareEnabled}
+                    disabled={isPaused}
+                    onClick={onToggleScreenShare}
+                    onLabel='Stop sharing screen'
+                    offLabel='Share screen'
+                    onIcon={Monitor}
+                    offIcon={MonitorOff}
+                    trackName='screen_share'
+                  />
+                )}
+              </>
             )}
 
             <button

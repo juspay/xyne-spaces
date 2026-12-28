@@ -171,6 +171,8 @@ export function toggleRecordingScreenShare(): void {
 }
 
 export interface RecordingVideoControls {
+  /** False for a recording sent without a LiveKit room, which carries the microphone only. */
+  canRecordVideo: boolean;
   isCameraEnabled: boolean;
   isScreenShareEnabled: boolean;
   onToggleCamera: () => void;
@@ -180,8 +182,10 @@ export interface RecordingVideoControls {
 export function useRecordingVideoControls(): RecordingVideoControls {
   const isCameraEnabled = useRecordingStore(ctx => ctx.isCameraEnabled);
   const isScreenShareEnabled = useRecordingStore(ctx => ctx.isScreenShareEnabled);
+  const canRecordVideo = useRecordingStore(ctx => ctx.transport !== 'socket');
 
   return {
+    canRecordVideo,
     isCameraEnabled,
     isScreenShareEnabled,
     onToggleCamera: toggleRecordingCamera,

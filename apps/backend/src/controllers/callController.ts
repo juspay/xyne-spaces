@@ -32,6 +32,7 @@ import { listWorkspaceUserIds } from '@/bypassAcl/workspace/api';
 import { isRecording, isRecordingType } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { config } from '@/config/env';
+import { scribeStreamPath } from '@/routes/scribeStream';
 import { callDocumentService } from '@/services/callDocumentService';
 import {
   type CallParticipantMetadata,
@@ -212,6 +213,7 @@ export class CallController {
         sdlcLink,
         summaryModelPreference,
         recordingType,
+        supportsSocketTransport,
       } = input.body;
       // Recording summary LLM tier the client carried from its localStorage;
       // stamped onto the detailed summary canvas so headless call-end
@@ -361,6 +363,38 @@ export class CallController {
           ...(headlessE2ee && { e2ee: headlessE2ee }),
           now: new Date(),
         });
+
+        // An encrypted recording whose recorder can stream to the backend's socket needs no room:
+        // routes/scribeStream.ts relays it to the agent, which gets its key as it does from a room.
+        const socketEncryption =
+          supportsSocketTransport === true &&
+          headlessE2ee?.enabled === true &&
+          config.internal.transcriptSealingEnabled
+            ? await callEncryptionService.credentialsForState(
+                { externalId: callExternalId, workspaceId: input.user!.workspaceId! },
+                headlessE2ee,
+                input.authToken,
+              )
+            : undefined;
+        // Without the key the recorder could not encrypt: such a recording takes a room, as before.
+        if (socketEncryption) {
+          void userActivityTrackingService.trackCallInitiated(userId, { callId: callExternalId, callType });
+          setHeader('Cache-Control', 'no-store');
+          logger.info(`[${callExternalId}] scribe_socket_recording_initiated | user_id=${userId}`);
+          return {
+            success: true,
+            transport: 'socket' as const,
+            streamPath: scribeStreamPath(callExternalId),
+            externalId: callExternalId,
+            callId: callExternalId,
+            roomLink,
+            channelId: null,
+            notesCanvasId,
+            detailedSummaryCanvasId,
+            ...(conversationId ? { conversationId } : {}),
+            encryption: socketEncryption,
+          };
+        }
 
         stage = 'livekit_room_creation';
         await livekitService.createRoom({
