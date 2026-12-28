@@ -3,7 +3,7 @@ import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin } from '@/bypassAcl/serviceLayerServices';
+import { findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin, findWorkspaceLoginsOfSessions } from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -343,10 +343,7 @@ export class AuthSessionService {
   async workspaceLogins(authSessionIds: string[], workspaceId: string): Promise<Map<string, string>> {
     const ids = [...new Set(authSessionIds)];
     if (ids.length === 0) return new Map();
-    const rows = await db.authSessionWorkspaceAccess.findMany({
-      where: { authSessionId: { in: ids }, workspaceId, status: AuthSessionStatus.ACTIVE },
-      select: { id: true, authSessionId: true },
-    });
+    const rows = await findWorkspaceLoginsOfSessions(ids, workspaceId);
     return new Map(rows.map(row => [row.authSessionId, row.id]));
   }
 
