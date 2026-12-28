@@ -23,38 +23,41 @@ const splitBareUrlCandidate = (raw: string): { url: string; suffix: string; trai
   return { url: withoutTrailing, suffix: '', trailing };
 };
 
-const findMarkdownLinkEnd = (text: string, start: number): number | null => {
-  let cursor = start + 1;
-  while (cursor < text.length) {
-    if (text[cursor] === '\\') {
-      cursor += 2;
-      continue;
-    }
-    if (text[cursor] === ']') break;
-    cursor += 1;
-  }
-  if (text[cursor] !== ']' || text[cursor + 1] !== '(') return null;
+/**
+ * Where each `[label](url)` ends, keyed by the index of its `[`. One pass over the text:
+ * searching again from every `[` froze the app on a message full of brackets.
+ */
+export const findMarkdownLinkEnds = (text: string): ReadonlyMap<number, number> => {
+  const ends = new Map<number, number>();
+  if (!text.includes('](')) return ends;
 
-  cursor += 2;
-  let depth = 0;
-  while (cursor < text.length) {
-    const char = text[cursor];
+  let openLabels: number[] = [];
+  // For every open `(`, the labels it is the url of.
+  const openParens: number[][] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
     if (char === '\\') {
-      cursor += 2;
-      continue;
-    }
-    if (char === '(') {
-      depth += 1;
+      index += 1;
+      if (text[index] === '[') openLabels.push(index);
+    } else if (char === '[') {
+      openLabels.push(index);
+    } else if (char === ']') {
+      if (text[index + 1] === '(') {
+        openParens.push(openLabels);
+        index += 1;
+      }
+      openLabels = [];
+    } else if (char === '(') {
+      openParens.push([]);
     } else if (char === ')') {
-      if (depth === 0) return cursor + 1;
-      depth -= 1;
+      for (const label of openParens.pop() ?? []) ends.set(label, index + 1);
     }
-    cursor += 1;
   }
-  return null;
+  return ends;
 };
 
 const linkBareUrlsInInlineMarkdown = (text: string): string => {
+  const linkEnds = findMarkdownLinkEnds(text);
   let out = '';
   let cursor = 0;
 
@@ -62,8 +65,8 @@ const linkBareUrlsInInlineMarkdown = (text: string): string => {
     const char = text[cursor];
 
     if (char === '[') {
-      const linkEnd = findMarkdownLinkEnd(text, cursor);
-      if (linkEnd !== null) {
+      const linkEnd = linkEnds.get(cursor);
+      if (linkEnd !== undefined) {
         out += text.slice(cursor, linkEnd);
         cursor = linkEnd;
         continue;
