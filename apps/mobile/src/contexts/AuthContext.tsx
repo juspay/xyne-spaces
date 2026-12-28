@@ -76,6 +76,7 @@ import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
 import { clearPickedFiles } from '../components/input-composer/utils/composer-attachments-picker';
 import { clearProfilePictureCache } from '../hooks/useProfilePictureUri';
+import { deleteCacheDirectory } from '../utils/mtlsDiskCache';
 import { clearRecordingMediaCache } from '../services/recordingMediaCache';
 import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
@@ -554,6 +555,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               Image.clearMemoryCache(),
               ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
             ]);
+            deleteCacheDirectory('attachment-download-jobs');
             clearStartupMetricsQueue();
             clearDismissedTwinDrafts();
             clearTranscriptCache();
