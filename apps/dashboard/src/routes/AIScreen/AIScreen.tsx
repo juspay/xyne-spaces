@@ -204,7 +204,13 @@ function WorkspaceAutoOpener({
   return null;
 }
 
-const AIScreen = (): ReactElement => {
+interface AIScreenProps {
+  basePath?: string;
+  sidebar?: ReactNode;
+  emptyState?: (send: (text: string) => void) => ReactNode;
+}
+
+const AIScreen = ({ basePath = 'ai', sidebar, emptyState }: AIScreenProps = {}): ReactElement => {
   const { workspaceId, sessionId: routeSessionId } = useParams<{
     workspaceId?: string;
     sessionId?: string;
@@ -221,8 +227,11 @@ const AIScreen = (): ReactElement => {
   // thread). Reload-keeps-your-chat now comes from the thread being in the URL,
   // and the Library/daily-brief handoff navigates to the thread URL directly.
   const [activeSessionId, setActiveSessionId] = useState(() => sessionFromUrl);
+  // The remembered chat view and session are /ai's (its handoffs read them). An embedding
+  // screen (Meet Bot) neither reads nor writes them, so its `chat/new` is always its landing.
+  const ownsAIStorage = basePath === 'ai';
   const [showChatView, setShowChatView] = useState(() =>
-    sessionFromUrl ? true : sessionStorage.getItem(AI_SHOW_CHAT_VIEW_KEY) === '1',
+    sessionFromUrl ? true : ownsAIStorage && sessionStorage.getItem(AI_SHOW_CHAT_VIEW_KEY) === '1',
   );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [initialQuery, setInitialQuery] = useState<string>('');
@@ -273,8 +282,10 @@ const AIScreen = (): ReactElement => {
     const target = activeSessionId || 'new';
     if ((routeSessionId ?? 'new') === target) return;
     if (!workspaceId) return;
-    void navigate(`/${workspaceId}/ai/chat/${target}${location.search}`, { replace: true });
-  }, [activeSessionId, routeSessionId, workspaceId, location.search, navigate]);
+    void navigate(`/${workspaceId}/${basePath}/chat/${target}${location.search}`, {
+      replace: true,
+    });
+  }, [activeSessionId, routeSessionId, workspaceId, basePath, location.search, navigate]);
 
   // URL → state, for Back/Forward and pasted links.
   const lastSeenUrlSession = useRef(sessionFromUrl);
@@ -299,16 +310,17 @@ const AIScreen = (): ReactElement => {
   }, [sessionFromUrl, activeSessionId, resetAssistant]);
 
   useEffect(() => {
+    if (!ownsAIStorage) return;
     if (activeSessionId) {
       sessionStorage.setItem(AI_ACTIVE_SESSION_KEY, activeSessionId);
     } else {
       sessionStorage.removeItem(AI_ACTIVE_SESSION_KEY);
     }
-  }, [activeSessionId]);
+  }, [activeSessionId, ownsAIStorage]);
 
   useEffect(() => {
-    sessionStorage.setItem(AI_SHOW_CHAT_VIEW_KEY, showChatView ? '1' : '0');
-  }, [showChatView]);
+    if (ownsAIStorage) sessionStorage.setItem(AI_SHOW_CHAT_VIEW_KEY, showChatView ? '1' : '0');
+  }, [showChatView, ownsAIStorage]);
 
   // Prevent completion toast notifications when on the /ai page
   useEffect(() => {
@@ -834,6 +846,7 @@ const AIScreen = (): ReactElement => {
               onExpandWorkspace={expandWorkspace}
               onCloseWorkspace={closeWorkspace}
               workspaceControlsRef={workspaceControlsRef}
+              sidebar={sidebar}
             >
               {isDragging && !showChatView && (
                 <div className='pointer-events-none absolute inset-0 z-50 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-primary/50 bg-background/95 backdrop-blur-xs'>
@@ -901,22 +914,28 @@ const AIScreen = (): ReactElement => {
                     {...{ [ASSISTANT_PANEL_ATTR]: '' }}
                     className='flex w-full max-w-3xl flex-col'
                   >
-                    <AIEmptyState />
-                    <LandingComposerSlot className='mt-16'>
-                      <AIComposer
-                        ref={landingComposerRef}
-                        autoFocus
-                        onSubmit={handleComposerSubmit}
-                        assistant={landingAssistant}
-                        pending={assistant.isRouting}
-                        onAgentChange={handleAgentChange}
-                        showAgentSelector={isV2}
-                        onContextChange={handleContextChange}
-                        anchor='top'
-                        hideDisclaimer
-                        voiceStageHost={landingVoiceHost}
-                      />
-                    </LandingComposerSlot>
+                    {emptyState ? (
+                      emptyState(handleComposerSubmit)
+                    ) : (
+                      <>
+                        <AIEmptyState />
+                        <LandingComposerSlot className='mt-16'>
+                          <AIComposer
+                            ref={landingComposerRef}
+                            autoFocus
+                            onSubmit={handleComposerSubmit}
+                            assistant={landingAssistant}
+                            pending={assistant.isRouting}
+                            onAgentChange={handleAgentChange}
+                            showAgentSelector={isV2}
+                            onContextChange={handleContextChange}
+                            anchor='top'
+                            hideDisclaimer
+                            voiceStageHost={landingVoiceHost}
+                          />
+                        </LandingComposerSlot>
+                      </>
+                    )}
                   </div>
                 </main>
               )}

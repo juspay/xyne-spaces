@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from 'react';
 import { setAskAIAuto } from './useAskAIAuto';
 
 /**
@@ -175,6 +175,13 @@ if (typeof window !== 'undefined') {
   });
 }
 
+/**
+ * The currently selected agent slug and a setter. `null` means the legacy Ask AI tab is active.
+ */
+export const LockedAgentContext = createContext<{ slug: string | null } | undefined>(undefined);
+
+const ignoreAgentChange = (): void => undefined;
+
 export interface UseSelectedAgentReturn {
   /** Currently selected agent slug. `null` means the legacy Ask AI tab is active. */
   selectedAgentSlug: string | null;
@@ -205,5 +212,7 @@ export function useSelectedAgent(): UseSelectedAgentReturn {
     }
   }, []);
 
+  const locked = useContext(LockedAgentContext);
+  if (locked) return { selectedAgentSlug: locked.slug, setSelectedAgentSlug: ignoreAgentChange };
   return { selectedAgentSlug, setSelectedAgentSlug };
 }

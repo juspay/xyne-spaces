@@ -2,6 +2,7 @@ import { createElement, type ComponentType, type ReactElement } from 'react';
 import {
   GraphTrendLine,
   Notebook,
+  GoogleMeet,
   TicketToken,
   FolderDefault,
   Hashtag,
@@ -222,6 +223,13 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
     popout: true,
   },
   {
+    path: '/meet-bot',
+    label: 'Meet Bot',
+    description: 'Meeting notetaker bot',
+    icon: GoogleMeet,
+    popout: true,
+  },
+  {
     path: '/chat/activity',
     label: 'Activity',
     description: 'Notifications: mentions, replies and reactions',
@@ -416,6 +424,7 @@ export const DEFAULT_TOOLBAR_PATHS: string[] = [
   '/ai',
   '/chat/dir',
   '/chat/dm',
+  '/meet-bot',
   '/calls',
   '/recordings',
   '/projects',

@@ -459,6 +459,7 @@ export const ICON_META: IconMeta[] = [
   { component: "Google", name: "google", section: "Apps & Social", category: "apps-social" },
   { component: "GoogleCardboardVr", name: "google-cardboard-vr", section: "AR & VR", category: "ar-vr" },
   { component: "GoogleChrome", name: "google-chrome", section: "Apps & Social", category: "apps-social" },
+  { component: "GoogleMeet", name: "google-meet", section: "Apps & Social", category: "apps-social" },
   { component: "GraduationHat", name: "graduation-hat", section: "General", category: "general" },
   { component: "GraphBarLine", name: "graph-bar-line", section: "Chart & Graph", category: "chart-graph" },
   { component: "GraphBubblehart", name: "graph-bubblehart", section: "Chart & Graph", category: "chart-graph" },

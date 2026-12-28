@@ -446,6 +446,7 @@ export { GodlyWebsite } from "./icons/godly-website.js";
 export { Google } from "./icons/google.js";
 export { GoogleCardboardVr } from "./icons/google-cardboard-vr.js";
 export { GoogleChrome } from "./icons/google-chrome.js";
+export { GoogleMeet } from "./icons/google-meet.js";
 export { GraduationHat } from "./icons/graduation-hat.js";
 export { GraphBarLine } from "./icons/graph-bar-line.js";
 export { GraphBubblehart } from "./icons/graph-bubblehart.js";
