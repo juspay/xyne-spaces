@@ -195,6 +195,22 @@ export const isSafeFlowLink = (href: string): boolean =>
 
 const escapeMarkdownLabel = (value: string): string => value.replace(/[\\[\]]/g, '\\$&');
 
+const EMBEDDED_IMAGE = /^data:image\//i;
+
+/**
+ * A link for a card image on the web: loading it without a tap would tell its host who read
+ * the card and when. Null when the image is embedded in the card, which is safe to draw.
+ */
+export const flowImageLinkMarkdown = (
+  props: Record<string, unknown> | undefined,
+  options: FlowTextNormalizationOptions,
+): string | null => {
+  const src = getUrlProp(props, 'src');
+  if (EMBEDDED_IMAGE.test(src)) return null;
+  const alt = normalizeFlowTextToMarkdown(getStringProp(props, 'alt') || 'Image', options);
+  return isSafeFlowLink(src) ? `[${escapeMarkdownLabel(alt)}](${src})` : alt;
+};
+
 const convertAngleLinksToMarkdown = (text: string): string =>
   text.replace(
     ANGLE_LINK_PATTERN,

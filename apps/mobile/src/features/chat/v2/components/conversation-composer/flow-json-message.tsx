@@ -23,6 +23,7 @@ import { ORDERED_EMOJIS } from '@/src/components/emoji-picker/emoji-picker.data'
 import {
   flowComponentTextToMarkdown,
   flowComponentsToMarkdown,
+  flowImageLinkMarkdown,
   isSafeFlowLink,
   normalizeFlowTextToMarkdown,
   sanitizeFlowUrl,
@@ -823,6 +824,8 @@ const FlowJsonMessageBodyComponent = ({
     if (type === 'image') {
       const src = sanitizeFlowUrl(getStringProp(props, 'src'));
       if (!src) return null;
+      const link = flowImageLinkMarkdown(props, normalizationOptions);
+      if (link !== null) return renderMarkdown(link, key, renderStyle);
       const imageStyle: ImageStyle = {
         width: parseCssLength(props?.['width']) ?? '100%',
         height: parseCssLength(props?.['height']) ?? 160,
