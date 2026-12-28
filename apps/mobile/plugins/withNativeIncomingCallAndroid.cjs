@@ -3539,25 +3539,38 @@ function withNativeIncomingCallAndroid(config) {
           );
         }
 
-        // Security (bug bounty #44): drop forged call extras before anything reads them.
-        if (!/override fun onCreate\(savedInstanceState: Bundle\?\) \{\n\s*CallLaunchGuard\.sanitize\(this, intent\)/.test(contents)) {
+        // Security (bug bounty #44): drop forged call extras before anything reads them, both
+        // when the activity starts and when an intent reaches it while it is already open.
+        // Read the whole method body: other plugins (splash screen, integrity) add lines at the
+        // top of onCreate too, so the guard need not be its first line.
+        const methodBody = (header) => {
+          const start = contents.indexOf(header);
+          if (start < 0) return '';
+          const end = contents.indexOf('\n  }\n', start);
+          return contents.slice(start, end < 0 ? undefined : end);
+        };
+        const ON_CREATE = 'override fun onCreate(savedInstanceState: Bundle?) {';
+        const ON_NEW_INTENT = 'override fun onNewIntent(intent: android.content.Intent) {';
+        const SANITIZE = 'CallLaunchGuard.sanitize(this, intent)';
+        const isGuarded = (header) => methodBody(header).includes(SANITIZE);
+        if (!isGuarded(ON_CREATE)) {
           contents = contents.replace(
             /(override fun onCreate\(savedInstanceState: Bundle\?\) \{\n)/,
             `$1    CallLaunchGuard.sanitize(this, intent)\n`,
           );
         }
-        if (
-          !/override fun onNewIntent\(intent: android\.content\.Intent\) \{\n\s*super\.onNewIntent\(intent\)\n\s*CallLaunchGuard\.sanitize\(this, intent\)/.test(
-            contents,
-          )
-        ) {
+        if (!isGuarded(ON_NEW_INTENT)) {
           contents = contents.replace(
             /(override fun onNewIntent\(intent: android\.content\.Intent\) \{\n\s*super\.onNewIntent\(intent\)\n)/,
             `$1    CallLaunchGuard.sanitize(this, intent)\n`,
           );
         }
-        if (!contents.includes('CallLaunchGuard.sanitize(this, intent)')) {
-          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity`);
+        // Each hook on its own: one in place says nothing about the other.
+        if (!isGuarded(ON_CREATE)) {
+          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity.onCreate`);
+        }
+        if (!isGuarded(ON_NEW_INTENT)) {
+          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity.onNewIntent`);
         }
 
         fs.writeFileSync(mainActivityPath, contents);

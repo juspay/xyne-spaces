@@ -305,4 +305,12 @@ describe('Android incoming-call credential handoff policy', () => {
       assert.match(body, /AuthContextStore\.sessionHeaders\(authToken\)/, name);
     }
   });
+  it('fails the build unless both call launch guard hooks are installed', () => {
+    assert.match(SOURCE, /if \(!isGuarded\(ON_CREATE\)\) \{\n\s*throw new Error/);
+    assert.match(SOURCE, /if \(!isGuarded\(ON_NEW_INTENT\)\) \{\n\s*throw new Error/);
+    assert.doesNotMatch(
+      SOURCE,
+      /contents\.includes\('CallLaunchGuard\.sanitize\(this, intent\)'\)/,
+    );
+  });
 });
