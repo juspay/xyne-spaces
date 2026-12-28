@@ -16,6 +16,7 @@ Checks everything under deployment/ that needs no cloud account and no cluster:
   terraform init -backend=false and terraform validate in every module and stack
   helm lint and helm template for deployment/argocd/root and every addon chart
   bash -n over deployment/scripts/*.sh
+  every helm-charts/charts secretEnv key the platform module's Secrets must hold is written
 
   --terraform-only  only the terraform checks
   --helm-only       only the helm checks
@@ -160,6 +161,8 @@ fi
 for script in "$SCRIPTS_DIR"/*.sh; do
   record "bash -n $(rel "$script")" bash -n "$script"
 done
+
+record "chart secretEnv keys written by modules/platform" python3 -I "$SCRIPTS_DIR/check_chart_secrets.py"
 
 if [ "$FAILED" != "0" ]; then
   printf '\nvalidate: one or more checks failed\n' >&2

@@ -43,8 +43,8 @@ By hand, the constraints are:
 
 ```bash
 openssl rand -base64 24 | tr -d '/+=' | cut -c1-24     # 16+ characters, RDS-safe (postgres_password, redis_auth, zero_admin_password)
-openssl rand -base64 48 | tr -d '/+=' | cut -c1-48     # 32+ characters (jwt_secret, zero_auth_secret, transcription_agent_api_key)
-openssl rand -hex 32                                   # exactly 64 hex characters (encryption_key, claw_auth_encryption_key)
+openssl rand -base64 48 | tr -d '/+=' | cut -c1-48     # 32+ characters (jwt_secret, zero_auth_secret, transcription_agent_api_key, internal_s2s_key)
+openssl rand -hex 32                                   # exactly 64 hex characters (encryption_key, claw_auth_encryption_key, form_field_text_hash_key)
 openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > k.pem   # one per service: *_signing_private_key
 openssl ec -in k.pem -pubout                                                              # its *_signing_public_key
 docker run --rm ghcr.io/juspay/y-sweet:<tag> y-sweet gen-auth --json      # private_key -> ysweet_auth, server_token -> ysweet_server_token
@@ -77,6 +77,8 @@ The y-sweet tag is the `appVersion` of `helm-charts/charts/xyne-ysweet/Chart.yam
 | `claw_auth_encryption_key` | exactly 64 hex | credentials claw-auth stores | `xyne-claw-auth-secrets` |
 | `ysweet_auth`, `ysweet_server_token` | from the same `gen-auth` run | the y-sweet signing key and the token the backend presents | `xyne-ysweet-secrets`, `xyne-backend-secrets` |
 | `transcription_agent_api_key` | 32+ | backend to transcription agent | `xyne-transcription-agent-secrets` |
+| `form_field_text_hash_key` | exactly 64 hex; the backend does not start without it | the key form-field text and Brain ids are hashed under | `xyne-backend-secrets` (`FORM_FIELD_TEXT_HASH_KEY`) |
+| `internal_s2s_key` | 32+ | the `x-s2s-key` other Xyne services present to the backend's internal routes; empty refuses them all | `xyne-backend-secrets` (`INTERNAL_S2S_KEY`) |
 | `google_client_id`, `google_client_secret` | **required**; the backend does not start without them | Google sign-in for the backend | `xyne-backend-secrets` |
 | `litellm_api_key` | optional | claw's model access | `xyne-claw-secrets` |
 | `hindsight_api_key` | optional | claw's key to the Hindsight API | `xyne-claw-secrets` |
@@ -162,7 +164,8 @@ restarts exactly the apps that read it.
 
 Some rotations have consequences beyond a restart: a new `zero_auth_secret` or `jwt_secret` signs
 every user out, and `encryption_key` and `claw_auth_encryption_key` cannot be rotated at all
-without re-encrypting stored data, for which the application has no tooling.
+without re-encrypting stored data, for which the application has no tooling. Nor can
+`form_field_text_hash_key`: stored hashes made under the old key no longer match.
 
 ### Rotating the call encryption master key
 

@@ -43,4 +43,6 @@ app_secrets = {
   ysweet_auth                      = "replace-with-private_key-from-y-sweet-gen-auth"
   ysweet_server_token              = "replace-with-server_token-from-y-sweet-gen-auth"
   transcription_agent_api_key      = "replace-with-32-or-more-random-characters"
+  form_field_text_hash_key         = "replace-with-64-hex-characters"
+  internal_s2s_key                 = "replace-with-32-or-more-random-characters"
 }

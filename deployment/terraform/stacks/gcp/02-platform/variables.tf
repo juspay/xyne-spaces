@@ -170,6 +170,8 @@ variable "app_secrets" {
     ysweet_auth                      = string
     ysweet_server_token              = string
     transcription_agent_api_key      = string
+    form_field_text_hash_key         = string
+    internal_s2s_key                 = string
     litellm_api_key                  = optional(string, "")
     hindsight_api_key                = optional(string, "")
     hindsight_llm_api_key            = optional(string, "")

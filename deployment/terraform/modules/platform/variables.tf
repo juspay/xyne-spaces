@@ -64,6 +64,8 @@ variable "app_secrets" {
     ysweet_auth                      = string
     ysweet_server_token              = string
     transcription_agent_api_key      = string
+    form_field_text_hash_key         = string
+    internal_s2s_key                 = string
     litellm_api_key                  = optional(string, "")
     hindsight_api_key                = optional(string, "")
     hindsight_llm_api_key            = optional(string, "")
@@ -77,14 +79,21 @@ variable "app_secrets" {
     error_message = "encryption_key and claw_auth_encryption_key must be 32 bytes as 64 hex characters."
   }
 
+  # The backend refuses to start without FORM_FIELD_TEXT_HASH_KEY as 64 hex characters (apps/backend/src/config/env.ts).
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.app_secrets.form_field_text_hash_key))
+    error_message = "form_field_text_hash_key must be 32 bytes as 64 hex characters."
+  }
+
   validation {
     condition = alltrue([
       length(var.app_secrets.jwt_secret) >= 32,
       length(var.app_secrets.zero_auth_secret) >= 32,
       length(var.app_secrets.zero_admin_password) >= 16,
       length(var.app_secrets.transcription_agent_api_key) >= 32,
+      length(var.app_secrets.internal_s2s_key) >= 32,
     ])
-    error_message = "jwt_secret, zero_auth_secret and transcription_agent_api_key need at least 32 characters; zero_admin_password at least 16."
+    error_message = "jwt_secret, zero_auth_secret, transcription_agent_api_key and internal_s2s_key need at least 32 characters; zero_admin_password at least 16."
   }
 
   validation {

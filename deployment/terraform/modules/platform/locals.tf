@@ -67,6 +67,8 @@ locals {
       JWT_SECRET                     = var.app_secrets.jwt_secret
       ZERO_AUTH_SECRET               = var.app_secrets.zero_auth_secret
       ENCRYPTION_KEY                 = var.app_secrets.encryption_key
+      FORM_FIELD_TEXT_HASH_KEY       = var.app_secrets.form_field_text_hash_key
+      INTERNAL_S2S_KEY               = var.app_secrets.internal_s2s_key
       # Spaces signs its tokens and service assertions with its own key; it holds
       # only the public keys of claw-auth and the claw runtime.
       CLAW_DELEGATION_PRIVATE_KEY = var.app_secrets.spaces_signing_private_key

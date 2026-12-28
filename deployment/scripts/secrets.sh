@@ -271,6 +271,8 @@ platform_secrets() {
   ysweet_auth                 = \"$ysweet_auth\"
   ysweet_server_token         = \"$ysweet_token\"
   transcription_agent_api_key = \"$(rand 48)\"
+  form_field_text_hash_key    = \"$(hex64)\"
+  internal_s2s_key            = \"$(rand 48)\"
   google_client_id            = \"$GOOGLE_ID\"
   google_client_secret        = \"$GOOGLE_SECRET\"
 }"

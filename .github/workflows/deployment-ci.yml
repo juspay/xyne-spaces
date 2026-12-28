@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - deployment/**
+      # A chart's secretEnv must stay in step with the Secrets deployment/ writes (check_chart_secrets.py).
+      - helm-charts/charts/*/values.yaml
       - .github/workflows/deployment-ci.yml
 
 permissions:
