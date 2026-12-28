@@ -1,4 +1,4 @@
-import { memo, useEffect, type ReactElement, type ReactNode } from 'react';
+import { memo, useEffect, useRef, type ReactElement, type ReactNode } from 'react';
 import { Pressable, View, type ViewStyle, type StyleProp } from 'react-native';
 import { SendHorizontal } from 'lucide-react-native';
 
@@ -61,9 +61,17 @@ const SendComponent = ({
     void send();
   };
 
+  const opensScheduleRef = useRef(false);
   const handleLongPress = (): void => {
     if (isEditing || isTwinEditing || !canSend) return;
     void haptics.longPress();
+    opensScheduleRef.current = true;
+  };
+  // Opening blurs the field, which can move this button to another row. Under a finger that loses
+  // the end of the touch, and the first tap in the sheet with it, so it waits for the finger to lift.
+  const handlePressOut = (): void => {
+    if (!opensScheduleRef.current) return;
+    opensScheduleRef.current = false;
     openSchedule();
   };
 
@@ -93,6 +101,7 @@ const SendComponent = ({
         ]}
         onPress={handlePress}
         onLongPress={handleLongPress}
+        onPressOut={handlePressOut}
         delayLongPress={350}
         disabled={!canSend && !hasFailedFile}
         accessibilityRole='button'
