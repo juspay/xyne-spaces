@@ -84,6 +84,15 @@ export function shouldKeepSessionDespiteMtlsHealthFailure(
   return isLikelyOfflineOrTransientNetworkError(health.errorMessage);
 }
 
+/**
+ * The server was reached but closed the connection. It does this to a client certificate it does
+ * not accept, though an unstable network can look the same.
+ */
+export function isConnectionDroppedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /network connection was lost|connection reset|econnreset/i.test(message);
+}
+
 export function isLikelyNetworkErrorFromUnknown(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return isLikelyOfflineOrTransientNetworkError(message);
