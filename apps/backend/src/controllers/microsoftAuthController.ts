@@ -25,6 +25,7 @@ import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
 import { ContractError, controller, type HandlerInput, redirect, type Reply } from '@/framework/api';
+import { assertJsonBody } from '@/utils/assertJsonBody';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
@@ -641,6 +642,7 @@ export class MicrosoftAuthController {
   async exchangeElectron(input: HandlerInput<typeof api.auth.exchangeElectron, Record<never, never>>, reply: Reply) {
     let flowId = 'electron-login';
     const tag = (): string => authTag(flowId);
+    assertJsonBody(input);
 
     try {
       if (!this.oauthClient || !this.userService) {
@@ -1021,6 +1023,7 @@ export class MicrosoftAuthController {
   exchangeMobile = controller(api.authV2.microsoftExchangeMobile, { rateLimit: 'login' }, async (input, reply) => {
     const flowId = 'native-mobile';
     const tag = (): string => authTag(flowId);
+    assertJsonBody(input);
 
     try {
       logger.info(`${tag()} Microsoft OAuth callback received (mobile exchange, native)`);

@@ -55,8 +55,22 @@ export type CustomFieldWritePayload = {
     fieldId: string;
     fieldValue: string;
     value: Prisma.InputJsonValue;
+    /** With a sealed text value (a history import's). */
+    textHash?: string;
   }>;
 };
+
+/**
+ * A sealed form value from an app: a text field keeps it sealed with its textHash; any other
+ * field reads only `short` (at most 20 characters, or without spaces: an option, id or date).
+ */
+export class SealedFormValue {
+  constructor(
+    readonly sealed: UnreadableString,
+    readonly textHash: string | null,
+    readonly short: string | string[] | null,
+  ) {}
+}
 
 /**
  * Resolves each field's latest saved value on a ticket (as a plain string) — used to check
@@ -258,6 +272,63 @@ export const buildCustomFieldWritePayload = async (
   };
 };
 
+/** The board's ticket form fields, by name; empty when it has no form. */
+const boardFields = async (boardId: string) => {
+  const formMapping = await prismaClient.formContextMapping.findFirst({
+    where: { contextId: boardId, contextType: FormContextType.BOARD, entityType: FormEntityType.TICKET },
+    select: { formId: true },
+  });
+  if (!formMapping) return [];
+  return resolveFormFieldDefinitionsForForm(prismaClient, formMapping.formId);
+};
+
+/**
+ * The board's fields whose value is read in part: a choice, number, date or user field. A text field, and a
+ * name the board doesn't have, is read only as a hash.
+ */
+export const readableFieldNames = async (boardId: string): Promise<Set<string>> =>
+  new Set((await boardFields(boardId)).filter(field => field.fieldType !== FormFieldType.STRING).map(field => field.fieldName));
+
+/**
+ * An app's sealed custom fields (the whole object as one sealed JSON string) as
+ * buildPartialCustomFieldWritePayload takes them: split by the board's field names, each with its
+ * facts. A field the object doesn't hold is left out.
+ */
+export const readSealedFormFields = async (
+  input: UnreadableString,
+  boardId: string,
+  workspaceId: string,
+): Promise<Record<string, unknown>> => {
+  const fields = await boardFields(boardId);
+  const names = fields.map(field => field.fieldName);
+  const texts = await splitJsonTexts(input, names, workspaceId, { any: true });
+  const values = texts.map(textValue => ({ textValue }));
+  const isText = fields.map(field => field.fieldType === FormFieldType.STRING);
+  // Two asks: a text field's value is never read, only its hash.
+  const ask = (text: boolean) => values.filter((_, i) => isText[i] === text);
+  const [hashed, read] = await Promise.all([
+    deriveFactsFor('FormEntityValues', ['textValue'], ask(true), { textValue: { textHash: derive.textHash } }, workspaceId),
+    deriveFactsFor(
+      'FormEntityValues',
+      ['textValue'],
+      ask(false),
+      { textValue: { textHash: derive.textHash, shortList: derive.shortList, shortText: derive.shortText, token: derive.token } },
+      workspaceId,
+    ),
+  ]);
+  let nextText = 0;
+  let nextRead = 0;
+  return Object.fromEntries(
+    names.flatMap((name, i) => {
+      const fact = isText[i] ? hashed[nextText++]?.textValue : read[nextRead++]?.textValue;
+      // No textHash: blank, so the object didn't hold the field.
+      if (!fact?.textHash) return [];
+      const short = 'token' in fact ? (fact.shortList ?? fact.shortText ?? fact.token ?? null) : null;
+      return [[name, new SealedFormValue(texts[i], fact.textHash, short)]];
+    }),
+  );
+};
+
 /**
  * Partial variant used by update flows: only the provided fields are written,
  * and per-field problems are collected into `validationErrors` instead of
@@ -344,8 +415,22 @@ export const buildPartialCustomFieldWritePayload = async (
       continue;
     }
 
+    if (rawValue instanceof SealedFormValue && field.fieldType === FormFieldType.STRING) {
+      // No textHash means the text is blank.
+      if (rawValue.textHash) {
+        fieldValues.push({
+          fieldName,
+          fieldId: field.id,
+          fieldValue: '',
+          value: rawValue.sealed as unknown as Prisma.InputJsonValue,
+          textHash: rawValue.textHash,
+        });
+      }
+      continue;
+    }
+
     try {
-      const normalized = normalizeCustomFieldValue(field, rawValue);
+      const normalized = normalizeCustomFieldValue(field, rawValue instanceof SealedFormValue ? rawValue.short : rawValue);
       const fieldValue = {
         fieldName,
         fieldId: field.id,
@@ -709,6 +794,7 @@ export const syncCustomFieldValues = async (
         version: currentVersion,
         fieldType: assertFormFieldType(definitions.get(fieldValue.fieldId)?.fieldType, fieldValue.fieldId),
         value: fieldValue.value,
+        textHash: fieldValue.textHash,
         updatedAt: new Date(),
       });
 

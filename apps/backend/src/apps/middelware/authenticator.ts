@@ -2,7 +2,6 @@ import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { decrypt } from '@/services/encryptionService';
 import jwt from 'jsonwebtoken';
 import { UserType } from '@xyne/shared';
 import { CLAW_TRANSIT_LANE_HEADER, clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
@@ -15,6 +14,7 @@ import {
 } from '@/bypassAcl/requestAuthServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
+import { verifyAppToken } from '@/services/encryption/appSecret';
 
 const TokenPayloadSchema = z.object({
   appId: z.string().min(1, 'appId is required').trim(),
@@ -114,21 +114,15 @@ export async function authenticateApp(
         return;
       }
 
-      // 4. Decrypt the APP-LEVEL signing secret and VERIFY the JWT — this is the actual auth check
+      // 4. VERIFY the JWT against the APP-LEVEL signing secret — this is the actual auth check
       const app = await findAppForAppTokenData(scope, tokenResult.data.appId);
       if (!app?.signingSecret) {
         logger.warn('[APP-AUTH] App signing secret missing');
         sendError(res, 401);
         return;
       }
-      const signingSecret = decrypt(app.signingSecret);
-
-      let verified: unknown;
-      try {
-        verified = jwt.verify(jwtToken, signingSecret, {
-          algorithms: ['HS256'],  // Restrict to expected algorithm — prevents algorithm confusion attacks
-        });
-      } catch (error) {
+      const verified = await verifyAppToken(app, jwtToken);
+      if (!verified) {
         logger.warn('[APP-AUTH] JWT verification failed');
         sendError(res, 401);
         return;

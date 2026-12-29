@@ -290,7 +290,6 @@ import {
   emailDemergeController,
   encryptionManifest,
   endCallForAll,
-  executeBot,
   executeFlowAction,
   facebookOAuthCallback,
   facebookOAuthStart,
@@ -450,8 +449,6 @@ import {
   microsoftAuthController,
   microsoftCalendarWebhook,
   microsoftCallback,
-  migrateToSharedSub,
-  // multiPullRequestController,
   muteAllParticipants,
   muteParticipant,
   myAffinity,
@@ -671,7 +668,6 @@ import {
   telephonySoftphone,
   telephonySubscribe,
   testAuthController,
-  testConnection,
   testFixturesController,
   TicketMigrationController,
   ticketReportController,
@@ -764,7 +760,6 @@ import {
   uploadBotPicture,
   dispatchChannelCommand,
   putFetchConfig,
-  testFetchConfig,
   cancelAppCall,
   getCallSummary,
   getCallTranscript,
@@ -927,6 +922,8 @@ import {
  * checks, and whether the test and SDK routes are mounted at all. A missing route, an extra one,
  * or a controller made for another route is a type error. Mounted once at startup (app.ts).
  */
+import { approve as approveConnection } from './connect-approvals/connect-approvals.controller';
+
 export const routes = implement(api, {
   apps: {
     chat: {
@@ -1062,7 +1059,6 @@ export const routes = implement(api, {
       fetchConfig: getFetchConfig,
       fetchConfigDelete: deleteFetchConfig,
       fetchConfigSet: putFetchConfig,
-      fetchConfigTest: testFetchConfig,
     },
     incomingWebhooks: {
       create: createIncomingWebhook,
@@ -1104,8 +1100,6 @@ export const routes = implement(api, {
     delete: deleteEmoji,
   },
   analytics: group({ checks: { workspace: analyticsWorkspace(), acl: routeAcl(), analytics: resourceAccess('ANALYTICS', AccessType.ADMIN) } }, {
-    // Disabled (unused route)
-    // multiPullRequests: multiPullRequestController.getAllPullRequests,
     messagesExchanged,
     activeUsers,
     currentActiveUsers,
@@ -1227,6 +1221,9 @@ export const routes = implement(api, {
     switched,
     regenerate,
   },
+  connectApprovals: {
+    approve: approveConnection,
+  },
   health: {
     health,
     details: healthDetails,
@@ -1245,7 +1242,6 @@ export const routes = implement(api, {
     list: listBots,
     get: getBot,
     chat: chatWithBot,
-    execute: executeBot,
   },
   zero: {
     push: zeroPush,
@@ -1493,7 +1489,6 @@ export const routes = implement(api, {
     },
     google: {
       seedSyncCursors,
-      migrateToSharedSub,
       connectInit,
       connect,
       connectWorkspaceInit,
@@ -1672,7 +1667,6 @@ export const routes = implement(api, {
   commitsAnalyze: {
     latestDeployed,
     repos,
-    testConnection,
   },
   customInstruction: {
     get: getCustomInstruction,

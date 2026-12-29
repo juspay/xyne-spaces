@@ -288,7 +288,7 @@ export const findOrCreateApp = async (
       orgId: targetWorkspace.orgId,
       scope: 'ORG',
       version: 1,
-      signingSecret: encrypt(crypto.randomBytes(32).toString('hex')),
+      signingSecret: crypto.randomBytes(32).toString('hex'),
       createdAt: now,
       updatedAt: now,
     },

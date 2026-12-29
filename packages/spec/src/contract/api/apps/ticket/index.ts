@@ -1,6 +1,7 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { derive } from '../../../../core/extractors.js';
+import { unreadableJson, unreadableString } from '../../../../core/unreadable-string.js';
 import { TicketPriority, TicketStatusV2 } from '../../../enums.js';
 
 /**
@@ -127,18 +128,19 @@ const createEmailTicketBody = z.object({
 
 /**
  * appDeskInbound's body, JSON or multipart (`files`; `thumbnails` are accepted and ignored).
- * `additionalFormFields` may come as a JSON string (multipart): the handler parses it, and a string
- * that is not JSON drops the fields with a validation error in the answer instead of a 400.
+ * `subject`, `body` and the form values are sealed: the handler decides on facts.
+ * A multipart `additionalFormFields` that is not a JSON object answers a validation error, not a 400.
  */
 const appDeskInboundBody = z.object({
   channelId: z.string().min(1, 'channelId is required').trim(),
   threadId: z.string().min(1, 'threadId is required').trim(),
   externalId: z.string().min(1).trim().optional(),
-  subject: z.string().min(1, 'subject is required').trim(),
-  body: z.string().trim().optional(),
+  subject: unreadableString(z.string().trim().min(1, 'subject is required')),
+  body: unreadableString(z.string().trim()).optional(),
   senderName: z.string().trim().optional(),
   senderEmail: z.string().email('senderEmail must be a valid email when provided').trim().optional(),
-  additionalFormFields: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  // The whole object, sealed as one JSON string (JSON and multipart alike).
+  additionalFormFields: unreadableJson(z.record(z.string(), z.unknown())).optional(),
   timestamp: z.string().datetime({ offset: true, message: 'timestamp must be an ISO 8601 timestamp' }).optional(),
   assignedToEmail: z.string().email('Invalid email format').trim().optional(),
   assignedUserGroupAlias: z.string().trim().optional(),
@@ -339,6 +341,11 @@ export const ticket = route('/ticket', {
     method: 'POST',
     path: '/appDeskInbound',
     body: appDeskInboundBody,
+    sourceToDerived: {
+      subject: { subjectPriority: derive.subjectPriority },
+      body: { meetLinks: derive.meetLinks },
+      additionalFormFields: {},
+    },
     response: z.object({
       ticketId: z.string().optional(),
       xyneId: z.string().optional(),
