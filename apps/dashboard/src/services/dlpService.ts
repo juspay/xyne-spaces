@@ -3,9 +3,11 @@
 //
 // A revealed value is returned to the caller and kept nowhere else: nothing here caches, logs
 // or stores a token or a value.
-import { isAxiosError } from 'axios';
 import { parseDlpToken } from '@xyne/shared';
 import { apiInstance } from './clients/apiClient';
+import { dlpErrorCode, dlpErrorStatus } from './dlpError';
+
+export { dlpErrorCode };
 
 export type DlpRevealResult =
   | { status: 'revealed'; value: string }
@@ -40,10 +42,11 @@ export const revealDlpToken = async (token: string): Promise<DlpRevealResult> =>
       ? { status: 'revealed', value: result.value }
       : { status: 'denied' };
   } catch (error) {
-    if (isAxiosError(error) && error.response?.status === 429) {
+    const status = dlpErrorStatus(error);
+    if (status === 429) {
       return { status: 'rate_limited' };
     }
-    if (isAxiosError(error) && error.response?.status === 403) {
+    if (status === 403) {
       return { status: 'denied' };
     }
     return { status: 'unavailable' };
@@ -148,15 +151,6 @@ export const createDlpGrant = async (input: CreateDlpGrantInput): Promise<DlpGra
 
 export const revokeDlpGrant = async (grantId: string): Promise<void> => {
   await apiInstance.delete(`/dlp/grants/${encodeURIComponent(grantId)}`);
-};
-
-/** The `code` of an API error body (`GRANT_EXISTS`, `CANNOT_SHARE`, …), if it has one. */
-export const dlpErrorCode = (error: unknown): string | undefined => {
-  if (!isAxiosError(error)) {
-    return undefined;
-  }
-  const code = (error.response?.data as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' ? code : undefined;
 };
 
 export interface DlpAuditRow {
@@ -276,10 +270,7 @@ const postAccessRequest = async (
     });
     return response.data;
   } catch (error) {
-    return accessRequestErrorOutcome(
-      isAxiosError(error) ? error.response?.status : undefined,
-      dlpErrorCode(error),
-    );
+    return accessRequestErrorOutcome(dlpErrorStatus(error), dlpErrorCode(error));
   }
 };
 

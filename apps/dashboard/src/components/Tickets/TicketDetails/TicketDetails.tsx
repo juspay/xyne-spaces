@@ -2260,6 +2260,24 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     [zero, trackDetailsOutcome],
   );
 
+  // Sends a title once. `lastSentTitleRef` stops the same title being sent twice (the debounce and
+  // then blur or Enter). A save that fails must not count as sent, or a retry with the same title
+  // would send nothing: the ref goes back to the stored title, unless a newer title was sent since.
+  const sendTitle = useCallback(
+    (ticketId: string, title: string): void => {
+      lastSentTitleRef.current = title;
+      void applyTicketUpdate(
+        { id: ticketId, title, updatedAt: Date.now() },
+        'Failed to update title',
+      ).then(saved => {
+        if (!saved && lastSentTitleRef.current === title) {
+          lastSentTitleRef.current = (ticketRef.current?.title ?? '').trim();
+        }
+      });
+    },
+    [applyTicketUpdate],
+  );
+
   // Debounced auto-save while editing — persist the title as the user types
   // rather than only on blur/exit. The blur/Enter handler still flushes an
   // immediate save; leaving edit mode flips `editingTitle`, whose cleanup clears
@@ -2271,15 +2289,9 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     const trimmed = titleValue.trim();
     if (!trimmed || trimmed === lastSentTitleRef.current) return;
     const ticketId = ticket.id;
-    const timeoutId = setTimeout(() => {
-      lastSentTitleRef.current = trimmed;
-      void applyTicketUpdate(
-        { id: ticketId, title: trimmed, updatedAt: Date.now() },
-        'Failed to update title',
-      );
-    }, FIELD_AUTOSAVE_DEBOUNCE_MS);
+    const timeoutId = setTimeout(() => sendTitle(ticketId, trimmed), FIELD_AUTOSAVE_DEBOUNCE_MS);
     return (): void => clearTimeout(timeoutId);
-  }, [titleValue, editingTitle, isEmailDeskTicket, ticket, applyTicketUpdate]);
+  }, [titleValue, editingTitle, isEmailDeskTicket, ticket, sendTitle]);
 
   // Auto-focus tag input when dropdown opens
   useEffect(() => {
@@ -2598,7 +2610,6 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
     }
     const trimmedTitle = titleValue.trim();
     if (trimmedTitle && trimmedTitle !== lastSentTitleRef.current) {
-      if (!isEmailDeskTicket) lastSentTitleRef.current = trimmedTitle;
       if (isEmailDeskTicket) {
         const newTitle = titleValue.trim();
         setPendingTitleValue(newTitle);
@@ -2606,14 +2617,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
         setTimeout(() => setShowTitleChangeConfirmDialog(true), 0);
         return;
       }
-      void applyTicketUpdate(
-        {
-          id: ticket.id,
-          title: titleValue.trim(),
-          updatedAt: Date.now(),
-        },
-        'Failed to update title',
-      );
+      sendTitle(ticket.id, trimmedTitle);
     }
     setEditingTitle(false);
   };

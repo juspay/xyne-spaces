@@ -125,3 +125,11 @@ export function registerRequestAccessHost(listener: Listener): () => void {
     }
   };
 }
+
+/**
+ * Whether an element sits inside a `<button>`. A chip there shows no control of its own: a
+ * control inside a button is not valid HTML, and its click or key press can act on the button.
+ */
+export const sitsInsideButton = (
+  element: { parentElement: { closest(selector: string): unknown } | null } | null,
+): boolean => Boolean(element?.parentElement?.closest('button'));

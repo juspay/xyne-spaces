@@ -8,6 +8,7 @@ import {
   requestAccessSubject,
   requestOutcomeView,
   requestReasonProblem,
+  sitsInsideButton,
 } from './requestAccess';
 
 const token = (type: string, origin: string): string =>
@@ -107,5 +108,23 @@ describe('opening the form from outside a chip', () => {
     expect(listener).toHaveBeenCalledTimes(1);
     unregister();
     expect(openRequestAccess(token('PHONE', 'email'))).toBe(false);
+  });
+});
+
+describe('sitsInsideButton', () => {
+  const inside = (found: unknown): { parentElement: { closest(selector: string): unknown } } => ({
+    parentElement: {
+      closest: (selector: string): unknown => (selector === 'button' ? found : null),
+    },
+  });
+
+  it('is true only when an ancestor is a button', () => {
+    expect(sitsInsideButton(inside({}))).toBe(true);
+    expect(sitsInsideButton(inside(null))).toBe(false);
+  });
+
+  it('is false for an element not on the page yet', () => {
+    expect(sitsInsideButton(null)).toBe(false);
+    expect(sitsInsideButton({ parentElement: null })).toBe(false);
   });
 });

@@ -53,6 +53,20 @@ export const DlpTokenNode = Node.create({
   renderText({ node }) {
     return dlpPlaceholder(String(node.attrs['type'] ?? ''));
   },
+
+  // What the editor draws on the page: the chip with no token on it. The token stays in the
+  // editor's document and is written only by `renderHTML` above (the saved HTML and a copy), so
+  // nothing that reads the page (session replay records element attributes) can pick it up.
+  addNodeView() {
+    return ({ node }) => {
+      const type = String(node.attrs['type'] ?? '');
+      const dom = document.createElement('span');
+      dom.setAttribute('data-dlp-chip', '');
+      dom.setAttribute('data-dlp-type', type);
+      dom.textContent = dlpPlaceholder(type);
+      return { dom };
+    };
+  },
 });
 
 /** A removed card number: only the last four digits were kept. */

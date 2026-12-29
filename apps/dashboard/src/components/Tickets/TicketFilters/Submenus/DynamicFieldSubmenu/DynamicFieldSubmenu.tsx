@@ -206,11 +206,14 @@ export const DynamicFieldSubmenu = ({
       let value = typedValue;
       if (fieldType === FormFieldType.STRING) {
         const results = await getFormFieldFingerprints(fieldId, [typedValue]).catch(() => null);
-        if (!results) {
+        // An answer with no result for the value is a failed lookup too: nothing says the text
+        // is safe to keep.
+        const result = results?.[0];
+        if (!result || typeof result.fingerprint !== 'string') {
           toast.error('The filter could not be added. Try again.');
           return;
         }
-        if (results[0]?.pii) value = results[0].fingerprint;
+        if (result.pii) value = result.fingerprint;
       }
       onChange([...new Set([...selectedValues, value])]);
       setSearchQuery('');
