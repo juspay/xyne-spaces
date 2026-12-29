@@ -144,12 +144,11 @@ export class AppDeskService {
       threadId,
       externalId: externalMessageId,
       installedAppId,
-      webhookUrl: installedApp?.webhookUrl ?? null,
+      hasWebhook: Boolean(installedApp?.webhookUrl),
       outboundConfigured,
       webhookConfigured,
       ticketId: ticket?.id,
       replierUserId: userId,
-      replierName,
       attachmentCount: attachments.length,
     });
 

@@ -679,7 +679,6 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
             {canvasId && isCommentsOpen && (
               <CanvasCommentsPanel
                 canvasId={canvasId}
-                canvasTitle={_canvasTitle}
                 channelId={channelId}
                 activeBlockId={activeCommentBlockId}
                 activeThreadId={activeCommentThreadId}
@@ -698,7 +697,6 @@ export const CanvasEditor = forwardRef<CanvasEditorRef, CanvasEditorProps>(
           {canvasId && inlineCommentThread && (
             <CanvasInlineCommentThread
               canvasId={canvasId}
-              canvasTitle={_canvasTitle}
               channelId={channelId}
               {...(inlineCommentThread.mode === 'thread' && {
                 thread: inlineCommentThread.thread,

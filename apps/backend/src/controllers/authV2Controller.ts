@@ -1172,7 +1172,17 @@ export class AuthV2Controller {
       }
 
       // Revoke the device's org-scoped auth session (by sid and/or member + device) and clear xs.
-      await authSessionService.revokeOnLogout(input, reply, { orgMemberId: input.user?.memberId, sessionId });
+      const ended = await authSessionService.revokeOnLogout(input, reply, { orgMemberId: input.user?.memberId, sessionId });
+
+      // The session row is still active, so its refresh token still works: never answer that the logout is done.
+      // Nothing was marked or cleared, so the retry the answer asks for can still name it by its sid and end it.
+      if (!ended) {
+        logger.error(`[${requestId}] Logout did not complete: the auth session could not be revoked`);
+        if (input.headers.accept?.includes('application/json')) {
+          throw new ContractError(503, { error: 'Logout did not complete', message: 'Please sign out again' });
+        }
+        return redirect(`${getFrontendUrl(input)}?error=logout_failed`);
+      }
 
       // Clear all workspace JWT cookies and the last-workspace pointer (session is now global)
       clearAccessCookies(input, reply);

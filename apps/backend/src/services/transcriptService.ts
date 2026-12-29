@@ -697,7 +697,20 @@ export class TranscriptService {
     return this.transcriptStorage.fileExists(this.sealedTranscriptPath(await sealedTranscriptSourceId(callId)));
   }
 
+  /** With transcript sealing on, a readable .jsonl is refused unless the call started before TRANSCRIPT_SEALING_SINCE. */
+  async readableTranscriptRefused(callId: string): Promise<boolean> {
+    if (!config.internal.transcriptSealingEnabled) return false;
+    const since = config.internal.transcriptSealingSince;
+    if (since) {
+      const call = await repositories.calls.findByExternalId(callId);
+      if (call && call.startedAt < since) return false;
+    }
+    logger.error('readable_transcript_refused', { callId: callId.replace(/[\r\n]/g, ' '), reason: 'transcript_sealing_enabled' });
+    return true;
+  }
+
   async retrieveTranscript(callId: string): Promise<string | null> {
+    if (await this.readableTranscriptRefused(callId)) return null;
     const storagePath = `transcriptions/${callId}.jsonl`;
     try {
       logger.info(`[${callId}] transcript_fetch_started`, { path: storagePath });
@@ -1925,10 +1938,13 @@ export class TranscriptService {
       }
 
       // A sealed transcript: compare the header's count with what was last processed.
-      const sealed = await this.loadSealedTranscript(callId).catch((error) => {
+      let sealed: SealedTranscript | null;
+      try {
+        sealed = await this.loadSealedTranscript(callId);
+      } catch (error) {
         logger.error(`[${callId}] transcript_reconcile_retrieve_failed`, { error, transcript: 'sealed' });
-        return null;
-      });
+        return;
+      }
       if (sealed) {
         const processed = sealedEntryCountProcessed(await repositories.calls.findByExternalId(callId));
         if (sealed.stats.entryCount <= processed) {
@@ -2306,6 +2322,7 @@ export class TranscriptService {
         await this.processSealedTranscript(call, callMessage.conversationId, messageId, sealedTranscript);
         return;
       }
+      if (await this.readableTranscriptRefused(callId)) return;
 
       // First, process the transcript (existing functionality)
       // Wrap individually so a GCS/DB failure here produces a stage-labelled log rather

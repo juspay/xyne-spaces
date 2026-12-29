@@ -174,7 +174,7 @@ export class EmailAuthController {
         });
       }
 
-      logger.info(`${tag()} Email auth success for: ${normalizedEmail}`);
+      logger.info(`${tag()} Email auth success for member: ${orgMember.memberId}`);
 
       // Password is correct — clear the counters so a later network/DB failure doesn't
       // leave the user locked out.
@@ -232,7 +232,7 @@ export class EmailAuthController {
           },
         );
 
-        logger.info(`${tag()} Email login succeeded (outcome=pending_invitation, invitationId=${pendingInvitation.invitationId})`);
+        logger.info(`${tag()} Email login succeeded (outcome=pending_invitation)`);
         reply.status(200);
         return {
           success: true,

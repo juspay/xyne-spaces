@@ -23,7 +23,6 @@ export type BookmarkReminderRecord = {
   conversationId?: string;
   enabled?: boolean;
   initialMessageId?: string;
-  messagePreview?: string;
   remindAt?: string;
   senderName?: string;
   status?: string;
@@ -69,7 +68,6 @@ const REMINDER_STRING_FIELDS = [
   'channelScopeType',
   'conversationId',
   'initialMessageId',
-  'messagePreview',
   'remindAt',
   'senderName',
   'status',
@@ -102,9 +100,6 @@ export const readReminderRecord = (metadata: unknown): BookmarkReminderRecord | 
         break;
       case 'initialMessageId':
         out.initialMessageId = value;
-        break;
-      case 'messagePreview':
-        out.messagePreview = value;
         break;
       case 'remindAt':
         out.remindAt = value;

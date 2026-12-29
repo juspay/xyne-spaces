@@ -13,7 +13,7 @@ const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest
 
 jest.mock('@/bypassAcl/transactions/authSessionStore', () => store);
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ deleteTransitClientKeys }) }));
-jest.mock('@/services/redisService', () => ({ redisService: { set: redisSet, get: jest.fn() } }));
+jest.mock('@/services/redisService', () => ({ redisService: { set: redisSet, get: jest.fn(), publishAuthSessionsRevoked: jest.fn(async () => undefined) } }));
 const ysweetCloseSessions = jest.fn(async () => undefined);
 jest.mock('@/utils/ysweetUtils', () => ({
   YSweetHttpError: class extends Error {},
@@ -159,9 +159,19 @@ describe('revoking sessions deletes their transit keys', () => {
     store.revokeActiveAuthSessionsTx.mockResolvedValue(revoked);
     deleteTransitClientKeys.mockRejectedValue(new Error('unavailable'));
     const reply = res() as unknown as { clearCookie: jest.Mock };
-    await expect(authSessionService.revokeOnLogout(req(), reply as never, { orgMemberId: 'm-1' })).resolves.toBeUndefined();
+    await expect(authSessionService.revokeOnLogout(req(), reply as never, { orgMemberId: 'm-1' })).resolves.toBe(true);
     expect(reply.clearCookie).toHaveBeenCalled();
     expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('revokeOnLogout answers false when the session row cannot be revoked, after retries', async () => {
+    store.revokeActiveAuthSessionsTx.mockRejectedValue(new Error('db down'));
+    const reply = res() as unknown as { clearCookie: jest.Mock };
+    await expect(authSessionService.revokeOnLogout(req(), reply as never, { orgMemberId: 'm-1', sessionId: 's-token' })).resolves.toBe(false);
+    expect(store.revokeActiveAuthSessionsTx).toHaveBeenCalledTimes(3);
+    // Nothing is marked or cleared, so the retried sign-out can still name the session.
+    expect(redisSet).not.toHaveBeenCalled();
+    expect(reply.clearCookie).not.toHaveBeenCalled();
   });
 
   it('skips the delete when nothing was revoked', async () => {

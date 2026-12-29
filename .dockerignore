@@ -21,10 +21,10 @@ build
 .next
 out
 
-# Environment files
-.env.local
-.env.*.local
-.env
+# Environment files, at any depth (apps/backend/.env.local too)
+**/.env.local
+**/.env.*.local
+**/.env
 
 # IDE
 .vscode

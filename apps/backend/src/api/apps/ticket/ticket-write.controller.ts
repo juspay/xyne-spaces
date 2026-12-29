@@ -185,6 +185,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
       eta: etaString,
       ticketType,
       dynamicFields,
+      textFields,
     } = body;
 
     const userId = user!.id;
@@ -218,7 +219,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
 
     let customFieldValues: CustomFieldWritePayload | undefined;
     try {
-      customFieldValues = await buildCustomFieldWritePayload(boardId, user!.workspaceId!, dynamicFields);
+      customFieldValues = await buildCustomFieldWritePayload(boardId, user!.workspaceId!, dynamicFields, { textFields });
     } catch (error) {
       throw new ContractError(400, {
         error: error instanceof Error ? error.message : 'Invalid custom field values',
@@ -228,7 +229,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
 
     const duplicateScopeValues: DuplicateScopeFieldValue[] | undefined =
       customFieldValues && customFieldValues.fieldValues.length > 0
-        ? customFieldValues.fieldValues.map(fv => ({ fieldId: fv.fieldId, value: fv.value }))
+        ? customFieldValues.fieldValues.map(fv => ({ fieldId: fv.fieldId, value: fv.value, textHash: fv.textHash }))
         : undefined;
 
     // Resolve channelId from channelName if not provided
@@ -386,6 +387,7 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
       isArchived,
       tags,
       dynamicFields,
+      textFields,
     } = body;
 
     const userId = user!.id;
@@ -495,6 +497,7 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
       customFieldValues = await buildCustomFieldWritePayload(targetBoardId, user!.workspaceId!, dynamicFields, {
         requireAllRequiredFields: false,
         ticketId: ticket.id,
+        textFields,
       });
     } catch (error) {
       throw new ContractError(400, {

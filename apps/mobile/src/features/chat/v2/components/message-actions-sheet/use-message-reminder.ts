@@ -19,7 +19,6 @@ import { haptics } from '@/src/utils/haptics';
 
 import type { MessageActionsTarget } from './message-actions-target';
 import {
-  buildReminderMessagePreview,
   upsertReminderMetadataWithContext,
   type ReminderMetadataContext,
 } from './message-reminder-utils';
@@ -116,10 +115,6 @@ export function useMessageReminder({
       (message.senderId === currentUserId ? 'You' : undefined);
 
     return {
-      messagePreview: buildReminderMessagePreview(
-        message.content,
-        (message.attachments ?? []).length > 0 || !!message.hasAttachment,
-      ),
       conversationId: target.conversationId,
       initialMessageId: message.messageId,
       channelId: target.channelId,

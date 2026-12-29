@@ -1,5 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
+import { derive } from '../../../../core/extractors.js';
 import { z } from 'zod';
 import { claw } from '../claw/index.js';
 
@@ -47,20 +48,13 @@ export const ticketDuplicateCheckBody = z.strictObject({
     .optional(),
 });
 
-/** The new ticket a board is suggested for (ticketBoardSuggestionSchema, was validators/ticketBoardValidator.ts). */
+/**
+ * The new ticket a board is suggested for (ticketBoardSuggestionSchema, was validators/ticketBoardValidator.ts).
+ * `title` and `description` are UnreadableStrings: the handler checks their lengths on facts.
+ */
 export const ticketBoardSuggestionBody = z.strictObject({
-  title: joiTrimmedString({
-    base: 'Title must be a string',
-    required: 'Title is required',
-    empty: 'Title is required',
-    min: [3, 'Title must be at least 3 characters'],
-    max: [500, 'Title must be 500 characters or less'],
-  }),
-  description: joiTrimmedString({
-    base: 'Description must be a string',
-    required: 'Description must be a string',
-    max: [4000, 'Description must be 4000 characters or less'],
-  }).optional(),
+  title: unreadableString(joiTrimmedString({ base: 'Title must be a string', required: 'Title is required' })),
+  description: unreadableString(joiTrimmedString({ base: 'Description must be a string', required: 'Description must be a string' })).optional(),
   projectId: joiTrimmedString({ base: 'Project ID must be a string', required: 'Project ID is required', empty: 'Project ID is required' }),
 });
 
@@ -70,10 +64,13 @@ export const ticketBoardSuggestionBody = z.strictObject({
  */
 const joiDefault = { error: (issue: { input?: unknown }) => (issue.input === undefined ? 'is required' : 'must be a string') };
 
-/** The new ticket the fields are suggested for (ticketFieldSuggestionsSchema, was validators/ticketBoardValidator.ts). */
+/**
+ * The new ticket the fields are suggested for (ticketFieldSuggestionsSchema, was validators/ticketBoardValidator.ts).
+ * `title` and `description` are UnreadableStrings, only put into the prompt.
+ */
 export const ticketFieldSuggestionsBody = z.strictObject({
-  title: z.string(joiDefault),
-  description: z.string(joiDefault).optional(),
+  title: unreadableString(z.string(joiDefault)),
+  description: unreadableString(z.string(joiDefault)).optional(),
   boards: z.array(
     z.strictObject(
       {
@@ -170,6 +167,10 @@ export const actions = route('', {
     method: 'POST',
     path: '/suggest-board',
     body: ticketBoardSuggestionBody,
+    sourceToDerived: {
+      title: { textIsEmpty: derive.textIsEmpty, textLength: derive.textLength },
+      description: { textLength: derive.textLength },
+    },
     response: z.object({
       success: z.literal(true),
       data: z.object({
@@ -187,6 +188,7 @@ export const actions = route('', {
     method: 'POST',
     path: '/suggest-fields',
     body: ticketFieldSuggestionsBody,
+    sourceToDerived: { title: {}, description: {} },
     response: z.object({
       success: z.literal(true),
       data: z.object({

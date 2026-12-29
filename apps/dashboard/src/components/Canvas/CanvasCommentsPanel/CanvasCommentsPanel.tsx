@@ -83,7 +83,6 @@ export interface CanvasCommentAnchor {
 
 interface CanvasCommentsPanelProps {
   canvasId: string;
-  canvasTitle?: string | undefined;
   channelId?: string | undefined;
   activeBlockId: string | null;
   activeThreadId?: string | null | undefined;
@@ -552,7 +551,6 @@ function CanvasCommentThreadSection({
 
 export function CanvasCommentsPanel({
   canvasId,
-  canvasTitle,
   channelId,
   activeBlockId,
   activeAnchor,
@@ -631,7 +629,6 @@ export function CanvasCommentsPanel({
             mentionId,
             blockId,
             commentThreadId,
-            canvasTitle,
             mentionContext: 'comment',
             slackUrl,
           })
@@ -651,7 +648,7 @@ export function CanvasCommentsPanel({
           });
       });
     },
-    [allUsers, canvasId, canvasTitle, onShareCanvas, user?.id],
+    [allUsers, canvasId, onShareCanvas, user?.id],
   );
 
   const selectedTextAnchor =

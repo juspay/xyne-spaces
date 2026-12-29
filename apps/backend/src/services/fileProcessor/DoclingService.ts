@@ -160,7 +160,7 @@ export class DoclingService {
   async processDocument(buffer: Buffer, filename: string): Promise<ProcessingResult> {
     const processUrl = `${this.baseUrl}${this.processEndpoint}`;
     logger.info(`[DoclingService] Processing document at ${processUrl}`, {
-      filename,
+      extension: this.getFileExtension(filename),
       size: buffer.length,
       doOcr: this.doOcr,
     });
@@ -191,7 +191,6 @@ export class DoclingService {
       const data = (await response.json()) as DoclingProcessResponse;
 
       logger.info(`[DoclingService] Document processed successfully`, {
-        filename,
         chunkCount: data.chunks?.length || 0,
         hasOutline: !!data.documentOutline,
       });
@@ -199,7 +198,7 @@ export class DoclingService {
       return this.transformResponse(data, filename);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
-      logger.error(`[DoclingService] Document processing error for ${filename}: ${error}`);
+      logger.error(`[DoclingService] Document processing error (${buffer.length} bytes): ${error}`);
       throw new Error(`Failed to process document with Docling: ${error}`);
     }
   }

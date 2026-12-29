@@ -22,6 +22,14 @@ export interface ExternalLinkMetadata {
 
 const PREVIEW_FIELDS = ['title', 'description', 'siteName', 'image', 'favicon'] as const;
 
+function urlHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return 'invalid-url';
+  }
+}
+
 export interface InternalLinkAttachment {
   id: string;
   entityType: string;
@@ -123,7 +131,7 @@ export class LinkPreviewService {
       const built = await composeSafe({ template: linkPreviewTemplate, inputs: { html, url } }, { workspaceId });
       return built.unchanged ? null : built.value;
     } catch (error: any) {
-      logger.error(`Failed to fetch link preview for ${url}:`, error.message);
+      logger.error(`Failed to fetch link preview (previewMd) for host ${urlHost(url)}:`, error.message);
       const domain = linkPreviewDomainName(url);
       return serializeLinkPreviewMd({ url, title: domain, siteName: domain });
     }
@@ -147,7 +155,7 @@ export class LinkPreviewService {
       });
       return metadata;
     } catch (error: any) {
-      logger.error(`Failed to fetch link preview for ${url}:`, error.message);
+      logger.error(`Failed to fetch link preview (fetchMetadata) for host ${urlHost(url)}:`, error.message);
       // Return minimal metadata on error
       const domain = UnreadableString.make(linkPreviewDomainName(url));
       return { url, title: domain, siteName: domain };

@@ -381,9 +381,11 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   sealedJson: inputs => {
     const root = JSON.parse(JSON.stringify(inputs.skeleton ?? null)) as unknown;
     for (const leaf of inputs.sealed) {
+      // A path walks only the skeleton's own keys: `__proto__` or `constructor` would reach the prototypes every later request shares.
+      if (leaf.path.some(key => key === '__proto__' || key === 'constructor' || key === 'prototype')) throw new Error('sealedJson: path not in skeleton');
       let node = root as Record<string | number, unknown> | null;
       for (const key of leaf.path.slice(0, -1)) {
-        node = (node?.[key] ?? null) as Record<string | number, unknown> | null;
+        node = (node && typeof node === 'object' && Object.hasOwn(node, key) ? node[key] : null) as Record<string | number, unknown> | null;
       }
       if (!node || typeof node !== 'object') throw new Error('sealedJson: path not in skeleton');
       const key = leaf.path[leaf.path.length - 1];

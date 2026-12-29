@@ -630,7 +630,13 @@ class WebSocketService {
       if (!scope) return;
       // Fire and forget - non-blocking
       saveSocketActivityEventData(scope, authoredEvent).catch(error => {
-        logger.error('Error saving activity event from WebSocket:', authoredEvent, error);
+        logger.error('Error saving activity event from WebSocket:', {
+          userId: authoredEvent.user_id,
+          sessionId: authoredEvent.session_id,
+          eventCategory: authoredEvent.event_category,
+          eventName: authoredEvent.event_name,
+          error,
+        });
       });
     });
 

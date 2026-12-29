@@ -5,7 +5,7 @@ import { type ExtractorGroups, EXTRACTORS, TAG_FORMAT_REGEX, type DerivedFacts, 
 import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
 import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
-import { extractAllMentions, extractChannelMentionIds, extractMentionUsernames, stripCodeRegions } from './utils/mentionParser.js';
+import { closedSpans, extractAllMentions, extractChannelMentionIds, extractMentionUsernames, stripCodeRegions } from './utils/mentionParser.js';
 import { keptExtensionOf } from './utils/sdlc.js';
 import { extractPrNumbers, extractPrUrls } from './utils/prRefs.js';
 import { parseSlashCommandArtifactMessage } from './utils/slashCommandArtifact.js';
@@ -237,22 +237,21 @@ export function extractMentions(text: string): ExtractorGroups['mentions'] {
     userIds.add(match[1]);
   }
 
+  const spans = closedSpans(content);
   // User mention spans: data-user-id with data-username (spans missing either are skipped).
-  for (const match of content.matchAll(/<span\b[^>]*\bdata-user-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi)) {
-    const spanTag = match[0];
+  for (const { tag: spanTag } of spans) {
     const userId = spanTag.match(/data-user-id=["']([^"']+)["']/i)?.[1];
     const username = spanTag.match(/data-username=["']([^"']+)["']/i)?.[1];
     if (userId && username) userIds.add(userId);
   }
 
   // <groupid:ID(:alias)> mrkdwn tokens.
-  for (const match of content.matchAll(/<groupid:([\w-]+)(?::([^>]+))?>/g)) {
+  for (const match of content.matchAll(/<groupid:([\w-]+)(?::([^<>]+))?>/g)) {
     groupIds.add(match[1]);
   }
 
   // Group mention spans: data-group-id with data-group-name.
-  for (const match of content.matchAll(/<span\b[^>]*\bdata-group-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi)) {
-    const spanTag = match[0];
+  for (const { tag: spanTag } of spans) {
     const groupId = spanTag.match(/data-group-id=["']([^"']+)["']/i)?.[1];
     const groupName = spanTag.match(/data-group-name=["']([^"']+)["']/i)?.[1];
     if (groupId && groupName) groupIds.add(groupId);
@@ -276,10 +275,13 @@ export function extractMentions(text: string): ExtractorGroups['mentions'] {
 
 /** Same detection as the backend's extractSpecialMentions, without its logging. */
 export function extractSpecialMentionFlags(content: string): { channel: boolean; here: boolean } {
-  let channel =
-    /<span[^>]*class="[^"]*chat-input-special-mention[^"]*"[^>]*data-mention-type="channel"[^>]*>@channel<\/span>/i.test(content);
-  let here =
-    /<span[^>]*class="[^"]*chat-input-special-mention[^"]*"[^>]*data-mention-type="here"[^>]*>@here<\/span>/i.test(content);
+  // A special-mention chip: its tag read on its own, then its text.
+  const chip = (kind: string) =>
+    closedSpans(content).some(
+      ({ tag, text }) => (/\bclass="([^"]*)"/i.exec(tag)?.[1] ?? '').toLowerCase().includes('chat-input-special-mention') && new RegExp(`data-mention-type="${kind}"`, 'i').test(tag) && text.toLowerCase() === `@${kind}`,
+    );
+  let channel = chip('channel');
+  let here = chip('here');
 
   // Plain `@channel`/`@here`, or the FlowJSON broadcast tokens, outside code regions.
   const contentWithoutCode = stripCodeRegions(content);
