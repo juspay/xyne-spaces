@@ -22,7 +22,7 @@
     border-radius: revert-layer;
   }
 
-  [data-workflow-ui] button * {
+  [data-workflow-ui] button > * {
     padding: revert-layer;
   }
 }
