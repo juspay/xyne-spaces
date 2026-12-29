@@ -13,6 +13,7 @@ export const emailReplies = controller(
   api.apps.email.emailReplies,
   {
     checks: { permission: appPermission('email:read'), channel: botChannel({ allowDm: false, source: 'query' }) },
+    parent: { kind: 'conversation', from: 'query.conversationId' },
     invalidRequest: () => new ContractError(400, { error: 'Validation error', code: 'VALIDATION_ERROR', message: 'Invalid query parameters' }),
   },
   async ({ query }) => {
@@ -38,7 +39,7 @@ export const emailReplies = controller(
  */
 export const replyToEmail = controller(
   api.apps.email.reply,
-  { checks: { permission: appPermission('email:write') }, invalidRequest: notAnObject },
+  { checks: { permission: appPermission('email:write') }, invalidRequest: notAnObject, parent: { kind: 'conversation', from: 'params.conversationId' } },
   async ({ params, body, user }) =>
     (await sendReplyAnswer(params.conversationId, body, user)) as RouteResponse<typeof api.apps.email.reply>,
 );

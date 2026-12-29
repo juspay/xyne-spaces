@@ -19,6 +19,8 @@ const ROW_KINDS = {
   collection: { model: 'Collection', idField: 'id' },
   /** A file in a collection. */
   file: { model: 'CollectionItem', idField: 'id' },
+  /** A file attached to a message or ticket. */
+  attachment: { model: 'MessageAttachment', idField: 'id' },
   /** A run of a workflow or automation. */
   workflowRun: { model: 'WorkflowExecution', idField: 'id' },
   /** A workflow or automation rule: its cron schedule and backfills. */
