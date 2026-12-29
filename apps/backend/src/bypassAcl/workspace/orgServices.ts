@@ -71,6 +71,20 @@ export function generateOrgMemberTempPassword(prisma: Db, email: string): Promis
   );
 }
 
+/** An email's org membership record, looked up across every org. */
+export function findOrgMembershipOfEmail(prisma: Db, email: string): Promise<{ orgId: string; leftAt: Date | null } | null> {
+  return inWorkspace(
+    ['OrgMember'],
+    'one email, one organization: the check has to see members of other orgs and removed members',
+    currentWorkspaceScope(),
+    async () =>
+      await prisma.orgMember.findFirst({
+        where: { email: { equals: email.trim(), mode: 'insensitive' } },
+        select: { orgId: true, leftAt: true },
+      }),
+  );
+}
+
 /**
  * Throws OrgMemberLimitError when the org has no free seat for `email` (an existing active
  * member always fits). Counts every seat in the org, not just the caller's own.

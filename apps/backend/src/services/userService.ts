@@ -15,7 +15,7 @@ import { OrgRole,
   AuthProvider,
   ProjectType,
   WorkspaceRole,
-  ChannelRole, WorkspaceJoinRequestStatus } from '@xyne/shared';
+  ChannelRole } from '@xyne/shared';
 import { isOrganizationPolicyError, OrganizationNameTakenError, organizationDomainService } from '@/services/organizationDomainService';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { ensureGeneralChannelForWorkspace } from '@/utils/workspaceGeneralChannel';
@@ -538,6 +538,8 @@ export class UserService {
     authProvider?: string;
   }): Promise<{ user: DbUser; isNewUser: boolean }> {
     try {
+      await organizationDomainService.assertNotRemovedFromOrg(userData.email);
+
       // Try to find existing workspace user by providerUserId (only when available)
       let workspaceUser: DbUser | null = null;
       if (userData.providerUserId) {
@@ -610,20 +612,19 @@ export class UserService {
         }
       });
 
-      // Entry to a workspace comes from an invitation to that workspace, or an approved join
-      // request for it. Holding an account in another workspace of the same organisation is
+      // Entry to a workspace comes only from an invitation to that workspace. Holding an account in another workspace of the same organisation is
       // not itself entry to this one.
       const hasAccess = !!invitation;
-      const approvedJoinRequest = await this.prisma.workspaceJoinRequest.findFirst({
-        where: {
-          workspaceId: userData.workspaceId,
-          email: { equals: userData.email, mode: 'insensitive' },
-          status: WorkspaceJoinRequestStatus.APPROVED,
-        },
-        orderBy: { updatedAt: 'desc' },
-      });
-
-      if (!hasAccess && !approvedJoinRequest) {
+      // Disabled: invitation is the only way to join an organisation and a workspace.
+      // const approvedJoinRequest = await this.prisma.workspaceJoinRequest.findFirst({
+        // where: {
+          // workspaceId: userData.workspaceId,
+          // email: { equals: userData.email, mode: 'insensitive' },
+          // status: WorkspaceJoinRequestStatus.APPROVED,
+        // },
+        // orderBy: { updatedAt: 'desc' },
+      // });
+      if (!hasAccess) {
         throw new Error('User does not have access to this workspace');
       }
 
@@ -631,25 +632,24 @@ export class UserService {
 
       // The org member must belong to this workspace's org. OrgMember.email is unique across orgs,
       // so an email-only lookup can return a member of another org, whose org role would then apply
-      // in this workspace. A member of another org joins through accepting the invitation, which
-      // moves their membership; here they are refused below ("orgMember not found").
-      let orgMember = await this.prisma.orgMember.findFirst({
+      // in this workspace. A member of another org is refused below ("orgMember not found").
+      const orgMember = await this.prisma.orgMember.findFirst({
         where: { orgId: workspace.orgId, email: { equals: userData.email, mode: 'insensitive' } },
         select: { memberId: true }
       });
 
-      if (!orgMember && approvedJoinRequest) {
-        orgMember = await this.prisma.orgMember.create({
-          data: {
-            orgId: workspace.orgId,
-            email: userData.email,
-            role: OrgRole.MEMBER,
-            leftAt: null,
-          },
-          select: { memberId: true },
-        });
-      }
-
+      // Disabled: invitation is the only way to join an organisation and a workspace.
+      // if (!orgMember && approvedJoinRequest) {
+        // orgMember = await this.prisma.orgMember.create({
+          // data: {
+            // orgId: workspace.orgId,
+            // email: userData.email,
+            // role: OrgRole.MEMBER,
+            // leftAt: null,
+          // },
+          // select: { memberId: true },
+        // });
+      // }
       if (!orgMember) {
         throw new Error(`orgMember not found for email ${userData.email}. User must be invited to the organization first.`);
       }
@@ -670,6 +670,14 @@ export class UserService {
           orgMember: { connect: { memberId: orgMember.memberId } },
         }
       });
+
+      // Signing in used the invitation up. A guest's is left open: accepting it is what grants the channel or canvas.
+      if (invitation && invitation.role !== WorkspaceRole.GUEST) {
+        await this.prisma.invitation.updateMany({
+          where: { id: invitation.id, acceptedAt: null },
+          data: { acceptedAt: new Date() },
+        });
+      }
 
       // Grant permissions based on invitation role (fixes V2 auth zero-permissions bug)
       await grantPermissionsForRole(workspaceUser.id, workspaceUser.email, role as WorkspaceRole, userData.workspaceId);
@@ -752,39 +760,24 @@ export class UserService {
         }
       });
 
-      // Step 4: Add/upgrade user as OrgMember first so they can create additional workspaces later.
-      // A COMMUNITY_MEMBER row is the only global OrgMember row public users have before
-      // joining/creating an enterprise workspace. Move that row to the enterprise org.
+      // Step 4: Add the user as OrgMember first so they can create additional workspaces later.
+      // An email belongs to one organization; an existing record is never moved or rewritten.
       const hasCompletedOnboarding = await this.hasCompletedOnboarding(userData.email);
 
       const existingOrgMember = await this.prisma.orgMember.findUnique({
         where: { email: userData.email },
       });
 
-      if (existingOrgMember && existingOrgMember.role !== (OrgRole.COMMUNITY_MEMBER as any)) {
+      if (existingOrgMember) {
         throw new Error(`User ${userData.email} already belongs to an organization`);
       }
 
-      const orgMember = existingOrgMember
-        ? await this.prisma.orgMember.update({
-            where: { memberId: existingOrgMember.memberId },
-            data: {
-              orgId: organization.orgId,
-              role: OrgRole.OWNER,
-              leftAt: null,
-            },
-          })
-        : await this.prisma.orgMember.create({
-            data: {
-              orgId: organization.orgId,
-              email: userData.email,
-              role: OrgRole.OWNER,
-            },
-          });
-      // The password lives only in OrgMemberCredential; keep its orgId in step with the member's new org.
-      await this.prisma.orgMemberCredential.updateMany({
-        where: { memberId: orgMember.memberId },
-        data: { orgId: orgMember.orgId },
+      const orgMember = await this.prisma.orgMember.create({
+        data: {
+          orgId: organization.orgId,
+          email: userData.email,
+          role: OrgRole.OWNER,
+        },
       });
 
       // Step 5: Create workspace user as OWNER

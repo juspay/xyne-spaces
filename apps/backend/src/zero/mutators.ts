@@ -1,4 +1,5 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
+import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
 import { isBrainScope } from '@xyne/brain-core';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
@@ -68,7 +69,7 @@ import {
   SavedConfigContextType,
   SavedConfigVisibility,
   WorkspaceRole,
-  Status,
+  // Status,
   OrgRole,
   DelayedMessageStatus,
   DraftOrigin,
@@ -252,7 +253,7 @@ import {
 import { ensureFlowSkippedStage } from '@/services/flowStageTransitionRecovery';
 import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
-import { getEncryptionProvider } from '@/services/encryption';
+// import { getEncryptionProvider } from '@/services/encryption';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
 import { lockCanvasRow } from '@/bypassAcl/rowLockServices';
@@ -15297,63 +15298,67 @@ export function createMutators(
     },
     org: {
       create: defineContractMutator('org.create',
-        async ({
-          tx,
-          args: { orgId, orgName, orgDescription, workspaceId, workspaceOrgId, memberId, timestamp },
-        }) => {
-          // Organization creation is off unless ENABLE_ORG_CREATION=true.
-          if (!config.enableOrgCreation) throw new Error('Organization creation is disabled');
-          const admin = await tx.run(
-            zql.users
-              .where('id', authData.sub)
-              .where('workspaceId', workspaceId)
-              .where('role', WorkspaceRole.ADMIN)
-              .where('leftAt', 'IS', null)
-              .one(),
-          );
-          if (!admin) throw new Error('Admin access required');
-
-          const existing = await tx.run(
-            zql.organizations
-              .where('name', orgName)
-              .where('status', Status.ACTIVE)
-              .one(),
-          );
-          if (existing) throw new Error('Organization name already exists');
-
-          await getEncryptionProvider().initializeOrg(orgId);
-
-          await tx.mutate.organizations.insert({
-            orgId,
-            name: orgName,
-            description: orgDescription || '',
-            status: Status.ACTIVE,
-            createdBy: authData.sub,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          });
-
-          await tx.mutate.workspace_organizations.insert({
-            id: workspaceOrgId,
-            workspaceId,
-            orgId,
-            role: WorkspaceRole.ADMIN,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          });
-
-          await tx.mutate.org_members.insert({
-            memberId,
-            orgId,
-            email: admin.email,
-            role: OrgRole.OWNER,
-            joinedAt: timestamp,
-            userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
-          });
-
-          const ownerEmail = admin.email;
-          asyncTasks.push(() => syncOrgResourceAdminAccess(orgId, ownerEmail, authData.sub));
+        async () => {
+          throw new Error('Organization creation is disabled');
         },
+        // Disabled: invitation is the only way to join an organisation and a workspace.
+        // async ({
+          // tx,
+          // args: { orgId, orgName, orgDescription, workspaceId, workspaceOrgId, memberId, timestamp },
+        // }) => {
+          // // Organization creation is off unless ENABLE_ORG_CREATION=true.
+          // if (!config.enableOrgCreation) throw new Error('Organization creation is disabled');
+          // const admin = await tx.run(
+            // zql.users
+              // .where('id', authData.sub)
+              // .where('workspaceId', workspaceId)
+              // .where('role', WorkspaceRole.ADMIN)
+              // .where('leftAt', 'IS', null)
+              // .one(),
+          // );
+          // if (!admin) throw new Error('Admin access required');
+
+          // const existing = await tx.run(
+            // zql.organizations
+              // .where('name', orgName)
+              // .where('status', Status.ACTIVE)
+              // .one(),
+          // );
+          // if (existing) throw new Error('Organization name already exists');
+
+          // await getEncryptionProvider().initializeOrg(orgId);
+
+          // await tx.mutate.organizations.insert({
+            // orgId,
+            // name: orgName,
+            // description: orgDescription || '',
+            // status: Status.ACTIVE,
+            // createdBy: authData.sub,
+            // createdAt: timestamp,
+            // updatedAt: timestamp,
+          // });
+
+          // await tx.mutate.workspace_organizations.insert({
+            // id: workspaceOrgId,
+            // workspaceId,
+            // orgId,
+            // role: WorkspaceRole.ADMIN,
+            // createdAt: timestamp,
+            // updatedAt: timestamp,
+          // });
+
+          // await tx.mutate.org_members.insert({
+            // memberId,
+            // orgId,
+            // email: admin.email,
+            // role: OrgRole.OWNER,
+            // joinedAt: timestamp,
+            // userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
+          // });
+
+          // const ownerEmail = admin.email;
+          // asyncTasks.push(() => syncOrgResourceAdminAccess(orgId, ownerEmail, authData.sub));
+        // },
       ),
     },
     workspaceOrg: {
@@ -15462,33 +15467,24 @@ export function createMutators(
     },
     orgMember: {
       add: defineContractMutator('orgMember.add',
-        async ({ tx, args: { memberId, orgId, email, role, timestamp } }) => {
-          // Reactivate a previously soft-deleted membership if one exists
-          const existing = await tx.run(
-            zql.org_members.where('orgId', orgId).where('email', email).one(),
-          );
-          if (existing) {
-            if (existing.leftAt) {
-              await organizationDomainService.assertOrgMemberLimit(orgId, email);
-            }
-            await tx.mutate.org_members.update({
-              memberId: existing.memberId,
-              leftAt: null,
-              joinedAt: timestamp,
-            });
-          } else {
-            await organizationDomainService.assertOrgMemberLimit(orgId, email);
-            await tx.mutate.org_members.insert({
-              memberId,
-              orgId,
-              email,
-              role: role as OrgRole,
-              joinedAt: timestamp,
-              userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
-            });
+        // The only way into an organization. It creates a record; it never changes or revives one.
+        async ({ tx, args: { memberId, orgId, email: rawEmail, role, timestamp } }) => {
+          const email = rawEmail.trim().toLowerCase();
+          if (role === OrgRole.OWNER && authData.orgRole !== OrgRole.OWNER) {
+            throw new Error('Only an owner can add an owner');
           }
+          await organizationDomainService.assertCanAddOrgMember(email, orgId);
+          await organizationDomainService.assertOrgMemberLimit(orgId, email);
+          await tx.mutate.org_members.insert({
+            memberId,
+            orgId,
+            email,
+            role: role as OrgRole,
+            joinedAt: timestamp,
+            userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
+          });
 
-          // The added/reactivated member may already have workspace user rows (matched by email)
+          // The added member may already have workspace user rows (matched by email)
           asyncTasks.push(() => syncOrgResourceAdminAccess(orgId, email, authData.sub));
         },
       ),
@@ -15522,6 +15518,10 @@ export function createMutators(
             zql.users.where('orgMemberId', memberId).where('userType', UserType.USER),
           );
           asyncTasks.push(() => disconnectRemovedUsers(accounts.map(account => account.id)));
+          // Removal ends every login of this member.
+          asyncTasks.push(async () => {
+            await authSessionService.revokeAllForOrgMember(memberId, AuthSessionRevokeReason.ADMIN_REMOVED);
+          });
         },
       ),
     },

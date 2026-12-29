@@ -46,7 +46,7 @@ import {
 import { getFrontendUrl, resolveConfiguredOAuthRedirectUrl, type CookieRequest } from '@/utils/publicUrls';
 import {
   OrganizationDomainConflictError,
-  isOrganizationPolicyError,
+  // isOrganizationPolicyError,
   organizationDomainService,
 } from '@/services/organizationDomainService';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
@@ -1423,147 +1423,148 @@ export class AuthV2Controller {
     }
   });
 
-  /**
-   * Create a new organization and workspace
-   * POST /api/auth/create-org
-   */
-  createOrg = controller(api.auth.createOrg, { rateLimit: 'login' }, async (input, reply) => {
-    try {
-      const { orgName, workspaceName } = input.body as { orgName: string; workspaceName: string };
+  // Disabled: invitation is the only way to join an organisation and a workspace.
+  // /**
+   // * Create a new organization and workspace
+   // * POST /api/auth/create-org
+   // */
+  // createOrg = controller(api.auth.createOrg, { rateLimit: 'login' }, async (input, reply) => {
+    // try {
+      // const { orgName, workspaceName } = input.body as { orgName: string; workspaceName: string };
 
-      // Get pending auth data from cookie
-      const pendingAuthCookie = input.cookies?.[PENDING_AUTH_COOKIE];
-      if (!pendingAuthCookie) {
-        throw new ContractError(401, {
-          error: 'Unauthorized',
-          code: 'PENDING_AUTH_EXPIRED',
-          message: 'Pending auth data not found or expired'
-        });
-      }
+      // // Get pending auth data from cookie
+      // const pendingAuthCookie = input.cookies?.[PENDING_AUTH_COOKIE];
+      // if (!pendingAuthCookie) {
+        // throw new ContractError(401, {
+          // error: 'Unauthorized',
+          // code: 'PENDING_AUTH_EXPIRED',
+          // message: 'Pending auth data not found or expired'
+        // });
+      // }
 
-      const parsedAuth = await this.parsePendingAuthCookie(pendingAuthCookie);
-      if (!parsedAuth) {
-        throw new ContractError(401, {
-          error: 'Invalid auth data',
-          code: 'PENDING_AUTH_EXPIRED',
-          message: 'Pending auth data is corrupted or expired'
-        });
-      }
-      const { oauthUserData, provider, pendingTokenKey } = parsedAuth;
+      // const parsedAuth = await this.parsePendingAuthCookie(pendingAuthCookie);
+      // if (!parsedAuth) {
+        // throw new ContractError(401, {
+          // error: 'Invalid auth data',
+          // code: 'PENDING_AUTH_EXPIRED',
+          // message: 'Pending auth data is corrupted or expired'
+        // });
+      // }
+      // const { oauthUserData, provider, pendingTokenKey } = parsedAuth;
 
-      await orgCreationEnabled()(input);
+      // await orgCreationEnabled()(input);
 
-      if (!oauthUserData?.email) {
-        throw new ContractError(401, {
-          error: 'Invalid auth data',
-          message: 'User data missing from pending auth'
-        });
-      }
+      // if (!oauthUserData?.email) {
+        // throw new ContractError(401, {
+          // error: 'Invalid auth data',
+          // message: 'User data missing from pending auth'
+        // });
+      // }
 
-      logger.info(`[CREATE-ORG] User ${oauthUserData.email} creating org "${orgName}" with workspace "${workspaceName}" via ${provider}`);
+      // logger.info(`[CREATE-ORG] User ${oauthUserData.email} creating org "${orgName}" with workspace "${workspaceName}" via ${provider}`);
 
-      const userData = {
-        providerUserId: (oauthUserData.providerUserId || oauthUserData.googleId)!,
-        email: oauthUserData.email,
-        name: oauthUserData.name,
-        picture: oauthUserData.picture,
-      };
+      // const userData = {
+        // providerUserId: (oauthUserData.providerUserId || oauthUserData.googleId)!,
+        // email: oauthUserData.email,
+        // name: oauthUserData.name,
+        // picture: oauthUserData.picture,
+      // };
 
-      const { organization, workspace, workspaceUser, isNewUser } = await this.userService.createOrganizationWithUser(
-        userData,
-        orgName,
-        workspaceName,
-        provider
-      );
+      // const { organization, workspace, workspaceUser, isNewUser } = await this.userService.createOrganizationWithUser(
+        // userData,
+        // orgName,
+        // workspaceName,
+        // provider
+      // );
 
-      // Check if user is inactive or has left the workspace
-      if (workspaceUser.status === UserStatus.INACTIVE || workspaceUser.leftAt !== null) {
-        throw new ContractError(403, {
-          error: 'User inactive',
-          message: 'Your account has been deactivated or you have left this workspace'
-        });
-      }
+      // // Check if user is inactive or has left the workspace
+      // if (workspaceUser.status === UserStatus.INACTIVE || workspaceUser.leftAt !== null) {
+        // throw new ContractError(403, {
+          // error: 'User inactive',
+          // message: 'Your account has been deactivated or you have left this workspace'
+        // });
+      // }
 
-      // Ensure user presence for workspace-scoped user
-      await this.userService.ensureUserPresence(workspaceUser.id, workspace.id);
-      const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspace.id);
+      // // Ensure user presence for workspace-scoped user
+      // await this.userService.ensureUserPresence(workspaceUser.id, workspace.id);
+      // const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspace.id);
 
-      const workspaceRecord = await getWorkspaceLandingChannelData(workspace.id);
+      // const workspaceRecord = await getWorkspaceLandingChannelData(workspace.id);
 
-      await completeLogin(input, reply, {
-        user: { ...workspaceUser, workspaceId: workspace.id },
-        orgId: organization.orgId,
-        loginMethod: provider as AuthProvider,
-      });
+      // await completeLogin(input, reply, {
+        // user: { ...workspaceUser, workspaceId: workspace.id },
+        // orgId: organization.orgId,
+        // loginMethod: provider as AuthProvider,
+      // });
 
-      const isProduction = config.env === 'production';
-      setOnboardingCookie(reply, isNewUser, {
-        secure: isProduction,
-        sameSite: 'strict' as const,
-        maxAge: 24 * 60 * 60 * 1000,
-      });
+      // const isProduction = config.env === 'production';
+      // setOnboardingCookie(reply, isNewUser, {
+        // secure: isProduction,
+        // sameSite: 'strict' as const,
+        // maxAge: 24 * 60 * 60 * 1000,
+      // });
 
-      // Clear pending auth cookie
-      if (pendingTokenKey) {
-        await redisService.del(
-          `${config.pendingOAuthTokens.redisKeyPrefix}${pendingTokenKey}`,
-        );
-      }
-      reply.clearCookie(PENDING_AUTH_COOKIE, { path: '/' });
+      // // Clear pending auth cookie
+      // if (pendingTokenKey) {
+        // await redisService.del(
+          // `${config.pendingOAuthTokens.redisKeyPrefix}${pendingTokenKey}`,
+        // );
+      // }
+      // reply.clearCookie(PENDING_AUTH_COOKIE, { path: '/' });
 
-      logger.info(`[CREATE-ORG] Created org ${organization.orgId} with workspace ${workspace.id}`);
+      // logger.info(`[CREATE-ORG] Created org ${organization.orgId} with workspace ${workspace.id}`);
 
-      reply.status(201);
-      return {
-        organization: {
-          id: organization.orgId,
-          name: organization.name
-        },
-        workspace: {
-          id: workspace.id,
-          name: workspace.name
-        },
-        user: {
-          id: workspaceUser.id,
-          email: workspaceUser.email,
-          name: workspaceUser.name,
-          picture: workspaceUser.picture,
-          role: workspaceUser.role,
-          workspaceId: workspaceUser.workspaceId
-        },
-        isNewUser,
-        selfDmChannelId,
-        landingChannelId: workspaceRecord?.landingChannelId ?? null,
-      };
+      // reply.status(201);
+      // return {
+        // organization: {
+          // id: organization.orgId,
+          // name: organization.name
+        // },
+        // workspace: {
+          // id: workspace.id,
+          // name: workspace.name
+        // },
+        // user: {
+          // id: workspaceUser.id,
+          // email: workspaceUser.email,
+          // name: workspaceUser.name,
+          // picture: workspaceUser.picture,
+          // role: workspaceUser.role,
+          // workspaceId: workspaceUser.workspaceId
+        // },
+        // isNewUser,
+        // selfDmChannelId,
+        // landingChannelId: workspaceRecord?.landingChannelId ?? null,
+      // };
 
-    } catch (error) {
-      if (error instanceof ContractError) throw error;
-      const deviceKeyRefusal = deviceKeyRequiredAnswer(error);
-      if (deviceKeyRefusal) throw new ContractError(deviceKeyRefusal.status, deviceKeyRefusal.body);
-      logger.error('Error creating organization:', error);
-      if (isOrganizationPolicyError(error)) {
-        throw new ContractError(error.statusCode, {
-          error: error.message,
-          code: error.code,
-          ...(error instanceof Error && 'domain' in error ? { domain: error.domain } : {}),
-          ...(error instanceof Error && 'existingOrg' in error ? { existingOrg: error.existingOrg } : {}),
-        });
-      }
+    // } catch (error) {
+      // if (error instanceof ContractError) throw error;
+      // const deviceKeyRefusal = deviceKeyRequiredAnswer(error);
+      // if (deviceKeyRefusal) throw new ContractError(deviceKeyRefusal.status, deviceKeyRefusal.body);
+      // logger.error('Error creating organization:', error);
+      // if (isOrganizationPolicyError(error)) {
+        // throw new ContractError(error.statusCode, {
+          // error: error.message,
+          // code: error.code,
+          // ...(error instanceof Error && 'domain' in error ? { domain: error.domain } : {}),
+          // ...(error instanceof Error && 'existingOrg' in error ? { existingOrg: error.existingOrg } : {}),
+        // });
+      // }
 
-      const statusCode = (error as Error & { statusCode?: number }).statusCode;
-      if (statusCode) {
-        throw new ContractError(statusCode, {
-          error: 'Failed to create organization',
-          message: error instanceof Error ? error.message : 'Unknown error',
-        });
-      }
+      // const statusCode = (error as Error & { statusCode?: number }).statusCode;
+      // if (statusCode) {
+        // throw new ContractError(statusCode, {
+          // error: 'Failed to create organization',
+          // message: error instanceof Error ? error.message : 'Unknown error',
+        // });
+      // }
 
-      throw new ContractError(500, {
-        error: 'Failed to create organization',
-        message: 'Internal server error'
-      });
-    }
-  });
+      // throw new ContractError(500, {
+        // error: 'Failed to create organization',
+        // message: 'Internal server error'
+      // });
+    // }
+  // });
 
   /**
    * Get all workspaces the authenticated user belongs to (by email)

@@ -176,26 +176,27 @@ export const auth = route('/auth', {
       accessTokenExpiresAt: z.number(),
     }),
   },
-  /** Creates the caller's organization and first workspace from a pending login (when org creation is on). */
-  createOrg: {
-    method: 'POST',
-    path: '/create-org',
-    body: z.object({ orgName: z.string().optional(), workspaceName: z.string().optional() }),
-    cookies,
-    response: z.object({
-      ...createdOrgAndWorkspace,
-      user: z.object({
-        id: z.string(),
-        email: z.string(),
-        name: z.string(),
-        picture: z.string().nullable(),
-        role: z.string(),
-        workspaceId: z.string(),
-      }),
-      isNewUser: z.boolean(),
-      ...landedIn,
-    }),
-  },
+  // Disabled: invitation is the only way to join an organisation and a workspace.
+  // /** Creates the caller's organization and first workspace from a pending login (when org creation is on). */
+  // createOrg: {
+    // method: 'POST',
+    // path: '/create-org',
+    // body: z.object({ orgName: z.string().optional(), workspaceName: z.string().optional() }),
+    // cookies,
+    // response: z.object({
+      // ...createdOrgAndWorkspace,
+      // user: z.object({
+        // id: z.string(),
+        // email: z.string(),
+        // name: z.string(),
+        // picture: z.string().nullable(),
+        // role: z.string(),
+        // workspaceId: z.string(),
+      // }),
+      // isNewUser: z.boolean(),
+      // ...landedIn,
+    // }),
+  // },
   /** The workspaces the caller may switch to. */
   workspaces: { method: 'GET', path: '/workspaces', response: z.object({ workspaces: z.array(workspaceSummary) }) },
   switchWorkspace: {
