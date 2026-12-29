@@ -44,7 +44,7 @@ from livekit.agents.types import NOT_GIVEN
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from events import EventBus
-from config import get_logger
+from config import get_logger, get_secret
 from config.google_credentials import google_stt_available, load_google_key
 from modules.stt_eval import ShadowTranscriber, SttEvalCollector, find_microphone_track
 
@@ -492,7 +492,7 @@ class MultiUserTranscriber:
         # NeuroLink; the URL may be replaced per call from backend feature flags (set_neurolink_base_url).
         # Engine, language, dictionary and correction live in the NeuroLink profile NEUROLINK_STT_MODEL.
         self._neurolink_url: str = (os.getenv("NEUROLINK_STT_URL") or "").strip().rstrip("/")
-        self._neurolink_token: Optional[str] = os.getenv("NEUROLINK_STT_TOKEN") or None
+        self._neurolink_token: Optional[str] = get_secret("NEUROLINK_STT_TOKEN") or None
         self._neurolink_model: str = (os.getenv("NEUROLINK_STT_MODEL") or "").strip()
         self._neurolink_fallback_logged = False
         # NeuroLink sessions only: set while the STT owes no final (see _close_session)
@@ -600,7 +600,7 @@ class MultiUserTranscriber:
         """
         if self._stt_provider == "chutes":
             if self._shared_stt is None or call_type == 'HEADLESS':
-                chutes_api_key = os.getenv("CHUTES_STT_API_KEY")
+                chutes_api_key = get_secret("CHUTES_STT_API_KEY")
                 chutes_base_url = os.getenv("CHUTES_STT_BASE_URL", "https://chutes-whisper-large-v3.chutes.ai")
                 
                 if not chutes_api_key:
