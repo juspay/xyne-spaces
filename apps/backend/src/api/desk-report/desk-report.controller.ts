@@ -3,6 +3,7 @@ import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { normalizeStoragePath } from '@xyne/storage';
 import { config } from '@/config/env';
+import { deskMetricsController } from '@/controllers/deskMetricsController';
 import { db } from '@/database/client';
 import { type AccessCheck, ContractError, controller, stream } from '@/framework/api';
 import { deskReportGenerationService, STUCK_PENDING_HOURS } from '@/services/deskReportGenerationService';
@@ -119,6 +120,42 @@ function trigger(metadata: Record<string, unknown>): { triggeredBy: string | nul
     triggeredByUserId: (metadata['triggeredByUserId'] as string | undefined) ?? null,
   };
 }
+
+/** GET /desk-report/desks: every desk whose reports the caller may read (the desk-insights rule), with where its reports stand. */
+export const deskReportDesks = controller(api.deskReport.desks, async ({ user }) => {
+  try {
+    const { desks } = await deskMetricsController.desksFor(user);
+    const channelIds = desks.map((desk) => desk.channelId);
+    const [enabled, reports] = await Promise.all([
+      db.emailChannelPreference.findMany({
+        where: { channelId: { in: channelIds }, deskReportEnabled: true },
+        select: { channelId: true },
+      }),
+      db.messageAttachment.groupBy({
+        by: ['entityId', 'uploadStatus'],
+        where: { entityType: AttachmentEntityType.DESK_REPORT, entityId: { in: channelIds }, isDeleted: false },
+        _max: { createdAt: true },
+      }),
+    ]);
+    const enabledIds = new Set(enabled.map((row) => row.channelId));
+    const newest = new Map(reports.map((row) => [`${row.entityId}:${row.uploadStatus}`, row._max.createdAt]));
+    const stuckCutoff = Date.now() - STUCK_PENDING_HOURS * 60 * 60 * 1000;
+
+    return {
+      success: true as const,
+      desks: channelIds.map((channelId) => ({
+        channelId,
+        enabled: enabledIds.has(channelId),
+        lastReportAt: newest.get(`${channelId}:${AttachmentUploadStatus.COMPLETED}`)?.toISOString() ?? null,
+        generating: Number(newest.get(`${channelId}:${AttachmentUploadStatus.PENDING}`) ?? 0) >= stuckCutoff,
+      })),
+    };
+  } catch (err) {
+    if (err instanceof ContractError) throw err;
+    logger.error('[DeskReportPanel] listDesks failed', { error: err });
+    throw new ContractError(500, { success: false, error: 'Failed to list desk reports' });
+  }
+});
 
 /** GET /desk-report/:channelId/latest: the latest report's state, and whether the caller may generate one. */
 export const deskReportLatest = controller(api.deskReport.latest, { checks: { desk: deskMemberCheck } }, async ({ access, query }) => {

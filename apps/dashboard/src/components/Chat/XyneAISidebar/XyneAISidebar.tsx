@@ -1111,6 +1111,20 @@ const XyneAISidebar = ({
     resetAssistant,
   ]);
 
+  // Files the opening surface asked to attach (a desk report). Taken once the fresh chat has
+  // settled, since starting one clears the attachments.
+  const initialFiles = useSelector(xyneAIActor, s => s.context.initialFiles);
+  useEffect(() => {
+    if (!initialFiles || isAgentForced || !visible || startFreshChat || isLoadingConversation) {
+      return;
+    }
+    const input = xyneAIInputRef.current;
+    if (!input) return;
+    input.clearFiles?.();
+    input.addFiles(initialFiles);
+    xyneAIActor.send({ type: 'CLEAR_INITIAL_FILES' });
+  }, [initialFiles, isAgentForced, visible, startFreshChat, isLoadingConversation, xyneAIInputRef]);
+
   // Scroll to bottom function
   const scrollToBottom = useCallback((): void => {
     // `block: 'nearest'` ALWAYS — not just for forced/embedded instances.

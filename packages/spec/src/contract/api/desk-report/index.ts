@@ -26,6 +26,22 @@ const latestReport = z.object({
 
 /** `/desk-report`: a desk's latest report, the report itself, and "generate now". Key order is the mount order. */
 export const deskReport = route('/desk-report', {
+  /** Every desk the caller may read reports for, those with the report turned off included. */
+  desks: {
+    method: 'GET',
+    path: '/desks',
+    response: z.object({
+      success: z.literal(true),
+      desks: z.array(
+        z.object({
+          channelId: z.string(),
+          enabled: z.boolean(),
+          lastReportAt: z.string().nullable(),
+          generating: z.boolean(),
+        }),
+      ),
+    }),
+  },
   latest: {
     method: 'GET',
     path: '/:channelId/latest',

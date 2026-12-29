@@ -143,6 +143,8 @@ export interface XyneAIContext {
   autoSendWebSearch: boolean;
   /** Which surface dispatched the last OPEN (analytics `source`). Not persisted. */
   openSource: string | null;
+  /** Files to attach to the composer, until the sidebar takes them. Not persisted. */
+  initialFiles: File[] | null;
 }
 
 // Event types for XyneAI machine
@@ -173,8 +175,11 @@ export type XyneAIEvent =
       webSearch?: boolean;
       /** Analytics attribution for XYNE_AI_OPENED — which surface opened the panel. */
       trackSource?: string;
+      /** Attached to the composer once the panel is ready, replacing what was there. */
+      initialFiles?: File[];
     }
   | { type: 'CLOSE' }
+  | { type: 'CLEAR_INITIAL_FILES' }
   | { type: 'SET_FOCUS_SESSION'; sessionId: string | null }
   | { type: 'CLEAR_KB_CONTEXT' }
   | { type: 'SET_KB_CONTEXT'; kbCollectionId: string | null; kbChannelId?: string | null }
@@ -560,6 +565,7 @@ export const xyneAIMachine = setup({
             : context.autoSendNonce,
           autoSendWebSearch: event.webSearch ?? false,
           openSource: event.trackSource ?? null,
+          initialFiles: event.initialFiles ?? null,
           // Bump the nonce on every KB-scoped OPEN (collection, file, OR
           // folder) so the sidebar re-attaches the right chip even if the
           // user previously removed it.
@@ -570,7 +576,7 @@ export const xyneAIMachine = setup({
         };
 
         // Persist to IndexedDB
-        void saveContextToIndexedDB(newContext);
+        void saveContextToIndexedDB({ ...newContext, initialFiles: null });
 
         return newContext;
       }
@@ -644,6 +650,7 @@ export const xyneAIMachine = setup({
             : context.autoSendNonce,
           autoSendWebSearch: event.webSearch ?? false,
           openSource: event.trackSource ?? context.openSource,
+          initialFiles: event.initialFiles ?? context.initialFiles,
           // Re-bump on every KB-scoped OPEN (collection, file, OR folder).
           kbOpenNonce:
             event.kbCollectionId || event.kbDocId || event.kbFolderId
@@ -652,7 +659,7 @@ export const xyneAIMachine = setup({
         };
 
         // Persist to IndexedDB
-        void saveContextToIndexedDB(newContext);
+        void saveContextToIndexedDB({ ...newContext, initialFiles: null });
 
         return newContext;
       }
@@ -707,6 +714,7 @@ export const xyneAIMachine = setup({
         autoSendNonce: context.autoSendNonce,
         autoSendWebSearch: false,
         openSource: null,
+        initialFiles: null,
       };
 
       // Clear from IndexedDB when closing
@@ -859,6 +867,7 @@ export const xyneAIMachine = setup({
     autoSendNonce: 0,
     autoSendWebSearch: false,
     openSource: null,
+    initialFiles: null,
   }),
   id: 'xyneAIMachine',
   initial: 'closed',
@@ -924,6 +933,9 @@ export const xyneAIMachine = setup({
         },
         SET_FOCUS_SESSION: {
           actions: 'setFocusSession',
+        },
+        CLEAR_INITIAL_FILES: {
+          actions: assign({ initialFiles: null }),
         },
       },
     },
