@@ -43,7 +43,6 @@ import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 // Disabled (LLM)
 // import { decisionEvaluationQueue } from '@/queues/decisionEvaluationQueue';
-import { warmUserRegistryQueue } from '@/queues/warmUserRegistryQueue';
 import { watchRenewalQueue } from '@/pubsub';
 import { etaDeadlineQueue } from '@/queues/etaDeadlineQueue';
 import { stageEtaDeadlineQueue } from '@/queues/stageEtaDeadlineQueue';
@@ -343,9 +342,6 @@ export class App {
     logger.info('Initializing unified watch renewal queue...');
     await watchRenewalQueue.initialize();
 
-    logger.info('Initializing warm user registry queue...');
-    await warmUserRegistryQueue.initialize();
-
     // Sweeps and polls whose per-row work needs a scope token: the tick runs here and queues one
     // job per row from the row's workspace; the worker runs those jobs (worker.ts, same flags).
     if (config.meetTranscripts.enabled) {
@@ -573,9 +569,6 @@ export class App {
       await callCalendarPushQueue.close();
       await watchRenewalQueue.close();
       for (const close of this.sweepClosers.splice(0)) await close();
-
-      // Close warm user registry queue
-      await warmUserRegistryQueue.close();
 
       // Close presence cleanup queue
       await presenceCleanupQueue.close();

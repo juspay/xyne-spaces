@@ -178,6 +178,9 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
   resolveAgentToolsConfig,
+  runToolLimitOf,
+  runToolLimitAllows,
+  limitToolsConfig,
   getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
@@ -1928,7 +1931,12 @@ async function processBoundTask(
 
     // Task commands are parsed before custom-tool loading so command-owned
     // tools can be force-mounted for this run without mutating Agent.config.
-    const forcedTaskCommandTools = new Set([...(taskCommand?.autoTools ?? [])]);
+    // A run with a tool limit gets only the command tools its list allows: a task
+    // that starts with a command must not add tools the workflow author left out.
+    const commandToolLimit = runToolLimitOf(agentConfig ?? {});
+    const forcedTaskCommandTools = new Set(
+      (taskCommand?.autoTools ?? []).filter((name) => runToolLimitAllows(commandToolLimit, "custom", name)),
+    );
 
     const meta: Record<string, string> = { userId };
     if (userName) meta["userName"] = userName;
@@ -2007,7 +2015,13 @@ async function processBoundTask(
     // an EMPTY selection here — only framework tools no selection gates
     // survive the filters below. Only an orchestrator with nothing selected
     // keeps a missing `tools` object, which every filter reads as unrestricted.
-    const runToolsSelection = resolveAgentToolsConfig(effectiveConfig, delegationMode ?? "standard");
+    // A run with a tool limit (xyne-claw-shared run-tool-limit.ts; claw-auth already narrowed its
+    // lists) enforces exactly the lists it came with, narrowed again: never "unrestricted", never
+    // an open palette, and nothing a surface default adds below.
+    const runToolLimit = runToolLimitOf(effectiveConfig);
+    const runToolsSelection = runToolLimit
+      ? limitToolsConfig(parseToolsConfig(effectiveConfig) ?? {}, runToolLimit)
+      : resolveAgentToolsConfig(effectiveConfig, delegationMode ?? "standard");
     if (runToolsSelection) effectiveConfig["tools"] = runToolsSelection;
     else delete effectiveConfig["tools"];
 
@@ -2022,7 +2036,7 @@ async function processBoundTask(
     const effectiveTools = effectiveConfig["tools"];
     // An agent whose config says `surfaceDefaults: false` gets exactly its own tools (the Brain agent:
     // its build must run only as its owner, and a `spaces` subagent would call Spaces as the agent).
-    const surfaceDefaults = effectiveConfig["surfaceDefaults"] !== false;
+    const surfaceDefaults = effectiveConfig["surfaceDefaults"] !== false && !runToolLimit;
     const isSpacesSurfaceEvent =
       eventType === "APP_MENTIONED" ||
       eventType === "DIRECT_MESSAGE" ||
@@ -2176,9 +2190,10 @@ async function processBoundTask(
     // metrics, reports, code review) toward stale memory. Digital Twin remains
     // separate: it receives a personal-memory hint because its product contract
     // is to answer as the user.
+    // A limited run reads no memory: nothing one conversation left is offered to another.
     const memoryEnabled =
-      agentConfig?.["memoryEnabled"] === true ||
-      agentConfig?.["memoryEnabled"] === "true";
+      !runToolLimit &&
+      (agentConfig?.["memoryEnabled"] === true || agentConfig?.["memoryEnabled"] === "true");
     if (agentSlug && memoryEnabled && isTwinAgent) {
       const taxonomy = await listSubsystemTaxonomy(agentSlug, `user:${userId}`).catch(() => []);
       if (taxonomy.length > 0) activeInjections.push(buildTaxonomyInjection(taxonomy));

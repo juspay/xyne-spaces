@@ -324,3 +324,78 @@ describe("GET /internal/agents/installed", () => {
     }
   });
 });
+
+describe("GET /internal/agents/run-tools", () => {
+  type Layer = { route?: { path: string; stack: Array<{ handle: (req: Request, res: Response, next: (err?: unknown) => void) => unknown }> } };
+  const chain = (agentsInternalRouter as unknown as { stack: Layer[] }).stack.find((l) => l.route?.path === "/run-tools")!.route!.stack.map((s) => s.handle);
+  const spaces = { kind: "service", name: "xyne-spaces" } as const;
+
+  beforeEach(() => {
+    db.current = memoryDb({
+      ConnectedSurface: [{ id: "cs-a", surfaceId: "spaces", surfaceTenantId: "ws-a", orgId: "org-a", status: "ACTIVE" }],
+      Agent: [
+        {
+          id: "support", orgId: "org-a", slug: "support", name: "Support", scope: "global", enabled: true, delegationTier: "standard",
+          kbScope: "COLLECTIONS", config: { tools: { subagents: ["spaces"], direct: ["spaces-create-ticket"], custom: ["web-search"], callableAgents: ["helper"] } },
+        },
+        { id: "boss", orgId: "org-a", slug: "boss", name: "Boss", scope: "global", enabled: true, delegationTier: "orchestrator", kbScope: "USER", config: {} },
+        { id: "elsewhere", orgId: "org-a", slug: "elsewhere", name: "Elsewhere", scope: "global", enabled: true, delegationTier: "standard", kbScope: "COLLECTIONS", config: {} },
+      ],
+      Skill: [{ id: "sk-1", slug: "triage", name: "Triage" }],
+      AgentSkill: [{ id: "as-1", agentId: "support", skillId: "sk-1" }],
+      AgentCollection: [
+        { id: "ac-1", agentId: "support", collectionId: "col-1", fileId: null },
+        { id: "ac-2", agentId: "support", collectionId: "col-1", fileId: "f-1" },
+      ],
+      AgentSpacesInstall: [
+        { agentId: "support", workspaceId: "ws-a", appId: "app-s", botUserId: "bot-s" },
+        { agentId: "boss", workspaceId: "ws-a", appId: "app-b", botUserId: "bot-b" },
+      ],
+    });
+  });
+
+  async function get(query: Record<string, string>) {
+    const { runAs } = await import("../acl/principal.js");
+    const { authenticateCaller } = await import("../lib/service-assertion.js");
+    const res = mockRes();
+    const path = "/claw/api/v1/internal/agents/run-tools";
+    const qs = new URLSearchParams(query).toString();
+    const req = {
+      method: "GET", originalUrl: `${path}?${qs}`, params: {}, query, body: {},
+      headers: { "x-service-assertion": spacesAssertion(path, { qh: queryHash(qs) }) },
+    } as unknown as Request;
+    expect(await authenticateCaller(req, ["xyne-spaces"])).toBe("xyne-spaces");
+    await runAs(spaces, async () => {
+      for (const handle of chain) {
+        let passed = false;
+        await handle(req, res, (err) => { if (err) throw err; passed = true; });
+        if (!passed) return;
+      }
+    });
+    return res;
+  }
+
+  it("answers what a run of an installed agent can be limited to, in the ids a run narrows by", async () => {
+    const res = await get({ workspaceId: "ws-a", slug: "support" });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({
+      success: true,
+      data: {
+        tools: { subagents: ["spaces"], direct: ["spaces-create-ticket"], custom: ["web-search"], callableAgents: ["helper"] },
+        skills: [{ slug: "triage", name: "Triage" }],
+        kbScope: "COLLECTIONS",
+        collections: ["col-1"],
+      },
+    });
+  });
+
+  it("has no tool list for an orchestrator with nothing selected", async () => {
+    const res = await get({ workspaceId: "ws-a", slug: "boss" });
+    expect((res.body as { data: { tools: unknown; kbScope: string } }).data).toMatchObject({ tools: null, kbScope: "USER" });
+  });
+
+  it("refuses an agent not added to the workspace", async () => {
+    expect((await get({ workspaceId: "ws-a", slug: "elsewhere" })).statusCode).toBe(404);
+    expect((await get({ workspaceId: "ws-a", slug: "nobody" })).statusCode).toBe(404);
+  });
+});

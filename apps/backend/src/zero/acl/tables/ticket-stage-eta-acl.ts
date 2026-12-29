@@ -6,6 +6,7 @@ import {
 import { ChannelVisibility, Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { zql } from '../../queries';
+import { assertStageInWorkspace } from './stage-acl';
 import { hasGuestTicketAccess } from '../core/guest-access';
 
 export class TicketStageEtaACL extends BaseACL<'ticket_stage_eta'> {
@@ -47,6 +48,7 @@ export class TicketStageEtaACL extends BaseACL<'ticket_stage_eta'> {
 
   async canInsert(args: InsertValue<TableSchema<'ticket_stage_eta'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyTicketInWorkspace(args.ticketId, tx);
+    if (args.stageId !== undefined) await assertStageInWorkspace(args.stageId, this.ctx.workspaceId, tx);
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'ticket_stage_eta'>>, tx: Transaction<Schema>): Promise<void> {
@@ -55,6 +57,7 @@ export class TicketStageEtaACL extends BaseACL<'ticket_stage_eta'> {
       throw new MutationACLError('Ticket stage ETA update failed: record does not exist', 'ticket_stage_eta');
     }
     await this.verifyTicketInWorkspace(eta.ticketId, tx);
+    if (args.stageId !== undefined) await assertStageInWorkspace(args.stageId, this.ctx.workspaceId, tx);
   }
 
   async canDelete(args: DeleteID<TableSchema<'ticket_stage_eta'>>, tx: Transaction<Schema>): Promise<void> {
@@ -66,5 +69,6 @@ export class TicketStageEtaACL extends BaseACL<'ticket_stage_eta'> {
 
   async canUpsert(args: UpsertValue<TableSchema<'ticket_stage_eta'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyTicketInWorkspace(args.ticketId, tx);
+    if (args.stageId !== undefined) await assertStageInWorkspace(args.stageId, this.ctx.workspaceId, tx);
   }
 }

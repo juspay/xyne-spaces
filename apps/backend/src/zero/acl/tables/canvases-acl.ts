@@ -44,6 +44,17 @@ export class CanvasesACL extends BaseACL<'canvases'> {
     }
   }
 
+  /** The folder is of this workspace; a personal one (no channel, no project) is its creator's only. */
+  private async verifyFolder(folderId: string, tx: Transaction<Schema>): Promise<void> {
+    const folder = await tx.run(zql.canvas_folders.where('id', folderId).one());
+    if (!folder || folder.workspaceId !== this.ctx.workspaceId) {
+      throw new MutationACLError('Canvas folder not found in this workspace', 'canvases');
+    }
+    if (!folder.channelId && !folder.projectId && folder.createdBy !== this.ctx.userID) {
+      throw new MutationACLError('Canvas folder not found in this workspace', 'canvases');
+    }
+  }
+
   private async verifyCanvasInWorkspace(
     canvas: {
       connectId?: string | null;
@@ -104,6 +115,7 @@ export class CanvasesACL extends BaseACL<'canvases'> {
     }
 
     await this.verifyWorkspace(resolvedChannelId, tx);
+    if (args.folderId) await this.verifyFolder(args.folderId, tx);
 
     if (resolvedChannelId) {
       const channel = await tx.run(zql.channels.where('id', resolvedChannelId).one());
@@ -171,6 +183,7 @@ export class CanvasesACL extends BaseACL<'canvases'> {
     }
 
     await this.verifyCanvasInWorkspace(canvas, tx);
+    if (args.folderId && args.folderId !== canvas.folderId) await this.verifyFolder(args.folderId, tx);
 
     if (this.ctx.role === 'GUEST') {
       if (canvas.createdBy === this.ctx.userID) {

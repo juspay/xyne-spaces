@@ -6,8 +6,20 @@ import {
 import { Schema } from '@xyne/shared'
 import { BaseACL } from '../core/base-acl';
 import { zql } from '../../queries';
+import { assertProjectInWorkspace } from './projects-acl';
 import { hasProjectAdminAccess } from '../core/admin-access';
 import { assertGuestWriteBlocked } from '../core/guest-access';
+
+export async function assertBoardInWorkspace(
+  boardId: string,
+  workspaceId: string,
+  tx: Transaction<Schema>
+): Promise<void> {
+  const row = await tx.run(zql.boards.where('id', boardId).one());
+  if (!row || row.workspaceId !== workspaceId) {
+    throw new MutationACLError('Board not found in this workspace', 'boards');
+  }
+}
 
 export class BoardAcl extends BaseACL<'boards'> {
 
@@ -19,13 +31,7 @@ export class BoardAcl extends BaseACL<'boards'> {
         }
 
         // Verify project exists and belongs to the same workspace
-        const project = await tx.run(zql.projects.where('id', args.projectId).one());
-        if (!project) {
-            throw new MutationACLError('Board insert failed: the specified project does not exist', 'boards');
-        }
-        if (project.workspaceId !== this.ctx.workspaceId) {
-            throw new MutationACLError('Board insert failed: project workspace mismatch', 'boards');
-        }
+        await assertProjectInWorkspace(args.projectId, this.ctx.workspaceId, tx);
 
         // Allow if user has PROJECT ADMIN access
         const hasAdminAccess = await hasProjectAdminAccess(this.ctx, tx);
@@ -55,6 +61,10 @@ export class BoardAcl extends BaseACL<'boards'> {
         // Direct workspaceId check - no need to traverse through project
         if (board.workspaceId !== this.ctx.workspaceId) {
             throw new MutationACLError('Board update failed: workspace ID mismatch', 'boards');
+        }
+
+        if (args.projectId && args.projectId !== board.projectId) {
+            await assertProjectInWorkspace(args.projectId, this.ctx.workspaceId, tx);
         }
 
         // Allow if user is the creator

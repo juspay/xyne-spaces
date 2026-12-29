@@ -18,7 +18,12 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { WORKFLOWS_TYPE } from '../constants';
 import { hostsInUse } from '../credentialHosts';
-import { credentialDataToStore, storedCredentialValues } from './sealedCredential';
+import {
+  CredentialSecretNeededError,
+  credentialDataToStore,
+  isOldForm,
+  storedCredentialValues,
+} from './sealedCredential';
 import { sealRunJson } from './storedRunJson';
 
 export interface BackfillResult {
@@ -63,19 +68,26 @@ export async function backfillCredentials(workspaceId: string): Promise<Backfill
   for (const row of rows) {
     result.scanned += 1;
     try {
+      // A row in the old form gets the hosts its steps send it to; a sealed one keeps its own (a
+      // stored secret is never given a host it does not have).
+      const oldForm = isOldForm(row.data);
       const hosts =
-        row.allowedHosts.length > 0 ? row.allowedHosts : [...(inUse.get(row.name) ?? [])];
+        row.allowedHosts.length > 0 || !oldForm
+          ? row.allowedHosts
+          : [...(inUse.get(row.name) ?? [])];
       const data = await credentialDataToStore(
         row.authType as CredentialAuthType,
         storedCredentialValues(row.data) as AuthSpecificValues,
         workspaceId,
-        hosts
+        hosts,
+        // Read from the row, none typed: an old-form row's plain secrets are sealed, sealed ones kept.
+        []
       );
       const sameHosts =
         hosts.length === row.allowedHosts.length &&
         hosts.every((host, index) => host === row.allowedHosts[index]);
       // Unchanged, or a type with no secret field (it has no new form: it stays as it was written).
-      if ((data === row.data && sameHosts) || !data.trimStart().startsWith('{')) {
+      if ((data === row.data && sameHosts) || isOldForm(data)) {
         result.skipped += 1;
         continue;
       }
@@ -91,7 +103,13 @@ export async function backfillCredentials(workspaceId: string): Promise<Backfill
       logger.error('[workflows] credential backfill failed for a row', {
         workspaceId,
         credential: row.name,
-        error: error instanceof Error ? error.message : String(error),
+        // A secret stored before hosts were sealed with it cannot be given hosts: its owner enters it again.
+        error:
+          error instanceof CredentialSecretNeededError
+            ? 'its secret was stored before hosts were sealed with it: enter the secret again'
+            : error instanceof Error
+              ? error.message
+              : String(error),
       });
     }
   }

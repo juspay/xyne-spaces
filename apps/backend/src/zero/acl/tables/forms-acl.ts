@@ -10,6 +10,19 @@ import { assertGuestWriteBlocked } from '../core/guest-access';
 
 const FORMS_RESOURCE_NAME = 'FORMS';
 
+/** Queries join a form by id with no workspace filter. A missing form is allowed; another workspace's is not. */
+export async function assertFormNotForeign(
+  formId: string | null | undefined,
+  workspaceId: string,
+  tx: Transaction<Schema>
+): Promise<void> {
+  if (!formId) return;
+  const form = await tx.run(zql.forms.where('id', formId).one());
+  if (form && form.workspaceId !== workspaceId) {
+    throw new MutationACLError('Form not found in this workspace', 'forms');
+  }
+}
+
 export class FormsACL extends BaseACL<'forms'> {
 
   /**

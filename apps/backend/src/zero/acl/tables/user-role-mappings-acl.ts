@@ -5,6 +5,7 @@ import { TableSchema, MutationACLError } from '../core/types';
 import { assertCanManageRoles } from '../core/admin-access';
 import { zql } from '../../queries';
 import { getRoleInWorkspaceOrThrow } from './roles-acl';
+import { getUserInWorkspaceOrThrow } from './users-acl';
 import { assertGuestWriteBlocked } from '../core/guest-access';
 
 export class UserRoleMappingsACL extends BaseACL<'user_role_mappings'> {
@@ -24,6 +25,7 @@ export class UserRoleMappingsACL extends BaseACL<'user_role_mappings'> {
     tx: Transaction<Schema>,
   ): Promise<void> {
     await getRoleInWorkspaceOrThrow(args.roleId, this.ctx.workspaceId, tx);
+    await getUserInWorkspaceOrThrow(args.userId, this.ctx.workspaceId, tx);
     assertGuestWriteBlocked(this.ctx, 'user_role_mappings', 'insert', 'User role mapping');
     await assertCanManageRoles(this.ctx, tx);
   }
@@ -33,6 +35,9 @@ export class UserRoleMappingsACL extends BaseACL<'user_role_mappings'> {
     tx: Transaction<Schema>,
   ): Promise<void> {
     assertGuestWriteBlocked(this.ctx, 'user_role_mappings', 'update', 'User role mapping');
+    if (args.userId !== undefined || args.roleId !== undefined) {
+      throw new MutationACLError('User role mapping update failed: user and role cannot be reassigned', 'user_role_mappings');
+    }
     await this.verifyWorkspace(args.id, tx);
     await assertCanManageRoles(this.ctx, tx);
   }

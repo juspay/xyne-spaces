@@ -31,10 +31,16 @@ import {
 import {
   mergeSdlcToolProfile,
   parseToolsConfig,
+  resolveAgentToolsConfig,
   stripPlatformConfigKeys,
   isAgentInvocableBy,
   SDLC_AGENT_SLUG,
+  runToolLimitOf,
+  limitToolsConfig,
+  runToolLimitAllows,
+  type RunToolLimit,
 } from "xyne-claw-shared";
+import { markRunToolLimit, recordRunToolLimit } from "./run-tool-limit-note.js";
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
@@ -488,6 +494,8 @@ export interface PreparedRun {
   /** The /command the task starts with, as the data plane read it from the text it filled. */
   command: string | undefined;
   startedByPerson: boolean;
+  /** The run's tool limit, kept on its row too once the row is written (lib/run-tool-limit-note.ts). */
+  runToolLimit: RunToolLimit | undefined;
 }
 
 export type PrepareRunResult =
@@ -533,10 +541,16 @@ const persistedByCaller = (prepared: PreparedRun): boolean =>
  * (lib/run-ended.ts). False when it can't be written; such a run must not be dispatched.
  */
 export async function persistRunStart(prepared: PreparedRun): Promise<boolean> {
-  if (persistedByCaller(prepared) && !prepared.canvasConversationId) return true;
   try {
-    const row = await agentRunRepository.start({ ...runRow(prepared, prepared.sessionId), restart: true });
-    prepared.alreadyStarted = "alreadyStarted" in row;
+    if (!persistedByCaller(prepared) || prepared.canvasConversationId) {
+      const row = await agentRunRepository.start({ ...runRow(prepared, prepared.sessionId), restart: true });
+      prepared.alreadyStarted = "alreadyStarted" in row;
+    }
+    // A limited run's limit outlives its Redis note on the row; with no row to keep it, it isn't run.
+    if (prepared.runToolLimit && !(await recordRunToolLimit(prepared.sessionId, prepared.runToolLimit))) {
+      log.error(`[run] no row to keep the tool limit of run session=${prepared.sessionId}; refusing it`);
+      return false;
+    }
     return true;
   } catch (err) {
     log.error(`[run] could not record run session=${prepared.sessionId}: ${errMsg(err)}`);
@@ -970,6 +984,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       } = mergedAgentConfig;
       mergedAgentConfig = safeAgentConfig;
     }
+    // The run's tool limit, when whoever started it set one (xyne-claw-shared run-tool-limit.ts):
+    // the run gets only what is both the agent's and the limit's, applied below.
+    const runToolLimit = runToolLimitOf(mergedAgentConfig);
     let sdlcAgentRunContext = parseSdlcAgentRunContext(mergedAgentConfig["sdlcContext"]);
     let sdlcContextError: string | undefined;
     if (!sdlcAgentRunContext) {
@@ -1009,7 +1026,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       });
     }
     let hubSkills: ReturnType<typeof toRunSkill>[] = [];
-    if (effectiveChannelId) {
+    // A limited run gets no hub knowledge or skills: they are not on any list it was given.
+    if (effectiveChannelId && !runToolLimit) {
       try {
         // Hub Knowledge membership (channelParticipant.userId) is keyed by the
         // workspace-scoped Spaces id, while resolved.userId is the canonical
@@ -1031,6 +1049,12 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const effectiveFastMode =
       explicitFastMode ??
       (await resolveFastMode(conversationId, agentSlug || "assistant", mergedAgentConfig));
+    if (runToolLimit) {
+      // Exactly the lists, never "everything" (an orchestrator's empty selection), never an open
+      // palette, and no memory carried between conversations. claw narrows again (routes/run.ts).
+      const granted = resolveAgentToolsConfig(mergedAgentConfig, agent.delegationTier);
+      mergedAgentConfig = { ...mergedAgentConfig, tools: limitToolsConfig(granted, runToolLimit), memoryEnabled: false };
+    }
     const requestedSubagentNames = parseToolsConfig(mergedAgentConfig)?.subagents ?? [];
     const customSubagents =
       requestedSubagentNames.length > 0
@@ -1048,7 +1072,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ? (toolsCfg!.callableAgents as unknown[]).filter((x): x is string => typeof x === "string")
       : [];
     const runningUserIsAdmin = await isAgentAdmin(resolved.userId, agent.orgId);
-    const callableAgents =
+    const grantedCallableAgents =
       agent.delegationTier === "orchestrator"
         ? await resolveOrchestratorCallableAgentsForRun(prisma, agent.id, agent.orgId, {
             runningUserId: resolved.userId,
@@ -1060,6 +1084,10 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
               isAdmin: runningUserIsAdmin,
             })
           : [];
+    // An orchestrator is offered every agent it may call: a limited run only those on its list.
+    const callableAgents = (grantedCallableAgents as Array<{ slug: string }>).filter((callee) =>
+      runToolLimitAllows(runToolLimit, "callableAgents", callee.slug),
+    ) as typeof grantedCallableAgents;
 
     const requestedSessionId = (body as { sessionId?: unknown }).sessionId;
     const internalSessionId =
@@ -1101,6 +1129,15 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       } catch (error) {
         log.error(`[run] Failed to bind recording references to session ${sessionId}:`, error);
         return { ok: false, status: 503, error: "Could not initialize recording transfer" };
+      }
+    }
+    if (runToolLimit) {
+      try {
+        await markRunToolLimit(sessionId, runToolLimit);
+      } catch (error) {
+        // Without the note claw-auth's MCP gate would list the agent's whole palette: refuse.
+        log.error(`[run] Failed to note the tool limit of run ${sessionId}; refusing it:`, error);
+        return { ok: false, status: 503, error: "Could not limit the run's tools" };
       }
     }
     if (sdlcAgentRunContext) {
@@ -1443,7 +1480,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         description: sk.description ?? "",
         content: sk.content,
       })).filter((sk) => !takenSlugs.has(sk.slug)),
-    ];
+    ].filter((sk) => runToolLimitAllows(runToolLimit, "skills", sk.slug ?? sk.name));
 
     const toolUsageRank =
       agentSlug && wantsToolUsageRank(mergedAgentConfig["optimizations"], optimizations, agent.delegationTier)
@@ -1579,6 +1616,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         canvasConversationId: input.canvasConversationId,
         command: dataPlaneRun.taskMeta.command,
         startedByPerson: input.startedByPerson === true,
+        runToolLimit,
       },
     };
   }

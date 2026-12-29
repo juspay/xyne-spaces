@@ -35,7 +35,16 @@ jest.mock('@xyne/shared', () => {
   };
 });
 
-import { sealRunJson, sealStepOutputs } from './storedRunJson';
+const executionUpdate = jest.fn(async () => ({ count: 1 }));
+const stateUpdate = jest.fn(async () => ({ count: 1 }));
+jest.mock('@/database/client', () => ({
+  db: {
+    workflowExecution: { updateMany: (...a: unknown[]) => executionUpdate(...(a as [])) },
+    workflowExecutionState: { updateMany: (...a: unknown[]) => stateUpdate(...(a as [])) },
+  },
+}));
+
+import { UNSEALED_RUN_REASON, sealRunJson, sealStepOutputs } from './storedRunJson';
 
 const CT = (n: string) => `ENC:v1|dek1|${Buffer.from(n.padEnd(32, '.')).toString('base64')}`;
 const piece = (n: string) => `%EE%80%80${encodeURIComponent(CT(n))}%EE%80%81`;
@@ -51,6 +60,31 @@ const stored = async (value: unknown) =>
   JSON.parse(await sealRunJson(JSON.stringify(value), 'ws1')) as Record<string, unknown>;
 
 describe('sealRunJson', () => {
+  it('encrypts an outside object keyed by written text whole, as one text: a key is never sealed alone', async () => {
+    const byEmail = { 'ann@example.com': { role: 'admin' }, 'bob@example.com': { role: 'viewer' } };
+    const out = await stored({
+      status: 'done',
+      body: { users: byEmail, page: { next: 'p2' }, '1043': 'x' },
+    });
+    // The body has a key that is no name ("1043"): the whole body is one text.
+    expect(out).toEqual({
+      status: 'done',
+      body: `ENC:v1|dek1|sealed(${JSON.stringify({ users: byEmail, page: { next: 'p2' }, '1043': 'x' })})`,
+    });
+    // Names only: each text on its own, the keys kept; the object keyed by emails is one text.
+    const named = await stored({ body: { users: byEmail, page: { next: 'p2' } } });
+    expect(named).toEqual({
+      body: {
+        users: `ENC:v1|dek1|sealed(${JSON.stringify(byEmail)})`,
+        page: { next: 'ENC:v1|dek1|sealed(p2)' },
+      },
+    });
+    // Outside a payload key, keys are the engine's and stay as they are.
+    expect(await stored({ vars: { 'ann@example.com': 'x' } })).toEqual({
+      vars: { 'ann@example.com': 'ENC:v1|dek1|sealed(x)' },
+    });
+  });
+
   it("encrypts every text but the rule's plain keys, and every text under a sealed key", async () => {
     const out = await stored({
       status: 'done',
@@ -125,10 +159,36 @@ describe('sealStepOutputs', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the output as returned when sealing keeps failing, so the step does not fail', async () => {
+  it('stops the run when sealing keeps failing, without failing or repeating the step', async () => {
     encryptBatch.mockRejectedValue(new Error('encryption service unavailable'));
-    const { execute, run } = withOutput();
-    await expect(run()).resolves.toEqual({ note: 'refund please' });
+    const later = jest.fn(async () => ({ sent: true }));
+    const next = { type: 'HTTP_REQUEST', execute: later };
+    const execute = jest.fn(async () => ({ note: 'refund please' }));
+    const step = { type: 'SEND', execute };
+    sealStepOutputs([step, next]);
+    const ctx = (executionId: string) => ({
+      runtime: { executionId, attributes: { workspaceId: 'ws1' } },
+    });
+    const call = (s: { execute: unknown }, id: string) =>
+      (s.execute as (...a: unknown[]) => Promise<unknown>)({}, ctx(id));
+
+    await expect(call(step, 'run1')).resolves.toEqual({ note: 'refund please' });
     expect(execute).toHaveBeenCalledTimes(1);
+    // Marked cancelled, with the reason, so the engine runs no further top-level step.
+    expect(executionUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ id: 'run1' }), data: { status: 'CANCELLED' } })
+    );
+    expect(stateUpdate).toHaveBeenCalledWith({
+      where: { workflowExecutionId: 'run1' },
+      data: { endReason: UNSEALED_RUN_REASON },
+    });
+    // A later step of that run fails before it does anything; another run is untouched.
+    await expect(call(next, 'run1')).rejects.toThrow(UNSEALED_RUN_REASON);
+    expect(later).not.toHaveBeenCalled();
+    encryptBatch.mockReset();
+    encryptBatch.mockImplementation(async (items: { value: string }[]) =>
+      items.map(({ value }) => `ENC:v1|dek1|sealed(${value})`)
+    );
+    await expect(call(next, 'run2')).resolves.toEqual({ sent: true });
   }, 10_000);
 });

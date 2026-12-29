@@ -7,6 +7,7 @@ import {
 import { Schema, UserStatus } from '@xyne/shared'
 import { BaseACL } from '../core/base-acl';
 import { zql } from '../../queries';
+import { assertBoardInWorkspace } from './boards-acl';
 import { hasGuestTicketAccess } from '../core/guest-access';
 import { getUserGroupInWorkspaceOrThrow } from './user-groups-acl';
 import type { AnyTransaction } from '../../unreadableTransaction';
@@ -63,6 +64,9 @@ export class TicketACl extends BaseACL<'tickets'> {
         if (args.workspaceId !== this.ctx.workspaceId) {
             throw new MutationACLError('Ticket not found in this workspace', 'tickets');
         }
+        if (args.boardId) {
+            await assertBoardInWorkspace(args.boardId, this.ctx.workspaceId, tx);
+        }
 
         const channel = await tx.run(zql.channels.where('id', args.channelId).one());
         if (channel?.isArchived) {
@@ -108,7 +112,9 @@ export class TicketACl extends BaseACL<'tickets'> {
         if (args.userGroupId && args.userGroupId !== ticket.userGroupId) {
             await getUserGroupInWorkspaceOrThrow(args.userGroupId, this.ctx.workspaceId, tx);
         }
-        if (this.ctx.role === 'GUEST') return;
+        if (args.boardId && args.boardId !== ticket.boardId) {
+            await assertBoardInWorkspace(args.boardId, this.ctx.workspaceId, tx);
+        }
 
         // The assignee must be an active (non-left) user of this workspace.
         if (args.assignedTo) {
