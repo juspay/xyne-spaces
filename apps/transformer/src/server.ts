@@ -239,6 +239,12 @@ async function handle(config: TransformerConfig, parser: FileParser, req: Incomi
   }
 
   if (path === '/extract-file' && req.method === 'POST') {
+    if (parser.isFull()) {
+      res.setHeader('retry-after', '30');
+      sendJson(res, 503, { error: 'Too many files waiting to be parsed' });
+      res.on('finish', () => req.destroy());
+      return;
+    }
     await parser.inTurn(() => extractFile(parser, req, res));
     return;
   }

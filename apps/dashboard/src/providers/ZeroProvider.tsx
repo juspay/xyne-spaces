@@ -37,10 +37,18 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
 
   // Zero filters its local store, so encrypted fields are decrypted as they arrive (the wire
   // still carries ciphertext). Declared before the effect that creates Zero, so it runs first.
+  // While the config is not known yet the keyring is null, not 'disabled': a push then waits for it
+  // (and for the manifest) instead of going out as typed.
   useEffect(() => {
     installSyncDecryption(
-      () => (encryptionConfig?.clientEncryptionEnabled ? keyring : 'disabled'),
-      () => (encryptionConfig?.apiClientEncryptionEnabled ? keyring : 'disabled'),
+      () =>
+        !encryptionConfig ? null : encryptionConfig.clientEncryptionEnabled ? keyring : 'disabled',
+      () =>
+        !encryptionConfig
+          ? null
+          : encryptionConfig.apiClientEncryptionEnabled
+            ? keyring
+            : 'disabled',
       () => encryptionConfig?.encryptedFields ?? {},
     );
   }, [encryptionConfig, keyring]);
