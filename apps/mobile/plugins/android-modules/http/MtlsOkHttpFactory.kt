@@ -36,7 +36,7 @@ object MtlsOkHttpFactory {
                 val mtlsClient = MtlsNetworkClient(context)
                 val (socketFactory, trustManager) = mtlsClient.buildSslConfigWithTrustManager()
             OkHttpClientProvider.createClientBuilder(context)
-                    .sslSocketFactory(ApiOnlyCertificateSocketFactory(socketFactory), trustManager)
+                    .sslSocketFactory(OwnServersCertificateSocketFactory(socketFactory), trustManager)
                     .hostnameVerifier(HttpsURLConnection.getDefaultHostnameVerifier())
                     .build()
             } catch (e: Exception) {
@@ -59,12 +59,12 @@ object MtlsOkHttpFactory {
     }
 }
 
-/** Uses [mtls] for the API only: any other server could ask for the certificate and learn who the member is. */
-private class ApiOnlyCertificateSocketFactory(private val mtls: SSLSocketFactory) : SSLSocketFactory() {
+/** Uses [mtls] for our own servers only: any other could ask for the certificate and learn who the member is. */
+private class OwnServersCertificateSocketFactory(private val mtls: SSLSocketFactory) : SSLSocketFactory() {
     private val plain = getDefault() as SSLSocketFactory
 
     private fun factoryFor(host: String, port: Int) =
-        if (MtlsTransportPolicy.isApprovedHttpUrl("https://$host:$port")) mtls else plain
+        if (MtlsTransportPolicy.isApprovedWebViewClientCertificateRequest(host, port)) mtls else plain
 
     override fun getDefaultCipherSuites(): Array<String> = mtls.defaultCipherSuites
 
