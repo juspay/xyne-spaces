@@ -1,7 +1,8 @@
-import { ReactElement, useMemo, useState } from 'react';
+import { ReactElement, useMemo, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, RefreshCw, Users } from 'lucide-react';
 import type { DeskAgentHours } from '@xyne/shared';
 import { useDeskAgentHours } from '../../../hooks/useDeskMetrics';
+import { getApiErrorMessage } from '../../../utils/apiError';
 import { cn } from '../../../utils/classNames';
 import { DatePicker } from '../../ui/DatePicker/DatePicker';
 
@@ -57,10 +58,13 @@ const Tile = ({
 export const DeskLiveBoardTab = ({
   channelId,
   onAgentClick,
+  deskPicker,
 }: {
   channelId: string;
-  /** Opens the Overview's ticket table with this agent preselected. */
-  onAgentClick: (userId: string) => void;
+  /** Opens the Overview's ticket table with this agent preselected. Left out for another desk. */
+  onAgentClick?: (userId: string) => void;
+  /** The desk switcher, shown at the start of the toolbar. */
+  deskPicker?: ReactNode;
 }): ReactElement => {
   const [day, setDay] = useState(() => startOfDay(new Date()));
   const today = startOfDay(new Date());
@@ -97,6 +101,7 @@ export const DeskLiveBoardTab = ({
   const toolbar = (
     <div className='flex flex-wrap items-center justify-between gap-2'>
       <div className='flex flex-wrap items-center gap-3'>
+        {deskPicker}
         <div className='w-[170px]'>
           <DatePicker
             selectedDate={day}
@@ -152,7 +157,9 @@ export const DeskLiveBoardTab = ({
       <div className='flex flex-col gap-4'>
         {toolbar}
         <div className={cn(CARD, 'flex flex-col items-center gap-2 py-12 text-center')}>
-          <p className='text-sm text-foreground'>Couldn&apos;t load the live board.</p>
+          <p className='text-sm text-foreground'>
+            {getApiErrorMessage(error, "Couldn't load the live board.")}
+          </p>
           <button
             type='button'
             onClick={() => void refetch()}
@@ -291,7 +298,7 @@ export const DeskLiveBoardTab = ({
               {board.agents.map(agent => (
                 <tr key={agent.userId ?? 'automation'}>
                   <td className='border-t border-desk-border px-2 py-1.5 dark:border-border'>
-                    {agent.userId !== null && agent.total > 0 ? (
+                    {onAgentClick && agent.userId !== null && agent.total > 0 ? (
                       <button
                         type='button'
                         onClick={() => onAgentClick(agent.userId as string)}

@@ -1,10 +1,11 @@
-import { ReactElement, useMemo, useState } from 'react';
+import { ReactElement, ReactNode, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronRight, Download, Inbox, RefreshCw } from 'lucide-react';
 import type { DeskAssignmentAgentRow, DeskAssignmentGroup, TicketPriority } from '@xyne/shared';
 import { useDeskAssignmentOverview } from '../../../hooks/useDeskMetrics';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
+import { getApiErrorMessage } from '../../../utils/apiError';
 import { cn } from '../../../utils/classNames';
 import { formatWaited } from '../../../utils/dateUtils';
 import { PriorityGlyph } from '../../Tickets/TicketDetails/TicketHeader';
@@ -67,8 +68,8 @@ const dateTime = (ms: number): string =>
   });
 
 /** A ticket count that opens the Overview's ticket table for that agent. */
-const TicketCount = ({ count, onClick }: { count: number; onClick: () => void }): ReactElement =>
-  count > 0 ? (
+const TicketCount = ({ count, onClick }: { count: number; onClick?: () => void }): ReactElement =>
+  count > 0 && onClick ? (
     <button
       type='button'
       onClick={onClick}
@@ -97,7 +98,7 @@ const AgentRows = ({
   agent: DeskAssignmentAgentRow;
   maxWorkload: number | null;
   hasOtherAway: boolean;
-  onAgentClick: (userId: string) => void;
+  onAgentClick?: (userId: string) => void;
   day: DayWindow;
 }): ReactElement => {
   const [isOpen, setIsOpen] = useState(false);
@@ -163,7 +164,10 @@ const AgentRows = ({
           </td>
         )}
         <td className='px-4 py-2.5 text-right tabular-nums'>
-          <TicketCount count={agent.openOnDesk} onClick={() => onAgentClick(agent.userId)} />
+          <TicketCount
+            count={agent.openOnDesk}
+            onClick={onAgentClick && ((): void => onAgentClick(agent.userId))}
+          />
         </td>
         <td
           className={cn(
@@ -176,7 +180,10 @@ const AgentRows = ({
           {isFull && (agent.openInGroup > maxWorkload ? ' (over)' : ' (full)')}
         </td>
         <td className='px-4 py-2.5 text-right tabular-nums'>
-          <TicketCount count={agent.assignedInRange} onClick={() => onAgentClick(agent.userId)} />
+          <TicketCount
+            count={agent.assignedInRange}
+            onClick={onAgentClick && ((): void => onAgentClick(agent.userId))}
+          />
         </td>
       </tr>
       {isOpen && (
@@ -215,7 +222,7 @@ const GroupCard = ({
   group: DeskAssignmentGroup;
   channelId: string;
   fetchedAt: number;
-  onAgentClick: (userId: string) => void;
+  onAgentClick?: (userId: string) => void;
   day: DayWindow;
 }): ReactElement => {
   const navigate = useNavigate();
@@ -370,10 +377,13 @@ const GroupCard = ({
 export const DeskQueueTab = ({
   channelId,
   onAgentClick,
+  deskPicker,
 }: {
   channelId: string;
-  /** Opens the Overview's ticket table with this agent preselected. */
-  onAgentClick: (userId: string) => void;
+  /** Opens the Overview's ticket table with this agent preselected. Left out for another desk. */
+  onAgentClick?: (userId: string) => void;
+  /** The desk switcher, shown at the start of the toolbar. */
+  deskPicker?: ReactNode;
 }): ReactElement => {
   const [day, setDay] = useState(() => startOfDay(new Date()));
   const today = startOfDay(new Date());
@@ -402,6 +412,7 @@ export const DeskQueueTab = ({
   const toolbar = (
     <div className='flex flex-wrap items-center justify-between gap-2'>
       <div className='flex flex-wrap items-center gap-3'>
+        {deskPicker}
         <div className='w-[170px]'>
           <DatePicker
             selectedDate={day}
@@ -472,7 +483,9 @@ export const DeskQueueTab = ({
       <div className='flex flex-col gap-4'>
         {toolbar}
         <div className={cn(CARD, 'flex flex-col items-center gap-2 py-12 text-center')}>
-          <p className='text-sm text-foreground'>Couldn&apos;t load the queue.</p>
+          <p className='text-sm text-foreground'>
+            {getApiErrorMessage(error, "Couldn't load the queue.")}
+          </p>
           <button
             type='button'
             onClick={() => void refetch()}

@@ -1488,6 +1488,12 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
   const dateBasis: DeskMetricsDateBasis = isGuest ? 'created' : storedDateBasis;
 
   const [deskPickerOpen, setDeskPickerOpen] = useState(false);
+  // The Queue and Live board tabs show one desk at a time: this desk, or another one picked there.
+  const [pickedBoardDesk, setPickedBoardDesk] = useState<{ base: string; id: string } | null>(null);
+  const boardDeskId =
+    pickedBoardDesk?.base === channelId && availableDesks.some(d => d.id === pickedBoardDesk.id)
+      ? pickedBoardDesk.id
+      : channelId;
   const [deskSearch, setDeskSearch] = useState('');
 
   const selectedDeskIds = useMemo(() => {
@@ -1713,6 +1719,32 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
     for (const desk of availableDesks) map.set(desk.id, desk.name);
     return map;
   }, [channelId, channelName, availableDesks]);
+  const boardDeskPicker =
+    deskNameById.size > 1 ? (
+      <Select value={boardDeskId} onValueChange={id => setPickedBoardDesk({ base: channelId, id })}>
+        <SelectTrigger
+          aria-label='Desk'
+          data-track-category='DeskMetrics'
+          data-track-name='SwitchQueueDesk'
+          className='h-8 max-w-[240px] gap-1.5 text-xs'
+        >
+          <span className='text-muted-foreground'>Desk</span>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {[...deskNameById]
+            .sort(
+              ([idA, nameA], [idB, nameB]) =>
+                Number(idB === channelId) - Number(idA === channelId) || nameA.localeCompare(nameB),
+            )
+            .map(([id, name]) => (
+              <SelectItem key={id} value={id} className='text-xs'>
+                {name}
+              </SelectItem>
+            ))}
+        </SelectContent>
+      </Select>
+    ) : null;
   const channelNameOf = useCallback(
     (id: string): string => deskNameById.get(id) ?? id,
     [deskNameById],
@@ -2918,9 +2950,19 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
               </div>
             )}
             {activeTab === 'queue' && !isMultiDesk && !isGuest ? (
-              <DeskQueueTab channelId={channelId} onAgentClick={handleAgentClick} />
+              <DeskQueueTab
+                key={boardDeskId}
+                channelId={boardDeskId}
+                onAgentClick={boardDeskId === channelId ? handleAgentClick : undefined}
+                deskPicker={boardDeskPicker}
+              />
             ) : activeTab === 'live' && !isMultiDesk && !isGuest ? (
-              <DeskLiveBoardTab channelId={channelId} onAgentClick={handleAgentClick} />
+              <DeskLiveBoardTab
+                key={boardDeskId}
+                channelId={boardDeskId}
+                onAgentClick={boardDeskId === channelId ? handleAgentClick : undefined}
+                deskPicker={boardDeskPicker}
+              />
             ) : isLoading ? (
               <div className='flex animate-pulse flex-col gap-4'>
                 <div className='grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6'>
