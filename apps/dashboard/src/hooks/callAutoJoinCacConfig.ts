@@ -14,8 +14,7 @@ import { useCacConfig } from '@xyne/shared/hooks';
  *
  * allowedEmails narrows the rollout to specific accounts — intended for the
  * dedicated always-on room/station accounts this shipped for. An EMPTY list
- * means every user in the workspace, which is how the flag graduates to a
- * general feature without having to enumerate accounts.
+ * means nobody.
  *
  * For local dev without Superposition, temporarily set enabled: true in
  * DEFAULT_CALL_AUTO_JOIN_CAC_CONFIG.
@@ -46,11 +45,10 @@ export function isCallAutoJoinAllowed(
   userEmail: string | null | undefined,
 ): boolean {
   if (!config.enabled) return false;
-  const allowed = config.allowedEmails ?? [];
-  if (allowed.length === 0) return true;
-
   const normalizedEmail = userEmail?.toLowerCase();
-  return !!normalizedEmail && allowed.some(e => e.toLowerCase() === normalizedEmail);
+  return (
+    !!normalizedEmail && (config.allowedEmails ?? []).some(e => e.toLowerCase() === normalizedEmail)
+  );
 }
 
 /**

@@ -5,9 +5,12 @@ import type { CallEncryptionCredentials } from '@xyne/shared';
  * from the encryption service arrives as `{"callId","key"}`, which the response interceptor
  * has already decrypted with this client's transit key; it is rejected unless it was issued
  * for `roomName`, so a relayed key for another call can't be swapped in.
+ * A build made with VITE_CALL_KEYS_FROM_SERVICE=true refuses the derived form.
  */
 export function openCallKey(credentials: CallEncryptionCredentials, roomName: string): string {
   if (credentials.encryptedKey === undefined) {
+    if (import.meta.env['VITE_CALL_KEYS_FROM_SERVICE'] === 'true')
+      throw new Error('Call key must come from the encryption service');
     if (typeof credentials.key !== 'string' || !credentials.key)
       throw new Error('Call key missing');
     return credentials.key;
