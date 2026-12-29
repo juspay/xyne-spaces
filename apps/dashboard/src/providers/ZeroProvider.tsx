@@ -41,8 +41,14 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
   // (and for the manifest) instead of going out as typed.
   useEffect(() => {
     installSyncDecryption(
-      () => (!encryptionConfig ? null : encryptionConfig.clientEncryptionEnabled ? keyring : 'disabled'),
-      () => (!encryptionConfig ? null : encryptionConfig.apiClientEncryptionEnabled ? keyring : 'disabled'),
+      () =>
+        !encryptionConfig ? null : encryptionConfig.clientEncryptionEnabled ? keyring : 'disabled',
+      () =>
+        !encryptionConfig
+          ? null
+          : encryptionConfig.apiClientEncryptionEnabled
+            ? keyring
+            : 'disabled',
       () => encryptionConfig?.encryptedFields ?? {},
     );
   }, [encryptionConfig, keyring]);
