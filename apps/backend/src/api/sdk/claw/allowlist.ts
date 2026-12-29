@@ -123,6 +123,11 @@ const DENY: readonly Rule[] = [
   rule('/agents/:slug/delegation-grants/**', ['POST', 'PUT', 'PATCH', 'DELETE']),
 ];
 
+/** Lower-case ASCII letters only, as a case-insensitive JavaScript RegExp (Express's routes) compares them. */
+function foldCase(value: string): string {
+  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
 function matches(pattern: string, segments: readonly string[]): boolean {
   const parts = pattern.split('/').filter(Boolean);
   for (let i = 0; i < parts.length; i++) {
@@ -131,7 +136,7 @@ function matches(pattern: string, segments: readonly string[]): boolean {
     const segment = segments[i];
     if (segment === undefined) return false;
     if (part.startsWith(':')) continue;
-    if (part !== segment) return false;
+    if (foldCase(part) !== foldCase(segment)) return false;
   }
   return segments.length === parts.length;
 }
