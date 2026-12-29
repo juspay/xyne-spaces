@@ -182,12 +182,6 @@ func (s *services) caption(ctx context.Context, grant, text string, speaker spea
 	return out, err
 }
 
-func (s *services) statePacket(ctx context.Context, grant string, enabled bool) (packet, error) {
-	var out struct{ Packet packet }
-	err := s.post(ctx, s.encryption, "/state", 10*time.Second, map[string]any{"grant": grant, "enabled": enabled}, &out)
-	return out.Packet, err
-}
-
 func (s *services) updateTranscript(ctx context.Context, grant string, stored []byte, entries []string) (out transcriptAnswer, err error) {
 	body := map[string]any{"grant": grant, "stored": stored, "entries": entries}
 	err = s.post(ctx, s.encryption, "/transcript", 30*time.Second, body, &out)

@@ -3,9 +3,6 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import { config } from '@/config/env';
-import { callEncryptionService } from '@/services/callEncryptionService';
-import { getEncryptionProvider } from '@/services/encryption';
-import { openEgressObject, openRecordingGrant, parseClientKey } from '@/services/recordingSegmentCrypto';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
@@ -147,9 +144,6 @@ class CallRecordingService {
     const workDir = await fs.mkdtemp(path.join(os.tmpdir(), `rec-${recordingId}-`));
     try {
       await this.downloadSegments(recording.segmentPrefix, workDir);
-      if (config.callRecording.segmentEncryption && callEncryptionService.isCallEncrypted(call)) {
-        await this.decryptEgressSegments(call, recording, workDir);
-      }
       const localOut = path.join(workDir, 'out.mp4');
       const localPlaylist = path.join(workDir, path.basename(paths.playlistPath));
       await closeHlsPlaylist(localPlaylist);
@@ -203,37 +197,6 @@ class CallRecordingService {
       const buffer = await this.storageService.getFileBuffer(f.name);
       await fs.writeFile(path.join(destDir, path.basename(f.name)), buffer);
     }));
-  }
-
-  /**
-   * An encrypted call's segments come from the Xyne egress fork sealed with the recording's
-   * storage key. The stitch worker is the recording's `stitch` client: the encryption service
-   * grants it the same key, which only its own pinned key opens. Every object is decrypted in
-   * place in this worker's private temp dir; anything that does not open fails the stitch.
-   */
-  private async decryptEgressSegments(call: DbCall, recording: CallRecording, workDir: string): Promise<void> {
-    const { stitchClientKey, proxyServerKeys } = config.callRecording;
-    if (!stitchClientKey || !proxyServerKeys) {
-      throw new Error('CALL_RECORDING_STITCH_CLIENT_KEY and CALL_RECORDING_PROXY_SERVER_KEYS are required to stitch encrypted segments');
-    }
-    const sealed = await getEncryptionProvider().sealRecordingStorageKey({
-      workspaceId: call.workspaceId,
-      recordingId: recording.id,
-      proxyClient: { role: 'stitch', version: parseClientKey(stitchClientKey).version },
-    });
-    const key = openRecordingGrant({
-      clientKey: stitchClientKey,
-      serverKeys: proxyServerKeys,
-      keyVersion: sealed.keyVersion,
-      recordingId: recording.id,
-      grant: sealed.grant,
-    });
-    const names = await fs.readdir(workDir);
-    for (const name of names) {
-      const file = path.join(workDir, name);
-      await fs.writeFile(file, openEgressObject(key, recording.id, name, await fs.readFile(file)), { mode: 0o600 });
-    }
-    logger.info(`[CallRecording] decrypted ${names.length} egress objects for recording ${recording.id}`);
   }
 
   /** Remove all HLS segments + playlist once the MP4 is safely stored. */
