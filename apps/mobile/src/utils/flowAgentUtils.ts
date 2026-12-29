@@ -5,12 +5,12 @@ import {
   providerLine,
   type AgentToolboxSelection,
 } from '@/src/utils/flowAgentEditor';
-import {
-  isSafeFlowLink,
-  type FlowComponentLike,
-  type FlowDefinitionLike,
-  type FlowTextNormalizationOptions,
+import type {
+  FlowComponentLike,
+  FlowDefinitionLike,
+  FlowTextNormalizationOptions,
 } from '@/src/utils/flowJsonMarkdown';
+import { isSafeExternalWebViewUrl } from '@/src/utils/webViewSecurity';
 
 /** A stored Claw text this app has no key to open (a `⟦text⟧`/`⟦ref⟧` marker) shows this instead. */
 export const SEALED_TEXT_NOTICE = 'Sealed. Open it in Claw on the web.';
@@ -510,7 +510,7 @@ export const createAgentCardViewModel = (
             const serverType = getStringProp(link, 'serverType');
             const displayName = getStringProp(link, 'displayName') || serverType;
             const authUrl = getStringProp(link, 'authUrl');
-            return serverType && isSafeFlowLink(authUrl)
+            return serverType && /^https:/i.test(authUrl) && isSafeExternalWebViewUrl(authUrl)
               ? { serverType, displayName, authUrl }
               : null;
           })
