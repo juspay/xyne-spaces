@@ -44,7 +44,7 @@ export class BoardConfigCopyWorker {
     // The Bull processor runs outside any HTTP request, so there is no ambient tenant
     // context — every db.* call inside processJob would otherwise run fully unscoped (see
     // acl-extension.ts's no-context fallback). runAsServiceActor opens one bound to the
-    // job's own workspace, matching autoDraftWorker.ts.
+    // job's own workspace, matching etaDeadlineWorker.ts / autoDraftWorker.ts.
     queue.process(async job =>
       copyBoardConfig(this, job.data),
     );

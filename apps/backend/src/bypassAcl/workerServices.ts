@@ -7,6 +7,7 @@ import Bull from 'bull';
 import {
   ActivityClassification,
   AuthProvider,
+  BoardType,
   CallOrigin,
   CallStatus,
   CallType,
@@ -18,6 +19,7 @@ import {
   OrgRole,
   UserStatus,
   UserType,
+  parseTicketEtaManagement,
 } from '@xyne/shared';
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { asService, asSystem, inWorkspace } from '@/bypassAcl/base';
@@ -25,8 +27,10 @@ import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '
 import { skipIndexDelete } from '@/bypassAcl/indexDeleteServices';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { processJobTx } from '@/bypassAcl/transactions/delayedMessageWorker';
-import { config } from '@/config/env';
-import { DatabaseClient, db } from '@/database/client';
+import { createEtaBreachSystemMessage, commitStageEtaDecision, dispatchStageEtaNotifications } from '@/bypassAcl/ticketEtaServices';
+import { markTicketsStageOverdue } from '@/bypassAcl/ticketServices';
+import { config, config as appConfig } from '@/config/env';
+import { DatabaseClient, db, readReplicaDb } from '@/database/client';
 import type { DbCall } from '@/database/db';
 import { repositories } from '@/database/repositories';
 import { PENDING_CALL_TTL_MS } from '@/database/repositories/callRepository';
@@ -57,6 +61,7 @@ import { sealForVespaGateway } from '@/services/encryption/transformForRecipient
 import { handledByOrchestrator, handOffToOrchestrator } from '@/services/indexing/orchestratorHost';
 import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
+import { evaluatePlanningRisk } from '@/services/etaManagement';
 import { getHttpStatus, GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
 import { isHumanParticipant, livekitService } from '@/services/liveKitService';
@@ -67,8 +72,10 @@ import { redisService } from '@/services/redisService';
 import { seedSyncCursor } from '@/services/syncCursorRecovery';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
+import { getTicketBotActorId, getUsersToNotifyForTicket, calculateDaysOverdueMidnight, OPEN_STATUSES, type TicketWithStageInfo } from '@/utils/etaNotificationUtils';
 import { logger } from '@/utils/logger';
 import { fileSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-handler';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentEntityCleanup';
 import { deliverDelayedMessage } from '@/zero/utils/delayedMessageDelivery';
@@ -1957,6 +1964,144 @@ export function runCursorCatchupJob(job: Bull.Job<CursorCatchupJobData>): Promis
 }
 
 
+// ========== etaDeadlineWorker ==========
+
+const BREACH_REMIND_DAYS = [1, 3, 7, 15, 31, 63, 127, 255];
+const ETA_REMINDER_BATCH_SIZE = 50;
+const ETA_REMINDER_BATCH_DELAY_MS = 1000;
+
+const chunkArray = <T>(items: T[], chunkSize: number): T[][] => {
+  if (chunkSize <= 0) return [items];
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += chunkSize) {
+    chunks.push(items.slice(index, index + chunkSize));
+  }
+  return chunks;
+};
+
+const etaSleep = async (ms: number): Promise<void> => {
+  if (ms <= 0) return;
+  await new Promise(resolve => setTimeout(resolve, ms));
+};
+
+async function checkAndNotifyEtaDeadlines(): Promise<void> {
+  const now = new Date();
+
+  // Calculate date boundaries in UTC
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+
+  try {
+    // Get all non-terminal tickets with eta
+    const tickets = await getOpenTickets(today);
+
+    logger.info(`[ETA-DEADLINE-WORKER] Found ${tickets.length} open tickets with ETA`);
+
+    const ticketBatches = chunkArray(tickets, ETA_REMINDER_BATCH_SIZE);
+
+    for (let batchIndex = 0; batchIndex < ticketBatches.length; batchIndex += 1) {
+      const ticketBatch = ticketBatches[batchIndex]!;
+
+      logger.info(
+        `[ETA-DEADLINE-WORKER] Processing ETA batch ${batchIndex + 1}/${ticketBatches.length} (${ticketBatch.length} tickets)`
+      );
+
+      for (const ticket of ticketBatch) {
+        if (!ticket.eta) continue;
+
+        const actorId = await getTicketBotActorId(ticket.workspaceId);
+        const daysOverdue = calculateDaysOverdueMidnight(new Date(ticket.eta), today);
+
+        if (daysOverdue <= 0 || !BREACH_REMIND_DAYS.includes(daysOverdue)) {
+          continue;
+        }
+
+        const usersToNotify = await getUsersToNotifyForTicket(
+          ticket.id,
+          ticket.assignedTo,
+          ticket.createdBy
+        );
+
+        await TicketsSideEffectHandler.createEtaBreachActivities({
+          ticketId: ticket.id,
+          xyneId: ticket.xyneId,
+          channelId: ticket.channelId,
+          userIds: usersToNotify,
+          actorAction: 'eta_breach',
+          actorId,
+          daysOverdue,
+        });
+
+        if (ticket.conversationId) {
+          // Multi-workspace cron → open a per-ticket tenant context so the system message's
+          // workspaceId gets stamped from this ticket's workspace.
+          await createEtaBreachSystemMessage({
+            workspaceId: ticket.workspaceId,
+            conversationId: ticket.conversationId,
+            content: `Ticket ${ticket.xyneId} is overdue (${daysOverdue} days)`,
+            createdAt: now,
+          });
+        }
+
+        logger.info(
+          `[ETA-DEADLINE-WORKER] Sending breach reminder for ticket ${ticket.xyneId} (${daysOverdue} days overdue)`
+        );
+      }
+
+      if (batchIndex < ticketBatches.length - 1) {
+        await etaSleep(ETA_REMINDER_BATCH_DELAY_MS);
+      }
+    }
+
+    logger.info('[ETA-DEADLINE-WORKER] ETA deadline check completed');
+  } catch (error) {
+    logger.error('[ETA-DEADLINE-WORKER] Error checking ETA deadlines:', error);
+    throw error;
+  }
+}
+
+async function getOpenTickets(today: Date): Promise<Array<{
+  id: string;
+  xyneId: string;
+  eta: Date | null;
+  assignedTo: string | null;
+  createdBy: string | null;
+  channelId: string;
+  conversationId: string | null;
+  workspaceId: string;
+}>> {
+  return await db.ticket.findMany({
+    where: {
+      eta: {
+        not: null,
+        lt: today,
+      },
+      statusV2: { in: OPEN_STATUSES },
+    },
+    select: {
+      id: true,
+      xyneId: true,
+      eta: true,
+      assignedTo: true,
+      createdBy: true,
+      channelId: true,
+      workspaceId: true,
+      conversationId: true,
+    },
+  });
+}
+
+/** Moved from workers/etaDeadlineWorker.ts. Notifies on overdue ticket ETAs, once per workspace inside that workspace's scope. */
+export async function checkEtaDeadlinesInEachWorkspace(): Promise<void> {
+  await forEachWorkspace(
+    ['Ticket', 'Message'],
+    'eta deadline check: notify on overdue ticket ETAs, one workspace at a time',
+    'eta-deadline-worker',
+    async () => await checkAndNotifyEtaDeadlines(),
+  );
+}
+
+
 // ========== proactiveEpisodeWorker ==========
 
 /** Moved from workers/proactiveEpisodeWorker.ts. Runs one proactivity episode step as the service actor in its workspace. */
@@ -2289,6 +2434,328 @@ export async function reconcileAppStoreRepliesInEachWorkspace(): Promise<void> {
           });
         }
       }
+    },
+  );
+}
+
+
+// ========== stageEtaDeadlineWorker ==========
+
+interface TicketForReconciliation extends TicketWithStageInfo {
+  boardId: string;
+  userGroupId: string | null;
+  statusV2: string;
+  metadata: unknown;
+}
+
+// Batching for the bulk `isStageOverdue` flag sync.
+const STAGE_OVERDUE_BATCH_SIZE = appConfig.stageEtaDeadline.batchSize;
+const STAGE_OVERDUE_BATCH_SLEEP_MS = appConfig.stageEtaDeadline.batchSleepMs;
+
+// Batching for the planning-risk reconciliation pass, which does per-ticket writes
+// (metadata + timeline + notifications) rather than a bulk `updateMany`.
+const STAGE_ETA_REMINDER_BATCH_SIZE = 15;
+const STAGE_ETA_REMINDER_BATCH_DELAY_MS = 1000;
+// Page size for both cursor-paginated TicketStageEta scans below - shared so the two
+// stay in sync rather than drifting as two separately-tuned magic numbers.
+const QUERY_BATCH_SIZE = 10000;
+const stageEtaSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+async function syncStageOverdueFlags(now: Date = new Date()): Promise<void> {
+  const overdueTicketIds = await getOverdueTicketIds(now);
+
+  if (overdueTicketIds.length === 0) return;
+
+  for (let i = 0; i < overdueTicketIds.length; i += STAGE_OVERDUE_BATCH_SIZE) {
+    const batchIds = overdueTicketIds.slice(i, i + STAGE_OVERDUE_BATCH_SIZE);
+    await markTicketsStageOverdue(batchIds);
+    if (i + STAGE_OVERDUE_BATCH_SIZE < overdueTicketIds.length) {
+      await stageEtaSleep(STAGE_OVERDUE_BATCH_SLEEP_MS);
+    }
+  }
+}
+
+async function getOverdueTicketIds(now: Date): Promise<string[]> {
+  const readerDb = readReplicaDb ?? db;
+  const allOverdueTicketIds: string[] = [];
+  const QUERY_BATCH_SIZE = 10000;
+  let cursor: string | undefined;
+
+  while (true) {
+    const overdueEntries = await readerDb.ticketStageEta.findMany({
+      where: {
+        stageLeftAt: null,
+        stageEta: { lte: now },
+        // Ensure stage exists (filters out orphaned records with deleted stages)
+        // ticket is implicitly checked via the statusV2 filter (JOIN filters out missing tickets)
+        stage: { id: { not: '' } },
+        ticket: {
+          statusV2: { in: OPEN_STATUSES },
+          // Only fetch tickets not already marked as overdue
+          OR: [
+            { isStageOverdue: false },
+            { isStageOverdue: null },
+          ],
+        } as any,
+      },
+      select: {
+        id: true,
+        ticketId: true,
+        stage: { select: { name: true } },
+        ticket: { select: { stageName: true } },
+      },
+      take: QUERY_BATCH_SIZE,
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      orderBy: { id: 'asc' },
+    });
+
+    if (overdueEntries.length === 0) break;
+
+    // Filter to only tickets still in the overdue stage (stage name matches current stage)
+    // Also skip entries with missing relations (orphaned records)
+    const filteredIds = (overdueEntries as any[])
+      .filter(entry => entry.stage?.name && entry.ticket?.stageName && entry.stage.name === entry.ticket.stageName)
+      .map(entry => entry.ticketId);
+
+    allOverdueTicketIds.push(...filteredIds);
+
+    if (overdueEntries.length < QUERY_BATCH_SIZE) break;
+
+    cursor = overdueEntries[overdueEntries.length - 1].id;
+  }
+
+  return allOverdueTicketIds;
+}
+
+/**
+ * Loads the not-yet-breached active visits (`stageEta > now`) that planning-risk
+ * reconciliation operates on. Deliberately the complement of `getOverdueTicketIds`:
+ * once a stage deadline is breached it stops being a *planning* risk and becomes a
+ * stage-overdue condition, which the flag sync above owns.
+ */
+async function reconcileOpenTicketPlanningRisk(now: Date): Promise<void> {
+  // Tickets whose overall ETA is already breached are excluded - the daily
+  // ticket-overdue worker owns those, and ticket-overdue outranks planning risk.
+  const todayMidnight = new Date(now);
+  todayMidnight.setHours(0, 0, 0, 0);
+
+  // Cursor-paginated and read-replica, like getOverdueTicketIds - and processed one page
+  // at a time (fetch, evaluate/write, discard, repeat) rather than accumulated into one
+  // array first, since each row here carries a full nested ticket including its metadata
+  // JSON blob. Unlike the ID-only overdue scan, an unbounded version of this query holds
+  // that full payload for every matching visit in a large workspace at once.
+  const readerDb = readReplicaDb ?? db;
+  let cursor: string | undefined;
+  let hasMore = true;
+
+  while (hasMore) {
+    const entries = await readerDb.ticketStageEta.findMany({
+      where: {
+        stageLeftAt: null,
+        stageEta: { gt: now },
+        ticket: {
+          statusV2: { in: OPEN_STATUSES },
+          OR: [
+            { eta: null },
+            { eta: { gte: todayMidnight } },
+          ],
+        },
+      },
+      select: {
+        id: true,
+        ticketId: true,
+        stageId: true,
+        stageEta: true,
+        stageEnteredAt: true,
+        ticket: {
+          select: {
+            id: true,
+            xyneId: true,
+            assignedTo: true,
+            createdBy: true,
+            channelId: true,
+            conversationId: true,
+            stageName: true,
+            eta: true,
+            workspaceId: true,
+            boardId: true,
+            userGroupId: true,
+            statusV2: true,
+            metadata: true,
+          },
+        },
+      },
+      take: QUERY_BATCH_SIZE,
+      ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
+      orderBy: { id: 'asc' },
+    });
+
+    if (entries.length > 0) {
+      const ticketMap = new Map<string, TicketForReconciliation>(
+        entries.map(e => [e.ticketId, e.ticket as TicketForReconciliation]),
+      );
+
+      const stageIds = [...new Set(entries.map(e => e.stageId))];
+      const stages = await readerDb.stage.findMany({
+        where: { id: { in: stageIds } },
+        select: { id: true, name: true, eta: true },
+      });
+      const stageMap = new Map(stages.map(s => [s.id, s]));
+
+      await reconcilePlanningRisk(entries, ticketMap, stageMap, now);
+    }
+
+    hasMore = entries.length === QUERY_BATCH_SIZE;
+    if (hasMore) {
+      cursor = entries[entries.length - 1].id;
+    }
+  }
+}
+
+/**
+ * Scheduled counterpart to the immediate planning-risk evaluation wired into every ticket
+ * mutation path (services/etaManagement).
+ *
+ * Note it is NOT the clock that creates work here: the risk condition includes
+ * `now <= stageDeadline`, so as time passes the condition can only go true -> false. Time
+ * ends a planning risk (it becomes stage-overdue); it can never start one. What this pass
+ * catches is tickets never evaluated at all - written before this feature existed, or by a
+ * path that doesn't run the immediate evaluation (imports, flow cascades). Their metadata
+ * parses to state NONE even though the condition is already true.
+ *
+ * A board ETA-config change does NOT reopen an acknowledged/active risk on its own - the
+ * fingerprint depends only on the ticket's own stageEta/ticketEta/status/visit, all of
+ * which this pass reads fresh from current settings on every run, but none of which a
+ * config change alone can move. It only reopens if that fresh read produces a genuinely
+ * different value (e.g. auto-recompute pushing the due date out).
+ *
+ * Scope is deliberately the pre-breach window only - the loader filters `stageEta > now`,
+ * so a visit whose deadline has already passed is not seen here at all; that is
+ * stage-overdue, owned by syncStageOverdueFlags. One consequence: a risk that was ACTIVE
+ * when its deadline passed keeps that state until the ticket's next mutation. It is
+ * masked in the UI (stage-overdue outranks planning risk), but the stored state is stale.
+ *
+ * Read-only with respect to `Ticket.eta`/forecasts: it only ever updates the persisted
+ * planning-risk state, never extends a due date.
+ */
+async function reconcilePlanningRisk(
+  entries: Array<{
+    id: string;
+    ticketId: string;
+    stageId: string;
+    stageEta: Date;
+    stageEnteredAt: Date;
+  }>,
+  ticketMap: Map<string, TicketForReconciliation>,
+  stageMap: Map<string, { id: string; name: string; eta: number | null }>,
+  now: Date,
+): Promise<void> {
+  if (entries.length === 0) return;
+
+  const boardIds = [
+    ...new Set(
+      entries
+        .map(e => ticketMap.get(e.ticketId)?.boardId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const boards = await db.board.findMany({
+    where: { id: { in: boardIds } },
+    select: { id: true, boardType: true },
+  });
+  const boardMap = new Map(boards.map(b => [b.id, b]));
+
+  const metrics = { detected: 0, reopened: 0, resolved: 0, skippedStale: 0, evaluated: 0 };
+  const startedAt = Date.now();
+
+  const batches = chunkArray(entries, STAGE_ETA_REMINDER_BATCH_SIZE);
+
+  for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
+    const batch = batches[batchIndex]!;
+
+    for (const entry of batch) {
+      const ticket = ticketMap.get(entry.ticketId);
+      if (!ticket) continue;
+
+      const board = boardMap.get(ticket.boardId);
+      // Flow boards are deferred this release; detection must not synthesize forecasts/
+      // visits there. Non-linear/Release boards are fine here since we only ever compare
+      // the ticket's OWN active visit deadline against its due date - no route needed.
+      if (!board || board.boardType === BoardType.FLOW) continue;
+
+      // Guard against a stale/orphaned open entry left over from a stage transition that
+      // didn't close it (same check the overdue branch above applies) - only evaluate risk
+      // against the entry that matches the ticket's actual current stage.
+      const stage = stageMap.get(entry.stageId);
+      if (!stage || stage.name !== ticket.stageName) continue;
+
+      const currentTicketEtaManagement = parseTicketEtaManagement(ticket.metadata);
+      const deadlineTracked = entry.stageEta.getTime() !== entry.stageEnteredAt.getTime();
+
+      metrics.evaluated += 1;
+      const decision = evaluatePlanningRisk({
+        ticketId: ticket.id,
+        activeStageVisitId: entry.id,
+        stageDeadline: entry.stageEta,
+        deadlineTracked,
+        ticketDue: ticket.eta,
+        ticketStatus: ticket.statusV2,
+        now,
+        currentRisk: currentTicketEtaManagement.planningRisk,
+        isTerminal: false, // OPEN_STATUSES excludes COMPLETED/CANCELLED already
+      });
+
+      if (decision.transitionKind === 'UNCHANGED') continue;
+
+      // Re-check the persisted fingerprint under a row lock and write in the same
+      // transaction, so an overlapping run or a retry can't pass the check and then
+      // both write. Without the lock this is check-then-write: two workers could
+      // duplicate the risk activities and notify twice for one fingerprint.
+      const systemActorId = await getTicketBotActorId(ticket.workspaceId);
+      const committed = await commitStageEtaDecision({
+        ticket,
+        stageId: entry.stageId,
+        decision,
+        previousFingerprint: currentTicketEtaManagement.planningRisk.fingerprint,
+        systemActorId,
+      });
+
+      if (!committed) {
+        metrics.skippedStale += 1;
+        continue;
+      }
+
+      // Post-commit, and never while paused. Only the run that actually won the lock
+      // reaches here, so one fingerprint notifies once.
+      if (ticket.statusV2 !== 'PAUSED') {
+        await dispatchStageEtaNotifications(ticket, decision, systemActorId);
+      }
+
+      if (decision.transitionKind === 'DETECTED') metrics.detected += 1;
+      else if (decision.transitionKind === 'REOPENED') metrics.reopened += 1;
+      else if (decision.transitionKind === 'RESOLVED') metrics.resolved += 1;
+    }
+
+    if (batchIndex < batches.length - 1) {
+      await stageEtaSleep(STAGE_ETA_REMINDER_BATCH_DELAY_MS);
+    }
+  }
+
+  logger.info('[STAGE-ETA-DEADLINE-WORKER] Planning-risk reconciliation complete', {
+    ...metrics,
+    durationMs: Date.now() - startedAt,
+  });
+}
+
+/** Moved from workers/stageEtaDeadlineWorker.ts. Syncs stage-overdue flags and planning risk, once per workspace inside that workspace's scope. */
+export async function syncStageEtaDeadlinesInEachWorkspace(now: Date): Promise<void> {
+  await forEachWorkspace(
+    ['Ticket', 'Board', 'TicketStageEta'],
+    'stage eta deadline check: sync overdue flags and planning risk, one workspace at a time',
+    'stage-eta-deadline-worker',
+    async () => {
+      await syncStageOverdueFlags(now);
+      await reconcileOpenTicketPlanningRisk(now);
     },
   );
 }

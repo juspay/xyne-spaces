@@ -36,8 +36,8 @@ async function livekitAnswer(operation: LivekitOperation, { pair, workspaceId }:
 }
 
 /** A signed LiveKit token; its permissions are livekitToken's (@xyne/transform), not the caller's. */
-export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
-  const { token } = await livekitAnswer(operation);
+export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>, workspaceId?: string): Promise<string> {
+  const { token } = await livekitAnswer(operation, { workspaceId });
   if (typeof token !== 'string' || !token) throw new Error(`No ${operation.type} in the answer`);
   return token;
 }

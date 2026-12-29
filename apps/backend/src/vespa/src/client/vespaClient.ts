@@ -401,8 +401,8 @@ class VespaClient {
       headers['X-Workspace-Id'] = workspaceId;
     }
     // The orchestrator runs the search with this token: the calls it makes for it (sealing the query for the
-    // gateway) carry it.
-    const scope = await scopeTokenForAsync({ workspaceId, parent: workspaceId ? { kind: 'workspace', id: workspaceId } : undefined });
+    // gateway) carry it. A search names no one record: the request's user token, or the running job's.
+    const scope = await scopeTokenForAsync({ workspaceId });
     if (scope) {
       headers[SCOPE_TOKEN_HEADER] = scope;
     }

@@ -18,6 +18,12 @@ import { bookmarkReminderService, type BookmarkReminderJobData } from '@/service
 import { botProcessor } from '@/services/bots/botProcessor';
 import { configSyncService } from '@/services/configSyncService';
 import {
+  findCalendarMeetCallsEnded,
+  findCalendarMeetCallsLive,
+  findCalendarMeetCallsStarting,
+  findMeetTranscriptUserIds,
+} from '@/services/meetTranscriptQueries';
+import {
   scheduledCallNotificationService,
   type ScheduledCallReminderData,
   type ScheduledCallAutoEndData,
@@ -367,6 +373,37 @@ export async function findGoogleCalendarSubscriptionByChannel(channelId: string)
     'google-calendar-webhook',
     workspaceId,
     lookup,
+  );
+}
+
+/**
+ * Relocated from services/meetTranscriptService.ts's runOnce. Synced Google Meet events and
+ * opted-in organisers, read one workspace at a time (as the service).
+ */
+export function findMeetTranscriptCandidatesPerWorkspace(
+  startingFrom: Date,
+  startingTo: Date,
+  liveFrom: Date,
+  liveTo: Date,
+  endedFrom: Date,
+  endedTo: Date,
+) {
+  return forEachWorkspace(
+    ['Call', 'UserPreference'],
+    'meet transcript worker: synced Google Meet events and opted-in organisers, one workspace at a time',
+    'meet-transcript-worker',
+    async () => {
+      const [starting, live, ended] = await Promise.all([
+        findCalendarMeetCallsStarting(startingFrom, startingTo),
+        // From a sitting's earliest start before the event to its latest overrun after it.
+        findCalendarMeetCallsLive(liveFrom, liveTo),
+        findCalendarMeetCallsEnded(endedFrom, endedTo),
+      ]);
+      const optedIn = await findMeetTranscriptUserIds([
+        ...new Set([...starting, ...live, ...ended].map((call) => call.createdByUserId)),
+      ]);
+      return { starting, live, ended, optedIn };
+    },
   );
 }
 

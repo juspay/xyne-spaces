@@ -1,11 +1,12 @@
-import { CallOrigin } from '@xyne/shared';
+import { CallOrigin, CallStatus } from '@xyne/shared';
 import { db } from '@/database/client';
 import type { DbCall } from '@/database/db';
 import { getCalendarSourceType } from '@/database/repositories/externalSourceRepository';
 
 /**
  * Reads for the Google Meet transcript worker (services/meetTranscriptService.ts). Plain queries:
- * the per-call reads run as the call's organiser, under the table ACLs.
+ * the pass reads run once per workspace inside that workspace's scope (bypassAcl
+ * forEachWorkspace); the per-call reads run as the call's organiser, under the table ACLs.
  */
 
 export type MeetTranscriptCall = Pick<
@@ -26,7 +27,37 @@ const CALL_FIELDS = {
   transcript: true,
 } as const;
 
-/** A synced Google Calendar event with a Meet link, by its external id (its job re-reads it). */
+const GOOGLE_MEET_CALENDAR_EVENT = {
+  callOrigin: CallOrigin.GOOGLE_CALENDAR,
+  status: CallStatus.SCHEDULED,
+  roomLink: { contains: 'meet.google.com/' },
+} as const;
+
+/** Synced Google Calendar events with a Meet link that start between `from` and `to`. */
+export function findCalendarMeetCallsStarting(from: Date, to: Date): Promise<MeetTranscriptCall[]> {
+  return db.call.findMany({
+    where: { ...GOOGLE_MEET_CALENDAR_EVENT, startsAt: { gte: from, lte: to } },
+    select: CALL_FIELDS,
+  });
+}
+
+/** Synced Google Calendar events with a Meet link that ended between `from` and `to` and have no transcript yet. */
+export function findCalendarMeetCallsEnded(from: Date, to: Date): Promise<MeetTranscriptCall[]> {
+  return db.call.findMany({
+    where: { ...GOOGLE_MEET_CALENDAR_EVENT, endsAt: { gte: from, lte: to }, transcript: null },
+    select: CALL_FIELDS,
+  });
+}
+
+/** Synced Google Calendar events with a Meet link that may be running between `from` and `to`. */
+export function findCalendarMeetCallsLive(from: Date, to: Date): Promise<MeetTranscriptCall[]> {
+  return db.call.findMany({
+    where: { ...GOOGLE_MEET_CALENDAR_EVENT, startsAt: { lte: to }, endsAt: { gte: from }, transcript: null },
+    select: CALL_FIELDS,
+  });
+}
+
+/** A synced Google Calendar event with a Meet link, by its external id (the pass's job re-reads it). */
 export function findCalendarMeetCallByExternalId(externalId: string): Promise<MeetTranscriptCall | null> {
   return db.call.findFirst({
     where: { externalId, callOrigin: CallOrigin.GOOGLE_CALENDAR, roomLink: { contains: 'meet.google.com/' } },

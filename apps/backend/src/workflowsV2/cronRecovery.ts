@@ -1,6 +1,6 @@
 /**
- * Cold-start recovery of cron workflow schedules, one workspace's worth at a time. The API runs it on boot,
- * behind ENABLE_WORKFLOWS_WORKER (app.ts, through bypassAcl/appCoreServices.ts
+ * Cold-start recovery of cron workflow schedules, one workspace's worth at a time. The worker runs it on boot,
+ * behind ENABLE_WORKFLOWS_WORKER (worker.ts, through bypassAcl/appCoreServices.ts
  * restoreCronSchedulesInEveryWorkspaceData, which calls this inside each workspace's scope).
  *
  * Bull repeatables live in Redis, so a flushed or migrated Redis loses every schedule

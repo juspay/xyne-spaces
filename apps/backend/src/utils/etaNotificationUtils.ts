@@ -96,6 +96,7 @@ export function parseUserIdsFromFieldValue(fieldValue: any): string[] {
 
 /**
  * Get unique users to notify (assignedTo, createdBy, and form field users)
+ * This is the shared function used by both etaDeadlineQueue and stageEtaDeadlineQueue
  */
 export function getUsersToNotify(
   assignedTo: string | null,

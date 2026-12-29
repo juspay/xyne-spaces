@@ -7,7 +7,7 @@ const context: { workspaceId: string | null } = { workspaceId: null };
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/database/tenant/context', () => ({ currentWorkspaceId: () => context.workspaceId, getContextOrNull: () => null, currentRequest: () => null }));
 jest.mock('@/utils/logger', () => ({ logger: { warn: jest.fn() } }));
-jest.mock('@/services/scopeParent', () => ({ ...jest.requireActual('@/services/scopeParent'), workspaceOfParent: jest.fn(), orgOfWorkspace: jest.fn() }));
+jest.mock('@/services/scopeParent', () => ({ ...jest.requireActual('@/services/scopeParent'), workspaceOfParent: jest.fn() }));
 jest.mock('@/services/deriveScopeToken', () => ({ deriveScopeToken: jest.fn() }));
 jest.mock(
   './registry',
@@ -21,9 +21,10 @@ jest.mock(
           throw new Error('no id');
         },
       },
-      orgwide: { name: 'orgwide', token: 'perParent', parentOf: (d: { orgId: string }) => ({ kind: 'org', id: d.orgId }) },
+      removed: { name: 'removed', token: 'perParent', parentOf: (d: { messageId: string }) => ({ kind: 'message', id: d.messageId, gone: true }) },
+      login: { name: 'login', token: 'perParent', parentOf: (d: { id: string }) => ({ kind: 'workspaceLogin', id: d.id }) },
     };
-    return { queueDefOf: (name: string) => defs[name] };
+    return { queueDefOf: (name: string) => defs[name], DISABLED_QUEUES: new Set(['sweep']) };
   },
 );
 // A stand-in for Bull: the hooks wrap its prototype's add, addBulk and process.
@@ -47,7 +48,7 @@ import { currentJobParent, currentJobScopeToken, runWithJobScope } from '@/servi
 import { mintScopeToken, SCOPE_TOKEN_TYP } from '@/services/encryption/scopeToken';
 import { ed25519KeyFromSeed, ed25519PublicKeyHex, signEdJws } from '@/services/edJws';
 import { currentJobWorkspace } from '@/database/tenant/jobWorkspace';
-import { orgOfWorkspace, workspaceOfParent } from '@/services/scopeParent';
+import { workspaceOfParent } from '@/services/scopeParent';
 import { deriveScopeToken } from '@/services/deriveScopeToken';
 
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
@@ -67,7 +68,6 @@ beforeEach(() => {
   mockConfig.internal.tokenVerifyKey = '';
   context.workspaceId = 'ws1';
   jest.mocked(workspaceOfParent).mockResolvedValue('ws1');
-  jest.mocked(orgOfWorkspace).mockResolvedValue('o1');
 });
 
 describe('queuing where the backend can sign', () => {
@@ -112,10 +112,17 @@ describe('queuing where the backend can sign', () => {
     const other = '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb';
     const forged = signEdJws(SCOPE_TOKEN_TYP, { wid: 'ws1', sub: 'job:x', parent: 'conversation:c0' }, ed25519KeyFromSeed(other));
     await expect(runWithJobScope({ token: forged, queue: 'x' }, () => queue('notify').add({ conversationId: 'c1' }))).rejects.toThrow(/does not verify/);
-    const forgedOrg = signEdJws(SCOPE_TOKEN_TYP, { oid: 'o1', sub: 'job:x', parent: 'org:o1' }, ed25519KeyFromSeed(other));
-    await expect(runWithJobScope({ token: forgedOrg, queue: 'x' }, () => queue('orgwide').add({ orgId: 'o1' }))).rejects.toBeInstanceOf(JobScopeRefused);
     expect(originals.add).not.toHaveBeenCalled();
     expect(workspaceOfParent).not.toHaveBeenCalled();
+  });
+
+  it('drops an add to a disabled queue without throwing, and starts no processor for it', async () => {
+    await expect(queue('sweep').add('tick', {}, { repeat: { every: 60_000 } })).resolves.toBeUndefined();
+    await expect(queue('sweep').addBulk([{ data: {} }])).resolves.toEqual([]);
+    await queue('sweep').process(() => undefined);
+    expect(originals.add).not.toHaveBeenCalled();
+    expect(originals.addBulk).not.toHaveBeenCalled();
+    expect(originals.process).not.toHaveBeenCalled();
   });
 
   it('refuses an undeclared queue, data that names no parent, and data that is not an object', async () => {
@@ -126,42 +133,56 @@ describe('queuing where the backend can sign', () => {
     await expect(queue('notify').add(['c1'])).rejects.toBeInstanceOf(JobScopeRefused);
     expect(originals.add).not.toHaveBeenCalled();
   });
+
+  it('refuses a job for a workspace login, which only sign-out names', async () => {
+    await expect(queue('login').add({ id: 'wsa1' })).rejects.toThrow(/workspaceLogin/);
+    expect(workspaceOfParent).not.toHaveBeenCalled();
+    expect(originals.add).not.toHaveBeenCalled();
+  });
 });
 
-describe('queuing org-wide work where the backend can sign', () => {
-  it("signs { oid, sub, parent }, with no workspace, when the parent is the context workspace's org", async () => {
-    await queue('orgwide').add({ orgId: 'o1' });
+describe('queuing a job for a deleted row where the backend can sign', () => {
+  it('signs for the context workspace when the row is already deleted, or still in that workspace', async () => {
+    jest.mocked(workspaceOfParent).mockResolvedValueOnce(null);
+    await queue('removed').add({ messageId: 'm1' });
     const data = queued();
-    expect(data[JOB_PARENT_FIELD]).toBe('org:o1');
-    expect(claimsOf(data[JOB_SCOPE_FIELD] as string)).toEqual({ oid: 'o1', sub: 'job:orgwide', parent: 'org:o1' });
-    expect(orgOfWorkspace).toHaveBeenCalledWith('ws1');
-    expect(workspaceOfParent).not.toHaveBeenCalled();
+    expect(data[JOB_PARENT_FIELD]).toBe('message:m1');
+    expect(claimsOf(data[JOB_SCOPE_FIELD] as string)).toEqual({ wid: 'ws1', sub: 'job:removed', parent: 'message:m1' });
+    expect(workspaceOfParent).toHaveBeenCalledWith({ kind: 'message', id: 'm1' });
+    await queue('removed').add({ messageId: 'm2' });
+    expect(claimsOf(queued()[JOB_SCOPE_FIELD] as string)).toMatchObject({ wid: 'ws1', parent: 'message:m2' });
   });
 
-  it('throws for another org, an unknown workspace, or no context', async () => {
-    await expect(queue('orgwide').add({ orgId: 'o2' })).rejects.toThrow(/org o1/);
-    jest.mocked(orgOfWorkspace).mockResolvedValue(null);
-    await expect(queue('orgwide').add({ orgId: 'o1' })).rejects.toBeInstanceOf(JobScopeRefused);
-    context.workspaceId = null;
-    await expect(queue('orgwide').add({ orgId: 'o1' })).rejects.toThrow(/no org context/);
+  it('refuses when the row still exists in another workspace', async () => {
+    jest.mocked(workspaceOfParent).mockResolvedValueOnce('ws2');
+    await expect(queue('removed').add({ messageId: 'm1' })).rejects.toThrow(/in workspace ws2/);
+    expect(originals.add).not.toHaveBeenCalled();
   });
 
-  it("inside a running org job, compares with the running token's org", async () => {
+  it('never takes the workspace from the job data', async () => {
+    await queue('removed').add({ messageId: 'm1', workspaceId: 'ws2' });
+    expect(claimsOf(queued()[JOB_SCOPE_FIELD] as string)).toMatchObject({ wid: 'ws1' });
+  });
+
+  it("inside a running job, signs for the running token's workspace", async () => {
     context.workspaceId = null;
-    const running = mintScopeToken({ oid: 'o1', sub: 'job:x', parent: { kind: 'org', id: 'o1' } });
-    await runWithJobScope({ token: running, queue: 'x' }, () => queue('orgwide').add({ orgId: 'o1' }));
-    expect(claimsOf(queued()[JOB_SCOPE_FIELD] as string)).toEqual({ oid: 'o1', sub: 'job:orgwide', parent: 'org:o1' });
-    await expect(runWithJobScope({ token: running, queue: 'x' }, () => queue('orgwide').add({ orgId: 'o2' }))).rejects.toBeInstanceOf(JobScopeRefused);
-    expect(orgOfWorkspace).not.toHaveBeenCalled();
+    jest.mocked(workspaceOfParent).mockResolvedValueOnce(null);
+    const running = mintScopeToken({ wid: 'ws1', sub: 'job:x', parent: conv('c0') });
+    await runWithJobScope({ token: running, queue: 'x' }, () => queue('removed').add({ messageId: 'm1', workspaceId: 'ws2' }));
+    expect(claimsOf(queued()[JOB_SCOPE_FIELD] as string)).toEqual({ wid: 'ws1', sub: 'job:removed', parent: 'message:m1' });
+  });
+
+  it('throws with no workspace to sign for', async () => {
+    context.workspaceId = null;
+    await expect(queue('removed').add({ messageId: 'm1', workspaceId: 'ws1' })).rejects.toThrow(/no workspace context/);
+    expect(originals.add).not.toHaveBeenCalled();
   });
 });
 
 describe('queuing in a worker (no signing key)', () => {
   let running: string;
-  let org: string;
   beforeEach(() => {
     running = mintScopeToken({ wid: 'ws1', sub: 'job:x', parent: conv('c1') });
-    org = mintScopeToken({ oid: 'o1', sub: 'job:x', parent: { kind: 'org', id: 'o1' } });
     mockConfig.internal.tokenSigningKey = '';
     context.workspaceId = null;
   });
@@ -175,7 +196,7 @@ describe('queuing in a worker (no signing key)', () => {
   it('asks the backend to derive a token for another parent', async () => {
     jest.mocked(deriveScopeToken).mockResolvedValue('derived');
     await runWithJobScope({ token: running, queue: 'x', parent: conv('c1') }, () => queue('notify').add({ conversationId: 'c2' }));
-    expect(deriveScopeToken).toHaveBeenCalledWith(running, conv('c2'));
+    expect(deriveScopeToken).toHaveBeenCalledWith(running, conv('c2'), { gone: undefined });
     expect(queued()).toMatchObject({ [JOB_SCOPE_FIELD]: 'derived', [JOB_PARENT_FIELD]: 'conversation:c2' });
     expect(workspaceOfParent).not.toHaveBeenCalled();
   });
@@ -202,12 +223,11 @@ describe('queuing in a worker (no signing key)', () => {
     expect(queued()[JOB_SCOPE_FIELD]).toBe('derived');
   });
 
-  it("copies a running org job's token for the same org, and derives none for another", async () => {
-    await runWithJobScope({ token: org, queue: 'x' }, () => queue('orgwide').add({ orgId: 'o1' }));
-    expect(queued()[JOB_SCOPE_FIELD]).toBe(org);
-    jest.mocked(deriveScopeToken).mockRejectedValue(new Error('HTTP 403'));
-    await expect(runWithJobScope({ token: org, queue: 'x' }, () => queue('orgwide').add({ orgId: 'o2' }))).rejects.toThrow(/403/);
-    expect(orgOfWorkspace).not.toHaveBeenCalled();
+  it('asks the backend to derive a token for a deleted row, saying it is gone', async () => {
+    jest.mocked(deriveScopeToken).mockResolvedValue('derived');
+    await runWithJobScope({ token: running, queue: 'x', parent: conv('c1') }, () => queue('removed').add({ messageId: 'm1' }));
+    expect(deriveScopeToken).toHaveBeenCalledWith(running, { kind: 'message', id: 'm1' }, { gone: true });
+    expect(queued()).toMatchObject({ [JOB_SCOPE_FIELD]: 'derived', [JOB_PARENT_FIELD]: 'message:m1' });
   });
 
   it('throws with no running token, or a user access token', async () => {
@@ -281,12 +301,38 @@ describe("a running job's verified token and workspace pin", () => {
     expect(currentJobWorkspace()).toBeUndefined();
   });
 
-  it('pins no workspace for an org token', async () => {
-    const token = mintScopeToken({ oid: 'o1', sub: 'job:orgwide', parent: { kind: 'org', id: 'o1' } });
+  it('runs a job for a deleted row that is gone or still in its token\'s workspace, pinned to that workspace', async () => {
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:removed', parent: { kind: 'message', id: 'm1' } });
     const seen: unknown[] = [];
-    const run = wrap('orgwide', () => seen.push(currentJobWorkspace()));
-    await run({ id: 1, data: tokened(token, 'org:o1', { orgId: 'o1' }) });
-    expect(seen).toEqual([undefined]);
+    const run = wrap('removed', () => seen.push(currentJobWorkspace()));
+    jest.mocked(workspaceOfParent).mockResolvedValueOnce(null);
+    await run({ id: 1, data: tokened(token, 'message:m1', { messageId: 'm1' }) });
+    await run({ id: 2, data: tokened(token, 'message:m1', { messageId: 'm1' }) });
+    expect(seen).toEqual([
+      { queue: 'removed', workspaceId: 'ws1' },
+      { queue: 'removed', workspaceId: 'ws1' },
+    ]);
+    expect(workspaceOfParent).toHaveBeenCalledWith({ kind: 'message', id: 'm1' });
+  });
+
+  it("refuses a job for a deleted row that still exists in another workspace than its token's", async () => {
+    const handler = jest.fn();
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:removed', parent: { kind: 'message', id: 'm1' } });
+    jest.mocked(workspaceOfParent).mockResolvedValue('ws2');
+    await expect(wrap('removed', handler)({ id: 1, data: tokened(token, 'message:m1', { messageId: 'm1' }) })).rejects.toThrow(/in workspace ws2/);
+    const done = jest.fn();
+    queue('removed').process((_job: unknown, _done: unknown) => handler());
+    const run = originals.process.mock.calls.at(-1)?.at(-1) as (job: unknown, done: unknown) => Promise<unknown>;
+    await run({ id: 2, data: tokened(token, 'message:m1', { messageId: 'm1' }) }, done);
+    expect(done).toHaveBeenCalledWith(expect.any(JobScopeRefused));
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('refuses a token for a whole workspace (no such parent)', async () => {
+    const handler = jest.fn();
+    const whole = signEdJws(SCOPE_TOKEN_TYP, { wid: 'ws1', sub: 'job:notify', parent: 'workspace:ws1' }, ed25519KeyFromSeed(SEED));
+    await expect(wrap('notify', handler)({ id: 1, data: tokened(whole, 'workspace:ws1', { conversationId: 'c1' }) })).rejects.toThrow(/another parent/);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it('verifies with TOKEN_VERIFY_KEY in a worker without TOKEN_SIGNING_KEY', async () => {

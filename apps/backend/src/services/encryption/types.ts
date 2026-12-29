@@ -321,6 +321,8 @@ export type SealEventInput = {
    * a user typed is never taken for a placeholder.
    */
   transcript?: { callId: string; sealed: string; nonce: string };
+  /** The call is for no workspace and no user, and carries no scope token (ScopeTarget.noScope). */
+  noScope?: boolean;
 };
 
 /**
@@ -427,6 +429,8 @@ export type TransitCaller = {
    * login: it goes in the scope token signed for the call (`wsa`), never in the body.
    */
   recipient?: { workspaceAccessId: string };
+  /** The call is for no workspace and no user, and carries no scope token (ScopeTarget.noScope). */
+  noScope?: boolean;
 };
 
 /**

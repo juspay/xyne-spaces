@@ -73,8 +73,8 @@ export const slackChatUpdate = controller(
 
 // ─── Reads ──────────────────────────────────────────────────────────────────────
 
-export const slackAuthTestGet = controller(api.apps.slack.authTestGet, { parent: { kind: 'workspace' } }, ({ user, app }) => slackHandle(() => slackAuthTest({ user, app })));
-export const slackAuthTestPost = controller(api.apps.slack.authTestPost, { parent: { kind: 'workspace' } }, ({ user, app }) => slackHandle(() => slackAuthTest({ user, app })));
+export const slackAuthTestGet = controller(api.apps.slack.authTestGet, { parent: 'none' }, ({ user, app }) => slackHandle(() => slackAuthTest({ user, app })));
+export const slackAuthTestPost = controller(api.apps.slack.authTestPost, { parent: 'none' }, ({ user, app }) => slackHandle(() => slackAuthTest({ user, app })));
 
 // conversations.history / .replies answer stored messages: their contract opens the sealed text.
 export const slackConversationsHistoryGet = controller(
@@ -111,18 +111,18 @@ export const slackConversationsInfoPost = controller(
 
 export const slackConversationsListGet = controller(
   api.apps.slack.conversationsListGet,
-  { checks: { permission: appPermission('channels:read') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('channels:read') }, parent: 'none' },
   ({ query }) => slackHandle(() => slackConversationsList(query)),
 );
 export const slackConversationsListPost = controller(
   api.apps.slack.conversationsListPost,
-  { checks: { permission: appPermission('channels:read') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('channels:read') }, parent: 'none' },
   ({ body }) => slackHandle(() => slackConversationsList(body)),
 );
 
 export const slackConversationsOpen = controller(
   api.apps.slack.conversationsOpen,
-  { checks: { permission: appPermission('im:write') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('im:write') }, parent: 'none' },
   ({ body, user, app }) => slackHandle(() => openSlackConversation({ body, user, app })),
 );
 
@@ -139,33 +139,33 @@ export const slackUsersInfoPost = controller(
 
 export const slackUsersLookupByEmailGet = controller(
   api.apps.slack.usersLookupByEmailGet,
-  { checks: { permission: appPermission('users:read') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('users:read') }, parent: 'none' },
   ({ query, user, app }) => slackHandle(() => slackUsersLookupByEmail({ args: query, user, app })),
 );
 export const slackUsersLookupByEmailPost = controller(
   api.apps.slack.usersLookupByEmailPost,
-  { checks: { permission: appPermission('users:read') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('users:read') }, parent: 'none' },
   ({ body, user, app }) => slackHandle(() => slackUsersLookupByEmail({ args: body, user, app })),
 );
 
 export const slackUsersConversationsGet = controller(
   api.apps.slack.usersConversationsGet,
-  { checks: { permission: appPermission('channels:read') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('channels:read') }, parent: 'none' },
   ({ query, user, app }) => slackHandle(() => slackUsersConversations({ args: query, user, app })),
 );
 export const slackUsersConversationsPost = controller(
   api.apps.slack.usersConversationsPost,
-  { checks: { permission: appPermission('channels:read') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('channels:read') }, parent: 'none' },
   ({ body, user, app }) => slackHandle(() => slackUsersConversations({ args: body, user, app })),
 );
 
 export const slackUsergroupsListGet = controller(
   api.apps.slack.usergroupsListGet,
-  { checks: { permission: appPermission('usergroups:read') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('usergroups:read') }, parent: 'none' },
   ({ query }) => slackHandle(() => slackUsergroupsList(query)),
 );
 export const slackUsergroupsListPost = controller(
   api.apps.slack.usergroupsListPost,
-  { checks: { permission: appPermission('usergroups:read') }, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('usergroups:read') }, parent: 'none' },
   ({ body }) => slackHandle(() => slackUsergroupsList(body)),
 );

@@ -75,8 +75,6 @@ describe('in a job, a call for another record than its token', () => {
     const token = running();
     const child = runWithJobScope({ token, queue: 'q' }, () => scopeTokenFor({ parent: conv('c2') }))!;
     expect(claimsOf(child)).toEqual({ wid: 'ws1', oid: 'o1', sub: 'job:q', parent: 'conversation:c2' });
-    expect(claimsOf(runWithJobScope({ token, queue: 'q' }, () => scopeTokenFor({ parent: { kind: 'workspace', id: 'ws1' } }))!)).toMatchObject({ parent: 'workspace:ws1' });
-    expect(() => runWithJobScope({ token, queue: 'q' }, () => scopeTokenFor({ parent: { kind: 'workspace', id: 'ws2' } }))).toThrow(ScopeTokenError);
     expect(() => runWithJobScope({ token, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws2', parent: conv('c2') }))).toThrow(ScopeTokenError);
     expect(deriveScopeToken).not.toHaveBeenCalled();
   });
@@ -135,5 +133,34 @@ describe('a call that bars user tokens (noUserToken)', () => {
     expect(claimsOf(signed)).toEqual({ wid: 'ws1', sub: 'user:u1', parent: 'conversation:c1' });
     // without the option, the hop's token goes as is
     expect(runWithJobScope({ token: access, queue: 'http', parent: conv('c1') }, () => scopeTokenFor({ workspaceId: 'ws1' }))).toBe(access);
+  });
+});
+
+describe('a token signed here', () => {
+  it('names the record the call passes, else the running job\'s, and never a whole workspace or org', () => {
+    context.workspaceId = 'ws1';
+    expect(claimsOf(scopeTokenFor({ workspaceId: 'ws1', explicit: true, parent: conv('c1') })!)).toEqual({ wid: 'ws1', sub: 'service', parent: 'conversation:c1' });
+    expect(() => scopeTokenFor({ workspaceId: 'ws1', explicit: true })).toThrow(/pass target.parent/);
+    expect(() => scopeTokenFor({ workspaceId: 'ws1' })).toThrow(/pass target.parent/);
+  });
+
+  it('is never made for a call that names only an org', () => {
+    expect(scopeTokenFor({ orgId: 'o1' })).toBeUndefined();
+    expect(scopeTokenFor({ orgId: 'o1', parent: conv('c1') })).toBeUndefined();
+    expect(() => scopeHeadersFor({ orgId: 'o1' })).toThrow(/No scope token/);
+  });
+});
+
+describe('a call for no workspace and no user (noScope)', () => {
+  it('sends no scope token, whatever there is to send or sign', async () => {
+    expect(scopeTokenFor({ noScope: true })).toBeUndefined();
+    expect(scopeHeadersFor({ noScope: true })).toEqual({});
+    context.workspaceId = 'ws1';
+    context.userId = 'u1';
+    context.request = { authToken: accessToken(nowSeconds() + 3600) };
+    expect(scopeHeadersFor({ noScope: true, parent: conv('c1') })).toEqual({});
+    const job = mintScopeToken({ wid: 'ws1', sub: 'job:q', parent: conv('c1') });
+    await expect(runWithJobScope({ token: job, queue: 'q', parent: conv('c1') }, () => scopeHeadersForAsync({ noScope: true }))).resolves.toEqual({});
+    expect(deriveScopeToken).not.toHaveBeenCalled();
   });
 });

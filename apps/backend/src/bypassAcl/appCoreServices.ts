@@ -299,8 +299,8 @@ export async function processMobilePushJobInRecipientWorkspaceData(job: Bull.Job
 // ─── pubsub/queues/WatchRenewalQueue.ts ────────────────────────────────────────
 
 /**
- * One workspace's watch renewal for `providerType`: finds its expiring watches, renews them and
- * deactivates failures, all in that workspace's scope.
+ * One workspace's watch renewal for `providerType`, queued per workspace by the provider's sweep: finds its
+ * expiring watches, renews them and deactivates failures, all in that workspace's scope.
  */
 export function renewExpiringWatchesInWorkspace(
   providerType: string,
@@ -335,10 +335,10 @@ export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGeneration
 
 /**
  * Relocated from workers/workflowsWorker.ts recoverCronSchedules (its read was persistence.ts
- * listAllActiveWorkflows). Cold-start cron recovery, run by the API on boot: each workspace's ACTIVE SDK
- * workflows are read, and their cron schedules re-registered, inside that workspace's scope, so the ticks
- * queued are signed for that workspace (queues/jobScopeHooks.ts). A workspace that fails is logged and
- * skipped; this never throws.
+ * listAllActiveWorkflows). Cold-start cron recovery, run by the worker on boot: each workspace's ACTIVE SDK
+ * workflows are read, and their cron schedules re-registered, inside that workspace's scope. Queuing a tick
+ * needs a scope token the worker cannot sign outside a job (queues/jobScopeHooks.ts), so those are refused.
+ * A workspace that fails is logged and skipped; this never throws.
  */
 export async function restoreCronSchedulesInEveryWorkspaceData(): Promise<void> {
   try {

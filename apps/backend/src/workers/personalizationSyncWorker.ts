@@ -12,9 +12,24 @@ export class PersonalizationSyncWorker {
     private readonly MAX_SIGNAL_WEIGHT = 100;
     private readonly MAX_ELAPSED_MS = 10 * 365 * 24 * 60 * 60 * 1000; // cap at 10 years to guard against overflow
 
+    /**
+     * The users with pending signals (their deltas in Redis). The hourly sweep
+     * (workers/personalizationSchedule.ts) queues one sync per user, from the user's
+     * workspace; the sync itself runs in that job.
+     */
+    async pendingUserIds(): Promise<string[]> {
+        const userKeys = await this.getUsersWithPendingSignals();
+        return [...new Set(userKeys.map(key => this.extractUserIdFromKey(key)))];
+    }
+
     /** Syncs one user's pending signals into their Vespa document (the per-user job). */
     async syncUser(userId: string): Promise<void> {
         await this.syncUserSignals(userId);
+    }
+
+    /** Drops the pending signals of a user who no longer exists: there is nothing to sync them into. */
+    async dropPendingSignals(userId: string): Promise<void> {
+        await this.clearDeltas(userId);
     }
 
     /**
@@ -93,6 +108,32 @@ export class PersonalizationSyncWorker {
             logger.error(`[PERSONALIZATION_WORKER] Error syncing user ${userId}:`, error);
             throw error;
         }
+    }
+
+    /**
+     * Get all users with pending signals from Redis
+     */
+    private async getUsersWithPendingSignals(): Promise<string[]> {
+        const redis = redisService.getClient();
+
+        // Get all keys matching user:*:deltas pattern
+        const channelDeltaKeys = await redis.keys('user:*:deltas');
+        const userDeltaKeys = await redis.keys('user:*:user_deltas');
+
+        // Combine and deduplicate
+        return [...new Set([...channelDeltaKeys, ...userDeltaKeys])];
+    }
+
+    /**
+     * Extract user ID from Redis key
+     * Example: "user:123:deltas" -> "123"
+     */
+    private extractUserIdFromKey(key: string): string {
+        const match = key.match(/^user:([^:]+):/);
+        if (!match) {
+            throw new Error(`Invalid Redis key format: ${key}`);
+        }
+        return match[1];
     }
 
     /**

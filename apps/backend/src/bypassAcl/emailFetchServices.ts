@@ -1,6 +1,8 @@
 import { SourceBusyError } from '@/integrations/core/errors';
 import { asService, transaction } from './base';
-import { pollMailbox, type PollDeps } from '@/integrations/adapters/google/mailboxPoll';
+import { forEachWorkspace } from './tenantUtils';
+import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
+import { GMAIL_SOURCE_TYPES, pollMailbox, type PollDeps } from '@/integrations/adapters/google/mailboxPoll';
 import { lockExternalSourceRow } from './rowLockServices';
 import { db } from '@/database/client';
 import { catchUpFromCursor } from '@/integrations/adapters/google/refetch';
@@ -128,6 +130,21 @@ export function syncSocialMediaSources(
 }
 
 /**
+ * Relocated from workers/facebookCatchUpWorker.ts. The catch-up pass runs across workspaces, so
+ * each source syncs in its own workspace: ingested rows get workspaceId stamped and attachments
+ * are written under that workspace's storage key. Returns how many new interactions were synced.
+ */
+export function catchUpSocialMediaSource(workspaceId: string, sourceId: string): Promise<number> {
+  return asService(
+    ['ExternalSource', 'Ticket', 'Email'],
+    'facebook catch-up worker: background job has no request context, scope opened per source workspace',
+    'facebook-catch-up-worker',
+    workspaceId,
+    async () => (await socialMediaService.syncSource(sourceId)).synced,
+  );
+}
+
+/**
  * Relocated from workers/emailClassificationWorker.ts's processJob. Background job → no
  * request context; classification writes (ticket assignment, activity, workload) need
  * workspaceId stamped.
@@ -191,6 +208,19 @@ export function persistAutoDraftFromCallback(
     workspaceId,
     () => runWithScopeParent({ kind: 'conversation', id: params.conversationId }, () => emailService.persistAutoDraft(params)),
   );
+}
+
+const gmailSources = new ExternalSourceRepository();
+
+/** Gmail poll tick: the active Gmail mailboxes, collected one workspace at a time (a background sweep has no context). */
+export async function findActiveGmailSourcesInEveryWorkspace() {
+  const perWorkspace = await forEachWorkspace(
+    ['ExternalSource'],
+    'gmail poll worker: active Gmail mailboxes to poll, one workspace at a time',
+    'gmail-poll-worker',
+    async () => await gmailSources.findAll({ sourceType: { in: [...GMAIL_SOURCE_TYPES] }, isActive: true }),
+  );
+  return perWorkspace.flat();
 }
 
 /** Gmail poll job: poll one mailbox inside the workspace that owns it, so its reads and writes are scoped. */

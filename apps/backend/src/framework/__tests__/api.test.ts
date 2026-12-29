@@ -166,7 +166,7 @@ const appGroup = {
 } as const;
 const appPost = controller(
   appGroup.post,
-  { checks: { channel: channelCheck }, parent: { kind: 'workspace' } },
+  { checks: { channel: channelCheck }, parent: 'none' },
   async ({ access, app, derived }, reply) => {
     reply.status(201);
     return {
@@ -250,7 +250,7 @@ mountRoute(
     slackStyle,
     {
       invalidRequest: () => new ContractError(200, { ok: false, error: 'invalid_arguments' }),
-      parent: { kind: 'workspace' },
+      parent: 'none',
       checks: {
         gone: async ({ body }: { body: unknown }) => {
           if ((body as { ts: string }).ts === 'gone') throw new ContractError(404, { error: 'message_not_found' });
@@ -283,8 +283,8 @@ mountRoute(
   ),
   'app',
 );
-const appWorkspace = defineRoute({ method: 'GET', path: '/test/apps/workspace', response: z.object({ parent: z.string() }) });
-mountRoute(controller(appWorkspace, { parent: { kind: 'workspace' } }, async () => ({ parent: await parentAfterAwait() })), 'app');
+const appNoRecord = defineRoute({ method: 'GET', path: '/test/apps/no-record', response: z.object({ parent: z.string() }) });
+mountRoute(controller(appNoRecord, { parent: 'none' }, async () => ({ parent: await parentAfterAwait() })), 'app');
 const slackParented = defineRoute({
   method: 'POST',
   path: '/test/slack/parented',
@@ -511,7 +511,7 @@ describe('with the ingress transit proxy deployed', () => {
       response: z.object({ facts: z.array(z.string()) }),
     });
     freshMountRoute(
-      freshController(contract, { parent: { kind: 'workspace' } }, async ({ derived }) => ({
+      freshController(contract, { parent: 'none' }, async ({ derived }) => ({
         facts: (derived?.fields as Record<string, { userIds?: string[] }> | undefined)?.note?.userIds ?? [],
       })),
       'app',
@@ -640,7 +640,10 @@ describe('the record an app route acts on', () => {
     expect((await request(app).post('/api/test/apps/parented').send({ channelId: 'c1' })).body).toEqual({ parent: 'channel:c1' });
     // The first entry whose id is present wins.
     expect((await request(app).post('/api/test/apps/parented').send({ channelId: 'c1', conversationId: 'conv-1' })).body).toEqual({ parent: 'conversation:conv-1' });
-    expect((await request(app).get('/api/test/apps/workspace')).body).toEqual({ parent: 'workspace:ws-1' });
+  });
+
+  it("opens no record for a route that names none ('none')", async () => {
+    expect((await request(makeApp()).get('/api/test/apps/no-record')).body).toEqual({ parent: 'none' });
   });
 
   it('refuses a request that names no record with 400, in the route\'s wire format', async () => {

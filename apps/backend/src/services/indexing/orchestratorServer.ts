@@ -5,6 +5,7 @@ import {
   serveOrchestrator,
   type BuildDeps,
   type BuildItem,
+  type DocFields,
   type IndexItem,
   type IndexItemResult,
   type WriteItem,

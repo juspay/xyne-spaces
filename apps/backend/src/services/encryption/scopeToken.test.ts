@@ -60,16 +60,16 @@ describe('mintScopeToken', () => {
     expect(scopeTokenParent(token)).toEqual({ kind: 'canvas', id: 'c1' });
   });
 
-  it('signs an org-wide token with an org and no workspace', () => {
-    const token = mintScopeToken({ oid: 'o1', sub: 'job:report', parent: { kind: 'org', id: 'o1' } });
-    expect(open(token).claims).toEqual({ sub: 'job:report', oid: 'o1', parent: 'org:o1' });
+  it('names the org of its workspace when given one', () => {
+    const token = mintScopeToken({ wid: 'ws1', oid: 'o1', sub: 'job:report', parent: conv });
+    expect(open(token).claims).toEqual({ sub: 'job:report', wid: 'ws1', oid: 'o1', parent: 'conversation:c1' });
     expect(scopeTokenOrg(token)).toBe('o1');
-    expect(scopeTokenWorkspace(token)).toBeUndefined();
     expect(scopeTokenOrg(mintScopeToken({ wid: 'ws1', sub: 'x', parent: conv }))).toBeUndefined();
   });
 
-  it('needs the key, a parent, and a workspace or org', () => {
+  it('needs the key, a parent, and a workspace', () => {
     expect(() => mintScopeToken({ sub: 'x', parent: conv })).toThrow(ScopeTokenError);
+    expect(() => mintScopeToken({ oid: 'o1', sub: 'x', parent: conv })).toThrow(/needs a workspace/);
     expect(() => mintScopeToken({ wid: 'ws1', sub: 'x' } as MintInput)).toThrow(ScopeTokenError);
     expect(() => mintScopeToken({ wid: 'ws1', sub: 'x', parent: { kind: 'conversation', id: '' } })).toThrow(ScopeTokenError);
     mockConfig.internal.tokenSigningKey = '';
@@ -96,10 +96,10 @@ describe('scopeHeadersFor', () => {
     context.userId = 'u1';
     expect(open(scopeHeadersFor({ workspaceId: 'ws1', parent: conv })[SCOPE_TOKEN_HEADER]).claims).toMatchObject({ wid: 'ws1', sub: 'user:u1', parent: 'conversation:c1' });
     expect(() => scopeHeadersFor({ workspaceId: 'ws2', parent: conv })).toThrow(ScopeTokenError);
-    // provisioning names the workspace it makes keys for, which is its parent
-    expect(open(scopeHeadersFor({ workspaceId: 'ws2', orgId: 'o1', explicit: true })[SCOPE_TOKEN_HEADER]).claims).toMatchObject({ wid: 'ws2', oid: 'o1', parent: 'workspace:ws2' });
-    // org-wide calls name the org
-    expect(open(scopeHeadersFor({ orgId: 'o1' })[SCOPE_TOKEN_HEADER]).claims).toMatchObject({ oid: 'o1', parent: 'org:o1' });
+    // provisioning names the workspace it is for, whatever the context, and the record it passes
+    expect(open(scopeHeadersFor({ workspaceId: 'ws2', orgId: 'o1', explicit: true, parent: conv })[SCOPE_TOKEN_HEADER]).claims).toMatchObject({ wid: 'ws2', oid: 'o1', parent: 'conversation:c1' });
+    // a call that names only an org has nothing to sign
+    expect(() => scopeHeadersFor({ orgId: 'o1' })).toThrow(ScopeTokenError);
   });
 
   it('throws when it would sign with no parent to name', () => {
@@ -160,10 +160,11 @@ describe('scopeTokenFor in a user request', () => {
     expect(SCOPE_TOKEN_HEADER).toBe('x-scope-token');
   });
 
-  it('signs a scope token for provisioning (explicit) and org-wide calls', () => {
-    const provisioning = scopeTokenFor({ workspaceId: 'ws2', orgId: 'o1', explicit: true })!;
-    expect(open(provisioning)).toMatchObject({ valid: true, header: { typ: 'enc-scope' }, claims: { wid: 'ws2', oid: 'o1', sub: 'user:u1', parent: 'workspace:ws2' } });
-    expect(open(scopeTokenFor({ orgId: 'o1' })!).claims).toMatchObject({ oid: 'o1' });
+  it('signs a scope token for provisioning (explicit), and for an org-wide call only with a record to name', () => {
+    const provisioning = scopeTokenFor({ workspaceId: 'ws2', orgId: 'o1', explicit: true, parent: conv })!;
+    expect(open(provisioning)).toMatchObject({ valid: true, header: { typ: 'enc-scope' }, claims: { wid: 'ws2', oid: 'o1', sub: 'user:u1', parent: 'conversation:c1' } });
+    expect(() => scopeTokenFor({ orgId: 'o1' })).toThrow(/pass target.parent/);
+    expect(() => scopeTokenFor({ workspaceId: 'ws2', explicit: true })).toThrow(/pass target.parent/);
   });
 
   it('signs a scope token naming the login for another workspace login (wsa), in the context workspace', () => {

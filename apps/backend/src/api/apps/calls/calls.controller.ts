@@ -101,7 +101,7 @@ export const getCall = controller(api.apps.calls.get, { checks: { permission: ap
 });
 
 /** GET /apps/calls/summary-templates: summary rows only (prompt bodies come from the single-template route). */
-export const listSummaryTemplates = controller(api.apps.calls.summaryTemplates, { checks: { permission: appPermission('summaries:read') }, parent: { kind: 'workspace' } }, async (input) => {
+export const listSummaryTemplates = controller(api.apps.calls.summaryTemplates, { checks: { permission: appPermission('summaries:read') }, parent: 'none' }, async (input) => {
   const user = requireUser(input.user);
   try {
     const templates = await summaryTemplateService.list(user.workspaceId, user.id);
@@ -127,7 +127,7 @@ export const listSummaryTemplates = controller(api.apps.calls.summaryTemplates, 
 });
 
 /** GET /apps/calls/summary-templates/:templateId: full template detail. */
-export const getSummaryTemplate = controller(api.apps.calls.summaryTemplate, { checks: { permission: appPermission('summaries:read') }, parent: { kind: 'workspace' } }, async (input) => {
+export const getSummaryTemplate = controller(api.apps.calls.summaryTemplate, { checks: { permission: appPermission('summaries:read') }, parent: 'none' }, async (input) => {
   const user = requireUser(input.user);
   const { templateId } = input.params;
   try {
@@ -146,7 +146,7 @@ export const getSummaryTemplate = controller(api.apps.calls.summaryTemplate, { c
  */
 export const scheduleAppCall = controller(
   api.apps.calls.schedule,
-  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidScheduleRequest, parent: { kind: 'workspace' } },
+  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidScheduleRequest, parent: 'none' },
   async ({ body, user, app }) => {
     const caller = requireUser(user);
     try {

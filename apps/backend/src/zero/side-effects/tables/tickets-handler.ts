@@ -281,7 +281,8 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     // the generic `etaChanged` branch below, to the same awareness recipient set. Only
     // the risk alert (which goes to the narrower "action recipients" set) is new here.
     //
-    // Suppressed while paused - risk state stays visible, just labeled paused.
+    // Suppressed while paused - risk state stays visible, just labeled paused. Mirrors
+    // the guard in stageEtaDeadlineWorker.ts's reconciliation pass.
     if (ticket.statusV2 !== TicketStatusV2.PAUSED && args.metadata !== undefined) {
       try {
         const { riskAlert } = etaSignalsFromMetadataDiff({
@@ -480,7 +481,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
 
   /**
    * Helper function to create ETA breach activities (overall ETA or stage ETA).
-   * Can be called from outside to create activities.
+   * Can be called from outside (e.g., etaDeadlineQueue, stageEtaDeadlineQueue) to create activities.
    * This is a static method - does not use side effect context.
    */
   static async createEtaBreachActivities(params: {

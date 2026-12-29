@@ -7,11 +7,18 @@
  * never depends on which modules have been loaded.
  */
 import { config } from '@/config/env';
-import type { Parent, ParentKind } from '@/services/scopeParent';
+import { parseParent, type Parent, type ParentKind } from '@/services/scopeParent';
 
-export type QueueDef<D = any> = { name: string; token: 'perParent'; parentOf: (data: D) => Parent };
+/**
+ * A job's parent. `gone`: the job is for a row being deleted (a search index delete), so its row may be missing: its
+ * token is signed for the workspace the job is queued from, never one its data names, and only a row that still
+ * exists in another workspace is refused.
+ */
+export type JobParent = Parent & { gone?: true };
 
-export function defineTokenQueue<D>(name: string, parentOf: (data: D) => Parent): QueueDef<D> {
+export type QueueDef<D = any> = { name: string; token: 'perParent'; parentOf: (data: D) => JobParent };
+
+export function defineTokenQueue<D>(name: string, parentOf: (data: D) => JobParent): QueueDef<D> {
   return { name, token: 'perParent', parentOf };
 }
 
@@ -32,7 +39,45 @@ function byField(name: string, kind: ParentKind, field: string): QueueDef<JobDat
   return defineTokenQueue<JobData>(name, (data) => ({ kind, id: idIn(name, data, field) }));
 }
 
-/** The Vespa indexing queues, as configured. Their jobs are for the workspace they index in. */
+/** The row a tag generation job's record is, by its source type; the source id is the row's id. */
+const TAGGED_ROWS: Readonly<Record<string, ParentKind>> = { 'desk-email': 'email', 'desk-ticket': 'ticket' };
+
+/**
+ * The row each search schema's document is built from, by its docId (fetchDataBySchema). A memory document is built
+ * from no row: a job for one is refused.
+ */
+const SEARCH_DOC_ROWS: Readonly<Record<string, ParentKind>> = {
+  ticket: 'ticket',
+  chat_message: 'message',
+  chat_attachment: 'attachment',
+  chat_container: 'channel',
+  project: 'project',
+  user: 'user',
+  mail: 'email',
+  app: 'app',
+  call: 'callRow',
+};
+
+/** The same for the file schema, by its sub-app. A collection file's document is keyed by its file id. */
+const SEARCH_FILE_ROWS: Readonly<Record<string, ParentKind>> = {
+  CANVAS: 'canvas',
+  TRANSCRIPT: 'callRow',
+  RCA: 'rca',
+  COLLECTIONS: 'collectionFile',
+  CHAT_ATTACHMENT: 'attachment',
+  TICKET_ATTACHMENT: 'attachment',
+};
+
+/** A search indexing job's parent: the row its document is built from; for a delete, that row as it was. */
+function searchDocParent(queue: string, data: JobData): JobParent {
+  const schema = data.schema;
+  const kind = schema === 'file' ? SEARCH_FILE_ROWS[String(data.app)] : SEARCH_DOC_ROWS[String(schema)];
+  if (!kind) throw new Error(`A job on ${queue} for ${String(schema)}${schema === 'file' ? `/${String(data.app)}` : ''} has no row to name`);
+  const id = idIn(queue, data, 'docId');
+  return data.jobType === 'delete' ? { kind, id, gone: true } : { kind, id };
+}
+
+/** The Vespa indexing queues, as configured. */
 function vespaQueueNames(): string[] {
   const { queueNames, fileQueueName, workerQueueName, backfillQueueNames, backfillFileQueueName } = config.vespa;
   const names = [queueNames, fileQueueName, workerQueueName, backfillQueueNames, backfillFileQueueName]
@@ -83,11 +128,12 @@ const PER_PARENT: ReadonlyArray<QueueDef<JobData>> = [
   byField('ticket-reassignment', 'user', 'userId'),
   byField('presence-cleanup', 'user', 'userId'),
   byField('board-config-copy', 'board', 'targetBoardId'),
-  defineTokenQueue<JobData>('tag-generation', (data) =>
-    data.sourceType === 'desk-email'
-      ? { kind: 'email', id: idIn('tag-generation', data, 'sourceId') }
-      : { kind: 'workspace', id: idIn('tag-generation', data, 'workspaceId') },
-  ),
+  // The tagged record, by its source type.
+  defineTokenQueue<JobData>('tag-generation', (data) => {
+    const kind = TAGGED_ROWS[String(data.sourceType)];
+    if (!kind) throw new Error(`A job on tag-generation for source type ${String(data.sourceType)} has no row to name`);
+    return { kind, id: idIn('tag-generation', data, 'sourceId') };
+  }),
   // Mailbox refetch and cursor catch-up name the mailbox; a social refetch names the desk.
   defineTokenQueue<JobData>('email-fetch', (data) =>
     typeof data.sourceId === 'string'
@@ -97,7 +143,6 @@ const PER_PARENT: ReadonlyArray<QueueDef<JobData>> = [
   byField('gmail-poll-mailbox', 'source', 'sourceId'),
   byField('google-calendar-sync', 'source', 'sourceId'),
   byField('microsoft-calendar-sync', 'source', 'sourceId'),
-  byField('watch-renewal-workspace', 'workspace', 'workspaceId'),
   byField('slack-migration-nightly', 'channel', 'xyneChannelId'),
 
   // Workflows and automations.
@@ -109,22 +154,49 @@ const PER_PARENT: ReadonlyArray<QueueDef<JobData>> = [
   byField('desk-label-backfill', 'workflow', 'workflowId'),
 
   // Files.
-  byField('heic-renditions', 'workspace', 'workspaceId'),
-  byField('video-renditions', 'workspace', 'workspaceId'),
+  // Renditions: the attachment whose file they are made from.
+  byField('heic-renditions', 'attachment', 'attachmentId'),
+  byField('video-renditions', 'attachment', 'attachmentId'),
   byField('drive-import', 'collection', 'collectionId'),
 
-  // Org-wide reports (team intelligence): the organization.
-  byField('team-intelligence-user-ingestion', 'org', 'orgId'),
-  byField('team-intelligence-team-summary', 'org', 'orgId'),
-  byField('team-intelligence-org-summary', 'org', 'orgId'),
-
-  // Workspace-scoped work with no finer row.
-  byField('decision-evaluation', 'workspace', 'workspaceId'),
-  // Search indexing: a job is for the workspace it indexes in (a deleted document has no row left).
-  ...vespaQueueNames().map((name) => byField(name, 'workspace', 'workspaceId')),
+  // A decided email, else the record the comparison was queued under (`parent`, kind:id).
+  defineTokenQueue<JobData>('decision-evaluation', (data) => {
+    const emailId = (data.input as JobData | undefined)?.emailId;
+    if (typeof emailId === 'string' && emailId) return { kind: 'email', id: emailId };
+    const parent = typeof data.parent === 'string' ? parseParent(data.parent) : null;
+    if (!parent) throw new Error('A job on decision-evaluation needs input.emailId or parent in its data to name its parent');
+    return parent;
+  }),
+  // Search indexing: the row the document is built from.
+  ...vespaQueueNames().map((name) => defineTokenQueue<JobData>(name, (data) => searchDocParent(name, data))),
 ];
 
 export const QUEUES: readonly QueueDef[] = PER_PARENT;
+
+/**
+ * Queues whose jobs each run across every workspace, so none can carry a scope token for one record: adds to them are
+ * dropped and their processors are not started (queues/jobScopeHooks.ts) until each is reshaped per record.
+ */
+export const DISABLED_QUEUES: ReadonlySet<string> = new Set([
+  'assignment-drain-sweep',
+  'call-push-dlq',
+  'desk-report-cleanup',
+  'desk-report-generation',
+  'eta-deadline-check',
+  'facebook-catch-up',
+  'gmail-poll',
+  'gmail-watch-renewal',
+  'instagram-token-refresh',
+  'meet-transcript',
+  'notification-dlq',
+  'on-call-rotation',
+  'personalization-sync',
+  'recap-cleanup',
+  'recording-cleanup',
+  'stage-eta-deadline-check',
+  'warm-user-registry',
+  'watch-renewal',
+]);
 
 const BY_NAME: ReadonlyMap<string, QueueDef> = (() => {
   const byName = new Map<string, QueueDef>();

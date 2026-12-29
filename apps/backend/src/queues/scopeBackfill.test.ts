@@ -4,7 +4,7 @@ const mockConfig = { enc: { enableDbEncryption: true }, internal: { tokenSigning
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/database/tenant/context', () => ({ currentWorkspaceId: () => null, getContextOrNull: () => null, currentRequest: () => null }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
-jest.mock('@/services/scopeParent', () => ({ ...jest.requireActual('@/services/scopeParent'), workspaceOfParent: jest.fn(), orgOfWorkspace: jest.fn() }));
+jest.mock('@/services/scopeParent', () => ({ ...jest.requireActual('@/services/scopeParent'), workspaceOfParent: jest.fn() }));
 jest.mock('@/services/deriveScopeToken', () => ({ deriveScopeToken: jest.fn() }));
 jest.mock('bull', () => {
   class FakeBull {
@@ -39,7 +39,7 @@ const notify = defineTokenQueue<Record<string, unknown>>('notify', (d) => {
   if (typeof d.conversationId !== 'string') throw new Error('needs conversationId');
   return { kind: 'conversation', id: d.conversationId };
 });
-const orgwide = defineTokenQueue<Record<string, unknown>>('orgwide', (d) => ({ kind: 'org', id: String(d.orgId) }));
+const removed = defineTokenQueue<Record<string, unknown>>('removed', (d) => ({ kind: 'message', id: String(d.messageId), gone: true }));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -64,10 +64,11 @@ describe('backfillJobScopes', () => {
     expect(queue.close).toHaveBeenCalled();
   });
 
-  it('signs an org job for its org, with no workspace', async () => {
-    const orgJob = job(1, { orgId: 'o1' });
-    await backfillJobScopes({ queues: [orgwide], openQueue: async () => fakeQueue({ delayed: [orgJob] }) });
-    expect(verifyScopeToken((orgJob.data as Record<string, string>)[JOB_SCOPE_FIELD])).toEqual({ oid: 'o1', sub: 'job:orgwide', parent: 'org:o1' });
+  it('leaves a job for a row already deleted without a token: there is no workspace it is queued from', async () => {
+    const deleted = job(1, { messageId: 'm1', workspaceId: 'ws1' });
+    const [counts] = await backfillJobScopes({ queues: [removed], openQueue: async () => fakeQueue({ delayed: [deleted] }) });
+    expect(counts).toMatchObject({ updated: 0, skipped: 1 });
+    expect(deleted.update).not.toHaveBeenCalled();
     expect(workspaceOfParent).not.toHaveBeenCalled();
   });
 
@@ -100,15 +101,15 @@ describe('backfillJobScopes', () => {
     const failing = job(1, { conversationId: 'c1' });
     failing.update.mockRejectedValue(new Error('redis down'));
     const results = await backfillJobScopes({
-      queues: [notify, orgwide],
+      queues: [notify, removed],
       openQueue: async (name) => {
-        if (name === 'orgwide') throw new Error('no redis');
+        if (name === 'removed') throw new Error('no redis');
         return fakeQueue({ waiting: [failing] });
       },
     });
     expect(results).toEqual([
       { queue: 'notify', updated: 0, alreadyScoped: 0, skipped: 0, failed: 1 },
-      { queue: 'orgwide', updated: 0, alreadyScoped: 0, skipped: 0, failed: 1 },
+      { queue: 'removed', updated: 0, alreadyScoped: 0, skipped: 0, failed: 1 },
     ]);
   });
 

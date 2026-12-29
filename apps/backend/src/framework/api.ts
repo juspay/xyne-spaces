@@ -274,15 +274,16 @@ export type InvalidRequest = (issues: z.core.$ZodIssue[]) => ContractError;
  * `body.X` (the checked request), or `access.<check>.<field>` (an id an access check resolved,
  * e.g. the channel a `channelName` names).
  */
-export type ParentSource = { kind: Exclude<ParentKind, 'workspace' | 'org'>; from: `${'params' | 'query' | 'body' | 'access'}.${string}` };
+export type ParentSource = { kind: ParentKind; from: `${'params' | 'query' | 'body' | 'access'}.${string}` };
 
 /**
  * The record an `app` / `slack-app` route acts on: every internal call the route makes is for it
- * (services/scopeHeaders.ts). `{ kind: 'workspace' }` is the app's own workspace, for a route that
- * names nothing finer. A list is tried in order: the first entry whose id is present is used.
+ * (services/scopeHeaders.ts). A list is tried in order: the first entry whose id is present is used.
+ * `'none'`: the route names no one record (a list, a search): it opens no record for its calls, so
+ * a call that must name one fails.
  */
-export type RouteParent = ParentEntry | readonly ParentEntry[];
-export type ParentEntry = ParentSource | { kind: 'workspace' };
+export type RouteParent = ParentEntry | readonly ParentEntry[] | 'none';
+export type ParentEntry = ParentSource;
 
 /** The Xyne App behind an `app` route's bot token (authenticateApp). */
 export type AppCaller = {
@@ -485,8 +486,8 @@ export type ControllerOptions<_C, A extends AccessChecks> = {
   workspaceScoped?: boolean;
   invalidRequest?: InvalidRequest;
   /**
-   * The record the route acts on (RouteParent). Every `app` and `slack-app` route has one, its
-   * own or its group's: startup stops without it. Other routes have none.
+   * The record the route acts on (RouteParent). Every `app` and `slack-app` route declares one, its
+   * own or its group's, or `'none'`: startup stops without it. Other routes have none.
    */
   parent?: RouteParent;
   /**
@@ -765,10 +766,9 @@ function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHan
 }
 
 /** The record the entries name in this request: the first entry whose id is present, or undefined. */
-function parentOf(entries: readonly ParentEntry[], req: Request, workspaceId: string): Parent | undefined {
+function parentOf(entries: readonly ParentEntry[], req: Request): Parent | undefined {
   const parts = checked.get(req) as Record<string, unknown> | undefined;
   for (const entry of entries) {
-    if (entry.kind === 'workspace') return { kind: 'workspace', id: workspaceId };
     const id = entry.from.split('.').reduce<unknown>((at, key) => (at && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined), parts);
     if (typeof id === 'string' && id.trim() !== '') return { kind: entry.kind, id };
   }
@@ -780,9 +780,9 @@ function parentOf(entries: readonly ParentEntry[], req: Request, workspaceId: st
  * wire format when absent), it must be in the app's workspace (403), and every later step and
  * the handler run with it as the record their internal calls are for (runWithScopeParent).
  */
-function parentStep(declared: RouteParent, auth: MountAuth, invalidRequest?: InvalidRequest): RequestHandler {
+function parentStep(declared: Exclude<RouteParent, 'none'>, auth: MountAuth, invalidRequest?: InvalidRequest): RequestHandler {
   const entries = (Array.isArray(declared) ? declared : [declared]) as readonly ParentEntry[];
-  const named = entries.map((entry) => ('from' in entry ? entry.from : 'workspace')).join(' or ');
+  const named = entries.map((entry) => entry.from).join(' or ');
   const forbidden = (kind: string) =>
     auth === 'slack-app'
       ? new ContractError(200, { ok: false, error: 'access_denied' })
@@ -792,11 +792,11 @@ function parentStep(declared: RouteParent, auth: MountAuth, invalidRequest?: Inv
     try {
       const workspaceId = req.user?.workspaceId;
       if (!workspaceId) throw forbidden('request');
-      parent = parentOf(entries, req, workspaceId);
+      parent = parentOf(entries, req);
       if (!parent) {
         throw refusal([{ code: 'custom', path: [], message: `${named} is required`, input: undefined } as z.core.$ZodIssue], invalidRequest);
       }
-      if (parent.kind !== 'workspace' && (await workspaceOfParent(parent)) !== workspaceId) throw forbidden(parent.kind);
+      if ((await workspaceOfParent(parent)) !== workspaceId) throw forbidden(parent.kind);
     } catch (error) {
       if (!(error instanceof ContractError)) return next(error);
       res.status(error.status).json(error.body);
@@ -1332,7 +1332,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
   }
   const appRoute = auth === 'app' || auth === 'slack-app';
   if (appRoute && !impl.parent) {
-    throw new Error(`[api] ${contract.key}: an \`${auth}\` route must declare the record it acts on (\`parent\` in its controller's options or its group's)`);
+    throw new Error(`[api] ${contract.key}: an \`${auth}\` route must declare the record it acts on, or \`'none'\` (\`parent\` in its controller's options or its group's)`);
   }
   const handlers: RequestHandler[] = [
     // Every step after this one (and what it calls) counts its metrics under this route.
@@ -1363,7 +1363,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
     ...(impl.sdk?.before ?? []),
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
-    ...(appRoute && impl.parent ? [parentStep(impl.parent, auth, impl.invalidRequest)] : []),
+    ...(appRoute && impl.parent && impl.parent !== 'none' ? [parentStep(impl.parent, auth, impl.invalidRequest)] : []),
     ...(auth === 'guest' ? [typedRouteGuestCallWorkspace(contract.key)] : []),
     ...requestRuleGate(contract, auth, ruleName, steps),
     ...(impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),

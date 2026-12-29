@@ -5,10 +5,12 @@
  */
 import type { Prisma } from '@prisma/client';
 
-/** Each kind of row a job can belong to, with its Prisma model and primary key. */
+/** Each kind of row a job can belong to, with its Prisma model and the column that names it. */
 const ROW_KINDS = {
   /** A call, named by its room name (Call.externalId), as every request about it names it. */
   call: { model: 'Call', idField: 'externalId' },
+  /** A call by its row id (Call.id), as its search documents (call, transcript) name it. */
+  callRow: { model: 'Call', idField: 'id' },
   conversation: { model: 'Conversation', idField: 'conversationId' },
   ticket: { model: 'Ticket', idField: 'id' },
   message: { model: 'Message', idField: 'messageId' },
@@ -19,6 +21,8 @@ const ROW_KINDS = {
   collection: { model: 'Collection', idField: 'id' },
   /** A file in a collection. */
   file: { model: 'CollectionItem', idField: 'id' },
+  /** A file in a collection by its file id, shared by all its versions, as its search document names it. */
+  collectionFile: { model: 'CollectionItem', idField: 'fileId' },
   /** A file attached to a message or ticket. */
   attachment: { model: 'MessageAttachment', idField: 'id' },
   /** A run of a workflow or automation. */
@@ -32,23 +36,32 @@ const ROW_KINDS = {
   user: { model: 'User', idField: 'id' },
   channel: { model: 'Channel', idField: 'id' },
   board: { model: 'Board', idField: 'id' },
+  project: { model: 'Project', idField: 'id' },
+  /** A Xyne App. */
+  app: { model: 'Apps', idField: 'id' },
+  rca: { model: 'RCA', idField: 'id' },
   userGroup: { model: 'UserGroup', idField: 'id' },
   /** A connected mailbox, calendar or social account. */
   source: { model: 'ExternalSource', idField: 'id' },
   /** An agent proactivity episode. */
   proactivityEpisode: { model: 'AgentProactivityDecision', idField: 'id' },
+  /** A workspace login (an auth session's access row): only the sign-out cleanup of its keys names it. */
+  workspaceLogin: { model: 'AuthSessionWorkspaceAccess', idField: 'id' },
 } as const satisfies Record<string, { model: Prisma.ModelName; idField: string }>;
 
 type RowKind = keyof typeof ROW_KINDS;
 
 /**
- * `workspace`: work for a whole workspace. `org`: work for an organization, in no one workspace.
- * `doc`: a y-sweet doc, by the id y-sweet knows it by (a canvas id, or a canvas's legacy view/edit access id).
+ * A row kind, or `doc`: a y-sweet doc, by the id y-sweet knows it by (a canvas id, or a canvas's legacy view/edit
+ * access id). A parent is always one record: never a whole workspace or org.
  */
-export type ParentKind = RowKind | 'workspace' | 'org' | 'doc';
+export type ParentKind = RowKind | 'doc';
 export type Parent = { kind: ParentKind; id: string };
 
-const PARENT_KINDS: ReadonlySet<string> = new Set<string>([...Object.keys(ROW_KINDS), 'workspace', 'org', 'doc']);
+/** The kind only sign-out names: no job is queued for it and no token is derived for it (jobScopeHooks, scope-token). */
+export const SIGN_OUT_PARENT_KIND = 'workspaceLogin' satisfies ParentKind;
+
+const PARENT_KINDS: ReadonlySet<string> = new Set<string>([...Object.keys(ROW_KINDS), 'doc']);
 
 export function isParentKind(kind: string): kind is ParentKind {
   return PARENT_KINDS.has(kind);
@@ -70,11 +83,9 @@ export function parseParent(s: string): Parent | null {
 
 /**
  * The workspace the parent row is in, read from the DB bypassing ACL (null if not found).
- * 'workspace' -> its id; 'org' -> null; 'doc' -> the workspace of the canvas the doc belongs to.
+ * 'doc' -> the workspace of the canvas the doc belongs to.
  */
 export async function workspaceOfParent(p: Parent): Promise<string | null> {
-  if (p.kind === 'workspace') return p.id;
-  if (p.kind === 'org') return null;
   if (p.kind === 'doc') {
     const { resolveYSweetDocWorkspaceId } = await import('@/bypassAcl/ysweetServices');
     return resolveYSweetDocWorkspaceId(p.id);
@@ -83,10 +94,4 @@ export async function workspaceOfParent(p: Parent): Promise<string | null> {
   // Loaded on first use: the parent formats above are used where the database client is not.
   const { findWorkspaceOfRow } = await import('@/bypassAcl/scopeParentServices');
   return findWorkspaceOfRow(row.model, row.idField, p.id);
-}
-
-/** The organization `workspaceId` is in, read from the DB bypassing ACL (null if not found). */
-export async function orgOfWorkspace(workspaceId: string): Promise<string | null> {
-  const { findOrgOfWorkspace } = await import('@/bypassAcl/scopeParentServices');
-  return findOrgOfWorkspace(workspaceId);
 }

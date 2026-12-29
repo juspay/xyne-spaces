@@ -32,7 +32,7 @@ function requireBot(user: AuthenticatedUser | undefined): AuthenticatedUser & { 
 }
 
 /** POST /apps/channel/openDm: the bot's DM with a user of its own workspace. */
-export const openDm = controller(api.apps.channel.openDm, { checks: { permission: appPermission('im:write') }, parent: { kind: 'workspace' } }, async (input) => {
+export const openDm = controller(api.apps.channel.openDm, { checks: { permission: appPermission('im:write') }, parent: 'none' }, async (input) => {
   const bot = input.user;
   const workspaceId = bot?.workspaceId; // tenant from the verified token, never the body
   if (!bot || !workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
@@ -96,7 +96,7 @@ export const deskChannelConfig = controller(api.apps.channel.deskChannelConfig, 
 });
 
 /** GET /apps/channel/list: cursor pagination, optional exact name filter. */
-export const listChannels = controller(api.apps.channel.list, { checks: { permission: appPermission('channels:read') }, parent: { kind: 'workspace' } }, async (input) => {
+export const listChannels = controller(api.apps.channel.list, { checks: { permission: appPermission('channels:read') }, parent: 'none' }, async (input) => {
   const { limit, cursor, joined, projectId, scopeType, name } = input.query;
   // Tenant comes from the verified app token, never from the query string.
   const bot = requireBot(input.user);
@@ -279,7 +279,7 @@ function createRefusal(error: ContractError): ContractError | undefined {
  * it to guests) with the given admins and members, and optionally a project, channel fields and
  * the app's Channels desk. The channel itself is the dashboard's create (api.channels.create).
  */
-export const createChannel = controller(api.apps.channel.create, { checks: { permission: appPermission('channels:write') }, parent: { kind: 'workspace' } }, async (input, reply) => {
+export const createChannel = controller(api.apps.channel.create, { checks: { permission: appPermission('channels:write') }, parent: 'none' }, async (input, reply) => {
   const bot = requireBot(input.user);
   const body = input.body;
   const app = { installedAppId: input.app?.installedAppId ?? '', botUserId: bot.id, workspaceId: bot.workspaceId };

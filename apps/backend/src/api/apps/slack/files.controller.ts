@@ -135,8 +135,8 @@ function slackStream(run: (res: Response) => Promise<void>) {
 }
 
 const filesWrite = { permission: appPermission('files:write') };
-/** The files routes name their channel Slack's way (`#name`, `channels` lists): the bot's workspace. */
-const filesParent = { kind: 'workspace' } as const;
+/** The files routes name their channel Slack's way (`#name`, `channels` lists): no one record. */
+const filesParent = 'none';
 
 // ========== Controllers ==========
 

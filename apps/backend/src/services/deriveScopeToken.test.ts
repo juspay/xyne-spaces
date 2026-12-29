@@ -35,6 +35,15 @@ describe('deriveScopeToken', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('says when the child row is gone, and keeps that answer apart from a checked one', async () => {
+    fetchMock.mockResolvedValueOnce(answer('gone')).mockResolvedValueOnce(answer('checked'));
+    expect(await deriveScopeToken('running', conv('c2'), { gone: true })).toBe('gone');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ parent: 'conversation:c2', gone: true });
+    expect(cachedDerivedScopeToken('running', conv('c2'))).toBeUndefined();
+    expect(await deriveScopeToken('running', conv('c2'))).toBe('checked');
+    expect(cachedDerivedScopeToken('running', conv('c2'), { gone: true })).toBe('gone');
+  });
+
   it('shares one request between concurrent calls', async () => {
     let release: (value: unknown) => void = () => undefined;
     fetchMock.mockReturnValue(new Promise((resolve) => (release = resolve)));

@@ -9,8 +9,8 @@
  *   execution queue → `processJob(executionId)`      one pass over a run
  *   cron queue      → `processCronTick(workflowId)`  ask a cron trigger if there is work
  *
- * The cold-start recovery of cron schedules runs in the API (workflowsV2/cronRecovery.ts): queuing a tick
- * needs a scope token, which a worker cannot sign outside a job.
+ * The cold-start recovery of cron schedules (workflowsV2/cronRecovery.ts) runs from worker.ts on boot. Queuing a
+ * tick needs a scope token, which a worker cannot sign outside a job, so the ticks it queues are refused.
  */
 import type Bull from 'bull';
 import { config } from '@/config/env';

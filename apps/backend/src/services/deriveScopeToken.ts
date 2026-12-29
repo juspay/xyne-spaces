@@ -17,7 +17,10 @@ const derived = new Map<string, string>();
 /** Requests on the way, so concurrent calls for the same child share one. */
 const inFlight = new Map<string, Promise<string>>();
 
-const keyOf = (runningToken: string, parent: Parent): string => `${formatParent(parent)}\n${runningToken}`;
+/** `gone`: the parent's row is being deleted and may be missing (registry.ts JobParent). */
+type DeriveOptions = { gone?: boolean };
+
+const keyOf = (runningToken: string, parent: Parent, gone?: boolean): string => `${formatParent(parent)}${gone ? ' gone' : ''}\n${runningToken}`;
 
 function remember(key: string, token: string): void {
   derived.delete(key);
@@ -29,8 +32,8 @@ function remember(key: string, token: string): void {
 }
 
 /** The token already derived from `runningToken` for `parent`, if any (no request is made). */
-export function cachedDerivedScopeToken(runningToken: string, parent: Parent): string | undefined {
-  const key = keyOf(runningToken, parent);
+export function cachedDerivedScopeToken(runningToken: string, parent: Parent, { gone }: DeriveOptions = {}): string | undefined {
+  const key = keyOf(runningToken, parent, gone);
   const token = derived.get(key);
   if (token !== undefined) remember(key, token);
   return token;
@@ -39,17 +42,18 @@ export function cachedDerivedScopeToken(runningToken: string, parent: Parent): s
 /**
  * A scope token for `parent`, derived by the backend from `runningToken` (the scope token of the job being run):
  * for a worker, which holds no signing key, queuing a job for (or calling a service about) another record than its
- * own. The backend checks that `parent` is in the running token's workspace. Called with the internal service key
+ * own. The backend checks that `parent` is in the running token's workspace; a `gone` parent's row may also be
+ * missing (the token is for the running token's workspace). Called with the internal service key
  * (`x-s2s-key`, INTERNAL_S2S_KEY) at BACKEND_URL. Answers are cached, and concurrent calls for the same token and
  * parent share one request. Throws when the backend refuses or cannot be reached (nothing is cached then).
  */
-export function deriveScopeToken(runningToken: string, parent: Parent): Promise<string> {
-  const cached = cachedDerivedScopeToken(runningToken, parent);
+export function deriveScopeToken(runningToken: string, parent: Parent, { gone }: DeriveOptions = {}): Promise<string> {
+  const cached = cachedDerivedScopeToken(runningToken, parent, { gone });
   if (cached !== undefined) return Promise.resolve(cached);
-  const key = keyOf(runningToken, parent);
+  const key = keyOf(runningToken, parent, gone);
   const pending = inFlight.get(key);
   if (pending) return pending;
-  const request = requestDerivedToken(runningToken, parent)
+  const request = requestDerivedToken(runningToken, parent, gone)
     .then((token) => {
       remember(key, token);
       return token;
@@ -65,7 +69,7 @@ export function clearDerivedScopeTokens(): void {
   inFlight.clear();
 }
 
-async function requestDerivedToken(runningToken: string, parent: Parent): Promise<string> {
+async function requestDerivedToken(runningToken: string, parent: Parent, gone?: boolean): Promise<string> {
   const url = `${config.backendUrl.replace(/\/$/, '')}${DERIVE_SCOPE_TOKEN_PATH}`;
   const response = await fetch(url, {
     method: 'POST',
@@ -74,7 +78,7 @@ async function requestDerivedToken(runningToken: string, parent: Parent): Promis
       'x-s2s-key': config.internalS2sKey,
       [SCOPE_TOKEN_HEADER]: runningToken,
     },
-    body: JSON.stringify({ parent: formatParent(parent) }),
+    body: JSON.stringify({ parent: formatParent(parent), ...(gone && { gone: true }) }),
     signal: AbortSignal.timeout(DERIVE_TIMEOUT_MS),
   });
   if (!response.ok) {

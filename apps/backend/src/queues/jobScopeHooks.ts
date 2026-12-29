@@ -4,20 +4,21 @@
  *
  * - Queuing (`add` / `addBulk`):
  *   - where this process can sign (the backend's API pods), the parent's workspace must be the context's (or,
- *     inside a running job, its token's), and a token `{ wid, sub: 'job:<queue>', parent }` is signed. An org
- *     parent is in no workspace: it must be the org of the context's workspace (or the running token's org),
- *     and the token is `{ oid, sub, parent }`;
+ *     inside a running job, its token's), and a token `{ wid, sub: 'job:<queue>', parent }` is signed. A parent
+ *     being deleted (`gone`, registry.ts) may have no row any more: only one still in another workspace is refused;
  *   - in a worker, the running job's token is copied when it is for the same parent, and otherwise the backend
- *     derives one for the new parent from it (services/deriveScopeToken.ts). A worker with no running token
- *     cannot queue such a job.
+ *     derives one for the new parent from it (services/deriveScopeToken.ts), in the running token's workspace.
+ *     A worker with no running token cannot queue such a job.
+ *   A job is never queued for a workspace login (SIGN_OUT_PARENT_KIND: only sign-out names one).
  *   The token travels in the job's data (`__scope`), with the parent it is for (`__parent`).
  * - Running (`process`): both are taken out of the job's data, a job is refused without a token,
  *   with one that does not verify (TOKEN_SIGNING_KEY's public half, or TOKEN_VERIFY_KEY in a worker) or with one
- *   for another parent than `__parent`, or when the data's own parent (`parentOf`) is not `__parent`; the
+ *   for another parent than `__parent`, or when the data's own parent (`parentOf`) is not `__parent`, or when a `gone`
+ *   parent's row still exists in another workspace than the token's; the
  *   handler runs inside `runWithJobScope`, so internal service calls made by the job send its token. The token's `wid` is the only workspace the handler may open a DB scope for
  *   (database/tenant/jobWorkspace.ts), except inside asSystem.
  *
- * A queue missing from the registry is refused.
+ * A queue missing from the registry is refused. A queue in DISABLED_QUEUES drops its adds and starts no processor.
  */
 import Bull from 'bull';
 import pLimit from 'p-limit';
@@ -34,8 +35,8 @@ import {
 import { deriveScopeToken } from '@/services/deriveScopeToken';
 import { verifyForwardedToken, type ForwardedClaims } from '@/services/forwardedScopeToken';
 import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
-import { formatParent, orgOfWorkspace, parseParent, workspaceOfParent, type Parent } from '@/services/scopeParent';
-import { queueDefOf } from './registry';
+import { formatParent, parseParent, SIGN_OUT_PARENT_KIND, workspaceOfParent, type Parent } from '@/services/scopeParent';
+import { DISABLED_QUEUES, queueDefOf, type JobParent } from './registry';
 import { logger } from '@/utils/logger';
 
 /** Where a job's token travels in its data. */
@@ -68,20 +69,19 @@ const sameParent = (a: Parent | undefined | null, b: Parent): boolean => Boolean
 /**
  * The scope token for work queued now on `queue` for `parent`:
  * - signed here where this process can sign, when `parent` is in the context's workspace (or, inside a running
- *   job or internal hop, the running token's, once it verifies);
+ *   job or internal hop, the running token's, once it verifies); a `gone` parent may have no row;
  * - in a worker, the running job's token when it is for `parent`, else one the backend derives from it.
  * Throws when the parent's workspace is not the one the work runs in, or there is nothing to sign or derive from.
  */
-export async function childScopeToken(queue: string, parent: Parent): Promise<string> {
+export async function childScopeToken(queue: string, { gone, ...parent }: JobParent): Promise<string> {
   const running = currentJobScopeToken();
   if (canMintScopeTokens()) {
     const context = currentWorkspaceId();
-    // With no context, the running token's workspace or org is what gets signed for: it is read only once it checks
-    // out (an internal hop's token came from another service).
-    const runningClaims = !context && running ? verifiedRunning(queue, parent, running) : undefined;
-    const workspace = context ?? runningClaims?.wid;
-    const scope = parent.kind === 'org' ? { oid: await checkedOrg(queue, parent, workspace, runningClaims?.oid) } : { wid: await checkedWorkspace(queue, parent, workspace) };
-    return mintScopeToken({ ...scope, sub: `job:${queue}`, parent });
+    // With no context, the running token's workspace is what gets signed for: it is read only once it checks out (an
+    // internal hop's token came from another service).
+    const workspace = context ?? (running ? verifiedRunning(queue, parent, running).wid : undefined);
+    const wid = await checkedWorkspace(queue, parent, workspace, gone);
+    return mintScopeToken({ wid, sub: `job:${queue}`, parent });
   }
   // A worker never queues a user's access token: it would sit in Redis for as long as the job waits.
   if (!running || isAccessToken(running)) {
@@ -89,7 +89,7 @@ export async function childScopeToken(queue: string, parent: Parent): Promise<st
   }
   // The token's own parent, not the ambient one: a scope opened for another record (runWithScopeParent) keeps the token.
   if (sameParent(scopeTokenParent(running), parent)) return running;
-  return deriveScopeToken(running, parent);
+  return deriveScopeToken(running, parent, { gone });
 }
 
 /** The checked claims of the running token; throws when it does not check out. */
@@ -101,32 +101,25 @@ function verifiedRunning(queue: string, parent: Parent, running: string): Forwar
   return claims;
 }
 
-/** The workspace of `parent`, when it is `expected` (the one the work runs in); throws otherwise. */
-async function checkedWorkspace(queue: string, parent: Parent, expected: string | undefined): Promise<string> {
-  if (!expected) {
+/** The workspace the work queuing a job for `parent` runs in; throws when there is none. */
+function queuingWorkspace(queue: string, parent: Parent, workspace: string | undefined): string {
+  if (!workspace) {
     throw new JobScopeRefused(`A job on ${queue} for ${formatParent(parent)} is queued with no workspace context`);
   }
-  const wid = await workspaceOfParent(parent);
-  if (wid !== expected) {
-    throw new JobScopeRefused(`A job on ${queue} is for ${formatParent(parent)} in workspace ${wid ?? 'none'}, the work runs in ${expected}`);
-  }
-  return wid;
+  return workspace;
 }
 
 /**
- * The org `parent` names, when it is the org the work runs in: the context workspace's org, else the running
- * token's (`runningOrg`, from its checked claims). Throws otherwise. Org-wide work is in no workspace, so its token
- * names only the org.
+ * The workspace of `parent`, when it is `expected` (the one the work runs in); throws otherwise. A `gone` parent's row
+ * may already be deleted: then `expected` is returned.
  */
-async function checkedOrg(queue: string, parent: Parent, workspace: string | undefined, runningOrg: string | undefined): Promise<string> {
-  const oid = workspace ? await orgOfWorkspace(workspace) : runningOrg;
-  if (!oid) {
-    throw new JobScopeRefused(`A job on ${queue} for ${formatParent(parent)} is queued with no org context`);
+async function checkedWorkspace(queue: string, parent: Parent, expected: string | undefined, gone?: boolean): Promise<string> {
+  const workspace = queuingWorkspace(queue, parent, expected);
+  const wid = await workspaceOfParent(parent);
+  if (wid !== workspace && !(gone && wid === null)) {
+    throw new JobScopeRefused(`A job on ${queue} is for ${formatParent(parent)} in workspace ${wid ?? 'none'}, the work runs in ${workspace}`);
   }
-  if (oid !== parent.id) {
-    throw new JobScopeRefused(`A job on ${queue} is for ${formatParent(parent)}, the work runs in org ${oid}`);
-  }
-  return oid;
+  return workspace;
 }
 
 /** `data` as queued on `queue`: with its token and parent. */
@@ -135,13 +128,14 @@ async function withToken(queue: string, data: unknown): Promise<unknown> {
   if (!def) throw new JobScopeRefused(`Queue ${queue} is not declared in queues/registry.ts`);
   if (!isPlainObject(data)) throw new JobScopeRefused(`A job on ${queue} needs object data to carry its scope token`);
   const { [JOB_SCOPE_FIELD]: _token, [JOB_PARENT_FIELD]: _parent, ...rest } = data;
-  let parent: Parent;
+  let parent: JobParent;
   try {
     parent = def.parentOf(rest);
   } catch (error) {
     throw new JobScopeRefused(`A job on ${queue} names no parent record: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!parent?.kind || !parent.id) throw new JobScopeRefused(`A job on ${queue} names no parent record`);
+  if (parent.kind === SIGN_OUT_PARENT_KIND) throw new JobScopeRefused(`A job on ${queue} may not be for a ${SIGN_OUT_PARENT_KIND}`);
   const token = await childScopeToken(queue, parent);
   return { ...rest, [JOB_SCOPE_FIELD]: token, [JOB_PARENT_FIELD]: formatParent(parent) };
 }
@@ -157,8 +151,11 @@ function takeScope(job: Bull.Job): { token?: string; parent?: string } {
   };
 }
 
-/** `workspaceId`: the verified token's `wid`, the one workspace the job's DB access may open (tenant/jobWorkspace.ts). */
-type RunScope = { token?: string; queue: string; parent?: Parent; workspaceId?: string };
+/**
+ * `workspaceId`: the verified token's `wid`, the one workspace the job's DB access may open (tenant/jobWorkspace.ts).
+ * `gone`: the job is for a row being deleted (registry.ts JobParent).
+ */
+type RunScope = { token?: string; queue: string; parent?: Parent; workspaceId?: string; gone?: true };
 
 /** The scope a job runs in, or why it may not run. */
 function scopeOf(queue: string, job: Bull.Job): RunScope | JobScopeRefused {
@@ -177,21 +174,36 @@ function scopeOf(queue: string, job: Bull.Job): RunScope | JobScopeRefused {
     return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: its scope token is for another parent than ${parent ?? 'none'}`);
   }
   // The data must still name that parent: a token copied onto another job's data does not carry over.
-  let named: string;
+  let named: JobParent;
   try {
-    named = formatParent(def.parentOf(job.data));
+    named = def.parentOf(job.data);
   } catch (error) {
     return new JobScopeRefused(`Job ${String(job.id)} on ${queue} names no parent record: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (named !== parent) {
-    return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: its data is for ${named}, its scope token for ${parent}`);
+  if (formatParent(named) !== parent) {
+    return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: its data is for ${formatParent(named)}, its scope token for ${parent}`);
   }
-  // An org token (org-wide work) has no `wid`: the job runs with no workspace pin.
-  return { token, queue, parent: tokenParent, workspaceId: claims.wid };
+  return { token, queue, parent: tokenParent, workspaceId: claims.wid, ...(named.gone && { gone: true as const }) };
+}
+
+/** Why a job for a row being deleted may not run: the row still exists, in another workspace than its token's. */
+async function goneRowRefusal(job: Bull.Job, { queue, parent, workspaceId }: RunScope): Promise<JobScopeRefused | undefined> {
+  if (!parent) return undefined;
+  const wid = await workspaceOfParent(parent);
+  if (wid === null || wid === workspaceId) return undefined;
+  return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: ${formatParent(parent)} is in workspace ${wid}, its scope token for ${workspaceId ?? 'none'}`);
+}
+
+/** Calls `run` with the job's scope once it checks out (a `gone` parent's row is looked up first), else `fail`. */
+function startJob(queue: string, job: Bull.Job, run: (scope: RunScope) => unknown, fail: (error: unknown) => unknown): unknown {
+  const scope = scopeOf(queue, job);
+  if (scope instanceof JobScopeRefused) return fail(scope);
+  if (!scope.gone) return run(scope);
+  return goneRowRefusal(job, scope).then((refused) => (refused ? fail(refused) : run(scope)), fail);
 }
 
 /** Runs `fn` in the job's scope: its token for internal calls, its workspace as the only one its DB access may open. */
-function runInJobScope<T>({ workspaceId, ...scope }: RunScope, fn: () => T): T {
+function runInJobScope<T>({ workspaceId, gone: _gone, ...scope }: RunScope, fn: () => T): T {
   return runWithJobScope(scope, () => runWithJobWorkspace(workspaceId ? { queue: scope.queue, workspaceId } : undefined, fn));
 }
 
@@ -199,15 +211,16 @@ function wrapHandler(queue: QueueProto, handler: Handler): Handler {
   // Bull calls a handler with two parameters in callback style: keep the arity it looks at.
   if (handler.length >= 2) {
     return function (this: unknown, job: Bull.Job, done?: Bull.DoneCallback) {
-      const scope = scopeOf(queue.name, job);
-      if (scope instanceof JobScopeRefused) return done ? done(scope) : Promise.reject(scope);
-      return runInJobScope(scope, () => handler.call(this, job, done));
+      return startJob(
+        queue.name,
+        job,
+        (scope) => runInJobScope(scope, () => handler.call(this, job, done)),
+        (error) => (done ? done(error as Error) : Promise.reject(error)),
+      );
     };
   }
   return function (this: unknown, job: Bull.Job) {
-    const scope = scopeOf(queue.name, job);
-    if (scope instanceof JobScopeRefused) return Promise.reject(scope);
-    return runInJobScope(scope, () => handler.call(this, job));
+    return startJob(queue.name, job, (scope) => runInJobScope(scope, () => handler.call(this, job)), (error) => Promise.reject(error));
   };
 }
 
@@ -223,6 +236,7 @@ export function installJobScopeHooks(): void {
 
   // Bull's add and addBulk return promises: the token is settled first, then the original is called.
   proto.add = function (this: QueueProto, ...args: unknown[]) {
+    if (DISABLED_QUEUES.has(this.name)) return Promise.resolve(undefined);
     // add(data, opts?) or add(name, data, opts?)
     const named = typeof args[0] === 'string' && args.length >= 2;
     const dataAt = named ? 1 : 0;
@@ -233,12 +247,14 @@ export function installJobScopeHooks(): void {
   };
 
   proto.addBulk = function (this: QueueProto, jobs) {
+    if (DISABLED_QUEUES.has(this.name)) return Promise.resolve([]);
     // A few tokens at a time: each may look its parent up in the DB, or ask the backend to derive one.
     const limit = pLimit(ADD_BULK_CONCURRENCY);
     return Promise.all(jobs.map((j) => limit(async () => ({ ...j, data: await withToken(this.name, j.data) })))).then((tokened) => addBulk.call(this, tokened));
   };
 
   proto.process = function (this: QueueProto, ...args: unknown[]) {
+    if (DISABLED_QUEUES.has(this.name)) return Promise.resolve();
     const last = args.length - 1;
     if (typeof args[last] === 'function') {
       args[last] = wrapHandler(this, args[last] as Handler);

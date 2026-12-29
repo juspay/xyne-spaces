@@ -7,7 +7,7 @@
 import { config } from '@/config/env';
 import type { ExtractorParams, UnreadableString, VerifiedIdToken } from '@xyne/spec';
 import { sendExternal, type ExternalResponse } from '@/services/encryption/egress';
-import { answerFact, answerItems, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import { answerFact, answerItems, gatewayAnswerFacts, gatewayAnswerUnreadable, type GatewayAnswerOptions } from '@/services/callAi/gatewayLlm';
 import { logger } from '@/utils/logger';
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -39,10 +39,12 @@ async function fetchGoogleSigningKeys(): Promise<Record<string, unknown>[]> {
     body: {},
     timeoutMs: 10_000,
     operation: 'google.oauth.signing-keys',
+    // Public keys, fetched for no workspace and no user (a sign-in's check needs them before anyone is signed in).
+    noScope: true,
   });
   if (response.status < 200 || response.status >= 300) throw new Error(`Google signing keys: ${response.status}`);
   // factsOnly: public values, no workspace key is used.
-  const facts = await gatewayAnswerFacts('googleSigningKeys', response, '');
+  const facts = await gatewayAnswerFacts('googleSigningKeys', response, '', undefined, { noScope: true });
   const keys = answerItems(response.body, 'keys').flatMap(({ path }) => {
     const key = {
       kid: answerFact(facts, `${path}.kid`, 'externalId'),
@@ -68,12 +70,13 @@ function hasIdToken(response: ExternalResponse): boolean {
  * The error for a token endpoint answer that is not 2xx: its status, and Google's error code read as a fact (never
  * its description), so `invalid_grant` (access revoked, refresh token expired) reaches the permanent-auth checks
  * (GmailWatchProvider.isPermanentAuthError, isPermanentCalendarAuthError) and the source is marked disconnected.
+ * `options.noScope` for a sign-in's answer.
  */
-async function tokenEndpointError(response: ExternalResponse, operation: string): Promise<Error> {
+async function tokenEndpointError(response: ExternalResponse, operation: string, options: GatewayAnswerOptions = {}): Promise<Error> {
   let code: string | undefined;
   if (response.body !== null && typeof response.body === 'object') {
     // factsOnly: nothing of the answer is kept; no workspace key is used.
-    const facts = await gatewayAnswerFacts('googleSignInToken', response, '').catch(() => ({}));
+    const facts = await gatewayAnswerFacts('googleSignInToken', response, '', undefined, options).catch(() => ({}));
     code = answerFact(facts, 'error', 'externalId');
   }
   return new Error(`Google token endpoint answered ${response.status}${code ? ` ${code}` : ''} (${operation})`);
@@ -184,14 +187,16 @@ export async function signInWithGoogleCode(params: {
     },
     timeoutMs: 15_000,
     operation: 'google.oauth.sign-in',
+    // No one is signed in yet: the exchange is for no workspace and no user.
+    noScope: true,
   });
-  if (response.status < 200 || response.status >= 300) throw await tokenEndpointError(response, 'google.oauth.sign-in');
+  if (response.status < 200 || response.status >= 300) throw await tokenEndpointError(response, 'google.oauth.sign-in', { noScope: true });
   // factsOnly: no workspace key is used, so none is named.
-  let facts = await gatewayAnswerFacts('googleSignInToken', response, '', await googleIdTokenParams(params.audience));
+  let facts = await gatewayAnswerFacts('googleSignInToken', response, '', await googleIdTokenParams(params.audience), { noScope: true });
   if (!facts.id_token?.verifiedIdToken && hasIdToken(response)) {
     // Maybe signed with a key Google rotated in since the keys were fetched: check once more with new keys (best effort).
     const fresh = await freshKeyParams(params.audience);
-    if (fresh) facts = await gatewayAnswerFacts('googleSignInToken', response, '', fresh).catch(() => facts);
+    if (fresh) facts = await gatewayAnswerFacts('googleSignInToken', response, '', fresh, { noScope: true }).catch(() => facts);
     // Told apart from "no ID token" (the callers log that): this is where a forged token would show.
     if (!facts.id_token?.verifiedIdToken) logger.warn('[google-oauth] Google sign-in: the ID token did not verify (signature, issuer, audience or expiry)');
   }

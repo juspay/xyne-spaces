@@ -31,10 +31,16 @@ function getMessageTypeFromEvent(eventType: string | undefined): 'dm' | 'channel
   return (eventType === 'direct_message' || eventType === 'DIRECT_MESSAGE') ? 'dm' : 'channel';
 }
 
+const DLQ_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const DLQ_TRIM_INTERVAL_MS = 60 * 60 * 1000;
+
 export class NotificationWorker {
   private queue: Bull.Queue<NotificationJobData>;
+  private dlq: Bull.Queue<NotificationJobData>;
   private incomingCallQueue: Bull.Queue<NotificationJobData>;
+  private incomingCallDlq: Bull.Queue<NotificationJobData>;
   private mobilePushChannel: MobilePushChannel;
+  private dlqTrimTimer: NodeJS.Timeout | null = null;
   private logger = logger.child({ module: 'NotificationWorker' });
 
 
@@ -53,9 +59,11 @@ export class NotificationWorker {
 
     // Rename queue to explicitly reflect its purpose
     this.queue = new Bull('notification-queue', { redis: redisConfig });
+    this.dlq = new Bull('notification-dlq', { redis: redisConfig });
 
     // Separate queue for high-priority incoming calls
     this.incomingCallQueue = new Bull('call-push-queue', { redis: redisConfig });
+    this.incomingCallDlq = new Bull('call-push-dlq', { redis: redisConfig });
 
     this.mobilePushChannel = new MobilePushChannel();
   }
@@ -72,6 +80,9 @@ export class NotificationWorker {
 
     this.logger.info('Starting Notification Worker consumers...');
     this.setupPushWorkers();
+    this.trimDlqs();
+    this.dlqTrimTimer = setInterval(() => this.trimDlqs(), DLQ_TRIM_INTERVAL_MS);
+    this.dlqTrimTimer.unref();
     
     this.isInitialized = true;
     this.logger.info('Notification Worker consumers started successfully');
@@ -88,8 +99,8 @@ export class NotificationWorker {
       return processMobilePushJobInRecipientWorkspaceData(job);
     });
 
-    this.bindQueueListeners(this.queue, 'mobile_push');
-    this.bindQueueListeners(this.incomingCallQueue, 'incoming_call');
+    this.bindQueueListeners(this.queue, this.dlq, 'mobile_push');
+    this.bindQueueListeners(this.incomingCallQueue, this.incomingCallDlq, 'incoming_call');
 
     this.logger.info('Push notification workers initialized');
   }
@@ -196,7 +207,7 @@ export class NotificationWorker {
 
       return result;
   }
-  private bindQueueListeners(queue: Bull.Queue, jobName: string) : void {
+  private bindQueueListeners(queue: Bull.Queue, dlq: Bull.Queue, jobName: string) : void {
     queue.on('completed', (job) => {
       const data = job.data as QueuedMobilePushJob;
       const notificationId = data.payload?.notificationId || '';
@@ -274,13 +285,12 @@ export class NotificationWorker {
       });
 
       if (job.attemptsMade >= 3) {
+        // Move to DLQ
+        await this.moveToDLQ(dlq, job.data, jobName);
         await job.remove();
-        this.logger.error(`Gave up on ${jobName} job after ${job.attemptsMade} attempts; removed from the queue`, {
+        this.logger.info(`Removed failed ${jobName} job from main queue (moved to DLQ)`, { 
           jobId: job.id,
-          notificationId,
-          notificationType: data.payload?.type,
-          userId,
-          error: err.message,
+          notificationId
         });
       }
     });
@@ -317,6 +327,29 @@ export class NotificationWorker {
       });
     });
   }
+
+  private trimDlqs(): void {
+    for (const dlq of [this.dlq, this.incomingCallDlq]) {
+      dlq.clean(DLQ_RETENTION_MS, 'wait').catch(error => {
+        this.logger.warn('Failed to trim DLQ', { queue: dlq.name, error });
+      });
+    }
+  }
+
+  private async moveToDLQ(dlq: Bull.Queue, jobData: NotificationJobData, origin: string): Promise<void> {
+    try {
+      await dlq.add(`failed-${origin}`, jobData, {
+        removeOnComplete: false,
+        removeOnFail: true
+      });
+
+      this.logger.info(`Moved ${origin} to DLQ`);
+    } catch (error) {
+      this.logger.error(`Failed to move ${origin} to DLQ:`, error);
+    }
+  }
+
+
 
   async addMobilePushJob(data: MobilePushJobData): Promise<void> {
     try {
@@ -385,13 +418,16 @@ export class NotificationWorker {
     try {
       const waiting = await this.queue.getWaitingCount();
       const active = await this.queue.getActiveCount();
+      const dlqWaiting = await this.dlq.getWaitingCount();
+      
       const callWaiting = await this.incomingCallQueue.getWaitingCount();
       const callActive = await this.incomingCallQueue.getActiveCount();
 
       return {
         mobile_push: {
           waiting,
-          active
+          active,
+          dlq: dlqWaiting
         },
         incoming_call: {
           waiting: callWaiting,
@@ -406,8 +442,14 @@ export class NotificationWorker {
 
   async shutdown(): Promise<void> {
     try {
+      if (this.dlqTrimTimer) {
+        clearInterval(this.dlqTrimTimer);
+        this.dlqTrimTimer = null;
+      }
       await this.queue.close();
+      await this.dlq.close();
       await this.incomingCallQueue.close();
+      await this.incomingCallDlq.close();
       this.logger.info('Notification worker shutdown completed');
     } catch (error) {
       this.logger.error('Error during notification worker shutdown:', error);

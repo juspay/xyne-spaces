@@ -1,14 +1,17 @@
-import { AuthProvider, EmailType, TicketStatusV2, UserStatus } from '@xyne/shared';
+import { AuthProvider, EmailType, RotationInterval, TicketStatusV2, UserStatus, UserType } from '@xyne/shared';
 import { asService, inWorkspace } from '@/bypassAcl/base';
-import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import {
   reconcileAndStoreGoogleCalendarChanges,
   reconcileGoogleCalendarCallLinks,
   storeGoogleCalendarEventsAsCalls,
   storeMicrosoftCalendarEventsAsCalls,
 } from '@/bypassAcl/workspace/calendarSync';
+import { config } from '@/config/env';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
+import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
+import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { calendarSyncErrorMessage, isPermanentCalendarAuthError } from '@/queues/calendarSyncErrorUtils';
 import type { AutoAssignSweepJobData } from '@/queues/autoAssignSweepQueue';
 import { emailClassificationQueue, type EmailClassificationJobData } from '@/queues/emailClassificationQueue';
@@ -24,6 +27,8 @@ import {
   fetchGoogleIncrementalChanges,
 } from '@/services/googleCalendarApi';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
+import { GoogleService, type GmailSourceRow } from '@/services/googleService';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { classifyAndTagThread } from '@/services/messageClassification';
 import { personalizationSyncWorker } from '@/workers/personalizationSyncWorker';
 import {
@@ -35,6 +40,8 @@ import {
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
 import { userAssignmentStateService } from '@/services/userAssignmentStateService';
 import { userStatusService } from '@/services/userStatusService';
+import { applyRotationForSet, calculateActiveSet, getIntervalDays, getTotalSets } from '@/utils/rotationEngine';
+import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { logger } from '@/utils/logger';
 import { reassignTicketAwayFrom } from '@/utils/ticketReassignment';
 
@@ -239,6 +246,105 @@ export async function sweepUnassignedTicketsInDeskWorkspace(data: AutoAssignSwee
   );
 }
 
+const GMAIL_RENEWAL_TAG = '[GmailWatchRenewal]';
+
+// Process N sources concurrently per batch. Gmail's per-user quota is
+// generous; keep this modest so one slow source doesn't stall the cycle.
+const GMAIL_RENEWAL_BATCH_SIZE = 10;
+
+// Same "permanent auth failure" detection used by the manual refetch flow
+// (external-source-sync.ts:174). Seeing one of these means the refresh token
+// has been revoked and there's no way to recover from a background job —
+// deactivate so we stop pounding a dead credential.
+const GMAIL_PERMANENT_AUTH_ERROR = /invalid_grant|unauthorized_client|invalid_token/i;
+
+const gmailRenewalSourceRepo = new ExternalSourceRepository();
+
+type GmailRenewResult =
+  | { status: 'renewed'; expiration: string; historyId: string }
+  | { status: 'deactivated'; reason: string }
+  | { status: 'failed'; reason: string };
+
+async function renewGmailWatchForSource(source: GmailSourceRow & { name: string }): Promise<GmailRenewResult> {
+  try {
+    const svc = GoogleService.forSource(source);
+    const result = await svc.renewGmailWatch();
+    logger.info(`${GMAIL_RENEWAL_TAG} renewed`, {
+      sourceName: source.name,
+      historyId: result.historyId,
+      expiration: result.expiration,
+    });
+    return { status: 'renewed', expiration: result.expiration, historyId: result.historyId };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (GMAIL_PERMANENT_AUTH_ERROR.test(message)) {
+      try {
+        await gmailRenewalSourceRepo.update(source.id, { isActive: false });
+        logger.error(`${GMAIL_RENEWAL_TAG} deactivated source due to bad credentials`, {
+          sourceName: source.name,
+          error: message,
+        });
+      } catch (deactivateErr) {
+        logger.error(`${GMAIL_RENEWAL_TAG} failed to deactivate source`, {
+          sourceName: source.name,
+          error: deactivateErr,
+        });
+      }
+      return { status: 'deactivated', reason: message };
+    }
+    logger.warn(`${GMAIL_RENEWAL_TAG} renewal failed (transient)`, {
+      sourceName: source.name,
+      error: message,
+    });
+    return { status: 'failed', reason: message };
+  }
+}
+
+async function renewAllGmailWatches(): Promise<void> {
+  const startedAt = Date.now();
+  const sources = await gmailRenewalSourceRepo.findAll({
+    sourceType: { in: [ExternalSourcePlatform.GOOGLE, 'google-channel-email'] },
+    isActive: true,
+  });
+
+  logger.info(`${GMAIL_RENEWAL_TAG} cycle started`, { total: sources.length });
+
+  let renewed = 0;
+  let failed = 0;
+  let deactivated = 0;
+
+  for (let i = 0; i < sources.length; i += GMAIL_RENEWAL_BATCH_SIZE) {
+    const batch = sources.slice(i, i + GMAIL_RENEWAL_BATCH_SIZE);
+    const results = await Promise.all(batch.map(renewGmailWatchForSource));
+    for (const r of results) {
+      if (r.status === 'renewed') renewed++;
+      else if (r.status === 'deactivated') deactivated++;
+      else failed++;
+    }
+  }
+
+  logger.info(`${GMAIL_RENEWAL_TAG} cycle complete`, {
+    total: sources.length,
+    renewed,
+    failed,
+    deactivated,
+    durationMs: Date.now() - startedAt,
+  });
+}
+
+/**
+ * Moved from queues/gmailWatchRenewalQueue.ts. Gmail watch renewal: renew expiring Gmail watches,
+ * one workspace at a time.
+ */
+export function renewAllGmailWatchesAcrossWorkspaces(): Promise<void> {
+  return forEachWorkspace(
+    ['ExternalSource'],
+    'gmail watch renewal: renew expiring Gmail watches, one workspace at a time',
+    'gmail-watch-renewal-queue',
+    async () => await renewAllGmailWatches(),
+  ).then(() => undefined);
+}
+
 const GOOGLE_CALENDAR_TAG = '[CALENDAR_SYNC][GOOGLE][QUEUE]';
 
 export type GoogleCalendarSyncJobData = {
@@ -294,12 +400,8 @@ async function googlePerformManualSync(sourceId: string): Promise<void> {
   future.setDate(future.getDate() + CALENDAR_SYNC_LOOKAHEAD_DAYS);
 
   try {
-    const { events, truncated } = await fetchGoogleEventsInRange(
-      credentials.accessToken,
-      user.workspaceId,
-      now,
-      future,
-      MAX_CALENDAR_EVENTS_PER_SYNC
+    const { events, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchGoogleEventsInRange(credentials.accessToken, user.workspaceId, now, future, MAX_CALENDAR_EVENTS_PER_SYNC),
     );
 
     const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -361,10 +463,8 @@ async function googlePerformIncrementalSync(
       userId,
     });
 
-    const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
-      credentials.accessToken,
-      user.workspaceId,
-      MAX_CALENDAR_EVENTS_PER_SYNC
+    const { events, nextSyncToken, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchAllGoogleEventsForBaseline(credentials.accessToken, user.workspaceId, MAX_CALENDAR_EVENTS_PER_SYNC),
     );
 
     const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -398,10 +498,12 @@ async function googlePerformIncrementalSync(
 
   try {
     const syncToken = jobData.syncToken ?? subscription.lastSyncCursor;
-    const result = await fetchGoogleIncrementalChanges(credentials.accessToken, user.workspaceId, syncToken, {
-      maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
-      pageToken: jobData.pageToken,
-    });
+    const result = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchGoogleIncrementalChanges(credentials.accessToken, user.workspaceId, syncToken, {
+        maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
+        pageToken: jobData.pageToken,
+      }),
+    );
 
     if (result.needsFullSync) {
       logger.warn(`${GOOGLE_CALENDAR_TAG} syncToken expired, re-establishing baseline for user ${user.email}`, {
@@ -409,10 +511,8 @@ async function googlePerformIncrementalSync(
         userId,
       });
 
-      const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
-        credentials.accessToken,
-        user.workspaceId,
-        MAX_CALENDAR_EVENTS_PER_SYNC
+      const { events, nextSyncToken, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+        fetchAllGoogleEventsForBaseline(credentials.accessToken, user.workspaceId, MAX_CALENDAR_EVENTS_PER_SYNC),
       );
 
       const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -838,6 +938,82 @@ export function classifyAndTagThreadInWorkspace(conversationId: string, workspac
   );
 }
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Check all user groups with auto-rotation enabled and apply rotations
+ * where the interval has been reached
+ */
+async function checkAndApplyRotations(): Promise<void> {
+  const prisma = DatabaseClient.getInstance();
+  const now = new Date();
+
+  try {
+    // Get all user groups with auto-rotation enabled
+    const groups = await prisma.userGroup.findMany({
+      where: {
+        autoRotationEnabled: true,
+        rotationStartDate: { not: null },
+      },
+    });
+
+
+    for (const group of groups) {
+      if (!group.rotationStartDate || !group.rotationInterval) continue;
+
+      const daysElapsed = Math.round((now.getTime() - group.rotationStartDate.getTime()) / MS_PER_DAY);
+      if (daysElapsed < 0) continue;
+
+      const intervalDays = getIntervalDays(group.rotationInterval as RotationInterval);
+
+      if (daysElapsed % intervalDays === 0) {
+        logger.info(`[ON-CALL-ROTATION] Rotating group ${group.id} (${group.name})`);
+        await applyRotationForGroup(group.id, group.workspaceId, group.rotationStartDate, group.rotationInterval as RotationInterval, daysElapsed);
+      }
+    }
+  } catch (error) {
+    logger.error('[ON-CALL-ROTATION] Error checking rotations:', error);
+    throw error;
+  }
+}
+
+/**
+ * Apply rotation for a specific user group.
+ * Only updates onCall field, never mutates isActiveForAssignment.
+ */
+async function applyRotationForGroup(
+  userGroupId: string,
+  workspaceId: string,
+  rotationStartDate: Date,
+  interval: RotationInterval,
+  daysElapsed?: number
+): Promise<void> {
+  try {
+    const totalSets = await getTotalSets(userGroupId);
+    const activeSet = calculateActiveSet(rotationStartDate, totalSets, interval, daysElapsed);
+    const updatedCount = await applyRotationForSet(userGroupId, activeSet);
+    requestGroupDrain(userGroupId, workspaceId, 'rotation');
+
+    logger.info(`[ON-CALL-ROTATION] Applied rotation for group ${userGroupId}: ${updatedCount} users updated`);
+  } catch (error) {
+    logger.error(`[ON-CALL-ROTATION] Error applying rotation for group ${userGroupId}:`, error);
+    throw error;
+  }
+}
+
+/**
+ * Moved from queues/onCallRotationQueue.ts. On-call rotation: apply due rotations, one workspace
+ * at a time.
+ */
+export function applyDueOnCallRotationsAcrossWorkspaces(): Promise<void> {
+  return forEachWorkspace(
+    ['UserGroup', 'UserGroupMapping'],
+    'on-call rotation: apply due rotations, one workspace at a time',
+    'on-call-rotation-queue',
+    async () => await checkAndApplyRotations(),
+  ).then(() => undefined);
+}
+
 /**
  * Moved from queues/presenceCleanupQueue.ts. Presence cleanup: mark one user offline after the
  * grace period, in their workspace (the job has no ambient tenant context).
@@ -850,6 +1026,19 @@ export function markUserOfflineInWorkspace(userId: string, workspaceId: string) 
     workspaceId,
     async () => await userStatusService.markUserOffline(userId, workspaceId),
   );
+}
+
+/**
+ * Moved from queues/recordingCleanupQueue.ts. Recording cleanup: expire old recordings, one
+ * workspace at a time.
+ */
+export function cleanupExpiredRecordingsAcrossWorkspaces(): Promise<void> {
+  return forEachWorkspace(
+    ['CallRecording', 'MessageAttachment'],
+    'recording cleanup: expire old recordings, one workspace at a time',
+    'recording-cleanup-queue',
+    async () => await callRecordingService.cleanupExpiredRecordings(),
+  ).then(() => undefined);
 }
 
 /**
@@ -991,5 +1180,43 @@ export function findCallByExternalIdInWorkspace(callId: string, workspaceId: str
     'transcript-ready-queue',
     workspaceId,
     async () => await repositories.calls.findByExternalId(callId),
+  );
+}
+
+export type HintNameRows = [Array<{ name: string | null }>, Array<{ name: string | null }>];
+
+/** Bot users, then active human users on our own domain, within whatever scope the caller has open. */
+export async function queryHintNameRows(): Promise<HintNameRows> {
+  const db = DatabaseClient.getInstance();
+  return await Promise.all([
+    db.user.findMany({
+      where: { userType: UserType.BOT },
+      select: { name: true },
+      orderBy: { name: 'asc' },
+    }),
+    db.user.findMany({
+      where: {
+        status: UserStatus.ACTIVE,
+        userType: { not: UserType.BOT },
+        ...(config.orgEmailDomain
+          ? { email: { endsWith: `@${config.orgEmailDomain}`, mode: 'insensitive' as const } }
+          : {}),
+      },
+      select: { name: true },
+      orderBy: { name: 'asc' },
+    }),
+  ]);
+}
+
+/**
+ * Moved from queues/warmUserRegistryQueue.ts. Warm user registry: STT hint names (bots, active
+ * org-domain users), read one workspace at a time.
+ */
+export function queryHintNameRowsAcrossWorkspaces(): Promise<HintNameRows[]> {
+  return forEachWorkspace(
+    ['User'],
+    'warm user registry: STT hint names (bots, active org-domain users), one workspace at a time',
+    'warm-user-registry',
+    queryHintNameRows,
   );
 }

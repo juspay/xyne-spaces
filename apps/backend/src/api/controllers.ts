@@ -129,7 +129,9 @@ export { draftAttachmentController } from '@/controllers/draftAttachmentControll
 export { AuditLogController } from '@/controllers/auditLogController';
 export { BoardConfigCopyController } from '@/controllers/boardConfigCopyController';
 export { callLobbyController } from '@/controllers/callLobbyController';
+export { ClearqueueManagementController } from '@/controllers/clearqueueManagementController';
 export { emailDemergeController } from '@/controllers/emailDemergeController';
+export { GmailWatchRenewalController } from '@/controllers/gmailWatchRenewalController';
 export { invitationController } from '@/controllers/invitationController';
 export { linkPreviewController } from '@/controllers/linkPreviewController';
 export {

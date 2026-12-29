@@ -2,8 +2,9 @@
  * Scope tokens for jobs queued before jobs carried them. A job is refused when it runs without a token
  * (queues/jobScopeHooks.ts), so every job still waiting from before is given the token it would be queued with
  * now: `{ wid, sub: 'job:<queue>', parent }` for the parent its data names (`parentOf`), in that parent's
- * workspace; `{ oid, sub, parent }` for an org parent. The backend's API pods run it once at startup (they hold
- * the signing key); it is idempotent, so every pod running it is harmless.
+ * workspace. A job for a row already deleted (`gone`) is left without one: its workspace is only ever the one it is
+ * queued from, and there is none here. The backend's API pods run it once at startup (they hold the signing key); it
+ * is idempotent, so every pod running it is harmless.
  *
  * Remove one release after the deploy that started queuing tokens: no job from before will be left by then.
  */
@@ -13,7 +14,7 @@ import { canMintScopeTokens, mintScopeToken } from '@/services/encryption/scopeT
 import { formatParent, workspaceOfParent, type Parent } from '@/services/scopeParent';
 import { logger } from '@/utils/logger';
 import { JOB_PARENT_FIELD, JOB_SCOPE_FIELD } from './jobScopeHooks';
-import { QUEUES, type QueueDef } from './registry';
+import { QUEUES, type JobParent, type QueueDef } from './registry';
 
 const TAG = '[SCOPE-BACKFILL]';
 
@@ -42,18 +43,18 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v ===
 
 /** The token a job on `def` with `data` would be queued with now (same claims as jobScopeHooks signs), or why it gets none. */
 async function tokenFor(def: QueueDef, data: Record<string, unknown>): Promise<{ token: string; parent: Parent } | { skip: string }> {
-  let parent: Parent;
+  let named: JobParent;
   try {
-    parent = def.parentOf(data);
+    named = def.parentOf(data);
   } catch (error) {
     return { skip: `names no parent: ${error instanceof Error ? error.message : String(error)}` };
   }
-  if (!parent?.kind || !parent.id) return { skip: 'names no parent' };
-  // Org-wide work is in no workspace: its token names only the org.
-  const wid = parent.kind === 'org' ? undefined : await workspaceOfParent(parent);
-  if (parent.kind !== 'org' && !wid) return { skip: `${formatParent(parent)} is in no workspace` };
-  const scope = wid ? { wid } : { oid: parent.id };
-  return { token: mintScopeToken({ ...scope, sub: `job:${def.name}`, parent }), parent };
+  if (!named?.kind || !named.id) return { skip: 'names no parent' };
+  const { gone, ...parent } = named;
+  if (gone) return { skip: `${formatParent(parent)} is already deleted: no workspace to sign for` };
+  const wid = await workspaceOfParent(parent);
+  if (!wid) return { skip: `${formatParent(parent)} is in no workspace` };
+  return { token: mintScopeToken({ wid, sub: `job:${def.name}`, parent }), parent };
 }
 
 /** Gives every job of `def` without a token one. Never throws: what fails is counted and logged. */

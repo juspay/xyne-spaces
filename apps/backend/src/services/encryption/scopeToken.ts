@@ -65,11 +65,11 @@ export type MintInput = {
   wsa?: string;
 };
 
-/** A token for `input`. Throws without a parent, or without a workspace or an org. */
+/** A token for `input`. Throws without a parent or a workspace. */
 export function mintScopeToken(input: MintInput): string {
   const signingKey = scopeSigningKey();
   if (!signingKey) throw new ScopeTokenError('TOKEN_SIGNING_KEY is not set');
-  if (!input.wid && !input.oid) throw new ScopeTokenError('A scope token needs a workspace or an org');
+  if (!input.wid) throw new ScopeTokenError('A scope token needs a workspace');
   if (!input.parent?.kind || !input.parent.id) throw new ScopeTokenError('A scope token needs a parent');
   const claims: ScopeClaims = {
     sub: input.sub,

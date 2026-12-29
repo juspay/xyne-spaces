@@ -33,7 +33,7 @@ const STORED_LOOKUP_CHUNK = 1000;
 // Window for a manual fetch that names no range.
 const DEFAULT_FETCH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-// Catch-up (a sync that carries no range). It resumes from the last run, re-reading a little
+// Hourly catch-up (facebookCatchUpWorker). It resumes from the last run, re-reading a little
 // before it, and leaves the newest few minutes alone so it never races a webhook that is still
 // on its way. The overlap must stay larger than the grace period.
 const CATCH_UP_FIRST_RUN_LOOKBACK_MS = 24 * 60 * 60 * 1000;

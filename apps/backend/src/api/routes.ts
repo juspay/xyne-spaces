@@ -181,6 +181,7 @@ import {
   clawWorkflowMetrics,
   clawWorkflows,
   clawWorkflowStats,
+  ClearqueueManagementController,
   collectionController,
   communityJoin,
   communityJoinRequests,
@@ -329,6 +330,7 @@ import {
   getWorkspaceDeskStatus,
   githubWorkspaceWebhook,
   globalFields,
+  GmailWatchRenewalController,
   googleCalendarWebhook,
   googleCallback,
   googleCallback_drive,
@@ -913,10 +915,10 @@ import {
 } from './controllers';
 
 /**
- * The Claw app routes (`claw` under each area, an `app` login) act for the bot's workspace: the
- * record their internal calls are for, until a route names a finer one in its controller.
+ * The Claw app routes (`claw` under each area, an `app` login) name no one record, until a route
+ * names one in its controller.
  */
-const clawApp: GroupDefaults = { parent: { kind: 'workspace' } };
+const clawApp: GroupDefaults = { parent: 'none' };
 
 /**
  * Every typed route's controller, in the API's shape (packages/shared/src/api). Names only: each
@@ -1883,6 +1885,11 @@ export const routes = implement(api, {
     participants: callLobbyController.getParticipants,
     recordingState: callLobbyController.getRecordingState,
   },
+  queues: {
+    stats: ClearqueueManagementController.getQueueStats,
+    clear: ClearqueueManagementController.clearQueue,
+    allStats: ClearqueueManagementController.getAllStats,
+  },
   admin: {
     migrateTicketsXyneid: {
       migrate: TicketMigrationController.migrateTickets,
@@ -1891,6 +1898,9 @@ export const routes = implement(api, {
     boardConfigCopy: {
       prepare: BoardConfigCopyController.prepare,
       startTicketMigration: BoardConfigCopyController.startTicketMigration,
+    },
+    gmailWatchRenewal: {
+      trigger: GmailWatchRenewalController.trigger,
     },
     callRoutingBackfill: {
       status: callRoutingBackfillStatus,
