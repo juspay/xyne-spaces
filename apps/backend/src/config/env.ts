@@ -693,13 +693,16 @@ const envSchema = Joi.object({
   CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
   CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(6.5 * 60 * 60),
   CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
-  // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
-  INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
   // X-Internal-Service-Secret header.
   USER_DEACTIVATION_SERVICE_SECRET: Joi.string().allow('').default(''),
   // mTLS certificate service (s2s). Empty url disables cert revocation.
   MTLS_SERVICE_URL: Joi.string().uri().allow('').default(''),
+  // Spaces' own P-256 private key (PKCS#8 PEM) for its calls to the mTLS service, used for nothing else.
+  MTLS_SPACES_PRIVATE_KEY: Joi.string().allow('').default(''),
+  MTLS_SPACES_KEY_ID: Joi.string().allow('').default('spaces-mtls-1'),
+  // The mTLS service's public keys for its signed calls: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  MTLS_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   MTLS_SERVICE_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // Comma-separated Google OAuth error codes that, when returned by the client
   // that owns a refresh token, mean the token is permanently revoked.
@@ -1607,12 +1610,12 @@ export const config = {
     debugProxyTimeoutMs: envVars.CLAW_DEBUG_PROXY_TIMEOUT_MS as string,
   },
   internalS2sKey: envVars.INTERNAL_S2S_KEY as string,
-  internalServiceSecret: envVars.INTERNAL_SERVICE_SECRET as string,
   userDeactivationServiceSecret: envVars.USER_DEACTIVATION_SERVICE_SECRET as string,
   mtlsService: {
     url: envVars.MTLS_SERVICE_URL as string,
-    // Reuses the shared internal-service secret (X-Internal-Service-Secret).
-    s2sSecret: envVars.INTERNAL_SERVICE_SECRET as string,
+    spacesPrivateKey: envVars.MTLS_SPACES_PRIVATE_KEY as string,
+    spacesKeyId: envVars.MTLS_SPACES_KEY_ID as string,
+    servicePublicKeys: envVars.MTLS_SERVICE_PUBLIC_KEYS as string,
     requestTimeoutMs: envVars.MTLS_SERVICE_REQUEST_TIMEOUT_MS as number,
   },
   // Google OAuth error codes from the owning client that mean permanent revocation.

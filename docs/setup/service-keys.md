@@ -52,7 +52,20 @@ nothing else. Make them (`spaces-ysweet` and `ysweet`) with the commands above; 
 These replace the shared `Y_SWEET_SERVER_TOKEN` and Y-Sweet's `Y_SWEET_AUTH`, which neither side reads
 any more: set the keys on both sides, then deploy the backend and Y-Sweet together.
 
-The kid values (`spaces-1`, `claw-1`, `runtime-1`, `spaces-ysweet-1`, `ysweet-1`) must match between the private key's
+### mTLS certificate service
+
+The mTLS service (xyne-mtls-auth) and the Spaces backend also have two pairs used for nothing else.
+Make them (`spaces-mtls` and `mtls`) with the commands above:
+
+| Service | Its own private key | Public keys it holds |
+|---|---|---|
+| Spaces backend (and every worker with `MTLS_SERVICE_URL`) | `MTLS_SPACES_PRIVATE_KEY` = `spaces-mtls.key` (KMS-encrypted in prod), `MTLS_SPACES_KEY_ID=spaces-mtls-1` | `MTLS_SERVICE_PUBLIC_KEYS` = `{"mtls-1": mtls.pub}` |
+| xyne-mtls-auth | `MTLS_SERVICE_PRIVATE_KEY` = `mtls.key` (KMS-encrypted in prod), `MTLS_SERVICE_KEY_ID=mtls-1` | `MTLS_SPACES_PUBLIC_KEYS` = `{"spaces-mtls-1": spaces-mtls.pub}` |
+
+These replace the shared `INTERNAL_SERVICE_SECRET`, which neither side reads any more: set the keys on
+both sides, then deploy the backend and xyne-mtls-auth together.
+
+The kid values (`spaces-1`, `claw-1`, `runtime-1`, `spaces-ysweet-1`, `ysweet-1`, `spaces-mtls-1`, `mtls-1`) must match between the private key's
 `*_KEY_ID` and the key name in the receivers' public-key maps.
 
 ## Rules

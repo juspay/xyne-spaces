@@ -1,7 +1,7 @@
 /**
  * Service-to-service authentication without a shared key.
  *
- * Each service (Spaces, claw-auth, the xyne-claw runtime, y-sweet) holds only its own
+ * Each service (Spaces, claw-auth, the xyne-claw runtime, y-sweet, mTLS) holds only its own
  * ES256 private key and signs a short assertion per request; receivers hold the
  * senders' public keys, one set per sender, so one service's key can never
  * sign as another. Each assertion:
@@ -30,7 +30,9 @@ import {
   clawRuntimePublicKey,
   clawServicePublicKey,
   encryptionServicePublicKey,
+  mtlsServicePublicKey,
   signEncryptionJwt,
+  signMtlsJwt,
   signSpacesJwt,
   signYSweetJwt,
   spacesPublicKey,
@@ -39,7 +41,7 @@ import {
   ysweetPublicKey,
 } from './jwt';
 
-export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw' | 'xyne-ysweet' | 'xyne-encryption';
+export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw' | 'xyne-ysweet' | 'xyne-encryption' | 'xyne-mtls-auth';
 export const SERVICE_ASSERTION_HEADER = 'x-service-assertion';
 export const SERVICE_ASSERTION_TYP = 'xyne-service+jwt';
 const SELF: ServiceName = SPACES_ISSUER as ServiceName;
@@ -55,6 +57,7 @@ const ISSUER_KEYS: Partial<Record<ServiceName, (kid: string) => KeyObject | unde
   'xyne-spaces': spacesPublicKey,
   'xyne-ysweet': ysweetPublicKey,
   'xyne-encryption': encryptionServicePublicKey,
+  'xyne-mtls-auth': mtlsServicePublicKey,
 };
 
 declare global {
@@ -151,14 +154,16 @@ export function authenticateService(...allow: ServiceName[]) {
 /** claw-auth only (agent app tokens, registration, directory). */
 export const authenticateClawService = authenticateService('xyne-claw-auth');
 
-/** The key Spaces signs with for `aud`: y-sweet and the encryption service each have their own. */
+/** The key Spaces signs with for `aud`: y-sweet, the encryption service and the mTLS service each have their own. */
 const SIGNER_FOR: Partial<Record<ServiceName, (payload: JwtPayload, typ: string) => string | undefined>> = {
   'xyne-ysweet': signYSweetJwt,
   'xyne-encryption': signEncryptionJwt,
+  'xyne-mtls-auth': signMtlsJwt,
 };
 const SIGNING_KEY_NAME: Partial<Record<ServiceName, string>> = {
   'xyne-ysweet': 'Y_SWEET_BACKEND_PRIVATE_KEY',
   'xyne-encryption': 'ENCRYPTION_SIGNING_PRIVATE_KEY / ENCRYPTION_SIGNING_KEY_ID',
+  'xyne-mtls-auth': 'MTLS_SPACES_PRIVATE_KEY',
 };
 
 /**

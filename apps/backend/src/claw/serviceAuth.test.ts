@@ -5,6 +5,8 @@ const pem = (k: KeyObject, type: 'pkcs8' | 'spki') => k.export({ type, format: '
 const spaces = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const claw = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const runtime = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const mtls = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const spacesMtls = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
 const mockConfig = {
   xyneClaw: {
@@ -12,6 +14,11 @@ const mockConfig = {
     delegationKeyId: 'spaces-1',
     servicePublicKeys: JSON.stringify({ 'claw-1': pem(claw.publicKey, 'spki') }),
     runtimePublicKeys: JSON.stringify({ 'runtime-1': pem(runtime.publicKey, 'spki') }),
+  },
+  mtlsService: {
+    spacesPrivateKey: pem(spacesMtls.privateKey, 'pkcs8'),
+    spacesKeyId: 'spaces-mtls-1',
+    servicePublicKeys: JSON.stringify({ 'mtls-1': pem(mtls.publicKey, 'spki') }),
   },
 };
 jest.mock('@/config/env', () => ({ config: mockConfig }));
@@ -55,6 +62,18 @@ describe('authenticateService', () => {
     const t = assertion(claw.privateKey, 'claw-1');
     expect((await call(authenticateService('xyne-claw-auth'), t)).next).toHaveBeenCalled();
     expect((await call(authenticateService('xyne-claw-auth'), t)).res.status).toHaveBeenCalledWith(401);
+  });
+
+  it('has its own key pair for each direction with the mTLS service', async () => {
+    const gate = authenticateService('xyne-mtls-auth');
+    expect((await call(gate, assertion(mtls.privateKey, 'mtls-1', { iss: 'xyne-mtls-auth' }))).next).toHaveBeenCalled();
+    expect((await call(gate, assertion(claw.privateKey, 'mtls-1', { iss: 'xyne-mtls-auth' }))).res.status).toHaveBeenCalledWith(401);
+    expect((await call(gate, assertion(spacesMtls.privateKey, 'spaces-mtls-1', { iss: 'xyne-mtls-auth' }))).res.status).toHaveBeenCalledWith(401);
+
+    const token = serviceAuthHeaders('xyne-mtls-auth', 'POST', 'http://mtls:3000/internal/users/a%40x.com/deactivate')['x-service-assertion'];
+    const options = { issuer: 'xyne-spaces', audience: 'xyne-mtls-auth', typ: 'xyne-service+jwt', maxLifetimeSeconds: 120 };
+    expect(verifyEs256(token, () => spacesMtls.publicKey, options)).toMatchObject({ payload: { htu: '/internal/users/a%40x.com/deactivate' } });
+    expect(verifyEs256(token, () => spaces.publicKey, options)).toBe('bad-signature');
   });
 
   it("Spaces signs its outbound calls with its own key, bound to the path", () => {
