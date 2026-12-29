@@ -172,7 +172,7 @@ async function handleReply(message: ParsedMessage, input: string): Promise<void>
   }
 
   try {
-    await sendReply(target, text);
+    await sendReply(target, text, message.rawData['workspaceId']);
   } catch (error) {
     logger.warn(LogEvent.MESSAGE_SEND_FAILED, {
       message: '[notification] Reply could not be sent',

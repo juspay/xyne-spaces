@@ -63,6 +63,26 @@ export const transitBootstrapCache: EncryptionBootstrapCache = {
   },
 };
 
+/**
+ * The saved setup when it is for `workspaceId`, for work without the app's setup (a reply sent
+ * from a push while the app is closed). The scope key is the shared hook's
+ * `JSON.stringify([workspaceId, userId])`. Null when none is saved for that workspace.
+ */
+export function loadTransitSnapshotForWorkspace(
+  workspaceId: string,
+): EncryptionBootstrapSnapshot | null {
+  try {
+    const raw = lotusStorage.getString(SNAPSHOT_KEY);
+    if (!raw) return null;
+    const stored: unknown = JSON.parse(raw);
+    if (!isStoredSnapshot(stored)) return null;
+    const scope: unknown = JSON.parse(stored.scopeKey);
+    return Array.isArray(scope) && scope[0] === workspaceId ? stored.snapshot : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Null when signed out or when encryption is off. */
 export function loadTransitServerKeys(): TransitServerKeys | null {
   const raw = lotusStorage.getString(SERVER_KEYS_KEY);
