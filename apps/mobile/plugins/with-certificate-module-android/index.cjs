@@ -342,10 +342,13 @@ const withBouncyCastleDependency = config => {
     let contents = modResults.contents;
 
     const dependencies = [
-      `implementation 'org.bouncycastle:bcprov-jdk15on:1.70'`,
-      `implementation 'org.bouncycastle:bcpkix-jdk15on:1.70'`,
+      `implementation 'org.bouncycastle:bcprov-jdk18on:1.80.2'`,
+      `implementation 'org.bouncycastle:bcpkix-jdk18on:1.80.2'`,
       `implementation 'org.nanohttpd:nanohttpd:2.3.1'`,
     ];
+
+    // An existing android folder can still list the old artifacts, whose classes would clash.
+    contents = contents.replace(/^.*org\.bouncycastle:.*-jdk15on:.*\n/gm, '');
 
     const dependenciesIndex = contents.indexOf('dependencies {');
     if (dependenciesIndex !== -1) {
