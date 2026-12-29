@@ -55,6 +55,15 @@ export function replaceMentionLinks(
   );
 }
 
+/** Turns every mention into plain text. */
+export function mentionLinksToLabels(markdown: string): string {
+  // The second step breaks a link that was wrapped around another one, or defined on its own line.
+  return replaceMentionLinks(markdown, (_link, label) => label).replace(
+    /\]([(:])(?=\s*<?xyne:)/g,
+    '] $1',
+  );
+}
+
 /** Next token is a xyne mention / broadcast markdown link. */
 const NEXT_MENTION_LINK = '(?=\\[[^[\\]]*\\]\\(xyne:\\/\\/)';
 

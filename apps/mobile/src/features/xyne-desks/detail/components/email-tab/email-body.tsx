@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo } from 'react';
 import { Text, View } from 'react-native';
 import { type LinkPressEvent, type MarkdownStyle } from 'react-native-enriched-markdown';
 import { useCSSVariable } from 'uniwind';
+import { EmailType } from '@xyne/shared';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 import { ConversationComposerMarkdownBody } from '@/src/features/chat/v2/components/conversation-composer/conversation-composer-markdown-body';
@@ -10,13 +11,19 @@ import { hasMarkdownTable } from '@/src/utils/markdownTable';
 import { useMentionPress } from '@/src/features/chat/v2/components/conversation-composer/utils/useMentionPress';
 import { useCustomEmojis } from '@/src/hooks/useCustomEmojis';
 import { replaceEmojiShortcodesWithMarkdown } from '@/src/utils/flowJsonMarkdown';
+import { mentionLinksToLabels } from '@/src/utils/mentionHtmlToMarkdown';
 import { isSafeExternalUrl } from '@/src/utils/webViewSecurity';
 
 import { emailHtmlToMarkdown } from '../../utils/email-html-to-markdown';
 
 type EmailBodyProps = {
   body: string | null;
+  type: string | null;
 };
+
+/** Mail from outside is stored as DEFAULT, so any other or missing type counts as from outside. */
+const isSentFromDesk = (type: string | null): boolean =>
+  type === EmailType.REPLY || type === EmailType.REPLY_ALL || type === EmailType.COMPOSE;
 
 const customEmojiMapCache = new WeakMap<object, Map<string, { id: string; name: string }>>();
 
@@ -34,7 +41,7 @@ function catalogToCustomEmojiMap(
  * Same pipeline as chat messages: email HTML → markdown → composer body
  * (hydrates custom emoji placeholders the inline/md4c paths would print as `:name:`).
  */
-export const EmailBody = memo(function EmailBody({ body }: EmailBodyProps) {
+export const EmailBody = memo(function EmailBody({ body, type }: EmailBodyProps) {
   const { user } = useAuth();
   const currentUserId = user?.user_id ?? undefined;
   const handleMentionPress = useMentionPress();
@@ -49,12 +56,16 @@ export const EmailBody = memo(function EmailBody({ body }: EmailBodyProps) {
   const tableBorder = useCSSVariable('--color-border') as string;
 
   const markdown = useMemo(() => {
-    const converted = emailHtmlToMarkdown(body ?? '');
+    const markdownWithMentions = emailHtmlToMarkdown(body ?? '');
+    // Anyone can write a mention of a colleague into a mail from outside.
+    const converted = isSentFromDesk(type)
+      ? markdownWithMentions
+      : mentionLinksToLabels(markdownWithMentions);
     if (!converted || customEmojis.data.length === 0) return converted;
     return replaceEmojiShortcodesWithMarkdown(converted, {
       customEmojis: catalogToCustomEmojiMap(customEmojis.data),
     });
-  }, [body, customEmojis.data]);
+  }, [body, type, customEmojis.data]);
 
   const markdownStyle = useMemo<MarkdownStyle>(() => {
     const base = buildComposerMarkdownStyle({
