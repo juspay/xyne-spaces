@@ -294,8 +294,8 @@ export function getLoginPasswordHash(memberId: string) {
   return asSystem(['OrgMemberCredential'], 'pre-login: password-hash lookup for the org member found by email', async () =>
     await getPasswordHash(memberId));
 }
-/** Reset password: store the new hash for the org member verified by the reset code, before login. */
+/** Reset password and login: store the hash for the org member verified by the reset code or the password, before a workspace is chosen. */
 export function setLoginPasswordHash(...args: Parameters<typeof setPasswordHash>) {
-  return asSystem(['OrgMemberCredential'], 'password reset: store the new hash for the member verified by the reset code', async () =>
+  return asSystem(['OrgMemberCredential'], 'password reset or login: store the hash for the member verified by the reset code or the password', async () =>
     await setPasswordHash(...args));
 }

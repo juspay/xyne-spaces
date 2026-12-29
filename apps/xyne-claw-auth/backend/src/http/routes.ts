@@ -56,14 +56,14 @@ import { approvalRetryRouter } from "../routes/approval-retry.js";
 import { agentWarmRouter } from "../routes/agent-warm.js";
 import { artifactAppsInternalRouter, artifactAppsRouter } from "../routes/artifact-apps.js";
 import { designSystemsRouter } from "../routes/design-systems.js";
-import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
+// Disabled (Artifact apps)
+// import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // Disabled (Storage SDK)
 // import { artifactAppStorageRouter } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
 import { sessionLocksRouter } from "../routes/session-locks.js";
-import { surfaceInternalRouter } from "../routes/surface-internal.js";
-import { pagePanelRouter } from "../routes/page-panel.js";
+import { artifactStreamRouter } from "../routes/artifact-stream.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
 import { providersInternalRouter } from "../routes/providers-internal.js";
 import { agentCreateCheckRouter } from "../routes/agent-create-check.js";
@@ -152,7 +152,7 @@ function mountCoreApi(app: Express): void {
   // can't be forged. Was previously fully unauthenticated: anyone could POST a
   // stdio connector whose launch command the gateway then spawned (RCE).
   app.use(`${BASE}/servers`, requireUserAuth, serversRouter);
-  app.use(`${BASE}/surface`, requireUserAuth, pagePanelRouter);
+  app.use(`${BASE}/surface`, requireUserAuth, artifactStreamRouter);
   app.use(`${BASE}/users`, requireAuth, usersRouter);
   app.use(`${BASE}/users`, requireAuth, connectionsRouter);
   // NOT behind requireAuth: every sub-path self-authenticates inside the router with a
@@ -190,7 +190,8 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/agent-warm`, requireAuth, agentWarmRouter);
   app.use(`${BASE}/artifact-apps`, requireAuth, artifactAppsRouter);
   app.use(`${BASE}/design-systems`, requireAuth, designSystemsRouter);
-  app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
+  // Disabled (Artifact apps): the agent runs an app starts as its viewer.
+  // app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
   // Disabled (Storage SDK): POST /artifact-app-storage/query, /put and /delete
   // app.use(`${BASE}/artifact-app-storage`, requireAuth, artifactAppStorageRouter);
   app.use(`${BASE}/design-shares`, requireAuth, designSharesRouter);
@@ -211,7 +212,6 @@ function mountCoreApi(app: Express): void {
   // app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
   app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
-  app.use(`${BASE}/internal/surface`, requireAgentRun, surfaceInternalRouter);      // app-control calls from a run → its user's desktop window (the run's token)
   app.use(`${BASE}/internal/sessions`, requireRuntime, sessionLocksRouter);     // a run's lock on its own session (the run's token)
   // Spaces → org/workspace/user provisioning. The Spaces provisioning worker
   // authenticates with a Spaces service assertion and drives the

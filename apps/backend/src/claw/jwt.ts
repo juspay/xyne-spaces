@@ -9,7 +9,7 @@
  * claw-auth signs its own service assertions with a key Spaces never holds
  * (CLAW_SERVICE_PUBLIC_KEYS here, private half in claw-auth). Calls to y-sweet have their own
  * pair (Y_SWEET_BACKEND_PRIVATE_KEY), and so do calls to the encryption service
- * (ENCRYPTION_SIGNING_PRIVATE_KEY).
+ * (ENCRYPTION_SIGNING_PRIVATE_KEY) and to the mTLS service (MTLS_SPACES_PRIVATE_KEY).
  */
 
 import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'crypto';
@@ -88,6 +88,18 @@ export function signSpacesJwt(payload: JwtPayload, typ = 'JWT'): string | undefi
 export function signYSweetJwt(payload: JwtPayload, typ: string): string | undefined {
   const { key } = parseSigner('Y_SWEET_BACKEND_PRIVATE_KEY', config.ysweet.backendPrivateKey);
   return key ? signEs256(payload, key, config.ysweet.backendKeyId || 'spaces-ysweet-1', typ) : undefined;
+}
+
+/** True when Spaces can sign its calls to the mTLS service and check the calls from it. */
+export function mtlsKeysReady(): boolean {
+  const { key } = parseSigner('MTLS_SPACES_PRIVATE_KEY', config.mtlsService.spacesPrivateKey);
+  return key !== null && keySet('MTLS_SERVICE_PUBLIC_KEYS', config.mtlsService.servicePublicKeys || '').size > 0;
+}
+
+/** Sign a call to the mTLS service with the key used only for it. Returns undefined when it isn't configured. */
+export function signMtlsJwt(payload: JwtPayload, typ: string): string | undefined {
+  const { key } = parseSigner('MTLS_SPACES_PRIVATE_KEY', config.mtlsService.spacesPrivateKey);
+  return key ? signEs256(payload, key, config.mtlsService.spacesKeyId || 'spaces-mtls-1', typ) : undefined;
 }
 
 /**
@@ -228,4 +240,9 @@ export function encryptionServicePublicKey(kid: string): KeyObject | undefined {
 /** Resolver for y-sweet's service assertions: Y_SWEET_SERVICE_PUBLIC_KEYS. */
 export function ysweetPublicKey(kid: string): KeyObject | undefined {
   return keySet('Y_SWEET_SERVICE_PUBLIC_KEYS', config.ysweet.servicePublicKeys || '').get(kid);
+}
+
+/** Resolver for the mTLS service's service assertions: MTLS_SERVICE_PUBLIC_KEYS. */
+export function mtlsServicePublicKey(kid: string): KeyObject | undefined {
+  return keySet('MTLS_SERVICE_PUBLIC_KEYS', config.mtlsService.servicePublicKeys || '').get(kid);
 }

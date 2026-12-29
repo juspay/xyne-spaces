@@ -10,7 +10,7 @@ import {
   type ConversationArtifact,
   type ConversationArtifactPatch,
 } from '../../../services/XyneAI/XyneAIArtifactsService';
-import { subscribeToArtifactChanges } from './pagePanelCalls';
+import { subscribeToArtifactChanges } from './artifactStream';
 
 function useConversationStreaming(conversationId: string | null): boolean {
   const [streaming, setStreaming] = useState(false);

@@ -3,7 +3,7 @@ import { ContractError, controller } from '@/framework/api';
 import { checkLoginIdentity, findDeactivatedSince, findOrgMemberForMtls, listOrgMembers } from '@/bypassAcl/authServices';
 
 /**
- * GET /internal/org-members/check?email=:email (routes/internal.ts before), internal-service login.
+ * GET /internal/org-members/check?email=:email (routes/internal.ts before), mtls-service login.
  * Whether an email belongs to an active organization member:
  * - 200 { isActiveMember: true, memberId, orgId, orgName, orgRole, name } if found and active, or removed and invited again
  *   + `identity` if the provider login was sent. A refused login stays `isActiveMember: true`: false revokes certificates

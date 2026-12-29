@@ -1,13 +1,12 @@
-// Signals for a client's Xyne AI screen, sent down its page-call stream (see
-// servePagePanelStream): a page call queued for one of its runs, or an artifact
-// recorded in one of their conversations — so the screen acts at once, without
-// asking every second.
+// Signals for a client's Xyne AI screen, sent down its artifact stream (see
+// serveArtifactStream): an artifact recorded in one of its runs' conversations —
+// so the screen acts at once.
 //
 // Transport: Redis pub/sub for cross-replica fan-out (the stream may sit on a
 // different pod than the one that queued the call or wrote the artifact), with
 // ONE pattern-subscriber connection per pod fanned out in-process, as the live
-// conversation bus and device push do. No replay: the stream's heartbeat drains
-// the call queue anyway, and the artifact list is fetched afresh on a signal.
+// conversation bus does. No replay: the
+// artifact list is fetched afresh on a signal.
 
 import { EventEmitter } from "node:events";
 import { redisService } from "../redis.js";
@@ -19,7 +18,6 @@ import { boundToCaller, inRootContext } from "./root-context.js";
 const log = createLogger("panel-signals");
 
 const PREFIX = "sealed:claw:page-panel:";
-const CALL_PREFIX = `${PREFIX}wake:`;
 const ARTIFACTS_PREFIX = `${PREFIX}artifacts:`;
 
 const local = new EventEmitter();
@@ -37,8 +35,8 @@ function openSubscriber(): void {
   const readEvent = eventReader();
   const sub = redisService.getConnection().duplicate();
   sub
-    .psubscribe(`${CALL_PREFIX}*`, `${ARTIFACTS_PREFIX}*`)
-    .then(() => log.info(`[panel-signals] subscribed to ${CALL_PREFIX}* and ${ARTIFACTS_PREFIX}*`))
+    .psubscribe(`${ARTIFACTS_PREFIX}*`)
+    .then(() => log.info(`[panel-signals] subscribed to ${ARTIFACTS_PREFIX}*`))
     .catch((err) => {
       // This connection goes, rather than linger and resubscribe beside the next
       // one — which would hear every signal twice.
@@ -46,7 +44,7 @@ function openSubscriber(): void {
       subscriberReady = false;
       log.error(`[panel-signals] psubscribe failed: ${errMsg(err)}`);
     });
-  // The channel names the run or conversation; the local event is the channel.
+  // The channel names the conversation; the local event is the channel.
   sub.on("pmessage", (_pattern: string, channel: string, raw: string) => {
     if (readEvent(channel, raw)) local.emit(channel);
   });
@@ -66,15 +64,6 @@ function listen(channel: string, handler: () => void): () => void {
   const listener = boundToCaller((): void => handler());
   local.on(channel, listener);
   return () => local.off(channel, listener);
-}
-
-/** A page call was queued for this run. */
-export function signalPageCall(runId: string): void {
-  publish(CALL_PREFIX + runId);
-}
-
-export function onPageCall(runId: string, handler: () => void): () => void {
-  return listen(CALL_PREFIX + runId, handler);
 }
 
 /** An artifact in this conversation was added or changed. */

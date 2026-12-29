@@ -275,15 +275,3 @@ export function embedPageOverElement(url: string, element: HTMLElement, key: str
     parkPage(key);
   };
 }
-
-/** The open folder's browsing tab, as a search; null without an open folder or when already there. */
-export function browserTabSearch(search: string): string | null {
-  const params = new URLSearchParams(search);
-  if (!params.get('folder')) return null;
-  if (params.get('browse') === '1') return null;
-  params.delete('canvas');
-  params.delete('file');
-  params.delete('link');
-  params.set('browse', '1');
-  return `?${params.toString()}`;
-}
