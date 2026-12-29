@@ -12,6 +12,7 @@ import {
   pageVersions,
   taskVersions,
   writeCallSource,
+  writeChatSource,
   writePage,
   writeTask,
 } from '@/services/brain/brainWrites';
@@ -188,11 +189,12 @@ function principalOf(user: { id?: string; workspaceId?: string } | undefined): P
 
 /**
  * The most a Brain request may send. The Claw user door reads a call's body before its login (framework/api.ts), so each route
- * takes no more than it needs: ids and a few names, or one page's or task's file. A call's source text can be megabytes: it
+ * takes no more than it needs: ids and a few names, one page's or task's file, or one chat note. A call's source text can be megabytes: it
  * keeps the default.
  */
 const brainAsk = { bodyLimit: '100kb' };
 const brainFileWrite = { bodyLimit: '2mb' };
+const brainChatNoteWrite = { bodyLimit: '200kb' };
 
 /** Builder refusals answer their status; any other failure is Vespa's. */
 async function vespaAnswer<T>(work: () => Promise<T>): Promise<T> {
@@ -762,6 +764,16 @@ export const clawBrainCallSource = controller(api.vespaSearch.claw.brainCallSour
   return brainWrite(async () => ({
     success: true as const,
     ...(await writeCallSource({ userId: p.userId, workspaceId: p.workspaceId, callId: body.callId, fileName: body.fileName, file: body.file })),
+  }));
+});
+
+/** POST /vespaSearch/claw/brain/source/chat: a note Ask AI saved from a chat, which the person approved. */
+export const clawBrainChatSource = controller(api.vespaSearch.claw.brainChatSource, { ...brainChatNoteWrite, rateLimit: 'brainBuild' }, async (ctx) => {
+  const { body } = ctx;
+  const p = brainWriterOf(ctx);
+  return brainWrite(async () => ({
+    success: true as const,
+    ...(await writeChatSource({ userId: p.userId, workspaceId: p.workspaceId, fileName: body.fileName, file: body.file })),
   }));
 });
 
