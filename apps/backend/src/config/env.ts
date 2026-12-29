@@ -272,9 +272,13 @@ const envSchema = Joi.object({
     }),
   // Where keys of newly activated calls come from: the encryption service (random per call, released
   // encrypted to each joiner; the backend never holds it). A call keeps the source it activated with.
-  // `derived` (the backend works the key out from CALL_E2EE_MASTER_KEY) is no longer accepted:
-  // CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
-  CALL_E2EE_KEY_SOURCE: Joi.string().valid('encryption-service').default('encryption-service'),
+  // `derived` (the backend works the key out from CALL_E2EE_MASTER_KEY) is accepted only with NODE_ENV=test:
+  // the automation stack has no encryption service, so its calls stay encrypted with a derived key.
+  CALL_E2EE_KEY_SOURCE: Joi.when('NODE_ENV', {
+    is: 'test',
+    then: Joi.string().valid('derived', 'encryption-service').default('encryption-service'),
+    otherwise: Joi.string().valid('encryption-service').default('encryption-service'),
+  }),
   // Call Recording Configuration
   // Segments of encrypted calls' recordings are sealed; the stitch worker opens them.
   CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
