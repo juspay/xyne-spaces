@@ -187,6 +187,9 @@ class AttachmentDownloadService : Service() {
                 status = if (cancelledJob) AttachmentDownloadJob.STATUS_CANCELLED else AttachmentDownloadJob.STATUS_FAILED,
                 error = error.message,
             )
+            // Nothing resumes a failed or cancelled job, so its partial file would only stay
+            // behind on the phone until sign-out.
+            deleteJobFiles(current)
             if (cancelledJob) {
                 store.remove(current.jobId)
                 AttachmentDownloadAuth.forget(current.jobId)
