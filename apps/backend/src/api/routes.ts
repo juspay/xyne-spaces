@@ -349,26 +349,19 @@ import {
   instagramOAuthCallback,
   instagramOAuthStart,
   installAppHandler,
-  internalAutodraftCallback,
   internalClawCanvasKey,
   internalConversationAccess,
-  internalAutomationClawCallback,
-  internalCallAiClawCallback,
   internalBrainBuildEnded,
   internalBrainRetryGivenUp,
   internalClawUserProfile,
   internalDeadTransitKeyOwners,
   internalTransitKeyOwnerInWorkspace,
-  internalDeskCanvasCallback,
-  internalDeskReportCallback,
   internalSdlcAgentRegistered,
   internalSdlcHubKnowledge,
   internalSdlcHubSkill,
   internalSdlcRepositoryContext,
   internalTransitProxyClientManifest,
   internalTransitProxyVerifyToken,
-  internalTwinReplyDraft,
-  internalWorkflowClawCallback,
   invitationController,
   inviteUsers,
   issueWebhook,
@@ -432,7 +425,6 @@ import {
   markAllRead,
   markRead,
   me,
-  meetCallback,
   meetTranscripts,
   memberCounts,
   memoryCleanupAll,
@@ -1997,7 +1989,7 @@ export const routes = implement(api, {
     canvas: { fromThread: canvasFromThread },
   },
   meet: {
-    callback: meetCallback,
+    // callback: meetCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
   },
   conversations: {
     claw: {
@@ -2205,15 +2197,15 @@ export const routes = implement(api, {
       verifyToken: internalTransitProxyVerifyToken,
       clientManifest: internalTransitProxyClientManifest,
     },
-    twinReplyDraft: internalTwinReplyDraft,
+    // twinReplyDraft: internalTwinReplyDraft, DISABLED (go-live fa30d7-10): re-enable with its contract.
     clawCanvasKey: internalClawCanvasKey,
     conversationAccess: internalConversationAccess,
-    autodraftCallback: internalAutodraftCallback,
-    deskReportCallback: internalDeskReportCallback,
-    deskCanvasCallback: internalDeskCanvasCallback,
-    automationClawCallback: internalAutomationClawCallback,
-    workflowClawCallback: internalWorkflowClawCallback,
-    callAiClawCallback: internalCallAiClawCallback,
+    // autodraftCallback: internalAutodraftCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskReportCallback: internalDeskReportCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskCanvasCallback: internalDeskCanvasCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // automationClawCallback: internalAutomationClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // workflowClawCallback: internalWorkflowClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // callAiClawCallback: internalCallAiClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
     brainBuildEnded: internalBrainBuildEnded,
     brainRetryGivenUp: internalBrainRetryGivenUp,
     clawUserProfile: internalClawUserProfile,

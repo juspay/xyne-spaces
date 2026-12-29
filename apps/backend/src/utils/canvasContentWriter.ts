@@ -176,6 +176,8 @@ async function writeOnce(
   // TODO: non-collaborative canvases move to y-sweet with the DB-to-GCS migration.
   const create = keying.create || (config.ysweet.contentEncryption && !keyed && row?.isCollaborative !== false && (empty || !row) && !row?._count.versions);
   keying.create = create;
+  // With canvas encryption on, an existing canvas without its key is refused, never written in plain text (M1 keys the old ones).
+  if (config.ysweet.contentEncryption && row && !keyed && !create) throw notEncrypted();
   const enc = getEncryptionProvider();
   if (create) await enc.provisionEntity({ entityId: workspaceId, orgId: await canvasKeyOrgId(workspaceId), entityType: 'WORKSPACE_CANVAS', canvasId });
 
@@ -206,10 +208,14 @@ async function writeOnce(
 
 export type CanvasContent = { encrypted: true; blob: CanvasBlob } | { encrypted: false; blocks: BlockNoteBlock[] };
 
+/** A canvas without its content key while canvas encryption is on: M1 (admin canvas migration) keys it. */
+const notEncrypted = () => new AppError('The canvas is not encrypted yet; it opens again once it is migrated', 409, 'CANVAS_NOT_ENCRYPTED');
+
 /**
  * reader, never keyed plaintext. A keyed canvas is its live doc sealed by Enc (a markdown reply the browser has not
- * applied yet is newer than the doc). `_migrating` → its legacy blocks. A legacy collaborative canvas (no key yet)
- * reads Y-Sweet, its DB JSON can be stale: there is no bulk refresh, it is migrated when an editor opens it.
+ * applied yet is newer than the doc). With canvas encryption on, a canvas without its key (plain blocks, or a
+ * `_migrating` marker) is refused: M1 keys the old ones. With it off, `_migrating` → its legacy blocks, and a
+ * collaborative canvas reads Y-Sweet (its DB JSON can be stale).
  */
 export async function readCanvasContent(
   canvas: { id: string; workspaceId?: string | null; content: CanvasStoredContent | ReadonlyJSONValue; isCollaborative?: boolean | null },
@@ -217,17 +223,16 @@ export async function readCanvasContent(
 ): Promise<CanvasContent> {
   const c = canvas.content;
   if (isEncryptedBlob(c)) return c.apply === 'markdown' ? { encrypted: true, blob: c } : readLiveDoc(canvas, c, opts);
+  if (config.ysweet.contentEncryption) {
+    // the caller's row can be older than a migration that keyed it meanwhile.
+    const now = await readCanvasRowForWrite(canvas.id);
+    if (now && isEncryptedBlob(now.content)) return readCanvasContent({ ...canvas, content: now.content }, opts);
+    throw notEncrypted();
+  }
   const dbBlocks = (Array.isArray(c) ? c : isCanvasMigrating(c) ? c.legacy ?? [] : []) as unknown as BlockNoteBlock[];
-  // the marker counts only with the flag on; with it off nobody migrates, the live doc is newer.
-  if (isCanvasMigrating(c) && config.ysweet.contentEncryption) return { encrypted: false, blocks: dbBlocks };
-  // a canvas without a key reads the live doc; a keyed doc holds cipher letters, never read as text.
+  // with the flag off nobody migrates: a collaborative canvas reads the live doc, which is newer.
   if (canvas.isCollaborative) {
     const live = opts.strict ? await readFromYSweetStrict(canvas.id) : await readFromYSweet(canvas.id);
-    // an editor may have started migrating it meanwhile: then the doc can hold cipher letters.
-    const now = config.ysweet.contentEncryption ? await readCanvasRowForWrite(canvas.id) : null;
-    if (now && isCanvasContentKeyed(now)) {
-      return readCanvasContent({ ...canvas, content: now.content }, opts);
-    }
     return { encrypted: false, blocks: live.length > 0 ? live : dbBlocks };
   }
   return { encrypted: false, blocks: dbBlocks };

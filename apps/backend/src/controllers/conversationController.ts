@@ -1868,7 +1868,10 @@ export class ConversationController {
 
 
 
-  /** Tells claw-auth what the owner decided, for the Twin's learning. Never fails the owner's request. */
+  /**
+   * Tells claw-auth what the owner decided, for the Twin's learning. Never fails the owner's request.
+   * Only the decision and the draft's ids: claw-auth keeps the draft's text from when it made it.
+   */
   private reportTwinDraftOutcome = async (
     draft: TwinReplyDraft,
     action: 'approved' | 'decline',
@@ -1877,11 +1880,23 @@ export class ConversationController {
   ): Promise<void> => {
     const url = `${config.xyneClaw.authUrl.replace(/\/+$/, '')}/claw/api/v1/internal/twin-draft/action`;
     try {
+      const edited = editedMessage !== undefined && editedMessage.trim() !== '' && editedMessage.trim() !== (draft.message ?? '').trim();
       const body = JSON.stringify({
         action,
         actorUserId,
-        ...(editedMessage !== undefined ? { editedMessage } : {}),
-        draft,
+        edited,
+        draft: {
+          conversationId: draft.conversationId,
+          channelId: draft.channelId,
+          ownerUserId: draft.ownerUserId,
+          mentionedUserId: draft.mentionedUserId,
+          workspaceId: draft.workspaceId,
+          sourceMessageId: draft.sourceMessageId,
+          agentSlug: draft.agentSlug,
+          action: draft.action,
+          emoji: draft.emoji,
+          destinationKind: draft.destinationKind,
+        },
       });
       const resp = await fetch(url, {
         method: 'POST',

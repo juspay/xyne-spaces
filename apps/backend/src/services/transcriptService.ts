@@ -841,6 +841,8 @@ export class TranscriptService {
         return;
       }
 
+      if (await this.readableTranscriptRefused(callId)) return;
+
       const identifiedGcsPath = `transcriptions/${callId}_identified.jsonl`;
       const exists = await this.transcriptStorage.fileExists(identifiedGcsPath);
       if (!exists) {
@@ -1000,6 +1002,7 @@ export class TranscriptService {
    * was not yet active when the call ran).
    */
   async getIdentifiedTranscriptContent(callId: string): Promise<string | null> {
+    if (await this.readableTranscriptRefused(callId)) return null;
     try {
       // Try pre-formatted file first (faster, no re-parsing)
       const formattedPath = `attachments/${callId}_identified_formatted.txt`;

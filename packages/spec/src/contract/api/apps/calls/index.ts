@@ -1,7 +1,8 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { unreadableString } from '../../../../core/unreadable-string.js';
-import { call as nativeCall } from '../../calls/call/index.js';
+import { derive } from '../../../../core/extractors.js';
+import { call as nativeCall, callTitleEditFacts } from '../../calls/call/index.js';
 import { schedule as nativeSchedule } from '../../calls/schedule/index.js';
 
 // ─── Xyne Apps calls and ticket metadata (/apps/calls, /apps/ticket), bot token ──
@@ -69,7 +70,7 @@ export const calls = route('/calls', {
     method: 'POST',
     path: '/schedule',
     body: z.object({
-      title: z.unknown().optional(),
+      title: unreadableString().optional(),
       startsAt: z.unknown().optional(),
       endsAt: z.unknown().optional(),
       channelId: z.unknown().optional(),
@@ -83,6 +84,7 @@ export const calls = route('/calls', {
       summaryTemplateId: z.unknown().optional(),
       ringNotification: z.unknown().optional(),
     }),
+    sourceToDerived: { title: { textIsEmpty: derive.textIsEmpty } },
     response: nativeSchedule.create.response,
   },
   /**
@@ -166,6 +168,7 @@ export const calls = route('/calls', {
     path: '/:callId',
     params: callParams,
     body: nativeCall.update.body,
+    sourceToDerived: callTitleEditFacts,
     response: nativeCall.update.response,
   },
   /** DELETE /apps/calls/:callId: cancel a SCHEDULED call (organizer only); `notifyParticipantsByEmail=true` emails the invitees. */
