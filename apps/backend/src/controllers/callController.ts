@@ -1071,37 +1071,15 @@ export class CallController {
         return { success: false, error: 'Call not found', statusCode: 404 };
       }
 
-      // 2. Get the call message - either by messageId or by callId metadata lookup
-      let callMessage;
-      if (messageId) {
-        logger.info(`Using messageId from request: ${messageId}`);
-        callMessage = await repositories.messages.findById(messageId);
-        if (!callMessage) {
-          logger.error(`Message not found: ${messageId}`);
-          return { success: false, error: 'Message not found', statusCode: 404 };
-        }
-
-        // Cross-validate that the message belongs to the specified call
-        const messageCallId = (callMessage.metadata as { callId?: string })?.callId;
-        if (messageCallId !== callId) {
-          logger.error(`Message ${messageId} does not belong to call ${callId}. Message callId: ${messageCallId}`);
-          return { success: false, error: 'Message does not belong to the specified call', statusCode: 400 };
-        }
-      } else {
-        logger.info(`messageId not provided, querying by callId`);
-        callMessage = await repositories.messages['db'].message.findFirst({
-          where: {
-            metadata: {
-              path: ['callId'],
-              equals: callId
-            }
-          }
-        });
-
-        if (!callMessage) {
-          logger.error(`Call message not found for call: ${callId}`);
-          return { success: false, error: 'Call message not found', statusCode: 404 };
-        }
+      // 2. Get the call's own message; a messageId naming any other one (e.g. a forward) is refused
+      const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
+      if (!callMessage) {
+        logger.error(`Call message not found for call: ${callId}`);
+        return { success: false, error: 'Call message not found', statusCode: 404 };
+      }
+      if (messageId && messageId !== callMessage.messageId) {
+        logger.error(`Message ${messageId} is not the message of call ${callId}`);
+        return { success: false, error: 'Message does not belong to the specified call', statusCode: 400 };
       }
 
       logger.info(`Found call message ${callMessage.messageId} for call ${callId}`);
