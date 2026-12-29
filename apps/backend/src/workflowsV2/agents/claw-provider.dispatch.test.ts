@@ -24,6 +24,7 @@ jest.mock('@/automations/services/agent-attachment.service', () => ({
 jest.mock('./agent-runs', () => ({
   workflowAgentRuns: { register: jest.fn(async () => 'run-1') },
 }));
+jest.mock('../encryption/workflowTransit', () => ({ workflowTransitRequired: () => false }));
 jest.mock('./identity', () => ({
   listDispatchableClawAgents: jest.fn(),
   resolveClawRunIdentity: jest.fn(async () => ({ userId: 'agent-user' })),
