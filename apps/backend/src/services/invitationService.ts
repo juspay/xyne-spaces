@@ -28,6 +28,7 @@ import crypto from 'crypto';
 import { EmailDomainNotAllowedError, organizationDomainService } from './organizationDomainService';
 import { isEmailDomainAllowed } from './emailDomainPolicy';
 import { ChannelUserStatusRepository } from '@/database/repositories/channelUserStatusRepository';
+import { toEnterpriseOrgRole } from '@/utils/enterpriseOrgRole';
 import { ensureUserInGeneralChannel } from '@/utils/workspaceGeneralChannel';
 import { acceptInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx2 } from '@/bypassAcl/transactions/invitationService';
@@ -68,12 +69,7 @@ export class InvitationService {
     this.channelUserStatusRepository = new ChannelUserStatusRepository();
   }
 
-  toEnterpriseOrgRole(role: WorkspaceRole): OrgRole {
-    if (role === WorkspaceRole.OWNER) return OrgRole.OWNER;
-    if (role === WorkspaceRole.ADMIN) return OrgRole.ADMIN;
-    if (role === WorkspaceRole.GUEST) return OrgRole.GUEST;
-    return OrgRole.MEMBER;
-  }
+  toEnterpriseOrgRole = toEnterpriseOrgRole;
 
   async markInvitationAccepted(tx: TxClient, invitationId: string): Promise<void> {
     const result = await tx.invitation.updateMany({
