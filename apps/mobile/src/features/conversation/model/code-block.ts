@@ -36,6 +36,14 @@ const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const LIST_ITEM = /^\s*(?:[-+*]|\d+[.)])\s/;
 
+/** `text` without the blank lines at its end; a regex rereads every run of newlines on the way. */
+function dropBlankEnd(text: string): string {
+  let end = text.length;
+  while (end > 0 && ' \t\n'.includes(text.charAt(end - 1))) end -= 1;
+  const newline = text.indexOf('\n', end);
+  return newline < 0 ? text : text.slice(0, newline);
+}
+
 type CodeFencePart = Exclude<BodyPart, { kind: 'links' }>;
 
 /**
@@ -99,7 +107,7 @@ export function splitCodeFences(markdown: string): CodeFencePart[] {
   let inList = false;
   const pushProse = (): void => {
     const text = prose.join('\n');
-    const trimmed = text.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, '');
+    const trimmed = dropBlankEnd(text.replace(/^(?:[ \t]*\n)+/, ''));
     if (text.trim()) parts.push({ kind: 'prose', markdown: trimmed });
     prose = [];
   };
@@ -224,6 +232,8 @@ export function tokenizeCode(lines: readonly string[], language: string | null):
       else tokens.push({ kind, start, end });
     };
     let index = 0;
+    // The quotes with no closing one on the rest of the line, so each is looked for once.
+    let unclosed = '';
     if (inBlock) {
       const close = line.indexOf('*/');
       inBlock = close < 0;
@@ -242,13 +252,13 @@ export function tokenizeCode(lines: readonly string[], language: string | null):
         inBlock = close < 0;
         end = inBlock ? line.length : close + 2;
         kind = 'comment';
-      } else if (quotes.includes(char)) {
+      } else if (quotes.includes(char) && !unclosed.includes(char)) {
         let close = index + 1;
         while (close < line.length && line[close] !== char) close += line[close] === '\\' ? 2 : 1;
         if (close < line.length) {
           end = close + 1;
           kind = 'string';
-        }
+        } else unclosed += char;
       } else if (/\d/.test(char) && !/[\w$]/.test(line[index - 1] ?? '')) {
         end = index + (/^\d+(?:\.\d+)?/.exec(line.slice(index, index + 32))?.[0].length ?? 1);
         kind = 'number';
@@ -311,6 +321,30 @@ export function codeRows(
     });
   }
   return { numberWidth, rows: rows.length > maxRows ? rows.slice(0, maxRows) : rows };
+}
+
+/**
+ * The colour runs each row draws, cut to the row. A line's runs are read once
+ * for all its rows: a long line has thousands of both.
+ */
+export function rowTokens(
+  rows: ReadonlyArray<Row & { line: number }>,
+  tokens: readonly CodeToken[][],
+): CodeToken[][] {
+  let line = -1;
+  let first = 0;
+  return rows.map(row => {
+    if (row.line !== line) first = 0;
+    line = row.line;
+    const runs = tokens[line] ?? [];
+    while ((runs[first]?.end ?? Infinity) <= row.start) first += 1;
+    const cut: CodeToken[] = [];
+    for (let index = first; (runs[index]?.start ?? Infinity) < row.end; index += 1) {
+      const { kind, start, end } = runs[index]!;
+      cut.push({ kind, start: Math.max(start, row.start), end: Math.min(end, row.end) });
+    }
+    return cut;
+  });
 }
 
 const BREAK_AFTER = new Set(',;:.()[]{}<>=+-*/&|!?');
