@@ -20,6 +20,7 @@ import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
 
 const USER_ID_KEY = '@lotus_user_id';
 export const ATTACHMENT_CACHE_NONCE_KEY = '@lotus_attachment_cache_nonce';
+const MAX_PREVIEW_BYTES = 1024 * 1024;
 const cacheRoot = `${FileSystem.cacheDirectory}attachments`;
 const inflightRequests = new Map<string, Promise<{ uri: string }>>();
 
@@ -32,6 +33,7 @@ export { AttachmentNotReadyError, isAttachmentNotReadyError } from '@/src/utils/
 
 type UseMtlsAttachmentFileResult = {
   uri: string | null;
+  /** With `readText`, null beside a `uri` means the file is too big to read into memory. */
   text: string | null;
   isLoading: boolean;
   error: Error | null;
@@ -182,6 +184,12 @@ export const cacheMtlsAttachmentFile = async (
   return request;
 };
 
+async function readPreviewText(uri: string): Promise<string | null> {
+  const info = await FileSystem.getInfoAsync(uri);
+  if (info.exists && info.size > MAX_PREVIEW_BYTES) return null;
+  return FileSystem.readAsStringAsync(uri);
+}
+
 export function useMtlsAttachmentFile(
   attachmentId: string | undefined,
   filename?: string | null,
@@ -222,7 +230,7 @@ export function useMtlsAttachmentFile(
         return;
       }
 
-      const text = options.readText ? await FileSystem.readAsStringAsync(uri) : null;
+      const text = options.readText ? await readPreviewText(uri) : null;
       if (requestId !== requestIdRef.current) {
         return;
       }
