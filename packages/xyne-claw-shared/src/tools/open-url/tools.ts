@@ -1,17 +1,14 @@
 import type { ToolDefinition } from "../types.js";
 import { refusedAddress } from "../browser-address.js";
 import { openCheckedAddress } from "../sandbox-pw/tools.js";
-import { requestSurfaceCall, surfaceResultText } from "../surface-call.js";
 
 export const openUrl: ToolDefinition = {
   slug: "open-url",
   name: "Open URL",
   description:
-    "Open a web page for the user. On the Xyne AI screen this shows the page in the workspace panel beside the chat; " +
-    "on a server run it opens the page in the sandbox browser and returns the page snapshot so you can keep working with it. " +
+    "Open a web page for the user. Opens the page in the sandbox browser, on the server, and returns the page snapshot so you can keep working with it. " +
     "Use it when the user asks to open, launch, visit, or go to a specific page or link. Pass the absolute http(s) URL in `url`.",
   source: "custom:open-url",
-  harness: "local",
   inputSchema: {
     type: "object",
     properties: {
@@ -24,11 +21,6 @@ export const openUrl: ToolDefinition = {
     const url = typeof params["url"] === "string" ? params["url"].trim() : "";
     const refusal = await refusedAddress(url, context);
     if (refusal) return refusal;
-    if (context?.sessionId && context.meta?.["userId"]) {
-      const title = typeof params["title"] === "string" ? params["title"] : undefined;
-      const outcome = await requestSurfaceCall("open-url", { url, ...(title ? { title } : {}) }, context);
-      if (!("error" in outcome) && !outcome.result.unavailable) return surfaceResultText(outcome.result, "open-url");
-    }
     const result = await openCheckedAddress(url, context);
     if (result.startsWith("Error")) return result;
     return `Opened ${url} in the sandbox browser.\n${result}`;

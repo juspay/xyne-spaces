@@ -68,7 +68,7 @@ import { RecordingOverlay } from '../components/Recording/RecordingOverlay/Recor
 import { RecordingCameraBubble } from '../components/Recording/RecordingCameraBubble/RecordingCameraBubble';
 import { ScreenPickerHost } from '../components/ScreenPicker/ScreenPickerHost';
 import { useRecordingVersion } from '../hooks/useRecordingVersion';
-import { PageActionApproval, useWorkspacePageTools } from '../components/AIScreen/Workspace';
+import { startArtifactStream } from '../components/AIScreen/Workspace';
 import { stopRecordingForTeardown } from '../hooks/useRecordingStore';
 import { isElectronApp, isSdlcWindow } from '../utils/electronApp';
 import { confirmInterrupt, isInterruptible } from '../components/InterruptGuard/InterruptGuard';
@@ -419,7 +419,7 @@ const WorkspaceRedirect = (): ReactElement => {
 };
 
 const AppRoot = (): ReactElement => {
-  useWorkspacePageTools();
+  useEffect(() => startArtifactStream(), []);
   const { recordingVersion } = useRecordingVersion();
   // Create panel refs for WebView
   const leftPanelRef = useRef<PanelImperativeHandle>(null);
@@ -876,7 +876,6 @@ const AppRoot = (): ReactElement => {
 
   return (
     <InstrumentationProvider value={dashboardInstrumentation}>
-      <PageActionApproval />
       <EncryptionBootstrapProvider>
         <EncryptionInit />
         <ZeroProvider>

@@ -36,8 +36,7 @@ vi.mock("../mcp/runner.js", () => ({
 
 const { EVENT_WINDOW_MS, eventReader, sealEvent } = await import("./channel-events.js");
 const { publishLiveEvent, subscribeLive } = await import("./live-conversation-bus.js");
-const { onArtifacts, onPageCall, signalArtifacts, signalPageCall } = await import("./panel-signals.js");
-const { onDeviceWake, wakeDevice } = await import("./device-push.js");
+const { onArtifacts, signalArtifacts } = await import("./panel-signals.js");
 const { broadcastMcpRestart, startMcpRestartListener } = await import("./mcp-restart-signal.js");
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -113,19 +112,10 @@ describe("claw-auth's own channels", () => {
     await once(() => publishLiveEvent("conv-1", event), heard, event, { channel: "claw:live:conv-1", raw: JSON.stringify(event) });
   });
 
-  it("signals page calls and artifacts", async () => {
+  it("signals artifacts", async () => {
     const heard: unknown[] = [];
-    onPageCall("run-1", () => heard.push("page"));
     onArtifacts("conv-1", () => heard.push("artifacts"));
-    await once(() => signalPageCall("run-1"), heard, "page", { channel: "claw:page-panel:wake:run-1", raw: "1" });
-    redis.sent.length = 0;
     await once(() => signalArtifacts("conv-1"), heard, "artifacts", { channel: "claw:page-panel:artifacts:conv-1", raw: "1" });
-  });
-
-  it("wakes a device", async () => {
-    const heard: unknown[] = [];
-    onDeviceWake("dev-1", () => heard.push("wake"));
-    await once(() => wakeDevice("dev-1"), heard, "wake", { channel: "claw:device-push:dev-1", raw: "wake" });
   });
 
   it("restarts and evicts MCP servers", async () => {
