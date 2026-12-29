@@ -121,14 +121,29 @@ export const emojiImagesToText = (html: string): string =>
     /\bdata-emoji="true"/i.test(tag) ? (/\salt="([^"]*)"/i.exec(tag)?.[1] ?? tag) : tag,
   );
 
-/** Plain text for HTML that `isUnsafeToConvert` rejects; never searches past the next `<`. */
+const HIDDEN_TAG = /^(?:script|style|title)\b/i;
+const LINE_TAG = /^(?:br|\/?(?:p|div|li|tr|h[1-6]|pre|blockquote))\b/i;
+const CELL_TAG = /^\/?t[dh]\b/i;
+
+function tagToText(tag: string): string {
+  if (/^a\b/i.test(tag)) return `${/\shref=["'](https?:[^"']*)/i.exec(tag)?.[1] ?? ''} `;
+  if (LINE_TAG.test(tag)) return '\n';
+  return CELL_TAG.test(tag) ? ' ' : '';
+}
+
+/**
+ * Plain text for HTML that `isUnsafeToConvert` rejects. Reads it once, and drops every
+ * `<` that could start a tag, so what is left can never join up into a new one.
+ */
 export function unsafeHtmlToText(html: string): string {
-  const text = emojiImagesToText(html)
-    .replace(/<(?:script|style|title)\b[^<>]*>[^<]*/gi, '')
-    .replace(/<a\b[^<>]*>/gi, tag => `${/\shref=["'](https?:[^"']*)/i.exec(tag)?.[1] ?? ''} `)
-    .replace(/<(?:br|\/?(?:p|div|li|tr|h[1-6]|pre|blockquote))\b[^<>]*>/gi, '\n')
-    .replace(/<\/?t[dh]\b[^<>]*>/gi, ' ')
-    .replace(/<[/!a-z][^<>]*>/gi, '');
+  const [start = '', ...parts] = emojiImagesToText(html).split('<');
+  let text = start;
+  for (const part of parts) {
+    const end = part.indexOf('>');
+    if (!/^[/!a-z]/i.test(part)) text += part && `<${part}`;
+    else if (end < 0) text += part;
+    else text += tagToText(part.slice(0, end)) + (HIDDEN_TAG.test(part) ? '' : part.slice(end + 1));
+  }
   return decodeBasicEntities(text)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
