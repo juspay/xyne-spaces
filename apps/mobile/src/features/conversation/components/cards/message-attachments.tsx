@@ -30,8 +30,10 @@ export const MessageAttachments = memo(function MessageAttachments(): ReactEleme
     const rest: typeof attachments = [];
     for (const attachment of attachments) {
       const kind = getAttachmentMediaKind(attachment.mimetype, attachment.originalFilename);
-      if (kind) photos.push({ id: attachment.id, kind, metadata: attachment.metadata });
-      else rest.push(attachment);
+      if (kind) {
+        const { id, metadata, size } = attachment;
+        photos.push({ id, kind, metadata, size });
+      } else rest.push(attachment);
     }
     return { media: photos, files: rest };
   }, [attachments]);

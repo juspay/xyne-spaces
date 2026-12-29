@@ -6,10 +6,11 @@ import { useCSSVariable } from 'uniwind';
 import { useRouter } from 'expo-router';
 import { getAttachmentMediaKind } from '@/src/components/attachments-viewer/utils/file-viewer';
 
-import { useMtlsImage } from '@/src/hooks/useMtlsImage';
+import { useListImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
 import { FileAttachmentCard } from '@/src/components/chat/file-attachment-card';
+import { formatFileSize } from '@/src/components/chat/message/message-attachments.utils';
 import {
   ATTACHMENT_GRID_GAP,
   ATTACHMENT_GRID_HEIGHT,
@@ -40,7 +41,12 @@ const MediaCell = memo(function MediaCell({ attachment, overflowCount, onPress }
   const isVideo = mediaKind === 'video';
   const mutedForeground = useCSSVariable('--color-muted-foreground') as string;
 
-  const { uri: imageUri, error: imageError } = useMtlsImage(isImage ? attachment.id : undefined);
+  const {
+    uri: imageUri,
+    error: imageError,
+    isWaiting,
+    load,
+  } = useListImage(isImage ? attachment.id : undefined, attachment.size);
   const { uri: thumbUri, error: thumbError } = useMtlsThumbnail(
     isVideo ? attachment.id : undefined,
   );
@@ -51,9 +57,14 @@ const MediaCell = memo(function MediaCell({ attachment, overflowCount, onPress }
   const duration = attachment.metadata?.duration;
   const showDuration = isVideo && typeof duration === 'number' && duration > 0 && !hasFailed;
 
+  const handlePress = (): void => {
+    load();
+    onPress?.();
+  };
+
   return (
     <Pressable
-      onPress={onPress}
+      onPress={handlePress}
       className='flex-1 bg-muted rounded overflow-hidden'
       style={({ pressed }) => (pressed && !hasFailed ? { opacity: 0.85 } : null)}
     >
@@ -66,6 +77,14 @@ const MediaCell = memo(function MediaCell({ attachment, overflowCount, onPress }
           contentFit='contain'
         />
       )}
+      {isWaiting && !uri && attachment.size ? (
+        <View className='absolute inset-0 items-center justify-center px-2'>
+          <ImageIcon size={28} color={mutedForeground} strokeWidth={1.5} />
+          <Text className='mt-1.5 text-[11px] text-muted-foreground text-center' numberOfLines={1}>
+            {formatFileSize(attachment.size)}
+          </Text>
+        </View>
+      ) : null}
       {hasFailed && (
         <View className='absolute inset-0 items-center justify-center px-2'>
           {isVideo ? (

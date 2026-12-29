@@ -131,6 +131,7 @@ import {
 } from '@/src/features/chat/v2/components/chat/chat-list-policy';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 
+import { getThreadMediaPreviewRequest } from './chat-thread-helpers';
 import { ReactionsSheetHost } from './reactions-sheet-host';
 import {
   prefetchMediaPreviews,
@@ -336,15 +337,6 @@ const getRowPromotionPassKey = ({
   sourceCount: number;
   promotedCount: number;
 }): string => `${window.start}:${window.end}:${rowCount}:${sourceCount}:${promotedCount}`;
-
-const getMediaPreviewRequest = (row: ChatPaintRow): MediaPreviewRequest | null => {
-  const media = row.mediaPlaceholder;
-  if (!media?.previewAttachmentId || !media.previewAttachmentKind) return null;
-  return {
-    attachmentId: media.previewAttachmentId,
-    kind: media.previewAttachmentKind,
-  };
-};
 
 const UNREAD_DIVIDER_CONTAINER_STYLE: ViewStyle = {
   height: getUnreadDividerRowHeight(),
@@ -1972,7 +1964,7 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       for (let index = window.end; index >= window.start; index--) {
         const row = rows[index];
         if (!row || row.type !== 'message') continue;
-        const request = getMediaPreviewRequest(row.paint);
+        const request = getThreadMediaPreviewRequest(row.paint);
         if (request) requests.push(request);
         for (const emojiId of collectPaintEmojiIds([row.paint])) emojiIds.add(emojiId);
         if (
