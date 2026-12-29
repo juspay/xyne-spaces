@@ -3,7 +3,7 @@ import notifee from 'react-native-notify-kit';
 
 import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
 import { deleteKeys, getAllKeys, setBoolean } from '@/src/services/localStorage';
-import { handoffMmkv } from '@/src/storage/mmkv/instances';
+import { handoffMmkv, notificationMmkv } from '@/src/storage/mmkv/instances';
 import { callKitService } from '@/src/services/CallKitService';
 import {
   clearPendingCallActionForSession,
@@ -52,6 +52,7 @@ export async function clearNotificationSessionArtifacts(): Promise<void> {
   const userScopedKeys = getUserNotificationStorageKeys([
     ...getAllKeys(),
     ...handoffMmkv.getAllKeys(),
+    ...notificationMmkv.getAllKeys(),
   ]);
   if (userScopedKeys.length > 0) {
     deleteKeys(userScopedKeys);

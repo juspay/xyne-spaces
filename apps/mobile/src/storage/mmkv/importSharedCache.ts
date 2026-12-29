@@ -1,8 +1,13 @@
 import { AppState } from 'react-native';
 
 import { copyMmkvValue } from './copyValue';
-import { cacheMmkv, handoffMmkv } from './instances';
-import { isHandoffKey, isLegacyAuthHandoffKey, isSharedCacheImportKey } from './keyPolicy';
+import { cacheMmkv, handoffMmkv, isSeparateNotificationStore, notificationMmkv } from './instances';
+import {
+  isHandoffKey,
+  isLegacyAuthHandoffKey,
+  isNotificationStoreKey,
+  isSharedCacheImportKey,
+} from './keyPolicy';
 import { recordHandoffOp, withMmkvCaller } from './lastHandoffOp';
 
 const MIGRATION_FLAG_KEY = 'lotus-cache:migrated-v1';
@@ -42,6 +47,14 @@ export function importSharedMmkvCache(): void {
           return;
         }
         if (isHandoffKey(key) || isLegacyAuthHandoffKey(key)) {
+          continue;
+        }
+        if (isNotificationStoreKey(key)) {
+          // Texts older versions kept unencrypted: into the encrypted store, when there is one.
+          if (isSeparateNotificationStore) {
+            if (!notificationMmkv.contains(key)) copyMmkvValue(handoffMmkv, notificationMmkv, key);
+            removeFromHandoff(key);
+          }
           continue;
         }
 

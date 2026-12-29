@@ -164,6 +164,9 @@ private enum Constants {
     static let maxStoredNotificationMessages = 25
     static let appGroupId = "group.net.juspay.xynespaces.share"
     static let mmkvId = "lotus-startup"
+    /// Message texts and SOS alerts, encrypted (react-native-mmkv's `lotus-notifications`, see
+    /// src/storage/mmkv/instances.ts). Its key: NotificationStoreKeychain.
+    static let notificationMmkvId = "lotus-notifications-encrypted"
     static let notificationSoundKey = "xyne-global:notificationSoundId"
     static let settingsStorageKey = "settings:v1"
 
@@ -1110,8 +1113,13 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         }
         alert["ownerUserId"] = ownerUserId
         let key = "\(Constants.sosAlertsStorageKeyPrefix):\(ownerUserId)"
+        guard let cryptKey = NotificationStoreKeychain.readKey() else {
+            // Never kept unencrypted. The alert itself still shows.
+            log("SOS persist skipped: no notification store key")
+            return
+        }
 
-        var alerts = readPersistedSosAlerts(forKey: key)
+        var alerts = readPersistedSosAlerts(forKey: key, cryptKey: cryptKey)
         if alerts.contains(where: { stringValue($0["id"]) == notificationId }) {
             log("SOS persist skipped: already stored id=\(notificationId)")
             return
@@ -1134,7 +1142,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             log("SOS persist skipped: owner changed before write id=\(notificationId)")
             return
         }
-        let ok = NotificationCacheSetString(Constants.appGroupId, Constants.mmkvId, key, json)
+        let ok = writeNotificationStoreString(json, forKey: key, cryptKey: cryptKey)
         log("SOS persisted id=\(notificationId) key=\(key) ok=\(ok)")
     }
 
@@ -1170,9 +1178,9 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         content.userInfo = userInfo
     }
 
-    private func readPersistedSosAlerts(forKey key: String) -> [[String: Any]] {
+    private func readPersistedSosAlerts(forKey key: String, cryptKey: String) -> [[String: Any]] {
         guard
-            let raw = NotificationCacheGetString(Constants.appGroupId, Constants.mmkvId, key),
+            let raw = readNotificationStoreString(forKey: key, cryptKey: cryptKey),
             let data = raw.data(using: .utf8),
             let parsed = try? JSONSerialization.jsonObject(with: data),
             let alerts = parsed as? [[String: Any]]
@@ -2042,6 +2050,37 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         return context
     }
 
+    // MARK: - Notification store (message texts and SOS alerts)
+
+    /// From the encrypted store; else a copy an older version left in the plain one, which the
+    /// next write moves over.
+    private func readNotificationStoreString(forKey key: String, cryptKey: String) -> String? {
+        if let value = NotificationSecureCacheGetString(
+            Constants.appGroupId,
+            Constants.notificationMmkvId,
+            cryptKey,
+            key
+        ) {
+            return value
+        }
+        return NotificationCacheGetString(Constants.appGroupId, Constants.mmkvId, key)
+    }
+
+    /// Into the encrypted store only, and drops any plain copy once that worked.
+    private func writeNotificationStoreString(_ value: String, forKey key: String, cryptKey: String) -> Bool {
+        guard NotificationSecureCacheSetString(
+            Constants.appGroupId,
+            Constants.notificationMmkvId,
+            cryptKey,
+            key,
+            value
+        ) else {
+            return false
+        }
+        _ = NotificationCacheDeleteKey(Constants.appGroupId, Constants.mmkvId, key)
+        return true
+    }
+
     // MARK: - Notification v3 tray group (matches notificationMessageStore.ts)
 
     private struct NotificationV3GroupState {
@@ -2070,6 +2109,11 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         }
 
         let storageKey = "\(Constants.notifGroupKeyPrefix):\(userId):\(storeKeySuffix)"
+        guard let cryptKey = NotificationStoreKeychain.readKey() else {
+            // Never kept unencrypted. The notification itself still shows.
+            log("Notification v3 group: no notification store key; not kept messageId=\(messageId)")
+            return
+        }
         let metadata = extractMetadata(from: request.content.userInfo)
         let content = request.content
 
@@ -2082,7 +2126,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             return
         }
 
-        var group = loadNotificationV3Group(forKey: storageKey)
+        var group = loadNotificationV3Group(forKey: storageKey, cryptKey: cryptKey)
         if group.messages.contains(where: { stringValue($0["messageId"]) == messageId }) {
             log("Notification v3 group: messageId \(messageId) already stored")
             return
@@ -2120,8 +2164,8 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
 
         var didPersist = false
         for attempt in 1...3 {
-            let didWrite = writeNotificationV3Group(group, forKey: storageKey)
-            let reloaded = loadNotificationV3Group(forKey: storageKey)
+            let didWrite = writeNotificationV3Group(group, forKey: storageKey, cryptKey: cryptKey)
+            let reloaded = loadNotificationV3Group(forKey: storageKey, cryptKey: cryptKey)
             let containsMessage = reloaded.messages.contains(where: {
                 stringValue($0["messageId"]) == messageId
             })
@@ -2159,9 +2203,9 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         }
     }
 
-    private func loadNotificationV3Group(forKey key: String) -> NotificationV3GroupState {
+    private func loadNotificationV3Group(forKey key: String, cryptKey: String) -> NotificationV3GroupState {
         guard
-            let raw = NotificationCacheGetString(Constants.appGroupId, Constants.mmkvId, key),
+            let raw = readNotificationStoreString(forKey: key, cryptKey: cryptKey),
             let data = raw.data(using: .utf8),
             let parsed = try? JSONSerialization.jsonObject(with: data)
         else {
@@ -2183,7 +2227,11 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         )
     }
 
-    private func writeNotificationV3Group(_ group: NotificationV3GroupState, forKey key: String) -> Bool {
+    private func writeNotificationV3Group(
+        _ group: NotificationV3GroupState,
+        forKey key: String,
+        cryptKey: String
+    ) -> Bool {
         var payload: [String: Any] = [
             "title": group.title,
             "messages": group.messages
@@ -2204,7 +2252,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             return false
         }
 
-        let success = NotificationCacheSetString(Constants.appGroupId, Constants.mmkvId, key, json)
+        let success = writeNotificationStoreString(json, forKey: key, cryptKey: cryptKey)
         if !success {
             lotusReportFailure("MMKV write failed for key=\(key)", context: "writeNotificationV3Group")
         }
