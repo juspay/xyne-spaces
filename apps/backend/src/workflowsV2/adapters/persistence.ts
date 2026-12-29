@@ -1213,7 +1213,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         name: input.name,
         credType: input.credType,
         authType: input.authType,
-        data: await credentialDataToStore(input.authType, values, workspaceId),
+        data: await credentialDataToStore(input.authType, values, workspaceId, [], 'all'),
         status: CREDENTIAL_ACTIVE,
         createdAt: now,
         updatedAt: now,
@@ -1273,7 +1273,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
           existing.authType as CredentialAuthType,
           validated,
           workspaceId,
-          existing.allowedHosts
+          existing.allowedHosts,
+          'all'
         ),
         status: CREDENTIAL_ACTIVE,
         updatedAt: new Date(),

@@ -79,7 +79,9 @@ export async function backfillCredentials(workspaceId: string): Promise<Backfill
         row.authType as CredentialAuthType,
         storedCredentialValues(row.data) as AuthSpecificValues,
         workspaceId,
-        hosts
+        hosts,
+        // Read from the row, none typed: an old-form row's plain secrets are sealed, sealed ones kept.
+        []
       );
       const sameHosts =
         hosts.length === row.allowedHosts.length &&

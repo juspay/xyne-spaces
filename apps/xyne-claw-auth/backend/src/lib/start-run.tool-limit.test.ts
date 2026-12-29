@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   prepareDataPlaneRun: vi.fn(),
   mark: vi.fn(async () => {}),
+  record: vi.fn(async () => true),
   callees: vi.fn(async (_p: unknown, _id: string, slugs: string[]) => slugs.map((slug) => ({ slug }))),
   profiles: vi.fn(async (): Promise<Array<{ profile: string }>> => []),
 }));
@@ -41,14 +42,15 @@ vi.mock("./dispatch-run.js", () => ({ dispatchRun: vi.fn() }));
 vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: async () => false }));
 vi.mock("./subagent-resolver.js", () => ({ resolveCustomSubagentsForRun: async () => [] }));
 vi.mock("./callable-agent-resolver.js", () => ({ resolveCallableAgentsForRun: m.callees, resolveOrchestratorCallableAgentsForRun: async () => [] }));
-vi.mock("./run-tool-limit-note.js", () => ({ markRunToolLimit: m.mark }));
+vi.mock("./run-tool-limit-note.js", () => ({ markRunToolLimit: m.mark, recordRunToolLimit: m.record }));
 
-const { prepareRun } = await import("./start-run.js");
+const { persistRunStart, prepareRun } = await import("./start-run.js");
 
 type Prepared = { ok: boolean; status?: number; prepared: { forwardBody: Record<string, unknown> } };
 
 beforeEach(() => {
   m.mark.mockReset().mockResolvedValue(undefined);
+  m.record.mockReset().mockResolvedValue(true);
   m.prepareDataPlaneRun.mockResolvedValue({ runId: "run-1", task: { ref: "r_1", marker: `⟦ref:r_${"a".repeat(24)}⟧` }, taskMeta: {}, platformCredentialRef: "p", classifierCredentialRef: "c" });
 });
 
@@ -85,8 +87,25 @@ it("refuses the run when its limit cannot be noted for the MCP gate", async () =
   expect(await run({ runToolLimit: limit })).toMatchObject({ ok: false, status: 503 });
 });
 
+it("keeps the limit on the run's row before it is dispatched, and does not run it with no row to keep it", async () => {
+  const { prepared } = (await run({ runToolLimit: limit })) as never as { prepared: Parameters<typeof persistRunStart>[0] };
+  expect(await persistRunStart(prepared)).toBe(true);
+  expect(m.record).toHaveBeenCalledWith("wf-run-1", limit);
+  m.record.mockResolvedValueOnce(false);
+  expect(await persistRunStart(prepared)).toBe(false);
+  m.record.mockRejectedValueOnce(new Error("db down"));
+  expect(await persistRunStart(prepared)).toBe(false);
+  // The row is kept also when its caller wrote it.
+  m.record.mockClear();
+  expect(await persistRunStart({ ...prepared, body: { ...prepared.body, __persistedByCaller: true } })).toBe(true);
+  expect(m.record).toHaveBeenCalledWith("wf-run-1", limit);
+});
+
 it("changes nothing for a run with no limit", async () => {
-  const body = (await run()).prepared.forwardBody;
+  const unlimited = await run();
+  expect(await persistRunStart((unlimited as never as { prepared: Parameters<typeof persistRunStart>[0] }).prepared)).toBe(true);
+  expect(m.record).not.toHaveBeenCalled();
+  const body = unlimited.prepared.forwardBody;
   expect(((body["agentConfig"] as Record<string, unknown>)["tools"] as Record<string, unknown>)["subagents"]).toEqual(["spaces", "jira"]);
   expect((body["skills"] as unknown[]).length).toBe(2);
   expect(m.mark).not.toHaveBeenCalled();

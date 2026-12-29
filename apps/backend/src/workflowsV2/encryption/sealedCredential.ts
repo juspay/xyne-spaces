@@ -144,23 +144,36 @@ function sealedHosts(
 }
 
 /**
+ * Which secret fields of `values` a user just typed, as the caller knows: `'all'` (creating a
+ * credential, replacing its values) or the fields named (a host change with some typed again; none
+ * for the backfill). Any other field is the row's own: one not yet ciphertext (an old-form row's)
+ * is sealed as a typed one would be, a sealed one keeps no wider hosts than it has.
+ */
+export type TypedSecrets = 'all' | readonly string[];
+
+/**
  * A credential's validated values as the `data` column holds them. A secret a request sends is
- * sealed with `allowedHosts` (see above): as a user typed it, with any hosts; one stored before
- * (ciphertext), only with hosts no wider than its own, else `CredentialSecretNeededError`. A change
- * of hosts goes through here too.
+ * sealed with `allowedHosts` (see above): one a user typed, with any hosts; one stored before, only
+ * with hosts no wider than its own, else `CredentialSecretNeededError`. A change of hosts goes
+ * through here too. Which is which comes from the caller (`typedSecrets`), never from what a value
+ * looks like: a typed value that happens to be another credential's ciphertext is sealed as the
+ * text it is, so it cannot carry that credential's secret.
  */
 export async function credentialDataToStore(
   authType: CredentialAuthType,
   values: AuthSpecificValues,
   workspaceId: string,
-  allowedHosts: readonly string[] = []
+  allowedHosts: readonly string[],
+  typedSecrets: TypedSecrets
 ): Promise<string> {
   const fields = runDataEncrypted() ? secretFields(authType) : [];
   if (fields.length === 0) return encrypt(JSON.stringify(values));
   const record = { ...(values as Record<string, unknown>) };
   const present = fields.filter((field) => typeof record[field] === 'string');
-  const typed = present.filter((field) => !isStorageCiphertext(record[field]));
-  const stored = present.filter((field) => isStorageCiphertext(record[field]));
+  const isTyped = (field: string): boolean =>
+    typedSecrets === 'all' || typedSecrets.includes(field) || !isStorageCiphertext(record[field]);
+  const typed = present.filter(isTyped);
+  const stored = present.filter((field) => !isTyped(field));
   if (!sentByRequests(authType)) {
     // A signing secret: under the workspace's key, never sent by a request.
     const sealed = await encryptWorkspaceTexts(

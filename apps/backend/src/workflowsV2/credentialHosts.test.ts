@@ -45,9 +45,26 @@ describe('setCredentialHosts with a secret typed again', () => {
       setCredentialHosts('ws1', 'api', ['api.example.com'], { secrets: { token: 'tok' } })
     ).resolves.toEqual(['api.example.com']);
     expect(validateCredentialValues).toHaveBeenCalledWith('bearer', { token: 'tok' });
-    expect(credentialDataToStore).toHaveBeenCalledWith('bearer', { token: 'tok' }, 'ws1', [
-      'api.example.com',
-    ]);
+    expect(credentialDataToStore).toHaveBeenCalledWith(
+      'bearer',
+      { token: 'tok' },
+      'ws1',
+      ['api.example.com'],
+      ['token']
+    );
+  });
+
+  it("says a pasted value is typed, even one that looks like another credential's ciphertext", async () => {
+    await setCredentialHosts('ws1', 'api', ['api.example.com'], {
+      secrets: { token: 'ENC:v1|ws|other' },
+    });
+    expect(credentialDataToStore).toHaveBeenCalledWith(
+      'bearer',
+      { token: 'ENC:v1|ws|other' },
+      'ws1',
+      ['api.example.com'],
+      ['token']
+    );
   });
 
   it('refuses a field that is not one of its secrets, or one left blank, naming the field by its label', async () => {
@@ -77,7 +94,8 @@ describe('setCredentialHosts with a secret typed again', () => {
       'bearer',
       { token: 'ENC:v1|ws|stored' },
       'ws1',
-      ['api.example.com']
+      ['api.example.com'],
+      []
     );
   });
 });

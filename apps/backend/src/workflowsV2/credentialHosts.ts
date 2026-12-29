@@ -67,7 +67,8 @@ export async function setCredentialHosts(
   for (const [key, secret] of typed) {
     const label = labels.get(key);
     if (!label) throw new CredentialHostsError(`"${key}" is not a secret of this credential`);
-    if (!secret.trim()) throw new CredentialHostsError(`Enter the credential's ${label} to add a host`);
+    if (!secret.trim())
+      throw new CredentialHostsError(`Enter the credential's ${label} to add a host`);
     values[key] = secret;
   }
   // A secret typed here meets the same rules as one saved with the credential (no line break in a
@@ -83,7 +84,9 @@ export async function setCredentialHosts(
     row.authType as CredentialAuthType,
     values as AuthSpecificValues,
     workspaceId,
-    hosts
+    hosts,
+    // What was typed here is sealed as typed, whatever it looks like; the rest is the row's own.
+    typed.map(([key]) => key)
   );
   const { count } = await db.workflowCredential.updateMany({
     where: { id: row.id, workspaceId, data: row.data },

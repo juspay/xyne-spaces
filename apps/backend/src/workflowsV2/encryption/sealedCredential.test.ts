@@ -94,9 +94,13 @@ beforeEach(() => {
 
 describe('credentialDataToStore', () => {
   it('sends a typed secret as a secret, never first as plain workspace ciphertext', async () => {
-    const data = await credentialDataToStore('bearer', { token: 'tok' } as never, 'ws1', [
-      'api.example.com',
-    ]);
+    const data = await credentialDataToStore(
+      'bearer',
+      { token: 'tok' } as never,
+      'ws1',
+      ['api.example.com'],
+      'all'
+    );
     expect(sealWorkflowCredential).toHaveBeenCalledWith({
       entityId: 'ws1',
       hosts: ['api.example.com'],
@@ -112,7 +116,8 @@ describe('credentialDataToStore', () => {
       'basic',
       { username: 'ann', password: 'ENC:v1|ws|stored' } as never,
       'ws1',
-      ['api.example.com']
+      ['api.example.com'],
+      []
     );
     expect(sealWorkflowCredential).toHaveBeenCalledWith(
       expect.objectContaining({ values: ['ENC:v1|ws|stored'], secrets: [] })
@@ -124,9 +129,13 @@ describe('credentialDataToStore', () => {
     for (const code of ['ENC_CREDENTIAL_HOSTS_WIDER', 'ENC_CREDENTIAL_UNSEALED']) {
       sealWorkflowCredential.mockRejectedValueOnce(new ProviderRequestError('403', 403, { code }));
       await expect(
-        credentialDataToStore('bearer', { token: 'ENC:v1|ws|stored' } as never, 'ws1', [
-          'evil.example',
-        ])
+        credentialDataToStore(
+          'bearer',
+          { token: 'ENC:v1|ws|stored' } as never,
+          'ws1',
+          ['evil.example'],
+          []
+        )
       ).rejects.toBeInstanceOf(CredentialSecretNeededError);
     }
     // Only the service's own refusal asks for the secret: a look-alike error is passed on.
@@ -134,25 +143,59 @@ describe('credentialDataToStore', () => {
       Object.assign(new Error('403'), { body: { code: 'ENC_CREDENTIAL_HOSTS_WIDER' } })
     );
     await expect(
-      credentialDataToStore('bearer', { token: 'ENC:v1|ws|stored' } as never, 'ws1', [
-        'evil.example',
-      ])
+      credentialDataToStore(
+        'bearer',
+        { token: 'ENC:v1|ws|stored' } as never,
+        'ws1',
+        ['evil.example'],
+        []
+      )
     ).rejects.toThrow('403');
     sealWorkflowCredential.mockRejectedValueOnce(new Error('down'));
-    await expect(credentialDataToStore('bearer', { token: 'tok' } as never, 'ws1')).rejects.toThrow(
-      'down'
+    await expect(
+      credentialDataToStore('bearer', { token: 'tok' } as never, 'ws1', [], 'all')
+    ).rejects.toThrow('down');
+  });
+
+  it("seals a typed value as the text it is, even one that looks like another credential's ciphertext", async () => {
+    // Pasted as a new credential's secret: never re-sealed as a stored value with its own secret.
+    for (const typed of ['all', ['token']] as const) {
+      sealWorkflowCredential.mockClear();
+      await credentialDataToStore(
+        'bearer',
+        { token: 'ENC:v1|ws|other' } as never,
+        'ws1',
+        ['api.example.com'],
+        typed
+      );
+      expect(sealWorkflowCredential).toHaveBeenCalledWith(
+        expect.objectContaining({ values: [], secrets: ['ENC:v1|ws|other'] })
+      );
+    }
+  });
+
+  it("seals a row's own value not yet ciphertext as typed, and keeps a sealed one as stored", async () => {
+    await credentialDataToStore(
+      'basic',
+      { username: 'ann', password: 'plain-old-form' } as never,
+      'ws1',
+      ['api.example.com'],
+      []
+    );
+    expect(sealWorkflowCredential).toHaveBeenCalledWith(
+      expect.objectContaining({ values: [], secrets: ['plain-old-form'] })
     );
   });
 
   it('encrypts a signing secret under the workspace key, with no hosts', async () => {
-    const data = await credentialDataToStore('secret', { secret: 's' } as never, 'ws1');
+    const data = await credentialDataToStore('secret', { secret: 's' } as never, 'ws1', [], 'all');
     expect(sealWorkflowCredential).not.toHaveBeenCalled();
     expect(JSON.parse(data)).toEqual({ secret: 'ENC:v1|ws|s' });
   });
 
   it('keeps the old form while run data is not encrypted', async () => {
     encrypted = false;
-    const data = await credentialDataToStore('bearer', { token: 'tok' } as never, 'ws1');
+    const data = await credentialDataToStore('bearer', { token: 'tok' } as never, 'ws1', [], 'all');
     expect(data.startsWith('old:')).toBe(true);
     expect(sealWorkflowCredential).not.toHaveBeenCalled();
   });

@@ -38,8 +38,9 @@ import {
   runToolLimitOf,
   limitToolsConfig,
   runToolLimitAllows,
+  type RunToolLimit,
 } from "xyne-claw-shared";
-import { markRunToolLimit } from "./run-tool-limit-note.js";
+import { markRunToolLimit, recordRunToolLimit } from "./run-tool-limit-note.js";
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
@@ -493,6 +494,8 @@ export interface PreparedRun {
   /** The /command the task starts with, as the data plane read it from the text it filled. */
   command: string | undefined;
   startedByPerson: boolean;
+  /** The run's tool limit, kept on its row too once the row is written (lib/run-tool-limit-note.ts). */
+  runToolLimit: RunToolLimit | undefined;
 }
 
 export type PrepareRunResult =
@@ -538,10 +541,16 @@ const persistedByCaller = (prepared: PreparedRun): boolean =>
  * (lib/run-ended.ts). False when it can't be written; such a run must not be dispatched.
  */
 export async function persistRunStart(prepared: PreparedRun): Promise<boolean> {
-  if (persistedByCaller(prepared) && !prepared.canvasConversationId) return true;
   try {
-    const row = await agentRunRepository.start({ ...runRow(prepared, prepared.sessionId), restart: true });
-    prepared.alreadyStarted = "alreadyStarted" in row;
+    if (!persistedByCaller(prepared) || prepared.canvasConversationId) {
+      const row = await agentRunRepository.start({ ...runRow(prepared, prepared.sessionId), restart: true });
+      prepared.alreadyStarted = "alreadyStarted" in row;
+    }
+    // A limited run's limit outlives its Redis note on the row; with no row to keep it, it isn't run.
+    if (prepared.runToolLimit && !(await recordRunToolLimit(prepared.sessionId, prepared.runToolLimit))) {
+      log.error(`[run] no row to keep the tool limit of run session=${prepared.sessionId}; refusing it`);
+      return false;
+    }
     return true;
   } catch (err) {
     log.error(`[run] could not record run session=${prepared.sessionId}: ${errMsg(err)}`);
@@ -1607,6 +1616,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         canvasConversationId: input.canvasConversationId,
         command: dataPlaneRun.taskMeta.command,
         startedByPerson: input.startedByPerson === true,
+        runToolLimit,
       },
     };
   }
