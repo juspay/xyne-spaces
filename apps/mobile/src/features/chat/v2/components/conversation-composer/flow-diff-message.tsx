@@ -30,6 +30,10 @@ type FlowDiffMessageProps = {
 /** Collapsed body max height. Short patches stay natural height. */
 const PREVIEW_MAX_HEIGHT = 220;
 
+/** Real cards stop at about 60 lines; drawing thousands freezes the app. */
+const MAX_LINES = 500;
+const MAX_LINE_LENGTH = 2000;
+
 const LINE_TEXT_STYLE = {
   fontFamily: 'monospace' as const,
   fontSize: 12,
@@ -63,7 +67,7 @@ function DiffPatchLine({ text, kind }: DiffLineViewModel): ReactElement {
   return (
     <View {...(backgroundClass ? { className: backgroundClass } : {})} style={styles.line}>
       <Text className={LINE_TEXT_CLASS[kind]} style={LINE_TEXT_STYLE}>
-        {text.length > 0 ? text : '\u00a0'}
+        {text.length > MAX_LINE_LENGTH ? `${text.slice(0, MAX_LINE_LENGTH)}…` : text || '\u00a0'}
       </Text>
     </View>
   );
@@ -72,9 +76,14 @@ function DiffPatchLine({ text, kind }: DiffLineViewModel): ReactElement {
 function DiffPatchBody({ lines }: { lines: readonly DiffLineViewModel[] }): ReactElement {
   return (
     <>
-      {lines.map((line, index) => (
+      {lines.slice(0, MAX_LINES).map((line, index) => (
         <DiffPatchLine key={index} text={line.text} kind={line.kind} />
       ))}
+      {lines.length > MAX_LINES ? (
+        <Text className='px-3 pt-2 text-xs text-muted-text'>
+          Showing the first {MAX_LINES} of {lines.length} lines
+        </Text>
+      ) : null}
     </>
   );
 }
