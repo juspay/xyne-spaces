@@ -130,7 +130,7 @@ function compact(q) {
     }
     if (c.closed) out += 'Z';
   }
-  return out.replace(/ \./g, ' .').replace(/([LCM]) /g, '$1');
+  return out.replace(/([LCM]) /g, '$1');
 }
 function matrixOf(t) {
   const m = new paper.Matrix();
