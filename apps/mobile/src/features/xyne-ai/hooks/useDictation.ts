@@ -6,7 +6,17 @@ import {
 } from 'expo-speech-recognition';
 
 import { callRuntimeNativeService } from '@/src/services/CallRuntimeNativeService';
+import { getBoolean, setBoolean } from '@/src/services/localStorage';
 import { showMessageToast } from '@/src/utils/toast';
+
+import {
+  DICTATION_LOCALE,
+  SERVER_DICTATION_CONSENT_KEY,
+  SERVER_DICTATION_TITLE,
+  canDictateOnDevice,
+  serverDictationMessage,
+  type DictationPlatform,
+} from '../model/dictationPrivacy';
 
 import {
   EMPTY_TRANSCRIPT,
@@ -25,6 +35,8 @@ interface Session {
   transcript: Transcript;
   /** Whether results still go into the input. */
   writes: boolean;
+  /** Whether the voice stays on the phone. */
+  onDevice: boolean;
   ended: Promise<void>;
   end: () => void;
 }
@@ -61,6 +73,73 @@ const releaseAudioSession = (): void => {
 
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
+const currentPlatform = (): DictationPlatform =>
+  Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'other';
+
+/** Whether this phone can keep the voice on it. A recogniser that cannot answer counts as no. */
+function onDeviceAvailable(): boolean {
+  let supportsOnDevice = false;
+  try {
+    supportsOnDevice = Speech.supportsOnDeviceRecognition();
+  } catch {
+    // Treated as a phone that sends the voice away.
+  }
+  return canDictateOnDevice({
+    platform: currentPlatform(),
+    androidApiLevel: Platform.OS === 'android' ? Number(Platform.Version) : 0,
+    supportsOnDevice,
+  });
+}
+
+/** Asks once whether the voice may go to the phone's speech service; a yes is remembered. */
+function agreeToServerDictation(): Promise<boolean> {
+  if (getBoolean(SERVER_DICTATION_CONSENT_KEY) === true) return Promise.resolve(true);
+  return new Promise(resolve => {
+    Alert.alert(
+      SERVER_DICTATION_TITLE,
+      serverDictationMessage(currentPlatform()),
+      [
+        { text: 'Cancel', style: 'cancel', onPress: (): void => resolve(false) },
+        {
+          text: 'Continue',
+          onPress: (): void => {
+            setBoolean(SERVER_DICTATION_CONSENT_KEY, true);
+            resolve(true);
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: (): void => resolve(false) },
+    );
+  });
+}
+
+/** On-phone dictation on Android needs the language's offline speech pack. */
+const offerSpeechPackDownload = (): void =>
+  Alert.alert(
+    'Download the speech pack?',
+    'Dictation turns speech into text on this phone, which needs the English speech pack.',
+    [
+      { text: 'Not now', style: 'cancel' },
+      {
+        text: 'Download',
+        onPress: (): void => {
+          Speech.androidTriggerOfflineModelDownload({ locale: DICTATION_LOCALE })
+            .then(({ status }) => {
+              if (status !== 'opened_dialog') {
+                showMessageToast(
+                  status === 'download_success'
+                    ? 'Speech pack ready. Tap the mic to dictate.'
+                    : 'Speech pack downloading. Try dictation again shortly.',
+                  'success',
+                );
+              }
+            })
+            .catch(() => showMessageToast("Couldn't download the speech pack.", 'error'));
+        },
+      },
+    ],
+  );
+
 export function useDictation(
   text: string,
   setText: (text: string) => void,
@@ -84,6 +163,12 @@ export function useDictation(
     if (!session.current?.writes) return;
     session.current.writes = false;
     if (error === 'not-allowed') showPermissionAlert(permissionMessage);
+    else if (
+      error === 'language-not-supported' &&
+      session.current.onDevice &&
+      currentPlatform() === 'android'
+    )
+      offerSpeechPackDownload();
     else if (!QUIET_ERRORS.has(error))
       showMessageToast('Dictation stopped. Please try again.', 'error');
   });
@@ -116,6 +201,7 @@ export function useDictation(
       base: latestText.current,
       transcript: EMPTY_TRANSCRIPT,
       writes: true,
+      onDevice: false,
       ended,
       end,
     };
@@ -131,16 +217,20 @@ export function useDictation(
       if (permission?.canAskAgain === false) showPermissionAlert(permissionMessage);
       return;
     }
-    // Stopped or cancelled while the permission prompt was up: the recogniser
-    // never started, so no `end` event will reset the session.
-    if (!current.writes) {
+    current.onDevice = onDeviceAvailable();
+    const agreed = current.onDevice || (await agreeToServerDictation());
+    // Stopped or cancelled while a prompt was up, or the voice may not leave the phone: the
+    // recogniser never started, so no `end` event will reset the session.
+    if (!current.writes || !agreed) {
       current.end();
       session.current = null;
       setStatus('idle');
       return;
     }
     Speech.start({
-      lang: 'en-US',
+      lang: DICTATION_LOCALE,
+      // Only where it is honoured (onDeviceAvailable); elsewhere the person agreed to the servers.
+      requiresOnDeviceRecognition: current.onDevice,
       interimResults: true,
       continuous: true,
       addsPunctuation: true,

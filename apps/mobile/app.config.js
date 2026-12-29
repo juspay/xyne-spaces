@@ -59,7 +59,7 @@ module.exports = ({ config }) => {
         NSMicrophoneUsageDescription:
           'Allow Xyne Spaces to use your microphone for calls and voice features.',
         NSSpeechRecognitionUsageDescription:
-          'Allow Xyne Spaces to turn what you say into text for Xyne AI.',
+          'Allow Xyne Spaces to turn what you say into text when you dictate. This happens on your iPhone when it can; otherwise your voice is sent to Apple to be turned into text.',
         NSLocationWhenInUseUsageDescription: 'Allow Xyne Spaces to access your location.',
         UIBackgroundModes: ['voip', 'remote-notification', 'fetch', 'audio'],
         AppGroupIdentifier: iosAppGroupIdentifier(v),
