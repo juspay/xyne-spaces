@@ -165,9 +165,12 @@ describe('revoking sessions deletes their transit keys', () => {
 
   it('revokeOnLogout answers false when the session row cannot be revoked, after retries', async () => {
     store.revokeActiveAuthSessionsTx.mockRejectedValue(new Error('db down'));
-    await expect(authSessionService.revokeOnLogout(req(), res(), { orgMemberId: 'm-1', sessionId: 's-token' })).resolves.toBe(false);
+    const reply = res() as unknown as { clearCookie: jest.Mock };
+    await expect(authSessionService.revokeOnLogout(req(), reply as never, { orgMemberId: 'm-1', sessionId: 's-token' })).resolves.toBe(false);
     expect(store.revokeActiveAuthSessionsTx).toHaveBeenCalledTimes(3);
-    expect(redisSet).toHaveBeenCalledWith('auth:revoked-sid:s-token', '1', 900);
+    // Nothing is marked or cleared, so the retried sign-out can still name the session.
+    expect(redisSet).not.toHaveBeenCalled();
+    expect(reply.clearCookie).not.toHaveBeenCalled();
   });
 
   it('skips the delete when nothing was revoked', async () => {

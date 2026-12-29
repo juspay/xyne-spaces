@@ -80,6 +80,8 @@ export async function uploadFiles(
       const attachmentId: string | undefined = existingStoragePath
         ? file.attachmentId
         : options.rowIds?.[fileIndex] ?? randomUUID();
+      // The caller's values in a log line: on one line, so a newline in them cannot forge another entry.
+      const loggedId = String(attachmentId).replace(/[\r\n]/g, ' ');
 
       // The multipart Content-Type is the browser's extension-based guess —
       // wrong for HEIC on Chrome/Linux (application/octet-stream) and for
@@ -147,7 +149,7 @@ export async function uploadFiles(
 
           if (frontendThumbnail) {
             try {
-              logger.info(`Using frontend-generated thumbnail (index ${metadata.thumbnailIndex}) for attachment ${attachmentId}`);
+              logger.info(`Using frontend-generated thumbnail (index ${Number(metadata.thumbnailIndex)}) for attachment ${loggedId}`);
 
               const existingThumbnailPath = getExistingStoragePath(frontendThumbnail);
               if (existingThumbnailPath) {
@@ -165,23 +167,23 @@ export async function uploadFiles(
                 });
                 thumbnailUrl = thumbnailUpload.path;
               } else {
-                logger.warn(`Thumbnail file has no stream/buffer for attachment ${attachmentId}`);
+                logger.warn(`Thumbnail file has no stream/buffer for attachment ${loggedId}`);
               }
 
               if (thumbnailUrl) {
-                logger.info(`Frontend thumbnail uploaded successfully for attachment ${attachmentId}`);
+                logger.info(`Frontend thumbnail uploaded successfully for attachment ${loggedId}`);
               }
             } catch (error) {
-              logger.error(`Failed to upload frontend thumbnail for attachment ${attachmentId}:`, error);
+              logger.error(`Failed to upload frontend thumbnail for attachment ${loggedId}:`, error);
               // Continue without thumbnail
             }
           } else {
-            logger.warn(`Thumbnail index ${metadata.thumbnailIndex} not found in thumbnailFiles array for attachment ${attachmentId}`);
+            logger.warn(`Thumbnail index ${Number(metadata.thumbnailIndex)} not found in thumbnailFiles array for attachment ${loggedId}`);
           }
         } else if (metadata && !metadata.hasThumbnail) {
-          logger.info(`No thumbnail expected for attachment ${attachmentId} (per metadata)`);
+          logger.info(`No thumbnail expected for attachment ${loggedId} (per metadata)`);
         } else {
-          logger.warn(`No metadata found for file at index ${fileIndex} (attachment ${attachmentId})`);
+          logger.warn(`No metadata found for file at index ${fileIndex} (attachment ${loggedId})`);
         }
       }
 
@@ -218,7 +220,7 @@ export async function uploadFiles(
       return uploadedFile;
       
     } catch (error) {
-      logger.error(`Error uploading file at index ${fileIndex} (${file.size} bytes, ${file.mimetype}):`, error);
+      logger.error(`Error uploading file at index ${fileIndex} (${file.size} bytes, ${String(file.mimetype).replace(/[\r\n]/g, ' ')}):`, error);
       throw error;
     }
   });

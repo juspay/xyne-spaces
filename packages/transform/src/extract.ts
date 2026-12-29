@@ -273,7 +273,7 @@ export function extractSpecialMentionFlags(content: string): { channel: boolean;
   // A special-mention chip: its tag read on its own, then its text.
   const chip = (kind: string) =>
     closedSpans(content).some(
-      ({ tag, text }) => /class="[^"]*chat-input-special-mention[^"]*"/i.test(tag) && new RegExp(`data-mention-type="${kind}"`, 'i').test(tag) && text.toLowerCase() === `@${kind}`,
+      ({ tag, text }) => (/\bclass="([^"]*)"/i.exec(tag)?.[1] ?? '').toLowerCase().includes('chat-input-special-mention') && new RegExp(`data-mention-type="${kind}"`, 'i').test(tag) && text.toLowerCase() === `@${kind}`,
     );
   let channel = chip('channel');
   let here = chip('here');

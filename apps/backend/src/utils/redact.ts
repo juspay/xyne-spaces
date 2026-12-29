@@ -28,7 +28,8 @@ export function redactSensitiveUrl(url: string | undefined | null): string {
     (acc, pattern) => acc.replace(pattern, (_match, prefix: string) => `${prefix}[REDACTED]`),
     url,
   );
-  return withPaths.replace(/([?&])([^=&#]+)=([^&#]*)/g, (match, sep: string, name: string) =>
+  // A name stops at the next `?` too, so each one starts one scan: a URL of many `?` stays linear.
+  return withPaths.replace(/([?&])([^=&#?]+)=([^&#]*)/g, (match, sep: string, name: string) =>
     SECRET_QUERY.test(safeDecode(name)) ? `${sep}${name}=[REDACTED]` : match,
   );
 }

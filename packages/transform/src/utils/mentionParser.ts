@@ -174,11 +174,13 @@ export function extractMentionUsernames(text: string): string[] {
  * (apps/backend/src/utils/mentionParser.ts); keep the two in step.
  */
 export function extractChannelMentionIds(htmlContent: string): string[] {
-  const channelMentionRegex = /<span[^<>]*data-channel-mention[^<>]*>/g;
+  // Every span tag, then the attribute checked in it: one `[^<>]*` per tag, so a long tag is scanned once.
+  const spanRegex = /<span[^<>]*>/g;
   // Accept either quote style: Slack blocks/attachments emit single-quoted spans (isStringified).
   const channelIdRegex = /data-channel-id=(["'])([^"']+)\1/;
 
-  const channelIds = [...htmlContent.matchAll(channelMentionRegex)]
+  const channelIds = [...htmlContent.matchAll(spanRegex)]
+    .filter(spanMatch => spanMatch[0].includes('data-channel-mention'))
     .map(spanMatch => spanMatch[0].match(channelIdRegex)?.[2] ?? null)
     .filter((id): id is string => id !== null);
 

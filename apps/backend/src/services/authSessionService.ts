@@ -508,13 +508,16 @@ export class AuthSessionService {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    // A row still active is left as it is: its access token, unmarked, lets the sign-out the caller is asked to
+    // retry name it by its sid and end it.
+    if (!ended) return false;
     if (identity.sessionId && !revokedIds.includes(identity.sessionId)) {
       revokedIds.push(identity.sessionId);
     }
     await this.markSessionsRevoked(revokedIds);
     await this.deleteTransitKeys({ sessionIds: revokedIds, workspaceAccessIds: revokedAccessIds });
     this.clearAuthSessionCookie(req, res);
-    return ended;
+    return true;
   }
 
   /**

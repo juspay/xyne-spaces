@@ -705,7 +705,7 @@ export class TranscriptService {
       const call = await repositories.calls.findByExternalId(callId);
       if (call && call.startedAt < since) return false;
     }
-    logger.error(`[${callId}] readable_transcript_refused`, { reason: 'transcript_sealing_enabled' });
+    logger.error('readable_transcript_refused', { callId: callId.replace(/[\r\n]/g, ' '), reason: 'transcript_sealing_enabled' });
     return true;
   }
 

@@ -36,12 +36,13 @@ export function getMessageContentLength(html: string): number {
   )
     // Decode the most common HTML entities to their single visible character.
     .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#0*39;/g, "'")
     .replace(/&#x0*27;/gi, "'")
+    // Last, so `&amp;lt;` stays the text `&lt;` instead of becoming `<`.
+    .replace(/&amp;/gi, '&')
     // Collapse runs of whitespace.
     .replace(/\s+/g, ' ')
     .trim();
