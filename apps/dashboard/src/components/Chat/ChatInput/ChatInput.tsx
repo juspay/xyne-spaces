@@ -411,8 +411,7 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
         ...BUILT_IN_COMMANDS,
         ...appCommands
           .filter(
-            c =>
-              !BUILT_IN_COMMANDS.some(builtIn => builtIn.name === c.commandName.toLowerCase()),
+            c => !BUILT_IN_COMMANDS.some(builtIn => builtIn.name === c.commandName.toLowerCase()),
           )
           .map(c => ({
             id: c.id,
