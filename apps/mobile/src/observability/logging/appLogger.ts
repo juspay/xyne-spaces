@@ -1,6 +1,6 @@
 import { v7 as uuidv7 } from 'uuid';
 
-import { APP_VARIANT, LOGGER_CONFIG, PUBLIC_DEEP_LINK_ORIGIN } from '../../config';
+import { LOGGER_CONFIG } from '../../config';
 import { SystemClock } from './clock/SystemClock';
 import { InMemoryLogContextStore } from './context/InMemoryLogContextStore';
 import { ReactNativeDeviceInfo } from './device/ReactNativeDeviceInfo';
@@ -13,7 +13,6 @@ import { Logger } from './Logger';
 import { LogTransportLifecycleController } from './lifecycle/LogTransportLifecycleController';
 import { ReactNativeAppLifecycle } from './lifecycle/ReactNativeAppLifecycle';
 import { FetchHttpClient } from './remote/http/FetchHttpClient';
-import { canIncludeEmailInRemoteLogs } from './remote/canIncludeEmailInRemoteLogs';
 import type { LogLevel, LogFields } from './types';
 import { ConsoleTransport } from './transports/ConsoleTransport';
 import { NoOpStartableLogTransport } from './transports/NoOpStartableLogTransport';
@@ -22,11 +21,10 @@ import { RemoteLogTransport } from './transports/RemoteLogTransport';
 
 const REMOTE_LOG_QUEUE_CAPACITY = 200;
 const REMOTE_LOG_MAXIMUM_BATCH_SIZE = 20;
-const IDENTITY_CONTEXT_KEYS = ['userId', 'email', 'workspaceId'] as const;
+const IDENTITY_CONTEXT_KEYS = ['userId', 'workspaceId'] as const;
 
 export type LogIdentity = Readonly<{
   userId?: string;
-  email?: string;
   workspaceId?: string;
 }>;
 
@@ -43,9 +41,6 @@ function compactIdentity(identity: LogIdentity): LogFields {
   const fields: Record<string, string> = {};
   if (identity.userId) {
     fields['userId'] = identity.userId;
-  }
-  if (identity.email) {
-    fields['email'] = identity.email;
   }
   if (identity.workspaceId) {
     fields['workspaceId'] = identity.workspaceId;
@@ -97,16 +92,6 @@ export const logger = new Logger<AppLogEventMap>({
   minimumLevel,
   transports,
   contextStore: logContextStore,
-  // Deliberately keep the authenticated email only on the first-party Godel log
-  // stream. Console output and arbitrary email fields stay redacted.
-  includeEmailInRemoteRecords:
-    remoteLogTransport !== null &&
-    canIncludeEmailInRemoteLogs(
-      LOGGER_CONFIG.eventsEndpoint,
-      APP_VARIANT,
-      __DEV__,
-      PUBLIC_DEEP_LINK_ORIGIN,
-    ),
   context: toStaticDeviceLogContext({
     serviceName: LOGGER_CONFIG.serviceName,
     osName: LOGGER_CONFIG.platform,

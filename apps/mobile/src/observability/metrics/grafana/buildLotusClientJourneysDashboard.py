@@ -499,7 +499,7 @@ def build() -> dict:
         {
             "datasource": LOGS,
             "description": (
-                "Emails live in VictoriaLogs only — they are not metric attributes. "
+                "User ids live in VictoriaLogs only — they are not metric attributes. "
                 "Distinct identities that emitted any native log in the selected range."
             ),
             "fieldConfig": {
@@ -527,8 +527,8 @@ def build() -> dict:
                     "datasource": LOGS,
                     "editorMode": "code",
                     "expr": (
-                        'serviceName:="xynespaces-native" AND email:* '
-                        "| stats by (email, appVersion, osName) count() as events"
+                        'serviceName:="xynespaces-native" AND userId:* '
+                        "| stats by (userId, appVersion, osName) count() as events"
                     ),
                     "legendFormat": "",
                     "queryType": "instant",
@@ -552,7 +552,7 @@ def build() -> dict:
             {
                 "name": "DS_VICTORIALOGS",
                 "label": "VictoriaLogs",
-                "description": "Used only for the emitters table (emails are not in metrics)",
+                "description": "Used only for the emitters table (user ids are not in metrics)",
                 "type": "datasource",
                 "pluginId": "victoriametrics-logs-datasource",
             },
@@ -586,7 +586,7 @@ def build() -> dict:
         "description": (
             "Lotus user-perceived journeys from VictoriaMetrics: startup, activity → chat, "
             "chat skeleton, notification open, and active sessions. Extend this file when "
-            "adding more journey panels. Emails stay on VictoriaLogs."
+            "adding more journey panels. User ids stay on VictoriaLogs."
         ),
         "editable": True,
         "fiscalYearStartMonth": 0,

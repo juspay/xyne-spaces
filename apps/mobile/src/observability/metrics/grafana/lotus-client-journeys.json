@@ -10,7 +10,7 @@
     {
       "name": "DS_VICTORIALOGS",
       "label": "VictoriaLogs",
-      "description": "Used only for the emitters table (emails are not in metrics)",
+      "description": "Used only for the emitters table (user ids are not in metrics)",
       "type": "datasource",
       "pluginId": "victoriametrics-logs-datasource"
     }
@@ -69,7 +69,7 @@
       }
     ]
   },
-  "description": "Lotus user-perceived journeys from VictoriaMetrics: startup, activity \u2192 chat, chat skeleton, notification open, and active sessions. Extend this file when adding more journey panels. Emails stay on VictoriaLogs.",
+  "description": "Lotus user-perceived journeys from VictoriaMetrics: startup, activity \u2192 chat, chat skeleton, notification open, and active sessions. Extend this file when adding more journey panels. User ids stay on VictoriaLogs.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -2531,7 +2531,7 @@
         "type": "victoriametrics-logs-datasource",
         "uid": "${DS_VICTORIALOGS}"
       },
-      "description": "Emails live in VictoriaLogs only \u2014 they are not metric attributes. Distinct identities that emitted any native log in the selected range.",
+      "description": "User ids live in VictoriaLogs only \u2014 they are not metric attributes. Distinct identities that emitted any native log in the selected range.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2582,7 +2582,7 @@
             "uid": "${DS_VICTORIALOGS}"
           },
           "editorMode": "code",
-          "expr": "serviceName:=\"xynespaces-native\" AND email:* | stats by (email, appVersion, osName) count() as events",
+          "expr": "serviceName:=\"xynespaces-native\" AND userId:* | stats by (userId, appVersion, osName) count() as events",
           "legendFormat": "",
           "queryType": "instant",
           "refId": "A"
