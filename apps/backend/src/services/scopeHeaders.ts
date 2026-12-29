@@ -7,8 +7,7 @@
  *    key is, else derived from the running token by the backend (services/deriveScopeToken.ts, async only:
  *    `scopeTokenForAsync` / `scopeHeadersForAsync`; the sync calls take only one already derived).
  * 2. In a user's request, that user's own access token (`req.authToken`), when the call is for the request's
- *    workspace, names no other login, and the token has more than a minute left: nothing is signed. Otherwise
- *    (another workspace, a token about to expire) the call goes on to 3.
+ *    workspace and names no other login: nothing is signed. Otherwise (another workspace) the call goes on to 3.
  * 3. Otherwise a deployment that can sign (the backend) signs a scope token: provisioning (`explicit`),
  *    calls for a workspace login (`workspaceAccessId`: another user's, as a socket push), and calls with no user
  *    request. The workspace is the context's; `target.workspaceId` is used only when there is no context, and
@@ -23,7 +22,6 @@
  * A call with no token to send throws, except a `noScope` one: it sends none.
  */
 import { currentRequest, currentWorkspaceId, getContextOrNull } from '@/database/tenant/context';
-import { decodeJwsUnverified } from '@/services/edJws';
 import {
   canMintScopeTokens,
   isAccessToken,
@@ -79,15 +77,6 @@ function describe(target: ScopeTarget): string {
   return `${parts.join(', ') || 'no target'}${queue ? ` (in ${queue})` : ''}`;
 }
 
-/** A request's access token is sent only with more than this left before it expires; else a token is signed. */
-const ACCESS_TOKEN_MIN_LIFETIME_MS = 60_000;
-
-/** Whether `token` (read without checking it) expires within ACCESS_TOKEN_MIN_LIFETIME_MS. A token with no `exp` does not. */
-function expiresSoon(token: string): boolean {
-  const exp = decodeJwsUnverified(token)?.payload.exp;
-  return typeof exp === 'number' && exp * 1000 - Date.now() <= ACCESS_TOKEN_MIN_LIFETIME_MS;
-}
-
 /** What a call sends: a token, or one the backend must derive from the running token for `parent`. */
 type Plan = { token: string } | { derive: { from: string; parent: Parent } };
 
@@ -134,9 +123,9 @@ function planScopeToken(target: ScopeTarget): Plan | undefined {
       return canMint ? { token: signedForChild(forwarded, child) } : { derive: { from: forwarded, parent: child } };
     }
   }
-  // 2. The request's own user token, for the request's workspace and with time left; anything else is signed below.
+  // 2. The request's own user token, for the request's workspace; anything else is signed below.
   const userToken = signed || userTokenBarred ? undefined : currentRequest()?.authToken;
-  if (userToken && !expiresSoon(userToken)) {
+  if (userToken) {
     const tokenWorkspace = scopeTokenWorkspace(userToken);
     const context = currentWorkspaceId();
     const namesOther = Boolean(target.workspaceId && tokenWorkspace && target.workspaceId !== tokenWorkspace);

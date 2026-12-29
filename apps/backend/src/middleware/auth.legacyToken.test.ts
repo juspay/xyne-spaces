@@ -121,6 +121,15 @@ describe('the limits on HS256 tokens', () => {
     expect(() => jwtService.verifyToken(legacy({}, { expiresIn: 901 }))).toThrow('Invalid JWT token');
   });
 
+  it('refuses a token with a minute or less left as expired, so the client refreshes before the request starts', async () => {
+    await expect(run(legacy({ iat: now() - 840, exp: now() + 30 }))).rejects.toThrow(/TOKEN_EXPIRED/);
+    // with more than a minute left it is admitted
+    await expect(run(legacy({ iat: now() - 600, exp: now() + 300 }))).resolves.toBeDefined();
+    // one issued for less than two minutes (a session about to end) is used to its end
+    const short = jwtService.generateToken(claims, 90);
+    expect((await run(short)).req.authToken).toBe(short);
+  });
+
   it('refuses one with no iat, or no exp', async () => {
     await expect(run(legacy({}, { expiresIn: 300, noTimestamp: true }))).rejects.toThrow(/TOKEN_INVALID/);
     await expect(run(legacy({}))).rejects.toThrow(/TOKEN_INVALID/);

@@ -27,7 +27,8 @@ const logger = baseLogger.child({ module: 'AuthMiddleware' });
  * Refreshable (the session may still be alive, only the JWT is gone):
  * - TOKEN_MISSING — no JWT cookie. The cookie's maxAge equals the JWT lifetime, so a browser
  *   drops it at expiry; this is the usual form an expired token arrives in.
- * - TOKEN_EXPIRED — the JWT arrived but is past `exp` (clock skew, non-browser clients).
+ * - TOKEN_EXPIRED — the JWT arrived but is past `exp` (clock skew, non-browser clients), or within
+ *   EARLY_EXPIRY_SECONDS of it.
  *
  * Final (a refresh cannot help, the client should log out):
  * - TOKEN_INVALID — bad signature, malformed, or claims that do not match the request.
@@ -70,6 +71,23 @@ export const classifyTokenError = (error: unknown): Exclude<AuthFailureCode, 'TO
 
 // Anchored: a query string that contains the path must not match.
 const LOGOUT_PATH = /^\/api\/(?:v2\/)?auth\/logout(?:\?|$)/;
+
+/**
+ * A session JWT with this little left is refused as expired, so the client refreshes before the request starts:
+ * the token is also sent to the services the request calls, which check its expiry themselves, and a request
+ * admitted on its last seconds would be refused there halfway.
+ */
+const EARLY_EXPIRY_SECONDS = 60;
+
+/**
+ * Whether `payload` is within EARLY_EXPIRY_SECONDS of its expiry. Only for a token issued to live at least twice
+ * that long: a shorter one (a session about to end) is used to its end.
+ */
+const expiresSoon = (payload: JwtPayload): boolean => {
+  const { iat, exp } = payload;
+  if (typeof iat !== 'number' || typeof exp !== 'number' || exp - iat < 2 * EARLY_EXPIRY_SECONDS) return false;
+  return exp - Math.floor(Date.now() / 1000) <= EARLY_EXPIRY_SECONDS;
+};
 
 /** How long the access token made for a Claw session token's request lasts: that request. */
 const INTERNAL_TOKEN_SECONDS = 60;
@@ -133,6 +151,12 @@ export class AuthMiddleware {
           error: err instanceof Error ? err.message : String(err),
         });
         this.reject(res, code, code === 'TOKEN_EXPIRED' ? 'Token expired; refresh the session' : 'Token verification failed');
+        return;
+      }
+
+      if (expiresSoon(payload)) {
+        logger.info(`${logPrefix} Token rejected: TOKEN_EXPIRED (about to expire)`, { tokenPreview });
+        this.reject(res, 'TOKEN_EXPIRED', 'Token expired; refresh the session');
         return;
       }
 

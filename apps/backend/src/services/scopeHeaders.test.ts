@@ -39,17 +39,12 @@ describe("a request's access token", () => {
     context.userId = 'u1';
   });
 
-  it('is sent with more than a minute left', () => {
-    const token = accessToken(nowSeconds() + 3600);
-    context.request = { authToken: token };
-    expect(scopeTokenFor({ workspaceId: 'ws1' })).toBe(token);
-  });
-
-  it('about to expire, gives way to a token signed here', () => {
-    context.request = { authToken: accessToken(nowSeconds() + 30) };
-    expect(claimsOf(scopeTokenFor({ workspaceId: 'ws1', parent: conv('c1') })!)).toEqual({ wid: 'ws1', sub: 'user:u1', parent: 'conversation:c1' });
-    mockConfig.internal.tokenSigningKey = '';
-    expect(() => scopeHeadersFor({ workspaceId: 'ws1', parent: conv('c1') })).toThrow(/cannot sign/);
+  it('is sent, however little time it has left', () => {
+    for (const exp of [nowSeconds() + 3600, nowSeconds() + 30]) {
+      const token = accessToken(exp);
+      context.request = { authToken: token };
+      expect(scopeTokenFor({ workspaceId: 'ws1' })).toBe(token);
+    }
   });
 
   it('for another workspace than the call names, gives way to signing, which checks the context', () => {
