@@ -211,6 +211,11 @@ export class SlackDeskService {
       }
     }
 
+    // An attachment-only reply with no file sent reached Slack as nothing: it fails, and the files stay staged.
+    if (!hasText && stagedAttachmentRowIds.length === 0) {
+      throw new Error('None of the attachments could be sent to Slack');
+    }
+
     // 4. Create Email + ExternalMessage dedup atomically.
     //    If the inbound webhook already processed this messageTs, the unique
     //    constraint on ExternalMessage fails and the transaction rolls back
