@@ -50,6 +50,9 @@ export interface LastRun {
   secondsPerItem?: number;
 }
 
+/** LastRun as Redis keeps it: which items failed, not their names (those are looked up when the card is drawn). */
+type StoredRun = Omit<LastRun, 'failed'> & { failed: (NamedItem & { error: string })[] };
+
 export interface BrainCardStatus {
   /** Items waiting for the next Build all (new or failed), by kind. */
   calls: number;
@@ -99,16 +102,15 @@ export async function saveLastRun(ownerId: string, runId: string, stopped: boole
     select: { kind: true, fileId: true, callId: true, status: true, error: true },
   });
   if (items.length === 0) return;
-  const names = await namesOf(items);
   // Only items the next build retries: ones given up on are listed on their own (BrainCardStatus.gaveUp).
   const failed = items
     .filter((item) => item.status === 'failed')
-    .map((item) => ({ name: names.get(item) ?? 'A source', state: 'failed' as const, error: item.error ?? 'failed' }));
+    .map(({ kind, fileId, callId, error }) => ({ kind, fileId, callId, error: error ?? 'failed' }));
   const pages = await runPageCounts(runId);
 
   const finishedAt = Date.now();
   const claimedAt = claimTimeOf(runId);
-  const lastRun: LastRun = {
+  const lastRun: StoredRun = {
     finishedAt,
     ...(claimedAt !== null && finishedAt > claimedAt ? { secondsPerItem: Math.round((finishedAt - claimedAt) / 1000 / items.length) } : {}),
     built: items.filter((item) => item.status === 'done').length,
@@ -123,11 +125,14 @@ export async function saveLastRun(ownerId: string, runId: string, stopped: boole
 export async function readLastRun(ownerId: string): Promise<LastRun | undefined> {
   const raw = await redisService.get(lastRunKey(ownerId));
   if (!raw) return undefined;
+  let run: StoredRun;
   try {
-    return JSON.parse(raw) as LastRun;
+    run = JSON.parse(raw) as StoredRun;
   } catch {
     return undefined;
   }
+  const names = await namesOf(run.failed);
+  return { ...run, failed: run.failed.map((item) => ({ name: names.get(item) ?? 'A source', state: 'failed', error: item.error })) };
 }
 
 // ─── The card's status ────────────────────────────────────────────────────

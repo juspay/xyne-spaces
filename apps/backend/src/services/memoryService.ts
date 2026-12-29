@@ -415,11 +415,11 @@ export async function updateMemory(
 }
 
 /**
- * Delete a memory document from Vespa
+ * Delete a memory document from Vespa. `workspaceId` is the caller's: a document of another workspace is refused.
  */
-export async function deleteMemory(docId: string): Promise<void> {
+export async function deleteMemory(docId: string, workspaceId: string): Promise<void> {
   try {
-    await orchestratorWrites.delete(docId, MEMORY_SCHEMA as VespaSchema);
+    await orchestratorWrites.delete(docId, MEMORY_SCHEMA as VespaSchema, workspaceId);
 
     logger.info(`[Memory] Deleted document ${docId}`);
   } catch (error) {

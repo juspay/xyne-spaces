@@ -5,15 +5,17 @@ import { CallRingNotification } from '../../../enums.js';
 // ── Scheduling a call (/calls/schedule) ──
 // The bot routes (/apps/calls) reuse this body; their backend handler checks it with this contract.
 
-/** The external invitees' email: the organizer's message and header overrides. */
+/** Guests by email, each mailed from the platform's mailbox. */
+export const callExternalInvitees = z.array(z.string().email()).max(50, 'At most 50 external invitees');
+export const callTargetUserIds = z.array(z.string()).max(500, 'At most 500 invited members');
+
+/** The external invitees' email. The organizer's name and email come from their user row, never from here. */
 export const callInvitation = z.object({
   bodyHtml: z.string().min(1),
   // Organizer-supplied overrides for the rendered email header.
   // Date/time values are NOT accepted — they come from the scheduler —
   // but the timezone used to FORMAT them is the organizer's local zone.
   title: z.string().min(1).max(200).optional(),
-  organizerName: z.string().min(1).max(200).optional(),
-  organizerEmail: z.string().email().optional(),
   orgName: z.string().max(200).optional(),
   /** IANA timezone (e.g. "Asia/Kolkata") used to display the time in the email. */
   timezone: z.string().min(1).max(64).optional(),
@@ -31,10 +33,10 @@ export const schedule = route('/schedule', {
         startsAt: z.number().refine((val) => val > Date.now(), 'startsAt must be in the future'),
         endsAt: z.number(),
         channelId: z.string().optional(),
-        targetUserIds: z.array(z.string()).optional(),
+        targetUserIds: callTargetUserIds.optional(),
         callUpdatesChannel: z.string().optional(), // Explicit broadcast channel for summaries/action items
         conversationId: z.string().optional(), // Optional: for thread-initiated scheduled calls
-        externalInvitees: z.array(z.string().email()).optional(),
+        externalInvitees: callExternalInvitees.optional(),
         externalInviteDelivery: z.enum(['standalone', 'conversation_reply']).optional(),
         invitation: callInvitation.optional(),
         notifyParticipantsByEmail: z.boolean().optional(),

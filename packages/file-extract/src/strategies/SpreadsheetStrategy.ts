@@ -1,11 +1,14 @@
+import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { BaseStrategy } from './BaseStrategy.js';
 import type { ChunkMetadata, ProcessingResult, StrategyConfig } from '../types.js';
+import { unpackWithinLimit } from '../zipLimits.js';
 
 const MAX_ROWS_PER_SHEET = 10_000;
 const MAX_COLUMNS_PER_SHEET = 256;
 const MAX_CELLS_PER_WORKBOOK = 100_000;
 const MAX_PROFILE_COLUMNS = 64;
+const MAX_UNPACKED_BYTES = 200 * 1024 * 1024;
 
 interface ParsedCell {
   address: string;
@@ -61,8 +64,12 @@ export class SpreadsheetStrategy extends BaseStrategy {
 
   async parse(buffer: Buffer, _vespaDocId: string): Promise<ProcessingResult> {
     try {
-      const workbook = XLSX.read(buffer, {
+      // An .xlsx is a ZIP archive ("PK"), which the reader unpacks whole; an .xls is not compressed.
+      const isZip = buffer.subarray(0, 2).toString('latin1') === 'PK';
+      const content = isZip ? await unpackWithinLimit(await JSZip.loadAsync(buffer), 'spreadsheet', MAX_UNPACKED_BYTES) : buffer;
+      const workbook = XLSX.read(content, {
         type: 'buffer',
+        sheetRows: MAX_ROWS_PER_SHEET,
         cellDates: true,
         cellFormula: true,
         cellStyles: false,
@@ -206,7 +213,8 @@ export class SpreadsheetStrategy extends BaseStrategy {
     const filteredCells = candidateCells
       .filter((cell) => allowedRows.has(cell.row) && allowedColumns.has(cell.column))
       .slice(0, Math.max(remainingCells, 0));
-    const isTruncated = filteredCells.length < candidateCells.length;
+    // `!fullref` is set when the sheet has more rows than were read.
+    const isTruncated = filteredCells.length < candidateCells.length || worksheet['!fullref'] !== undefined;
 
     if (filteredCells.length === 0) {
       const summary: SheetSummary = {

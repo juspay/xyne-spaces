@@ -4,11 +4,13 @@
 //   /api/apps/webhooks/[<type>/]<workspaceId>/<appId>/<secret>
 //   /api/external-source-sync/ozonetel-<name and secret>/ingest
 // Claw's auto-draft, automation and workflow callbacks carry a one-time run id as ?runId=.
+// What a person typed into a search box travels as ?q= or ?query=.
 const SECRET_URLS = [
   /(\/api\/automation-webhooks\/[^/?#]+\/)([^/?#]+)/g,
   /(\/api\/apps\/webhooks\/(?:[^/?#]+\/)?[^/?#]+\/[^/?#]+\/)([^/?#]+)/g,
   /(\/external-source-sync\/ozonetel-)([^/?#]+)/g,
   /(\/(?:email\/autodraft-callback|(?:automations|workflows-v2)\/claw-callback)\/[^?#]*\?(?:[^#]*&)?runId=)([^&#]+)/g,
+  /([?&](?:q|query)=)([^&#]+)/gi,
 ];
 
 export function redactSensitiveUrl(url: string | undefined | null): string {

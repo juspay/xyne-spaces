@@ -251,6 +251,12 @@ export function ExternalLobbyPage() {
         dispatch({ type: 'SET_CALL_ENDED' });
         return;
       }
+      // Every call is encrypted: never connect without a key.
+      if (!joinData.encryption) {
+        setJoinError('Couldn’t get this call’s encryption key. Please ask to join again.');
+        dispatch({ type: 'JOIN_FAILED' });
+        return;
+      }
       setJoinError('');
       dispatch({
         type: 'SET_IN_CALL',
@@ -263,9 +269,9 @@ export function ExternalLobbyPage() {
       });
     },
     onError: (err: unknown) => {
-      const response = (err as { response?: { status?: number; data?: { error?: string } } })?.response;
-      // 409: nobody has the call open. The server's message says so.
-      setJoinError((response?.status === 409 && response.data?.error) || 'Couldn’t join the call. Please try again.');
+      const data = (err as { response?: { data?: { error?: string; code?: string } } })?.response?.data;
+      // Nobody has the call open: the server's message says so.
+      setJoinError((data?.code === 'ROOM_NOT_OPEN' && data.error) || 'Couldn’t join the call. Please try again.');
       // Decided in the reducer: this callback can close over a stale stage
       // (e.g. DISCONNECTED when the join was started from rejoin).
       dispatch({ type: 'JOIN_FAILED' });

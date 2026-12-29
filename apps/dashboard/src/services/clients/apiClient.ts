@@ -5,6 +5,7 @@ import axios, {
   AxiosResponse,
   AxiosError,
 } from 'axios';
+import { toast } from 'sonner';
 import { v4 as uuidv4 } from 'uuid';
 import { reactNativeBridge } from '../../utils/reactNativeBridge';
 import { API_BASE_URL, isExternalApp } from '../../config';
@@ -281,6 +282,14 @@ apiConfig.interceptors.response.use(
         error_type: axiosError.code || 'unknown',
       });
     });
+
+    // Over a rate limit. One id, so a burst of refused calls shows one toast; the call still fails.
+    if (statusCode === 429) {
+      toast.error('Too many requests', {
+        id: 'api-rate-limited',
+        description: 'Please wait a minute and try again.',
+      });
+    }
 
     // Stale client encryption manifest (409): refresh it and re-send once.
     const manifestRetry = await retryOnStaleClientManifest(axiosError, retryConfig =>
