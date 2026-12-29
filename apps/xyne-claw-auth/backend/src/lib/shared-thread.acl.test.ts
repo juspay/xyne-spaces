@@ -105,7 +105,7 @@ describe("a teammate's new message while A's run is active", () => {
   it.each([false, true])("wraps A's turn up first (A's own credential used: %s)", async (usedUserToken) => {
     state.tables["AgentRun"] = [run("sess-a", "a", { status: "running", usedUserToken })];
     expect(await send(B)).toEqual({ handedOff: true, reason: "remote_wrapped_up" });
-    expect(state.controls).toEqual(["interrupt:sess-a:a"]);
+    expect(state.controls).toEqual(["interrupt:sess-a:x"]);
   });
 
   it("never touches the turn for someone outside the thread or the org", async () => {

@@ -299,7 +299,7 @@ async function endOldQueuedRun(job: Job<InternalRunPayload>, token?: string): Pr
   const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = run;
   if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
   if (await finishedResult(idempotencyKey ?? sessionId, run).catch(() => null)) return;
-  if ((await inspectOwner(sessionId, createOwnerToken())).status === "alive-other") {
+  if ((await inspectOwner(sessionId, createOwnerToken(sessionId))).status === "alive-other") {
     await job.moveToDelayed(Date.now() + OWNER_DEFER_MS, token);
     throw new DelayedError();
   }
@@ -357,7 +357,7 @@ export function startRunQueueWorker(): Worker<QueuedRun> | null {
         await job.moveToDelayed(Date.now() + pressureBackoffMs(job), token);
         throw new DelayedError();
       }
-      const ownerToken = createOwnerToken();
+      const ownerToken = createOwnerToken(sessionId);
       const { status, holder } = await inspectOwner(sessionId, ownerToken);
       if (status === "alive-other") {
         metric.count("run_queue_owner_alive", { agent, session: sessionId });

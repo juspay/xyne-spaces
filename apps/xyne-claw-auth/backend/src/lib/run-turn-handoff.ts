@@ -149,7 +149,7 @@ export async function awaitTurnHandoff(args: AwaitTurnHandoffArgs): Promise<Turn
     // row whose session really runs.
     let remoteRun: (typeof running)[number] | undefined;
     for (const run of running) {
-      const outcome = await runAction(run.sessionId, "interrupt-with-reply", run.userId ?? userId);
+      const outcome = await runAction(run.sessionId, "interrupt-with-reply", userId);
       if (outcome.status !== "not_running") {
         remoteRun = run;
         break;

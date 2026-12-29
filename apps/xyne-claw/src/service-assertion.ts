@@ -9,7 +9,7 @@
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
  * Claims { iss <service>, aud <service>, htm, htu (path, no query), iat, exp ≤ 60 s, jti, bh (optional:
- * the request body's hash, which binds it) }.
+ * the request body's hash, which binds it), act (optional: the person the call is made for) }.
  *
  * The private key stays in this process: tools and sandboxes get a signing
  * function (serviceAuthHeaders), never the key.
@@ -95,25 +95,37 @@ export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port,
   };
 };
 
-const POD_ADDRESS_TYP = "xyne-pod-address+jwt";
+/** What the runtime's pods leave each other in Redis. Each kind is read only as itself. */
+export type PodRecord = "xyne-pod-address+jwt" | "xyne-run-owner+jwt" | "xyne-run-control+jwt";
 
-/** This pod's address as it publishes it for the other pods (run-ownership.ts), signed with the key they share. */
-export function signPodAddress(pod: string, url: string, lifetimeSeconds: number): string {
+/** `claims` for the other pods, signed with the key they share. Without a lifetime it is good for as long as Redis keeps it. */
+export function signPodRecord(typ: PodRecord, claims: Record<string, unknown>, lifetimeSeconds?: number): string {
   const now = Math.floor(Date.now() / 1000);
-  return signJwt(POD_ADDRESS_TYP, { iss: SELF, aud: SELF, iat: now, exp: now + lifetimeSeconds, pod, url });
+  return signJwt(typ, { ...claims, iss: SELF, aud: SELF, iat: now, ...(lifetimeSeconds === undefined ? {} : { exp: now + lifetimeSeconds }) });
+}
+
+/** The claims in `raw` when a runtime pod signed it as `typ` and it hasn't expired, else null. */
+export function readPodRecord(typ: PodRecord, raw: string): Record<string, unknown> | null {
+  const [h, p, sig, ...more] = raw.split(".");
+  const header = decodePart(h);
+  const claims = decodePart(p);
+  if (!header || !claims || !sig || more.length || header["alg"] !== "ES256" || header["typ"] !== typ) return null;
+  const key = issuerKey(SELF, typeof header["kid"] === "string" ? header["kid"] : "");
+  if (!key || !verify("sha256", Buffer.from(`${h}.${p}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"))) return null;
+  const { exp } = claims;
+  return exp === undefined || (typeof exp === "number" && exp >= Math.floor(Date.now() / 1000) - CLOCK_SKEW_SECONDS) ? claims : null;
+}
+
+/** This pod's address as it publishes it for the other pods (run-ownership.ts). */
+export function signPodAddress(pod: string, url: string, lifetimeSeconds: number): string {
+  return signPodRecord("xyne-pod-address+jwt", { pod, url }, lifetimeSeconds);
 }
 
 /** The address in `raw` when a runtime pod signed it for `pod` and it is current, else null. */
 export function readPodAddress(raw: string, pod: string): string | null {
-  const [h, p, sig, ...more] = raw.split(".");
-  const header = decodePart(h);
-  const claims = decodePart(p);
-  if (!header || !claims || !sig || more.length || header["alg"] !== "ES256" || header["typ"] !== POD_ADDRESS_TYP) return null;
-  const key = issuerKey(SELF, typeof header["kid"] === "string" ? header["kid"] : "");
-  if (!key || !verify("sha256", Buffer.from(`${h}.${p}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"))) return null;
-  const { pod: named, url, exp } = claims;
-  const current = typeof exp === "number" && exp >= Math.floor(Date.now() / 1000) - CLOCK_SKEW_SECONDS;
-  return named === pod && current && typeof url === "string" && url ? url : null;
+  const claims = readPodRecord("xyne-pod-address+jwt", raw);
+  const url = claims?.["url"];
+  return claims?.["pod"] === pod && typeof url === "string" && url ? url : null;
 }
 
 /**
@@ -190,7 +202,7 @@ function decodePart(part: string | undefined): Record<string, unknown> | null {
 export function verifyServiceAssertion(
   raw: unknown,
   opts: { allow: readonly ServiceName[]; method: string; path: string; now?: number },
-): { iss: ServiceName; jti: string } | string {
+): { iss: ServiceName; jti: string; act?: string } | string {
   if (typeof raw !== "string" || !raw.trim()) return "missing";
   const parts = raw.trim().split(".");
   const header = decodePart(parts[0]);
@@ -213,7 +225,8 @@ export function verifyServiceAssertion(
   if (payload["htm"] !== opts.method.toUpperCase() || payload["htu"] !== opts.path.split("?")[0]) return "not-bound-to-request";
   const jti = payload["jti"];
   if (typeof jti !== "string" || !jti) return "malformed";
-  return { iss: iss as ServiceName, jti };
+  const act = payload["act"];
+  return { iss: iss as ServiceName, jti, ...(typeof act === "string" && act ? { act } : {}) };
 }
 
 const localSeen = new Map<string, number>();
@@ -252,6 +265,14 @@ export function requireService(...allow: ServiceName[]) {
       res.status(claim === "unavailable" ? 503 : 401).json({ success: false, error: claim === "unavailable" ? "Service authentication unavailable" : "Unauthorized" });
       return;
     }
+    if (result.act) actors.set(req, result.act);
     next();
   };
+}
+
+const actors = new WeakMap<Request, string>();
+
+/** The person the calling service signed this request for (its assertion's `act`), if it named one. */
+export function signedActor(req: Request): string | undefined {
+  return actors.get(req);
 }

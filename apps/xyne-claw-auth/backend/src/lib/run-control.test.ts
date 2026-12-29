@@ -26,7 +26,11 @@ vi.mock("../acl/policies/conversation.js", () => ({ claimAtCreation: m.claim, ow
 vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart, failRunStart: m.failRunStart, persistUserMessage: m.persistUserMessage }));
 vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
-vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
+vi.mock("./service-assertion.js", () => ({
+  SERVICE_ASSERTION_HEADER: "x-service-assertion",
+  serviceAuthHeaders: () => ({ "x-service-assertion": "a" }),
+  signServiceAssertion: (aud: string, method: string, path: string, claims: Record<string, string>) => `${aud} ${method} ${path} ${JSON.stringify(claims)}`,
+}));
 vi.mock("./data-plane.js", () => ({ cancelDataPlaneRun: m.cancelDataPlaneRun }));
 vi.mock("./encryption-scope-token.js", () => ({
   signedRequestScopeToken: (a: { id: string; orgId: string }, userId: string, conv: string) => `scope ${a.orgId}/${userId}/${a.id}/${conv}`,
@@ -38,7 +42,7 @@ vi.mock("./run-bridge.js", () => ({
   postBrokenSseTerminalCallback: m.postBrokenSseTerminalCallback,
 }));
 
-const { runFor, openRunStream, cancelRun, clearSession, cloneSession } = await import("./run-control.js");
+const { runFor, openRunStream, cancelRun, clearSession, cloneSession, interruptRun } = await import("./run-control.js");
 
 const sse = (...frames: string[]) =>
   new ReadableStream<Uint8Array>({
@@ -242,6 +246,17 @@ describe("run-control", () => {
     m.cancelDataPlaneRun.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     await expect(cancelRun("s1", "u1")).resolves.toEqual({ status: 200, body: { success: true, sessionId: "s1" } });
     await expect(cancelRun("s1", "u1")).resolves.toMatchObject({ status: 502 });
+  });
+
+  it("signs who a cancel or an interrupt is for", async () => {
+    m.internalFetch.mockImplementation(async () => new Response("{}", { status: 200 }));
+    m.findFirst.mockResolvedValue(null);
+    await cancelRun("s1", "u1");
+    await interruptRun("s1", " u2 ");
+    expect(m.internalFetch.mock.calls.map(([, init]) => init.headers["x-service-assertion"])).toEqual([
+      'xyne-claw POST /run/s1/cancel {"act":"u1"}',
+      'xyne-claw POST /run/s1/interrupt-with-reply {"act":"u2"}',
+    ]);
   });
 
   it("cancelRun without a user is refused before reaching the runtime", async () => {

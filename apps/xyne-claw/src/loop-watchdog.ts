@@ -349,7 +349,7 @@ export function startLoopWatchdog(): void {
         return;
       }
       if (m.type === "lost" && m.sessionId && m.ownerToken) {
-        handleOwnershipLoss(m.sessionId, m.ownerToken);
+        void handleOwnershipLoss(m.sessionId, m.ownerToken);
       }
     });
     spawned.on("error", (err) => {

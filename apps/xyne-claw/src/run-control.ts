@@ -17,6 +17,9 @@
  * session nobody owns can keep answering `not_running` — that answer is
  * claw-auth's stale-row janitor signal.
  *
+ * Other services share this Redis, so a message is signed with the runtime's key
+ * and anything else on the channel is ignored.
+ *
  * Fail-open everywhere: a control-plane outage must never throw into a route.
  */
 
@@ -25,22 +28,14 @@ import { createLogger } from "./logger.js";
 import { redisConnectionOptions } from "./redis.js";
 import { metric } from "./metrics.js";
 import { ownershipClient, podName } from "./run-ownership.js";
+import { readPodRecord, signPodRecord } from "./service-assertion.js";
 
 const clog = createLogger("run-control");
 
 export const RUN_CONTROL_CHANNEL = "claw:run-control";
-export const RUN_CONTROL_MAX_AGE_MS = 60_000;
+const RUN_CONTROL_LIFETIME_SECONDS = 60;
 
 export type RunControlType = "cancel" | "interrupt";
-
-export interface RunControlMessage {
-  type: RunControlType;
-  sessionId: string;
-  userId?: string;
-  requestedBy?: string;
-  issuedAt: number;
-  origin: string;
-}
 
 export interface RunControlRequest {
   type: RunControlType;
@@ -49,21 +44,22 @@ export interface RunControlRequest {
   requestedBy?: string;
 }
 
-export function parseRunControlMessage(raw: string): RunControlMessage | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  const candidate = parsed as Record<string, unknown>;
+export interface RunControlMessage extends RunControlRequest {
+  origin: string;
+}
+
+export function signRunControl(req: RunControlRequest): string {
+  return signPodRecord("xyne-run-control+jwt", { ...req, origin: podName() }, RUN_CONTROL_LIFETIME_SECONDS);
+}
+
+/** What another pod signed, or null for anything else and for a message that is too old. */
+export function readRunControl(raw: string): RunControlMessage | null {
+  const candidate = readPodRecord("xyne-run-control+jwt", raw);
+  if (!candidate) return null;
   const type = candidate["type"];
   if (type !== "cancel" && type !== "interrupt") return null;
   const sessionId = candidate["sessionId"];
   if (typeof sessionId !== "string" || !sessionId) return null;
-  const issuedAt = candidate["issuedAt"];
-  if (typeof issuedAt !== "number" || !Number.isFinite(issuedAt)) return null;
   const origin = candidate["origin"];
   if (typeof origin !== "string" || !origin) return null;
   const userId = candidate["userId"];
@@ -71,15 +67,10 @@ export function parseRunControlMessage(raw: string): RunControlMessage | null {
   return {
     type,
     sessionId,
-    issuedAt,
     origin,
     ...(typeof userId === "string" && userId ? { userId } : {}),
     ...(typeof requestedBy === "string" && requestedBy ? { requestedBy } : {}),
   };
-}
-
-export function isFreshRunControlMessage(msg: RunControlMessage, nowMs = Date.now()): boolean {
-  return nowMs - msg.issuedAt <= RUN_CONTROL_MAX_AGE_MS;
 }
 
 export type RunControlApplier = (msg: RunControlMessage) => boolean;
@@ -90,20 +81,16 @@ export function registerRunControlApplier(fn: RunControlApplier | null): void {
   applier = fn;
 }
 
-export type RunControlOutcome = "invalid" | "stale" | "not_local" | "applied";
+export type RunControlOutcome = "invalid" | "not_local" | "applied";
 
 export function handleRunControlMessage(
   raw: string,
-  deps: { apply?: RunControlApplier | null; now?: number } = {},
+  deps: { apply?: RunControlApplier | null } = {},
 ): RunControlOutcome {
-  const msg = parseRunControlMessage(raw);
+  const msg = readRunControl(raw);
   if (!msg) {
-    clog.warn(`[run-control] ignoring unparseable message: ${raw.slice(0, 200)}`);
+    clog.warn("[run-control] ignoring a message no pod signed, or one that is too old");
     return "invalid";
-  }
-  if (!isFreshRunControlMessage(msg, deps.now ?? Date.now())) {
-    clog.warn(`[run-control] ignoring stale ${msg.type} session=${msg.sessionId} from=${msg.origin}`);
-    return "stale";
   }
   const apply = deps.apply === undefined ? applier : deps.apply;
   if (!apply || !apply(msg)) return "not_local";
@@ -115,16 +102,8 @@ export function handleRunControlMessage(
 export async function publishRunControl(req: RunControlRequest): Promise<boolean> {
   const c = ownershipClient();
   if (!c) return false;
-  const msg: RunControlMessage = {
-    type: req.type,
-    sessionId: req.sessionId,
-    ...(req.userId ? { userId: req.userId } : {}),
-    ...(req.requestedBy ? { requestedBy: req.requestedBy } : {}),
-    issuedAt: Date.now(),
-    origin: podName(),
-  };
   try {
-    await c.publish(RUN_CONTROL_CHANNEL, JSON.stringify(msg));
+    await c.publish(RUN_CONTROL_CHANNEL, signRunControl(req));
     return true;
   } catch (err) {
     clog.warn(
