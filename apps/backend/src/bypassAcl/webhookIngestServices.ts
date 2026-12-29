@@ -5,6 +5,7 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import type { BitbucketWebhookService } from '@/services/bitbucketWebhookService';
 import type { BitbucketWebhookEnvelope } from '@/types/bitbucketWebhook';
 import type { GitHubWebhookService } from '@/services/githubWebhookService';
+import { runWithScopeParent } from '@/services/scopeContext';
 
 /**
  * Relocated from integrations/routes/external-source-sync.ts's sync route. Unauthenticated
@@ -21,7 +22,11 @@ export function ingestExternalSource(
     'external source ingest: unauthenticated webhook, workspace resolved from the source row itself',
     'external-source-ingest',
     workspaceId,
-    () => externalSourceCore.ingest(...args),
+    // No user token: what is ingested is for the source it came in on, when that is known.
+    () => {
+      const source = args[3];
+      return source ? runWithScopeParent({ kind: 'source', id: source.id }, () => externalSourceCore.ingest(...args)) : externalSourceCore.ingest(...args);
+    },
   );
 }
 

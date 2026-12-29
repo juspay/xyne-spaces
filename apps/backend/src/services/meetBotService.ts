@@ -7,13 +7,10 @@ import {
   createMeetBotCarrier,
   findCalendarCopiesOfMeeting,
   findCalendarMeetByExternalId,
-  findCalendarMeetsStarting,
   findLiveMeetBotCarrierForMeeting,
   findMeetBotCarrier,
   findMeetBotCarrierByExternalId,
   findMeetLinkCalls,
-  findClosedCarriersWithLiveBot,
-  findOpenMeetBotCarriers,
   findUserEmails,
   findXyneAutomaticUserId,
   meetBotCallCredentials,
@@ -32,6 +29,7 @@ import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource'
 import { callEncryptionService, type SealedCallKey } from '@/services/callEncryptionService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { logger } from '@/utils/logger';
+import { runWithScopeParent } from '@/services/scopeContext';
 
 /**
  * Xyne Automatic, the Meet bot (apps/meet-bot), as the source of Google Meet transcripts.
@@ -105,7 +103,7 @@ export class MeetBotError extends Error {
 }
 
 /**
- * One job of the minute's pass, for one Call named by its room name (Call.externalId): send the
+ * One per-Call job, for one Call named by its room name (Call.externalId): send the
  * bot to a calendar meet (`auto-join`), or finish a carrier the bot lost (`lost`) or left
  * closed without saying so (`closed`).
  */
@@ -113,11 +111,6 @@ export interface MeetBotJob {
   action: 'auto-join' | 'lost' | 'closed';
   callId: string;
   workspaceId: string;
-}
-
-function job(action: MeetBotJob['action'], call: { id: string; externalId: string; workspaceId: string | null }): MeetBotJob {
-  if (!call.workspaceId) throw new Error(`Call ${call.id} has no workspace`);
-  return { action, callId: call.externalId, workspaceId: call.workspaceId };
 }
 
 /** Send the bot this long before the start, so it is in the lobby when people arrive. */
@@ -130,16 +123,12 @@ export const MANUAL_SEND_LEAD_MS = 15 * 60_000;
 const DEFAULT_MEETING_MS = 4 * 60 * 60_000;
 /** Longer calendar blocks with a Meet link (all-day, multi-day) are not meetings to join. */
 const MAX_MEETING_MS = 12 * 60 * 60_000;
-/** Dispatch failures a later pass may retry: no bot ever went into the meeting. */
+/** Dispatch failures a later job may retry: no bot ever went into the meeting. */
 const RETRYABLE_REASONS = new Set(['bot_busy', 'bot_unreachable']);
-/** The bot reports within seconds of a session starting; past this a silent one is lost. */
-const LOST_AFTER_MS = 3 * 60_000;
 /** Meetings one person can have the bot in by link at once (the bot runs only a few Chromes). */
 const MAX_LIVE_LINK_SENDS_PER_USER = 2;
 /** For a link send, the sender's calendar event of that meeting is looked for this far either side of now. */
 const LINK_EVENT_WINDOW_MS = 12 * 60 * 60_000;
-/** How far back the sweep looks for carriers closed while their bot still looked live. */
-const CLOSED_SWEEP_MS = 24 * 60 * 60_000;
 /** Bot participants' LiveKit identities. Never `agent-…`: the note-taker pipeline skips those. */
 const BOT_IDENTITY_PREFIX = 'meet-bot-';
 const DEFAULT_PARTICIPANT_NAME = 'Google Meet';
@@ -497,38 +486,9 @@ class MeetBotService {
     return publicState(meetBotOf(latest ?? carrier)!);
   }
 
-  // ── The pass (queues/meetBotQueue.ts) ──
+  // ── The per-Call jobs (queues/meetBotQueue.ts) ──
 
-  /**
-   * One pass's work, one job per Call (by its room name, Call.externalId): the calendar meets to
-   * send the bot to, and the carriers it may have lost or left without saying so. Only reads: the
-   * pass (in the API) queues each job from its Call's workspace, and the job does the work.
-   */
-  async planPass(now = new Date()): Promise<MeetBotJob[]> {
-    if (!this.enabled) return [];
-    const jobs: MeetBotJob[] = [];
-    try {
-      jobs.push(...(await this.autoJoinCandidates(now)).map((call) => job('auto-join', call)));
-    } catch (error) {
-      logger.error('[MEET-BOT] auto_join_pass_failed', { error });
-    }
-    try {
-      for (const carrier of await findOpenMeetBotCarriers(new Date(now.getTime() - LOST_AFTER_MS))) {
-        const meetBot = meetBotOf(carrier);
-        if (meetBot && !isTerminal(meetBot.status)) jobs.push(job('lost', carrier));
-      }
-      // Carriers already closed by the note-taker pipeline while the bot never said it was
-      // done: without this the senders' own Calls would stay live.
-      for (const carrier of await findClosedCarriersWithLiveBot(new Date(now.getTime() - CLOSED_SWEEP_MS))) {
-        jobs.push(job('closed', carrier));
-      }
-    } catch (error) {
-      logger.error('[MEET-BOT] sweep_failed', { error });
-    }
-    return jobs;
-  }
-
-  /** One job of the pass, for its Call: re-read, so a job that waited acts on the Call as it is now. */
+  /** One job, for its Call: re-read, so a job that waited acts on the Call as it is now. */
   async runJob({ action, callId, workspaceId }: MeetBotJob, now = new Date()): Promise<void> {
     if (!this.enabled) return;
     if (action === 'auto-join') {
@@ -550,29 +510,6 @@ class MeetBotService {
     await this.sweepLost(carrier);
   }
 
-  /** The calendar meets about to start that the bot should go to: one per occurrence, for people who opted in. */
-  private async autoJoinCandidates(now: Date): Promise<MeetBotCalendarCall[]> {
-    const starting = await findCalendarMeetsStarting(
-      new Date(now.getTime() - AUTO_JOIN_LATE_MS),
-      new Date(now.getTime() + AUTO_JOIN_LEAD_MS),
-    );
-    const candidates = starting.filter((call) => isAutoJoinCandidate(call, now));
-    if (candidates.length === 0) return [];
-    const optedIn = await findMeetTranscriptUserIds([...new Set(candidates.map((call) => call.createdByUserId))]);
-
-    // One bot per occurrence, however many attendees opted in.
-    const byOccurrence = new Map<string, MeetBotCalendarCall>();
-    // The organizer's own event first: its invite list is the meeting's, not an invitee's view of it.
-    const ordered = [...candidates].sort((a, b) => Number(isOrganizerCopy(b)) - Number(isOrganizerCopy(a)));
-    for (const call of ordered) {
-      if (!optedIn.has(call.createdByUserId)) continue;
-      const occurrence = occurrenceOf(call)!;
-      const key = `${occurrence.workspaceId}:${occurrence.meetCode}:${occurrence.startsAt.toISOString()}`;
-      if (!byOccurrence.has(key)) byOccurrence.set(key, call);
-    }
-    return [...byOccurrence.values()];
-  }
-
   /** Ends a carrier whose bot no longer has the session (bot restarted or crashed mid-meeting). */
   private async sweepLost(carrier: DbCall): Promise<void> {
     const meetBot = meetBotOf(carrier);
@@ -588,7 +525,7 @@ class MeetBotService {
       await this.finish(carrier, reported, reported === 'failed' ? 'bot_lost' : null);
       return;
     }
-    // Bot unreachable: leave it be, a later pass will know more.
+    // Bot unreachable: leave it be, a later job will know more.
     if (response?.status !== 404) return;
     logger.warn('[MEET-BOT] session_lost', { callId: carrier.externalId, status: meetBot.status });
     await this.finish(carrier, 'failed', 'bot_lost');
@@ -792,23 +729,26 @@ class MeetBotService {
     speaker: { key: string; name: string } | undefined,
     keyRequest: { publicKey: string; transitKeyVersion?: number },
   ): Promise<{ livekitUrl: string; token: string; encrypted: true; encryptedKey?: string; sealedKey?: SealedCallKey }> {
-    const meetBot = meetBotOf(carrier)!;
-    if (!LIVE_CARRIER.includes(carrier.status as CallStatus) || isTerminal(meetBot.status)) {
-      throw new MeetBotError(409, 'session_over', 'This session is over');
-    }
-    if (!callEncryptionService.isUsableAgentPublicKey(keyRequest.publicKey)) {
-      throw new MeetBotError(400, 'bad_public_key', 'publicKey must be a 32-byte X25519 key');
-    }
-    const key = await this.callKey(carrier, keyRequest);
-    if (!meetBot.roomCreated) await this.createRoom(carrier);
-    const token = await livekitService.generateAccessToken({
-      userIdentity: botIdentity(speaker?.key ?? null),
-      roomName: carrier.externalId,
-      userName: speakerName(speaker?.name),
-      ttl: BOT_TOKEN_TTL,
-      workspaceId: carrier.workspaceId ?? undefined,
+    // The bot's request carries no user's token: everything done for it is for the carrier's call.
+    return runWithScopeParent({ kind: 'call', id: carrier.externalId }, async () => {
+      const meetBot = meetBotOf(carrier)!;
+      if (!LIVE_CARRIER.includes(carrier.status as CallStatus) || isTerminal(meetBot.status)) {
+        throw new MeetBotError(409, 'session_over', 'This session is over');
+      }
+      if (!callEncryptionService.isUsableAgentPublicKey(keyRequest.publicKey)) {
+        throw new MeetBotError(400, 'bad_public_key', 'publicKey must be a 32-byte X25519 key');
+      }
+      const key = await this.callKey(carrier, keyRequest);
+      if (!meetBot.roomCreated) await this.createRoom(carrier);
+      const token = await livekitService.generateAccessToken({
+        userIdentity: botIdentity(speaker?.key ?? null),
+        roomName: carrier.externalId,
+        userName: speakerName(speaker?.name),
+        ttl: BOT_TOKEN_TTL,
+        workspaceId: carrier.workspaceId ?? undefined,
+      });
+      return { livekitUrl: livekitService.getServerUrl(), token, encrypted: true as const, ...key };
     });
-    return { livekitUrl: livekitService.getServerUrl(), token, encrypted: true, ...key };
   }
 
   /** The call key for the bot, as `livekitCredentials` describes; refuses rather than answer without one. */

@@ -13,13 +13,14 @@
  *   The token travels in the job's data (`__scope`), with the parent it is for (`__parent`).
  * - Running (`process`): both are taken out of the job's data, a job is refused without a token,
  *   with one that does not verify (TOKEN_SIGNING_KEY's public half, or TOKEN_VERIFY_KEY in a worker) or with one
- *   for another parent, and the handler runs inside `runWithJobScope`, so internal service calls made by the job
- *   send its token. The token's `wid` is the only workspace the handler may open a DB scope for
+ *   for another parent than `__parent`, or when the data's own parent (`parentOf`) is not `__parent`; the
+ *   handler runs inside `runWithJobScope`, so internal service calls made by the job send its token. The token's `wid` is the only workspace the handler may open a DB scope for
  *   (database/tenant/jobWorkspace.ts), except inside asSystem.
  *
  * A queue missing from the registry is refused.
  */
 import Bull from 'bull';
+import pLimit from 'p-limit';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { runWithJobWorkspace } from '@/database/tenant/jobWorkspace';
 import {
@@ -41,6 +42,9 @@ import { logger } from '@/utils/logger';
 export const JOB_SCOPE_FIELD = '__scope';
 /** Where the parent the token is for travels in its data (`kind:id`). */
 export const JOB_PARENT_FIELD = '__parent';
+
+/** How many jobs of one addBulk get their token at once. */
+const ADD_BULK_CONCURRENCY = 8;
 
 export class JobScopeRefused extends Error {
   constructor(message: string) {
@@ -172,6 +176,16 @@ function scopeOf(queue: string, job: Bull.Job): RunScope | JobScopeRefused {
   if (!tokenParent || !parent || formatParent(tokenParent) !== parent) {
     return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: its scope token is for another parent than ${parent ?? 'none'}`);
   }
+  // The data must still name that parent: a token copied onto another job's data does not carry over.
+  let named: string;
+  try {
+    named = formatParent(def.parentOf(job.data));
+  } catch (error) {
+    return new JobScopeRefused(`Job ${String(job.id)} on ${queue} names no parent record: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (named !== parent) {
+    return new JobScopeRefused(`Job ${String(job.id)} on ${queue}: its data is for ${named}, its scope token for ${parent}`);
+  }
   // An org token (org-wide work) has no `wid`: the job runs with no workspace pin.
   return { token, queue, parent: tokenParent, workspaceId: claims.wid };
 }
@@ -219,7 +233,9 @@ export function installJobScopeHooks(): void {
   };
 
   proto.addBulk = function (this: QueueProto, jobs) {
-    return Promise.all(jobs.map(async (j) => ({ ...j, data: await withToken(this.name, j.data) }))).then((tokened) => addBulk.call(this, tokened));
+    // A few tokens at a time: each may look its parent up in the DB, or ask the backend to derive one.
+    const limit = pLimit(ADD_BULK_CONCURRENCY);
+    return Promise.all(jobs.map((j) => limit(async () => ({ ...j, data: await withToken(this.name, j.data) })))).then((tokened) => addBulk.call(this, tokened));
   };
 
   proto.process = function (this: QueueProto, ...args: unknown[]) {

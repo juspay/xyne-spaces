@@ -8,12 +8,64 @@ export const DERIVE_SCOPE_TOKEN_PATH = '/internal/scope-token/derive';
 const DERIVE_TIMEOUT_MS = 10_000;
 
 /**
- * A scope token for `parent`, derived by the backend from `runningToken` (the scope token of the job being run):
- * for a worker, which holds no signing key, queuing a job for another record than its own. The backend checks
- * that `parent` is in the running token's workspace. Called with the internal service key (`x-s2s-key`,
- * INTERNAL_S2S_KEY) at BACKEND_URL. Throws when the backend refuses or cannot be reached.
+ * Derived tokens kept, least recently used dropped first. A scope token has no expiry, so the same running token
+ * and child always derive the same answer: a hit never has to be checked again.
  */
-export async function deriveScopeToken(runningToken: string, parent: Parent): Promise<string> {
+const MAX_CACHED = 5_000;
+
+const derived = new Map<string, string>();
+/** Requests on the way, so concurrent calls for the same child share one. */
+const inFlight = new Map<string, Promise<string>>();
+
+const keyOf = (runningToken: string, parent: Parent): string => `${formatParent(parent)}\n${runningToken}`;
+
+function remember(key: string, token: string): void {
+  derived.delete(key);
+  derived.set(key, token);
+  if (derived.size > MAX_CACHED) {
+    const oldest = derived.keys().next().value;
+    if (oldest !== undefined) derived.delete(oldest);
+  }
+}
+
+/** The token already derived from `runningToken` for `parent`, if any (no request is made). */
+export function cachedDerivedScopeToken(runningToken: string, parent: Parent): string | undefined {
+  const key = keyOf(runningToken, parent);
+  const token = derived.get(key);
+  if (token !== undefined) remember(key, token);
+  return token;
+}
+
+/**
+ * A scope token for `parent`, derived by the backend from `runningToken` (the scope token of the job being run):
+ * for a worker, which holds no signing key, queuing a job for (or calling a service about) another record than its
+ * own. The backend checks that `parent` is in the running token's workspace. Called with the internal service key
+ * (`x-s2s-key`, INTERNAL_S2S_KEY) at BACKEND_URL. Answers are cached, and concurrent calls for the same token and
+ * parent share one request. Throws when the backend refuses or cannot be reached (nothing is cached then).
+ */
+export function deriveScopeToken(runningToken: string, parent: Parent): Promise<string> {
+  const cached = cachedDerivedScopeToken(runningToken, parent);
+  if (cached !== undefined) return Promise.resolve(cached);
+  const key = keyOf(runningToken, parent);
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const request = requestDerivedToken(runningToken, parent)
+    .then((token) => {
+      remember(key, token);
+      return token;
+    })
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
+  return request;
+}
+
+/** Empties the cache (tests). */
+export function clearDerivedScopeTokens(): void {
+  derived.clear();
+  inFlight.clear();
+}
+
+async function requestDerivedToken(runningToken: string, parent: Parent): Promise<string> {
   const url = `${config.backendUrl.replace(/\/$/, '')}${DERIVE_SCOPE_TOKEN_PATH}`;
   const response = await fetch(url, {
     method: 'POST',

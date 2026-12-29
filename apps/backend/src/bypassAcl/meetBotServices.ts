@@ -7,7 +7,6 @@ import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-
 import { inWorkspace } from './base';
 import { pinCallEncryptionKeyVersion } from './callServices';
 import { callEncryptionService } from '@/services/callEncryptionService';
-import { forEachWorkspace } from './tenantUtils';
 
 /**
  * Database access for the Xyne Automatic Meet bot (services/meetBotService.ts) that the table
@@ -17,8 +16,8 @@ import { forEachWorkspace } from './tenantUtils';
  *
  * Every query runs in one workspace's scope (inWorkspace): the per-user ACLs are skipped, the
  * workspace boundary is not, so a query can't reach another tenant even if its own filter
- * were wrong. The worker's sweeps go one workspace at a time (forEachWorkspace). Nothing here
- * runs as system: a bot callback's workspace comes from its callback token.
+ * were wrong. Nothing here runs as system: a bot callback's workspace comes from its callback
+ * token.
  *
  * Each meeting the bot attends has one carrier Call (callOrigin MEET_BOT, callType
  * HEADLESS) owned by the workspace's Xyne Automatic bot user: its LiveKit room carries the
@@ -69,27 +68,7 @@ function workspaceOf(call: { id: string; workspaceId: string | null }): string {
   return call.workspaceId;
 }
 
-/** Synced Google Calendar events with a Meet link that start between `from` and `to`, in every workspace. */
-export async function findCalendarMeetsStarting(from: Date, to: Date): Promise<MeetBotCalendarCall[]> {
-  const perWorkspace = await forEachWorkspace(
-    ['Call'],
-    'meet bot worker: synced Google Calendar meetings about to start, one workspace at a time',
-    MEET_BOT_ACTOR,
-    async () =>
-      await db.call.findMany({
-        where: {
-          callOrigin: CallOrigin.GOOGLE_CALENDAR,
-          status: CallStatus.SCHEDULED,
-          roomLink: { contains: 'meet.google.com/' },
-          startsAt: { gte: from, lte: to },
-        },
-        select: CALENDAR_CALL_FIELDS,
-      }),
-  );
-  return perWorkspace.flat();
-}
-
-/** A synced Google Calendar meet by its external id, in its workspace: the pass's auto-join job re-reads it. */
+/** A synced Google Calendar meet by its external id, in its workspace: the auto-join job re-reads it. */
 export function findCalendarMeetByExternalId(externalId: string, workspaceId: string): Promise<MeetBotCalendarCall | null> {
   return inWorkspace(
     ['Call'],
@@ -250,52 +229,6 @@ export function findMeetBotCarrierByExternalId(externalId: string, workspaceId: 
     botScope(workspaceId),
     async () => await db.call.findFirst({ where: { externalId, workspaceId, callOrigin: CallOrigin.MEET_BOT } }),
   );
-}
-
-/** Carrier Calls the bot may still be working on, started before `before`, in every workspace. */
-export async function findOpenMeetBotCarriers(before: Date): Promise<DbCall[]> {
-  const perWorkspace = await forEachWorkspace(
-    ['Call'],
-    'meet bot worker: carrier calls whose bot may have been lost, one workspace at a time',
-    MEET_BOT_ACTOR,
-    async () =>
-      await db.call.findMany({
-        where: {
-          callOrigin: CallOrigin.MEET_BOT,
-          status: { in: [CallStatus.PENDING, CallStatus.ACTIVE] },
-          createdAt: { lt: before },
-        },
-        take: 100,
-      }),
-  );
-  return perWorkspace.flat();
-}
-
-/**
- * Carrier Calls that are closed (the note-taker pipeline ends them when the bot leaves the
- * room) while the bot's own state never reached ended or failed: the bot stopped without
- * saying so (crashed, restarted). Only recent ones, since `since`, in every workspace.
- */
-export async function findClosedCarriersWithLiveBot(since: Date): Promise<DbCall[]> {
-  const perWorkspace = await forEachWorkspace(
-    ['Call'],
-    'meet bot worker: finishes the bot state of carriers closed without it, one workspace at a time',
-    MEET_BOT_ACTOR,
-    async () =>
-      await db.call.findMany({
-        where: {
-          callOrigin: CallOrigin.MEET_BOT,
-          status: { in: [CallStatus.ENDED, CallStatus.CANCELLED] },
-          createdAt: { gte: since },
-          AND: [
-            { NOT: { metadata: { path: ['meetBot', 'status'], equals: 'ended' } } },
-            { NOT: { metadata: { path: ['meetBot', 'status'], equals: 'failed' } } },
-          ],
-        },
-        take: 100,
-      }),
-  );
-  return perWorkspace.flat();
 }
 
 export function createMeetBotCarrier(data: {

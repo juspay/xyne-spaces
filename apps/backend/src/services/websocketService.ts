@@ -41,13 +41,15 @@ import type { Parent } from '@/services/scopeParent';
 
 /**
  * The record a pushed payload is about, which the internal calls made for its recipients name (their scope token's
- * parent): the message it carries (`messageId`), else its conversation. Undefined when it names neither.
+ * parent): the message it carries (`messageId`), else its conversation. Either may sit on a nested `message`
+ * (apps/core/ephemeralDelivery.ts). Undefined when it names neither.
  */
 function pushedRecord(data: unknown): Parent | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
-  const { messageId, conversationId } = data as { messageId?: unknown; conversationId?: unknown };
-  if (typeof messageId === 'string' && messageId) return { kind: 'message', id: messageId };
-  if (typeof conversationId === 'string' && conversationId) return { kind: 'conversation', id: conversationId };
+  const { messageId, conversationId, message } = data as { messageId?: unknown; conversationId?: unknown; message?: unknown };
+  const nested = (typeof message === 'object' && message !== null ? message : {}) as { messageId?: unknown; conversationId?: unknown };
+  for (const id of [messageId, nested.messageId]) if (typeof id === 'string' && id) return { kind: 'message', id };
+  for (const id of [conversationId, nested.conversationId]) if (typeof id === 'string' && id) return { kind: 'conversation', id };
   return undefined;
 }
 

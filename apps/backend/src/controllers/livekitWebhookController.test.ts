@@ -62,11 +62,19 @@ describe('LiveKit webhook signatures', () => {
     expect(mockHandle).not.toHaveBeenCalled();
   });
 
-  it('neither checks nor handles an event whose room is no call', async () => {
+  it('neither checks nor handles an event whose room is no call, and answers as for a bad signature', async () => {
+    mockVerify.mockResolvedValue(false);
+    const forged = await post('forged');
     mockResolveWorkspace.mockResolvedValue(null);
-    expect((await post('jwt')).status).toBe(200);
-    expect(mockVerify).not.toHaveBeenCalled();
+    expect(await post('jwt')).toEqual(forged);
+    expect(mockVerify).toHaveBeenCalledTimes(1);
     expect(mockHandle).not.toHaveBeenCalled();
+  });
+
+  it('refuses an event with no authorization header before looking up its room', async () => {
+    expect((await post(undefined)).status).toBe(400);
+    expect(mockResolveWorkspace).not.toHaveBeenCalled();
+    expect(mockVerify).not.toHaveBeenCalled();
   });
 
   it("does not take an event signed with what this process holds: only the gateway's word counts", async () => {

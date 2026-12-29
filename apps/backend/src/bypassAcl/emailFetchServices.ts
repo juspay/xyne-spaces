@@ -9,6 +9,7 @@ import { emailService } from '@/services/emailService';
 import type { DbExternalSource } from '@/database/db';
 import type { ExternalSourceAdapter, RefetchOptions } from '@/integrations/core/types';
 import type { EmailClassificationWorker } from '@/workers/emailClassificationWorker';
+import { runWithScopeParent } from '@/services/scopeContext';
 
 const EMAIL_FETCH_TABLES = ['Conversation', 'Email', 'ExternalMessage', 'ExternalSource', 'Ticket', 'TicketActivity'] as const;
 
@@ -170,7 +171,8 @@ export function clearAutoDraftGeneratingFromCallback(workspaceId: string, conver
     'auto-draft callback: service-authenticated callback has no user session, scope opened off the channel\'s workspaceId',
     'autodraft-callback',
     workspaceId,
-    () => emailService.clearAutoDraftGenerating(conversationId),
+    // No user token: the change is for the conversation the draft was for.
+    () => runWithScopeParent({ kind: 'conversation', id: conversationId }, () => emailService.clearAutoDraftGenerating(conversationId)),
   );
 }
 
@@ -187,7 +189,7 @@ export function persistAutoDraftFromCallback(
     'auto-draft callback: service-authenticated callback has no user session, scope opened off the channel\'s workspaceId',
     'autodraft-callback',
     workspaceId,
-    () => emailService.persistAutoDraft(params),
+    () => runWithScopeParent({ kind: 'conversation', id: params.conversationId }, () => emailService.persistAutoDraft(params)),
   );
 }
 

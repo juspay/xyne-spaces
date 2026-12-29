@@ -38,7 +38,12 @@ func newServices(backend, media, gateway, encryption service) *services {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = 256
 	transport.IdleConnTimeout = 30 * time.Second // connections move to new pods as they appear
-	return &services{http: &http.Client{Transport: transport}, backend: backend, media: media, gateway: gateway, encryption: encryption}
+	// A redirect is never followed: it would carry the request's keys and tokens to wherever it points.
+	client := &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &services{http: client, backend: backend, media: media, gateway: gateway, encryption: encryption}
 }
 
 // session is what the backend and the encryption service give for one call.
@@ -277,7 +282,7 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 	}
 	if to.signer != nil {
 		// Signed per attempt: each assertion is used once.
-		assertion, err := to.signer.sign(http.MethodPost, req.URL.Path, body, time.Now())
+		assertion, err := to.signer.sign(http.MethodPost, req.URL.Path, body, to.scope, time.Now())
 		if err != nil {
 			return err
 		}

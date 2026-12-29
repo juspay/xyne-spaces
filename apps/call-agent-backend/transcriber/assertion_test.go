@@ -39,7 +39,7 @@ func TestAnAssertionNamesTheRequestAndVerifiesWithTheKey(t *testing.T) {
 	s := testSigner(t)
 	body := []byte(`{"enabled":true}`)
 	now := time.Unix(1_700_000_000, 0)
-	token, err := s.sign("post", "/internal/encryption/transcription/state", body, now)
+	token, err := s.sign("post", "/internal/encryption/transcription/state", body, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,9 +67,30 @@ func TestAnAssertionNamesTheRequestAndVerifiesWithTheKey(t *testing.T) {
 	if !ecdsa.Verify(&s.key.PublicKey, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
 		t.Fatal("the signature does not verify")
 	}
-	again, _ := s.sign("POST", "/internal/encryption/transcription/state", body, now)
+	again, _ := s.sign("POST", "/internal/encryption/transcription/state", body, "", now)
 	if again == token {
 		t.Fatal("two assertions share a jti")
+	}
+}
+
+func TestAnAssertionCarriesTheHashOfTheScopeTokenSent(t *testing.T) {
+	t.Parallel()
+	s := testSigner(t)
+	claimsOf := func(scopeToken string) map[string]any {
+		token, err := s.sign("POST", "/internal/encryption/transcription/state", []byte(`{}`), scopeToken, time.Unix(1_700_000_000, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var claims map[string]any
+		decode(t, strings.Split(token, ".")[1], &claims)
+		return claims
+	}
+	// SHA-256("abc"), base64url without padding.
+	if got := claimsOf("abc")["sth"]; got != "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0" {
+		t.Fatalf("sth %v", got)
+	}
+	if _, ok := claimsOf("")["sth"]; ok {
+		t.Fatal("an assertion for a request with no scope token carries sth")
 	}
 }
 

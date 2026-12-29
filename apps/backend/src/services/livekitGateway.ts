@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { TwirpError } from 'livekit-server-sdk';
 import { jsonMergeTemplate, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { config } from '@/config/env';
-import { sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
+import { livekitRoomOf, sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
 import { answerFact, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 import type { LivekitOperation } from '@/services/encryption/types';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
@@ -165,10 +165,15 @@ async function callLiveKit(service: string, method: string, data: unknown, timeo
 
 class GatewayRpc implements LiveKitRpc {
   async request(service: string, method: string, data: unknown, _headers: Record<string, string>, timeout = DEFAULT_TIMEOUT_SECONDS): Promise<unknown> {
-    const answer = await callLiveKit(service, method, data, timeout);
-    const read = READS[`${service}/${method}`];
-    if (!read) return {};
-    return defined(read.build(await gatewayAnswerFacts(read.answer, answer, ''), rawOf(answer.body)));
+    // The call and the reading of its answer are both for the call (room) it names, when it names one.
+    const room = livekitRoomOf({ type: 'api', service, method, timeoutSecs: Math.ceil(timeout) }, data);
+    const run = async (): Promise<unknown> => {
+      const answer = await callLiveKit(service, method, data, timeout);
+      const read = READS[`${service}/${method}`];
+      if (!read) return {};
+      return defined(read.build(await gatewayAnswerFacts(read.answer, answer, ''), rawOf(answer.body)));
+    };
+    return room ? runWithScopeParent({ kind: 'call', id: room }, run) : run();
   }
 }
 

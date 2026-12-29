@@ -266,14 +266,15 @@ export async function sendLivekit(
 }
 
 /**
- * The room a LiveKit operation is for: a join token's, or an API call's `room` (or the one room it lists).
- * A room's name is its call's Call.externalId.
+ * The room a LiveKit operation is for: a join token's, or an API call's `room` (CreateRoom's `name`, or the one
+ * room it lists). A room's name is its call's Call.externalId.
  */
-function livekitRoomOf(operation: LivekitOperation, body: unknown): string | undefined {
+export function livekitRoomOf(operation: LivekitOperation, body: unknown): string | undefined {
   if (operation.type === 'join-token') return operation.room;
   if (operation.type !== 'api' || body === null || typeof body !== 'object') return undefined;
-  const { room, names } = body as { room?: unknown; names?: unknown };
+  const { room, name, names } = body as { room?: unknown; name?: unknown; names?: unknown };
   if (typeof room === 'string' && room) return room;
+  if (operation.service === 'RoomService' && operation.method === 'CreateRoom' && typeof name === 'string' && name) return name;
   if (Array.isArray(names) && names.length === 1 && typeof names[0] === 'string' && names[0]) return names[0];
   return undefined;
 }

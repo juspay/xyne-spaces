@@ -39,10 +39,11 @@ export function isChannelParticipantForSocketData(scope: SocketScope, channelId:
     await repositories.channelParticipants.isParticipant(channelId, scope.userId));
 }
 
-/** Analytics events sent over the socket, saved in the socket user's workspace. */
+/** Analytics events sent over the socket, saved in the socket user's workspace, for that user (no request token). */
 export function saveSocketActivityEventData(scope: SocketScope, event: ActivityEventPayload) {
-  return inWorkspace(['UserActivityEvent'], 'websocket activity event: saved for the socket user in their workspace', scope, async () =>
-    await activityTrackingService.saveActivityEvent(event));
+  return runWithScopeParent({ kind: 'user', id: scope.userId }, () =>
+    inWorkspace(['UserActivityEvent'], 'websocket activity event: saved for the socket user in their workspace', scope, async () =>
+      await activityTrackingService.saveActivityEvent(event)));
 }
 
 /**

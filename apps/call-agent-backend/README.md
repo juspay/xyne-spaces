@@ -22,7 +22,8 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
   encryption service. It also gives a token for this call, which `transcript-ready` must carry
   (`x-agent-session`), and a scope token sent as `x-scope-token` with its caption, state and transcript
   requests for this call, for as long as the agent runs (it is not refreshed). Each of those requests is
-  also signed with the agent's own key (`x-service-assertion`). This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
+  also signed with the agent's own key (`x-service-assertion`); the assertion also carries a hash of the
+  scope token sent with the request (`sth`, base64url SHA-256, unpadded). This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
   `TRANSCRIPT_SEALING_ENABLED=true` in the backend; other calls are refused (409) and go untranscribed.
 - **Transcript.** One sealed object (`transcriptions/<call>.sealed`), stored every 5 s while there are new lines. Two agents on one call
   keep each other's lines: a write that loses the race reloads and merges.

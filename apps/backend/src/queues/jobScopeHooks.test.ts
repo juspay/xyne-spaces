@@ -180,6 +180,22 @@ describe('queuing in a worker (no signing key)', () => {
     expect(workspaceOfParent).not.toHaveBeenCalled();
   });
 
+  it('derives at most 8 tokens of one addBulk at a time, in order', async () => {
+    let open = 0;
+    let most = 0;
+    jest.mocked(deriveScopeToken).mockImplementation(async (_running, parent) => {
+      most = Math.max(most, ++open);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      open -= 1;
+      return `derived-${parent.id}`;
+    });
+    const jobs = Array.from({ length: 20 }, (_, i) => ({ data: { conversationId: `c${i + 2}` } }));
+    await runWithJobScope({ token: running, queue: 'x' }, () => queue('notify').addBulk(jobs));
+    expect(most).toBeLessThanOrEqual(8);
+    const sent = originals.addBulk.mock.calls[0][0] as Array<{ data: Record<string, unknown> }>;
+    expect(sent.map((j) => j.data[JOB_SCOPE_FIELD])).toEqual(jobs.map((j) => `derived-${j.data.conversationId}`));
+  });
+
   it("goes by the running token's own parent, not the ambient one", async () => {
     jest.mocked(deriveScopeToken).mockResolvedValue('derived');
     await runWithJobScope({ token: running, queue: 'x', parent: conv('c2') }, () => queue('notify').add({ conversationId: 'c2' }));
@@ -224,6 +240,16 @@ describe('running a job', () => {
     await expect(run({ id: 1, data: { conversationId: 'c2' } })).rejects.toBeInstanceOf(JobScopeRefused);
     await expect(run({ id: 2, data: { conversationId: 'c2', [JOB_SCOPE_FIELD]: token, [JOB_PARENT_FIELD]: 'conversation:c2' } })).rejects.toThrow(/another parent/);
     await expect(run({ id: 3, data: { conversationId: 'c1', [JOB_SCOPE_FIELD]: token } })).rejects.toBeInstanceOf(JobScopeRefused);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("refuses a job whose data names another parent than its token's, or none", async () => {
+    const handler = jest.fn();
+    const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify', parent: conv('c1') });
+    const run = wrap('notify', handler);
+    await expect(run({ id: 1, data: { conversationId: 'c2', [JOB_SCOPE_FIELD]: token, [JOB_PARENT_FIELD]: 'conversation:c1' } })).rejects.toThrow(/its data is for conversation:c2/);
+    const broken = wrap('broken', handler);
+    await expect(broken({ id: 2, data: { [JOB_SCOPE_FIELD]: token, [JOB_PARENT_FIELD]: 'conversation:c1' } })).rejects.toThrow(/names no parent/);
     expect(handler).not.toHaveBeenCalled();
   });
 

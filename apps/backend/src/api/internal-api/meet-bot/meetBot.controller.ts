@@ -2,6 +2,7 @@ import { internalApi } from '@xyne/spec';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { MeetBotError, meetBotService } from '@/services/meetBotService';
 import { logger } from '@/utils/logger';
+import { runWithScopeParent } from '@/services/scopeContext';
 
 // ─── The Xyne Automatic Meet bot's callbacks (/internal/meet-bot/sessions/:sessionId/...) ───
 
@@ -29,11 +30,13 @@ const options = { checks: { meetBotSession } };
 
 /** POST /internal/meet-bot/sessions/:sessionId/status: the bot's progress in the meeting. */
 export const meetBotStatus = controller(internalApi.meetBot.status, options, async ({ body, access }) => {
-  await meetBotService.reportStatus(access.meetBotSession, {
-    status: body.status,
-    ...(body.reason && { reason: body.reason }),
-    ...(body.message && { message: body.message }),
-  });
+  // The bot's request carries no user's token: what its report changes is for the session's call.
+  await runWithScopeParent({ kind: 'call', id: access.meetBotSession.externalId }, () =>
+    meetBotService.reportStatus(access.meetBotSession, {
+      status: body.status,
+      ...(body.reason && { reason: body.reason }),
+      ...(body.message && { message: body.message }),
+    }));
   return { success: true as const };
 });
 

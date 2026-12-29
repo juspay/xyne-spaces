@@ -8,7 +8,7 @@ import { config as appConfig } from '@/config/env';
 import { gatewayTwinsToDek, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { isCanvasChunk } from '@xyne/crypto/canvasBlob';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { scopeHeadersFor, scopeTokenFor } from '@/services/scopeHeaders';
+import { scopeHeadersFor, scopeTokenForAsync } from '@/services/scopeHeaders';
 import { SCOPE_TOKEN_HEADER } from '@/services/encryption/scopeToken';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
@@ -395,7 +395,7 @@ class VespaClient {
     }
     // The orchestrator runs the search with this token: the calls it makes for it (sealing the query for the
     // gateway) carry it.
-    const scope = scopeTokenFor({ workspaceId, parent: workspaceId ? { kind: 'workspace', id: workspaceId } : undefined });
+    const scope = await scopeTokenForAsync({ workspaceId, parent: workspaceId ? { kind: 'workspace', id: workspaceId } : undefined });
     if (scope) {
       headers[SCOPE_TOKEN_HEADER] = scope;
     }

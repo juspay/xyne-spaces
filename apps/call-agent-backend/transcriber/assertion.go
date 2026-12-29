@@ -27,7 +27,7 @@ const (
 )
 
 // signer signs one short-lived assertion per request with this agent's own P-256 key (ES256): it
-// names the method, the path and the exact body, and is used once.
+// names the method, the path, the exact body and the scope token sent with it, and is used once.
 type signer struct {
 	key *ecdsa.PrivateKey
 	kid string
@@ -65,8 +65,10 @@ func keyID(pub *ecdsa.PublicKey) (string, error) {
 	return b64url(sum[:]), nil
 }
 
-// sign answers the assertion for one request: `method` to `path` (no query) with exactly `body`.
-func (s *signer) sign(method, path string, body []byte, now time.Time) (string, error) {
+// sign answers the assertion for one request: `method` to `path` (no query) with exactly `body`,
+// sending `scopeToken` as its `x-scope-token` ("" when it sends none). The assertion also carries a
+// hash of that token (`sth`), so the token can't be sent on under another signature.
+func (s *signer) sign(method, path string, body []byte, scopeToken string, now time.Time) (string, error) {
 	jti := make([]byte, 16)
 	if _, err := rand.Read(jti); err != nil {
 		return "", err
@@ -76,7 +78,7 @@ func (s *signer) sign(method, path string, body []byte, now time.Time) (string, 
 	if err != nil {
 		return "", err
 	}
-	payload, err := json.Marshal(map[string]any{
+	claims := map[string]any{
 		"iss": assertionIssuer,
 		"aud": assertionAud,
 		"iat": now.Unix(),
@@ -85,7 +87,11 @@ func (s *signer) sign(method, path string, body []byte, now time.Time) (string, 
 		"htm": strings.ToUpper(method),
 		"htu": path,
 		"bh":  hex.EncodeToString(bodyHash[:]),
-	})
+	}
+	if scopeToken != "" {
+		claims["sth"] = scopeTokenHash(scopeToken)
+	}
+	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
 	}
@@ -100,6 +106,12 @@ func (s *signer) sign(method, path string, body []byte, now time.Time) (string, 
 	r.FillBytes(sig[:32])
 	sv.FillBytes(sig[32:])
 	return input + "." + b64url(sig), nil
+}
+
+// scopeTokenHash is `sth`: base64url (no padding) of SHA-256 over the exact `x-scope-token` value.
+func scopeTokenHash(scopeToken string) string {
+	sum := sha256.Sum256([]byte(scopeToken))
+	return b64url(sum[:])
 }
 
 func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
