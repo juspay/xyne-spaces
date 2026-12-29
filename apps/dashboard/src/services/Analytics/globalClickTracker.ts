@@ -168,7 +168,7 @@ class GlobalClickTracker {
     // shows the real value.
     if (
       element.closest('[data-pii-chip]') ||
-      element.querySelector('[data-pii-chip], [data-dlp-token]')
+      element.querySelector('[data-pii-chip], [data-dlp-chip], [data-dlp-token]')
     ) {
       return 'HIDDEN_VALUE';
     }

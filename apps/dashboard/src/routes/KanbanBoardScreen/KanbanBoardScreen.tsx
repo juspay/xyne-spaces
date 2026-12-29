@@ -1,4 +1,5 @@
-import { containsDlpToken, stripDlpTokens } from '@xyne/shared';
+import { stripDlpTokens, toFingerprintFilterValue } from '@xyne/shared';
+import { canSeedGroupValue, hiddenValueGroupName, isTextHashGroupKey } from './kanbanHiddenValues';
 import { TextWithPiiChips } from '../../components/ui/PiiChip';
 import React, { useState, useMemo, useCallback, useEffect, useRef, useDeferredValue } from 'react';
 import {
@@ -507,6 +508,18 @@ function projectIdsForBoardSelection(
 // Bucket for tickets with no merchant link when grouping by Merchant ID.
 // Mirrors the backend's NO_MERCHANT_GROUP in services/tickets/kanbanCountsService.ts.
 const NO_MERCHANT_GROUP = 'No Merchant';
+
+type GroupKeyAndName = { key: string; displayName: string };
+const isHiddenValueGroup = (group: GroupKeyAndName): boolean =>
+  hiddenValueGroupName(group.key, group.displayName) !== null;
+/** The key a group's page is fetched with: a hidden-value group's fingerprint goes as `fp…`. */
+const pageGroupKeyOf = (group: GroupKeyAndName): string =>
+  isHiddenValueGroup(group) && isTextHashGroupKey(group.key)
+    ? toFingerprintFilterValue(group.key)
+    : group.key;
+/** The key sent with a tracked click: a hidden-value group is not named. */
+const trackedGroupKeyOf = (group: GroupKeyAndName): string =>
+  isHiddenValueGroup(group) ? 'HIDDEN_VALUE' : group.key;
 
 // Stable identity for the empty case: a fresh [] would re-key every query that takes it.
 const EMPTY_FIELD_IDS: string[] = [];
@@ -3925,7 +3938,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
           ? group.displayName
           : group.key;
       // A group named by a hidden value cannot seed a new ticket: its token belongs to another row.
-      const seedsGroupValue = !containsDlpToken(String(formFieldGroupValue ?? ''));
+      const seedsGroupValue = canSeedGroupValue(group.key, formFieldGroupValue);
       setCreateTicketSeed({
         ...viewCreateTicketSeed,
         status: groupStatus ?? column.status,
@@ -4232,6 +4245,8 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
         // lower case (getFormFieldGroupKeys), so the key is not the stored spelling and
         // showing it would rewrite the user's value as "mid 1".
         displayName = serverCountGroup?.displayName ?? displayName;
+        // A hidden value's group shows the value as a chip, or a plain label: never its key.
+        displayName = hiddenValueGroupName(groupName, displayName) ?? displayName;
       } else if (groupBy !== 'none') {
         displayName = groupName
           .replace('user:', '')
@@ -5475,7 +5490,10 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                     className={`flex items-center gap-3 px-4 py-3 bg-muted transition-colors w-full text-left ${isExpanded ? 'border-b border-border' : 'border-none'} `}
                     data-track-category='Tickets'
                     data-track-name='ToggleGroupExpansion'
-                    data-track-metadata={JSON.stringify({ groupKey: group.key, isExpanded })}
+                    data-track-metadata={JSON.stringify({
+                      groupKey: trackedGroupKeyOf(group),
+                      isExpanded,
+                    })}
                   >
                     {isExpanded ? (
                       <ChevronDownIcon className='w-4 h-4 text-muted-foreground shrink-0' />
@@ -5531,7 +5549,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                       // derivable groups) spans every group.
                       groupBy: group.key === 'All Tickets' ? 'none' : groupBy,
                       ...(groupBy !== 'none' && group.key !== 'All Tickets'
-                        ? { groupKey: group.key }
+                        ? { groupKey: pageGroupKeyOf(group) }
                         : {}),
                     }}
                     enabled={canUseTablePagination}
@@ -5605,7 +5623,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                         dynamicFieldTypes,
                         showOverdueOnly,
                         groupBy,
-                        ...(groupBy !== 'none' ? { groupKey: group.key } : {}),
+                        ...(groupBy !== 'none' ? { groupKey: pageGroupKeyOf(group) } : {}),
                       },
                     }
                   : null;
@@ -5622,7 +5640,10 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                         onClick={() => toggleGroupExpansion(group.key)}
                         data-track-category='KANBAN'
                         data-track-name='ToggleGroupExpansion'
-                        data-track-metadata={JSON.stringify({ groupKey: group.key, groupBy })}
+                        data-track-metadata={JSON.stringify({
+                          groupKey: trackedGroupKeyOf(group),
+                          groupBy,
+                        })}
                         className={`flex items-center gap-3 p-4 bg-muted hover:bg-border transition-colors sticky left-0 z-10 w-full text-left border-b border-border ${isExpanded ? 'rounded-t-lg ' : 'rounded-lg'}`}
                       >
                         {isExpanded ? (

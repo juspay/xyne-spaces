@@ -5850,6 +5850,7 @@
 @layer components {
   /* A hidden PII value (DLP token) inside an editor: an atomic chip. The value is never
    shown while editing; the read view has the control that shows it. */
+  .ProseMirror span[data-dlp-chip],
   .ProseMirror span[data-dlp-token],
   .ProseMirror span[data-dlp-redacted],
   .ProseMirror span[data-pii-text-chip] {
@@ -5868,6 +5869,7 @@
     color: hsl(var(--muted-foreground));
   }
 
+  .ProseMirror span[data-dlp-chip].ProseMirror-selectednode,
   .ProseMirror span[data-dlp-token].ProseMirror-selectednode,
   .ProseMirror span[data-dlp-redacted].ProseMirror-selectednode,
   .ProseMirror span[data-pii-text-chip].ProseMirror-selectednode {

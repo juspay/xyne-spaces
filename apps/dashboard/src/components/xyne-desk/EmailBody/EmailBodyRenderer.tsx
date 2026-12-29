@@ -636,7 +636,9 @@ export const EmailBodyRenderer = ({
         srcDoc={srcdoc}
         sandbox='allow-same-origin allow-popups allow-popups-to-escape-sandbox'
         referrerPolicy='no-referrer'
-        className='w-full block border-0 rounded-md'
+        // ph-no-capture: session replay leaves this element out. The mail's HTML is in `srcDoc`,
+        // an attribute, which text masking does not cover, and it holds the tokens of hidden values.
+        className='ph-no-capture w-full block border-0 rounded-md'
         style={{ height: `${height}px` }}
       />
     </div>

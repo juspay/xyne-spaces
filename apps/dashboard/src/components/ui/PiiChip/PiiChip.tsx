@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { KeyboardEvent, MouseEvent, ReactElement, ReactNode } from 'react';
 import { Eye, EyeOff, Loader2, Lock } from 'lucide-react';
 import { toast } from 'sonner';
@@ -12,7 +20,12 @@ import { cn } from '../../../utils/classNames';
 import { Tooltip } from '../Tooltip';
 import { cardLabel, piiTypeLabel } from './piiText';
 import { RequestAccessPopover } from './RequestAccessPopover';
-import { canCancelRequest, offersRequestAccess, requestOutcomeView } from './requestAccess';
+import {
+  canCancelRequest,
+  offersRequestAccess,
+  requestOutcomeView,
+  sitsInsideButton,
+} from './requestAccess';
 
 /** A revealed value is shown for this long, then hidden again. */
 const REVEAL_VISIBLE_MS = 60_000;
@@ -68,7 +81,16 @@ export interface PiiChipProps {
  */
 export function PiiChip({ token, revealable, className }: PiiChipProps): ReactElement {
   const scopeAllows = useContext(PiiRevealContext);
-  const canReveal = revealable ?? scopeAllows;
+  // A chip placed inside a button (a row that opens a ticket, a suggestion, a badge) only names
+  // the type: a control inside a button is not valid, its click can go to the row instead, and a
+  // keyboard cannot reach it. The value is shown where the row leads. Checked before the first
+  // paint, so no control is ever drawn there.
+  const outer = useRef<HTMLSpanElement>(null);
+  const [insideButton, setInsideButton] = useState(false);
+  useLayoutEffect(() => {
+    setInsideButton(sitsInsideButton(outer.current));
+  }, []);
+  const canReveal = (revealable ?? scopeAllows) && !insideButton;
   const [state, setState] = useState<ChipState>({ status: 'hidden' });
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
@@ -167,7 +189,7 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
 
   if (!canReveal) {
     return (
-      <span className={cn(CHIP_CLASS, className)} data-pii-chip=''>
+      <span ref={outer} className={cn(CHIP_CLASS, className)} data-pii-chip=''>
         <Lock className='size-3 shrink-0 text-muted-foreground' aria-hidden />
         <span>{label}</span>
       </span>
@@ -220,6 +242,7 @@ export function PiiChip({ token, revealable, className }: PiiChipProps): ReactEl
   // they already did; each control is its own button beside the chip, never inside it.
   return (
     <span
+      ref={outer}
       className={denied ? 'inline-flex max-w-full flex-wrap items-baseline gap-x-1' : 'contents'}
     >
       {chip}
