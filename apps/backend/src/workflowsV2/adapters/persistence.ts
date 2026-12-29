@@ -25,6 +25,7 @@
  *
  * @see docs/guidelines/workflows/PERSISTENCE.md
  */
+import { randomUUID } from 'node:crypto';
 import type {
   AuditEntry,
   AuthSpecificValues,
@@ -49,12 +50,14 @@ import type {
   ResourceAttributes,
   ScreenAnsweredData,
   StepRecord,
+  Template,
+  TemplateData,
   TriggerDraftRecord,
   TriggerDraftWithWorkflow,
   WorkflowContext,
   WorkflowRecord,
 } from '@xyne/workflow-sdk';
-import { GateCategory } from '@xyne/workflow-sdk';
+import { ExecutionStatus, GateCategory } from '@xyne/workflow-sdk';
 import { validateCredentialAuth, validateCredentialValues, WorkflowStatus } from '@xyne/workflow-sdk';
 import type { ApprovalAnalyticsResult } from '@xyne/workflow-sdk/client';
 import type { ResumePayload } from '@xyne/workflow-sdk/common';
@@ -94,6 +97,7 @@ import {
   toCredentialSummary,
   toExecutionRecord,
   toFolderRecord,
+  toTemplate,
   toAuditEntry,
   toStepRecord,
   toTriggerDraftRecord,
@@ -119,6 +123,13 @@ import {
 } from '../permissions';
 import { collectStepAssignees } from '../stepAssignees';
 import { WorkflowResourceType } from '../rolePolicy';
+
+/** A template's contents as its row keeps them. */
+const templateRow = ({ config, variables, ...rest }: TemplateData) => ({
+  ...rest,
+  config: JSON.stringify(config),
+  variables: JSON.stringify(variables),
+});
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
 
@@ -291,7 +302,18 @@ const approvalInboxScope = async (
   };
 };
 
+interface FailedStep {
+  stepName: string;
+  error?: string;
+}
+
+export interface RunListener {
+  runFailed(executionId: string, reason?: string, failedStep?: string): Promise<void>;
+}
+
 export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> {
+  constructor(private readonly listener?: RunListener) {}
+
   // ── Workflow definitions ───────────────────────────────────────────────────
 
   async getWorkflow(id: string): Promise<WorkflowRecord | null> {
@@ -813,6 +835,45 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     await db.workflowFolder.deleteMany({ where: { id } });
     await deleteGrantsFor(WorkflowResourceType.Folder, id);
   }
+
+  // ── Templates ──────────────────────────────────────────────────────────────
+
+  async getTemplate(id: string): Promise<Template | null> {
+    const row = await db.workflowTemplate.findUnique({ where: { id } });
+    return row && toTemplate(row);
+  }
+
+  async listTemplates({ workspaceId }: XyneFilter): Promise<Template[]> {
+    const rows = await db.workflowTemplate.findMany({ where: { workspaceId }, orderBy: { updatedAt: 'desc' } });
+    return rows.map(toTemplate);
+  }
+
+  async createTemplate({ attributes, ...data }: TemplateData & { attributes?: ResourceAttributes<'template'> }): Promise<string> {
+    const workspaceId = requireWorkspaceId(attributes, 'createTemplate');
+    const createdBy = attributes?.createdByUserId;
+    if (!createdBy) throw new Error('workflows persistence: createTemplate called without attributes.createdByUserId');
+    const now = new Date();
+    const { id } = await db.workflowTemplate.create({
+      data: {
+        ...templateRow(data),
+        id: randomUUID(),
+        workspaceId,
+        createdBy,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    return id;
+  }
+
+  async updateTemplate(id: string, data: TemplateData): Promise<void> {
+    await db.workflowTemplate.updateMany({ where: { id }, data: { ...templateRow(data), updatedAt: new Date() } });
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    await db.workflowTemplate.deleteMany({ where: { id } });
+  }
+
   // ── Execution lifecycle ────────────────────────────────────────────────────
 
   /**
@@ -844,11 +905,27 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: { id: executionId, ...WORKFLOWS_SCOPE },
       data: { status },
     });
-    if (reason === undefined || updated.count === 0) return;
-    await db.workflowExecutionState.updateMany({
-      where: { workflowExecutionId: executionId },
-      data: { endReason: reason },
-    });
+    if (updated.count === 0) return;
+    if (reason !== undefined) {
+      await db.workflowExecutionState.updateMany({
+        where: { workflowExecutionId: executionId },
+        data: { endReason: reason },
+      });
+    }
+    if (this.listener && status === ExecutionStatus.FAILED) {
+      const failedStep = await this.findFailedStep(executionId);
+      await this.listener.runFailed(executionId, reason ?? failedStep?.error, failedStep?.stepName);
+    }
+  }
+
+  async findFailedStep(executionId: string): Promise<FailedStep | undefined> {
+    const isTopLevel = (stepName: string): boolean => leafStepId(stepName) === stepName;
+    const step = (await this.getStepRows(executionId)).filter(
+      ({ status, stepName }) => status === ExecutionStatus.FAILED && isTopLevel(stepName),
+    ).at(-1);
+    if (!step) return undefined;
+    const error = step.data ? (JSON.parse(step.data) as { error?: string }).error : undefined;
+    return { stepName: step.stepName, error };
   }
 
   /**
@@ -1007,6 +1084,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const rows = await db.workflowStep.findMany({
       where: { workflowExecutionId: executionId },
       select: { stepName: true, status: true, stepExecutorType: true, data: true, stepSubType: true },
+      orderBy: { createdAt: 'asc' },
     });
     return rows.map(toStepRecord);
   }

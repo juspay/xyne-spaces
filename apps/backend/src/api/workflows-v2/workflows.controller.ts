@@ -9,10 +9,12 @@ import type {
   RouteDefinition,
   RouteResponse,
   TriggerDraftRecord,
+  UseTemplateResult,
   ValidationIssueCode,
   ValidationResult,
   WorkflowRecord,
   WorkflowRuntime,
+  TemplateView,
 } from '@xyne/workflow-sdk';
 import { ContractError, controller, type InvalidRequest, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
@@ -76,6 +78,8 @@ const contractIsThePackage: {
   moveWorkflow: Same<NonNullable<MoveBatchBody['workflows']>[number], MoveBatchInput['workflows'][number]>;
   listMyTriggerDrafts: Same<Out<'listMyTriggerDrafts'>, { drafts: Awaited<ReturnType<Runtime['listMyTriggerDrafts']>> }>;
   listTriggerDrafts: Same<Out<'listTriggerDrafts'>, { drafts: TriggerDraftRecord[] }>;
+  template: Same<Out<'listTemplates'>['templates'][number], TemplateView>;
+  useTemplate: Same<Out<'useTemplate'>, UseTemplateResult>;
 } = {
   action: true,
   list: true,
@@ -94,6 +98,8 @@ const contractIsThePackage: {
   moveWorkflow: true,
   listMyTriggerDrafts: true,
   listTriggerDrafts: true,
+  template: true,
+  useTemplate: true,
 };
 void contractIsThePackage;
 
@@ -126,6 +132,10 @@ const KEYS = {
   updateTriggerDraft: 'PUT /workflows/:id/trigger-drafts/:draftId',
   deleteTriggerDraft: 'DELETE /workflows/:id/trigger-drafts/:draftId',
   runTriggerDraft: 'POST /workflows/:id/trigger-drafts/:draftId/run',
+  listTemplates: 'GET /templates',
+  saveTemplate: 'POST /templates',
+  deleteTemplate: 'DELETE /templates/:id',
+  useTemplate: 'POST /templates/:id/use',
 } as const;
 type Name = keyof typeof KEYS;
 const routes = Object.fromEntries(Object.entries(KEYS).map(([name, key]) => [name, packageRoute(key)])) as Record<
@@ -137,7 +147,7 @@ const routes = Object.fromEntries(Object.entries(KEYS).map(([name, key]) => [nam
  * The routes that create a resource carry the tenant it belongs to, from the session and
  * overwriting anything the client sent (workflowsV2/router.ts ATTRIBUTE_INJECTED_ROUTES).
  */
-const ATTRIBUTE_INJECTED: ReadonlySet<Name> = new Set<Name>(['create', 'createFolder']);
+const ATTRIBUTE_INJECTED: ReadonlySet<Name> = new Set<Name>(['create', 'createFolder', 'saveTemplate', 'useTemplate']);
 
 /** A request that breaks its contract: 400 in the package's own refusal shape, `{ error }` (workflowError). */
 const invalidRequest: InvalidRequest = (issues) =>
@@ -341,4 +351,26 @@ export const deleteTriggerDraft = controller(contracts.deleteTriggerDraft, { ...
 /** POST /workflows-v2/workflows/:id/trigger-drafts/:draftId/run: run one of the caller's drafts (201 `{ executionId }`). */
 export const runTriggerDraft = controller(contracts.runTriggerDraft, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'runTriggerDraft'>>('runTriggerDraft', { params, query: undefined, body, headers, user }, reply),
+);
+
+// ── Templates (the workspace's) ──
+
+/** GET /workflows-v2/templates: the workspace's templates, newest first. */
+export const listWorkflowTemplates = controller(contracts.listTemplates, { ...common }, async ({ body, headers, user }, reply) =>
+  answer<Out<'listTemplates'>>('listTemplates', { params: undefined, query: undefined, body, headers, user }, reply),
+);
+
+/** POST /workflows-v2/templates: make a template of a workflow, or replace one (201). */
+export const saveWorkflowTemplate = controller(contracts.saveTemplate, { ...common }, async ({ body, headers, user }, reply) =>
+  answer<Out<'saveTemplate'>>('saveTemplate', { params: undefined, query: undefined, body, headers, user }, reply),
+);
+
+/** DELETE /workflows-v2/templates/:id: delete a template. */
+export const deleteWorkflowTemplate = controller(contracts.deleteTemplate, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'deleteTemplate'>>('deleteTemplate', { params, query: undefined, body, headers, user }, reply),
+);
+
+/** POST /workflows-v2/templates/:id/use: make a workflow from a template (201). */
+export const useWorkflowTemplate = controller(contracts.useTemplate, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'useTemplate'>>('useTemplate', { params, query: undefined, body, headers, user }, reply),
 );

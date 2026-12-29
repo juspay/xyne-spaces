@@ -10,7 +10,7 @@ generator client {
 
 generator zero {
   provider      = "prisma-generator-zero"
-  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "WorkflowAttachment", "WorkflowAttachmentLink", "AgentConversationShare", "OrgMemberCredential"]
+  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowTemplate", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "WorkflowAttachment", "WorkflowAttachmentLink", "AgentConversationShare", "OrgMemberCredential"]
 }
 
 datasource db {
@@ -799,6 +799,24 @@ model WorkflowTriggerDraft {
   @@index([workspaceId, userId, modifiedAt(sort: Desc)])
   @@index([workflowId, userId, modifiedAt(sort: Desc)])
   @@map("workflow_trigger_drafts")
+  @@schema("workflow")
+}
+
+/// A workflow with its values taken out, for anyone in the workspace to fill in (@xyne/workflow-sdk Template).
+model WorkflowTemplate {
+  workspaceId String // denormalized tenant key (stamped on insert)
+  id          String   @id
+  name        String
+  description String?
+  config      String // JSON: the definition, with {{<path>}} where an answer goes
+  variables   String // JSON: what to fill in, by the path each answer goes to
+  layout      String // the form people fill in, as layout markup
+  createdBy   String // user id
+  createdAt   DateTime
+  updatedAt   DateTime
+
+  @@index([workspaceId, updatedAt(sort: Desc)])
+  @@map("workflow_templates")
   @@schema("workflow")
 }
 

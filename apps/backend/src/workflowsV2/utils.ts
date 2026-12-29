@@ -7,7 +7,10 @@ import type {
   ExecutionRecord,
   FolderRecord,
   StepRecord,
+  Template,
+  TemplateVariable,
   TriggerDraftRecord,
+  WorkflowConfig,
   WorkflowRecord,
 } from '@xyne/workflow-sdk';
 import { GateCategory, parseAuditKindData } from '@xyne/workflow-sdk';
@@ -15,6 +18,7 @@ import type {
   Workflow,
   WorkflowAuditEntry,
   WorkflowFolder,
+  WorkflowTemplate,
   WorkflowTriggerDraft,
 } from '@prisma/client';
 import { DEFAULT_FOLDER_ID } from './constants';
@@ -168,6 +172,16 @@ export const toFolderRecord = (row: WorkflowFolder): FolderRecord => ({
   metadata: row.metadata,
   parentId: row.parentId,
   attributes: { workspaceId: row.workspaceId, isPublic: row.isPublic } satisfies XyneResourceAttrs,
+});
+
+export const toTemplate = (row: WorkflowTemplate): Template => ({
+  id: row.id,
+  name: row.name,
+  description: row.description,
+  config: JSON.parse(row.config) as WorkflowConfig,
+  variables: JSON.parse(row.variables) as TemplateVariable[],
+  layout: row.layout,
+  attributes: { workspaceId: row.workspaceId, createdByUserId: row.createdBy } satisfies XyneResourceAttrs,
 });
 
 /** A stored entry, its kind and data checked against the SDK's schema as they are read back. */
