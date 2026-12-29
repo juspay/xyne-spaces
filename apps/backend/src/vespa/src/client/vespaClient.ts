@@ -5,8 +5,9 @@ import { consoleLogger, getErrorMessage } from '../utils';
 import { cleanDocumentFields } from '../../../utils/vespaTextValidation';
 import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
-import { gatewayTwinsToDek } from '@/services/encryption/transformForRecipient';
-import { isCanvasChunk } from '@xyne/shared/crypto/canvasBlob';
+import { gatewayTwinsToDek, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { isCanvasChunk } from '@xyne/crypto/canvasBlob';
+import { currentWorkspaceId } from '@/database/tenant/context';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
 function dropCanvasChunks(v: unknown): void {
@@ -356,8 +357,6 @@ class VespaClient {
   }
 
   /**
-   * `privateQuery`: the query is unsent text, so an error body, which can echo it, is not logged.
-   *
    * `encryptedSummaries`: the encryption gateway answers this search from the encrypted twins
    * (`X-Vespa-Summaries: encrypted`): text fields come back as workspace-key ciphertext, not hashes.
    * Only for answers read as they are, with no Postgres refill: the Claw routes, which re-encrypt
@@ -365,22 +364,29 @@ class VespaClient {
    * pins where it may be set.
    *
    * With ORCHESTRATOR_URL the search goes to the orchestrator, which runs it (searchDirect).
+   *
+   * `workspaceId`: the workspace the search is for, sent to the gateway as `X-Workspace-Id`. Defaults to the open
+   * request/job context's workspace; with neither, the header is left out.
    */
   async search<T>(
     payload: object,
-    { privateQuery = false, encryptedSummaries = false }: { privateQuery?: boolean; encryptedSummaries?: boolean } = {},
+    { encryptedSummaries = false, workspaceId }: { encryptedSummaries?: boolean; workspaceId?: string } = {},
   ): Promise<T> {
+    const workspace = workspaceId ?? currentWorkspaceId() ?? undefined;
     if (!this.searchServiceUrl) {
-      return this.searchDirect<T>(payload, { privateQuery, encryptedSummaries });
+      return this.searchDirect<T>(payload, { encryptedSummaries, workspaceId: workspace });
     }
-    return this.searchThroughOrchestrator<T>(payload, encryptedSummaries);
+    return this.searchThroughOrchestrator<T>(payload, encryptedSummaries, workspace);
   }
 
-  private async searchThroughOrchestrator<T>(payload: object, encryptedSummaries: boolean): Promise<T> {
+  private async searchThroughOrchestrator<T>(payload: object, encryptedSummaries: boolean, workspaceId?: string): Promise<T> {
     const url = `${this.searchServiceUrl}${ORCHESTRATOR_SEARCH_PATH}`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Accept-Encoding': 'identity' };
     if (encryptedSummaries) {
       headers[SUMMARIES_HEADER] = ENCRYPTED_SUMMARIES;
+    }
+    if (workspaceId) {
+      headers['X-Workspace-Id'] = workspaceId;
     }
     try {
       const response = await this.fetchWithRetry(url, { method: 'POST', headers, body: JSON.stringify(payload) });
@@ -396,14 +402,18 @@ class VespaClient {
     }
   }
 
-  /** The search run on Vespa from this process (through the transform-only gateway when configured). */
+  /**
+   * The search run on Vespa from this process (through the transform-only gateway when configured). Words the caller
+   * passed on encrypted (the brain's searches) are re-encrypted to the gateway, which alone opens them.
+   */
   async searchDirect<T>(
-    payload: object,
-    { privateQuery = false, encryptedSummaries = false }: { privateQuery?: boolean; encryptedSummaries?: boolean } = {},
+    searched: object,
+    { encryptedSummaries = false, workspaceId }: { encryptedSummaries?: boolean; workspaceId?: string } = {},
   ): Promise<T> {
     const url = `${this.queryEndpoint}/search/`;
 
     try {
+      const payload = await sealForVespaGateway(searched, { workspaceId });
       // Through the transform-only gateway: it rewrites the request, this client runs it on Vespa.
       let rewritten: { request: object; encSummaries: boolean } | undefined;
       if (this.gatewayUrl) {
@@ -411,7 +421,7 @@ class VespaClient {
         if (encryptedSummaries) {
           summaries[SUMMARIES_HEADER] = ENCRYPTED_SUMMARIES;
         }
-        rewritten = await this.gateway<{ request: object; encSummaries: boolean }>(GATEWAY_SEARCH_REQUEST_PATH, payload, undefined, summaries);
+        rewritten = await this.gateway<{ request: object; encSummaries: boolean }>(GATEWAY_SEARCH_REQUEST_PATH, payload, workspaceId, summaries);
       }
       const request = rewritten?.request ?? payload;
       const response = await this.fetchWithRetry(url, {
@@ -430,12 +440,9 @@ class VespaClient {
       });
 
       if (!response.ok) {
-        const errorText = response.statusText;
-        const errorBody = await response.text();
-        this.logger.error(
-          `Vespa search failed - Status: ${response.status}, StatusText: ${errorText}`,
-        );
-        this.logger.error(`Vespa error body: ${privateQuery ? '(private query, not logged)' : errorBody}`);
+        // The body can quote the query: it is read, to free the connection, but not logged.
+        await response.text();
+        this.logger.error(`Vespa search failed - Status: ${response.status}, StatusText: ${response.statusText}`);
         throw new Error(`Failed to search: ${response.status} ${response.statusText}`);
       }
 
@@ -572,6 +579,48 @@ class VespaClient {
         error,
       );
       throw new Error(`Error updating document ${docId}: ${errMessage}`);
+    }
+  }
+
+  /**
+   * A whole-document put under an explicit document id, for schemas whose document id isn't a field
+   * (the brain's `<ownerId>~<id>`). Like insert: through the transform-only gateway when this client
+   * has one (VESPA_GATEWAY_URL: hashed id and fields, twins stored under the workspace's key), else
+   * to the feed endpoint (an encryption gateway in front of Vespa, or Vespa). Sealed values must be
+   * re-wrapped for the gateway first (sealForVespaGateway).
+   */
+  async putDocument(
+    schema: string,
+    id: string,
+    fields: Record<string, unknown>,
+    options: { namespace: string; workspaceId?: string },
+  ): Promise<void> {
+    const target = { namespace: options.namespace, schema: schema as VespaSchema, docId: id, workspaceId: options.workspaceId };
+    const built = await this.builtByGateway('put', target, fields);
+    const url = built?.url ?? `${this.feedEndpoint}${documentPath(options.namespace, schema, id)}`;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (!built && options.workspaceId) {
+      headers['X-Workspace-Id'] = options.workspaceId;
+    }
+    const response = await this.fetchWithRetry(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ fields: built?.fields ?? fields }),
+    }, 0, this.feedTimeoutMs);
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      throw new Error(`Failed to put ${schema}/${id}: ${response.status} ${body.slice(0, 300)}`);
+    }
+  }
+
+  /** Delete a document by its explicit id (through the gateway like deleteDocument); a missing document isn't an error. */
+  async removeDocument(schema: string, id: string, options: { namespace: string; workspaceId?: string }): Promise<void> {
+    const target = { namespace: options.namespace, schema: schema as VespaSchema, docId: id, workspaceId: options.workspaceId };
+    const built = await this.builtByGateway('remove', target);
+    const url = built?.url ?? `${this.feedEndpoint}${documentPath(options.namespace, schema, id)}`;
+    const response = await this.fetchWithRetry(url, { method: 'DELETE' });
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`Failed to delete ${schema}/${id}: ${response.status}`);
     }
   }
 

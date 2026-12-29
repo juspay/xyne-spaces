@@ -166,7 +166,7 @@ func (c *call) finish(over bool, cancel func()) error {
 	// Even after a failed save: the lines stored before it are a transcript too.
 	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 	defer stop()
-	return c.services.transcriptReady(ctx, c.id, c.transcript.report(err))
+	return c.services.transcriptReady(ctx, c.id, c.session.Token, c.transcript.report(err))
 }
 
 func (c *call) follow(sid string, remote *webrtc.TrackRemote, rp *lksdk.RemoteParticipant) {

@@ -22,7 +22,7 @@
  * batching, never a real record id.
  */
 
-import type { UserMemoryRecord } from "xyne-claw-shared";
+import { userMemoryText, type UserMemoryRecord, type UserMemoryTextPart } from "xyne-claw-shared";
 
 /** Rough chars→tokens ratio for English prose. Conservative (real is ~4-4.5). */
 const CHARS_PER_TOKEN = 4;
@@ -57,32 +57,30 @@ function subChunk(r: UserMemoryRecord): UserMemoryRecord[] {
   const text = r.text ?? "";
   if (text.length <= BATCH_CHAR_BUDGET) return [r];
 
-  const pieces: string[] = [];
-  let cur = "";
-  for (const ln of text.split("\n")) {
-    if (ln.length > BATCH_CHAR_BUDGET) {
-      // A single line longer than the whole budget — hard-split it.
-      if (cur) {
+  const own = new Set(r.ownLines);
+  const pieces: UserMemoryTextPart[][] = [];
+  let cur: UserMemoryTextPart[] = [];
+  let curChars = 0;
+  for (const [i, ln] of text.split("\n").entries()) {
+    // A single line longer than the whole budget is hard-split.
+    for (let at = 0; at === 0 || at < ln.length; at += BATCH_CHAR_BUDGET) {
+      const part = { text: ln.slice(at, at + BATCH_CHAR_BUDGET), own: own.has(i) };
+      if (cur.length > 0 && curChars + part.text.length > BATCH_CHAR_BUDGET) {
         pieces.push(cur);
-        cur = "";
+        cur = [];
+        curChars = 0;
       }
-      for (let i = 0; i < ln.length; i += BATCH_CHAR_BUDGET) pieces.push(ln.slice(i, i + BATCH_CHAR_BUDGET));
-      continue;
-    }
-    if (cur && cur.length + ln.length + 1 > BATCH_CHAR_BUDGET) {
-      pieces.push(cur);
-      cur = ln;
-    } else {
-      cur = cur ? `${cur}\n${ln}` : ln;
+      cur.push(part);
+      curChars += part.text.length + 1;
     }
   }
-  if (cur) pieces.push(cur);
+  pieces.push(cur);
 
   const n = pieces.length;
   return pieces.map((p, k) => ({
     ...r,
     id: `${r.id}${CHUNK_SEP}${k + 1}`,
-    text: `(part ${k + 1}/${n} of a longer unit — same source, split only to fit the curator window)\n${p}`,
+    ...userMemoryText([{ text: `(part ${k + 1}/${n} of a longer unit — same source, split only to fit the curator window)` }, ...p]),
   }));
 }
 

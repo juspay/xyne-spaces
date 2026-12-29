@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import { TabMessage } from '@/routes/AIScreen/library/admin/components/TabMessage';
 import { DetailCard } from '@/routes/AIScreen/library/shared/primitives/DetailPrimitives';
 import { useAuth } from '@/hooks/useAuth';
@@ -359,16 +360,19 @@ const DigitalTwinPersonaTab = ({ onDirtyChange }: Props): ReactElement => {
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-            <Textarea
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-              spellCheck={false}
-              placeholder='Write this persona file in markdown…'
-              aria-label={`Edit ${current.name}`}
-              data-track-category={TRACK_CATEGORY}
-              data-track-name='Digital Twin persona: edit file'
-              className='min-h-72 flex-1 rounded-none border-0 font-mono'
-            />
+            {/* No editor for a file this browser couldn't open: Save stays off, as nothing changes. */}
+            <ClawSealedText value={current.content} className='min-h-72 flex-1 p-4'>
+              <Textarea
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                spellCheck={false}
+                placeholder='Write this persona file in markdown…'
+                aria-label={`Edit ${current.name}`}
+                data-track-category={TRACK_CATEGORY}
+                data-track-name='Digital Twin persona: edit file'
+                className='min-h-72 flex-1 rounded-none border-0 font-mono'
+              />
+            </ClawSealedText>
             <div className='flex items-center justify-end gap-2 border-t border-border px-4 py-2'>
               {over && (
                 <span className='mr-auto text-xs text-destructive'>

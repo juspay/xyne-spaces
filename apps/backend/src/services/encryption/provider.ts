@@ -23,9 +23,9 @@ import type {
   CanvasIndexChunksInput,
   CanvasIndexChunksResult,
   OpenFileChunksInput,
-  OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
   ProvisionEntityResult,
+  LivekitAnswer,
   SealEventInput,
   SealFileChunksInput,
   StorageObjectKey,
@@ -46,15 +46,29 @@ import type {
   SealRecordingStorageKeyInput,
   OpenCanvasContentKeyResult,
   OpenCanvasContentKeyInput,
-  GrantCanvasKeyToIngressInput,
+  GrantCanvasKeyInput,
   CanvasProxyGrant,
   ComposeCanvasAnswer,
+  CanvasMarkdownForClawInput,
   ComposeCanvasInput,
   ComposeCanvasItem,
 } from './types';
 
 function unsupported(operation: string): never {
   throw new Error(`Encryption provider does not support "${operation}"`);
+}
+
+/** A request to the encryption service that it answered with an error: the status and its JSON body. */
+export class ProviderRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    /** The encryption service's JSON error body, when it sent one. */
+    readonly body?: unknown,
+  ) {
+    super(message);
+    this.name = 'ProviderRequestError';
+  }
 }
 
 const provider: EncryptionProvider = {
@@ -146,6 +160,14 @@ const provider: EncryptionProvider = {
     return unsupported('notificationPreviewForLogin');
   },
 
+  async splitWorkflowForm(_input: { entityId: string; value: string }): Promise<Record<string, unknown>> {
+    return unsupported('splitWorkflowForm');
+  },
+
+  async sealWorkflowCredential(_input: { entityId: string; hosts: readonly string[]; values: readonly string[] }): Promise<{ hosts: string[]; values: string[] }> {
+    return unsupported('sealWorkflowCredential');
+  },
+
   async transformResponse<T>(body: T, _caller: TransitCaller, _workspaceId: string | undefined): Promise<TransitEncryptResult<T>> {
     if (!config.enc.enableDbEncryption) return { body };
     return unsupported('transformResponse');
@@ -202,16 +224,15 @@ const provider: EncryptionProvider = {
   async sealEvent(_input: SealEventInput): Promise<{ sealed: string }> {
     return unsupported('sealEvent');
   },
+  async answerLivekit(_input: SealEventInput): Promise<LivekitAnswer> {
+    return unsupported('answerLivekit');
+  },
   async sealFileChunks(_input: SealFileChunksInput): Promise<FileChunksResult> {
     return unsupported('sealFileChunks');
   },
 
   async openFileChunksForTransit(_input: OpenFileChunksInput): Promise<FileChunksResult> {
     return unsupported('openFileChunksForTransit');
-  },
-
-  async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
-    return unsupported('decryptFileChunks');
   },
 
   async extractFile(_input: ExtractFileInput): Promise<ExtractFileResult> {
@@ -232,12 +253,16 @@ const provider: EncryptionProvider = {
     return unsupported('openCanvasContentKey');
   },
 
-  async grantCanvasKeyToIngress(_input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null> {
-    return unsupported('grantCanvasKeyToIngress');
+  async grantCanvasKey(_input: GrantCanvasKeyInput): Promise<CanvasProxyGrant | null> {
+    return unsupported('grantCanvasKey');
   },
 
   async composeCanvas<T extends ComposeCanvasItem>(_input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>> {
     return unsupported('composeCanvas');
+  },
+
+  async canvasMarkdownForClaw(_input: CanvasMarkdownForClawInput): Promise<string> {
+    return unsupported('canvasMarkdownForClaw');
   },
 
   async getTransitClientManifest(

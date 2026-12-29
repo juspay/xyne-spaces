@@ -5,7 +5,7 @@ import { config } from '@/config/env';
 import { UserService } from '@/services/userService';
 import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
 import { deviceKeyRequiredAnswer } from '@/services/loginCompletionService';
-import { readWorkspaceJwt } from '@/services/accessTokenService';
+import { clearAccessCookies, readWorkspaceJwt } from '@/services/accessTokenService';
 import {
   completeTestLoginData,
   createSecondaryTestWorkspaceAsUserData,
@@ -362,13 +362,7 @@ export class TestAuthController {
       }
       await authSessionService.revokeOnLogout(input, reply, { sessionId });
 
-      // Clear all workspace-scoped token cookies
-      for (const cookieName of Object.keys(input.cookies || {})) {
-        if (cookieName.startsWith('xyne_ws_') && cookieName.endsWith('_token')) {
-          reply.clearCookie(cookieName, { path: '/' });
-        }
-      }
-      reply.clearCookie('xyne_last_workspace', { path: '/' });
+      clearAccessCookies(input, reply);
       reply.clearCookie('xyne_session', { path: '/' });
       reply.clearCookie('is_new_user', { path: '/' });
 

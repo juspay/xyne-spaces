@@ -3,6 +3,7 @@
  */
 
 import { googleFetch } from "./oauth.js";
+import { withoutCitationMarks } from "../../mcp/quoted-text.js";
 import { type CitedText, inlineCitationToken, externalCitation } from "./citations.js";
 import type { Citation } from "../../types/citation.js";
 
@@ -199,7 +200,7 @@ export async function searchEvents(
       label: shortEventLabel(event.summary, event.start),
     });
     if (c) citations.push(c);
-    return `${inlineCitationToken(idx)} ${formatEvent(event)}`;
+    return `${c ? `${inlineCitationToken(idx)} ` : ""}${withoutCitationMarks(formatEvent(event))}`;
   });
   // Be honest about the count: a nextPageToken means the API had more results
   // than this page, so N is a cap, not the total (the audit's HIGH bug, L156).

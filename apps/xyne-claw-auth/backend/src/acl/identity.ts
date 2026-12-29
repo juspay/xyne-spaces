@@ -2,6 +2,7 @@
  * Building principals from what an auth gate verified (middleware/require-auth.ts,
  * lib/service-assertion.ts, middleware/require-session-token.ts) and for workers (`runAs`).
  */
+import type { Agent } from "@prisma/client";
 import { prisma } from "../db.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
@@ -36,10 +37,38 @@ export async function userPrincipal(userId: string, orgId: string | undefined, e
   return { kind: "user", userId, ids, orgId: org };
 }
 
+/** A run's org: `orgId`, its person's or agent's now, while that is the org its token names (one minted before tokens did names none). */
+export const runOrg = (run: { org?: string | undefined }, orgId: string | undefined): string | undefined =>
+  run.org && run.org !== orgId ? undefined : orgId;
+
 /** A person's run: acts as that person in their org, with the workspace it started in. */
-async function personRun(run: { userId: string; sessionId: string; agentSlug: string | undefined; workspaceId: string | null | undefined }): Promise<Principal> {
+async function personRun(run: { org?: string | undefined; userId: string; sessionId: string; agentSlug: string | undefined; workspaceId: string | null | undefined }): Promise<Principal> {
   const [ids, orgId] = await Promise.all([idsOf(run.userId), activeOrgOfUser(run.userId)]);
-  return { kind: "run", userId: run.userId, sessionId: run.sessionId, agentSlug: run.agentSlug, ids, orgId, ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}) };
+  return { kind: "run", userId: run.userId, sessionId: run.sessionId, agentSlug: run.agentSlug, ids, orgId: runOrg(run, orgId), ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}) };
+}
+
+/**
+ * The agent of a Spaces app, for a gate that has checked the token naming the app (a run's token, an
+ * event or card click Spaces signed) and has no principal yet: the person or run acts from there on.
+ */
+export function agentOfSpacesApp(spacesAppId: string): Promise<Agent | null> {
+  return runAs(servicePrincipal("run-lookup"), () => prisma.agent.findUnique({ where: { spacesAppId } }));
+}
+
+/** The agent of `agentOfSpacesApp`, only while it is added to `workspaceId`. */
+export async function agentOfAppIn(spacesAppId: string, workspaceId: string): Promise<Agent | null> {
+  const agent = await agentOfSpacesApp(spacesAppId);
+  if (!agent) return null;
+  const install = await runAs(servicePrincipal("run-lookup"), () =>
+    prisma.agentSpacesInstall.findUnique({ where: { agentId_workspaceId: { agentId: agent.id, workspaceId } }, select: { agentId: true } }));
+  return install ? agent : null;
+}
+
+/** The workspace an agent's bot was added to, for a caller that has only the bot's Spaces id. */
+export async function workspaceOfBot(botUserId: string): Promise<string | null> {
+  const install = await runAs(servicePrincipal("run-lookup"), () =>
+    prisma.agentSpacesInstall.findFirst({ where: { botUserId }, select: { workspaceId: true } }));
+  return install?.workspaceId ?? null;
 }
 
 /**
@@ -49,8 +78,8 @@ async function personRun(run: { userId: string; sessionId: string; agentSlug: st
  * and its slug, or it has no org (and so no rows).
  */
 export async function runPrincipal(run: SessionTokenPayload): Promise<Principal> {
-  if (run.uid !== AGENT_RUN_USER) return personRun({ userId: run.uid, sessionId: run.sid, agentSlug: run.aslug, workspaceId: run.ws });
-  const agent = run.appid ? await prisma.agent.findUnique({ where: { spacesAppId: run.appid, org: { status: "ACTIVE" } }, select: { orgId: true, slug: true } }) : null;
+  if (run.uid !== AGENT_RUN_USER) return personRun({ userId: run.uid, sessionId: run.sid, agentSlug: run.aslug, workspaceId: run.ws, org: run.org });
+  const agent = run.appid ? await agentOfSpacesApp(run.appid) : null;
   return {
     kind: "run",
     userId: run.uid,
@@ -58,7 +87,7 @@ export async function runPrincipal(run: SessionTokenPayload): Promise<Principal>
     agentSlug: run.aslug,
     ...(run.ws ? { workspaceId: run.ws } : {}),
     ids: [AGENT_RUN_USER],
-    orgId: agent && agent.slug === run.aslug ? agent.orgId : undefined,
+    orgId: runOrg(run, agent && agent.slug === run.aslug ? await activeOrg(agent.orgId) : undefined),
   };
 }
 
@@ -81,7 +110,7 @@ export async function storedRunPrincipal(sessionId: string, held: { userId?: str
   const row = await runAs(servicePrincipal("run-lookup"), () =>
     prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true } }));
   if (!row || (held.userId && held.userId !== row.userId) || (held.agentSlug && held.agentSlug !== row.agentSlug)) return undefined;
-  if (row.userId !== AGENT_RUN_USER) return personRun({ userId: row.userId, sessionId, agentSlug: row.agentSlug, workspaceId: row.workspaceId });
+  if (row.userId !== AGENT_RUN_USER) return personRun({ userId: row.userId, sessionId, agentSlug: row.agentSlug, workspaceId: row.workspaceId, org: row.orgId });
   const orgId = await activeOrg(row.orgId);
   return orgId ? agentPrincipal(orgId, row.agentSlug, sessionId, row.workspaceId) : undefined;
 }

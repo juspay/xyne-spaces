@@ -1,4 +1,7 @@
-import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
+import {
+  artifactTitle,
+  type ConversationArtifact,
+} from '../../services/XyneAI/XyneAIArtifactsService';
 import { browserAddressOf } from '../FilePreview/streamSource';
 import type { PreviewFile } from '../FilePreview/types';
 
@@ -93,7 +96,7 @@ export function itemFromArtifact(artifact: ConversationArtifact): WorkspaceItem 
   return {
     id: artifact.id,
     kind,
-    title: artifact.title,
+    title: artifactTitle(artifact),
     source: 'ai-artifact',
     origin: SOURCE_KINDS.has(artifact.kind) && !isAgentOutput(url) ? 'source' : 'artifact',
     refId: artifact.openRef.refId,

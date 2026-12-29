@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 process.env["XYNE_CLAW_DATA_DIR"] = join(tmpdir(), `skill-md-test-${Date.now()}`);
 
 const { writeSessionSkills, deleteSessionSkills } = await import("../src/session-skills.js");
-const { documentBufferToMarkdown } = await import("../src/attachment-ingest.js");
+const { documentBufferToMarkdown } = await import("xyne-claw-shared/attachments");
 
 /** Minimal single-page PDF with the literal text "Hello Skill" — small enough
  *  to inline, real enough for unpdf's extractText. */

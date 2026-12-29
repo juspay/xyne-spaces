@@ -1,7 +1,5 @@
-import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { recordingStitchQueue } from '@/queues/recordingStitchQueue';
-import { recorderSweepQueue } from '@/queues/recorderSweepQueue';
 
 /**
  * Stitch Worker
@@ -36,9 +34,6 @@ export class StitchWorker {
 
     logger.info('[StitchWorker] Starting worker');
     recordingStitchQueue.startConsumer();
-    if (config.callRecording.engine === 'recorder') {
-      void recorderSweepQueue.initialize();
-    }
     this.started = true;
     logger.info('[StitchWorker] Worker started successfully');
   }
@@ -46,7 +41,6 @@ export class StitchWorker {
   public async stop(): Promise<void> {
     if (!this.started) return;
     await recordingStitchQueue.close();
-    await recorderSweepQueue.close();
     this.started = false;
     logger.info('[StitchWorker] Worker stopped');
   }

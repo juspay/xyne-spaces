@@ -279,7 +279,11 @@ export const emailAlias = controller(api.channels.emailAlias, async (input) => {
 /** GET /channels/:channelId/vespa-participants: user ids from the search index's channel permissions. */
 export const vespaParticipants = controller(api.channels.vespaParticipants, async (input) => {
   try {
-    const userIds = await vespaService.channelService.getChannelParticipants(input.params.channelId, input.user!.id);
+    const { channelId } = input.params;
+    // Found only when the caller may see it: a public channel of their workspace, or one they are in.
+    const channel = await db.channel.findUnique({ where: { id: channelId }, select: { workspaceId: true } });
+    if (!channel) throw new ContractError(404, failed('Channel not found'));
+    const userIds = await vespaService.channelService.getChannelParticipants(channelId, channel.workspaceId);
     return { success: true as const, data: { userIds } };
   } catch (error) {
     throw internal(error, 'Error in getVespaParticipants:', failed('Internal server error'));
@@ -319,6 +323,7 @@ const SHARE_ERROR_STATUS: Record<ShareErrorCode, number> = {
   RESHARE_CONFIRMATION_REQUIRED: 409,
   EMPTY_TRANSCRIPT: 422,
   TRANSCRIPT_TOO_LARGE: 413,
+  TRANSCRIPT_NOT_OPENED: 422,
   NO_NEW_MESSAGES: 409,
   ADD_AGENT_FORBIDDEN: 403,
   AGENT_NOT_INSTALLED: 422,

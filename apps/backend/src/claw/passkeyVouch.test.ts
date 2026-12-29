@@ -33,6 +33,9 @@ jest.mock('@/database/client', () => ({
         mockUsers.filter((u) => u.orgMemberId === where.orgMemberId).map((u) => ({ id: u.id }))
       ),
     },
+    orgMember: {
+      findUnique: jest.fn(async ({ where }: { where: { memberId: string } }) => ({ email: `${where.memberId}@example.com` })),
+    },
     clawUserBinding: {
       findUnique: jest.fn(async ({ where }: { where: { clawUserId: string } }) => mockBindings.find((b) => b.clawUserId === where.clawUserId) ?? null),
       findMany: jest.fn(async ({ where }: { where: { orgMemberId: string } }) =>
@@ -47,10 +50,12 @@ jest.mock('@/database/client', () => ({
   },
 }));
 
-import { bindClawUser, mintPasskeyVouch } from './passkeyVouch';
+import { api, clawSessionRoutes } from '@xyne/spec';
+import { bindClawUser, mintPasskeyVouch, VouchBody } from './passkeyVouch';
 
 const claimsOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString());
 const headerOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[0], 'base64url').toString());
+const asked = { challenge: 'challenge-abcdefghijkl', passkey: 'ab'.repeat(32) };
 const user = { id: 'u-ws1', memberId: 'om-1', sid: 's-1' };
 
 describe('mintPasskeyVouch', () => {
@@ -59,27 +64,40 @@ describe('mintPasskeyVouch', () => {
     mockBindings.length = 0;
   });
 
-  it("vouches for the person after a fresh sign-in, naming every Spaces id they have and the data plane's challenge", async () => {
-    const out = await mintPasskeyVouch(user, 'challenge-abcdefghijkl');
+  it("vouches for the signed-in person, naming their email, every Spaces id they have, the passkey and the data plane's challenge", async () => {
+    const out = await mintPasskeyVouch(user, asked);
     if (!out.ok) throw new Error(out.error);
     const c = claimsOf(out.spacesVouch);
     expect(headerOf(out.spacesVouch)).toMatchObject({ alg: 'ES256', typ: 'claw-passkey-vouch+jwt', kid: 'spaces-1' });
-    expect(c).toMatchObject({ iss: 'xyne-spaces', aud: 'xyne-claw-data-plane', sub: 'u-ws1', om: 'om-1', prp: 'claw-first-passkey', chal: 'challenge-abcdefghijkl' });
+    expect(c).toMatchObject({ iss: 'xyne-spaces', aud: 'xyne-claw-data-plane', sub: 'u-ws1', om: 'om-1', prp: 'claw-first-passkey', chal: asked.challenge, pk: asked.passkey, email: 'om-1@example.com' });
     expect(c.ids).toEqual(['u-ws1', 'u-ws2']);
     expect(c.cids).toEqual([]);
     expect(c.exp - c.iat).toBe(300);
     expect(c.auth_time).toBe(Math.floor(mockSessions['s-1'].createdAt.getTime() / 1000));
   });
 
-  it('vouches on an older session too, for now (email verification will replace the age rule)', async () => {
+  it('vouches on an older session too: the emailed code follows', async () => {
     mockSessions['s-1'].createdAt = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    expect(await mintPasskeyVouch(user, 'challenge-abcdefghijkl')).toMatchObject({ ok: true });
+    expect(await mintPasskeyVouch(user, asked)).toMatchObject({ ok: true });
   });
 
   it('asks for a new sign-in when the session is unknown or another person', async () => {
-    expect(await mintPasskeyVouch({ ...user, sid: undefined }, 'challenge-abcdefghijkl')).toMatchObject({ error: 'sign-in-again' });
+    expect(await mintPasskeyVouch({ ...user, sid: undefined }, asked)).toMatchObject({ error: 'sign-in-again' });
     mockSessions['s-2'] = { orgMemberId: 'om-2', createdAt: new Date() };
-    expect(await mintPasskeyVouch({ ...user, sid: 's-2' }, 'challenge-abcdefghijkl')).toMatchObject({ error: 'sign-in-again' });
+    expect(await mintPasskeyVouch({ ...user, sid: 's-2' }, asked)).toMatchObject({ error: 'sign-in-again' });
+  });
+});
+
+describe('the vouch route', () => {
+  it("takes the person's own Spaces session, not claw-auth's Claw session token", () => {
+    expect(clawSessionRoutes as readonly unknown[]).not.toContain(api.clawAgents.passkeyVouch);
+  });
+});
+
+describe('VouchBody', () => {
+  it('needs the challenge and the hash of one passkey', () => {
+    expect(VouchBody.safeParse(asked).success).toBe(true);
+    for (const passkey of [undefined, '', 'AB'.repeat(32), 'ab']) expect(VouchBody.safeParse({ ...asked, passkey }).success).toBe(false);
   });
 });
 
@@ -93,7 +111,7 @@ describe('bindClawUser', () => {
   it("binds a Claw user id to the person, and the vouch then names it in cids", async () => {
     expect(await bindClawUser(user, 'claw-user-a')).toEqual({ ok: true });
     expect(mockBindings).toEqual([{ clawUserId: 'claw-user-a', orgMemberId: 'om-1', orgId: 'org-1', spacesUserId: 'u-ws1' }]);
-    const out = await mintPasskeyVouch(user, 'challenge-abcdefghijkl');
+    const out = await mintPasskeyVouch(user, asked);
     if (!out.ok) throw new Error(out.error);
     expect(claimsOf(out.spacesVouch).cids).toEqual(['claw-user-a']);
   });
@@ -108,7 +126,7 @@ describe('bindClawUser', () => {
     expect(await bindClawUser(user, 'claw-user-a')).toEqual({ ok: true });
     const other = { id: 'u-other', memberId: 'om-2', sid: 's-2' };
     expect(await bindClawUser(other, 'claw-user-a')).toEqual({ ok: false, status: 409, error: 'bound-to-another-person' });
-    const out = await mintPasskeyVouch(other, 'challenge-abcdefghijkl');
+    const out = await mintPasskeyVouch(other, asked);
     if (!out.ok) throw new Error(out.error);
     expect(claimsOf(out.spacesVouch).cids).toEqual([]);
   });

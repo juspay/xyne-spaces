@@ -47,9 +47,13 @@ vi.mock("../db.js", () => ({
 const { detectLinkProvider, normalizeExternalUrl, recordConversationArtifact, toOpenRef } = await import(
   "./conversation-artifacts.js"
 );
-const { ingestArtifactSignals } = await import("./conversation-artifact-signals.js");
-
 const CTX = { conversationId: "conv_1", userId: "user_1", orgId: "org_1", runId: "run_1" };
+const { ingestArtifactSignals: ingestFacts } = await import("./conversation-artifact-signals.js");
+const { artifactSignal } = await import("xyne-claw-shared");
+// The runtime reads the result (artifactSignal) and claw-auth records its facts.
+const ingestArtifactSignals = ({ toolName, toolResult, ...ctx }: typeof CTX & { toolName: string; toolResult: unknown }) =>
+  ingestFacts({ ...ctx, artifacts: [artifactSignal(toolName, toolResult)].filter(Boolean) });
+
 
 describe("normalizeExternalUrl", () => {
   it("lowercases scheme and host and strips the fragment", () => {

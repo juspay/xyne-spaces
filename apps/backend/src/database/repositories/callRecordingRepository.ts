@@ -1,21 +1,8 @@
 import { DatabaseClient } from '../client';
-import { Prisma, type CallRecording } from '@prisma/client';
-import { RecordingStatus, RecordingType } from '@xyne/shared';
+import { type CallRecording } from '@prisma/client';
+import { RecordingStatus, type RecordingType } from '@xyne/shared';
 
 export type { CallRecording };
-
-export interface StartActiveInput {
-  callId: string;          // internal calls.id (FK), NOT the externalId
-  recordingType: RecordingType;
-  startedBy: string;
-  name?: string | null;
-}
-
-export interface StartActiveResult {
-  recording: CallRecording;
-  /** false when an ACTIVE recording already existed (single-active lock hit) */
-  created: boolean;
-}
 
 /**
  * Repository for `call_recordings` — one row per recording session.
@@ -28,59 +15,8 @@ export class CallRecordingRepository {
     return DatabaseClient.getInstance();
   }
 
-  /**
-   * Idempotent start. Inserts a row born ACTIVE — the insert IS the concurrency
-   * lock. If another ACTIVE recording already exists for the call, the partial
-   * unique index raises P2002; we swallow it and return the existing active row
-   * with created=false so the caller does not start a second egress (C3).
-   */
-  async startActive(input: StartActiveInput): Promise<StartActiveResult> {
-    try {
-      // startedAt/createdAt have no DB default (team convention) — set them here.
-      const now = new Date();
-      const call = await this.db.call.findUniqueOrThrow({
-        where: { id: input.callId },
-        select: { workspaceId: true },
-      });
-      const recording = await this.db.callRecording.create({
-        data: {
-          callId: input.callId,
-          workspaceId: call.workspaceId,
-          recordingType: input.recordingType,
-          status: RecordingStatus.RECORDING_ACTIVE,
-          startedBy: input.startedBy,
-          name: input.name ?? null,
-          startedAt: now,
-          createdAt: now,
-        },
-      });
-      return { recording, created: true };
-    } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        const existing = await this.findActiveByCallId(input.callId);
-        if (existing) return { recording: existing, created: false };
-      }
-      throw err;
-    }
-  }
-
   async findById(id: string): Promise<CallRecording | null> {
     return this.db.callRecording.findUnique({ where: { id } });
-  }
-
-  /** Webhook correlation key — exactly one row per egress. */
-  async findByEgressId(egressId: string): Promise<CallRecording | null> {
-    return this.db.callRecording.findUnique({ where: { egressId } });
-  }
-
-  async findAwaitingRecorder(startedBefore: Date): Promise<CallRecording[]> {
-    return this.db.callRecording.findMany({
-      where: {
-        status: { in: [RecordingStatus.RECORDING_ACTIVE, RecordingStatus.RECORDING_STOPPED] },
-        egressId: { startsWith: 'RC_' },
-        startedAt: { lt: startedBefore },
-      },
-    });
   }
 
   /** The single ACTIVE recording for a call, if any (guarded by the partial unique index). */
@@ -115,16 +51,6 @@ export class CallRecordingRepository {
       distinct: ['callId'],
     });
     return new Set(rows.map((r) => r.callId));
-  }
-
-  /** Patch the egressId in after startEgress() returns. */
-  async setEgressId(id: string, egressId: string): Promise<void> {
-    await this.db.callRecording.update({ where: { id }, data: { egressId } });
-  }
-
-  /** HLS segment dir, decided at start and read back by the stitch job. */
-  async setSegmentPrefix(id: string, segmentPrefix: string): Promise<void> {
-    await this.db.callRecording.update({ where: { id }, data: { segmentPrefix } });
   }
 
   async setMessageId(id: string, messageId: string): Promise<void> {
@@ -175,15 +101,7 @@ export class CallRecordingRepository {
     });
   }
 
-  /** startEgress threw / egress failed before producing any file. */
-  async markRecordingFailed(id: string): Promise<CallRecording> {
-    return this.db.callRecording.update({
-      where: { id },
-      data: { status: RecordingStatus.RECORDING_FAILED, endedAt: new Date() },
-    });
-  }
-
-  /** egress_ended reported failure / file never landed. */
+  /** The file never landed. */
   async markUploadFailed(id: string): Promise<CallRecording> {
     return this.db.callRecording.update({
       where: { id },

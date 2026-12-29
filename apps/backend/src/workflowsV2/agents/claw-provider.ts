@@ -163,6 +163,23 @@ function jsonAtEnd(text: string): string | null {
   return null;
 }
 
+/**
+ * The callback's envelope with a JSON answer saved as JSON, for a step whose `outputType` is
+ * "json". Saved as one text, the answer would be encrypted whole in the run, and the step could
+ * not read it back as JSON; as an object, each text in it is encrypted on its own and the keys,
+ * numbers and booleans stay as they are, which `collectClawResult` turns back into JSON text.
+ * Any other answer is kept as it came.
+ */
+export function withJsonResult(
+  payload: Record<string, unknown>,
+  stepConfig: unknown,
+): Record<string, unknown> {
+  if (!isRecord(stepConfig) || stepConfig['outputType'] !== 'json') return payload;
+  if (typeof payload['result'] !== 'string') return payload;
+  const json = jsonAtEnd(payload['result']);
+  return json === null ? payload : { ...payload, result: JSON.parse(json) as unknown };
+}
+
 export async function collectClawResult(
   payload: ResumePayload,
   record: AgentDispatchRecord,

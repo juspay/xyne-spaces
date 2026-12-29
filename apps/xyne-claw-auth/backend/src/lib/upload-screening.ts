@@ -80,7 +80,6 @@ export function forbiddenContentReason(
   } catch (err) {
     // Fail open on a detection error — never block all uploads on a screening bug.
     log.warn("[upload-screening] content screening skipped after error", {
-      filename,
       error: err instanceof Error ? err.message : String(err),
     });
     return null;
@@ -101,7 +100,7 @@ export function screenUploadFiles(
     const filename = f.originalname || "upload";
     const reason = forbiddenContentReason(f.buffer, filename, f.mimetype);
     if (reason) {
-      log.warn("[upload-screening] rejected upload", { filename, reason });
+      log.warn("[upload-screening] rejected upload", { file: files.indexOf(f), reason });
       return { filename, reason };
     }
   }

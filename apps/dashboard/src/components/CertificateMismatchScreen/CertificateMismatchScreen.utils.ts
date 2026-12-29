@@ -6,7 +6,7 @@ export async function endServerSession(): Promise<void> {
   await axios
     .post(
       `${API_BASE_URL}/auth/logout`,
-      {},
+      { signOut: true },
       { withCredentials: true, headers: { accept: 'application/json' } },
     )
     .catch(() => undefined);

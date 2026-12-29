@@ -1,4 +1,4 @@
-import { spacesAppFetchMultipart } from "../surfaces/spaces/client.js";
+import { spacesBot, type BotFile } from "../surfaces/spaces/client.js";
 import type { BotRef } from "./spaces-bot.js";
 
 /**
@@ -25,24 +25,24 @@ export async function postGeneratedMarkdownFile(args: {
    *  markdown is what people actually open in the thread. */
   extraFiles?: Array<{ filename: string; content: string | Uint8Array; mimeType?: string }>;
   summary: string;
+  /** The run whose markers `markdown` may hold. */
+  runId?: string | null;
 }): Promise<void> {
-  const form = new FormData();
-  const mimeType = args.mimeType ?? "text/markdown";
-  const body = typeof args.markdown === "string"
-    ? [args.markdown]
-    : [new Uint8Array(args.markdown)];
-  form.append("files", new Blob(body, { type: mimeType }), args.filename);
-  for (const extra of args.extraFiles ?? []) {
-    const extraBody = typeof extra.content === "string"
-      ? [extra.content]
-      : [new Uint8Array(extra.content)];
-    form.append("files", new Blob(extraBody, { type: extra.mimeType ?? "text/markdown" }), extra.filename);
-  }
-  form.append("channelId", args.channelId);
-  form.append("conversationId", args.conversationId);
-  form.append("userId", args.userId);
-  if (args.workspaceId) form.append("workspaceId", args.workspaceId);
-  form.append("markdownText", args.summary);
-  form.append("metadata", JSON.stringify({ contentFormat: "markdown" }));
-  await spacesAppFetchMultipart("/files/filesUpload", form, args.bot);
+  const file = (name: string, content: string | Uint8Array, mimeType: string): BotFile =>
+    typeof content === "string" ? { name, mimeType, text: content } : { name, mimeType, dataB64: Buffer.from(content).toString("base64") };
+  await spacesBot("files/filesUpload", {
+    body: {
+      channelId: args.channelId,
+      conversationId: args.conversationId,
+      userId: args.userId,
+      ...(args.workspaceId ? { workspaceId: args.workspaceId } : {}),
+      markdownText: args.summary,
+      metadata: { contentFormat: "markdown" },
+    },
+    files: [
+      file(args.filename, args.markdown, args.mimeType ?? "text/markdown"),
+      ...(args.extraFiles ?? []).map((extra) => file(extra.filename, extra.content, extra.mimeType ?? "text/markdown")),
+    ],
+    runId: args.runId,
+  }, args.bot);
 }

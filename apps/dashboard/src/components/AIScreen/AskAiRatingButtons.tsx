@@ -4,6 +4,8 @@ import { ThumbsUp, ThumbsDown } from 'lucide-react';
 
 import { cn } from '../../utils/classNames';
 import { rateV2Message } from '../../services/XyneAI/XyneAISessionsV2Service';
+import { ClawSealedText } from '../ClawDeviceApproval/ClawDeviceApproval';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 
 type FeedbackNum = 0 | 1 | 2; // 0 = none, 1 = like, 2 = dislike
 
@@ -135,7 +137,11 @@ export function AskAiRatingButtons({
           fillOpacity={isDown ? 0.3 : 1}
         />
       </button>
-      {showComment && isDown && (
+      {/* A comment this browser couldn't open gets no editor, so Save never sends its marker. */}
+      {showComment && isDown && hasAnyMarker(commentText) && (
+        <ClawSealedText value={commentText} className='ml-1' />
+      )}
+      {showComment && isDown && !hasAnyMarker(commentText) && (
         <span className='ml-1 inline-flex items-center gap-1'>
           <input
             value={commentText}

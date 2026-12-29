@@ -9,7 +9,6 @@ import type { SdlcAgentContext } from './SdlcAgentContextService';
 export interface SdlcActor {
   userId: string;
   workspaceId: string;
-  isApp?: boolean;
 }
 
 /** A registered repository. Membership lives in sdlc_entity_links, not here. */

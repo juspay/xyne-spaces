@@ -114,19 +114,19 @@ interface InstanceDraft {
  * missing when it was removed or disabled; its saved connections can still be tested or removed.
  */
 function ServerConnectionsDialog({
-  agentSlug,
+  agent,
   type,
   name,
   server,
   onClose,
 }: {
-  agentSlug: string;
+  agent: { id: string; slug: string };
   type: string;
   name: string;
   server: McpServer | undefined;
   onClose: () => void;
 }): ReactElement {
-  const pinned = useClawAgentMcpConnections(agentSlug);
+  const pinned = useClawAgentMcpConnections(agent);
   const { fieldsFor } = useMcpCredentialFields();
   const fields = fieldsFor(server);
   const instances = useMemo(
@@ -154,7 +154,7 @@ function ServerConnectionsDialog({
   };
 
   const submitDraft = (credentials: Record<string, string>): void => {
-    if (!draft) return;
+    if (!draft || !server) return;
     const { instanceSlug } = draft;
     if (!INSTANCE_SLUG.test(instanceSlug)) {
       setDraftError('The id takes 1–32 lowercase letters, digits or hyphens.');
@@ -168,7 +168,7 @@ function ServerConnectionsDialog({
     const displayName = draft.displayName.trim();
     pinned.save.mutate(
       {
-        mcpServerType: type,
+        server,
         instanceSlug,
         credentials,
         ...(displayName ? { displayName } : {}),
@@ -218,7 +218,7 @@ function ServerConnectionsDialog({
                 {connection.slug}
               </span>
               <span className='ml-auto flex min-w-0 items-center gap-1.5'>
-                <ConnectionTestAction agentSlug={agentSlug} connection={connection} />
+                <ConnectionTestAction agentSlug={agent.slug} connection={connection} />
                 {fields.length > 0 && editingId !== connection.id && (
                   <button
                     type='button'
@@ -256,8 +256,9 @@ function ServerConnectionsDialog({
                 submitLabel='Save'
                 onCancel={() => setEditingId(null)}
                 onSubmit={credentials =>
+                  server &&
                   pinned.save.mutate(
-                    { mcpServerType: type, instanceSlug: connection.slug, credentials },
+                    { server, instanceSlug: connection.slug, credentials },
                     {
                       onSuccess: () => {
                         setEditingId(null);
@@ -360,8 +361,12 @@ function ServerConnectionsDialog({
  * hold several named instances. Only shown to editors: every route behind it is
  * owner/contributor/admin.
  */
-export function AgentConnectionsTabV2({ agentSlug }: { agentSlug: string }): ReactElement {
-  const pinned = useClawAgentMcpConnections(agentSlug);
+export function AgentConnectionsTabV2({
+  agent,
+}: {
+  agent: { id: string; slug: string };
+}): ReactElement {
+  const pinned = useClawAgentMcpConnections(agent);
   const mcp = useClawMcp();
   const { fieldsFor } = useMcpCredentialFields();
   const [query, setQuery] = useState('');
@@ -543,7 +548,7 @@ export function AgentConnectionsTabV2({ agentSlug }: { agentSlug: string }): Rea
       {opened && (
         <ServerConnectionsDialog
           key={opened.type}
-          agentSlug={agentSlug}
+          agent={agent}
           type={opened.type}
           name={opened.name}
           server={opened.server}

@@ -43,7 +43,7 @@ export function getEntityExtractionQueue(): Queue<EntityExtractionJobData> {
         backoff: { type: "exponential", delay: 30_000 },
         removeOnComplete: 50,
         // Kept on failure so a dead run is inspectable.
-        removeOnFail: 100,
+        removeOnFail: { age: 86_400 },
       },
     });
   }

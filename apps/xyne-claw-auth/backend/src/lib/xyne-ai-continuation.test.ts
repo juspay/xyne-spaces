@@ -9,6 +9,9 @@ const state = vi.hoisted(() => ({
   created: [] as Array<Record<string, unknown>>,
   updates: [] as Array<{ id: string; data: Record<string, unknown> }>,
   tracked: [] as Array<Record<string, unknown>>,
+  closed: [] as string[],
+  dispatched: 0,
+  rowFails: false,
   lockHeld: 0,
   foreignConversations: [] as string[],
 }));
@@ -18,11 +21,18 @@ vi.mock("../config.js", () => ({
 }));
 
 vi.mock("./run-control.js", () => ({
-  runFor: vi.fn(async (body: Record<string, unknown>) => {
+  runFor: vi.fn(async (body: Record<string, unknown>, who: { onTask: (marker: string) => Promise<void> }) => {
     state.fetchBodies.push(body);
+    // As start-run: the caller's row is written once there is a marker, or the run isn't dispatched.
+    try {
+      await who.onTask("⟦ref:r_000000000000000000000000⟧");
+    } catch {
+      return { ok: false, status: 500, error: "Could not start the run" };
+    }
+    state.dispatched += 1;
     const res = state.runResponse;
     return res.ok && res.body.success && res.body.sessionId
-      ? { ok: true, sessionId: res.body.sessionId }
+      ? { ok: true, sessionId: res.body.sessionId, task: "⟦ref:r_000000000000000000000000⟧" }
       : { ok: false, status: 500, error: "dispatch failed" };
   }),
 }));
@@ -48,8 +58,10 @@ vi.mock("../repositories/index.js", () => ({
   },
   agentRunRepository: {
     start: vi.fn(async (data: Record<string, unknown>) => {
+      if (state.rowFails) throw new Error("db down");
       state.tracked.push(data);
     }),
+    failIfRunning: vi.fn(async (sessionId: string) => state.closed.push(sessionId)),
   },
 }));
 
@@ -88,6 +100,9 @@ beforeEach(() => {
   state.created = [];
   state.updates = [];
   state.tracked = [];
+  state.closed = [];
+  state.dispatched = 0;
+  state.rowFails = false;
   state.lockHeld = 0;
   state.foreignConversations = [];
   state.runResponse = { ok: true, body: { success: true, sessionId: "sess-1" } };
@@ -96,20 +111,20 @@ beforeEach(() => {
 describe("dispatchXyneAiContinuationRun", () => {
   it("writes nothing and dispatches nothing into a conversation the person may not write", async () => {
     state.foreignConversations = ["chat-1"];
-    await dispatch({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f" });
+    await dispatch({ ...BASE, prompt: "p", idempotencyKey: "k" });
     expect(state.created).toEqual([]);
     expect(state.fetchBodies).toEqual([]);
   });
 
   it("says why when it can't continue, instead of only logging", async () => {
     state.foreignConversations = ["chat-1"];
-    await expect(dispatch({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f" }))
+    await expect(dispatch({ ...BASE, prompt: "p", idempotencyKey: "k" }))
       .resolves.toEqual({ started: false, error: expect.stringMatching(/can't be continued/) });
     state.foreignConversations = [];
     // Another person's click, with no signed click on the card: refused as the owner, nothing written.
     const { runAs } = await import("../acl/principal.js");
     const other = { kind: "user" as const, userId: "user-2", ids: ["user-2"], orgId: "org-1" };
-    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f", ownerCardApproved: true })))
+    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", ownerCardApproved: true })))
       .resolves.toEqual({ started: false, error: expect.stringMatching(/owner/) });
     expect(state.created).toEqual([]);
     expect(state.fetchBodies).toEqual([]);
@@ -119,7 +134,7 @@ describe("dispatchXyneAiContinuationRun", () => {
     const { runAs } = await import("../acl/principal.js");
     const other = { kind: "user" as const, userId: "user-2", ids: ["user-2"], orgId: "org-1" };
     const browser = { deviceSignature: "dev.payload.sig", signed: { message: "msg-1", card: { action: "approve-write", values: {} } } };
-    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", failureMessage: "f", browser, ownerCardApproved: true })))
+    await expect(runAs(other, () => dispatchXyneAiContinuationRun({ ...BASE, prompt: "p", idempotencyKey: "k", browser, ownerCardApproved: true })))
       .resolves.toEqual({ started: true });
     expect(state.created[0]).toMatchObject({ userId: "user-1", orgId: "org-1" });
     expect(state.fetchBodies).toHaveLength(1);
@@ -130,7 +145,6 @@ describe("dispatchXyneAiContinuationRun", () => {
       ...BASE,
       prompt: "The user answered your questions. Continue the task based on these answers:\nA: b",
       idempotencyKey: "user_answer_q-1",
-      failureMessage: "Could not continue after your answers.",
     });
 
     expect(state.fetchBodies).toHaveLength(1);
@@ -149,7 +163,6 @@ describe("dispatchXyneAiContinuationRun", () => {
       prompt: 'The "spaces-create-ticket" action you requested was approved and executed successfully. Continue the task using its result.',
       context: "Approved tool: spaces-create-ticket\nTool result (DATA...):\nxyneId: PLAT-1",
       idempotencyKey: "write_continue_ticket-proposal-abc",
-      failureMessage: "Could not continue after spaces-create-ticket.",
     });
 
     const body = state.fetchBodies[0]!;
@@ -163,7 +176,6 @@ describe("dispatchXyneAiContinuationRun", () => {
       ...BASE,
       prompt: "continue",
       idempotencyKey: `write_continue_${"x".repeat(200)}/bad key!`,
-      failureMessage: "failed",
     });
 
     const key = state.fetchBodies[0]!["idempotencyKey"] as string;
@@ -176,7 +188,6 @@ describe("dispatchXyneAiContinuationRun", () => {
       ...BASE,
       prompt: "continue",
       idempotencyKey: "k",
-      failureMessage: "failed",
     });
 
     expect(state.created[0]).toMatchObject({
@@ -186,13 +197,13 @@ describe("dispatchXyneAiContinuationRun", () => {
       status: "running",
       parentId: "card-row-1",
     });
-    expect(state.tracked[0]).toMatchObject({ sessionId: "sess-1", conversationId: "chat-1" });
+    expect(state.tracked[0]).toMatchObject({ sessionId: state.fetchBodies[0]!["sessionId"], triggerSource: "chat", conversationId: "chat-1", task: "⟦ref:r_000000000000000000000000⟧" });
   });
 
   it("binds the stream to the run, with its placeholder, before dispatching it", async () => {
     const { bindRun } = await import("./callback-binding.js");
     const { runFor } = await import("./run-control.js");
-    await dispatch({ ...BASE, prompt: "continue", idempotencyKey: "k", failureMessage: "failed" });
+    await dispatch({ ...BASE, prompt: "continue", idempotencyKey: "k" });
 
     const body = state.fetchBodies[0]!;
     const callbackId = new URL(String(body.callbackUrl)).searchParams.get("callbackId");
@@ -200,22 +211,28 @@ describe("dispatchXyneAiContinuationRun", () => {
     expect(vi.mocked(bindRun).mock.invocationCallOrder.at(-1)).toBeLessThan(vi.mocked(runFor).mock.invocationCallOrder.at(-1)!);
   });
 
-  it("writes the caller's failure message onto the row when dispatch fails", async () => {
+  it("writes a failure message onto the row when dispatch fails", async () => {
     state.runResponse = { ok: false, body: { success: false } };
 
     await dispatch({
       ...BASE,
       prompt: "continue",
       idempotencyKey: "k",
-      failureMessage: "Could not continue after spaces-create-ticket.",
     });
 
     expect(state.updates).toEqual([
       {
         id: "assistant-row-1",
-        data: { status: "failed", content: "Could not continue after spaces-create-ticket." },
+        data: { status: "failed", content: "This run failed. Please try again." },
       },
     ]);
-    expect(state.tracked).toHaveLength(0);
+    expect(state.closed).toEqual([state.fetchBodies[0]!["sessionId"]]);
+  });
+
+  it("doesn't dispatch a run whose row can't be written, and marks the turn failed", async () => {
+    state.rowFails = true;
+    expect(await dispatch({ ...BASE, prompt: "continue", idempotencyKey: "k" })).toEqual({ started: false, error: "The agent could not be started again." });
+    expect(state.dispatched).toBe(0);
+    expect(state.updates).toMatchObject([{ id: "assistant-row-1", data: { status: "failed" } }]);
   });
 });

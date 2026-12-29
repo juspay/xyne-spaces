@@ -5,19 +5,35 @@
  */
 import axios from 'axios';
 import {
+  aimAtRow,
   cardRunSignature,
+  checkPlace,
   connectionSignatureHeaders,
+  credentialPlace,
   credentialSignature,
   sealConnectorFields,
+  sealText,
   sealTypedKey,
   type IntakeBox,
-  shareSignature,
+  textActivateSignature,
+  textDeleteSignature,
+  clawOrg,
+  forgetClawOrg,
+  textSignature,
+  type NewTextRow,
+  type TextIntake,
+  type ConnectorRef,
   type CredentialIntake,
+  type CredentialPlace,
   currentDevice,
   deviceClient,
   forgetDevice,
   forkSignature,
+  oauthStartSignature,
   HttpError,
+  type PendingDevice,
+  jobSignature,
+  PASSKEY_SETUP_FAILURES,
   toolSignature,
   type CardClick,
   type ConnectionDelegation,
@@ -25,17 +41,21 @@ import {
   type ConnectionOwner,
   type DeviceList,
   type ToolCall,
+  withSealedTexts,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
-import { apiInstance } from '../clients/apiClient';
+import type { JobOnCard } from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
+import { apiInstance, tabWorkspaceId } from '../clients/apiClient';
+import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
-import { CLAW_API_BASE } from './clawRequest';
+import { CLAW_API_BASE, clawApiRequest, clawErrorText } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
-async function spacesVouch(challenge: string): Promise<string> {
+async function spacesVouch(challenge: string, passkey: string): Promise<string> {
   try {
     const res = await apiInstance.post<{ spacesVouch: string }>('/claw-agents/passkey-vouch', {
       challenge,
+      passkey,
     });
     return res.data.spacesVouch;
   } catch (err) {
@@ -70,12 +90,18 @@ export type ClawApprovalFailure =
   | 'passkey-cancelled'
   | 'sign-in-again'
   | 'passkeys-unsupported'
+  | 'app-not-approved'
+  | keyof typeof PASSKEY_SETUP_FAILURES
   | 'failed';
 
-const APPROVAL_FAILURES: readonly ClawApprovalFailure[] = [
+/** Those a browser approving a device can meet: all but the desktop app's own. */
+export type PasskeyFailure = Exclude<ClawApprovalFailure, 'app-not-approved'>;
+
+const APPROVAL_FAILURES: readonly PasskeyFailure[] = [
   'passkey-cancelled',
   'sign-in-again',
   'passkeys-unsupported',
+  ...(Object.keys(PASSKEY_SETUP_FAILURES) as (keyof typeof PASSKEY_SETUP_FAILURES)[]),
 ];
 
 /**
@@ -88,15 +114,83 @@ export async function approveClawDevice(
   try {
     // Recheck: Claw has just refused this browser, so what it remembers may be out of date.
     await devices.ensure(passkeyUser(user), { recheck: true });
+    void queryClient.invalidateQueries({ queryKey: ['claw-devices'] });
     return null;
   } catch (err) {
-    const reason = err instanceof HttpError ? err.reason : '';
-    logger.warn(LogEvent.FRONTEND_ERROR, {
-      type: 'claw_device',
-      message: '[claw-device] approval from the turn card failed',
-      context: [String(err)],
-    });
-    return APPROVAL_FAILURES.find(f => f === reason) ?? 'failed';
+    const failure = approvalFailure(err, 'approval from the turn card failed');
+    // The desktop app is approved in a browser instead (ClawDeviceApproval).
+    return failure === 'passkeys-unsupported' && isDesktopApp() ? 'app-not-approved' : failure;
+  }
+}
+
+function approvalFailure(err: unknown, what: string): PasskeyFailure {
+  const reason = err instanceof HttpError ? err.reason : '';
+  logger.warn(LogEvent.FRONTEND_ERROR, {
+    type: 'claw_device',
+    message: `[claw-device] ${what}`,
+    context: [String(err)],
+  });
+  return APPROVAL_FAILURES.find(f => f === reason) ?? 'failed';
+}
+
+/**
+ * Whether this is the desktop app, which is approved in the user's browser. Its built-in browser
+ * panel isn't: a page there can't open one.
+ */
+export const isDesktopApp = (): boolean =>
+  typeof window !== 'undefined' && typeof window.electronAPI?.openExternal === 'function';
+
+/** The page where a browser approves the desktop app (routes/ApproveDeviceScreen). */
+export const APPROVE_DEVICE_PATH = '/approve-device';
+
+/** The desktop app's new device key, waiting for the user to approve it in a browser. */
+export interface DesktopApproval {
+  /** What the app shows and the user types on the page. */
+  code: string;
+  /** The approval page for this key, which is in the fragment: it reaches the page through no server. */
+  link: string;
+  approved: PendingDevice['approved'];
+}
+
+/** Null when the app is approved already. */
+export async function startDesktopApproval(): Promise<DesktopApproval | null> {
+  const member = authActor.getSnapshot().context.user?.memberId;
+  if (!member) throw new Error('no signed-in member to approve the app for');
+  // The website, not this app's own host: passkeys are used only there.
+  const { data } = await apiInstance.get<{ origin: string }>('/claw-agents/web-origin');
+  const pending = await devices.approveElsewhere();
+  if (!pending) return null;
+  const { publicKey, code, approved } = pending;
+  const about = new URLSearchParams({ key: publicKey, member });
+  return {
+    code,
+    link: `${data.origin}${APPROVE_DEVICE_PATH}#${about.toString()}`,
+    approved: async signal => {
+      await approved(signal);
+      void queryClient.invalidateQueries({ queryKey: ['claw-devices'] });
+    },
+  };
+}
+
+/**
+ * Approve the desktop app whose device key is `publicKey`, from a click on the approval page.
+ * Resolves to null once approved, else to why it wasn't ("wrong-code": not the code that app shows;
+ * "other-account": this browser is no longer signed in as `member`, the app's person).
+ */
+export async function approveDesktopApp(
+  publicKey: string,
+  member: string,
+  code: string,
+): Promise<PasskeyFailure | 'wrong-code' | 'other-account' | null> {
+  try {
+    // Asked again now: another tab may have signed in as someone else since the page opened.
+    const { data } = await apiInstance.get<{ user?: { memberId?: string } }>('/auth/validate');
+    if (data.user?.memberId !== member) return 'other-account';
+    await devices.approveOther(passkeyUser(signedInPasskeyUser()), publicKey, code);
+    return null;
+  } catch (err) {
+    if (err instanceof HttpError && err.reason === 'wrong-code') return 'wrong-code';
+    return approvalFailure(err, 'approving the desktop app failed');
   }
 }
 
@@ -120,23 +214,38 @@ export async function currentClawDeviceId(): Promise<string | undefined> {
 
 /**
  * Revoke `target`. When that includes this browser's device, its key is forgotten too, so the
- * next send asks for the passkey again.
+ * next send asks for the passkey again. Asks for the passkey: call from a click.
  */
 export async function revokeClawDevice(target: ClawDeviceRevokeTarget): Promise<void> {
   const current = await currentClawDeviceId();
-  await devices.revoke(target);
+  await saidPlainly(() => devices.revoke(passkeyUser(signedInPasskeyUser()), target));
   if ('all' in target || ('deviceId' in target && target.deviceId === current))
     await forgetDevice();
+}
+
+/** Add another passkey (a backup), approved with one the user has. Call from a click. */
+export function addClawPasskey(user: ClawPasskeyUser = signedInPasskeyUser()): Promise<void> {
+  return saidPlainly(() => devices.addPasskey(passkeyUser(user)));
+}
+
+/** Remove a passkey and everything it approved, with one the user has. Call from a click. */
+export function removeClawPasskey(
+  passkeyId: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<void> {
+  return saidPlainly(() => devices.removePasskey(passkeyUser(user), passkeyId));
 }
 
 /** What to tell the user when approving this browser for a signed action didn't work. */
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by the device client's reason codes */
 const SIGNING_FAILURE_TEXT: Record<ClawApprovalFailure, string> = {
   'passkey-cancelled': 'The passkey prompt was closed. Approve this browser to continue.',
-  'sign-in-again':
-    'Setting up your first passkey needs a recent sign-in. Sign out and back in to Spaces, then try again.',
+  'sign-in-again': 'Your Spaces session has ended. Sign out and back in to Spaces, then try again.',
   'passkeys-unsupported':
-    "This app can't use passkeys yet. Open Spaces in Chrome, Safari or Edge to approve this.",
+    "This needs your passkey, which can't be used here. Open Spaces in Chrome, Safari or Edge.",
+  'app-not-approved':
+    "This app isn't approved for Claw. Open Ask AI to approve it, then try again.",
+  ...PASSKEY_SETUP_FAILURES,
   failed: "Couldn't approve this browser. Try again.",
 };
 /* eslint-enable @typescript-eslint/naming-convention */
@@ -149,6 +258,18 @@ export class ClawDeviceSigningError extends Error {
     super(SIGNING_FAILURE_TEXT[reason]);
     this.name = 'ClawDeviceSigningError';
     this.reason = reason;
+  }
+}
+
+/** `work`, its passkey failures as a ClawDeviceSigningError whose message is ready to show. */
+async function saidPlainly(work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (err) {
+    const reason = err instanceof HttpError ? err.reason : '';
+    const failure = APPROVAL_FAILURES.find(f => f === reason);
+    if (failure) throw new ClawDeviceSigningError(failure);
+    throw err;
   }
 }
 
@@ -179,7 +300,26 @@ export function clawToolSignature(
   call: ToolCall,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
-  return signWithClawDevice(() => toolSignature(call), user);
+  // Its approval is sent through Spaces' client, which names this tab's workspace.
+  const workspaceId = tabWorkspaceId();
+  return signForClawOrg(
+    org => toolSignature({ ...call, org }),
+    user,
+    workspaceId ? { 'x-workspace-id': workspaceId } : {},
+  );
+}
+
+/**
+ * The device signature that approves a scheduled job from its card (`deviceSignature` in the flow
+ * action): exactly this task and context, posting in the workspace this browser is in.
+ */
+export function clawJobSignature(
+  job: JobOnCard,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  const workspaceId = authActor.getSnapshot().context.user?.workspaceId;
+  if (!workspaceId) throw new Error('No workspace');
+  return signWithClawDevice(() => jobSignature({ ...job, workspaceId }), user);
 }
 
 /**
@@ -215,60 +355,171 @@ export async function clawConnectionHeaders(
 }
 
 /**
- * A model key the user typed, for claw-auth to relay: encrypted here to the data plane's intake key
- * (`intake`, from claw-auth's intake endpoint) and the box signed by this device. Approves this
+ * A model key the user typed for `place`, for claw-auth to relay: encrypted here to the data plane's
+ * intake key (`intake`, from claw-auth's intake endpoint, must name `place`) and the box signed by this device. Approves this
  * browser first from the same click when it has to. The key itself never leaves the browser.
  */
 export async function clawTypedKeyBox(
   intake: CredentialIntake,
+  place: CredentialPlace,
   typed: { value: string; baseUrl?: string | undefined },
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<IntakeBox & { deviceSignature: string }> {
-  return signedBox(intake, await sealTypedKey(intake, typed), user);
+  return signedBox(place, await sealTypedKey(intake, place, typed), user);
 }
 
 /** The same for the fields a user typed for a connector (`intake` from its intake endpoint). */
 export async function clawConnectorBox(
   intake: CredentialIntake,
+  place: CredentialPlace,
   fields: Record<string, string>,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<IntakeBox & { deviceSignature: string }> {
-  return signedBox(intake, await sealConnectorFields(intake, fields), user);
+  return signedBox(place, await sealConnectorFields(intake, place, fields), user);
+}
+
+/** The device signature that starts signing in to the connector the user picked (`intake` as above). */
+export async function clawOAuthStartSignature(
+  intake: CredentialIntake,
+  serverType: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  await stillApproved(user);
+  return oauthStartSignature(intake, serverType);
+}
+
+/** Asks whether this browser is still approved (it can be revoked elsewhere) before signing. */
+async function stillApproved(user: ClawPasskeyUser): Promise<void> {
+  const failed = await approveClawDevice(user);
+  if (failed) throw new ClawDeviceSigningError(failed);
 }
 
 async function signedBox(
-  intake: CredentialIntake,
+  place: CredentialPlace,
   box: IntakeBox,
   user: ClawPasskeyUser,
 ): Promise<IntakeBox & { deviceSignature: string }> {
-  // Asks whether this browser is still approved (it can be revoked elsewhere) before signing.
-  const failed = await approveClawDevice(user);
-  if (failed) throw new ClawDeviceSigningError(failed);
-  const { path, kind, agent } = intake;
-  const deviceSignature = await credentialSignature({ path, kind, agent, box: box.sealed });
+  await stillApproved(user);
+  const deviceSignature = await credentialSignature({ ...place, box: box.sealed });
   return { ...box, deviceSignature };
 }
 
-export type { CredentialIntake };
+export { credentialPlace, type ConnectorRef, type CredentialIntake, type CredentialPlace };
 
-/** What to sign to finish connecting an account, as claw-auth's start reply names it. */
-export type ClawConnectSigning = { path: string; kind: string; agent?: string };
+/** A save's text field as this browser sends it: sealed for the data plane, signed by this device. */
+export interface SealedClawText {
+  box: { keyId: string; epk: string; sealed: string };
+  deviceSignature: string;
+  base?: number;
+}
+
+/**
+ * `text` sealed here for stored text `kind` of the row `target` names (claw-auth's POST
+ * /texts/intake gives the intake key, slot and the version it edits) and signed by this device,
+ * so claw-auth never holds it. Approves this browser first from the same click when it has to.
+ */
+export async function sealClawText(
+  kind: string,
+  target: Record<string, unknown>,
+  text: string,
+  newRow?: NewTextRow,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<SealedClawText> {
+  const named = await clawApiRequest<TextIntake>('/texts/intake', {
+    method: 'POST',
+    body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
+  });
+  const intake = newRow ? aimAtRow(named, newRow) : named;
+  const box = await sealText(intake, text);
+  const deviceSignature = await signWithClawDevice(
+    () =>
+      textSignature({
+        org: intake.org,
+        kind: intake.kind,
+        slot: intake.slot,
+        box: box.sealed,
+        base: intake.base,
+        activate: true,
+      }),
+    user,
+  );
+  return { box, deviceSignature, ...(intake.base ? { base: intake.base } : {}) };
+}
+
+/** `payload` with each named text field sealed (sealClawText) for its kind and target, for `newRow` on a create; the rest as they are. */
+export function withSealedClawTexts<P extends object>(
+  payload: P,
+  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+  newRow?: NewTextRow,
+): Promise<P> {
+  return withSealedTexts(payload, fields, (kind, target, text) =>
+    sealClawText(kind, target, text, newRow),
+  );
+}
+
+/** A create's body with its texts sealed for the new row, and the row id the intake named. */
+export async function sealedClawCreate<P extends object>(
+  payload: P,
+  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+): Promise<P & { id?: string }> {
+  const row: NewTextRow = {};
+  const body = await withSealedClawTexts(payload, fields, row);
+  return { ...body, ...(row.id ? { id: row.id } : {}) };
+}
+
+/** The device signature that makes version `key` (`t_…@n`) of a text active, or rejects it (a skill proposal). */
+export function clawTextActivateSignature(
+  key: string,
+  action: 'activate' | 'reject',
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  const [id = '', version] = key.split('@');
+  return signForClawOrg(org => textActivateSignature(org, id, Number(version), action), user);
+}
+
+/** The device signature that deletes stored texts `ids` (a skill's removed files). */
+export function clawTextDeleteSignature(ids: readonly string[]): Promise<string> {
+  return signForClawOrg(org => textDeleteSignature(org, ids));
+}
+
+/** A signature naming the org this session acts in, asked for afresh: a workspace switch changes it. */
+function signForClawOrg(
+  sign: (org: string | undefined) => Promise<string>,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+  headers: Record<string, string> = {},
+): Promise<string> {
+  forgetClawOrg();
+  return signWithClawDevice(
+    async () => sign(await clawOrg(`${CLAW_API_BASE}/api/v1`, headers)),
+    user,
+  );
+}
+
+/** An account connection as claw-auth's start reply names it: its flow, and the credential it fills. */
+export type ClawConnectStart = {
+  flow?: string;
+  sign?: { path: string; kind: string; agent?: string };
+};
+
+/** An account being connected: its flow and the credential it fills, kept between start and finish. */
+export type ClawConnect = { flow: string; place: CredentialPlace };
+
+/** The connection `reply` started, which must be for `place`; undefined when it names no flow. */
+export function clawConnect(
+  reply: ClawConnectStart,
+  place: CredentialPlace,
+): ClawConnect | undefined {
+  if (!reply.flow || !reply.sign) return undefined;
+  checkPlace(reply.sign, place);
+  return { flow: reply.flow, place };
+}
 
 /** The device signature that finishes connecting an account: the flow id, for that credential. */
 export function clawConnectSignature(
-  sign: ClawConnectSigning,
-  flow: string,
+  { flow, place }: ClawConnect,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
-  return signWithClawDevice(() => credentialSignature({ ...sign, flow }), user);
-}
-
-/** The device signature that copies a model key to a shared row, as claw-auth's reply names both. */
-export function clawShareSignature(
-  sign: { op: 'share'; from: string; fromAgent?: string; to: string },
-  user: ClawPasskeyUser = signedInPasskeyUser(),
-): Promise<string> {
-  return signWithClawDevice(() => shareSignature(sign), user);
+  return signWithClawDevice(() => credentialSignature({ ...place, flow }), user);
 }
 
 /** The device signature that forks `conversationId` into another of this user's conversations
@@ -290,29 +541,22 @@ export type {
   ConnectionFeature as ClawConnectionFeature,
 };
 
-/** What the user has let run without a browser on their connections (WhatsApp, Gmail inbox, apps…). */
+/** What the user has let run without a browser on their connections (Gmail inbox, apps…). */
 export function listClawConnectionDelegations(): Promise<ConnectionDelegation[]> {
   return devices.connectionDelegations();
 }
 
-/** Allow (signed, from a click: may ask for the passkey) or stop `feature` using the `server` connection. */
+/** Allow (for 90 days) or stop `feature` using the `server` connection, with the passkey, from a click. */
 export async function setClawConnectionDelegation(
   grant: { server: string; feature: ConnectionFeature },
   allowed: boolean,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<void> {
-  if (!allowed) {
-    await devices.revokeConnectionDelegation(grant);
-    return;
-  }
-  try {
-    await devices.delegateConnection(passkeyUser(user), grant);
-  } catch (err) {
-    const reason = err instanceof HttpError ? err.reason : '';
-    const failure = APPROVAL_FAILURES.find(f => f === reason);
-    if (failure) throw new ClawDeviceSigningError(failure);
-    throw err;
-  }
+  await saidPlainly(() =>
+    allowed
+      ? devices.delegateConnection(passkeyUser(user), grant)
+      : devices.revoke(passkeyUser(user), grant),
+  );
 }
 
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
@@ -332,15 +576,32 @@ export async function clawAdminPasskeyHeaders(
   return { 'x-claw-admin-passkey': proof };
 }
 
+/**
+ * The same header for approving where a connector of `orgId` goes (`target`: connectorApprovalTarget):
+ * the passkey approves it for that org.
+ */
+export async function clawConnectorAddressPasskeyHeaders(
+  orgId: string,
+  target: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<Record<string, string>> {
+  const proof = await devices.connectorAddressPasskey(passkeyUser(user), orgId, target);
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
+  return { 'x-claw-admin-passkey': proof };
+}
+
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by claw-auth's reason codes */
 const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-signature-required': "Approve in Spaces from a browser you've approved.",
   'device-not-approved': "Approve in Spaces from a browser you've approved.",
-  'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
+  'device-unknown': "This browser's approval has expired or was revoked. Try again.",
+  'delegation-missing': 'Allow this use of the connection in its settings.',
   'admin-passkey-required': 'Confirm with your passkey to do this.',
+  'connector-address-not-approved': 'An org admin needs to approve this connector first.',
   'passkey-cancelled': 'Passkey prompt cancelled.',
   'passkeys-unsupported': 'This needs a browser with passkeys, not the desktop app.',
   'no-passkey': 'Add a passkey in Settings → Devices first.',
+  'challenge-not-bound': 'This changed since you opened it. Reload the page and review it again.',
 };
 /* eslint-enable @typescript-eslint/naming-convention */
 
@@ -350,4 +611,12 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
  */
 export function clawProofErrorText(reason: unknown): string | null {
   return typeof reason === 'string' ? (PROOF_ERROR_TEXT[reason.trim()] ?? null) : null;
+}
+
+/** A passkey refusal or cancel in plain words, else the usual claw error copy. */
+export function clawAdminActionErrorText(error: unknown, fallback: string): string {
+  if (error instanceof ClawDeviceSigningError) return error.message;
+  const reason =
+    error instanceof Error ? ('reason' in error ? String(error.reason) : error.message) : '';
+  return clawProofErrorText(reason) ?? clawErrorText(error, fallback);
 }

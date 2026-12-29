@@ -18,8 +18,7 @@ vi.mock("../crypto.js", () => ({ encrypt: vi.fn(), decrypt: vi.fn() }));
 vi.mock("../redis.js", () => ({ redisService: {} }));
 vi.mock("./agents.js", () => ({ fetchAnthropicModels: vi.fn() }));
 vi.mock("../lib/provider-credential-verify.js", () => ({ extractProviderMessage: vi.fn(), modelServedBy: vi.fn(), providerNeedsKey: vi.fn(), verifyProviderCredential: vi.fn() }));
-vi.mock("../mcpgateway/services/http-client.js", () => ({ assertSafeOutboundUrl: vi.fn() }));
-vi.mock("../lib/safe-fetch.js", () => ({ safeFetch: vi.fn() }));
+vi.mock("../lib/safe-fetch.js", () => ({ assertSafeOutboundUrl: vi.fn(), safeFetch: vi.fn() }));
 
 import { settingsRouter } from "./settings.js";
 

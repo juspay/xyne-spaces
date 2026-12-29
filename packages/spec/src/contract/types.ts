@@ -348,6 +348,72 @@ export const createSdlcClawWikiPageSchema = z.object({
   markdown: z.string().min(1).max(5_000_000),
 });
 
+const sdlcWikiHeadingSchema = z.string().trim().min(1).max(255);
+
+const sdlcWikiCanvasIdSchema = z.string().min(1);
+
+export const sdlcWikiPageActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("create"),
+    folderPath: sdlcWikiFolderPathSchema.optional(),
+    title: sdlcWikiTitleSchema,
+    markdown: z.string().min(1).max(5_000_000),
+  }),
+  z.object({
+    action: z.literal("update"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    title: sdlcWikiTitleSchema.optional(),
+    markdown: z.string().min(1).max(5_000_000),
+  }),
+  z.object({
+    action: z.literal("replace_section"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    heading: sdlcWikiHeadingSchema,
+    markdown: z.string().min(1).max(1_000_000),
+  }),
+  z.object({
+    action: z.literal("insert_section"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    heading: sdlcWikiHeadingSchema,
+    markdown: z.string().min(1).max(1_000_000),
+  }),
+  z.object({
+    action: z.literal("remove_section"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    heading: sdlcWikiHeadingSchema,
+  }),
+  z.object({
+    action: z.literal("move"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    folderPath: sdlcWikiFolderPathSchema,
+    title: sdlcWikiTitleSchema.optional(),
+  }),
+]);
+
+/** Which Wiki: a repository's, or the Hub Wiki when `repoId` is absent. */
+const sdlcWikiScopeSchema = z.object({
+  channelId: z.string().min(1),
+  repoId: z.string().min(1).optional(),
+});
+
+export const listSdlcWikiPagesSchema = sdlcWikiScopeSchema.extend({
+  includeArchived: z.boolean().optional(),
+});
+
+export const writeSdlcWikiPageSchema = sdlcWikiScopeSchema.extend({
+  generationCommit: z.string().trim().min(1).max(255).optional(),
+  page: sdlcWikiPageActionSchema,
+});
+
+export const createSdlcPullRequestSchema = z.object({
+  repoId: z.string().min(1),
+  title: z.string().trim().min(1).max(256),
+  body: z.string().max(65_536).default(""),
+  head: z.string().trim().min(1).max(255),
+  base: z.string().trim().min(1).max(255),
+  draft: z.boolean().default(true),
+});
+
 export const sdlcRepoIdsSchema = z.array(z.string().min(1)).max(50).optional();
 
 export const createSdlcClawArtifactSchema = z.object({

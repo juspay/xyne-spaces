@@ -7,6 +7,7 @@
  * in xyne-claw-shared. They mirror @xyne/shared/types/flowUI exactly.
  */
 
+import { JOB_CONTEXT_ID, JOB_CARD_ID, JOB_TASK_ID } from './job-approval.js';
 import type { UserQuestion } from "../tools/types.js";
 import { normalizeUnifiedPatch } from "./unified-patch.js";
 
@@ -141,7 +142,7 @@ export function mdToMrkdwn(input: string): string {
   // (code-span shield below uses a control-char sentinel, not spaces)
   // Shield code spans / fences so we don't rewrite syntax inside them.
   const spans: string[] = [];
-  const guarded = input.replace(/```[\s\S]*?```|`[^`\n]+`/g, (m) => {
+  const guarded = input.replace(/^[ \t]*(`{3,})(?!`)[^`\n]*\n[\s\S]*?^[ \t]*\1`*[ \t]*\r?$|```[^`\n]+```|`[^`\n]+`/gm, (m) => {
     spans.push(m);
     return `\u0000${spans.length - 1}\u0000`;
   });
@@ -463,50 +464,55 @@ export function buildWriteResultFlow(opts: {
 }
 
 /**
- * Scheduled-job channel-post approval card.
- *
- * A scheduled job whose result is configured to post as a TOP-LEVEL message in a
- * channel (`replyMode === "channel"`) is a broadcast — it should never be armed
- * silently. claw-auth creates such a job in `pending_approval` and posts THIS
- * card to the thread the request came from. Only the creator may approve; on
- * Approve the flow-action handler flips the row to `active` and enqueues it in
- * BullMQ. Decline cancels the row. Nothing is scheduled until Approve.
+ * Approval card for a scheduled job an agent set up, or one that posts to a channel. claw-auth keeps
+ * the job `pending_approval` and posts THIS card; on Approve the clicking browser signs the job as
+ * shown here (job-approval.ts), and the flow-action handler stores that approval and starts the
+ * schedule. Decline cancels the job. Nothing is scheduled until Approve.
  */
 export interface ScheduledJobApprovalFlowParams {
   scheduledJobId: string;
+  /** Who may approve: the person it was set up for, or "agent" for a job of the agent's own run. */
   creatorUserId: string;
-  /** Human summary of the schedule, e.g. "Every weekday at 9:00 AM IST" or "Once, in ~2h". */
+  /** Human summary of the schedule. */
   scheduleSummary: string;
-  /** The task/prompt the job will run. */
+  /** The exact task and context the job runs with: shown whole, as they are what gets signed. */
   task: string;
-  /** Channel the result would post into (targetChannelId ?? channelId). */
-  targetChannelId: string;
-  /** Optional human channel name for display (falls back to the id). */
-  channelName?: string;
-  /** Optional job label. */
+  context?: string;
+  /** Where its results go, e.g. "replies in this thread". */
+  postsTo: string;
   label?: string;
-  agentSlug?: string;
+  agentId: string;
+  agentSlug: string;
+  /** The thread the card is in, when whoever can see it may approve (a job of the agent's own run). */
+  conversationId?: string;
 }
 
 export function buildScheduledJobApprovalFlow(params: ScheduledJobApprovalFlowParams): FlowDefinition {
-  const {
-    scheduledJobId, creatorUserId, scheduleSummary, task,
-    targetChannelId, channelName, label, agentSlug,
-  } = params;
+  const { scheduledJobId, creatorUserId, scheduleSummary, task, context, postsTo, label, agentId, agentSlug, conversationId } = params;
+  const name = label?.replace(/[\s*_~`<>|]+/g, ' ').trim();
+  // As they are, not converted to mrkdwn: the browser signs this text.
+  const exact = (id: string, content: string): FlowComponent => ({ id, type: 'text', props: { content } });
 
-  const channelLabel = channelName ? `#${channelName}` : targetChannelId;
-  const taskLine = task.length > 400 ? `${task.slice(0, 400)}…` : task;
-
-  const b = new FlowBuilder(`schedule-approval-${crypto.randomUUID()}`)
-    .setTitle('Scheduled post to a channel — approval needed')
-    .addText('intro', `This scheduled job is set to post its result as a **new message in ${channelLabel}**, visible to everyone in that channel. It will not run until you approve it.`, { variant: 'muted', size: 'sm' })
+  return new FlowBuilder(`schedule-approval-${crypto.randomUUID()}`)
+    .setTitle('Scheduled job: approval needed')
+    .addText(
+      'intro',
+      conversationId
+        ? 'The agent wants to schedule this. It will run as **whoever approves it**, with their connections, for up to 90 days.'
+        : 'This will run as **you**, with your connections, for up to 90 days. It does not run until you approve it.',
+      { variant: 'muted', size: 'sm' },
+    )
     .addDivider('d1')
     .addText('summary', [
-      label ? `*Job:* ${label}` : null,
+      name ? `*Job:* ${name}` : null,
       `*Schedule:* ${scheduleSummary}`,
-      `*Posts to:* ${channelLabel}`,
-      `*Task:* ${taskLine}`,
+      `*Posts:* ${postsTo}, in this workspace`,
     ].filter(Boolean).join('\n'))
+    .addCard(JOB_CARD_ID, [
+      FlowBuilder.text('task-label', '*Task:*'),
+      exact(JOB_TASK_ID, task),
+      ...(context ? [FlowBuilder.text('context-label', '*Context:*'), exact(JOB_CONTEXT_ID, context)] : []),
+    ], { maxHeight: '280px', overflowY: 'auto' })
     .addDivider('d2')
     .addRow('actions', [
       FlowBuilder.button('approve', '✓  Approve & schedule', { type: 'submit', actionId: 'schedule-approve', successMessage: 'Scheduled' }, { variant: 'primary' }),
@@ -516,12 +522,12 @@ export function buildScheduledJobApprovalFlow(params: ScheduledJobApprovalFlowPa
       actionType: 'schedule-approval',
       scheduledJobId,
       creatorUserId,
-      targetChannelId,
-      ...(channelName ? { channelName } : {}),
-      ...(agentSlug ? { agentSlug } : {}),
-    });
-
-  return b.build();
+      agentId,
+      agentSlug,
+      ...(label ? { label } : {}),
+      ...(conversationId ? { conversationId } : {}),
+    })
+    .build();
 }
 
 
@@ -573,16 +579,6 @@ export function buildUserQuestionFlow(
     .build();
 }
 
-/**
- * /goal suggestion — single-button card the agent proposes via the
- * suggest-goal tool. Tapping fires flow-action.ts:start-goal which
- * dispatches the same flow as a user typing `/goal <condition>`.
- *
- * The condition rides in flowJSON.data (not the visible rationale),
- * so multi-paragraph goals stay out of the chat surface. The card
- * collapses to a confirmation line after tap via
- * replaceFlowCardWithText so the user can't double-tap.
- */
 /**
  * Capacity-retry card. Posted after a run dies because the model provider is
  * over capacity. Tells the user the run will be retried automatically once the model is serving again, and offers
@@ -636,6 +632,45 @@ export function buildCapacityRetryFlow(
     .build();
 }
 
+/** Format action parameters that the card has not already displayed. */
+export function approvalFields(params: Record<string, unknown>, displayed: readonly string[] = []): string[] {
+  const lines: string[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || displayed.includes(key)) continue;
+    const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/[`\r\n]/g, "'")}\`:**`;
+    if (["defaultDynamicFields", "dynamicFields", "customFields", "defaultCustomFields"].includes(key)
+      && value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length) {
+      lines.push(label, ...approvalFields(value as Record<string, unknown>));
+      continue;
+    }
+    const list = Array.isArray(value) && value.length > 0 && value.every(
+      (item) => typeof item === "string" && item.length <= 200 && !/[`\r\n]/.test(item),
+    );
+    const text = list ? value.join(", ") : typeof value === "string" && value ? value : JSON.stringify(value, null, 2);
+    // Clients read `code` only when it neither starts nor ends with a space.
+    const inline = text === text.trim() && (list || (typeof value === "string" && text.length <= 200 && !/[`\r\n]/.test(text)));
+    if (inline && text.length <= MAX_APPROVAL_VALUE_CHARS) {
+      lines.push(`${label} \`${text}\``);
+      continue;
+    }
+    const shown = text.slice(0, MAX_APPROVAL_VALUE_CHARS);
+    const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
+    lines.push(label, `${fence}${list || typeof value === "string" ? "" : "json"}`, shown, fence);
+    if (shown.length < text.length) lines.push(`(${text.length} characters) _…${text.length - shown.length} more characters not shown_`);
+  }
+  return lines;
+}
+
+/** Per-argument cap on an approval card. */
+const MAX_APPROVAL_VALUE_CHARS = 20_000;
+
+function longestBacktickRun(text: string): number {
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  return longest;
+}
+
+/** The scrollable condition is the same value submitted by the /goal button. */
 export function buildGoalSuggestionFlow(
   rationale: string,
   context: {
@@ -648,6 +683,10 @@ export function buildGoalSuggestionFlow(
 ): FlowDefinition {
   return new FlowBuilder(`goal-suggest-${crypto.randomUUID()}`)
     .addText('rationale', `**Suggested /goal:** ${rationale}`)
+    .addCard('goal', [FlowBuilder.text('condition', approvalFields({ condition: context.condition }).join('\n'))], {
+      maxHeight: '180px',
+      overflowY: 'auto',
+    })
     .addText('hint', "_Tap to run this as an autonomous loop, or keep replying manually._", { variant: 'muted' })
     .addButton(
       'start',
@@ -708,6 +747,258 @@ export function buildAgentCallProposalFlow(
       conversationId: context.conversationId,
       channelId: context.channelId,
       signature: context.signature,
+    })
+    .build();
+}
+
+/** What a person's brain card says about waiting items: "3 calls and 2 files are waiting for your brain." */
+export function brainBuildCardText(calls: number, files: number): string {
+  const c = Math.max(0, Math.floor(calls));
+  const f = Math.max(0, Math.floor(files));
+  if (c + f === 0) return 'Your brain is up to date.';
+  const parts = [
+    ...(c ? [`${c} call${c === 1 ? '' : 's'}`] : []),
+    ...(f ? [`${f} file${f === 1 ? '' : 's'}`] : []),
+  ];
+  return `${parts.join(' and ')} ${c + f === 1 ? 'is' : 'are'} waiting for your brain.`;
+}
+
+/** One item on the card, as the Spaces backend reports it (services/brain/brainCardStatus.ts). */
+export interface BrainCardItem {
+  name: string;
+  state: 'waiting' | 'building' | 'done' | 'failed';
+  error?: string | undefined;
+}
+
+/** Everything a brain card shows (the backend sends it; every field but the counts is optional). */
+export interface BrainCardState {
+  calls: number;
+  files: number;
+  /** The batch running now, item by item. */
+  building?: BrainCardItem[] | undefined;
+  /** What the running batch is doing now ("writing pages"), when known. */
+  activity?: string | undefined;
+  /** The whole brain: sources built so far of all it was given. */
+  progress?: { done: number; total: number } | undefined;
+  /** About how long what waits will take, at the pace of the last batch (seconds). */
+  etaSeconds?: number | undefined;
+  /**
+   * A build is under way between two batches (claw-auth: the person's build run still runs, or
+   * the next batch is starting): the card says so, with Stop, instead of offering Build all.
+   */
+  continuing?: boolean | undefined;
+  /** How the last finished batch ended. */
+  lastRun?:
+    | {
+        built: number;
+        failed: BrainCardItem[];
+        stopped: boolean;
+        pagesCreated: number;
+        pagesUpdated: number;
+      }
+    | undefined;
+  /** Items given up on after 3 failed tries (not built again until the person clicks Try again), with why the last try failed; the first few. */
+  gaveUp?: { name: string; error: string }[] | undefined;
+  /** How many items were given up on in all (gaveUp lists only the first few). */
+  gaveUpCount?: number | undefined;
+}
+
+const ITEM_MARK: Record<BrainCardItem['state'], string> = { waiting: '•', building: '⏳', done: '✓', failed: '✗' };
+
+/** What the card's text format gives a meaning, as characters that look the same. */
+const LOOK_ALIKES: Record<string, string> = { '*': '∗', '~': '∼', '`': 'ˋ', '<': '‹', '>': '›' };
+const INVISIBLE = '\u200b';
+
+/**
+ * A file's name as plain text on the card, on one line. The format has no escape character, so a name like
+ * `[Click](https://…)`, `*x*` or `<userid:…>` would show as a link, bold text or a mention.
+ */
+function brainCardName(name: string): string {
+  return name
+    .replace(/[\s\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, ' ')
+    .trim()
+    .replace(/[*~`<>]/g, (c) => LOOK_ALIKES[c] ?? c)
+    .replace(/(?<![\p{L}\p{N}])_/gu, `${INVISIBLE}_`)
+    .replace(/\](?=\()|:(?=\/\/|[\w+-]+:)|&(?=#?\w+;)/g, `$&${INVISIBLE}`);
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+/** "about 2 h left", "about 25 min left", or nothing when the pace isn't known. */
+function timeLeft(seconds: number | undefined): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '';
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutes < 90 ? ` · about ${minutes} min left` : ` · about ${Math.round(minutes / 60)} h left`;
+}
+
+/** "23 of 263 sources built · about 9 h left", when the backend sent the totals. */
+function progressLine(state: BrainCardState): string[] {
+  const p = state.progress;
+  if (!p || p.total <= 0) return [];
+  return [`${p.done} of ${plural(p.total, 'source')} built${timeLeft(state.etaSeconds)}`];
+}
+
+/** How many given-up items the card names (the rest are counted). */
+const GAVE_UP_SHOWN = 3;
+
+/** "Couldn't build 2 items:" and the first few by name, with why: Build all skips them until Try again. */
+function gaveUpLines(state: BrainCardState): string[] {
+  const items = state.gaveUp ?? [];
+  const total = Math.max(items.length, Math.floor(state.gaveUpCount ?? 0));
+  if (total === 0) return [];
+  const shown = items.slice(0, GAVE_UP_SHOWN);
+  if (total === 1 && shown.length === 1) return [`Couldn't build 1 item: ${brainCardName(shown[0]!.name)} — ${brainCardName(shown[0]!.error)}`];
+  const lines = [`Couldn't build ${plural(total, 'item')}:`, ...shown.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)} — ${brainCardName(item.error)}`)];
+  if (total > shown.length) lines.push(`…and ${total - shown.length} more`);
+  return lines;
+}
+
+/** What the card shows: its lines, its one button (if any), and whether it offers Stop. */
+export interface BrainCardContent {
+  lines: string[];
+  /** Build all, Retry or Continue: they start a build (the same action). */
+  button?: string;
+  /** A build is running: the card offers Stop. */
+  stop?: boolean;
+  /** Items were given up on: the card offers Try again. */
+  retry?: boolean;
+}
+
+/**
+ * The card's lines and its button. States, in order of priority: Building (with Stop), Between
+ * batches (with Stop), Stopped (Continue), Partly failed (Retry), Done / Waiting (Build all), Up to
+ * date (no button) (brain-ingest-review-guide.md R1). All but the two building states end with the
+ * items given up on, if any, and offer Try again for them.
+ */
+export function brainCardContent(state: BrainCardState): BrainCardContent {
+  const content = brainCardState(state);
+  return !content.stop && gaveUpLines(state).length > 0 ? { ...content, retry: true } : content;
+}
+
+function brainCardState(state: BrainCardState): BrainCardContent {
+  const waiting = Math.max(0, state.calls) + Math.max(0, state.files);
+
+  // Building: this batch item by item, the current step, the whole brain's progress, and Stop.
+  if (state.building && state.building.length > 0) {
+    const finished = state.building.filter((item) => item.state === 'done' || item.state === 'failed').length;
+    const step = state.activity ? ` · ${brainCardName(state.activity)}` : '';
+    return {
+      lines: [
+        `**⏳ Building your brain… ${finished} of ${state.building.length} in this batch${step}**`,
+        ...progressLine(state),
+        ...state.building.map((item) => `${ITEM_MARK[item.state]} ${brainCardName(item.name)}${item.error ? `: ${brainCardName(item.error)}` : ''}`),
+      ],
+      stop: true,
+    };
+  }
+
+  // Between batches: the build goes on (the last batch is wrapping up, or the next one is starting).
+  if (state.continuing) {
+    return {
+      lines: ['**⏳ Building your brain…**', ...progressLine(state)],
+      stop: true,
+    };
+  }
+
+  const last = state.lastRun;
+
+  // Stopped: the last batch ended without finishing.
+  if (last?.stopped) {
+    return {
+      lines: [
+        `**The last build stopped before finishing** (${plural(last.built, 'source')} built). ${brainBuildCardText(state.calls, state.files)}`,
+        ...progressLine(state),
+        ...gaveUpLines(state),
+      ],
+      ...(waiting > 0 ? { button: 'Continue' } : {}),
+    };
+  }
+
+  // Partly failed: some items of the last batch failed; they wait again.
+  if (last && last.failed.length > 0) {
+    return {
+      lines: [
+        `**${plural(last.built, 'source')} built, ${last.failed.length} failed**`,
+        ...last.failed.map((item) => `${ITEM_MARK.failed} ${brainCardName(item.name)}: ${brainCardName(item.error ?? 'failed')}`),
+        ...gaveUpLines(state),
+      ],
+      ...(waiting > 0 ? { button: 'Retry' } : {}),
+    };
+  }
+
+  // Done (with anything new that arrived since), or plain waiting / up to date.
+  const lines: string[] = [];
+  if (last && last.built > 0) {
+    lines.push(
+      `✓ Brain updated: ${plural(last.built, 'source')} → ${plural(last.pagesCreated, 'new page')}, ${last.pagesUpdated} updated.`,
+    );
+  }
+  lines.push(
+    waiting > 0 ? `**${brainBuildCardText(state.calls, state.files)}**` : brainBuildCardText(0, 0),
+    ...gaveUpLines(state),
+  );
+  return { lines, ...(waiting > 0 ? { button: 'Build all' } : {}) };
+}
+
+/** The card's Stop button action (flow-action.ts `brain-build`): stops the running build, starts nothing. */
+export const BRAIN_STOP_ACTION_ID = 'brain-stop-run';
+
+/** The card's Try again button action: the items given up on wait for the next Build all again. Starts nothing. */
+export const BRAIN_RETRY_ACTION_ID = 'brain-retry-given-up';
+
+/**
+ * A person's one brain card, in their DM with the Brain agent (claw-auth lib/brain-card.ts). It
+ * shows one state (brainCardContent). Its build button (Build all, Retry or Continue: the same action)
+ * starts the brain-builder run as the person (flow-action.ts `brain-build`); while a build runs it
+ * offers Stop instead. Try again puts the items given up on back in the queue. `signed` carries what the card's HMAC binds; without it the card has no button.
+ */
+export function buildBrainBuildFlow(
+  context: BrainCardState & {
+    signed?: {
+      ownerUserId: string;
+      workspaceId: string;
+      channelId: string;
+      conversationId: string;
+      signature: string;
+    };
+  },
+): FlowDefinition {
+  const { lines, button, stop, retry } = brainCardContent(context);
+  const text = lines.join('\n');
+  const builder = new FlowBuilder(`brain-build-${crypto.randomUUID()}`)
+    .setTitle('Brain')
+    .addText('status', text);
+  if (button && context.signed) {
+    builder.addButton(
+      'build',
+      button,
+      { type: 'submit', actionId: 'brain-build-run', successMessage: 'Starting…' },
+      { variant: 'primary' },
+    );
+  }
+  if (retry && context.signed) {
+    builder.addButton(
+      'retry',
+      'Try again',
+      { type: 'submit', actionId: BRAIN_RETRY_ACTION_ID, successMessage: 'Back in the queue' },
+      { variant: 'secondary' },
+    );
+  }
+  if (stop && context.signed) {
+    builder.addButton(
+      'stop',
+      'Stop',
+      { type: 'submit', actionId: BRAIN_STOP_ACTION_ID, successMessage: 'Stopping…' },
+      { variant: 'destructive' },
+    );
+  }
+  return builder
+    .setData({
+      actionType: 'brain-build',
+      fallbackText: lines[0]?.replace(/\*\*/g, '') ?? '',
+      ...(context.signed ?? {}),
     })
     .build();
 }
@@ -807,8 +1098,9 @@ function diffLineComponent(id: string, kind: 'ctx' | 'add' | 'del', text: string
 }
 
 /**
- * Skill-update approval — raised by the `update-skill` tool, DM'd to the
- * skill's owner. Git-style rendering (2026-07-15 redesign): header + stat
+ * Skill-update notice — raised by the `update-skill` tool, DM'd to the
+ * skill's owner. Only an admin approves (Claw's Requests tab); the skill keeps
+ * its current version until then. Git-style rendering (2026-07-15 redesign): header + stat
  * chips, one-line summary, per-hunk cards with green/red line highlighting,
  * an explicit SHRINK WARNING when the proposal deletes far more than it adds
  * (the guard that would have flagged the truncated-tool-args incident), and
@@ -826,7 +1118,6 @@ export function buildSkillUpdateApprovalFlow(
     diff?: { hunks: Array<{ header: string; lines: Array<{ kind: 'ctx' | 'add' | 'del'; text: string }> }>; added: number; removed: number };
     /** Legacy fallback: preformatted fenced diff text. Used when `diff` absent. */
     diffText?: string;
-    summary?: string;
     agentSlug?: string;
     /** Unique app id — lets the /action handler resolve the agent token
      *  unambiguously (agentSlug alone is ambiguous for global/multi-org
@@ -842,9 +1133,6 @@ export function buildSkillUpdateApprovalFlow(
   const stats = context.diff ? `  ·  *+${context.diff.added}* / *−${context.diff.removed}*  ·  ${context.diff.hunks.length} hunk${context.diff.hunks.length === 1 ? '' : 's'}` : '';
   b.addText('meta', `proposed by *${context.proposerName}* on \`${context.skillSlug}\`${stats}`, { variant: 'muted', size: 'sm' });
 
-  if (context.summary) {
-    b.addText('summary', `*Summary:* ${context.summary.length > 300 ? `${context.summary.slice(0, 300)}…` : context.summary}`);
-  }
 
   // Shrink warning — a proposal that deletes much more than it adds is the
   // signature of truncated tool arguments (a "full replacement" that lost its
@@ -892,11 +1180,10 @@ export function buildSkillUpdateApprovalFlow(
     b.addText('diff', context.diffText);
   }
 
+  // The proposal is a stored text: only an admin's device can open and decide it (G4).
+  const reviewUrl = `${(context.spacesBaseUrl ?? '').replace(/\/$/, '')}/ai/admin?tab=requests`;
   b.addDivider('d2')
-    .addRow('actions', [
-      FlowBuilder.button('approve', '✓  Approve', { type: 'submit', actionId: 'skill-update-approve', successMessage: 'Approved' }, { variant: 'primary' }),
-      FlowBuilder.button('decline', '✕  Decline', { type: 'submit', actionId: 'skill-update-decline' }, { variant: 'destructive' }),
-    ])
+    .addText('review', `Only an admin can approve this update, in Claw: [open the requests](${reviewUrl}). The skill keeps its current version until then.`)
     .setData({
       actionType: 'skill-update',
       requestId: context.requestId,
@@ -979,15 +1266,28 @@ export function buildTicketProposalFlow(
     conversationId?: string;
   },
 ): FlowDefinition {
-  return new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`)
+  const builder = new FlowBuilder(`ticket-proposal-${crypto.randomUUID()}`);
+  // A long title is cut in the ticket's heading and shown whole in the scrolling details.
+  const longTitle = ticket.title.length > 300;
+  const displayed = longTitle ? [] : ['title'];
+  if (ticket.priority) displayed.push('priority');
+  // The ticket shows an avatar and a calendar date. Include the exact ID and time in the details.
+  const details = approvalFields(action.params, displayed);
+  if (details.length) {
+    builder.addCard('details', [FlowBuilder.text('ticket-details', details.join('\n'))], {
+      maxHeight: '280px',
+      overflowY: 'auto',
+    });
+  }
+  return builder
     .addComponent({
       id: 'ticket',
       type: 'ticket',
       props: {
         phase: 'proposed',
-        title: ticket.title,
+        title: longTitle ? `${ticket.title.slice(0, 300)}…` : ticket.title,
         status: 'TODO',
-        priority: ticket.priority ?? 'MEDIUM',
+        priority: ticket.priority ?? 'LOW',
         ...(ticket.eta ? { eta: ticket.eta } : {}),
         ...(ticket.assigneeId ? { assigneeId: ticket.assigneeId } : {}),
         approveAction: { type: 'submit', actionId: 'approve-write', successMessage: 'Approved' },

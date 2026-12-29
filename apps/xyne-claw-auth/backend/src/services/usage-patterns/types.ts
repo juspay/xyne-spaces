@@ -89,7 +89,8 @@ export interface UsagePatternFile {
   slug: string;
   name: string;
   content: string;
-  chars: number;
+  /** Null for a stored text (the column holds its marker). */
+  chars: number | null;
   updatedBy: string | null;
   updatedAt: string;
   humanEdited: boolean;

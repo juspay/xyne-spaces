@@ -3,7 +3,7 @@ import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { findLiveWorkspaceAccessRowsAcrossWorkspaces } from '@/bypassAcl/serviceLayerServices';
+import { findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin, findWorkspaceLoginsOfSessions } from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -343,10 +343,7 @@ export class AuthSessionService {
   async workspaceLogins(authSessionIds: string[], workspaceId: string): Promise<Map<string, string>> {
     const ids = [...new Set(authSessionIds)];
     if (ids.length === 0) return new Map();
-    const rows = await db.authSessionWorkspaceAccess.findMany({
-      where: { authSessionId: { in: ids }, workspaceId, status: AuthSessionStatus.ACTIVE },
-      select: { id: true, authSessionId: true },
-    });
+    const rows = await findWorkspaceLoginsOfSessions(ids, workspaceId);
     return new Map(rows.map(row => [row.authSessionId, row.id]));
   }
 
@@ -355,16 +352,8 @@ export class AuthSessionService {
    * of that workspace, on an auth session that is active and not expired.
    */
   async isLiveWorkspaceLogin(workspaceAccessId: string, workspaceId: string): Promise<boolean> {
-    const access = await db.authSessionWorkspaceAccess.findFirst({
-      where: {
-        id: workspaceAccessId,
-        workspaceId,
-        status: AuthSessionStatus.ACTIVE,
-        authSession: { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } },
-      },
-      select: { id: true },
-    });
-    return access !== null;
+    const liveSession = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } };
+    return (await findLiveWorkspaceLogin(workspaceAccessId, workspaceId, liveSession)) !== null;
   }
 
   /**
@@ -522,7 +511,23 @@ export class AuthSessionService {
   /** Deny access JWTs carrying these sids until the longest-lived one has expired. Never throws. */
   private async markSessionsRevoked(sessionIds: string[]): Promise<void> {
     await Promise.all(sessionIds.map(sessionId => this.markSessionRevoked(sessionId)));
+    this.closeAppSockets(sessionIds);
     this.closeCanvasSockets(sessionIds);
+  }
+
+  /**
+   * Open app sockets also outlive the JWT check: every pod closes its sockets of these sessions.
+   * Called after the revoked keys are set, so a socket reconnecting meanwhile is refused at the
+   * handshake. Never throws.
+   */
+  private closeAppSockets(sessionIds: string[]): void {
+    if (sessionIds.length === 0) return;
+    redisService.publishAuthSessionsRevoked(sessionIds).catch(error => {
+      logger.error('[AUTH-SESSION] Failed to publish revoked sessions to websocket pods', {
+        sessionIds,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   /** Open canvas sockets outlive the JWT check, so y-sweet closes those of these sessions. Never throws. */

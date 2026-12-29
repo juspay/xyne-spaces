@@ -362,4 +362,29 @@ describe("xor cache and concurrency", () => {
     expect(peak).toBeLessThanOrEqual(xorInFlight().max);
     expect(xorInFlight()).toMatchObject({ active: 0, waiting: 0 });
   });
+
+  it("an address check with an answer missing counts as not answered", async () => {
+    enable();
+    const { judgeWebEgress } = await import("../src/xor-decide.js");
+    fetchMock.mockImplementation(async () => systemOneReply({}));
+    expect(await judgeWebEgress(["https://a.example/x"], "url", 1000)).toBe("no-answer");
+  });
+
+  it("answers the address check while the shared places are full, and stops waiting for one in time", async () => {
+    enable();
+    const { xorInFlight } = await import("../src/xor.js");
+    let free!: () => void;
+    const held = new Promise<void>((r) => (free = r));
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      if (String(init.body).includes("held")) await held;
+      return systemOneReply({ a: 0.9, b: 0.1 });
+    });
+    const full = Array.from({ length: xorInFlight().max }, (_, i) => xor({ state: `held ${i}`, questions: QUESTIONS, purpose: "p" }));
+    expect(await xor({ state: "address", questions: QUESTIONS, purpose: "p", lane: "egress" })).not.toBeNull();
+    expect(await xor({ state: "late", questions: QUESTIONS, purpose: "p", signal: AbortSignal.timeout(20) })).toBeNull();
+    expect(xorInFlight()).toMatchObject({ active: xorInFlight().max, waiting: 0 });
+    free();
+    expect(await Promise.all(full)).not.toContain(null);
+    expect(xorInFlight()).toMatchObject({ active: 0, waiting: 0 });
+  });
 });

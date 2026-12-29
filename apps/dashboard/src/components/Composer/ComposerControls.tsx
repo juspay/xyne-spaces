@@ -29,7 +29,6 @@ import {
   Plus,
   Sparkles,
   SquareSlash,
-  Target,
   X,
   Zap,
   AppWindow,
@@ -607,26 +606,6 @@ export function PlusMenu({
                 <MenuSwitch checked={plus.webSearchEnabled} />
               </Menu.Item>
             )}
-            {plus.onDeepResearchToggle && (
-              <Menu.Item
-                className={MENU_ROW}
-                disabled={!plus.deepResearchAccessible}
-                onSelect={e => {
-                  e.preventDefault();
-                  plus.onDeepResearchToggle?.();
-                }}
-                aria-label={
-                  plus.deepResearchEnabled ? 'Turn off deep search' : 'Turn on deep search'
-                }
-                data-track-category='XyneAI'
-                data-track-name='TOGGLE_DEEP_RESEARCH'
-                data-track-metadata={JSON.stringify({ enabled: plus.deepResearchEnabled })}
-              >
-                <Target className={MENU_ICON} aria-hidden strokeWidth={1.75} />
-                Deep search
-                <MenuSwitch checked={plus.deepResearchEnabled} />
-              </Menu.Item>
-            )}
             <Menu.Separator className={MENU_SEPARATOR} />
             {collections}
             {plus.onCreateCanvasToggle && (
@@ -763,8 +742,8 @@ export function PlusMenuChoice<T extends string>({
 // ── Modes ───────────────────────────────────────────────────────────────────
 
 /**
- * What the "+" menu turned on for this chat — web search, deep search,
- * canvas — shown beside the agent so it is never a hidden state. Hovering a
+ * What the "+" menu turned on for this chat — web search, canvas —
+ * shown beside the agent so it is never a hidden state. Hovering a
  * chip turns its icon into ×; clicking turns the mode off. A narrow composer
  * (the sidebar) keeps the icon and drops the label.
  */
@@ -783,15 +762,6 @@ export function ModeChips({
           label: 'Web search',
           off: plus.onWebSearchToggle,
           trackName: 'TOGGLE_WEB_SEARCH',
-        }
-      : null,
-    plus.deepResearchEnabled && plus.onDeepResearchToggle
-      ? {
-          key: 'deep',
-          Icon: Target,
-          label: 'Deep search',
-          off: plus.onDeepResearchToggle,
-          trackName: 'TOGGLE_DEEP_RESEARCH',
         }
       : null,
     plus.createCanvasEnabled && plus.onCreateCanvasToggle

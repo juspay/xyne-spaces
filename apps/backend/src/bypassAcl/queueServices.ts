@@ -29,7 +29,6 @@ import {
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { classifyAndTagThread } from '@/services/messageClassification';
-import { meetBotService } from '@/services/meetBotService';
 import {
   fetchAllMicrosoftEventsForBaseline,
   fetchMicrosoftDeltaChanges,
@@ -919,19 +918,6 @@ export function runMicrosoftCalendarIncrementalSyncJob(
 }
 
 /**
- * Moved from queues/meetBotQueue.ts. Meet bot sweep: auto-join starting meets and sweep lost bots,
- * one workspace at a time.
- */
-export function runMeetBotPassAcrossWorkspaces(): Promise<void> {
-  return forEachWorkspace(
-    ['Call', 'CallParticipant', 'User', 'UserPreference'],
-    'meet bot sweep: auto-join starting meets and sweep lost bots, one workspace at a time',
-    'meet-bot-queue',
-    async () => await meetBotService.runOnce(),
-  ).then(() => undefined);
-}
-
-/**
  * Moved from queues/messageClassificationQueue.ts. Message classification: classify and tag one
  * thread, in its workspace (the job has no ambient tenant context).
  */
@@ -1031,21 +1017,8 @@ export function markUserOfflineInWorkspace(userId: string, workspaceId: string) 
     'presence cleanup: mark one user offline after the grace period, in their workspace',
     'presence-cleanup-queue',
     workspaceId,
-    async () => await userStatusService.markUserOffline(userId),
+    async () => await userStatusService.markUserOffline(userId, workspaceId),
   );
-}
-
-/**
- * Moved from queues/recorderSweepQueue.ts. Recorder sweep: settle recordings stuck waiting for a
- * recorder, one workspace at a time.
- */
-export function sweepRecorderJobsAcrossWorkspaces(): Promise<void> {
-  return forEachWorkspace(
-    ['CallRecording', 'Call'],
-    'recorder sweep: settle recordings stuck waiting for a recorder, one workspace at a time',
-    'recorder-sweep-queue',
-    async () => await callRecordingService.sweepRecorderJobs(),
-  ).then(() => undefined);
 }
 
 /**

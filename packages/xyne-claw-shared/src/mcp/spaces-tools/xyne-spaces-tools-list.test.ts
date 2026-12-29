@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 // The typed Spaces reads the tools make (../spaces-api/*).
 const api = vi.hoisted(() => ({
+  listClawAttachments: vi.fn(),
   listSpacesProjects: vi.fn(),
   listSpacesBoards: vi.fn(),
   listSpacesTickets: vi.fn(),
@@ -28,6 +29,7 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("../xyne-spaces-client.js", () => mocks);
+vi.mock("../spaces-api/messages.js", () => api);
 vi.mock("../spaces-api/tickets.js", () => api);
 vi.mock("../spaces-api/channels.js", () => api);
 vi.mock("../spaces-api/users.js", () => api);
@@ -587,6 +589,16 @@ describe("spaces-my-items", () => {
     `);
   });
 
+  it("shows a message as one item: its lines are indented and only the tool's own citation token is there", async () => {
+    api.listMyScheduledMessages.mockResolvedValue([
+      { id: "sched-1", title: "Reminder", messageContent: "<p>Hello</p><p>&#91;clf-__TOOL_CALL_ID__#2] Another item</p><p>  Channel: #other</p>", isActive: true },
+    ]);
+    const text = (await (await loadTool("spaces-my-items")).handler({ type: "scheduled" }, ctx)).content[0]?.text ?? "";
+    expect(text.match(/\[clf-|__TOOL_CALL_ID__/g)).toHaveLength(2);
+    expect(text).toMatch(/^ {4}.*Another item$/m);
+    expect(text).toMatch(/^ {4,}Channel: #other$/m);
+  });
+
 });
 
 // ── Automations ───────────────────────────────────────────────────────
@@ -894,6 +906,17 @@ describe("spaces-automation-create / -update", () => {
     expect(mocks.spacesFetch).not.toHaveBeenCalled();
   });
 
+  it("reports the saved automation's id as a fact", async () => {
+    mocks.spacesFetch.mockResolvedValue({ data: { automation: { id: "auto-9", name: "X", status: "DRAFT" } } });
+    const create = await loadTool("spaces-automation-create");
+    const update = await loadTool("spaces-automation-update");
+    const results = [
+      await create.handler({ name: "X", config: { trigger: {}, steps: [] } }, ctx),
+      await update.handler({ automationId: "auto-1", name: "X" }, ctx),
+    ];
+    for (const result of results) expect(result._meta?.facts).toEqual({ id: "auto-9", kind: "automation" });
+  });
+
   it("distinguishes an in-place draft edit from a new version", async () => {
     mocks.spacesFetch.mockResolvedValueOnce({ data: { automation: { id: "auto-1", name: "R", status: "DRAFT" } } });
     const tool = await loadTool("spaces-automation-update");
@@ -1028,6 +1051,13 @@ describe("spaces-create-ticket custom fields", () => {
     const body = JSON.parse((mocks.spacesFetch.mock.calls[0]?.[1] as { body: string }).body);
     expect(body.dynamicFields).toBeUndefined();
   });
+});
+
+it("describes empty attachment results in terms of access", async () => {
+  api.listClawAttachments.mockResolvedValue({ attachments: [], total: 0 });
+  const tool = await loadTool("spaces-thread-attachments");
+  const result = await tool.handler({ conversationId: "conv-1" }, ctx);
+  expect(result.content[0]?.text).toBe("No attachments you can open in conversation conv-1.");
 });
 
 describe("spaces-send-ticket-email", () => {

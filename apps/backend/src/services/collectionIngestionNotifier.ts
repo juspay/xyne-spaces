@@ -1,4 +1,5 @@
 import { ActivityClassification, IngestionStatus, NotificationType } from '@xyne/shared';
+import { BRAIN_SCOPE } from '@xyne/brain-core';
 import { db } from '@/database/client';
 import { redisService } from '@/services/redisService';
 import { notificationService } from '@/notification-service';
@@ -89,6 +90,11 @@ export async function maybeNotifyCollectionIngestionCompleteByCollection(
 }
 
 async function notifyIfCollectionDone(rootCollectionId: string): Promise<void> {
+  // A person's Brain has its own status (the brain card in their DM with the Brain agent), and its
+  // build writes files one after another: each would otherwise read as a finished upload.
+  const root = await db.collection.findUnique({ where: { id: rootCollectionId }, select: { scopeType: true } });
+  if (root?.scopeType === BRAIN_SCOPE) return;
+
   // Any file still in flight ⇒ collection not done yet. Because each caller updates
   // its own row before invoking us, the last file to finish observes 0.
   const inFlight = await db.collectionItem.count({

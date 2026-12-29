@@ -23,8 +23,8 @@ export const KMS_ENCRYPTED_KEYS = [
   'COMMON_DATABASE_URL',
   'DATABASE_READ_REPLICA_POOL_URL',
   'DATABASE_URL',
-  'ENC_S2S_KEY',
   'ENCRYPTION_KEY',
+  'ENCRYPTION_SIGNING_PRIVATE_KEY',
   'FCM_SERVICE_ACCOUNT_BASE64',
   'FORM_FIELD_TEXT_HASH_KEY',
   'GENIUS_API_KEY',
@@ -43,7 +43,6 @@ export const KMS_ENCRYPTED_KEYS = [
   'LITELLM_API_KEY',
   'LIVEKIT_API_KEY',
   'LIVEKIT_API_SECRET',
-  'MEET_BOT_API_KEY',
   'META_APP_SECRET',
   'META_IG_APP_SECRET',
   'META_WEBHOOK_VERIFY_TOKEN',
@@ -67,12 +66,19 @@ export const KMS_ENCRYPTED_KEYS = [
   'USER_DEACTIVATION_SERVICE_SECRET',
   'VESPA_FEED_TOKEN',
   'VESPA_QUERY_TOKEN',
+  'WORKFLOW_TRANSIT_CLIENT_KEY',
   'XOR_API_KEY',
   'XYNE_API_KEY',
   'CLAW_DELEGATION_PRIVATE_KEY',
-  'Y_SWEET_SERVER_TOKEN',
+  'Y_SWEET_BACKEND_PRIVATE_KEY',
   'ZERO_UPSTREAM_DB',
 ] as const;
+
+/**
+ * Ciphertext this service only passes on: a key it may not use opens them, inside the encryption
+ * service. Mounted beside the others, so left as they are here.
+ */
+const PASSED_ON_SEALED: readonly string[] = ['LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'];
 
 let decrypted: Record<string, string> | null = null;
 
@@ -90,6 +96,7 @@ export async function loadKmsSecrets(env: NodeJS.ProcessEnv = process.env): Prom
   const ciphertexts = readCiphertexts(env, KMS_ENCRYPTED_KEYS);
   const entries = await Promise.all(
     ciphertexts.map(async ([key, ciphertext]) => {
+      if (PASSED_ON_SEALED.includes(key)) return [key, ciphertext] as const;
       try {
         const [result] = await kms.decrypt({ name: keyName, ciphertext: Buffer.from(ciphertext, 'base64') });
         return [key, Buffer.from(result.plaintext as Uint8Array).toString('utf8').trim()] as const;

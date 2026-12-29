@@ -17,7 +17,6 @@ import { prisma } from "../db.js";
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { getAdminOrgScope } from "./admin-org-scope.js";
 import { redisService } from "../redis.js";
-import { MESSAGING_CHANNEL_KEYS } from "../surfaces/messaging/plugin.js";
 import { createLogger } from "../logger.js";
 
 export { runAnalytics } from "./metrics-sql.js";
@@ -94,7 +93,7 @@ export const PROMPT_TOKENS = (alias?: string): Prisma.Sql =>
 
 const USER_TRIGGERS = ["spaces", "chat", "app"] as const;
 const AWAKENED_TRIGGERS = ["heartbeat", "reflex"] as const;
-const MESSAGING_TRIGGERS = ["slack", ...MESSAGING_CHANNEL_KEYS] as const;
+const MESSAGING_TRIGGERS = ["slack"] as const;
 const inList = (values: readonly string[]): string => values.map(literal).join(", ");
 
 /** Literals, not binds, so the expression text is stable for GROUP BY. Unknown sources are `other`. */

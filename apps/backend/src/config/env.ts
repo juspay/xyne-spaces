@@ -1,3 +1,4 @@
+import { createPrivateKey } from 'crypto';
 import dotenv from 'dotenv';
 import Joi from 'joi';
 
@@ -221,6 +222,9 @@ const envSchema = Joi.object({
   // The development key pair ships in LiveKit's own published sample config, so a
   // deployment that keeps it signs room tokens anyone can mint. Empty stays valid:
   // deployments without calls do not configure LiveKit at all.
+  // With the egress gateway (TRANSIT_PROXY_EGRESS_URL) the pair is KMS ciphertext that the encryption
+  // service alone can open, and the gateway does everything that needs it. With no gateway and
+  // ENABLE_DB_ENCRYPTION off it is the plain pair, and the backend signs with it (sendLivekit).
   LIVEKIT_API_KEY: Joi.string().allow('').invalid('devkey').default('').messages({
     'any.invalid': 'LIVEKIT_API_KEY must not be the published development key',
   }),
@@ -278,36 +282,30 @@ const envSchema = Joi.object({
   // holds it). A call keeps the source it activated with. Switch once every client can open them.
   CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
   // Call Recording Configuration
-  CALL_RECORDING_ENABLED: Joi.boolean().default(false),
-  // Page LiveKit egress opens to record an end-to-end encrypted call: the dashboard's
-  // recording-template.html, as egress reaches it. Empty = encrypted calls can't be recorded.
-  CALL_RECORDING_TEMPLATE_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
-  // The Xyne egress is deployed (needed to record any end-to-end encrypted call): egress is the
-  // recording's `recording` client. It gets the call key from the encryption service (calls must
-  // be keyed by it, CALL_E2EE_KEY_SOURCE=encryption-service) and seals every object with the
-  // recording's storage key; the stitch worker is its `stitch` client. Off = encrypted calls
-  // can't be recorded.
+  // Segments of encrypted calls' recordings are sealed with the recording's storage key; the stitch
+  // worker is its `stitch` client.
   CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
-  // The stitch worker's pinned P-256 key in the encryption service (PROXY_STITCH_CLIENT_KEYS
+  // The stitch worker's pinned P-256 key in the encryption service (`stitch` row of service_keys
   // there holds its public half): "<version>:<hex private scalar>".
   CALL_RECORDING_STITCH_CLIENT_KEY: Joi.string().allow('').default(''),
   // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
-  CALL_RECORDING_ENGINE: Joi.string().valid('egress', 'recorder').default('egress'),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
   FCM_SERVICE_ACCOUNT_BASE64: Joi.string().allow('').default(''),
-  FCM_PROJECT_ID_NEW: Joi.string().allow('').default(''),
-  FCM_SERVICE_ACCOUNT_BASE64_NEW: Joi.string().allow('').default(''),
   APNS_KEY_ID: Joi.string().allow('').default(''),
   APNS_TEAM_ID: Joi.string().allow('').default(''),
   APNS_BUNDLE_ID: Joi.string().allow('').default(''),
   APNS_P8_BASE64: Joi.string().allow('').default(''),
   // Y-Sweet Configuration
   Y_SWEET_URL: Joi.string().default('http://localhost:8080'),
-  Y_SWEET_SERVER_TOKEN: Joi.string().allow('').default(''),
+  // The backend's own P-256 private key (PKCS#8 PEM) for its calls to y-sweet, used for nothing else.
+  Y_SWEET_BACKEND_PRIVATE_KEY: Joi.string().allow('').default(''),
+  Y_SWEET_BACKEND_KEY_ID: Joi.string().allow('').default('spaces-ysweet-1'),
+  // y-sweet's public keys for its signed calls: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  Y_SWEET_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
@@ -360,6 +358,13 @@ const envSchema = Joi.object({
   WORKFLOWS_WORKER_CONCURRENCY: Joi.number().integer().min(1).default(3),
   WORKFLOWS_LOCK_DURATION_MS: Joi.number().integer().min(60_000).default(15 * 60 * 1000),
   WORKFLOWS_BASE_URL: Joi.string().allow('').default(''),
+  // The workflow worker's pinned P-256 key in the encryption service (`workflow` row of service_keys
+  // there holds its public half): "<version>:<hex private scalar>". Its writes are sealed with it;
+  // nothing is ever opened with it. Set on the workflows and conversational flow workers.
+  WORKFLOW_TRANSIT_CLIENT_KEY: Joi.string().allow('').default(''),
+  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
+  // "<version>:<base64 uncompressed P-256 point>", comma separated.
+  WORKFLOW_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   // Code execution for workflows (CODE step, run_code): each run in a fresh Kata sandbox via
   // xyne-claw-auth → xyne-claw (XYNE_CLAW_AUTH_URL / INTERNAL_S2S_KEY). Set it on the process that
   // runs workflow steps (the workflows worker). Off: CODE steps fail closed.
@@ -472,7 +477,7 @@ const envSchema = Joi.object({
   DEFAULT_MODEL_NAME: Joi.string().default(''),
   // Default workspace ID for integrations that need it
   DEFAULT_WORKSPACE_ID: Joi.string().allow('').default(''),
-  // Xyne AI Extended (web search, mem0, deep research, etc.)
+  // Xyne AI Extended; when set, Ask AI offers its web search switch
   XYNE_AI_EXTENDED_URL: Joi.string().uri().allow('').default(''),
   // Otel Configuration
   ENABLE_OTEL_METRICS: Joi.boolean().default(true),
@@ -519,11 +524,9 @@ const envSchema = Joi.object({
   // custom-field filters match on. Changing it means recomputing every stored textHash. Not needed by the
   // orchestrator process (ORCHESTRATOR_PORT): the Vespa gateway hashes form fields there.
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
-  // Stored text encrypted at rest, clients through their transit keys both ways (needs the
-  // encryption service with transit keys; the backend stops at boot without it). One-way in production.
+  // Stored text and stored files encrypted at rest, clients through their transit keys both ways (needs
+  // the encryption service with transit keys; the backend stops at boot without it). One-way in production.
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
-  ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
-  ENABLE_STORAGE_DECRYPTION: Joi.boolean().default(false),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
@@ -567,20 +570,18 @@ const envSchema = Joi.object({
   // two Meet scopes to "Connect Google Calendar": the Google Cloud project must have the
   // Meet REST API enabled and both scopes on its OAuth consent screen first.
   GOOGLE_MEET_TRANSCRIPTS_ENABLED: Joi.boolean().default(false),
-  // The Xyne Automatic Meet bot (apps/meet-bot). With MEET_BOT_URL set, meeting transcripts
-  // come from the bot joining the Meet instead of from the Meet REST API (services/meetBotService.ts).
-  MEET_BOT_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
-  // Shared with the bot both ways (its MEET_BOT_API_KEY). Required with MEET_BOT_URL.
-  MEET_BOT_API_KEY: Joi.string()
-    .allow('')
-    .default('')
-    .when('MEET_BOT_URL', { is: Joi.string().min(1), then: Joi.string().min(32).required() }),
   VESPA_QUEUE_NAMES: Joi.string().default('vespa-ingestion,vespa-files'),
   // 8083, not 8080: y-sweet owns 8080, so docker-compose.dev.yml publishes Vespa's feed port on 8083.
   VESPA_FEED_URL: Joi.string().uri().default('http://127.0.0.1:8083'),
   VESPA_QUERY_URL: Joi.string().uri().default('http://127.0.0.1:8081'),
   // The second brain's Claw routes (/vespaSearch/claw/brain/*): off answers 404.
   ENABLE_BRAIN_SEARCH: Joi.boolean().default(false),
+  // Brain ingestion (brain-ingest-flow.md): Brain collections, their indexing into the brain schemas, the inbox
+  // and the Build card. Off: no Brain is created and brain files aren't indexed. Independent of ENABLE_FILE_INDEXING.
+  // In production only with client encryption: without it a person's private pages would be stored and indexed readable.
+  ENABLE_BRAIN_INGEST: Joi.boolean()
+    .default(false)
+    .when('NODE_ENV', { is: 'production', then: Joi.when('ENABLE_DB_ENCRYPTION', { is: true, otherwise: Joi.valid(false) }) }),
   // Bearer tokens of the encryption gateways behind VESPA_QUERY_URL / VESPA_FEED_URL (the gateway's auth_token secret).
   // Empty: no Authorization header, for a Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),
@@ -610,21 +611,20 @@ const envSchema = Joi.object({
   // Off on a stack with no Claw (no claw-auth to ask): every installed app is then an APP, never an AGENT.
   XYNE_CLAW_ENABLED: Joi.boolean().default(true),
   XYNE_CLAW_URL: Joi.string().uri().default('http://localhost:3002'),
-  // Xyne Colleague, the voice agent in calls (python-agent colleague_main.py): the LiveKit agent name
-  // its workers register under; every call dispatches it (liveKitService.dispatchColleagueForCall). Unset: off.
-  XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default(''),
-  // The claw agent that does Xyne Colleague's work (/internal/xyne-colleague): the slug of an
-  // agent added to the call's workspace.
-  XYNE_COLLEAGUE_CLAW_AGENT: Joi.string().default('xyne-colleague'),
   // EC P-256 private key (PKCS#8 PEM) that signs Spaces→claw-auth delegation tokens
   // (services/clawDelegationToken.ts). claw-auth holds the public key.
   CLAW_DELEGATION_PRIVATE_KEY: Joi.string().allow('').default(''),
   // The shared key of the non-Claw internal routes (validateS2SKey); Claw services sign instead.
   INTERNAL_S2S_KEY: Joi.string().allow('').default(''),
   CLAW_DELEGATION_KEY_ID: Joi.string().allow('').default('spaces-1'),
+  // Spaces' other public keys during a rotation (docs/setup/service-keys.md): JSON {"<kid>":"<SPKI PEM>"}.
+  CLAW_DELEGATION_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // claw-auth's public keys for its service assertions: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   CLAW_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   CLAW_RUNTIME_PUBLIC_KEYS: Joi.string().allow('').default(''),
+  // Claw's data plane's public keys, for scheduled jobs' tickets (claw/botNote.ts).
+  CLAW_DATA_PLANE_PUBLIC_KEYS: Joi.string().allow('').default(''),
+  // The /api/claw-agents/service routes answer only with a bot note (claw/botNote.ts).
   XYNE_CLAW_AUTH_URL: Joi.string().uri().default('http://localhost:3003'),
   XYNE_CLAW_WEBHOOK_URL: Joi.string().uri().default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION: Joi.string()
@@ -641,10 +641,25 @@ const envSchema = Joi.object({
   // Egress proxy (Squid) every deployed stack routes outbound internet calls through.
   // safeWebhookFetch sends through it when set; empty = direct, pinned connection (local dev).
   HTTPS_PROXY: Joi.string().allow('').default(''),
+  // The only hosts a workflow HTTP step may call through HTTPS_PROXY (comma-separated:
+  // `api.example.com`, `*.example.com` for its subdomains, `host:port`). The SDK refuses any
+  // other host, on every redirect too, before it reaches the proxy. Set it to the proxy's own
+  // whitelist. Empty = the proxy alone decides. Unused without HTTPS_PROXY.
+  WORKFLOW_EGRESS_ALLOWED_HOSTS: Joi.string().allow('').default(''),
   // Optional forward-proxy for the link-preview outbound fetch. When set, the preview
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
-  ENC_S2S_KEY: Joi.string().allow(''),
+  // This pod's own P-256 private key (PKCS#8 PEM) for its calls to the encryption service, used for
+  // nothing else. Every pod running backend code (the API and each worker) has its own pair: its public
+  // half is this pod's row in the encryption service's service_keys, which also says which service the
+  // pod is (backend, backend-02, worker-ingestion, ...). Both are required, and the key checked, when
+  // ENABLE_DB_ENCRYPTION is on (checkEncryptionSigningKey).
+  ENCRYPTION_SIGNING_PRIVATE_KEY: Joi.string().allow('').default(''),
+  // That key's id (a UUID): the `kid` of this pod's assertions, unique in service_keys. The encryption
+  // service finds the key, and so this pod's service, by it alone.
+  ENCRYPTION_SIGNING_KEY_ID: Joi.string().allow('').default(''),
+  // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The transit proxies (and the encryption service) are deployed. true:
@@ -660,24 +675,25 @@ const envSchema = Joi.object({
   TRANSIT_PROXY_ENABLED: Joi.boolean().default(false),
   // Sealed call transcripts: the transcription agent gets the call's transcript key (an
   // encryption-service grant for its pinned key, relayed in /session) and stores only the sealed
-  // object, never plaintext. Needs the agent's pinned transit key (PROXY_TRANSCRIPTION_CLIENT_KEYS).
+  // object, never plaintext. Needs the agent's pinned transit key (`transcription` row of service_keys).
   // Off (default): the agent writes the plaintext .jsonl as before.
   TRANSCRIPT_SEALING_ENABLED: Joi.boolean().default(false),
   // Egress transit proxy for app event webhooks. Set: external deliveries are sealed by the
   // encryption service and posted by the proxy, never by the backend. Empty = direct (default).
   TRANSIT_PROXY_EGRESS_URL: Joi.string().uri().allow('').default(''),
-  // The egress proxy's key version as pinned in the encryption service (PROXY_EGRESS_CLIENT_KEYS).
+  // The egress proxy's key version as pinned in the encryption service (`egress` row of service_keys).
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
   // Claw calling as a user (/internal/claw/user/...). CLAW_USER_JWT_SECRET signs the token the backend
   // mints for an agent run (empty: none is minted); the backend verifies it with the same secret in
-  // clawUserTokenClaims once the encryption service opens a call's envelope. Its expiry,
-  // CLAW_USER_JWT_TTL_SECONDS (15 minutes by default), is not enforced yet (no refresh). Each call's
-  // envelope (encrypted to Claw's latest pinned key in the encryption service's
-  // PROXY_CLAW_CLIENT_KEYS) carries when it was made, and is refused once older
+  // clawUserTokenClaims once the encryption service opens a call's envelope. It expires after
+  // CLAW_USER_JWT_TTL_SECONDS and isn't refreshed: keep that above the 6 hours claw-auth uses a run's
+  // token for (its CLAW_USER_TOKEN_TTL_SECONDS); the default adds 30 minutes for the run to start. Each call's
+  // envelope (encrypted to Claw's pinned key in the encryption service's
+  // `claw` row of service_keys) carries when it was made, and is refused once older
   // than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the backend run in one cluster on synced clocks.
   CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
-  CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(900),
+  CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(6.5 * 60 * 60),
   CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
   // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
   INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
@@ -801,6 +817,8 @@ const envSchema = Joi.object({
   REDIS_PORT: Joi.number().integer().min(1).max(65535).default(6379),
   REDIS_PASSWORD: Joi.string().allow('').default(''),
   REDIS_TLS: Joi.boolean().default(false),
+  REDIS_IAM_AUTH: Joi.boolean().default(false),
+  REDIS_TLS_CA: Joi.string().allow('').default(''),
   DATA_SOURCE_ALLOW_PRIVATE_HOSTS: Joi.boolean().default(false),
   // 'shadow' records what archive inspection would refuse without blocking it;
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
@@ -891,7 +909,7 @@ const envSchema = Joi.object({
     .pattern(/^([1-9]\d*|(live|live-files|backfill|backfill-files)=[1-9]\d*(,(live|live-files|backfill|backfill-files)=[1-9]\d*)*)$/)
     .empty(''),
   // The Vespa encryption gateway's pinned transit key version at the encryption service (its
-  // PROXY_VESPA_GATEWAY_CLIENT_KEYS): documents carrying storage ciphertext are re-encrypted to it before they are
+  // `vespa-gateway` row of service_keys): documents carrying storage ciphertext are re-encrypted to it before they are
   // written. Unset, such a document is not written.
   VESPA_GATEWAY_TRANSIT_KEY_VERSION: Joi.number().integer().min(1).empty(''),
   // Jobs one Vespa worker runs at once; raise it on the backfill worker.
@@ -901,6 +919,8 @@ const envSchema = Joi.object({
   ZERO_UPSTREAM_DB: Joi.string().allow('').default(''),
   ZERO_MAX_REQUESTS: Joi.number().integer().empty('').default(300),
   ZERO_REQUEST_WINDOW: Joi.number().integer().empty('').default(60),
+  // true: the new rate limits (middleware/rateLimiters.ts) block. false: they only log, and only the earlier limits block.
+  NEW_RATE_LIMIT_ENFORCE: Joi.boolean().empty('').default(false),
   ALERT_BLACKLISTED_LABELS: Joi.string().allow('').default(''),
   SNS_BLACKLISTED_LABELS: Joi.string().allow('').default(''),
   NOTIFICATION_TRACE_USER_IDS: Joi.string().allow('').default(''),
@@ -942,6 +962,32 @@ const { error, value: envVars } = envSchema.validate({ ...process.env, ...getKms
 if (error) {
   throw new Error(`Config validation error: ${error.message}`);
 }
+
+/**
+ * With ENABLE_DB_ENCRYPTION on, every pod running backend code (the API and each worker) calls the encryption
+ * service, signed with its own key under its key id: a missing key, one that is not EC P-256, or no key id
+ * stops the boot here, instead of failing every encryption call later.
+ */
+function checkEncryptionSigningKey(): void {
+  if (envVars.ENABLE_DB_ENCRYPTION !== true) return;
+  const pem = String(envVars.ENCRYPTION_SIGNING_PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
+  if (!pem) {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY is required when ENABLE_DB_ENCRYPTION is true (this pod signs its encryption service calls with it)');
+  }
+  let key: ReturnType<typeof createPrivateKey>;
+  try {
+    key = createPrivateKey(pem);
+  } catch {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY is not a PEM private key');
+  }
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_PRIVATE_KEY must be an EC P-256 key');
+  }
+  if (!String(envVars.ENCRYPTION_SIGNING_KEY_ID ?? '').trim()) {
+    throw new Error('Config validation error: ENCRYPTION_SIGNING_KEY_ID is required when ENABLE_DB_ENCRYPTION is true (the kid of this pod\'s key in the encryption service)');
+  }
+}
+checkEncryptionSigningKey();
 
 /** SUPERPOSITION_DEFAULTS as a key -> value map; a malformed value stops the boot. */
 function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknown>> {
@@ -1007,6 +1053,7 @@ export const config = {
   rateLimit: {
     windowMs: envVars.RATE_LIMIT_WINDOW_MS,
     max: envVars.RATE_LIMIT_MAX_REQUESTS,
+    enforceNew: envVars.NEW_RATE_LIMIT_ENFORCE as boolean,
   },
   logging: {
     level: envVars.LOG_LEVEL,
@@ -1254,6 +1301,7 @@ export const config = {
     apiKey: envVars.SAM_API_KEY,
   },
   livekit: {
+    // Ciphertext, only passed on, with the egress gateway; the plain pair without it (sendLivekit).
     apiKey: envVars.LIVEKIT_API_KEY,
     apiSecret: envVars.LIVEKIT_API_SECRET,
     url: envVars.LIVEKIT_URL,
@@ -1267,13 +1315,10 @@ export const config = {
     e2eeKeySource: envVars.CALL_E2EE_KEY_SOURCE as 'derived' | 'encryption-service',
   },
   callRecording: {
-    enabled: envVars.CALL_RECORDING_ENABLED,
     retentionDays: envVars.CALL_RECORDING_RETENTION_DAYS,
-    templateUrl: envVars.CALL_RECORDING_TEMPLATE_URL as string,
     segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
     stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
     proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
-    engine: envVars.CALL_RECORDING_ENGINE as 'egress' | 'recorder',
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,
@@ -1281,8 +1326,6 @@ export const config = {
   fcm: {
     projectId: envVars.FCM_PROJECT_ID,
     serviceAccountBase64: envVars.FCM_SERVICE_ACCOUNT_BASE64,
-    projectIdNew: envVars.FCM_PROJECT_ID_NEW,
-    serviceAccountBase64New: envVars.FCM_SERVICE_ACCOUNT_BASE64_NEW,
   },
   apns: {
     keyId: envVars.APNS_KEY_ID,
@@ -1292,7 +1335,9 @@ export const config = {
   },
   ysweet: {
     url: envVars.Y_SWEET_URL,
-    serverToken: envVars.Y_SWEET_SERVER_TOKEN,
+    backendPrivateKey: envVars.Y_SWEET_BACKEND_PRIVATE_KEY as string,
+    backendKeyId: envVars.Y_SWEET_BACKEND_KEY_ID as string,
+    servicePublicKeys: envVars.Y_SWEET_SERVICE_PUBLIC_KEYS as string,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
     contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
@@ -1414,6 +1459,8 @@ export const config = {
     workerConcurrency: envVars.WORKFLOWS_WORKER_CONCURRENCY as number,
     lockDurationMs: envVars.WORKFLOWS_LOCK_DURATION_MS as number,
     baseUrl: (envVars.WORKFLOWS_BASE_URL || envVars.BACKEND_URL) as string,
+    transitClientKey: envVars.WORKFLOW_TRANSIT_CLIENT_KEY as string,
+    proxyServerKeys: envVars.WORKFLOW_PROXY_SERVER_KEYS as string,
     sandboxEnabled: envVars.ENABLE_WORKFLOWS_SANDBOX as boolean,
     conversationalFlow: {
       workerEnabled: envVars.ENABLE_CONVERSATIONAL_FLOW_WORKER as boolean,
@@ -1517,8 +1564,6 @@ export const config = {
   },
   enc: {
     enableDbEncryption: envVars.ENABLE_DB_ENCRYPTION as boolean,
-    enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
-    enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
     encryptedFieldsCacheTtlMs: envVars.ENCRYPTED_FIELDS_CACHE_TTL_MS as number,
     requestRulesCacheTtlMs: envVars.REQUEST_RULES_CACHE_TTL_MS as number,
@@ -1538,12 +1583,6 @@ export const config = {
   meetTranscripts: {
     enabled: envVars.GOOGLE_MEET_TRANSCRIPTS_ENABLED as boolean,
   },
-  meetBot: {
-    /** The bot is the source of Meet transcripts when its URL is set; else the Meet REST API is. */
-    enabled: !!envVars.MEET_BOT_URL,
-    url: (envVars.MEET_BOT_URL as string).replace(/\/+$/, ''),
-    apiKey: envVars.MEET_BOT_API_KEY as string,
-  },
   email: {
     clientId: envVars.GOOGLE_CLIENT_ID as string,
     clientSecret: envVars.GOOGLE_CLIENT_SECRET as string,
@@ -1554,10 +1593,6 @@ export const config = {
     fromName: envVars.EMAIL_FROM_NAME as string,
     proxyUrl: (envVars.EMAIL_PROXY_URL as string).trim(),
   },
-  xyneColleague: {
-    agentName: envVars.XYNE_COLLEAGUE_AGENT_NAME as string,
-    clawAgentSlug: envVars.XYNE_COLLEAGUE_CLAW_AGENT as string,
-  },
   microsoftGraph: {
     baseUrl: envVars.MICROSOFT_GRAPH_BASE_URL as string,
     clientStateBackfillEnabled: envVars.MICROSOFT_GRAPH_CLIENT_STATE_BACKFILL_ENABLED as boolean,
@@ -1567,8 +1602,10 @@ export const config = {
     url: envVars.XYNE_CLAW_URL as string,
     delegationPrivateKey: envVars.CLAW_DELEGATION_PRIVATE_KEY as string,
     delegationKeyId: envVars.CLAW_DELEGATION_KEY_ID as string,
+    delegationPublicKeys: envVars.CLAW_DELEGATION_PUBLIC_KEYS as string,
     servicePublicKeys: envVars.CLAW_SERVICE_PUBLIC_KEYS as string,
     runtimePublicKeys: envVars.CLAW_RUNTIME_PUBLIC_KEYS as string,
+    dataPlanePublicKeys: envVars.CLAW_DATA_PLANE_PUBLIC_KEYS as string,
     authUrl: envVars.XYNE_CLAW_AUTH_URL as string,
     webhookUrl: envVars.XYNE_CLAW_WEBHOOK_URL as string,
     clawAuthCallbackUrlAutomation: envVars.XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION as string,
@@ -1605,6 +1642,7 @@ export const config = {
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
     egressProxyUrl: (envVars.HTTPS_PROXY as string).trim(),
+    workflowEgressAllowedHosts: (envVars.WORKFLOW_EGRESS_ALLOWED_HOSTS as string).trim(),
   },
   linkPreview: {
     // Optional forward-proxy for the link-preview fetch.
@@ -1614,7 +1652,9 @@ export const config = {
     version: envVars.ASK_AI_VERSION as 'v1' | 'v2',
   },
   internal: {
-    encryptionS2sKey: envVars.ENC_S2S_KEY as string,
+    encryptionSigningPrivateKey: envVars.ENCRYPTION_SIGNING_PRIVATE_KEY as string,
+    encryptionSigningKeyId: (envVars.ENCRYPTION_SIGNING_KEY_ID as string).trim(),
+    encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
@@ -1720,6 +1760,8 @@ export const config = {
     port: envVars.REDIS_PORT as number,
     password: envVars.REDIS_PASSWORD as string,
     tls: envVars.REDIS_TLS as boolean,
+    iamAuth: envVars.REDIS_IAM_AUTH as boolean,
+    tlsCa: envVars.REDIS_TLS_CA as string,
   },
   dataSource: {
     allowPrivateHosts: envVars.DATA_SOURCE_ALLOW_PRIVATE_HOSTS as boolean,
@@ -1793,6 +1835,7 @@ export const config = {
     feedUrl: envVars.VESPA_FEED_URL as string,
     queryUrl: envVars.VESPA_QUERY_URL as string,
     brainSearchEnabled: envVars.ENABLE_BRAIN_SEARCH as boolean,
+    brainIngestEnabled: envVars.ENABLE_BRAIN_INGEST as boolean,
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
     gatewayUrl: envVars.VESPA_GATEWAY_URL as string | undefined,

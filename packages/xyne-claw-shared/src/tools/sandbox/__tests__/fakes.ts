@@ -11,6 +11,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signGitScope, type GitScopeRepo } from "../../../git-scope/token.js";
+import { runPush, type RunPush, type SealForClaim, type SealForClaimRequest } from "../git-scope-signer.js";
+import { isSharedSandboxProfileKey } from "../shared-profile-keys.js";
 
 async function listen(server: Server): Promise<string> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -35,7 +37,7 @@ const CLAIMS_RE = /^\/apis\/extensions\.agents\.x-k8s\.io\/v1alpha1\/namespaces\
 const SANDBOX_RE = /^\/apis\/agents\.x-k8s\.io\/v1alpha1\/namespaces\/([^/]+)\/sandboxes\/([^/?]+)/;
 
 export interface ClaimBody {
-  metadata: { name: string; namespace: string; annotations?: Record<string, string> };
+  metadata: { name: string; namespace: string; annotations?: Record<string, string>; labels?: Record<string, string> };
   spec: { sandboxTemplateRef: { name: string }; lifecycle: { shutdownPolicy: string; shutdownTime: string } };
 }
 
@@ -44,6 +46,10 @@ export interface FakeK8s {
   /** Raw bodies of SandboxClaim creates, in order. */
   claimBodies: string[];
   claims(): ClaimBody[];
+  /** When set, a list of claims is empty. */
+  hidden: boolean;
+  /** A client of this server, for KataClient's `k8sClient`. */
+  client(): unknown;
   /** Writes a kubeconfig for this server and points KUBECONFIG at it. */
   useAsKubeconfig(): void;
   /** Keep serving but let the process exit. */
@@ -53,7 +59,8 @@ export interface FakeK8s {
 
 export async function startFakeK8s(): Promise<FakeK8s> {
   const claimBodies: string[] = [];
-  const stored = new Map<string, unknown>();
+  const stored = new Map<string, ClaimBody>();
+  const fake = { hidden: false };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -62,10 +69,15 @@ export async function startFakeK8s(): Promise<FakeK8s> {
       res.end(JSON.stringify(body));
     };
     const claim = CLAIMS_RE.exec(path);
+    if (claim && req.method === "GET" && !claim[2]) {
+      const [label, value] = (new URL(path, "http://k8s.test").searchParams.get("labelSelector") ?? "").split("=");
+      const items = [...stored.values()].filter((body) => !fake.hidden && body.metadata.labels?.[label!] === value);
+      return send(200, { items: items.map((body) => ({ ...body, status: { sandbox: { name: `sbx-${body.metadata.name}` } } })) });
+    }
     if (claim && req.method === "POST" && !claim[2]) {
       claimBodies.push(raw);
       const body = JSON.parse(raw) as ClaimBody;
-      stored.set(body.metadata.name, body);
+      stored.set(body.metadata.name, { ...body, metadata: { ...body.metadata, creationTimestamp: new Date().toISOString() } } as ClaimBody);
       return send(201, body);
     }
     if (claim && req.method === "GET" && claim[2]) {
@@ -84,10 +96,26 @@ export async function startFakeK8s(): Promise<FakeK8s> {
     send(404, { kind: "Status", code: 404 });
   });
   const url = await listen(server);
-  return {
+  return Object.assign(fake, {
     url,
     claimBodies,
     claims: () => claimBodies.map((raw) => JSON.parse(raw) as ClaimBody),
+    client() {
+      type Call = { group: string; version: string; namespace: string; plural: string; name?: string; labelSelector?: string; body?: unknown };
+      const send = (method: string) => async ({ group, version, namespace, plural, name, labelSelector, body }: Call): Promise<unknown> => {
+        const path = `/apis/${group}/${version}/namespaces/${namespace}/${plural}${name ? `/${name}` : ""}`;
+        const query = labelSelector ? `?labelSelector=${encodeURIComponent(labelSelector)}` : "";
+        const res = await fetch(`${url}${path}${query}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+        if (!res.ok) throw Object.assign(new Error(`fake Kubernetes: ${res.status}`), { code: res.status });
+        return res.json();
+      };
+      return {
+        createNamespacedCustomObject: send("POST"),
+        getNamespacedCustomObject: send("GET"),
+        listNamespacedCustomObject: send("GET"),
+        deleteNamespacedCustomObject: send("DELETE"),
+      };
+    },
     useAsKubeconfig() {
       const dir = mkdtempSync(join(tmpdir(), "fake-kube-"));
       const file = join(dir, "config");
@@ -117,7 +145,7 @@ export async function startFakeK8s(): Promise<FakeK8s> {
       server.unref();
     },
     close: () => close(server),
-  };
+  });
 }
 
 // ── Sandbox router ───────────────────────────────────────────────────────────
@@ -132,7 +160,8 @@ export interface RouterJob {
 /** One thing the runtime sent into a sandbox: a command it ran, or a file it wrote (content decoded). */
 export type SentToSandbox =
   | { kind: "command"; sandbox: string; command: string }
-  | { kind: "file"; sandbox: string; path: string; content: string };
+  | { kind: "file"; sandbox: string; path: string; content: string }
+  | { kind: "sealed"; sandbox: string; call: string };
 
 export interface FakeRouter {
   url: string;
@@ -151,16 +180,20 @@ export interface FakeRouter {
   /** What a failed repository's failed mark holds: the last line git printed. */
   sharedRepoFailReason: string;
   /** When set, a detached job gets this answer while it is polled (default: done, with the job's exit code). */
-  jobStatus: ((job: RouterJob) => { done: boolean; exitCode: number | null } | undefined) | null;
+  jobStatus: ((job: RouterJob) => { done: boolean; exitCode: number | null; stdout?: string } | undefined) | null;
   /** When set and it returns a result, a command is REALLY run by the test (stdout, stderr, exit code). */
   execute: ((sandbox: string, command: string) => { stdout: string; stderr: string; exit_code: number } | undefined) | null;
+  /** The text files in a sandbox, by path. */
+  files: Record<string, string>;
+  /** While set, no sandbox answers. */
+  starting: boolean;
   close(): Promise<void>;
 }
 
 export async function startFakeRouter(): Promise<FakeRouter> {
   const jobs: RouterJob[] = [];
   const sent: SentToSandbox[] = [];
-  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, sent, stdoutFor: null, close: async () => undefined };
+  const router: FakeRouter = { url: "", jobs, refuseFetch: null, sharedRepoState: null, sharedRepoFailReason: "", jobStatus: null, execute: null, files: {}, starting: false, sent, stdoutFor: null, close: async () => undefined };
   const server = createServer(async (req, res) => {
     const raw = await readBody(req);
     const path = req.url ?? "";
@@ -169,15 +202,29 @@ export async function startFakeRouter(): Promise<FakeRouter> {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    if (router.starting) {
+      res.writeHead(502);
+      return res.end("could not connect to the backend sandbox");
+    }
     if (req.method === "GET" && path === "/") return send({ ok: true });
+    if (req.method === "POST" && path === "/read") {
+      const content = router.files[(JSON.parse(raw) as { path: string }).path];
+      if (content !== undefined) return send({ content: Buffer.from(content).toString("base64"), encoding: "base64" });
+    }
     if (req.method === "POST" && path === "/write") {
       const file = JSON.parse(raw) as { path: string; content: string; encoding?: string };
       const content = file.encoding === "base64" ? Buffer.from(file.content, "base64").toString("utf8") : file.content;
       sent.push({ kind: "file", sandbox, path: file.path, content });
       return send({ ok: true });
     }
+    if (req.method === "POST" && path === "/sealed/tool") {
+      sent.push({ kind: "sealed", sandbox, call: (JSON.parse(raw) as { call: string }).call });
+      return send({ answer: "sealed answer" });
+    }
     if (req.method === "POST" && path === "/execute") {
       const { command } = JSON.parse(raw) as { command: string };
+      // kata-sdk's own note that the sandbox is in use
+      if (command.startsWith("touch /tmp/.sandbox-last-used")) return send({ stdout: "", stderr: "", exit_code: 0 });
       sent.push({ kind: "command", sandbox, command });
       const real = router.execute?.(sandbox, command);
       if (real) return send(real);
@@ -206,7 +253,7 @@ export async function startFakeRouter(): Promise<FakeRouter> {
     if (req.method === "GET" && job) {
       const j = jobs[Number(job[1])]!;
       const status = router.jobStatus?.(j);
-      return send({ done: status?.done ?? true, stdout: "", stderr: j.stderr, exitCode: status ? status.exitCode : j.exitCode });
+      return send({ done: status?.done ?? true, stdout: status?.stdout ?? "", stderr: j.stderr, exitCode: status ? status.exitCode : j.exitCode });
     }
     res.writeHead(404);
     res.end("not found");
@@ -218,78 +265,62 @@ export async function startFakeRouter(): Promise<FakeRouter> {
 
 // ── Signer ───────────────────────────────────────────────────────────────────
 
-export interface SignRequestSeen {
-  profile: string;
-  claimName: string;
-  namespace: string;
-  template: string;
-  endTime: number;
-}
-
+/** The data plane and the vault behind it, as a run's tools reach them (ToolExecutionContext push, sealForClaim). */
 export interface FakeSigner {
-  url: string;
   kid: string;
   publicKeyPem: string;
-  requests: SignRequestSeen[];
-  /** Per request: the session id in the path and the two auth headers, as received. */
-  calls: { sessionId: string; authorization: string | undefined; serviceAssertion: string | undefined }[];
-  /** "sign" signs the request; "other-claim" signs a list for a different claim; a number answers with that HTTP status. */
-  mode: "sign" | "other-claim" | number;
-  /** claw-auth serves more than the signer on this address: any other request goes here. Return true when answered. */
-  otherRoute: ((req: IncomingMessage, body: string, res: ServerResponse) => boolean) | null;
+  requests: SealForClaimRequest[];
+  /** "sign" signs the request; "other-claim" signs a list for a different claim; an Error is what the call fails with. */
+  mode: "sign" | "other-claim" | Error;
+  /** The vault's own copy of each built-in's repositories; any other profile is refused, as the vault does. */
   reposFor: Record<string, GitScopeRepo[]>;
-  close(): Promise<void>;
+  /** The run's push answer by session id; a no signs every repository fetch only. null: may-push fails. */
+  pushAnswer: ((sessionId: string) => { mayPush: boolean; reason?: string }) | null;
+  /** Session ids asked about with may-push. */
+  pushAsked: string[];
+  forRun(sessionId: string): { push: RunPush; sealForClaim: SealForClaim };
 }
 
-export async function startFakeSigner(): Promise<FakeSigner> {
+export function fakeSigner(): FakeSigner {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const privatePem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const signer: FakeSigner = {
-    url: "",
     kid: "test-signer-1",
     publicKeyPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
     requests: [],
-    calls: [],
     mode: "sign",
-    otherRoute: null,
     reposFor: {},
-    close: async () => undefined,
-  };
-  const server = createServer(async (req, res) => {
-    const raw = await readBody(req);
-    // The claw-auth route: POST /claw/api/v1/sessions/<runSessionId>/git-scope.
-    const match = /^\/claw\/api\/v1\/sessions\/([^/]+)\/git-scope$/.exec(req.url ?? "");
-    if (req.method !== "POST" || !match) {
-      if (signer.otherRoute?.(req, raw, res)) return;
-      res.writeHead(404);
-      return res.end();
-    }
-    const header = (name: string) => (typeof req.headers[name] === "string" ? (req.headers[name] as string) : undefined);
-    signer.calls.push({ sessionId: decodeURIComponent(match[1]!), authorization: header("authorization"), serviceAssertion: header("x-service-assertion") });
-    const body = JSON.parse(raw) as SignRequestSeen;
-    signer.requests.push(body);
-    if (typeof signer.mode === "number") {
-      res.writeHead(signer.mode, { "content-type": "application/json" });
-      return res.end(JSON.stringify({ success: false, error: "refused by the fake signer" }));
-    }
-    const token = signGitScope(
-      {
-        v: 1,
-        claim: signer.mode === "other-claim" ? "kata-claim-00000000" : body.claimName,
-        ns: body.namespace,
-        tpl: body.template,
-        profile: body.profile,
-        iat: Math.floor(Date.now() / 1000),
-        exp: body.endTime,
-        repos: signer.reposFor[body.profile] ?? [],
+    pushAnswer: () => ({ mayPush: true }),
+    pushAsked: [],
+    forRun: (sessionId) => ({
+      push: runPush(sessionId, async () => {
+        signer.pushAsked.push(sessionId);
+        if (!signer.pushAnswer) throw new Error("no answer from the fake data plane");
+        return signer.pushAnswer(sessionId);
+      }),
+      sealForClaim: async (request) => {
+        signer.requests.push(request);
+        if (signer.mode instanceof Error) throw signer.mode;
+        const repos = signer.reposFor[request.profileKey];
+        if (!repos) throw new Error(`data plane /v1/sandbox/seal-for-claim: 403 not-built-in: the vault has no profile "${request.profileKey}"`);
+        const push = signer.pushAnswer?.(sessionId) ?? { mayPush: false };
+        const token = signGitScope(
+          {
+            v: 1,
+            claim: signer.mode === "other-claim" ? "kata-claim-00000000" : request.claim,
+            ns: request.ns,
+            tpl: request.tpl,
+            profile: request.profileKey,
+            iat: Math.floor(Date.now() / 1000),
+            exp: request.exp,
+            repos: push.mayPush && !isSharedSandboxProfileKey(request.profileKey) ? repos : repos.map(({ repo }) => ({ repo, access: "r" as const })),
+          },
+          privatePem,
+          signer.kid,
+        );
+        return { token, ...push };
       },
-      privatePem,
-      signer.kid,
-    );
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ token }));
-  });
-  signer.url = await listen(server);
-  signer.close = () => close(server);
+    }),
+  };
   return signer;
 }

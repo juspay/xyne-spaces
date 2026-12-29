@@ -8,17 +8,19 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { getAllCustomTools, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type ToolExecutionContext, type PendingQuestion, type PendingResponse } from "xyne-claw-shared";
-import { SERVER, PATHS } from "./config.js";
-import { join } from "node:path";
+import { getAllCustomTools, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type SealedJson, type ToolExecutionContext, type PendingQuestion, type PendingResponse, type UserQuestion } from "xyne-claw-shared";
+import { SERVER } from "./config.js";
+import { sessionSkillsDir } from "./session-skills.js";
 
 import { createLogger } from "./logger.js";
 import { SandboxUnavailableError, isSandboxUnavailableDeferEnabled, isSandboxUnavailable } from "./sandbox-unavailable.js";
 import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, createAgentRefusedText, createAgentUnknownToolsText } from "./create-agent-check.js";
 import { clawAuthHeaders } from "./run-credentials.js";
-import { signerFor } from "./service-assertion.js";
-import { judgeWebEgress } from "./xor-decide.js";
+import { signerFor, signSandboxCall } from "./service-assertion.js";
+import { judgeWebEgress, judgeWebEgressInRun } from "./xor-decide.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
+import { sealedSandboxCalls } from "./sealed-sandbox.js";
+import { currentDataPlaneRun, proposeSkillText, sealArgsFor, sealPendingAction, sealReplyTexts, sealSandboxClaim, QUESTION_TEXT_KEYS, type TextChange } from "./data-plane.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -131,7 +133,8 @@ async function signWriteAction(
 
 export interface CustomToolsResult {
   tools: ToolDefinition[];
-  getAttachments: () => Attachment[];
+  /** A sandbox file comes sealed; claw-auth opens it. */
+  getAttachments: () => Array<Attachment | SealedJson>;
   getPendingQuestions: () => PendingQuestion[];
   getPendingActions: () => Array<Record<string, unknown>>;
   getPendingResponses: () => PendingResponse[];
@@ -148,7 +151,7 @@ export interface CustomToolsResult {
 }
 
 export interface LoadCustomToolsOptions {
-  onAttachment?: (a: Attachment) => void;
+  onAttachment?: (a: Attachment | SealedJson) => void;
   researchContext?: { type: string; id?: string; name: string; repositoryId?: string; productId?: string } | undefined;
   progressUrl?: string | undefined;
   sessionId?: string | undefined;
@@ -158,6 +161,12 @@ export interface LoadCustomToolsOptions {
   emitUiWidget?: ToolExecutionContext["emitUiWidget"];
   forcedCustomSlugs?: readonly string[] | undefined;
 }
+
+const UPDATE_SKILL_TOOL = "update-skill";
+const UPDATE_SKILL_SEALED_ARGS = {
+  type: "object",
+  properties: { content: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { oldText: { type: "string" }, newText: { type: "string" } } } } },
+};
 
 export function loadCustomTools(
   agentConfig?: Record<string, unknown>,
@@ -230,14 +239,14 @@ export function loadCustomTools(
     // open palette is allowed to reconsider.
     let selected = true;
     if (ct.source === "custom:research-agent") selected = agentSlug === "research-agent" || agentSlug === "ask-ai" || hasResearchAgentSelected;
-    // web-search / deep-research are unrestricted — any agent gets them.
+    // web-search is unrestricted — any agent gets it.
     // Removed the prior agentSlug + config-flag gate per request.
     else if (ct.source === "custom:generate-image") selected = agentSlug === "ask-ai" || forcedCustom.has(ct.slug);
     else if (ct.source === "custom:sandbox") selected = hasSandboxSelected;
 
     return selected || paletteOpen;
   });
-  const allAttachments: Attachment[] = [];
+  const allAttachments: Array<Attachment | SealedJson> = [];
   const allPendingQuestions: PendingQuestion[] = [];
   const allPendingActions: Array<Record<string, unknown>> = [];
   const allPendingResponses: PendingResponse[] = [];
@@ -290,7 +299,7 @@ export function loadCustomTools(
   // Absolute root of THIS run's materialized skills (`<dataDir>/session-skills/<sessionId>`).
   // Injected so `sandbox-copy-in` can stream a skill's companion file into the
   // sandbox server-side, confined to this root (mirrors the agent's skill read root).
-  const skillsRoot = sessionId ? join(PATHS.dataDir, "session-skills", sessionId) : "";
+  const skillsRoot = sessionId ? sessionSkillsDir(sessionId) : null;
   const toolMeta: Record<string, string> | undefined = (meta || pinnedSandboxRepo || skillsRoot)
     ? {
         ...(meta ?? {}),
@@ -298,6 +307,12 @@ export function loadCustomTools(
         ...(skillsRoot ? { skillsRoot } : {}),
       }
     : undefined;
+
+  // update-skill's change is made at the data plane: what the model writes there is sealed.
+  const run = currentDataPlaneRun();
+  if (run && customTools.some((ct) => ct.slug === UPDATE_SKILL_TOOL)) sealArgsFor(UPDATE_SKILL_TOOL, UPDATE_SKILL_SEALED_ARGS);
+
+  const sealedSandboxCall = run ? sealedSandboxCalls(run, customTools.map((ct) => ct.slug)) : undefined;
 
   const tools = customTools.map((ct) => {
     const resolvedConfig = resolveToolConfig(ct.configSchema, config);
@@ -313,8 +328,14 @@ export function loadCustomTools(
       ...(sessionId ? { sessionId } : {}),
       // Tools sign calls through this; they never see a key.
       serviceAuth: signerFor(sessionToken),
+      signSandboxCall,
+      ...(sealedSandboxCall ? { sealedSandboxCall } : {}),
+      ...(run ? { push: run.push, sealForClaim: (request) => sealSandboxClaim(run, request) } : {}),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
+      judgeWebEgressInRun,
+      ...(run ? { proposeSkillText: (skill: string, change: TextChange, summary?: string) => proposeSkillText(run, skill, change, summary) } : {}),
+      ...(run ? { sealQuestions: (questions: UserQuestion[]) => sealReplyTexts(questions, QUESTION_TEXT_KEYS) } : {}),
     };
 
     return {
@@ -337,8 +358,10 @@ export function loadCustomTools(
       async execute(_toolCallId: string, params: unknown) {
         // Pass the framework-assigned tool call ID into the context
         // so child tools (like research agent) can nest their invocations under this parent
+        let ownText = false;
         const toolContext: ToolExecutionContext = {
           ...context,
+          ownReply: () => void (ownText = true),
           toolCallId: _toolCallId,
         };
         // Write tools require user approval — don't execute, produce pendingAction
@@ -368,7 +391,7 @@ export function loadCustomTools(
             }
             const serverType = ct.source.replace("custom:", "");
             const signedAction = await signWriteAction(sessionId, sessionToken, serverType, ct.slug, params as Record<string, unknown>);
-            allPendingActions.push(signedAction);
+            allPendingActions.push(await sealPendingAction(signedAction));
             log.info(`[custom-tool] ${ct.slug} is a write tool — queued for approval`);
             return {
               content: [{ type: "text" as const, text: writeToolQueuedText(ct) + droppedToolsNote }],
@@ -385,8 +408,9 @@ export function loadCustomTools(
         }
 
         let result: string;
+        const sealedFiles: NonNullable<ToolExecutionContext["sealedFiles"]> = { images: [], attachments: [] };
         try {
-          result = await ct.execute(params as Record<string, unknown>, toolContext);
+          result = await ct.execute(params as Record<string, unknown>, { ...toolContext, sealedFiles });
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err);
           log.error(`[custom-tool] ${ct.slug} threw:`, errMsg);
@@ -407,6 +431,24 @@ export function loadCustomTools(
         ) {
           log.info(`[custom-tool] ${ct.slug} sandbox_unavailable — deferring run for auto-resume`);
           throw new SandboxUnavailableError(result.slice("Error: ".length));
+        }
+
+        // A sealed sandbox call's files: images the model sees by marker, files claw-auth opens.
+        if (sealedFiles.images.length > 0 || sealedFiles.attachments.length > 0) {
+          for (const attachment of sealedFiles.attachments) {
+            allAttachments.push(attachment);
+            try { onAttachment?.(attachment); } catch (err) {
+              log.warn(`[custom-tool] ${ct.slug} onAttachment callback threw:`, err instanceof Error ? err.message : err);
+            }
+          }
+          if (sealedFiles.attachments.length > 0) {
+            log.info(`[attachment] +${sealedFiles.attachments.length} ${ct.slug} sealed total=${allAttachments.length}`);
+            lastAttachmentSummary = `Delivered ${sealedFiles.attachments.length} file(s) to the user.`;
+          }
+          return {
+            content: [{ type: "text" as const, text: result }, ...sealedFiles.images.map((image) => ({ type: "image" as const, ...image }))],
+            details: {},
+          };
         }
 
         // INSPECT marker — image goes into agent's content for self-verification
@@ -569,7 +611,7 @@ export function loadCustomTools(
 
         return {
           content: [{ type: "text" as const, text: result }],
-          details: {},
+          details: ownText ? { ownText } : {},
         };
       },
     };

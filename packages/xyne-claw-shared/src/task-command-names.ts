@@ -1,4 +1,4 @@
-export const TASK_COMMAND_NAMES = ["explainer", "record-skill", "design", "dashboard", "spec", "review", "learn", "brand"] as const;
+export const TASK_COMMAND_NAMES = ["explainer", "record-skill", "design", "spec", "review", "learn", "brand"] as const;
 
 export type TaskCommandName = (typeof TASK_COMMAND_NAMES)[number];
 
@@ -9,7 +9,7 @@ export const RECORD_SKILL_COMMAND_RE = /^\/record-skill(?:\s|$)/i;
 /** Commands that may run in a user's LOCAL sandbox. `/brand` is deliberately
  *  absent: extracting a brand needs the remote `browser` sandbox profile to
  *  open the site and read computed styles. */
-export const LOCAL_SANDBOX_COMMANDS = ["design", "dashboard", "spec", "review", "learn"] as const;
+export const LOCAL_SANDBOX_COMMANDS = ["design", "spec", "review", "learn"] as const;
 
 export type LocalSandboxCommandName = (typeof LOCAL_SANDBOX_COMMANDS)[number];
 
@@ -42,4 +42,59 @@ export function chatCommand(text: string): string | undefined {
   const leading = /^\/[a-z-]+(?=\s|$)/.exec(trimmed)?.[0];
   if (leading && CHAT_COMMANDS.has(leading)) return leading;
   return /^\/(?:stop|cancel|clear)(?=\s|$)/.exec(trimmed)?.[0] ?? /(?:^|\s)(\/(?:stop|cancel|clear))$/.exec(trimmed)?.[1];
+}
+
+/** What a control command in a Spaces message is signed as, by how it may be typed. */
+const CONTROL_FORMS: Readonly<Record<string, string>> = {
+  "/clear": "/clear",
+  "/stop": "/stop",
+  "/goal clear": "/stop",
+  "/status": "/status",
+  "/help": "/help",
+  "/queue": "/queue",
+  "/queue clear": "/queue clear",
+  "/debug": "/debug",
+  "/debug all": "/debug all",
+  "/debug sessions": "/debug all",
+  "/fast": "/fast on",
+  "/fast on": "/fast on",
+  "/fast off": "/fast off",
+};
+/** Paused: answered with a notice, whatever follows them. The loops go by /experiment. */
+const PAUSED_FORMS: Readonly<Record<string, string>> = {
+  "/goal": "/goal",
+  "/experiment": "/experiment",
+  "/understanding": "/experiment",
+  "/framework": "/experiment",
+  "/security-scan": "/experiment",
+  "/repo-history": "/experiment",
+  "/ui-test": "/experiment",
+};
+const CONTROL_COMMANDS: ReadonlySet<string> = new Set([...Object.values(CONTROL_FORMS), ...Object.values(PAUSED_FORMS)]);
+/** `/queue <message>`: its run waits behind the current one. */
+export const QUEUE_MESSAGE_COMMAND = "/queue-add";
+
+/** A command carried out without a run (the data plane's plane/commands.rs has the same list). */
+export function isControlCommand(command: string): boolean {
+  return CONTROL_COMMANDS.has(command);
+}
+
+/** A paused command (isControlCommand is true for it too). */
+export function isPausedCommand(command: string): boolean {
+  return Object.values(PAUSED_FORMS).includes(command);
+}
+
+/**
+ * The command a Spaces message to an agent is, as the sender's browser signs it beside the message
+ * (`text`: the message without its mentions). A control command is the whole message; a command
+ * that starts a run leads it. Any other text is an ordinary message.
+ */
+export function messageCommand(text: string): string | undefined {
+  const typed = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const [name = ""] = typed.split(" ", 1);
+  if (Object.hasOwn(CONTROL_FORMS, typed)) return CONTROL_FORMS[typed];
+  if (Object.hasOwn(PAUSED_FORMS, name)) return PAUSED_FORMS[name];
+  if (/^\/help \/?[a-z][\w-]*$/.test(typed)) return "/help";
+  if (name === "/queue") return QUEUE_MESSAGE_COMMAND;
+  return name === "/compact" || IMMEDIATE_TASK_COMMAND_RE.test(typed) ? name : undefined;
 }

@@ -10,6 +10,7 @@ import {
   isConnectorServerType,
   isValidAgentSlug,
   parseAgentDraftEdits,
+  postableNote,
   resolveAgentCapabilities,
   specWithAppliedEdits,
   toConfigTools,
@@ -21,7 +22,7 @@ import {
 import type { AvailableToolsCatalog } from "../routes/tools.js";
 
 // Minimal catalog shaped like buildAvailableToolsCatalog's output. It includes
-// subagents, custom tools, MCP integration tools and gateway integrations so the
+// subagents, custom tools and MCP integration tools so the
 // resolver can round-trip every agent.config.tools bucket.
 const catalog = {
   subagents: [
@@ -51,15 +52,6 @@ const catalog = {
       kind: "custom",
       connected: true,
       readTools: [{ slug: "web-search", name: "Web Search", description: "", riskLevel: "read" }],
-      writeTools: [],
-      usageCount: 0,
-    },
-    {
-      slug: "gateway:jira/primary",
-      label: "Jira (primary)",
-      kind: "gateway",
-      connected: true,
-      readTools: [{ slug: "gateway:jira/primary__search", name: "search", description: "", riskLevel: "read" }],
       writeTools: [],
       usageCount: 0,
     },
@@ -101,7 +93,6 @@ describe("resolveAgentCapabilities", () => {
     expect(resolved.subagents).toEqual(["spaces"]);
     expect(resolved.custom).toEqual(["web-search"]);
     expect(resolved.direct).toEqual([]);
-    expect(resolved.gateway).toEqual([]);
     expect(resolved.unknown).toEqual([]);
     expect(resolved.capabilities).toEqual([
       // iconKey is the subagent's serverType, NOT its name — the brand asset for
@@ -144,14 +135,6 @@ describe("resolveAgentCapabilities", () => {
       "spaces",
       "xyne-spaces__spaces-search",
       "xyne-spaces__spaces-create-ticket",
-    ]);
-  });
-
-  it("persists gateway integration slugs into tools.gateway", async () => {
-    const resolved = await resolveAgentCapabilities(["gateway:jira/primary"], catalog);
-    expect(resolved.gateway).toEqual(["gateway:jira/primary"]);
-    expect(resolved.capabilities).toEqual([
-      { id: "gateway:jira/primary", label: "Jira (primary)", kind: "tool", group: "mcp" },
     ]);
   });
 
@@ -199,11 +182,10 @@ describe("toolIdsFromConfig", () => {
         tools: {
           subagents: ["spaces", "google"],
           direct: ["xyne-spaces__spaces-search"],
-          gateway: ["gateway:jira/primary"],
           custom: ["web-search"],
         },
       }),
-    ).toEqual(["spaces", "google", "xyne-spaces__spaces-search", "gateway:jira/primary", "web-search"]);
+    ).toEqual(["spaces", "google", "xyne-spaces__spaces-search", "web-search"]);
   });
 
   it("ignores malformed config", () => {
@@ -215,9 +197,9 @@ describe("toolIdsFromConfig", () => {
 
 describe("toConfigTools", () => {
   it("omits empty buckets so a tool-less agent gets {}", () => {
-    expect(toConfigTools({ subagents: [], direct: [], gateway: [], custom: [], callableAgents: [] })).toEqual({});
-    expect(toConfigTools({ subagents: ["spaces"], direct: [], gateway: [], custom: [], callableAgents: [] })).toEqual({ subagents: ["spaces"] });
-    expect(toConfigTools({ subagents: [], direct: ["xyne-spaces__spaces-search"], gateway: [], custom: [], callableAgents: [] })).toEqual({ direct: ["xyne-spaces__spaces-search"] });
+    expect(toConfigTools({ subagents: [], direct: [], custom: [], callableAgents: [] })).toEqual({});
+    expect(toConfigTools({ subagents: ["spaces"], direct: [], custom: [], callableAgents: [] })).toEqual({ subagents: ["spaces"] });
+    expect(toConfigTools({ subagents: [], direct: ["xyne-spaces__spaces-search"], custom: [], callableAgents: [] })).toEqual({ direct: ["xyne-spaces__spaces-search"] });
   });
 });
 
@@ -250,17 +232,17 @@ describe("identity builders", () => {
     capabilities: [{ id: "spaces", label: "spaces", kind: "subagent" as const }],
     subagents: ["spaces"],
     direct: [],
-    gateway: [],
     custom: [],
     callableAgents: [],
     unknown: [],
   };
 
-  it("produce the SAME shape from a draft spec and from a persisted row", () => {
+  it("produce the SAME shape from a draft spec and from a persisted row, but for the prompt", () => {
     // The reuse invariant: the card a user approves and the card that later
     // describes the created agent must be built from one shape, or the two
-    // surfaces drift apart field by field.
-    const fromDraft = identityFromDraftSpec(
+    // surfaces drift apart field by field. A row's prompt is a stored text,
+    // which a profile card (posted with no run) leaves out.
+    const { systemPrompt: _prompt, ...fromDraft } = identityFromDraftSpec(
       {
         name: "Ticket Triage",
         slug: "ticket-triage",
@@ -276,7 +258,6 @@ describe("identity builders", () => {
         name: "Ticket Triage",
         slug: "ticket-triage",
         description: "Triages tickets",
-        systemPrompt: "You are a triage agent.",
         modelId: "claude-sonnet-5",
       },
       resolved,
@@ -289,7 +270,7 @@ describe("identity builders", () => {
     // key/value rows under the description showed the same two facts twice.
     // `details` stays available for rows that have nowhere else to go.
     const identity = identityFromAgentRow(
-      { name: "A", slug: "a", systemPrompt: "p", modelId: "claude-sonnet-5" },
+      { name: "A", slug: "a", modelId: "claude-sonnet-5" },
       resolved,
     );
     expect(identity.details).toBeUndefined();
@@ -330,7 +311,6 @@ describe("parseAgentDraftEdits", () => {
     expect(edits?.toolSelection).toEqual({
       subagents: ["spaces"],
       direct: ["reddit__search"],
-      gateway: [],
       custom: [],
       callableAgents: [],
     });
@@ -469,12 +449,6 @@ describe("expandMcpRequests", () => {
     ]);
   });
 
-  it("keeps a gateway as its own selection key rather than expanding it", () => {
-    expect(expandMcpRequests(["gateway:jira/primary"], catalog).tokens).toEqual([
-      "gateway:jira/primary",
-    ]);
-  });
-
   it("reports connectors this workspace does not have", () => {
     const { tokens, unknown } = expandMcpRequests(["notion"], catalog);
     expect(tokens).toEqual([]);
@@ -548,5 +522,13 @@ describe("narrowToKeptCapabilities", () => {
     // The card renders at most MAX_CAPABILITIES chips; "c" fell off the end, so
     // its absence from the kept list is truncation, not a decision.
     expect(narrowToKeptCapabilities(requested, ["a", "b"], ["a", "b"])).toEqual(requested);
+  });
+});
+
+describe("postableNote", () => {
+  it("puts only the platform's own wording on a card: a reviewer's note is a sealed text", () => {
+    expect(postableNote("Superseded by a newer draft from the same proposer")).toEqual({ note: "Superseded by a newer draft from the same proposer" });
+    expect(postableNote("⟦text:t_000000000000000000000001⟧")).toEqual({});
+    expect(postableNote(null)).toEqual({});
   });
 });

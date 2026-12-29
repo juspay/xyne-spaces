@@ -52,15 +52,10 @@ const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>
 ].filter((entry): entry is [string, string] => !!entry[0]));
 
 function withEncryption(service: StorageService, bucketName: string): StorageService {
-  const { enableStorageEncryption, enableStorageDecryption, storageFileChunkSize } = config.enc;
   if (storageProvider() !== 'gcs' || UNENCRYPTED_BUCKETS.has(bucketName)) return service;
-  if (!enableStorageEncryption && !enableStorageDecryption) return service;
-  return new SafeStorageService(service, {
-    encryptWrites: enableStorageEncryption,
-    // Objects this process encrypts must stay readable by it.
-    decryptReads: enableStorageEncryption || enableStorageDecryption,
-    chunkSize: storageFileChunkSize,
-  });
+  // Files are encrypted exactly when stored text is: one switch, ENABLE_DB_ENCRYPTION.
+  if (!config.enc.enableDbEncryption) return service;
+  return new SafeStorageService(service, { chunkSize: config.enc.storageFileChunkSize });
 }
 
 const cache = new Map<string, StorageService>();

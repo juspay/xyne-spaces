@@ -20,7 +20,7 @@ import { logger, Event } from '../utils/logger';
 import { afterReturn, usePageCoverage } from './usePageCoverage';
 import { isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import type { ReadonlyJSONValue } from '@rocicorp/zero';
-import type { CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 
 const COLLABORATION_COLORS = [
   '#E57373',

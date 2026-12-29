@@ -23,6 +23,7 @@
  * bury the MCP path that the rest of it is about.
  */
 
+import { promptOnCard } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { errMsg } from "./errors.js";
 import {
@@ -34,8 +35,8 @@ import {
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
-import { isBuiltInConnector } from "./connector-visibility.js";
-import { resolvePromptChange } from "./prompt-edits.js";
+import { clearConnectorTools, isBuiltInConnector } from "./connector-visibility.js";
+import { DataPlaneError, isPersonsText, storeText, type ToolApproval } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("agent-tools-apply");
@@ -52,7 +53,8 @@ export const AGENT_TOOL_SLUGS = new Set([
 
 export type ApplyResult =
   | { ok: true; message: string; note?: string }
-  | { ok: false; error: string };
+  // `reason`: the approver's browser has to sign (again); nothing was applied.
+  | { ok: false; error: string; reason?: string };
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const strList = (v: unknown): string[] =>
@@ -86,11 +88,23 @@ async function orgOf(userId: string): Promise<string | null> {
  */
 async function resolveTools(toolIds: string[], orgId: string, userId: string) {
   const { buildAvailableToolsCatalog } = await import("../routes/tools.js");
-  const catalog = await buildAvailableToolsCatalog(undefined, orgId);
+  const catalog = await buildAvailableToolsCatalog(orgId);
   return resolveAgentCapabilities(toolIds, catalog, userId);
 }
 
 // ── Agents ───────────────────────────────────────────────────────────────────
+
+/**
+ * The prompt an approved card replaces: a full replacement is put as approved text. Anchored
+ * edits apply at the data plane on the approver's device signature (op text-edit), which a card
+ * click doesn't carry, so they are approved in Claw on the web. So is a prompt too long for the card.
+ */
+function approvedPrompt(params: Record<string, unknown>): { text?: string } | { error: string } {
+  if (params["promptEdits"] !== undefined) return { error: "Prompt edits are approved in Claw on the web: open the agent there to review and approve them." };
+  const text = str(params["systemPrompt"]);
+  if (text && promptOnCard(text) === undefined) return { error: "This prompt is too long to approve on a card. Change it in Claw on the web." };
+  return text ? { text } : {};
+}
 
 async function createAgent(params: Record<string, unknown>, userId: string): Promise<ApplyResult> {
   const name = str(params["name"]);
@@ -117,7 +131,8 @@ async function createAgent(params: Record<string, unknown>, userId: string): Pro
     slug,
     name,
     description,
-    systemPrompt,
+    // The approved prompt is put at the data plane below; the column holds its marker.
+    systemPrompt: "",
     scope: "personal",
     color: str(params["color"]) || "#6366f1",
     modelId: str(params["modelId"]),
@@ -125,6 +140,8 @@ async function createAgent(params: Record<string, unknown>, userId: string): Pro
     owner: { connect: { id: userId } },
     org: { connect: { id: orgId } },
   });
+  const put = await storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
+  await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: userId });
 
   await writeAuditLog({
     actorUserId: userId,
@@ -188,7 +205,7 @@ async function cloneAgent(params: Record<string, unknown>, userId: string): Prom
   };
 }
 
-async function updateAgent(params: Record<string, unknown>, userId: string): Promise<ApplyResult> {
+async function updateAgent(params: Record<string, unknown>, userId: string, approval: ToolApproval | undefined): Promise<ApplyResult> {
   const slug = kebab(str(params["slug"]));
   if (!slug) return { ok: false, error: "The agent's identifier is required." };
 
@@ -215,12 +232,12 @@ async function updateAgent(params: Record<string, unknown>, userId: string): Pro
     }
   }
 
-  // Prompt changes go through resolvePromptChange: anchored promptEdits against
-  // the stored prompt, or full replacement only while the prompt is short.
-  const promptChange = resolvePromptChange(params, agent.systemPrompt ?? "");
-  if (promptChange.error) return { ok: false, error: promptChange.error };
-  if (promptChange.prompt !== undefined) {
-    data["systemPrompt"] = promptChange.prompt;
+  // A full replacement is put at the data plane; anchored edits need the approver's device (approvedPrompt).
+  const prompt = approvedPrompt(params);
+  if ("error" in prompt) return { ok: false, error: prompt.error };
+  if (prompt.text !== undefined) {
+    const put = await storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: agent.id }, { plain: prompt.text, reason: "agent-tool-approved", approval });
+    if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: userId });
     changed.push("systemPrompt");
   }
 
@@ -279,7 +296,7 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
   const created = await subagentDefinitionRepository.create({
     name,
     description,
-    systemPrompt,
+    systemPrompt: "",
     paramName,
     paramDescription,
     progressLabels: strList(params["progressLabels"]),
@@ -287,6 +304,8 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
     createdByUserId: userId,
     org: { connect: { id: orgId } },
   });
+  const put = await storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
+  await subagentDefinitionRepository.update(name, orgId, { systemPrompt: put.marker });
 
   await writeAuditLog({
     actorUserId: userId,
@@ -301,7 +320,7 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
   return { ok: true, message: `Subagent "${name}" created.`, ...(note ? { note } : {}) };
 }
 
-async function updateSubagent(params: Record<string, unknown>, userId: string): Promise<ApplyResult> {
+async function updateSubagent(params: Record<string, unknown>, userId: string, approval: ToolApproval | undefined): Promise<ApplyResult> {
   const name = kebab(str(params["name"]));
   if (!name) return { ok: false, error: "The subagent's name is required." };
 
@@ -329,11 +348,11 @@ async function updateSubagent(params: Record<string, unknown>, userId: string): 
     }
   }
 
-  // Same prompt-change contract as update-agent (see resolvePromptChange).
-  const promptChange = resolvePromptChange(params, existing.systemPrompt ?? "");
-  if (promptChange.error) return { ok: false, error: promptChange.error };
-  if (promptChange.prompt !== undefined) {
-    data["systemPrompt"] = promptChange.prompt;
+  // Same prompt-change contract as update-agent (approvedPrompt).
+  const prompt = approvedPrompt(params);
+  if ("error" in prompt) return { ok: false, error: prompt.error };
+  if (prompt.text !== undefined) {
+    data["systemPrompt"] = (await storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: existing.id }, { plain: prompt.text, reason: "agent-tool-approved", approval })).marker;
     changed.push("systemPrompt");
   }
   if (typeof params["enabled"] === "boolean") {
@@ -422,6 +441,7 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
       },
     },
   });
+  await clearConnectorTools(type);
 
   await writeAuditLog({
     actorUserId: userId,
@@ -430,7 +450,7 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
     description: `agent-proposed MCP server "${cfg.name}" (${type}) submitted for admin approval from a create-mcp card`,
     metadata: { url: cfg.url, headerNames: cfg.headerNames },
   }).catch(() => {});
-  log.info(`[create-mcp] submitted ${type} url=${cfg.url} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
+  log.info(`[create-mcp] submitted ${type} by=${userId} headers=${cfg.headerNames.length} for admin approval`);
 
   const note =
     cfg.headerNames.length > 0
@@ -447,13 +467,16 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
 
 /**
  * Apply an approved agent-authoring action. `userId` is the approver, already
- * verified by flow-action to be the signer of the pending action.
+ * verified by flow-action to be the signer of the pending action. `signed` is their device's
+ * signature over this call, which the data plane asks for before a prompt a person signed changes.
  */
 export async function applyAgentToolAction(
   tool: string,
   params: Record<string, unknown>,
   userId: string,
+  signed?: Omit<ToolApproval, "params">,
 ): Promise<ApplyResult> {
+  const approval = signed && { ...signed, params };
   try {
     switch (tool) {
       case "create-agent":
@@ -461,17 +484,21 @@ export async function applyAgentToolAction(
       case "clone-agent":
         return await cloneAgent(params, userId);
       case "update-agent":
-        return await updateAgent(params, userId);
+        return await updateAgent(params, userId, approval);
       case "create-subagent":
         return await createSubagent(params, userId);
       case "update-subagent":
-        return await updateSubagent(params, userId);
+        return await updateSubagent(params, userId, approval);
       case "create-mcp":
         return await createMcp(params, userId);
       default:
         return { ok: false, error: `Unknown agent-authoring tool: ${tool}` };
     }
   } catch (err) {
+    if (isPersonsText(err)) return { ok: false, reason: "device-signature-required", error: "A person edited this prompt, so the change needs your approval in Xyne Spaces: approve this in Xyne Spaces on the web." };
+    if (err instanceof DataPlaneError && err.status < 500 && err.reason && /^(device-|signature-)/.test(err.reason)) {
+      return { ok: false, reason: err.reason, error: "Approve this action from a browser that can sign it." };
+    }
     const msg = errMsg(err);
     log.error(`[apply] ${tool} failed for user=${userId}: ${msg}`);
     return { ok: false, error: `Couldn't apply ${tool} just now — please try approving again.` };

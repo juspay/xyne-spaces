@@ -24,4 +24,8 @@ const vespaService = createVespaService(dependencies)
 export default {
     channelService: vespaService.channelService,
     crudService: vespaService.crudService,
+    /** The raw client, for feeds by explicit document id (the brain's schemas). */
+    vespaClient: vespaService.vespaClient,
 }
+
+export { NAMESPACE as VESPA_NAMESPACE }

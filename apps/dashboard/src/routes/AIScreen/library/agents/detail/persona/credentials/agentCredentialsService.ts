@@ -1,11 +1,15 @@
 import { clawApiRequest } from '@/services/claw/clawRequest';
+import { providerLink } from '../../../../../../../../../../packages/xyne-claw-shared/browser/links';
 import type { CredentialHealth } from '@/services/claw/clawSettingsService';
 import {
+  clawConnect,
   clawConnectSignature,
-  clawShareSignature,
   clawTypedKeyBox,
-  type ClawConnectSigning,
+  credentialPlace,
+  type ClawConnect,
+  type ClawConnectStart,
   type CredentialIntake,
+  type CredentialPlace,
 } from '@/services/claw/clawDevice';
 
 export interface AgentProviderCredentialStatus {
@@ -30,6 +34,12 @@ export interface SetAgentCredentialPayload {
   reasoningEffort?: 'low' | 'medium' | 'high' | null;
 }
 
+/** The agent whose credentials these are: its id says where they are kept. */
+export interface CredentialAgent {
+  readonly id: string;
+  readonly slug: string;
+}
+
 const base = (slug: string): string => `/agents/${encodeURIComponent(slug)}/provider-credentials`;
 
 export async function listAgentProviderCredentials(
@@ -45,7 +55,7 @@ export async function listAgentProviderCredentials(
  * by this device, approving it with the passkey first when it has to (call from the save click).
  */
 export async function setAgentProviderCredential(
-  slug: string,
+  agent: CredentialAgent,
   payload: SetAgentCredentialPayload,
 ): Promise<unknown> {
   const { apiKey, ...rest } = payload;
@@ -53,14 +63,18 @@ export async function setAgentProviderCredential(
   if (apiKey) {
     const query = payload.authType ? `?authType=${encodeURIComponent(payload.authType)}` : '';
     const intake = await clawApiRequest<CredentialIntake>(
-      `${base(slug)}/${encodeURIComponent(payload.provider)}/intake${query}`,
+      `${base(agent.slug)}/${encodeURIComponent(payload.provider)}/intake${query}`,
     );
-    key = await clawTypedKeyBox(intake, {
-      value: apiKey,
-      ...(payload.baseUrl ? { baseUrl: payload.baseUrl } : {}),
-    });
+    key = await clawTypedKeyBox(
+      intake,
+      credentialPlace.agentKey(agent.id, payload.provider, payload.authType),
+      {
+        value: apiKey,
+        ...(payload.baseUrl ? { baseUrl: payload.baseUrl } : {}),
+      },
+    );
   }
-  return clawApiRequest<unknown>(base(slug), {
+  return clawApiRequest<unknown>(base(agent.slug), {
     method: 'POST',
     body: JSON.stringify({ ...rest, ...(key ? { key } : {}) }),
   });
@@ -78,42 +92,6 @@ export function verifyAgentProviderCredential(
 export function deleteAgentProviderCredential(slug: string, provider: string): Promise<unknown> {
   return clawApiRequest<unknown>(`${base(slug)}/${encodeURIComponent(provider)}`, {
     method: 'DELETE',
-  });
-}
-
-export interface ShareCredentialResult {
-  sharedCredentialId: string;
-  results: Array<{ agentId: string; slug?: string; ok: boolean; error?: string }>;
-}
-
-type ShareStep =
-  | ShareCredentialResult
-  | {
-      needsSignature: true;
-      sharedId: string;
-      sign: { op: 'share'; from: string; fromAgent?: string; to: string };
-    };
-
-/**
- * Share the agent's key with other agents. The data plane copies the key to the new shared row
- * only on this device's signature naming both rows: the first call makes the row and says what to
- * sign, the second signs and copies.
- */
-export async function shareAgentProviderCredential(
-  slug: string,
-  provider: string,
-  payload: { name?: string; agentIds: string[] },
-): Promise<ShareCredentialResult> {
-  const url = `${base(slug)}/${encodeURIComponent(provider)}/share`;
-  const first = await clawApiRequest<ShareStep>(url, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-  if (!('needsSignature' in first)) return first;
-  const deviceSignature = await clawShareSignature(first.sign);
-  return clawApiRequest<ShareCredentialResult>(url, {
-    method: 'POST',
-    body: JSON.stringify({ ...payload, sharedId: first.sharedId, deviceSignature }),
   });
 }
 
@@ -143,27 +121,32 @@ export type AgentCopilotPollStatus = 'approved' | 'pending' | 'slow_down';
  * Account connections run in the data plane: the start reply names the flow and what to sign to
  * finish it. Kept here between start and finish (by flow; the Copilot device flow by agent).
  */
-const pendingConnects = new Map<string, { flow: string; sign: ClawConnectSigning }>();
+const pendingConnects = new Map<string, ClawConnect>();
 
-function rememberConnect(key: string, reply: { flow?: string; sign?: ClawConnectSigning }): void {
-  if (reply.flow && reply.sign) pendingConnects.set(key, { flow: reply.flow, sign: reply.sign });
+function rememberConnect(key: string, reply: ClawConnectStart, place: CredentialPlace): void {
+  const connect = clawConnect(reply, place);
+  if (connect) pendingConnects.set(key, connect);
 }
 
 async function connectProof(key: string): Promise<{ flow: string; deviceSignature: string }> {
   const pending = pendingConnects.get(key);
   if (!pending) throw new Error('Sign-in expired — start again');
-  return {
-    flow: pending.flow,
-    deviceSignature: await clawConnectSignature(pending.sign, pending.flow),
-  };
+  return { flow: pending.flow, deviceSignature: await clawConnectSignature(pending) };
 }
 
-export async function startAgentCopilotLogin(slug: string): Promise<AgentCopilotDeviceCode> {
-  const reply = await clawApiRequest<
-    AgentCopilotDeviceCode & { flow?: string; sign?: ClawConnectSigning }
-  >(`${base(slug)}/copilot/github-login`, { method: 'POST', body: JSON.stringify({}) });
-  rememberConnect(`copilot:${slug}`, reply);
-  return reply;
+export async function startAgentCopilotLogin(
+  agent: CredentialAgent,
+): Promise<AgentCopilotDeviceCode> {
+  const reply = await clawApiRequest<AgentCopilotDeviceCode & ClawConnectStart>(
+    `${base(agent.slug)}/copilot/github-login`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+  rememberConnect(
+    `copilot:${agent.slug}`,
+    reply,
+    credentialPlace.agentKey(agent.id, 'copilot', 'oauth_token'),
+  );
+  return { ...reply, verificationUri: providerLink('github', reply.verificationUri) };
 }
 
 /** Each poll is signed by this device (silently once it is approved). */
@@ -182,15 +165,15 @@ export async function pollAgentCopilotLogin(
 }
 
 export async function startAgentOauth(
-  slug: string,
+  agent: CredentialAgent,
   provider: 'codex' | 'claude',
 ): Promise<AgentOauthFlow> {
-  const reply = await clawApiRequest<AgentOauthFlow & { flow?: string; sign?: ClawConnectSigning }>(
-    `${base(slug)}/${provider}/oauth/start`,
+  const reply = await clawApiRequest<AgentOauthFlow & ClawConnectStart>(
+    `${base(agent.slug)}/${provider}/oauth/start`,
     { method: 'POST', body: JSON.stringify({}) },
   );
-  rememberConnect(reply.state, reply);
-  return reply;
+  rememberConnect(reply.state, reply, credentialPlace.agentKey(agent.id, provider, 'oauth_token'));
+  return { ...reply, url: providerLink(provider === 'codex' ? 'openai' : provider, reply.url) };
 }
 
 export async function exchangeAgentOauth(

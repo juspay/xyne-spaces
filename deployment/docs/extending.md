@@ -238,7 +238,7 @@ helm template xyne-root deployment/argocd/root -n argocd \
   --set addons.cnpg.enabled=true --set addons.redis.enabled=true --set addons.minio.enabled=true \
   --set addons.vespa.enabled=true --set addons.monitoring.enabled=true --set addons.sandbox.enabled=true \
   --set 'apps.workers[0].name=default' --set apps.xyne-claw.enabled=true --set apps.xyne-claw-auth.enabled=true \
-  --set apps.xyne-claw-auth-frontend.enabled=true --set apps.xyne-transcription-agent.enabled=true \
+  --set apps.xyne-claw-auth-frontend.enabled=true \
   --set apps.xyne-lighton-ocr.enabled=true --set apps.xyne-dashboard-external.enabled=true \
   --set apps.xyne-dashboard-edge.enabled=true \
   | grep -E '^  name:|sync-wave' | paste - - | sort -k4 -n

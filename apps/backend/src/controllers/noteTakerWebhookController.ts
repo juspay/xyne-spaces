@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { RecordingType, CallOrigin, CallStatus, CallType } from '@xyne/shared';
+import { CallStatus, CallType } from '@xyne/shared';
 import type { WebhookEvent } from 'livekit-server-sdk';
 import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { logger } from '@/utils/logger';
@@ -11,7 +11,6 @@ import { callRecordingService } from '@/services/callRecordingService';
 import { queueRecordingTranscriptFeed } from '@/services/callVespaQueue';
 import { livekitService } from '@/services/liveKitService';
 import { emitCallStarted, emitCallEnded } from '@/automations/triggers/call.trigger';
-import { isRecordingType } from '@/utils/callTypeUtils';
 import type { DbCall } from '@/database/db';
 
 // Deferred the same way as the conversation-based flow's fallback reconcile —
@@ -51,11 +50,6 @@ class NoteTakerWebhookController {
         // No host-controls concept for a single-user note-taker recording.
         return;
 
-      case 'egress_started':
-      case 'egress_ended':
-        // Handled for every room type by livekitWebhookController.
-        return;
-
       default:
         logger.info(`[NoteTaker Webhook] Unhandled event type: ${event.event}`);
     }
@@ -75,18 +69,6 @@ class NoteTakerWebhookController {
       // livekitWebhookController routes here from the Call row, so this cannot happen;
       // room metadata is never read as a substitute.
       logger.warn('[NoteTaker Webhook] unknown_room_dropped', { room: roomName });
-      return;
-    }
-
-    // The Meet bot's carrier (services/meetBotService.ts): its participants are the
-    // meeting's speakers, and it is not a recording, so none of what follows applies.
-    if (existing.callOrigin === CallOrigin.MEET_BOT) {
-      if (existing.status === CallStatus.PENDING) {
-        await noteTakerCallRepository.activateMeetBotCarrier(existing, new Date());
-        logger.info('[NoteTaker Webhook] meet_bot_carrier_activated', { room: roomName });
-      } else {
-        await noteTakerCallRepository.touchCallActivity(existing.id, new Date());
-      }
       return;
     }
 
@@ -112,10 +94,6 @@ class NoteTakerWebhookController {
     const conversationId = intent?.conversationId;
     const threadChannelId = intent?.channelId;
     const messageId = conversationId && threadChannelId ? uuidv4() : undefined;
-    const requestedRecordingType = intent?.recordingType;
-    const recordingType = isRecordingType(requestedRecordingType)
-      ? requestedRecordingType
-      : RecordingType.AUDIO_ONLY;
 
     if (!notesCanvasId) {
       logger.error(`[NoteTaker Webhook] Missing notesCanvasId in call intent for ${roomName}`);
@@ -216,23 +194,6 @@ class NoteTakerWebhookController {
     // handleParticipantLeft / handleRoomFinished below
     // (noteTakerTranscriptService.shareThreadRecordingIfLinked).
 
-    // Auto-start a recording for the whole call — note-taker calls have
-    // no manual "start recording" UI action, so this replaces that trigger.
-    // Stopped automatically when the creator leaves. Non-fatal: a failure here shouldn't block call
-    // creation or the transcription pipeline.
-    try {
-      await callRecordingService.startRecording({
-        call,
-        recordingType,
-        startedBy: createdBy,
-      });
-    } catch (recordingError) {
-      logger.error(
-        `[NoteTaker Webhook] Failed to auto-start recording for call ${roomName}:`,
-        recordingError
-      );
-    }
-
     emitCallStarted({
       id: call.id,
       externalId: call.externalId,
@@ -321,9 +282,7 @@ class NoteTakerWebhookController {
       );
     }
 
-    // The Meet bot's carrier is not a recording: not shared, indexed or automated; its
-    // transcript goes to the attendees' calendar calls (processTranscript).
-    if (result.shouldEndCall && result.call.callOrigin !== CallOrigin.MEET_BOT) {
+    if (result.shouldEndCall) {
       logger.info(`[NoteTaker Webhook] Marked call ${roomName} as ENDED (room_finished)`);
 
       await noteTakerTranscriptService.shareThreadRecordingIfLinked(result.call);

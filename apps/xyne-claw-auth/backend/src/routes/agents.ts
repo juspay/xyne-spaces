@@ -1,15 +1,15 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError, deviceCall, type ConnectionActor } from "../lib/data-plane.js";
+import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
+import { TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
-import { agentCredentialScope, userCredentialScope } from "../lib/provider-credential-scope.js";
-import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, orgOfUser, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
+import { agentCredentialScope } from "../lib/provider-credential-scope.js";
+import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
 import { z } from "zod";
 import { errMsg } from "../lib/errors.js";
-import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
-import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
+import { assertSafeOutboundUrl, internalFetch } from "../lib/safe-fetch.js";
 import {
   listStoredModels,
   modelServedBy,
@@ -21,11 +21,15 @@ import {
 import multer from "multer";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { agentRepository, agentShareRepository, agentRequestRepository, userRepository, userAgentConfigRepository, userProviderCredentialsRepository, agentProviderCredentialsRepository, sharedProviderCredentialRepository, skillRepository, designSystemRepository } from "../repositories/index.js";
+import { agentRepository, agentShareRepository, agentRequestRepository, userRepository, userAgentConfigRepository, agentProviderCredentialsRepository, sharedProviderCredentialRepository, skillRepository, designSystemRepository } from "../repositories/index.js";
 import { validateSubagentInput, ValidationError as SubagentValidationError } from "../lib/subagent-resolver.js";
-import { getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog, hashSkillContent } from "xyne-claw-shared";
+import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgentInvocableBy, normalizeAgentPrivacy, parseAgentPrivacy, OPTIMIZATION_GROUPS, OPTIMIZATION_TIER_DEFAULTS, optimizationCatalog } from "xyne-claw-shared";
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
+import { isBuiltInAgent } from "../lib/built-in-agents.js";
+import { builtInAgentConfig } from "../lib/provision-org-agents.js";
+import { createAgentDraftRequest } from "../lib/agent-card-render.js";
+import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
@@ -60,13 +64,17 @@ import { refreshRoutingCard } from "../agent-proactivity/card.js";
 import { removeAgentFromIndex, syncAgentToIndexBestEffort } from "../services/agent-index/index.js";
 import { auditModelSettingsChange } from "../lib/model-settings-audit.js";
 import { validateKbGrants } from "../lib/spaces-kb.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
+import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders, errorMiddleware, refusalStatus } from "../lib/http.js";
+import { withRetry } from "../retry.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 import { guard, type Check } from "../acl/guard.js";
 import { currentPrincipal, isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import { edit, see } from "../acl/policies/agent.js";
+import { canRead as canReadSkill } from "../acl/policies/skill.js";
 import { agentView } from "../acl/policies/agent-run.js";
 import { agentAdmin, member } from "../acl/policies/org.js";
 import { workspace } from "../acl/policies/spaces-target.js";
@@ -77,6 +85,7 @@ import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
+import { hiddenToolSources } from "./tools.js";
 const log = createLogger("agents");
 
 const router = Router();
@@ -96,6 +105,18 @@ function logAgentScopedMiss(req: Request, routeName: string, slug: string | unde
   log.warn(`[${routeName}] agent org-scoped miss slug=${slug ?? "none"} orgId=${orgId ?? getOrgId(req) ?? "none"} userId=${getRequesterId(req) ?? "none"}`);
 }
 
+type AttachedSkill = Parameters<typeof canReadSkill>[1] & { content: string; files?: unknown };
+
+/** Agent viewers can list attached skills. Each skill controls access to its contents. */
+function skillsForViewer(req: Request, skills: { skill: AttachedSkill }[]) {
+  const p = principalOf(req)!;
+  return Promise.all(skills.map(async (row) => {
+    if (await canReadSkill(p, row.skill)) return row;
+    const { content: _content, files: _files, ...summary } = row.skill;
+    return { ...row, skill: summary };
+  }));
+}
+
 /**
  * Strip secret-bearing columns before an agent row is sent to a client.
  * `signingSecret` (webhook HMAC secret — lets an attacker forge
@@ -112,6 +133,20 @@ function sanitizeAgent<T extends Record<string, unknown>>(agent: T): T {
     spacesAppToken: agent["spacesAppToken"] ? "(set)" : null,
     ...(owner ? { owner: { id: owner.id, name: owner.name, email: owner.email } } : {}),
   } as unknown as T;
+}
+
+/**
+ * An agent row as the person asking gets it. Someone who can't edit it sees that a list of who may
+ * run it is set, with only their own ids on it; every other setting is shown read-only in the clients.
+ */
+async function agentForViewer<T extends Record<string, unknown> & { skills: { skill: AttachedSkill }[] }>(req: Request, agent: T) {
+  const row = { ...sanitizeAgent(agent), skills: await skillsForViewer(req, agent.skills) };
+  const config = agent["config"] as Record<string, unknown> | null | undefined;
+  const privacy = parseAgentPrivacy(config);
+  if (privacy.mode === "everyone") return row;
+  const p = principalOf(req)!;
+  if (isSelf(p, agent["ownerUserId"] as string | null) || (await edit(p, agent["slug"] as string))) return row;
+  return { ...row, config: { ...config, privacy: { mode: privacy.mode, whitelist: privacy.whitelist.filter((id) => isSelf(p, id)) } } };
 }
 
 function lightAgentProjection(agent: Record<string, unknown>, orgNames?: Map<string, string>): Record<string, unknown> {
@@ -158,11 +193,6 @@ function lightAgentProjection(agent: Record<string, unknown>, orgNames?: Map<str
   };
 }
 
-const DEFAULT_GATEWAY_TENANT = process.env.ALLOWED_TENANTS
-  ?.split(",")
-  .map((tenant) => tenant.trim())
-  .find((tenant) => tenant.length > 0);
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
@@ -174,10 +204,10 @@ function configArray(value: unknown): string[] {
 
 function readConfigToolSelection(config: unknown): string[] {
   const record = asRecord(config);
-  const tools = asRecord(record?.["tools"]);
+  const tools = asRecord(parseToolsConfig(record));
   if (!tools) return [];
   const out: string[] = [];
-  for (const key of ["subagents", "direct", "custom", "gateway"]) {
+  for (const key of ["subagents", "direct", "custom"]) {
     for (const item of configArray(tools[key])) out.push(`${key}:${item}`);
   }
   return out;
@@ -191,10 +221,6 @@ async function applyNewAgentToolDefaults(config: Record<string, unknown> | undef
   return mergeNewAgentToolDefaults(config, rows.map((r) => r.slug));
 }
 
-function readTopLevelGatewaySelection(config: unknown): string[] {
-  return configArray(asRecord(config)?.["gateway"]);
-}
-
 function diffStrings(before: string[], after: string[]): { added: string[]; removed: string[] } {
   const b = new Set(before);
   const a = new Set(after);
@@ -205,71 +231,9 @@ function diffStrings(before: string[], after: string[]): { added: string[]; remo
 }
 
 function logAgentConfigWriteDiff(agentSlug: string, userId: string | undefined, beforeConfig: unknown, afterConfig: unknown): void {
-  const toolsDiff = diffStrings(readConfigToolSelection(beforeConfig), readConfigToolSelection(afterConfig));
-  const gatewayDiff = diffStrings(readTopLevelGatewaySelection(beforeConfig), readTopLevelGatewaySelection(afterConfig));
-  const added = [...toolsDiff.added, ...gatewayDiff.added.map((item) => `config.gateway:${item}`)];
-  const removed = [...toolsDiff.removed, ...gatewayDiff.removed.map((item) => `config.gateway:${item}`)];
+  const { added, removed } = diffStrings(readConfigToolSelection(beforeConfig), readConfigToolSelection(afterConfig));
   if (added.length === 0 && removed.length === 0) return;
   log.info(`[agents] config.tools changed agent=${agentSlug} by=${userId ?? "unknown"} added=[${added.join(",")}] removed=[${removed.join(",")}]`);
-}
-
-async function normalizeGatewayServicesInConfig(config: Record<string, unknown> | undefined): Promise<Record<string, unknown> | undefined> {
-  if (!config) return config;
-
-  const tools = asRecord(config["tools"]);
-  if (!tools) return config;
-  const gateway = tools["gateway"];
-  if (!Array.isArray(gateway) || gateway.length === 0) return config;
-
-  const normalized: string[] = [];
-  const seen = new Set<string>();
-
-  const gatewayTenant = DEFAULT_GATEWAY_TENANT;
-  let serviceRows: Array<{ serviceName: string; tools: Prisma.JsonValue }> = [];
-  if (gatewayTenant) {
-    serviceRows = await prisma.serviceRegistry.findMany({
-      where: { tenantUniqueId: gatewayTenant },
-      select: { serviceName: true, tools: true },
-    });
-  }
-
-  const serviceByTool = new Map<string, string>();
-  const knownServices = new Set<string>();
-  for (const row of serviceRows) {
-    knownServices.add(row.serviceName);
-    const rawTools = Array.isArray(row.tools) ? row.tools : [];
-    for (const t of rawTools) {
-      if (!t || typeof t !== "object" || Array.isArray(t)) continue;
-      const name = (t as Record<string, unknown>)["name"];
-      if (typeof name === "string" && name.trim()) {
-        serviceByTool.set(name.trim(), row.serviceName);
-      }
-    }
-  }
-
-  for (const entry of gateway) {
-    if (typeof entry !== "string") continue;
-    const raw = entry.trim();
-    if (!raw) continue;
-
-    const mappedService = serviceByTool.get(raw);
-    const resolved = mappedService
-      ?? (knownServices.has(raw) ? raw : null)
-      ?? raw;
-
-    if (!seen.has(resolved)) {
-      seen.add(resolved);
-      normalized.push(resolved);
-    }
-  }
-
-  return {
-    ...config,
-    tools: {
-      ...tools,
-      gateway: normalized,
-    },
-  };
 }
 
 // ── Generate prompt (proxy to xyne-claw) ─────────────────────────────
@@ -352,7 +316,7 @@ router.post("/suggest-tools", guard({ who: ["user"], check: member }), async (re
       return;
     }
 
-    const full = await buildAvailableToolsCatalog(undefined, orgId);
+    const full = await buildAvailableToolsCatalog(orgId);
     // Compress: drop fields the LLM doesn't need (mcpServers, customGroups,
     // serverTools, writeTools — all derivable from `integrations`).
     const catalog = {
@@ -431,7 +395,7 @@ router.get("/optimizations", guard({ who: ["user"] }), (_req: Request, res: Resp
 router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
   // The caller-passed userId is honoured as a "scope" hint (lets a frontend
   // ask "what would user X see"), but the ADMIN bypass is determined from
-  // the AUTHENTICATED user — requireAuth has already verified their cookie
+  // the AUTHENTICATED user — requireAuth has already verified their session
   // and pinned the verified userId at req.headers["x-user-id"]. We never
   // trust the query string for that decision.
   const scopeUserId = (req.query["userId"] as string | undefined)?.trim() || undefined;
@@ -496,7 +460,7 @@ router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req
   const orgNames = adminScope.allOrgs ? await getOrgNameMap(agents.map((a) => a.orgId)) : new Map();
 
   const view = req.query["view"] === "full" ? "full" : "light";
-  const sanitized = agents.map((a: typeof agents[number]) => {
+  const sanitized = await Promise.all(agents.map(async (a: typeof agents[number]) => {
     if (view === "light") {
       return {
         ...lightAgentProjection(a as unknown as Record<string, unknown>, adminScope.allOrgs ? orgNames : undefined),
@@ -504,9 +468,9 @@ router.get("/", guard({ who: ["user"], check: member }), asyncHandler(async (req
         ...(scopeUserId ? { ownedByScopeUser: !!a.ownerUserId && visibilityUserIds.includes(a.ownerUserId) } : {}),
       };
     }
-    const row = sanitizeAgent(a as unknown as Record<string, unknown>);
+    const row = await agentForViewer(req, a);
     return adminScope.allOrgs ? { ...row, ...withOrgLabel({ orgId: a.orgId }, orgNames) } : row;
-  });
+  }));
 
   ok(res, sanitized);
 }));
@@ -561,14 +525,7 @@ router.post("/draft-requests", guard({ who: ["user"], check: member }), asyncHan
   // decides, and unmatched tools are dropped when the agent is created.
   const unmatchedCapabilities = await createAgentNotGranted(params, orgId, requesterId);
 
-  const proposedContent = JSON.stringify(spec);
-  const outcome = await agentRequestRepository.supersedeAndCreateAgentCreate({
-    agentSlug: spec.slug,
-    requesterId,
-    orgId,
-    proposedContent,
-    proposedContentHash: hashSkillContent(proposedContent),
-  });
+  const outcome = await createAgentDraftRequest(spec, requesterId, orgId);
 
   log.info(`[agents/draft-requests] queued agent_create slug=${spec.slug} request=${outcome.request.id} requester=${requesterId} org=${orgId}`);
   res.status(201);
@@ -637,8 +594,8 @@ router.get("/spaces-registrations", guard({ who: ["user"], check: member }), asy
 
 /**
  * Access requests for an org admin (lib/agent-grants.ts `grantRequests`): others' connections the
- * org's agents use and haven't been granted, to grant with their passkey (devices
- * agent-grants-change). Anyone else gets none. Listing grants nothing: the data plane checks the
+ * org's agents use and haven't been granted, and the org's own logins, to grant with their passkey
+ * (devices agent-grants-change). Anyone else gets none. Listing grants nothing: the data plane checks the
  * admin and the passkey.
  */
 router.get("/grant-requests", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
@@ -647,7 +604,7 @@ router.get("/grant-requests", guard({ who: ["user"], check: member }), asyncHand
   const who = orgId && viewerId ? { orgId, userId: viewerId } : null;
   const { admins } = (who ? await deviceCall("admins", who, {}).catch(() => ({ admins: [] })) : { admins: [] }) as { admins?: Array<{ user: string }> };
   if (!who || !(admins ?? []).some((a) => a.user === who.userId)) {
-    ok(res, { orgId: orgId ?? null, orgAdmin: false, requests: [], names: {} });
+    ok(res, { orgId: orgId ?? null, orgAdmin: false, requests: [], shared: [], names: {} });
     return;
   }
   ok(res, { orgId: who.orgId, orgAdmin: true, ...(await grantRequests(who)) });
@@ -664,20 +621,21 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
     throw notFound("Agent not found");
   }
 
-  const record = agent as unknown as Record<string, unknown>;
   // The guard let only those who may see it through (acl/policies/agent.ts see). Its owner edits
   // it (the row says so); anyone else as acl/policies/agent.ts edit decides.
   const p = principalOf(req)!;
   const canEdit = isSelf(p, agent.ownerUserId) || (await edit(p, req.params.slug));
-  ok(res, { ...sanitizeAgent(record), canEdit });
+  ok(res, { ...(await agentForViewer(req, agent)), canEdit });
 }));
 
 router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
-  const { slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
+  const { id: sealedRowId, slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
+    /** A sealed prompt's row id (texts/intake with create): the agent is made with it. */
+    id?: unknown;
     slug?: string;
     name?: string;
     description?: string;
-    systemPrompt?: string;
+    systemPrompt?: unknown; // TextInput
     scope?: string;
     ownerUserId?: string;
     color?: string;
@@ -688,7 +646,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     kbScope?: string;
   };
 
-  const normalizedConfig = await applyNewAgentToolDefaults(await normalizeGatewayServicesInConfig(config));
+  const normalizedConfig = await applyNewAgentToolDefaults(config);
 
   if (!slug || typeof slug !== "string" || slug.trim().length === 0) {
     throw badRequest("slug is required");
@@ -698,9 +656,15 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     throw badRequest("name is required");
   }
 
-  if (!systemPrompt || typeof systemPrompt !== "string" || systemPrompt.trim().length === 0) {
+  const promptInput = TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
+  if (!promptInput.success || promptInput.data === "") {
     throw badRequest("systemPrompt is required");
   }
+  // A sealed prompt was sealed to the row id the intake named; a string needs none.
+  if (typeof promptInput.data !== "string" && (typeof sealedRowId !== "string" || !/^c[0-9a-f]{24}$/.test(sealedRowId))) {
+    throw badRequest("id (the intake's rowId) is required with a sealed systemPrompt");
+  }
+  const promptSource = textSource(req, promptInput.data);
 
   const configCheck = validateAgentModelConfig(config);
   if (!configCheck.ok) {
@@ -747,16 +711,19 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     if (owner?.orgId !== createOrgId) throw notFound("Owner not found");
   }
 
+  if (isBuiltInAgent(slug)) throw conflict(`Handle "${slug.trim()}" is reserved.`, "SLUG_TAKEN");
   const slugCollision = await agentRepository.findBySlug(slug.trim(), createOrgId);
   if (slugCollision) {
     throw conflict(`Handle "${slug.trim()}" is already taken.`, "SLUG_TAKEN");
   }
 
   const data: Prisma.AgentCreateInput = {
+    ...(typeof promptInput.data !== "string" ? { id: sealedRowId as string } : {}),
     slug: slug.trim(),
     name: name.trim(),
     description: description?.trim() ?? "",
-    systemPrompt: systemPrompt.trim(),
+    // Filled with the marker once the data plane holds the text (below).
+    systemPrompt: "",
     scope: effectiveScope,
     color: color ?? "#6366f1",
     modelId: modelId ?? "",
@@ -774,6 +741,16 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       throw conflict(`Handle "${data.slug}" is already taken.`, "SLUG_TAKEN");
     }
+    throw e;
+  }
+
+  // The prompt is the agent's first text: version 1 at the data plane. A failed put leaves no agent.
+  try {
+    const put = await storeText({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, "agent-prompt", { orgId: createOrgId, agentId: agent.id }, promptSource.source);
+    await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: requesterId ?? null });
+    agent = { ...agent, systemPrompt: put.marker };
+  } catch (e) {
+    await prisma.agent.delete({ where: { id: agent.id } }).catch(() => {});
     throw e;
   }
 
@@ -798,7 +775,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     knowledgeBase.length > 0 &&
     requesterId
   ) {
-    const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, { cookie: req.headers.cookie }, requestWorkspaceHint(req));
+    const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req));
     rejectedKb = rejected;
     if (accepted.length > 0) {
       await agentRepository.replaceCollections(agent.id, accepted);
@@ -946,8 +923,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       slug?: string;
       name?: string;
       description?: string;
-      systemPrompt?: string;
-      promptNote?: string; // optional changelog note for the new prompt version
+      systemPrompt?: unknown; // TextInput: a browser's sealed box, or a service's or mobile's string
+      promptNote?: unknown; // TextInput: optional changelog note for the new prompt version
       enabled?: boolean;
       color?: string;
       modelId?: string;
@@ -964,16 +941,25 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // existing.config: a merge makes key deletion (how the UI turns a setting
     // OFF) a silent no-op, so disabled toggles snap back on. Any future
     // partial-PUT caller must spread the full existing config first.
-    const normalizedConfig = await normalizeGatewayServicesInConfig(config);
 
     // Canonicalize the invocation-privacy block so a malformed/junk value can
     // never be stored (which could silently lock or unlock the agent). A junk
     // `privacy` is dropped → default "everyone"; a valid one is deduped/cleaned.
     // See isAgentInvocableBy — enforced at every dispatch chokepoint.
-    if (normalizedConfig && "privacy" in normalizedConfig) {
-      const normalizedPrivacy = normalizeAgentPrivacy(normalizedConfig["privacy"]);
-      if (normalizedPrivacy) normalizedConfig["privacy"] = normalizedPrivacy;
-      else delete normalizedConfig["privacy"];
+    if (config && "privacy" in config) {
+      const normalizedPrivacy = normalizeAgentPrivacy(config["privacy"]);
+      if (normalizedPrivacy) config["privacy"] = normalizedPrivacy;
+      else delete config["privacy"];
+    }
+
+    // A built-in agent takes its model settings only; the rest is the code's (lib/built-in-agents.ts).
+    if (isBuiltInAgent(existing.slug)) {
+      const saved = await prisma.agent.update({
+        where: { id: existing.id },
+        data: { ...(modelId !== undefined ? { modelId } : {}), ...(config ? { config: builtInAgentConfig(config) } : {}) },
+      });
+      ok(res, sanitizeAgent(saved as unknown as Record<string, unknown>));
+      return;
     }
 
     const data: Prisma.AgentUpdateInput = {};
@@ -990,6 +976,10 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
             error: "Invalid handle. Use 2-64 lowercase letters, digits, or hyphens. No leading or trailing hyphen.",
             code: "INVALID_SLUG",
           });
+          return;
+        }
+        if (isBuiltInAgent(trimmedSlug)) {
+          res.status(409).json({ success: false, error: `Handle "${trimmedSlug}" can't be used here: it is a built-in agent's.`, code: "SLUG_TAKEN" });
           return;
         }
         const collision = await agentRepository.findBySlug(trimmedSlug, orgId);
@@ -1027,19 +1017,19 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
       data.delegationTier = delegationTier;
     }
-    if (normalizedConfig !== undefined) {
-      const configCheck = validateAgentModelConfig(normalizedConfig as Record<string, unknown>);
+    if (config !== undefined) {
+      const configCheck = validateAgentModelConfig(config as Record<string, unknown>);
       if (!configCheck.ok) {
         res.status(400).json({ success: false, error: configCheck.error });
         return;
       }
-      const proactivityCheck = validateProactivityConfig(normalizedConfig as Record<string, unknown>);
+      const proactivityCheck = validateProactivityConfig(config as Record<string, unknown>);
       if (!proactivityCheck.ok) {
         res.status(400).json({ success: false, error: proactivityCheck.error });
         return;
       }
-      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, existing.config, normalizedConfig);
-      data.config = normalizedConfig as Prisma.InputJsonValue;
+      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, existing.config, config);
+      data.config = config as Prisma.InputJsonValue;
     }
 
     // If skills provided, replace all attached skills with new set
@@ -1073,7 +1063,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     //     UI sends `knowledgeBase[]` (mirrors skills' replace semantics).
     let rejectedKb: Array<{ collectionId: string; fileId: string | null; reason: string }> = [];
     if (effectiveKbScope === "COLLECTIONS" && knowledgeBase !== undefined && Array.isArray(knowledgeBase) && requesterId) {
-      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, { cookie: req.headers.cookie }, requestWorkspaceHint(req));
+      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req));
       rejectedKb = rejected;
       await agentRepository.replaceCollections(existing.id, accepted);
     }
@@ -1082,13 +1072,27 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // immutable version and makes it active (sets agent.systemPrompt +
     // active pointers). Done before the generic update so the row the update
     // returns reflects the new prompt.
-    if (systemPrompt !== undefined && systemPrompt.trim() !== existing.systemPrompt) {
-      await agentRepository.createAndActivatePromptVersion({
-        agentId: existing.id,
-        systemPrompt: systemPrompt.trim(),
-        note: typeof promptNote === "string" ? (promptNote.trim() || null) : null,
-        createdByUserId: requesterId ?? null,
-      });
+    // The text goes to the data plane (a legacy prompt is imported first); the version number is the plane's.
+    let promptChanged = false;
+    const promptInput = systemPrompt === undefined ? undefined : TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
+    if (promptInput && (!promptInput.success || promptInput.data === "")) {
+      res.status(400).json({ success: false, error: "systemPrompt must be text or a sealed text" });
+      return;
+    }
+    // A legacy client resends an unchanged legacy prompt with every save: no new version for it.
+    if (promptInput?.success && promptInput.data !== existing.systemPrompt) {
+      const actor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
+      const { source, base } = textSource(req, promptInput.data);
+      // The note's source is checked before the put: a refused note leaves the prompt as it was.
+      const noteInput = promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
+      const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
+      const put = await storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, source, { base });
+      promptChanged = put.changed;
+      if (put.changed) {
+        const note = noteSource ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource)).marker : null;
+        // The version is already active at the data plane: its row is written again on a lost connection.
+        await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null }), "prompt version row");
+      }
     }
 
     const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
@@ -1098,7 +1102,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     syncAgentToIndexBestEffort(agent.id, existing.orgId, existing.slug);
 
     // A prompt or tools edit changes what the routing card says; a no-op when it doesn't.
-    if (normalizedConfig !== undefined || systemPrompt !== undefined || description !== undefined) {
+    if (config !== undefined || systemPrompt !== undefined || description !== undefined) {
       void refreshRoutingCard(existing.id).catch((e) =>
         log.warn(`[agents] routing card refresh failed for ${existing.slug}:`, e instanceof Error ? e.message : e),
       );
@@ -1108,7 +1112,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // Written only when config.modelSettings really changed, so the
     // high-frequency config writes that don't touch it (tools, memory status,
     // scope flips) don't spam the audit table.
-    if (normalizedConfig !== undefined) {
+    if (config !== undefined) {
       await auditModelSettingsChange({
         agentId: existing.id,
         agentName: existing.name,
@@ -1116,7 +1120,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
         orgId: existing.orgId,
         actorUserId: requesterId ?? undefined,
         beforeConfig: existing.config,
-        afterConfig: normalizedConfig,
+        afterConfig: config,
       });
     }
 
@@ -1131,11 +1135,11 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     if (modelId !== undefined && modelId !== existing.modelId) changedFields.push("model");
     if (enabled !== undefined && enabled !== existing.enabled) changedFields.push("enabled");
     if (delegationTier !== undefined && delegationTier !== existing.delegationTier) changedFields.push("delegationTier");
-    if (systemPrompt !== undefined && systemPrompt.trim() !== existing.systemPrompt) changedFields.push("prompt");
+    if (promptChanged) changedFields.push("prompt");
     const beforePrivacy = parseAgentPrivacy(existing.config as Record<string, unknown> | null);
-    const afterPrivacy = parseAgentPrivacy(normalizedConfig ?? null);
+    const afterPrivacy = parseAgentPrivacy(config ?? null);
     const privacyChanged =
-      normalizedConfig !== undefined &&
+      config !== undefined &&
       (beforePrivacy.mode !== afterPrivacy.mode ||
         [...beforePrivacy.whitelist].sort().join(",") !== [...afterPrivacy.whitelist].sort().join(","));
     if (privacyChanged) changedFields.push("privacy");
@@ -1155,7 +1159,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     res.json({
       success: true,
-      data: sanitizeAgent(agent as unknown as Record<string, unknown>),
+      data: await agentForViewer(req, agent),
       ...(rejectedKb.length > 0 ? { rejectedKnowledgeBase: rejectedKb } : {}),
     });
   } catch (err) {
@@ -1191,12 +1195,19 @@ router.post(
       logAgentScopedMiss(req, "agents/activate-prompt-version", req.params.slug);
       throw notFound("Agent not found");
     }
-    const activated = await agentRepository.activatePromptVersion(agent.id, version);
-    if (!activated) {
+    // The data plane activates the version on the person's device signature (op text-activate).
+    const deviceSignature = (req.body as { deviceSignature?: unknown } | undefined)?.deviceSignature;
+    if (typeof deviceSignature !== "string" || !deviceSignature) throw badRequest("deviceSignature is required", "device-signature-required");
+    const text = await ensureText("agent-prompt", { orgId: agent.orgId, agentId: agent.id });
+    if (!text) throw notFound("This agent has no prompt");
+    // Checked before the data plane activates it: a version with no row changes nothing.
+    if (!(await agentRepository.listPromptVersions(agent.id)).some((v) => v.version === version)) {
       throw notFound(`Version ${version} not found for this agent`);
     }
+    await activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature });
+    await withRetry(() => agentRepository.activatePromptVersion(agent.id, version), "prompt version pointer");
     const updated = await agentRepository.findBySlugWithRelations(req.params.slug, getOrgId(req));
-    ok(res, sanitizeAgent(updated as unknown as Record<string, unknown>));
+    ok(res, updated && await agentForViewer(req, updated));
   }),
 );
 
@@ -1236,13 +1247,7 @@ async function postDelegationDmWithCalleeIdentity(args: {
     workspaceId,
   }, bot)) as { channelId: string };
 
-  await spacesAppFetch("/chat/postMessage", {
-    channelId: dm.channelId,
-    markdownText: text,
-    userId: botAuth.botUserId,
-    workspaceId,
-    metadata: { contentFormat: "markdown" },
-  }, bot);
+  await postAgentMessage(bot, { channelId: dm.channelId, markdownText: text, metadata: { contentFormat: "markdown" } });
 }
 
 async function notifyOwnerOfDelegationRequestInSpaces(args: {
@@ -1444,7 +1449,8 @@ router.post(
       // decision 2026-07-14): delegation exercises the callee's provider
       // credentials/quota, so the callee owner is always consulted, even for
       // grants created by org admins.
-      const autoApprove = !!caller.ownerUserId && caller.ownerUserId === callee.ownerUserId;
+      const requester = principalOf(req);
+      const autoApprove = isSelf(requester, caller.ownerUserId) && isSelf(requester, callee.ownerUserId);
       if (!autoApprove && reason.length < 3) {
         res.status(400).json({ success: false, error: "requestReason is required when delegating to an agent owned by someone else" });
         return;
@@ -1480,6 +1486,7 @@ router.post(
           },
         },
         create: {
+          orgId: caller.orgId,
           callerAgentId: caller.id,
           calleeAgentId: callee.id,
           identityMode: mode,
@@ -1896,6 +1903,23 @@ router.get("/requests/pending", guard({ who: ["user"], check: agentAdmin }), asy
   }
 });
 
+/** A reviewer's note: sealed in their browser (the data plane takes no other source for it), or none. */
+type RequestNote = { source: TextSource; base?: number | undefined } | null;
+
+function requestNoteOf(req: Request, note: unknown): RequestNote {
+  const value = typeof note === "string" ? note.trim() : note;
+  if (value === undefined || value === null || value === "") return null;
+  const input = TextInput.safeParse(value);
+  if (!input.success || typeof input.data === "string") throw new HttpError(400, "Seal this note in the browser", "seal-in-browser");
+  return textSource(req, input.data);
+}
+
+/** The marker the request's reviewNote column takes (null: no note); put before the request is decided. */
+async function storeRequestNote(note: RequestNote, request: { id: string; orgId: string }, reviewerId: string): Promise<string | null> {
+  if (!note) return null;
+  return (await storeText({ orgId: request.orgId, userId: reviewerId }, "request-note", { orgId: request.orgId, requestId: request.id }, note.source, { base: note.base })).marker;
+}
+
 /** Whether a request's agent/skill is in `orgId`; a request of another org reads as not found. */
 async function requestInOrg(
   request: { agentId: string | null; skillId: string | null },
@@ -1963,7 +1987,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
 router.post("/requests/:requestId/reject", guard({ who: ["user"], params: { requestId: orgRequest }, check: agentAdmin }), async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
-    const { note } = req.body as { note?: string };
+    const note = requestNoteOf(req, (req.body as { note?: unknown }).note);
 
     const request = await agentRequestRepository.findById(req.params.requestId);
     if (!request || request.status !== "pending" || !(await requestInOrg(request, getOrgId(req)))) {
@@ -1971,17 +1995,18 @@ router.post("/requests/:requestId/reject", guard({ who: ["user"], params: { requ
       return;
     }
 
-    await agentRequestRepository.updateStatus(request.id, "rejected", reviewerId, note);
+    await agentRequestRepository.updateStatus(request.id, "rejected", reviewerId, await storeRequestNote(note, request, reviewerId));
 
     await writeAuditLog({
       actorUserId: reviewerId,
       eventType: "REQUEST_REJECTED",
       targetId: request.agentId ?? request.skillId ?? request.id,
-      description: `Rejected ${request.requestType} for "${request.agentSlug ?? request.skillSlug}"${note ? `: ${note}` : ""}`,
+      description: `Rejected ${request.requestType} for "${request.agentSlug ?? request.skillSlug}"`,
     });
 
     res.json({ success: true });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] reject request error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2033,8 +2058,7 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
   if (!agent.ownerUserId) return;
   try {
     // openDm requires the owner's own workspace. Resolve from the Spaces user
-    // row (or the claw SurfaceTenantLink fallback inside getWorkspaceIdForUser);
-    // never pin a per-user DM to the deployment-wide default workspace.
+    // row; never pin a per-user DM to the deployment-wide default workspace.
     const workspaceId = (await getWorkspaceIdForUser(agent.ownerUserId, "clone-owner-dm")) ?? "";
     if (!workspaceId) {
       log.warn(`[agents/clone] owner DM skipped for ${agent.slug}: no workspaceId for owner ${agent.ownerUserId}`);
@@ -2064,11 +2088,11 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
       spacesBaseUrl: CONFIG.spacesAppUrl,
     });
 
-    await spacesAppFetch("/chat/postMessage", {
+    await spacesBot("chat/postMessage", { body: {
       channelId: dm.channelId,
       flow,
       userId: botAuth.botUserId,
-    }, bot);
+    } }, bot);
 
     log.info(`[agents/clone] sent clone-approval DM to owner ${agent.ownerUserId} for agent ${agent.slug}`);
   } catch (err) {
@@ -2234,7 +2258,7 @@ export async function resolveCloneRequest(
   requestId: string,
   reviewerId: string,
   decision: "approve" | "reject",
-  note?: string | null,
+  note: RequestNote = null,
 ): Promise<
   | { ok: true; status: "approved" | "rejected"; alreadyResolved?: boolean; clone?: unknown }
   | { ok: false; code: 400 | 403 | 404; error: string }
@@ -2267,13 +2291,13 @@ export async function resolveCloneRequest(
 
   if (decision === "reject") {
     // Atomic claim: only the caller that flips pending→rejected owns the action.
-    const claim = await agentRequestRepository.claimPendingClone(request.id, "rejected", reviewerId, note ?? null);
+    const claim = await agentRequestRepository.claimPendingClone(request.id, "rejected", reviewerId, await storeRequestNote(note, request, reviewerId));
     if (claim.count === 0) return alreadyResolvedResult();
     await writeAuditLog({
       actorUserId: reviewerId,
       eventType: "REQUEST_REJECTED",
       targetId: agent.id,
-      description: `Rejected clone of "${agent.name}"${note ? `: ${note}` : ""}`,
+      description: `Rejected clone of "${agent.name}"`,
     });
     return { ok: true, status: "rejected" };
   }
@@ -2281,7 +2305,7 @@ export async function resolveCloneRequest(
   // approve → atomically claim the request FIRST, so two concurrent approvals
   // can't both create a clone. Only the winner (count === 1) proceeds to clone;
   // the loser reports already-resolved.
-  const claim = await agentRequestRepository.claimPendingClone(request.id, "approved", reviewerId, note ?? null);
+  const claim = await agentRequestRepository.claimPendingClone(request.id, "approved", reviewerId);
   if (claim.count === 0) return alreadyResolvedResult();
 
   // We own the approval — create the clone for the original requester. If clone
@@ -2309,7 +2333,7 @@ export async function resolveCloneRequest(
     return { ok: false, code: 404, error: "Source agent not found" };
   }
 
-  await agentRequestRepository.resolveClone(request.id, "approved", reviewerId, { resultAgentId: clone.id, reviewNote: note ?? null });
+  await agentRequestRepository.resolveClone(request.id, "approved", reviewerId, { resultAgentId: clone.id });
   await writeAuditLog({
     actorUserId: reviewerId,
     eventType: "REQUEST_APPROVED",
@@ -2344,11 +2368,12 @@ router.post("/clone-requests/:requestId/reject", guard({ who: ["user"], params: 
   try {
     const reviewerId = getRequesterId(req);
     if (!reviewerId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
-    const { note } = req.body as { note?: string };
+    const note = requestNoteOf(req, (req.body as { note?: unknown }).note);
     const result = await resolveCloneRequest(req.params.requestId, reviewerId, "reject", note);
     if (!result.ok) { res.status(result.code).json({ success: false, error: result.error }); return; }
     res.json({ success: true, alreadyResolved: result.alreadyResolved ?? false });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] reject clone request error:", err);
     res.status(500).json({ success: false, error: describeCloneError(err) });
   }
@@ -2382,7 +2407,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
     });
 
     log.info(`[agents] ${req.params.slug} promoted to global by ${requesterId}`);
-    res.json({ success: true, data: sanitizeAgent(updated as unknown as Record<string, unknown>) });
+    res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
     log.error("[agents] promote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
@@ -2415,7 +2440,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: see }, check
     });
 
     log.info(`[agents] ${req.params.slug} demoted from global by ${requesterId}`);
-    res.json({ success: true, data: sanitizeAgent(updated as unknown as Record<string, unknown>) });
+    res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
     log.error("[agents] demote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
@@ -2692,7 +2717,7 @@ router.post("/:slug/tools", guard({ who: ["user"], params: { slug: edit } }), re
     }
 
     const tool = await agentRepository.findToolById(toolId);
-    if (!tool) {
+    if (!tool || (await hiddenToolSources(agent.orgId)).has(tool.source)) {
       res.status(404).json({ success: false, error: "Tool not found" });
       return;
     }
@@ -2730,136 +2755,10 @@ router.delete("/:slug/tools/:toolId", guard({ who: ["user"], params: { slug: edi
 
 // ── POST /:slug/register-app (manual) ────────────────────────────────
 
-function getCookieValue(req: Request, name: string): string | undefined {
-  const cookie = req.headers["cookie"] ?? "";
-  const match = cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  return match?.[1] ? decodeURIComponent(match[1]) : undefined;
-}
-
-/** Claims we care about from a Spaces authV2 workspace JWT. Payload only —
- *  this is never a trust decision, Spaces verifies the signature. We read it
- *  solely to keep the token, the workspace and the session pointing at the
- *  same identity before forwarding them. */
-interface WorkspaceTokenClaims {
-  sub?: string;
-  workspaceId?: string;
-}
-
-function decodeWorkspaceToken(token: string): WorkspaceTokenClaims | null {
-  const parts = token.split(".");
-  if (parts.length !== 3 || !parts[1]) return null;
-  try {
-    const json = Buffer.from(parts[1], "base64url").toString("utf8");
-    const claims = JSON.parse(json) as WorkspaceTokenClaims;
-    return typeof claims === "object" && claims !== null ? claims : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Every `xyne_ws_<workspaceId>_token` cookie on the request. */
-function workspaceTokenCookies(req: Request): Array<{ workspaceId: string; token: string }> {
-  const cookie = req.headers["cookie"] ?? "";
-  const out: Array<{ workspaceId: string; token: string }> = [];
-  for (const match of cookie.matchAll(/(?:^|;\s*)xyne_ws_([^=;]+)_token=([^;]*)/g)) {
-    const workspaceId = match[1];
-    const raw = match[2];
-    if (!workspaceId || !raw) continue;
-    out.push({ workspaceId, token: decodeURIComponent(raw) });
-  }
-  return out;
-}
-
-/**
- * The Spaces credentials to forward, resolved as ONE consistent triple.
- *
- * Why this is not three independent lookups: a browser holds a SEPARATE
- * `xyne_ws_<id>_token` per workspace but only ONE `user_session_id`. When the
- * same human has two Spaces user rows (observed live: one email owning both
- * `cmgjk5fcz…` and `cmqsf2vlq…`, in different orgs), picking the bearer by
- * `xyne_last_workspace` while taking the session from its own cookie forwards a
- * token for user A alongside a session for user B. Spaces then resolves an
- * inconsistent principal and `req.user.workspaceId` comes back unusable —
- * surfacing downstream as a misleading `ORG_REQUIRED`, with every workspace row
- * involved perfectly healthy.
- *
- * So: the workspace is taken FROM the chosen token's own claims (falling back
- * to the cookie name that carried it), never from an independent cookie read,
- * and a token whose `sub` disagrees with the other workspace tokens is logged
- * rather than silently forwarded.
- */
-function resolveSpacesUserAuth(req: Request): {
-  token?: string | undefined;
-  workspaceId?: string | undefined;
-  sub?: string | undefined;
-} {
-  const explicitWorkspace = typeof req.headers["x-workspace-id"] === "string" && req.headers["x-workspace-id"]
-    ? (req.headers["x-workspace-id"] as string)
-    : undefined;
-
-  // An explicitly supplied token wins — the caller has already decided.
-  const bodyToken = (req.body as { userToken?: string } | undefined)?.userToken;
-  const authHeader = req.headers["authorization"];
-  const explicitToken = bodyToken
-    ?? (authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : undefined);
-  if (explicitToken) {
-    const claims = decodeWorkspaceToken(explicitToken);
-    return {
-      token: explicitToken,
-      ...(explicitWorkspace ?? claims?.workspaceId ? { workspaceId: explicitWorkspace ?? claims?.workspaceId } : {}),
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  const wsTokens = workspaceTokenCookies(req);
-  if (wsTokens.length > 0) {
-    const preferred = explicitWorkspace ?? getCookieValue(req, "xyne_last_workspace");
-    const chosen = wsTokens.find((t) => t.workspaceId === preferred) ?? wsTokens[0]!;
-    const claims = decodeWorkspaceToken(chosen.token);
-
-    // Two workspace tokens for two DIFFERENT users is the ambiguity above. We
-    // cannot tell from here which one `user_session_id` belongs to, so forward
-    // the chosen one but make the situation visible instead of mysterious.
-    const subs = new Set(
-      wsTokens.map((t) => decodeWorkspaceToken(t.token)?.sub).filter((v): v is string => Boolean(v)),
-    );
-    if (subs.size > 1) {
-      log.warn(
-        `[agents] multiple Spaces identities on one request — forwarding sub=${claims?.sub ?? "unknown"} ` +
-        `for workspace=${claims?.workspaceId ?? chosen.workspaceId}; all subs=[${[...subs].join(", ")}]. ` +
-        `If Spaces rejects this (e.g. ORG_REQUIRED), the session cookie likely belongs to a different one.`,
-      );
-    }
-
-    // Workspace comes from the token we are actually sending, so the pair can
-    // never disagree — the cookie name is only a fallback for a malformed JWT.
-    return {
-      token: chosen.token,
-      workspaceId: claims?.workspaceId ?? chosen.workspaceId,
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  // Fall back to legacy google_access_token — but ONLY if it looks like a JWT.
-  // During the authV2 pending-auth window this cookie holds a JSON blob, which
-  // is not a valid bearer token.
-  const legacy = getCookieValue(req, "google_access_token");
-  if (legacy && legacy.split(".").length === 3) {
-    const claims = decodeWorkspaceToken(legacy);
-    return {
-      token: legacy,
-      ...(explicitWorkspace ?? claims?.workspaceId ? { workspaceId: explicitWorkspace ?? claims?.workspaceId } : {}),
-      ...(claims?.sub ? { sub: claims.sub } : {}),
-    };
-  }
-
-  return { ...(explicitWorkspace ? { workspaceId: explicitWorkspace } : {}) };
-}
-
 function extractWorkspaceId(req: Request): string | undefined {
-  // Derived from the SAME resolution as the bearer token, so the two can never
-  // point at different workspaces. See resolveSpacesUserAuth.
-  return resolveSpacesUserAuth(req).workspaceId ?? getCookieValue(req, "xyne_last_workspace");
+  // The workspace requireAuth verified for this request, else the one the caller names.
+  const header = req.headers["x-workspace-id"];
+  return requestWorkspaceHint(req) ?? (typeof header === "string" && header.trim() ? header.trim() : undefined);
 }
 
 // ── Add the agent to a Spaces workspace (one step) ───────────────────
@@ -2895,12 +2794,19 @@ const CLAW_AGENT_SCOPES = [
 
 const SPACES_APP_MANAGEMENT_PATH = "/api/app-management";
 
-/** Spaces call as the signed-in person (their Spaces session cookie), with the workspace hint. */
-function spacesSessionHeaders(req: Request<{ slug: string }>): Record<string, string> | null {
-  const cookie = req.headers.cookie;
-  if (!cookie) return null;
+/** Headers for one Spaces call (`method` + `path`) as the signed-in person. */
+type SpacesSession = (method: string, path: string) => Record<string, string>;
+
+/**
+ * Spaces calls as the signed-in person, with the workspace hint: their Claw session token and a
+ * service assertion for each call. Null when the request carries no token.
+ */
+function spacesSessionHeaders(req: Request<{ slug: string }>): SpacesSession | null {
   const workspaceId = extractWorkspaceId(req);
-  return { Cookie: cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) };
+  const ws: Record<string, string> = workspaceId ? { "x-workspace-id": workspaceId } : {};
+  const clawSession = clawSessionToken(req);
+  if (!clawSession) return null;
+  return (method, path) => ({ [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", method, path), ...ws });
 }
 
 async function spacesErrorText(r: globalThis.Response): Promise<string> {
@@ -2926,10 +2832,10 @@ function installedBotUserId(jwtToken: string | undefined): string | null {
 }
 
 /** One app-management call as the signed-in person; throws SpacesAgentError with Spaces' answer. */
-async function appManagementCall<T>(session: Record<string, string>, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+async function appManagementCall<T>(session: SpacesSession, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const r = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}${path}`, {
     method,
-    headers: { ...session, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+    headers: { ...session(method, `${SPACES_APP_MANAGEMENT_PATH}${path}`), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(15_000),
   });
@@ -3037,9 +2943,10 @@ router.post(
 
       const form = new FormData();
       form.append("picture", new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname);
-      const uploadRes = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`, {
+      const uploadPath = `${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`;
+      const uploadRes = await internalFetch(`${CONFIG.spacesInternalUrl}${uploadPath}`, {
         method: "POST",
-        headers: session,
+        headers: session("POST", uploadPath),
         body: form,
         signal: AbortSignal.timeout(30_000),
       });
@@ -3154,17 +3061,6 @@ router.delete("/:slug/user-config/:userId", guard({ who: ["user"], params: { slu
   }
 });
 
-// ── GitHub Copilot Device Code OAuth ────────────────────────────────
-
-const GITHUB_CLIENT_ID = "Ov23li8tweQw6odWQebz"; // Same as OpenCode / GitHub Copilot CLI
-const GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code";
-const GITHUB_ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
-const DEVICE_CODE_PREFIX = "gh-device:";
-const DEVICE_CODE_TTL = 900; // 15 minutes
-
-const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
-const ANTHROPIC_VERSION = "2023-06-01";
-
 export interface ClaudeModelInfo {
   id: string;
   displayName: string;
@@ -3174,49 +3070,6 @@ export interface ClaudeModelInfo {
 export async function fetchAnthropicModels(actor: ConnectionActor, row: StoredModelSource): Promise<ClaudeModelInfo[]> {
   return (await listStoredModels(actor, "claude", row)).map((m) => ({ id: m.id, displayName: m.name }));
 }
-
-// GitHub Copilot sign-in for this user (device flow), run by the data plane: it keeps the device
-// code and the token; claw-auth stores the sealed result. The poll carries the person's device
-// signature over the flow (op "credential").
-router.post("/:slug/user-config/:userId/github-login", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
-  try {
-    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
-    const orgId = await orgOfUser(userId);
-    const flow = await startConnect({ orgId, userId }, userCredentialScope(orgId, userId, "copilot"), "copilot");
-    res.json({ success: true, data: flow });
-  } catch (err) {
-    log.error("[agents] github-login error:", err);
-    res.status(dataPlaneStatus(err)).json({ success: false, error: "Failed to start GitHub login" });
-  }
-});
-
-router.post("/:slug/user-config/:userId/github-poll", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
-  try {
-    const { flow, deviceSignature } = (req.body ?? {}) as { flow?: string; deviceSignature?: string };
-    if (!flow || !deviceSignature) {
-      res.status(400).json({ success: false, error: "flow and deviceSignature are required" });
-      return;
-    }
-    // Credential + config rows key on Claw's canonical id; the URL param is pinned to the caller
-    // but may carry their raw Spaces alias.
-    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
-    const orgId = await orgOfUser(userId);
-    const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
-    if (!agent) { logAgentScopedMiss(req, "agents/copilot-login-poll", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
-    const status = await finishConnect({ orgId, userId }, userCredentialScope(orgId, userId, "copilot"), "copilot", { flow, deviceSignature }, (sealed) =>
-      userProviderCredentialsRepository.upsert(userId, "copilot", { model: "gpt-4o", authType: "oauth_token", baseUrl: "https://api.githubcopilot.com" }, sealed),
-    );
-    if (status === "approved") {
-      // Also flip this agent's provider to copilot
-      await userAgentConfigRepository.upsert(userId, req.params.slug, { provider: "copilot" }, agent.orgId);
-      log.info(`[agents] GitHub Copilot login success for user ${req.params.userId} / agent ${req.params.slug}`);
-    }
-    res.json({ success: true, data: { status } });
-  } catch (err) {
-    log.error("[agents] github-poll error:", err);
-    res.status(dataPlaneStatus(err)).json({ success: false, error: err instanceof DataPlaneError ? err.reason ?? "Authorization failed" : "Failed to poll GitHub" });
-  }
-});
 
 router.post("/:slug/user-config/:userId/claude-models", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
@@ -3292,7 +3145,7 @@ router.get("/:slug/skills", guard({ who: ["user"], params: { slug: see } }), asy
       return;
     }
     const skills = await agentRepository.listSkills(agent.id);
-    res.json({ success: true, data: skills });
+    res.json({ success: true, data: await skillsForViewer(req, skills) });
   } catch (err) {
     log.error("[agents] list skills error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
@@ -3796,7 +3649,8 @@ router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit 
           name: validated.name,
           description: validated.description,
           progressLabels: validated.progressLabels,
-          systemPrompt: validated.systemPrompt,
+          // The source's text, copied at the data plane below.
+          systemPrompt: "",
           paramName: validated.paramName,
           paramDescription: validated.paramDescription,
           tools: validated.tools as Prisma.InputJsonValue,
@@ -3832,6 +3686,14 @@ router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit 
       }
       return { created: createdRow, updatedAgent: nextAgent };
     });
+    const toRow = { orgId, subagentId: created.id };
+    const promptPut = customSource
+      ? await copyStoredText("subagent-prompt", { orgId, subagentId: customSource.id }, toRow, "fork")
+      : await storeText({ orgId, userId: requesterId ?? TEXT_AGENT }, "subagent-prompt", toRow, { plain: source.systemPrompt, reason: "fork" });
+    if (promptPut) {
+      await prisma.subagentDefinition.update({ where: { id: created.id }, data: { systemPrompt: promptPut.marker } });
+      created.systemPrompt = promptPut.marker;
+    }
 
     await writeAuditLog({
       ...(requesterId ? { actorUserId: requesterId } : {}),
@@ -4155,7 +4017,7 @@ router.post(
         res.status(400).json({ success: false, error: `provider must be one of: ${[...ALLOWED_PROVIDERS].join(", ")}` });
         return;
       }
-      const { name, agentIds, platform, sharedId: pendingSharedId, deviceSignature } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; deviceSignature?: string };
+      const { name, agentIds, platform, sharedId: pendingSharedId, approval } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; approval?: unknown };
       const targetAgentIds = Array.isArray(agentIds)
         ? agentIds.filter((a): a is string => typeof a === "string" && !!a.trim() && a !== agent.id)
         : [];
@@ -4185,27 +4047,26 @@ router.post(
           res.status(400).json({ success: false, error: `Agent's ${provider} credential has no key material — reconnect it first` });
           return;
         }
-        // The data plane copies the agent's key to a new shared row, on the requester's device
-        // signature (op "share"); claw-auth never opens it. First call: the row is made and the
-        // browser gets what to sign; the second (with sharedId and the signature) copies.
+        // The data plane copies the agent's key to a new shared row, on the requester's
+        // passkey's approval; claw-auth never opens it. First call: the row is made and the
+        // browser gets what to approve; the second (with sharedId and the approval) copies.
+        const settings = { model: raw.model, baseUrl: raw.baseUrl, authType: raw.authType, reasoningEffort: raw.reasoningEffort };
         const copied = await copyToShared({
           actor: { orgId: agent.orgId, userId: requesterId },
           from: agentCredentialScope(agent.orgId, agent.id, provider),
           sharedId: pendingSharedId,
-          deviceSignature,
+          approval,
+          settings,
           create: () => sharedProviderCredentialRepository.create({
             orgId: agent.orgId,
             provider,
             name: name?.trim() || `${provider} (shared from ${agent.slug})`,
-            model: raw.model,
-            baseUrl: raw.baseUrl,
-            authType: raw.authType,
-            reasoningEffort: raw.reasoningEffort,
+            ...settings,
             ownerUserId: requesterId,
           }),
         });
-        if (copied.status === "sign") {
-          res.json({ success: true, data: { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign } });
+        if (copied.status === "approve") {
+          res.json({ success: true, data: { needsApproval: true, sharedId: copied.sharedId, share: copied.share } });
           return;
         }
         sharedId = copied.sharedId;
@@ -4255,6 +4116,14 @@ router.post(
 
       res.json({ success: true, data: { sharedCredentialId: sharedId, results } });
     } catch (err) {
+      if (err instanceof DataPlaneError && err.reason === "shared-changed") {
+        res.status(409).json({ success: false, error: "This credential changed meanwhile. Try again." });
+        return;
+      }
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ success: false, error: err.message });
+        return;
+      }
       log.error("[agents] share provider-credential error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
@@ -4286,9 +4155,9 @@ router.post(
       // one can never be persisted (the probe/runtime paths validate too).
       if (baseUrl) {
         try {
-          await assertSafeOutboundUrl(baseUrl);
+          await assertSafeOutboundUrl(baseUrl, { allowLoopbackInDev: true });
         } catch {
-          res.status(400).json({ success: false, error: "baseUrl must be a public https(s) endpoint" });
+          res.status(400).json({ success: false, error: "baseUrl must be a public https endpoint" });
           return;
         }
       }

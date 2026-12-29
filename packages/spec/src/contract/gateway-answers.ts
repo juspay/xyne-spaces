@@ -778,7 +778,7 @@ export const GATEWAY_ANSWERS = {
     path: '/internal/gateway-answers/livekit-room-metadata',
     contract: defineRequestContract({
       schema: z.object({ rooms: z.array(z.object({ name: unreadableString().optional(), metadata: unreadableString().optional() })).optional() }),
-      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId } },
+      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId }, 'rooms[].metadata': {} },
     }),
   },
   /** RoomService ListParticipants: identity (user, agent or bot id), kind, and each track's sid, source and mute (a boolean). */
@@ -844,22 +844,6 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
-  /** Egress StartRoomCompositeEgress: the egress id and status. */
-  livekitEgress: {
-    path: '/internal/gateway-answers/livekit-egress',
-    contract: defineRequestContract({
-      schema: z.object({ egressId: unreadableString().optional(), status: unreadableString().optional() }),
-      sourceToDerived: { egressId: { externalId: derive.externalId }, status: { externalId: derive.externalId } },
-    }),
-  },
-  /** Egress ListEgress: each egress's id and status. */
-  livekitEgressList: {
-    path: '/internal/gateway-answers/livekit-egress-list',
-    contract: defineRequestContract({
-      schema: z.object({ items: z.array(z.object({ egressId: unreadableString().optional(), status: unreadableString().optional() })).optional() }),
-      sourceToDerived: { 'items[].egressId': { externalId: derive.externalId }, 'items[].status': { externalId: derive.externalId } },
-    }),
-  },
   /** A Twirp error answer: its code (not_found, …), for isLiveKitNotFoundError. The message is dropped. */
   livekitError: {
     path: '/internal/gateway-answers/livekit-error',
@@ -867,6 +851,16 @@ export const GATEWAY_ANSWERS = {
       schema: z.object({ code: unreadableString().optional() }),
       sourceToDerived: { code: { externalId: derive.externalId } },
     }),
+  },
+  /**
+   * A workflow step's outside call (the workflow worker's API adapter): every string of the
+   * answer, wherever it sat, as numbered fields ("0", "1", ...: the lane opens no string inside
+   * an array). Each becomes workspace ciphertext and goes back to its place in the step's
+   * output, which the run stores; no facts.
+   */
+  workflowHttpReply: {
+    path: '/internal/gateway-answers/workflow-http-reply',
+    contract: defineRequestContract({ schema: z.object({}).catchall(unreadableString()), sourceToDerived: {} }),
   },
 } as const;
 

@@ -695,6 +695,7 @@ class TicketDuplicateService {
       description,
       projectId,
       userId,
+      workspaceId,
       limit,
       excludeTicketId,
       parentTicketId,
@@ -840,6 +841,7 @@ class TicketDuplicateService {
     description: string | UnreadableString;
     projectId: string;
     userId: string;
+    workspaceId?: string;
     limit: number;
     excludeTicketId?: string;
     parentTicketId?: string;
@@ -849,7 +851,7 @@ class TicketDuplicateService {
     createdAfterTimestamp?: number;
     createdBeforeTimestamp?: number;
   }): Promise<{ candidates: TicketDuplicateCandidate[]; searchFailed: boolean }> {
-    const { title, description, projectId, userId, limit, excludeTicketId, parentTicketId, excludeTicketIds, dynamicFieldValues, sealedScope = [], createdAfterTimestamp, createdBeforeTimestamp } = params;
+    const { title, description, projectId, userId, workspaceId, limit, excludeTicketId, parentTicketId, excludeTicketIds, dynamicFieldValues, sealedScope = [], createdAfterTimestamp, createdBeforeTimestamp } = params;
     const query = buildDuplicateSearchQuery(title, description);
 
     if (!query) {
@@ -882,7 +884,7 @@ class TicketDuplicateService {
           // candidate list the model sees.
           limit: limit + Math.min(excludeIds.size, MAX_EXCLUDED_OVERFETCH) + ACCESS_OVERFETCH + (sealedScope.length > 0 ? SEALED_SCOPE_OVERFETCH : 0),
           rankProfile: RankProfile.duplicateDetection,
-          privateQuery: true,
+          workspaceId,
           literalQuery: true,
           ticket: {
             projectId: [projectId],

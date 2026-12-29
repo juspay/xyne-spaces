@@ -1,8 +1,8 @@
 /**
- * Posting in Spaces as a Claw agent's bot (messages, cards, DMs, files).
- *
- * Calls go to Spaces' app API, /api/apps/* (through the ingress transit proxy: claw-auth's sidecar routes it there), with the agent app's 10-minute token
- * (lib/spaces-agent-client.ts); nothing long-lived is stored.
+ * A Claw agent's Spaces bot: its 10-minute app token (lib/spaces-agent-client.ts; nothing
+ * long-lived is stored) and /api/apps URLs. Posts, updates and uploads carry text, so they go
+ * through the data plane (surfaces/spaces/client.ts spacesBot); only the zero-text routes (DMs,
+ * channel info, progress) and downloads call /api/apps directly, through the ingress transit proxy.
  *
  * An agent's app is installed in each Spaces workspace separately. Pass the workspace when the
  * caller knows it; otherwise the agent's only workspace is used, and an agent in several

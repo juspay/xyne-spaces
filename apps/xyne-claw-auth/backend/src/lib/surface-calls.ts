@@ -184,9 +184,9 @@ export async function callSurfaceTool(input: {
     }
   }
 
-  await prisma.surfaceCall
-    .update({ where: { id: call.id }, data: { status: "EXPIRED" } })
-    .catch(() => undefined);
+  // The row is a mailbox (G4): its args and result live only until the call is answered or expires,
+  // and rows other calls left behind go with it.
+  await prisma.surfaceCall.deleteMany({ where: { OR: [{ id: call.id }, { expiresAt: { lt: new Date() } }] } }).catch(() => undefined);
   log.warn(`[surface-calls] ${toolName} expired device=${picked.device.id}`);
   return {
     ok: false,
@@ -207,6 +207,14 @@ export function nextSurfaceCall(deviceId: string): Promise<{
   args: Record<string, unknown>;
 } | null> {
   return asDeviceOwner(deviceId, () => claimNext(deviceId), null);
+}
+
+/** A check whether a call waits for `device`: one read each time, as the device's owner. */
+export function surfaceCallWaits(device: { id: string; userId: string; orgId: string }): () => Promise<boolean> {
+  let owner: Awaited<ReturnType<typeof userPrincipal>> | undefined;
+  return async () =>
+    runAs((owner ??= await userPrincipal(device.userId, device.orgId)), async () =>
+      (await prisma.surfaceCall.findFirst({ where: { deviceId: device.id, status: "PENDING", expiresAt: { gt: new Date() } }, select: { id: true } })) !== null);
 }
 
 async function claimNext(deviceId: string): Promise<{ id: string; toolName: string; args: Record<string, unknown> } | null> {

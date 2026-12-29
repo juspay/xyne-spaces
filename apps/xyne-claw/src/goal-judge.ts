@@ -5,7 +5,7 @@
  * Boss   = this judge, running on LITELLM.fastModel, evaluating the full
  *          session trace after each turn to decide whether the goal is met.
  *
- * Mirrors the structure of chain-judge.ts: forced tool-call returns a strict
+ * A forced tool-call returns a strict
  * `{ done, reason }` JSON object. On any failure (LLM down, parse error,
  * timeout) the judge defaults to `{ done: false, reason: "judge_unavailable" }`
  * — the relooper combines this with max-turn/cost guards so a judge outage

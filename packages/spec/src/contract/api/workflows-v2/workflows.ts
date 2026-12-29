@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableJson } from '../../../core/unreadable-string.js';
 
 // ─── Workflow definitions and folders (/workflows-v2/...), session ────────────────────────────────
 // The dashboard's workflow editor and list (@xyne/workflow-sdk's client, at /api/workflows-v2): the
@@ -53,6 +54,10 @@ export const workflowAction = z.enum([
 export const resourceAttributes = z.object({
   workspaceId: z.string(),
   createdByUserId: z.string().optional(),
+  /** Visible to everyone in the workspace as a viewer. Read off the row; set only by the share routes. */
+  isPublic: z.boolean().optional(),
+  /** On a workflow's own record only: its id (how a credential lookup knows which workflow asks). */
+  workflowId: z.string().optional(),
 });
 
 /** A workflow definition as stored (the package's `WorkflowRecord`). */
@@ -180,8 +185,12 @@ const triggerDraftRecord = z.object({
   modifiedAt: z.date(),
 });
 
-/** A save: both always stated, as a save replaces both (a null `name` clears it; a blank one is 400). */
-const triggerDraftBody = z.object({ name: z.string().nullable(), data: workflowDefined });
+/**
+ * A save: both always stated, as a save replaces both (a null `name` clears it; a blank one is 400).
+ * `data`, the form's values, is shaped by the workflow: the browser seals it whole, and the
+ * backend has it split before the package stores it (workflowsV2/encryption/workflowForm.ts).
+ */
+const triggerDraftBody = z.object({ name: z.string().nullable(), data: unreadableJson(workflowDefined) });
 
 /** `/workflows-v2`: workflow definitions and folders. Key order is the mount order. */
 export const workflows = route('', {
@@ -287,11 +296,15 @@ export const workflows = route('', {
     params: workflowParams,
     response: z.object({ deactivated: z.literal(true) }),
   },
-  /** Approve a workflow awaiting review: it goes live (the caller needs `workflow:approve`). */
+  /**
+   * Approve a workflow awaiting review: it goes live (the caller needs `workflow:approve`).
+   * `configFingerprint` names the definition the reviewer saw; 400 when it changed since.
+   */
   approve: {
     method: 'POST',
     path: '/workflows/:id/approve',
     params: workflowParams,
+    body: z.object({ configFingerprint: z.string().nullish() }),
     response: z.object({ approved: z.literal(true) }),
   },
   /** Decline a workflow awaiting review (REJECTED until it is edited). */
@@ -302,15 +315,20 @@ export const workflows = route('', {
     response: z.object({ rejected: z.literal(true) }),
   },
   /**
-   * Run a workflow by hand with the payload (the body; none is `{}`). 201 `{ executionId }`; 404,
+   * Run a workflow by hand with the payload (`input`; none is `{}`). 201 `{ executionId }`; 404,
    * 409 (a run name someone typed is taken), 400.
    */
   trigger: {
     method: 'POST',
     path: '/workflows/:id/trigger',
     params: workflowParams,
-    /** The run's input: its shape is the workflow's trigger form, known only at runtime. */
-    body: workflowDefined,
+    /**
+     * The run's input: its shape is the workflow's trigger form, known only at runtime, so the
+     * browser seals it whole as `input`, and the backend has it split before the package runs it
+     * (workflowsV2/encryption/workflowForm.ts).
+     */
+    body: z.object({ input: unreadableJson(workflowDefined) }),
+    sourceToDerived: { input: {} },
     response: z.object({ executionId: z.string() }),
   },
   /** Delete a workflow: its trigger stops and it is archived, out of every list (its runs are kept). 404. */
@@ -339,6 +357,7 @@ export const workflows = route('', {
     path: '/workflows/:id/trigger-drafts',
     params: workflowParams,
     body: triggerDraftBody,
+    sourceToDerived: { data: {} },
     response: z.object({ draftId: z.string() }),
   },
   /** Overwrite one of the caller's drafts (name and values). 404, 400. */
@@ -347,6 +366,7 @@ export const workflows = route('', {
     path: '/workflows/:id/trigger-drafts/:draftId',
     params: triggerDraftParams,
     body: triggerDraftBody,
+    sourceToDerived: { data: {} },
     response: z.object({ saved: z.literal(true) }),
   },
   /** Throw one of the caller's drafts away (its uploaded files stay). 404. */

@@ -113,7 +113,7 @@ revision can move them. Istio upgrades go control plane first, then the sidecars
 | App replicas | `apps.<chart>.values`: `autoscaling: {minReplicas, maxReplicas}` or `replicaCount`. Argo CD ignores replica drift so the HPA stays in charge |
 | Workers | `workers[].values` (`replicaCount`, `resources`) |
 | Resources | `apps.<chart>.values`: `resources.requests/limits` |
-| Single-replica services | `xyne-zero-replication`, `xyne-ysweet`, `xyne-transcription-agent`, Redis, MinIO and the Vespa config server run one replica by design; scale them vertically |
+| Single-replica services | `xyne-zero-replication`, `xyne-ysweet`, Redis, MinIO and the Vespa config server run one replica by design; scale them vertically |
 | Managed Postgres | the tier or instance class, disk, `postgres_read_replica`; a tier change restarts the instance |
 | Managed Redis | the memory size, node type or capacity |
 | LiveKit | `livekit_min_replicas`, `livekit_max_replicas`, `livekit_target_cpu_utilization`, the machine size; [calls](../features/calls.md#changing-the-configuration-or-the-keys) covers rolling the VMs |

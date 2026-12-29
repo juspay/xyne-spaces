@@ -157,6 +157,8 @@ export function scheduleProblem(form: ScheduleForm, now: Date): string | null {
   if (form.personIds.length === 0 && form.channelId === null && form.guests.length === 0) {
     return 'Add people, a channel or a guest';
   }
+  // The backend refuses more (callExternalInvitees in @xyne/spec).
+  if (form.guests.length > 50) return 'Invite at most 50 guests';
   if (form.postUpdates && !form.updatesChannelId) return 'Pick a channel for call updates';
   return null;
 }

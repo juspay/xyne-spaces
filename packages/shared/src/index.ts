@@ -20,6 +20,7 @@ export * from './types/index';
 export * from './config/index';
 export * from './utils/mentionRanking';
 export * from './utils/attachmentFilename';
+export * from './utils/collectionItemName';
 export * from './utils/channelSectionSuggestions';
 export * from './tags';
 export * from './board-types';
@@ -74,7 +75,7 @@ export type {
 export * from './types/research';
 export * from './tickets';
 export * from './nudges';
-export * from './crypto/index.js';
+export * from './crypto.js';
 export * from './templates/callInvitation';
 export * from './templates/callSummary';
 export * from './templates/summaryTemplateSections';

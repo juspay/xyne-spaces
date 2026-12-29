@@ -31,4 +31,17 @@ describe("packRecordsIntoBatches", () => {
       expect(batch.reduce((sum, record) => sum + record.text.length, 0)).toBeLessThanOrEqual(maxChars);
     }
   });
+
+  test("the pieces of a long record keep which lines are the user's", () => {
+    const maxChars = BATCH_TOKEN_BUDGET * 4;
+    const lines = ["o1", "u1", "o".repeat(maxChars - 10), "u2", "u".repeat(maxChars + 5), "o2"];
+    const [record] = records(1);
+    const pieces = packRecordsIntoBatches([{ ...record!, text: lines.join("\n"), ownLines: [1, 3, 4] }]).flat();
+
+    expect(pieces.map((p) => p.id)).toEqual(["message-0#p1", "message-0#p2", "message-0#p3"]);
+    const seen = pieces.flatMap((p) => p.text.split("\n").map((l, i) => [l.slice(0, 2), p.ownLines!.includes(i)]));
+    expect(seen.filter(([l]) => l !== "(p")).toEqual([
+      ["o1", false], ["u1", true], ["oo", false], ["u2", true], ["uu", true], ["uu", true], ["o2", false],
+    ]);
+  });
 });

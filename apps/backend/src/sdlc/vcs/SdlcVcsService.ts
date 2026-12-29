@@ -494,10 +494,9 @@ export class SdlcVcsService implements SdlcVcs {
     }
   }
 
-  async createPullRequest(input: CreateSdlcPullRequestInput) {
-    const repo = await this.prisma.repo.findUnique({ where: { id: input.repoId } });
-    if (!repo?.workspaceId) throw new AppError('SDLC repository not found', 404);
-    const actor = this.runActor(input, repo);
+  async createPullRequest(actor: SdlcActor, input: CreateSdlcPullRequestInput) {
+    const repo = await this.prisma.repo.findFirst({ where: { id: input.repoId, workspaceId: actor.workspaceId } });
+    if (!repo) throw new AppError('SDLC repository not found', 404);
     await this.requireRepositoryMember(actor, repo.id);
     await this.requireCapabilities(actor, repo.id, ['READ_REPOSITORY', 'CREATE_PULL_REQUEST']);
     // Any head/base pair: the provider rejects missing branches and head === base itself.
@@ -609,16 +608,6 @@ export class SdlcVcsService implements SdlcVcs {
       credential,
       token: isUsable(credential) ? credential.token : undefined,
     };
-  }
-
-  private runActor(
-    input: { workspaceId: string; actorUserId: string },
-    repo: { id: string; workspaceId: string | null }
-  ): SdlcActor {
-    if (input.workspaceId !== repo.workspaceId) {
-      throw new AppError('SDLC repository not found', 404);
-    }
-    return { userId: input.actorUserId, workspaceId: input.workspaceId };
   }
 
   private refreshAfterCredentialInvalidation(

@@ -10,9 +10,11 @@
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
  * Claims { iss <service>, aud <service>, htm method, htu path (no query),
  *          iat, exp (≤ 60 s), jti (single use), qh (optional: SHA-256 hex of the query string,
- *          which binds it; only a bound query's facts are taken, signedQuery) }.
+ *          which binds it; only a bound query's facts are taken, signedQuery), bh (optional: SHA-256 hex of the
+ *          body as sent; a route whose body names whom the call is for takes only a signed one, signedBody) }.
  */
 
+import { requestPath } from "./request-path.js";
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { CONFIG } from "../config.js";
@@ -113,10 +115,10 @@ export function signServiceAssertion(
   });
 }
 
-/** Headers proving claw-auth is calling `url` (absolute URL or path) with `method`. */
-export function serviceAuthHeaders(aud: Audience, method: string, url: string): Record<string, string> {
+/** Headers proving claw-auth is calling `url` (absolute URL or path) with `method`, and sent `body` (exactly as it is sent) if given. */
+export function serviceAuthHeaders(aud: Audience, method: string, url: string, body?: string): Record<string, string> {
   const path = /^https?:\/\//i.test(url) ? new URL(url).pathname : url.split("?")[0] ?? url;
-  return { [SERVICE_ASSERTION_HEADER]: signServiceAssertion(aud, method, path) };
+  return { [SERVICE_ASSERTION_HEADER]: signServiceAssertion(aud, method, path, body === undefined ? {} : { bh: sha256Hex(body) }) };
 }
 
 // ── Verifying (claw-auth as the receiver) ────────────────────────────────────
@@ -144,7 +146,7 @@ const CALLER_KEYS: Record<CallerService, () => Record<string, string>> = {
 };
 
 /** Any other issuer (claw-auth itself, the MCP service) has no keys: its assertions verify nothing. */
-function issuerKey(iss: string, kid: string): KeyObject | null {
+export function issuerKey(iss: string, kid: string): KeyObject | null {
   const pem = (CALLER_KEYS as Partial<Record<string, () => Record<string, string>>>)[iss]?.()[kid];
   return pem ? toPublicKey(pem) : null;
 }
@@ -164,11 +166,15 @@ export interface VerifiedService {
   jti: string;
   /** The assertion binds the request's query string (its `qh`). */
   queryBound: boolean;
+  /** What the assertion says the body is (`bh`), if anything. */
+  bodyHash?: string | undefined;
 }
+
+const sha256Hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
 /** `qh`: the SHA-256 hex of a query string (without its `?`). */
 export function queryHash(query: string): string {
-  return createHash("sha256").update(query).digest("hex");
+  return sha256Hex(query);
 }
 
 export type ServiceAssertionError =
@@ -214,16 +220,12 @@ export function verifyServiceAssertion(
   if (qh !== undefined && qh !== queryHash(opts.query ?? "")) return "not-bound-to-request";
   const jti = payload["jti"];
   if (typeof jti !== "string" || !jti) return "malformed";
-  return { iss: iss as CallerService, jti, queryBound: qh !== undefined };
+  return { iss: iss as CallerService, jti, queryBound: qh !== undefined, bodyHash: typeof payload["bh"] === "string" ? payload["bh"] : undefined };
 }
 
 /** Accept each assertion once (shared across replicas). "unavailable" when Redis can't say. */
 export function claimAssertionJti(jti: string, waitMs?: number): Promise<Claim> {
   return claimOnce(`service-assertion:${jti}`, JTI_TTL_SECONDS, waitMs);
-}
-
-function requestPath(req: Request): string {
-  return (req.originalUrl || req.url || "").split("?")[0] ?? "";
 }
 
 /** The request's query string as received, without its `?`. */
@@ -243,6 +245,13 @@ const boundQueries = new WeakSet<Request>();
 /** Whether the request's service assertion signed its query string (qh). */
 export function signedQuery(req: Request): boolean {
   return boundQueries.has(req);
+}
+
+const boundBodies = new WeakSet<Request>();
+
+/** Whether the request's service assertion signed its body (bh). A route whose body names a person or a workspace refuses any other. */
+export function signedBody(req: Request): boolean {
+  return boundBodies.has(req);
 }
 
 /**
@@ -272,6 +281,9 @@ export async function authenticateCaller(
   }
   (req as Request & { callerService?: CallerService }).callerService = result.iss;
   if (result.queryBound) boundQueries.add(req);
+  // The body's bytes as received (http/parsers.ts).
+  const received = (req as unknown as { rawBody?: Buffer }).rawBody;
+  if (received && result.bodyHash === sha256Hex(received)) boundBodies.add(req);
   return result.iss;
 }
 

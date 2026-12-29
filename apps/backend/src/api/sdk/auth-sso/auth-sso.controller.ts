@@ -16,7 +16,7 @@
  * - POST /api/sdk/auth/sso/poll     - Poll for authorization result (no auth required, rate limited)
  * - GET  /api/sdk/auth/sso/consent  - Redirects to the dashboard consent page
  * - GET  /api/sdk/auth/sso/status   - Get device auth status by user_code (session auth)
- * - POST /api/sdk/auth/sso/approve  - Approve/deny authorization (session auth)
+ * - POST /api/sdk/auth/sso/approve  - Approve/deny authorization (session auth, consent header)
  * - POST /api/sdk/auth/sso/refresh  - Trade a refresh token for a new session (no auth required, rate limited)
  * - POST /api/sdk/auth/sso/logout   - End the session a refresh token renews (no auth required, rate limited)
  */
@@ -26,7 +26,6 @@ import { UserStatus } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { sdkSsoService } from '@/services/sdkSsoService';
 import { jwtService } from '@/services/jwtService';
-import { sdkSsoInitLimiter, sdkSsoPollLimiter, sdkSsoRefreshLimiter } from '@/middleware/rateLimiters';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
@@ -40,6 +39,15 @@ const approveRequestSchema = z.object({
   userCode: z.string().min(1, 'userCode is required'),
   approved: z.boolean(),
 });
+
+/**
+ * Sent with a decision by the consent page and the desktop app. `/approve` acts on the caller's
+ * session alone, and the dashboard also makes requests with that session for artifact apps, whose
+ * code is not trusted. It forwards none of their headers but a fixed few, never this one
+ * (dashboard useArtifactRequestBridge.ts), and another site's page cannot send it past CORS, so a
+ * decision that carries it was not made by either.
+ */
+const SDK_SSO_CONSENT_HEADER = 'x-sdk-sso-consent';
 
 /** Name of the per-workspace session cookie `authMiddleware` reads. */
 const sessionCookieName = (workspaceId: string): string => `xyne_ws_${workspaceId}_token`;
@@ -73,7 +81,7 @@ export const consent = controller(api.sdk.authSso.consent, async (input) => {
  * Initiate the device authorization flow.
  * No authentication required - this is called by the SDK before user logs in.
  */
-export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: sdkSsoInitLimiter, invalidRequest }, async ({ body, ip, userAgent }) => {
+export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: 'sdkSsoInit', invalidRequest }, async ({ body, ip, userAgent }) => {
   try {
     // The consent URL is served by the backend, so it is built on backendUrl.
     // Where the request came from is shown on the consent page, so the person
@@ -106,7 +114,7 @@ export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: sdkSsoIn
  * Poll for the authorization result.
  * No authentication required - SDK polls with the device_code.
  */
-export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPollLimiter, invalidRequest }, async ({ body, ip, userAgent }) => {
+export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: 'sdkSsoPoll', invalidRequest }, async ({ body, ip, userAgent }) => {
   let result: Awaited<ReturnType<typeof sdkSsoService.pollForAuthorization>>;
   try {
     result = await sdkSsoService.pollForAuthorization(body.deviceCode);
@@ -187,7 +195,7 @@ export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPo
  * Trade a refresh token for a new session and a new refresh token.
  * No authentication required - the refresh token is the credential.
  */
-export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: sdkSsoRefreshLimiter, invalidRequest }, async ({ body }) => {
+export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: 'sdkSsoRefresh', invalidRequest }, async ({ body }) => {
   let result: Awaited<ReturnType<typeof sdkSsoService.refresh>>;
   try {
     result = await sdkSsoService.refresh(body.refreshToken);
@@ -231,7 +239,7 @@ export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: sd
  * End the session a refresh token renews. Idempotent: an unknown or already
  * revoked token also answers 204.
  */
-export const sdkSsoLogout = controller(api.sdk.authSso.logout, { rateLimit: sdkSsoRefreshLimiter, invalidRequest }, async ({ body }, reply) => {
+export const sdkSsoLogout = controller(api.sdk.authSso.logout, { rateLimit: 'sdkSsoRefresh', invalidRequest }, async ({ body }, reply) => {
   try {
     await sdkSsoService.revokeRefreshToken(body.refreshToken);
   } catch (error) {
@@ -297,10 +305,19 @@ export const status = controller(api.sdk.authSso.status, async (input) => {
 /**
  * POST /api/sdk/auth/sso/approve
  * Approve or deny the authorization request.
- * Requires user session - called by the consent page after user decision.
+ * Requires user session - called by the consent page after user decision, and by the desktop
+ * app when it signs the Spaces MCP in - and SDK_SSO_CONSENT_HEADER.
  */
 export const approve = controller(api.sdk.authSso.approve, async (input) => {
   try {
+    if (input.headers[SDK_SSO_CONSENT_HEADER] !== '1') {
+      logger.warn('[SDK-SSO] Decision without the consent header refused', { userId: input.user?.id });
+      throw new ContractError(403, {
+        error: 'access_denied',
+        message: 'Approve this sign-in from its Spaces sign-in page. If you are using the desktop app, update it and try again.',
+      });
+    }
+
     const { userCode, approved } = approveRequestSchema.parse(input.body);
     const user = input.user!;
 

@@ -76,6 +76,7 @@ scripts/*
 !scripts/setup-fake-gcs-test.sh
 !scripts/validate-no-acl-bypass.sh
 !scripts/validate-unreadable-boundaries.sh
+!scripts/validate-socket-workspace-gate.sh
 !scripts/validate-mutator-contracts.mjs
 !scripts/validate-api-contracts.mjs
 

@@ -109,10 +109,7 @@ export const useCreateClawAgent = (): UseMutationResult<Agent, Error, WizardSubm
       });
 
       const hasTools =
-        s.tools.subagents.length > 0 ||
-        s.tools.direct.length > 0 ||
-        s.tools.custom.length > 0 ||
-        s.tools.gateway.length > 0;
+        s.tools.subagents.length > 0 || s.tools.direct.length > 0 || s.tools.custom.length > 0;
       const hasSkills = s.skillIds.length > 0;
       const hasResearch = hasResearchConfig(s);
 
@@ -126,7 +123,6 @@ export const useCreateClawAgent = (): UseMutationResult<Agent, Error, WizardSubm
             subagents: s.tools.subagents,
             direct: s.tools.direct,
             custom: s.tools.custom,
-            gateway: s.tools.gateway,
           };
         }
         if (hasResearch) {

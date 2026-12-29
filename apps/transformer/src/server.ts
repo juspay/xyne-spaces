@@ -6,21 +6,25 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { forgetParsedGmailMessage, runComposeTemplate, runExtractors } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName, type ExtractorParams } from '@xyne/spec';
-import { extractFile } from '@xyne/file-extract';
+import { FileParseError, FileParser, type ParseLimits } from './fileParser.js';
 import type { KmsSecrets } from './kmsSecrets.js';
 
 export type TransformerConfig = {
   port: number;
   /** Every request but /health must send it as `x-s2s-key`: the encryption service's TRANSFORMER_S2S_KEY. */
   s2sKey: string;
+  /**
+   * BRAIN_HASH_KEY, 32 random bytes as hex: what a Brain's page names, people and task text are hashed under for the backend.
+   * Only the transformer has it, so nobody else can hash a guess. Changing it changes every page and task id. Without it the
+   * Brain's requests fail; nothing else needs it.
+   */
+  brainHashKey?: string;
 };
 
 /** Same 10 MB cap as the encryption service's JSON bodies. */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 /** A file sent to /extract-file: above the encryption service's 100 MB indexing limit. */
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
-/** `x-extract-profile: text` chunks a file as plain text whatever its type (transcripts, canvases). */
-const TEXT_PROFILE = 'text';
 
 /** `secrets`: what loadKmsSecrets() decrypted; it wins over env (plaintext env is for local runs). */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSecrets = {}): TransformerConfig {
@@ -31,7 +35,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   }
   const s2sKey = secrets.TRANSFORMER_S2S_KEY ?? env.TRANSFORMER_S2S_KEY ?? '';
   if (!s2sKey) throw new Error('TRANSFORMER_S2S_KEY is required');
-  return { port, s2sKey };
+  const brainHashKey = secrets.BRAIN_HASH_KEY ?? env.BRAIN_HASH_KEY ?? '';
+  if (brainHashKey && !/^[0-9a-f]{64}$/i.test(brainHashKey)) throw new Error('BRAIN_HASH_KEY must be 64 hex characters');
+  return { port, s2sKey, ...(brainHashKey ? { brainHashKey } : {}) };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -116,7 +122,39 @@ function parseBatchRequest(body: Record<string, unknown>): ExtractItem[] | { mes
   return parsed;
 }
 
-async function handle(config: TransformerConfig, req: IncomingMessage, res: ServerResponse): Promise<void> {
+/** POST /extract-file: the file is read and parsed once it is its turn (FileParser). */
+async function extractFile(parser: FileParser, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (res.destroyed) return; // the caller stopped waiting
+  let bytes: Buffer;
+  try {
+    bytes = await readBytes(req, MAX_FILE_BYTES);
+  } catch {
+    sendJson(res, 413, { error: 'Payload too large' });
+    res.on('finish', () => req.destroy());
+    return;
+  }
+  const size = bytes.length;
+  if (size === 0) {
+    badRequest(res, 'body must be the file bytes');
+    return;
+  }
+  // The name travels base64-encoded (it may not be ASCII); it and the text are never logged or answered.
+  const fileName = Buffer.from(String(req.headers['x-file-name'] ?? ''), 'base64').toString('utf8') || 'file';
+  const mimeType = String(req.headers['x-mime-type'] ?? '');
+  const profile = req.headers['x-extract-profile'];
+  const startedAt = Date.now();
+  try {
+    const json = await parser.parse({ bytes, fileName, mimeType, ...(typeof profile === 'string' ? { profile } : {}) });
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': json.byteLength });
+    res.end(json);
+  } catch (err) {
+    if (!(err instanceof FileParseError)) throw err;
+    console.error(JSON.stringify({ level: 'warn', message: 'extract-file failed', reason: err.reason, mimeType, profile, bytes: size, ms: Date.now() - startedAt }));
+    badRequest(res, 'the file could not be extracted');
+  }
+}
+
+async function handle(config: TransformerConfig, parser: FileParser, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const path = (req.url ?? '/').split('?')[0];
 
   if (path === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -201,42 +239,23 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
   }
 
   if (path === '/extract-file' && req.method === 'POST') {
-    let bytes: Buffer;
-    try {
-      bytes = await readBytes(req, MAX_FILE_BYTES);
-    } catch {
-      sendJson(res, 413, { error: 'Payload too large' });
-      res.on('finish', () => req.destroy());
-      return;
-    }
-    if (bytes.length === 0) {
-      badRequest(res, 'body must be the file bytes');
-      return;
-    }
-    // The name travels base64-encoded (it may not be ASCII); it and the text are never logged or answered.
-    const fileName = Buffer.from(String(req.headers['x-file-name'] ?? ''), 'base64').toString('utf8') || 'file';
-    const mimeType = String(req.headers['x-mime-type'] ?? '');
-    const profile = req.headers['x-extract-profile'] === TEXT_PROFILE ? TEXT_PROFILE : undefined;
-    try {
-      const result = await extractFile(bytes, 'extract-file', profile ? { fileName, mimeType, profile } : { fileName, mimeType });
-      sendJson(res, 200, { ...result });
-    } catch (err) {
-      console.error(JSON.stringify({ level: 'warn', message: 'extract-file failed', error: err instanceof Error ? err.name : 'unknown', bytes: bytes.length }));
-      badRequest(res, 'the file could not be extracted');
-    }
+    await parser.inTurn(() => extractFile(parser, req, res));
     return;
   }
 
   sendJson(res, 404, { error: 'Not found' });
 }
 
-export function createTransformerServer(config: TransformerConfig): Server {
-  return createServer((req, res) => {
-    handle(config, req, res).catch((err: unknown) => {
+export function createTransformerServer(config: TransformerConfig, limits?: ParseLimits): Server {
+  const parser = new FileParser(config.brainHashKey ? { brainHashKey: config.brainHashKey } : {}, limits);
+  const server = createServer((req, res) => {
+    handle(config, parser, req, res).catch((err: unknown) => {
       // The message comes from our own code or the extractors, never echoes the text.
       console.error(JSON.stringify({ level: 'error', message: 'transform failed', error: err instanceof Error ? err.name : 'unknown' }));
       if (!res.headersSent) sendJson(res, 500, { error: 'Internal server error' });
       else res.end();
     });
   });
+  server.on('close', () => parser.close());
+  return server;
 }

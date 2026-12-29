@@ -100,6 +100,11 @@ secretEnv:
   CLAW_RUNTIME_PUBLIC_KEYS:
     name: xyne-backend-secrets
     key: CLAW_RUNTIME_PUBLIC_KEYS
+  # The data plane's public keys: verify scheduled jobs' tickets.
+  CLAW_DATA_PLANE_PUBLIC_KEYS:
+    name: xyne-backend-secrets
+    key: CLAW_DATA_PLANE_PUBLIC_KEYS
+    optional: true
 
 envFromSecrets: []
 envFromConfigMaps: []

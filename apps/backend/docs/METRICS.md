@@ -96,6 +96,22 @@ These are collected automatically by the `metricsMiddleware` for every API reque
 | `notification_jobs_expected_total` | Counter | Expected notification jobs | platform, message_type |
 | `call_jobs_total` | Counter | Call jobs by status | platform, status |
 
+### Queue Metrics
+
+Reported by the backend, the workers and claw-auth. Each pod reports the Bull or BullMQ queues it has open,
+with no list of names to maintain, and reads them from Redis on each export over the queue's own connection.
+
+| Metric Name | Type | Description | Labels |
+|------------|------|-------------|--------|
+| `redis_queue_jobs` | Gauge | Jobs in a queue | queue, state (waiting, active, delayed, failed, completed) |
+| `redis_queue_oldest_waiting_seconds` | Gauge | Age of the next waiting job; 0 when none waits | queue |
+| `redis_queue_sample_failed` | Gauge | 1 when the pod could not read one or more of its queues from Redis on the last export; the log names them | - |
+
+Several pods report the same queue with the same value: use `max by (queue, state) (redis_queue_jobs)`, not `sum`.
+`completed` and `failed` count the finished jobs each queue still keeps, not all it ever ran.
+A queue that grows while `redis_queue_oldest_waiting_seconds` rises has no worker taking its jobs.
+While `redis_queue_sample_failed` is 1, the other two keep their last values: alert on it too.
+
 ### Ask AI Metrics
 
 | Metric Name | Type | Description | Labels |

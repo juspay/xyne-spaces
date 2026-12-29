@@ -1,8 +1,10 @@
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
-import { spacesAppFetch } from "../surfaces/spaces/client.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import type { BotRef } from "./spaces-bot.js";
 import { errMsg } from "./errors.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("design-share-message");
 
@@ -22,7 +24,7 @@ interface DesignShareMessageRef {
 }
 
 const refKey = (conversationId: string, shareId: string): string =>
-  `claw:design-share-msg:${conversationId}:${shareId}`;
+  `sealed:claw:design-share-msg:${conversationId}:${shareId}`;
 
 const UPDATED_AT = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -42,8 +44,7 @@ export function designShareMessageText(command: string, link: string, revision: 
 
 async function readRef(conversationId: string, shareId: string): Promise<DesignShareMessageRef | null> {
   try {
-    const raw = await redisService.getConnection().get(refKey(conversationId, shareId));
-    return raw ? (JSON.parse(raw) as DesignShareMessageRef) : null;
+    return readNote<DesignShareMessageRef>(refKey(conversationId, shareId), await redisService.getConnection().get(refKey(conversationId, shareId)));
   } catch (err) {
     log.warn(`readRef failed conv=${conversationId}: ${errMsg(err)}`);
     return null;
@@ -53,23 +54,18 @@ async function readRef(conversationId: string, shareId: string): Promise<DesignS
 async function writeRef(conversationId: string, shareId: string, ref: DesignShareMessageRef): Promise<void> {
   await redisService
     .getConnection()
-    .set(refKey(conversationId, shareId), JSON.stringify(ref), "EX", REF_TTL_SEC)
+    .set(refKey(conversationId, shareId), signNote(refKey(conversationId, shareId), ref), "EX", REF_TTL_SEC)
     .catch((err: unknown) => log.warn(`writeRef failed conv=${conversationId}: ${errMsg(err)}`));
 }
 
 async function postShareMessage(target: DesignShareMessageTarget, markdownText: string): Promise<string | undefined> {
-  const resp = (await spacesAppFetch(
-    "/chat/postMessage",
-    {
-      channelId: target.channelId,
-      conversationId: target.conversationId,
-      markdownText,
-      userId: target.spacesAppUserId,
-      metadata: { contentFormat: "markdown" },
-    },
-    target.bot,
-  )) as { messageId?: string; data?: { messageId?: string } } | null;
-  return resp?.messageId ?? resp?.data?.messageId;
+  const { messageId } = await postAgentMessage(target.bot, {
+    channelId: target.channelId,
+    conversationId: target.conversationId,
+    markdownText,
+    metadata: { contentFormat: "markdown" },
+  });
+  return messageId;
 }
 
 export async function publishDesignShareMessage(
@@ -82,15 +78,15 @@ export async function publishDesignShareMessage(
   const text = designShareMessageText(share.command, share.link, revision, now);
   if (ref) {
     try {
-      await spacesAppFetch(
-        "/chat/updateMessage",
-        {
+      await spacesBot(
+        "chat/updateMessage",
+        { body: {
           messageId: ref.messageId,
           channelId: ref.channelId,
           markdownText: text,
           userId: target.spacesAppUserId,
           metadata: { contentFormat: "markdown" },
-        },
+        } },
         target.bot,
       );
       await writeRef(target.conversationId, share.id, { ...ref, revision });

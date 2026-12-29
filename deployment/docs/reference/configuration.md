@@ -163,14 +163,18 @@ The other scripts all take `--env` and `--env-dir`:
 | Variable | Type | Default | Meaning |
 |---|---|---|---|
 | `redis_mode` | string | `managed` | `managed` (Memorystore), `incluster`, `external` |
+| `redis_engine` | string | `redis` | `managed` only. `redis`: Redis with an AUTH string. `valkey`: Valkey with service-account IAM auth and TLS. Changing it on an existing install replaces the instance and its data |
 | `redis_tier` | string | `STANDARD_HA` | `BASIC` or `STANDARD_HA` |
 | `redis_memory_size_gb` | number | `4` | |
 | `redis_version` | string | `REDIS_7_2` | |
 | `redis_tls` | bool | `false` | server TLS (`SERVER_AUTHENTICATION`); the CA is not distributed to the apps, keep false |
+| `valkey_version` | string | `VALKEY_7_2` | `redis_engine = "valkey"` only |
+| `valkey_node_type` | string | `STANDARD_SMALL` | `redis_engine = "valkey"` only; `SHARED_CORE_NANO`, `STANDARD_SMALL`, `HIGHMEM_MEDIUM`, `HIGHMEM_XLARGE` |
+| `valkey_replica_count` | number | `1` | `redis_engine = "valkey"` only |
 | `redis_maintenance_window` | object{day, hour, minutes} | Sunday 03:00 | |
 | `redis_configs` | map(string) | `{}` | Redis configuration parameters |
 | `external_redis` | object{host, port=6379, tls=false} | `{}` | for `external` mode |
-| `redis_auth` | string, sensitive | `""` | required for `incluster` and `external` with AUTH; ignored for `managed` (Memorystore generates the AUTH string) |
+| `redis_auth` | string, sensitive | `""` | required for `incluster` and `external` with AUTH; ignored for `managed` (Redis generates the AUTH string; Valkey uses IAM) |
 
 ### Storage
 
@@ -626,7 +630,6 @@ addon, each carrying its chart values as a `helm.values` string. What you can in
 | `xyne-claw` | off | agent runtime; sets `XYNE_CLAW_URL` on the backend |
 | `xyne-claw-auth` | off | sets `XYNE_CLAW_AUTH_URL` on the backend |
 | `xyne-claw-auth-frontend` | off | adds the `/claw/` route; needs `xyne-claw-auth`, which adds `/claw/api/` and `/claw/health` |
-| `xyne-transcription-agent` | off | needs LiveKit ([calls](../features/calls.md)) |
 | `xyne-lighton-ocr` | off | sets `DOCLING_SERVICE_URL` on the backend ([OCR](../features/ocr.md)) |
 | `xyne-lighton-model` | off | the GPU model server for OCR; needs the `gpu` pool |
 
@@ -690,7 +693,7 @@ addon's block, so both the addon's own switches and its chart `values` are reach
 | `hindsight` | `enabled`, `repoURL` github.com/vectorize-io/hindsight, `targetRevision` v0.10.1, `path` helm/hindsight, `namespace` hindsight, `service` hindsight-api, `port` 8888, `values` (any upstream chart value: `postgresql.*`, `worker.*`, `tei.*`, `api.env`, `existingSecret`) |
 | `vespa` | `enabled`, `image.{registry, repository vespaengine/vespa, tag 8.754.14}`, `proxyImage.{registry, repository, tag}` (default: the published image at `image_tag`), `storageClass`, `configserverStorage` 50Gi, `contentStorage` 200Gi, `embedder.{enabled true, model BAAI/bge-base-en-v1.5, dimensions 768}`, `values.{configserver, content, feed, search, embedder, proxy, app}` |
 | `monitoring` | `enabled`, `namespace` monitoring, `metricsEndpoint`, `victoriaMetrics.version` 0.93.0, `otelCollector.version` 0.173.1, `values.{victoriaMetrics, otelCollector}` |
-| `sandbox` | `enabled`, `kata.{version 4.1.0, imageTag 4.1.0, namespace kube-system, shim qemu, shims [qemu, qemu-runtime-rs], hypervisorAnnotations}`, `controller.{repoURL, targetRevision v0.4.5, path helm, namespace, image, tag, values}`, `template.{name, image, vcpus, memory, resources}`, `warmPool.replicas`, `policy.{allowedEgress, dns.cidrs}`, `values.{kata, policy, router, egressProxy}` |
+| `sandbox` | `enabled`, `kata.{version 4.1.0, imageTag 4.1.0, namespace kube-system, shim qemu, shims [qemu, qemu-runtime-rs], hypervisorAnnotations}`, `controller.{repoURL, targetRevision v0.4.5, path helm, namespace, image, tag, values}`, `template.{name, image, vcpus, memory, resources}`, `warmPool.replicas`, `policy.{enabled, allowedEgress, dns.cidrs}`, `values.{kata, policy, router, egressProxy}` |
 | `workflows` | `enabled`, `version` 2.0.8 (argo-helm `argo-workflows`), `namespace` argo-workflows, `toolsImage` alpine/k8s:1.35.9, `expose.{enabled false, host workflows.<domain>}`, `values.{argoWorkflows, upgrade}` (`upgrade.targets.<app>` sets the image, working directory, schemas and database secrets the plan step uses; `upgrade.timeouts.{plan 900, rollout 3600}`) |
 
 `cnpg`, `redis` and `minio` are switched on by the component modes, not by hand. `externalDns`
@@ -754,7 +757,7 @@ image_tag      = "1.356.0"
 
 `image_registry` replaces the registry of every chart image (through `image.registry` and
 `global.imageRegistry`); `image_tag` applies to images built from this repository (backend,
-worker, dashboards, claw, claw-auth, transcription-agent, ocr) and must match a tag that
+worker, dashboards, claw, claw-auth, ocr) and must match a tag that
 `chart_revision`'s charts can run; the batch proxy follows it too. Vespa takes its tag from
 `addon_values["vespa"]` (`image.tag`, default `8.754.14`). If the mirror needs a pull secret,
 create it in `namespace` yourself (`kubectl create secret docker-registry …` or an overlay;
@@ -768,7 +771,7 @@ create it in `namespace` yourself (`kubectl create secret docker-registry …` o
 | Agents | | `apps.xyne-claw`, `xyne-claw-auth`, `xyne-claw-auth-frontend`; `litellm_api_key` | [claw-and-sandbox](../features/claw-and-sandbox.md) |
 | Sandboxes | `sandbox_enabled` | `enable_sandbox`; `addon_values["sandbox"]` | [claw-and-sandbox](../features/claw-and-sandbox.md) |
 | Search | `vespa_enabled`, `gpu_enabled`, a `vespa-ingestion` worker name | `enable_vespa`; the worker; `addon_values["vespa"]` | [search](../features/search.md) |
-| Calls | `livekit_enabled` and `livekit_*` | `apps.xyne-transcription-agent` | [calls](../features/calls.md) |
+| Calls | `livekit_enabled` and `livekit_*` | | [calls](../features/calls.md) |
 | OCR | `gpu_enabled` | `apps.xyne-lighton-ocr`, `apps.xyne-lighton-model` | [ocr](../features/ocr.md) |
 | Memory | | `enable_hindsight` or `hindsight.url`; `hindsight_llm_api_key` | [memory](../features/memory.md) |
 | Monitoring | | `enable_monitoring`; `addon_values["monitoring"]` | [monitoring](../features/monitoring.md) |

@@ -285,6 +285,27 @@ export async function listConversationArtifacts(
   });
 }
 
+/**
+ * Each artifact's agent, by id: its run's, else its conversation's first message's. A sealed
+ * title is sealed for that agent, and the browser opens it with it. Rows of runs the caller
+ * can't see have none.
+ */
+export async function artifactAgentSlugs(rows: Array<Pick<ConversationArtifact, "id" | "runId" | "conversationId">>): Promise<Map<string, string>> {
+  const runIds = [...new Set(rows.flatMap((r) => (r.runId ? [r.runId] : [])))];
+  const runs = runIds.length ? await prisma.agentRun.findMany({ where: { sessionId: { in: runIds } }, select: { sessionId: true, agentSlug: true } }) : [];
+  const byRun = new Map(runs.map((r) => [r.sessionId, r.agentSlug]));
+  const convIds = [...new Set(rows.filter((r) => !r.runId || !byRun.has(r.runId)).map((r) => r.conversationId))];
+  const firsts = convIds.length
+    ? await prisma.chatMessage.findMany({ where: { conversationId: { in: convIds } }, orderBy: { createdAt: "asc" }, distinct: ["conversationId"], select: { conversationId: true, agentSlug: true } })
+    : [];
+  const byConversation = new Map<string, string>();
+  for (const m of firsts) if (!byConversation.has(m.conversationId)) byConversation.set(m.conversationId, m.agentSlug);
+  return new Map(rows.flatMap((r) => {
+    const slug = (r.runId ? byRun.get(r.runId) : undefined) ?? byConversation.get(r.conversationId);
+    return slug ? [[r.id, slug] as const] : [];
+  }));
+}
+
 export async function userOwnsConversation(conversationId: string, userIds: string | string[]): Promise<boolean> {
   const ids = Array.isArray(userIds) ? userIds : [userIds];
   if (!conversationId || ids.length === 0 || ids.every((id) => !id)) return false;

@@ -8,7 +8,6 @@ import {
   memorySchema,
   messageSchema,
   projectSchema,
-  samTranscriptSchema,
   SubApp,
   ticketSchema,
   userSchema,
@@ -77,7 +76,7 @@ const FILE_ROWS: Record<SubApp, RowLookup> = {
 };
 
 /** Schemas whose documents are not built from a table: their delete always runs. */
-const SCHEMAS_WITHOUT_ROWS: ReadonlySet<string> = new Set([memorySchema, samTranscriptSchema]);
+const SCHEMAS_WITHOUT_ROWS: ReadonlySet<string> = new Set([memorySchema]);
 
 /**
  * The lookups for a job, or null for a schema or sub-app this file does not know. A file job that names no sub-app may

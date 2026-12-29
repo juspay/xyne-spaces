@@ -8,28 +8,29 @@ export interface OnlineUser {
 }
 
 export class UserStatusService {
-  // Redis key for all user statuses (single hash)
-  private getOnlineUsersKey(): string {
-    return 'users:online';
+  // One hash per workspace, so presence never crosses tenants
+  private getOnlineUsersKey(workspaceId: string): string {
+    return `users:online:${workspaceId}`;
   }
 
   /**
    * Set user online/away/offline status - Redis + Socket.IO ONLY (no DB writes)
    * 
    * NOTE: Online/Away/Offline status is transient and managed via:
-   * - Redis hash for fast lookups (single key for all users)
+   * - Redis hash for fast lookups (one key per workspace)
    * - Socket.IO disconnect handles cleanup (no TTL needed)
    * 
    * Status emoji/text/expiry is managed separately via Zero (writes to DB)
    */
   async setUserStatus(
     userId: string,
+    workspaceId: string,
     status: UserPresenceStatus
   ): Promise<OnlineUser[]> {
     try {
-      const onlineUsersKey = this.getOnlineUsersKey();
+      const onlineUsersKey = this.getOnlineUsersKey(workspaceId);
 
-      const currentStatus = await this.getUserStatus(userId);
+      const currentStatus = await this.getUserStatus(userId, workspaceId);
       const hasChanged = !currentStatus || currentStatus.status !== status;
 
       if (status === 'OFFLINE') {
@@ -43,14 +44,14 @@ export class UserStatusService {
 
       if (hasChanged) {
         // Broadcast presence change via Redis Pub/Sub (for multi-server support)
-        const presenceEvent: PresenceEvent = { userId, status };
+        const presenceEvent: PresenceEvent = { userId, workspaceId, status };
         await redisService.broadcastPresenceEvent(presenceEvent);
         logger.info(`👤 [USER-STATUS] User ${userId} status updated to ${status}`);
       } else {
         logger.debug(`👤 [USER-STATUS] User ${userId} status remained ${status}, skipping broadcast`);
       }
 
-      return await this.getOnlineUsers();
+      return await this.getOnlineUsers(workspaceId);
     } catch (error) {
       logger.error('❌ [USER-STATUS] Error setting user status:', error);
       throw error;
@@ -60,9 +61,9 @@ export class UserStatusService {
   /**
    * Get user's current status from Redis hash
    */
-  async getUserStatus(userId: string): Promise<OnlineUser | null> {
+  async getUserStatus(userId: string, workspaceId: string): Promise<OnlineUser | null> {
     try {
-      const onlineUsersKey = this.getOnlineUsersKey();
+      const onlineUsersKey = this.getOnlineUsersKey(workspaceId);
       const userData = await redisService.getHashField(onlineUsersKey, userId);
 
       if (userData) {
@@ -78,11 +79,11 @@ export class UserStatusService {
   }
 
   /**
-   * Get all online/away users from Redis hash
+   * Get all online/away users of one workspace from Redis hash
    */
-  async getOnlineUsers(): Promise<OnlineUser[]> {
+  async getOnlineUsers(workspaceId: string): Promise<OnlineUser[]> {
     try {
-      const onlineUsersKey = this.getOnlineUsersKey();
+      const onlineUsersKey = this.getOnlineUsersKey(workspaceId);
       const onlineUsersData = await redisService.hgetall(onlineUsersKey);
 
       const onlineUsers: OnlineUser[] = [];
@@ -107,9 +108,9 @@ export class UserStatusService {
    * Mark user as offline - called by socket disconnect handler
    * NOTE: Does not affect AWAY users - AWAY is a manual status that persists
    */
-  async markUserOffline(userId: string): Promise<void> {
+  async markUserOffline(userId: string, workspaceId: string): Promise<void> {
     try {
-      const currentStatus = await this.getUserStatus(userId);
+      const currentStatus = await this.getUserStatus(userId, workspaceId);
 
       // If user is AWAY, don't change their status - AWAY persists until manually changed
       if (currentStatus?.status === 'AWAY') {
@@ -123,11 +124,11 @@ export class UserStatusService {
       }
 
       // Remove from Redis hash
-      const onlineUsersKey = this.getOnlineUsersKey();
+      const onlineUsersKey = this.getOnlineUsersKey(workspaceId);
       await redisService.hdel(onlineUsersKey, userId);
 
       // Broadcast OFFLINE status via Redis Pub/Sub
-      const presenceEvent: PresenceEvent = { userId, status: 'OFFLINE' };
+      const presenceEvent: PresenceEvent = { userId, workspaceId, status: 'OFFLINE' };
       await redisService.broadcastPresenceEvent(presenceEvent);
 
       logger.info(`👤 [USER-STATUS] User ${userId} marked as OFFLINE`);
@@ -139,9 +140,9 @@ export class UserStatusService {
   /**
    * Get users by status from Redis
    */
-  async getUsersByStatus(status: UserPresenceStatus): Promise<OnlineUser[]> {
+  async getUsersByStatus(workspaceId: string, status: UserPresenceStatus): Promise<OnlineUser[]> {
     try {
-      const allOnlineUsers = await this.getOnlineUsers();
+      const allOnlineUsers = await this.getOnlineUsers(workspaceId);
       return allOnlineUsers.filter(user => user.status === status);
     } catch (error) {
       logger.error('❌ [USER-STATUS] Error getting users by status:', error);
@@ -153,9 +154,9 @@ export class UserStatusService {
    * Safety net cleanup - removes users from Redis who have no active socket connections
    * This handles edge cases where socket disconnect didn't fire properly
    */
-  async cleanupInactiveUsers(): Promise<number> {
+  async cleanupInactiveUsers(workspaceId: string): Promise<number> {
     try {
-      const onlineUsers = await this.getOnlineUsers();
+      const onlineUsers = await this.getOnlineUsers(workspaceId);
       let cleanedCount = 0;
 
       for (const user of onlineUsers) {
@@ -168,7 +169,7 @@ export class UserStatusService {
 
         if (connections.length === 0) {
           logger.info(`🧹 [USER-STATUS] User ${user.userId} has no connections - cleaning up`);
-          await this.markUserOffline(user.userId);
+          await this.markUserOffline(user.userId, workspaceId);
           cleanedCount++;
         }
       }
@@ -187,9 +188,9 @@ export class UserStatusService {
   /**
    * Get online count from Redis
    */
-  async getOnlineCount(): Promise<number> {
+  async getOnlineCount(workspaceId: string): Promise<number> {
     try {
-      const onlineUsers = await this.getUsersByStatus(UserPresenceStatus.ONLINE);
+      const onlineUsers = await this.getUsersByStatus(workspaceId, UserPresenceStatus.ONLINE);
       return onlineUsers.length;
     } catch (error) {
       logger.error('❌ [USER-STATUS] Error getting online count:', error);
@@ -200,14 +201,14 @@ export class UserStatusService {
   /**
    * Get presence stats from Redis
    */
-  async getPresenceStats(): Promise<{
+  async getPresenceStats(workspaceId: string): Promise<{
     online: number;
     away: number;
     offline: number;
     total: number;
   }> {
     try {
-      const onlineUsers = await this.getOnlineUsers();
+      const onlineUsers = await this.getOnlineUsers(workspaceId);
 
       return {
         online: onlineUsers.filter(u => u.status === 'ONLINE').length,

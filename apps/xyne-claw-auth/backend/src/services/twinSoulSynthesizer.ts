@@ -151,7 +151,7 @@ export async function synthesizeSoulFilesForUser(
       agentSlug: TWIN_AGENT_SLUG,
       owner: userId,
       name: spec.name,
-      content,
+      content: { curated: content },
       updatedBy: "synthesizer",
       loadInPrompt: spec.loadInPrompt,
       sortOrder: spec.sortOrder,

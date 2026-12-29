@@ -4,6 +4,7 @@ import { ChevronRight, FileText, Loader2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import { useClawSkillFiles } from '@/hooks/useClawSkills';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { getSkillFile } from '@/services/claw/clawSkillsService';
@@ -107,9 +108,11 @@ function SkillFileBody({ slug, fileId }: { slug: string; fileId: string }): Reac
     return <p className='mx-4 mb-4 text-sm text-muted-foreground'>Binary file, not shown.</p>;
   }
   return (
-    <pre className='mx-4 mb-4 max-h-96 overflow-auto whitespace-pre-wrap rounded-2xl border-[0.8px] border-border bg-muted/30 p-4 font-mono text-xs'>
-      {file.data?.content}
-    </pre>
+    <ClawSealedText value={file.data?.content} className='mx-4 mb-4'>
+      <pre className='mx-4 mb-4 max-h-96 overflow-auto whitespace-pre-wrap rounded-2xl border-[0.8px] border-border bg-muted/30 p-4 font-mono text-xs'>
+        {file.data?.content}
+      </pre>
+    </ClawSealedText>
   );
 }
 

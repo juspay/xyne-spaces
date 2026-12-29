@@ -61,6 +61,15 @@ describe("hydrateAttachmentRefs — both attachment shapes are accepted", () => 
     expect(out[1]!.data).toBe(Buffer.from("remote").toString("base64"));
   });
 
+  it("fetches a run attachment's object only", async () => {
+    gcsDownloadObject.mockResolvedValue(Buffer.from("x"));
+    for (const gcsRef of ["claw-sessions/c/session.jsonl", "run-attachments/c", "run-attachments/c/../x", "run-attachments/../c", "run-attachments/c/a/b", "/run-attachments/c/a"]) {
+      expect(await hydrateAttachmentRefs([{ fileName: "f", mimeType: "text/plain", gcsRef }], log)).toEqual([]);
+    }
+    expect(gcsDownloadObject).not.toHaveBeenCalled();
+    expect(await hydrateAttachmentRefs([{ fileName: "f", mimeType: "text/plain", gcsRef: "run-attachments/unscoped/a.b_c-1" }], log)).toHaveLength(1);
+  });
+
   it("drops a ref whose bytes cannot be fetched instead of failing the run", async () => {
     gcsDownloadObject.mockResolvedValue(null);
 

@@ -8,11 +8,12 @@
  *
  * Covers the where operators the conversation stores use (equals, in, notIn, not, AND, OR, NOT,
  * compound unique keys, array_contains on JSON arrays); anything else throws so a test can't pass
- * by ignoring a filter. Of the relation filters only `org` is modelled, against the row's own `org`
- * field (a row without one doesn't match); includes and selects are not (rows come back whole).
+ * by ignoring a filter. A relation filter (`agent: { orgId }`) is checked against the parent's row,
+ * or the row's own field of that name if it carries one; includes and selects are not modelled (rows
+ * come back whole).
  */
 import { Prisma } from "@prisma/client";
-import { enforce } from "./backstop.js";
+import { checkParents, enforce, relationsOf } from "./backstop.js";
 
 type Row = Record<string, unknown>;
 type Where = Record<string, unknown> | undefined;
@@ -63,18 +64,26 @@ function fieldMatches(value: unknown, filter: unknown): boolean {
   return true;
 }
 
-export function matches(row: Row, where: Where): boolean {
+/** Where a relation filter finds the parent's row. */
+interface Tables {
+  model: string;
+  tables: Record<string, Row[]>;
+}
+
+export function matches(row: Row, where: Where, from?: Tables): boolean {
   if (!where) return true;
   for (const [key, filter] of Object.entries(expandUnique(where) ?? {})) {
     if (filter === undefined) continue;
     if (key === "AND") {
-      if (!(Array.isArray(filter) ? filter : [filter]).every((w) => matches(row, w as Where))) return false;
+      if (!(Array.isArray(filter) ? filter : [filter]).every((w) => matches(row, w as Where, from))) return false;
     } else if (key === "OR") {
-      if (!(filter as Where[]).some((w) => matches(row, w))) return false;
+      if (!(filter as Where[]).some((w) => matches(row, w, from))) return false;
     } else if (key === "NOT") {
-      if ((Array.isArray(filter) ? filter : [filter]).some((w) => matches(row, w as Where))) return false;
-    } else if (key === "org") {
-      if (!row["org"] || !matches(row["org"] as Row, filter as Where)) return false;
+      if ((Array.isArray(filter) ? filter : [filter]).some((w) => matches(row, w as Where, from))) return false;
+    } else if (key === "org" || (from && relationsOf(from.model).some((r) => r.name === key))) {
+      const relation = from && relationsOf(from.model).find((r) => r.name === key);
+      const parent = (row[key] as Row | undefined) ?? (relation && from!.tables[relation.parent]?.find((r) => r["id"] === row[relation.key]));
+      if (!parent || !matches(parent, filter as Where, relation && { model: relation.parent, tables: from!.tables })) return false;
     } else if (!fieldMatches(row[key], filter)) return false;
   }
   return true;
@@ -144,15 +153,15 @@ export function memoryDb(
 
   function delegate(model: string): Record<string, (args?: Row) => Promise<unknown>> {
     const ops: Record<string, (args: Row) => unknown> = {
-      findUnique: (a) => table(model).find((r) => matches(r, a["where"] as Where)) ?? null,
+      findUnique: (a) => table(model).find((r) => matches(r, a["where"] as Where, { model, tables: db.tables })) ?? null,
       findUniqueOrThrow: (a) => { const r = ops["findUnique"]!(a); if (!r) throw notFound(); return r; },
-      findFirst: (a) => order(table(model).filter((r) => matches(r, a["where"] as Where)), a["orderBy"])[0] ?? null,
+      findFirst: (a) => order(table(model).filter((r) => matches(r, a["where"] as Where, { model, tables: db.tables })), a["orderBy"])[0] ?? null,
       findFirstOrThrow: (a) => { const r = ops["findFirst"]!(a); if (!r) throw notFound(); return r; },
       findMany: (a) => {
-        const rows = order(table(model).filter((r) => matches(r, a["where"] as Where)), a["orderBy"]);
+        const rows = order(table(model).filter((r) => matches(r, a["where"] as Where, { model, tables: db.tables })), a["orderBy"]);
         return typeof a["take"] === "number" ? rows.slice(0, a["take"]) : rows;
       },
-      count: (a) => table(model).filter((r) => matches(r, a["where"] as Where)).length,
+      count: (a) => table(model).filter((r) => matches(r, a["where"] as Where, { model, tables: db.tables })).length,
       create: (a) => insert(model, a["data"] as Row),
       createMany: (a) => {
         let count = 0;
@@ -162,34 +171,34 @@ export function memoryDb(
         return { count };
       },
       update: (a) => {
-        const row = table(model).find((r) => matches(r, a["where"] as Where));
+        const row = table(model).find((r) => matches(r, a["where"] as Where, { model, tables: db.tables }));
         if (!row) throw notFound();
         return Object.assign(row, a["data"], { updatedAt: new Date() });
       },
       updateMany: (a) => {
-        const rows = table(model).filter((r) => matches(r, a["where"] as Where));
+        const rows = table(model).filter((r) => matches(r, a["where"] as Where, { model, tables: db.tables }));
         rows.forEach((r) => Object.assign(r, a["data"]));
         return { count: rows.length };
       },
       upsert: (a) => {
-        const row = table(model).find((r) => matches(r, a["where"] as Where));
+        const row = table(model).find((r) => matches(r, a["where"] as Where, { model, tables: db.tables }));
         return row ? Object.assign(row, a["update"]) : insert(model, a["create"] as Row);
       },
       delete: (a) => {
-        const row = table(model).find((r) => matches(r, a["where"] as Where));
+        const row = table(model).find((r) => matches(r, a["where"] as Where, { model, tables: db.tables }));
         if (!row) throw notFound();
         drop(model, [row]);
         return row;
       },
       deleteMany: (a) => {
-        const gone = table(model).filter((r) => matches(r, a["where"] as Where));
+        const gone = table(model).filter((r) => matches(r, a["where"] as Where, { model, tables: db.tables }));
         drop(model, gone);
         return { count: gone.length };
       },
       groupBy: (a) => {
         const by = a["by"] as string[];
         const groups = new Map<string, Row[]>();
-        for (const r of table(model).filter((row) => matches(row, a["where"] as Where))) {
+        for (const r of table(model).filter((row) => matches(row, a["where"] as Where, { model, tables: db.tables }))) {
           const key = JSON.stringify(by.map((f) => r[f]));
           groups.set(key, [...(groups.get(key) ?? []), r]);
         }
@@ -207,7 +216,11 @@ export function memoryDb(
         });
       },
     };
-    return Object.fromEntries(Object.entries(ops).map(([op, fn]) => [op, async (args: Row = {}) => fn(enforce(model, op, args) as Row)]));
+    return Object.fromEntries(Object.entries(ops).map(([op, fn]) => [op, async (args: Row = {}) => {
+      const next = enforce(model, op, args) as Row;
+      await checkParents(model, op, args, async (parent, where) => table(parent).filter((r) => matches(r, where, { model: parent, tables: db.tables })).length);
+      return fn(next);
+    }]));
   }
 
   db.client = new Proxy({}, {

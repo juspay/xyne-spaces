@@ -152,7 +152,7 @@ export class AuthV2Controller {
    * (xyne-spaces://auth/callback) and a single POST endpoint for both
    * Google and Microsoft logins.
    */
-  dispatchElectronExchange = controller(api.auth.exchangeElectron, async (input, reply) => {
+  dispatchElectronExchange = controller(api.auth.exchangeElectron, { rateLimit: 'login' }, async (input, reply) => {
     const requestId = `ELECTRON_EXCHANGE_DISPATCH_${Date.now()}`;
     const state = typeof input.body?.state === 'string' ? input.body.state.trim() : '';
 
@@ -199,7 +199,7 @@ export class AuthV2Controller {
     return 'web';
   }
 
-  initiateLogin = controller(api.auth.login, async (input, reply) => {
+  initiateLogin = controller(api.auth.login, { rateLimit: 'login' }, async (input, reply) => {
     const flowId = randomUUID();
 
     try {
@@ -297,9 +297,9 @@ export class AuthV2Controller {
   });
 
   /** `authV2.login`: the same as `initiateLogin`. */
-  v2Login = controller(api.authV2.login, (input, reply) => this.initiateLogin.fn(input, reply));
+  v2Login = controller(api.authV2.login, { rateLimit: 'login' }, (input, reply) => this.initiateLogin.fn(input, reply));
 
-  handleCallback = controller(api.auth.exchange, async (input, reply) => {
+  handleCallback = controller(api.auth.exchange, { rateLimit: 'login' }, async (input, reply) => {
     // Placeholder until the OAuth state is decoded and the real flowId (minted in
     // initiateLogin) is adopted. `web-login` marks these early, pre-resolution lines.
     let flowId = 'web-login';
@@ -568,7 +568,7 @@ export class AuthV2Controller {
   });
 
   /** `authV2.callback`: the same as `handleCallback`. */
-  v2Callback = controller(api.authV2.callback, (input, reply) => this.handleCallback.fn(input, reply));
+  v2Callback = controller(api.authV2.callback, { rateLimit: 'login' }, (input, reply) => this.handleCallback.fn(input, reply));
 
   /**
    * The only place a JWT is re-minted. Credential is the `xs` cookie (org-level auth session);
@@ -576,7 +576,7 @@ export class AuthV2Controller {
    * it, otherwise from the session's latest access row. Any failure is a 401 → the client goes to login. No provider token check: revocation
    * is the auth session's status/expiry plus the member's and user's own state.
    */
-  refreshSession = controller(api.auth.refreshSession, async (input, reply) => {
+  refreshSession = controller(api.auth.refreshSession, { rateLimit: 'sessionRefresh' }, async (input, reply) => {
     const requestId = `REFRESH_${Date.now()}`;
 
     try {
@@ -654,7 +654,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      const minted = issueAccessCookies(reply, {
+      const minted = issueAccessCookies(input, reply, {
         user,
         sessionId: session.id,
         workspaceAccessId,
@@ -680,7 +680,7 @@ export class AuthV2Controller {
     }
   });
 
-  exchangeElectronCode = controller(api.authV2.exchangeElectron, async (input, reply) => {
+  exchangeElectronCode = controller(api.authV2.exchangeElectron, { rateLimit: 'login' }, async (input, reply) => {
     let flowId = 'electron-login';
     const tag = (): string => authTag(flowId);
 
@@ -960,7 +960,7 @@ export class AuthV2Controller {
     }
   });
 
-  exchangeMobileCode = controller(api.authV2.exchangeMobile, async (input, reply) => {
+  exchangeMobileCode = controller(api.authV2.exchangeMobile, { rateLimit: 'login' }, async (input, reply) => {
     // Native mobile carries no OAuth state (PKCE happens in the Google SDK), so there is no
     // flowId to recover — it stays `native-mobile` (set once native is detected below). The
     // web-mobile branch DOES have state and adopts its real flowId after validation.
@@ -1261,10 +1261,12 @@ export class AuthV2Controller {
       if (input.user && sessionId) {
         logger.info(`[${requestId}] Ending auth session for user ${input.user.email}`);
         trackLogout(input, input.user.id, sessionId, 'USER_LOGOUT');
-        // Claw device keys approved with the user's passkey stop working too.
-        await revokeClawDevices(input.user.id, input.user.workspaceId).catch((err) =>
-          logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
-        );
+        // Claw device keys approved with the user's passkey stop working too, when the app itself signs out.
+        if (input.body?.signOut) {
+          await revokeClawDevices({ id: input.user.id, memberId: input.user.memberId }, input.user.workspaceId).catch((err) =>
+            logger.warn(`[${requestId}] Claw device revoke failed`, { error: err instanceof Error ? err.message : String(err) })
+          );
+        }
       }
 
       // Revoke the device's org-scoped auth session (by sid and/or member + device) and clear xs.
@@ -1302,14 +1304,14 @@ export class AuthV2Controller {
   /** `authV2.logout`: the same as `logout`. */
   v2Logout = controller(api.authV2.logout, (input, reply) => this.logout.fn(input, reply));
 
-  /** `auth.logoutGet`: the same as `logout`. */
-  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn(input, reply));
+  /** `auth.logoutGet`: ends the session only. */
+  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn({ ...input, body: undefined }, reply));
 
   /**
    * Login to a specific workspace
    * POST /api/auth/login-workspace
    */
-  loginWorkspace = controller(api.auth.loginWorkspace, async (input, reply) => {
+  loginWorkspace = controller(api.auth.loginWorkspace, { rateLimit: 'login' }, async (input, reply) => {
     const platform = this.detectPlatform(input);
     try {
       const { workspaceId } = input.body;
@@ -1499,7 +1501,7 @@ export class AuthV2Controller {
    * Create a new organization and workspace
    * POST /api/auth/create-org
    */
-  createOrg = controller(api.auth.createOrg, async (input, reply) => {
+  createOrg = controller(api.auth.createOrg, { rateLimit: 'login' }, async (input, reply) => {
     try {
       const { orgName, workspaceName } = input.body as { orgName: string; workspaceName: string };
 
@@ -1709,7 +1711,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      const minted = issueAccessCookies(reply, {
+      const minted = issueAccessCookies(input, reply, {
         user: { ...targetUser, workspaceId },
         sessionId: session.id,
         workspaceAccessId,
@@ -1962,7 +1964,7 @@ export class AuthV2Controller {
           message: 'Please re-authenticate',
         });
       }
-      issueAccessCookies(reply, {
+      issueAccessCookies(input, reply, {
         user: { ...workspaceUser, workspaceId: workspace.id },
         sessionId: session.id,
         workspaceAccessId,

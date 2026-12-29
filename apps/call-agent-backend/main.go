@@ -20,8 +20,10 @@ import (
 )
 
 type config struct {
-	livekitURL, apiKey, apiSecret, agentName string
-	maxCalls                                 int
+	livekitURL, agentName string
+	// The backend, which gives the token to register with.
+	backendURL, backendKey string
+	maxCalls               int
 }
 
 func main() {
@@ -56,9 +58,9 @@ func main() {
 	w := &worker{
 		cfg: config{
 			livekitURL: need("LIVEKIT_URL"),
-			apiKey:     need("LIVEKIT_API_KEY"),
-			apiSecret:  need("LIVEKIT_API_SECRET"),
 			agentName:  need("AGENT_NAME"),
+			backendURL: needURL("BACKEND_URL"),
+			backendKey: need("TRANSCRIPTION_AGENT_API_KEY"),
 			maxCalls:   200,
 		},
 		runCall: agent.Run,

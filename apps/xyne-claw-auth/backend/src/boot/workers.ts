@@ -1,6 +1,5 @@
 import { createLogger } from "../logger.js";
 import { extension } from "../http/extension.js";
-import { initEvalSweeper, closeEvalSweeper } from "../queue/eval-sweeper.js";
 import { initFastDriftSweeper, closeFastDriftSweeper } from "../queue/fast-drift-sweeper.js";
 import { connectDb } from "../db.js";
 import { initScheduledJobsWorker, closeWorker } from "../queue/scheduled-jobs-worker.js";
@@ -12,22 +11,19 @@ import { initRunRecoveryWorker, closeRunRecoveryWorker } from "../queue/run-reco
 import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js";
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
 import { closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
-import { initDigitalTwinBackfillWorker } from "../queue/digital-twin-backfill-worker.js";
 // Disabled: shared agent memory is off.
 // import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
 import { closeAgentBackfillQueue } from "../queue/agent-backfill-queue.js";
-import { closeEvalImportWorker } from "../queue/eval-import-worker.js";
-import { initEvalGenerationWorker, closeEvalGenerationWorker } from "../queue/eval-generation-worker.js";
 import { initSearchEvalRunWorker, closeSearchEvalRunWorker } from "../queue/search-eval-run-worker.js";
-import { initEntityExtractionWorker, closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
+import { closeEntityExtractionWorker } from "../queue/entity-extraction-worker.js";
 import { closeEntityExtractionQueue } from "../queue/entity-extraction-queue.js";
-import { initEvalJudgeWorker, closeEvalJudgeWorker } from "../queue/eval-judge-worker.js";
-import { initUsagePatternWorker, closeUsagePatternWorker } from "../queue/usage-pattern-worker.js";
+import { closeUsagePatternWorker } from "../queue/usage-pattern-worker.js";
 import { closeUsagePatternQueue } from "../queue/usage-pattern-queue.js";
-import { initUsagePatternCron, closeUsagePatternCron } from "../services/usagePatternCron.js";
+import { closeUsagePatternCron } from "../services/usagePatternCron.js";
 import { closeBackfillQueue } from "../queue/digital-twin-backfill-queue.js";
 import { bootstrapCustomTools } from "../bootstrap-tools.js";
 import { beginLocalHarnessDrain } from "../routes/local-harness.js";
+import { initKeyDeletionSweeper, closeKeyDeletionSweeper } from "../queue/key-deletion-sweeper.js";
 import { initLocalHarnessExpirySweep } from "../services/localHarnessExpiry.js";
 // Disabled: the Gmail inbox is off.
 // import { initProactiveWorkers, closeProactiveWorkers } from "../queue/proactive-workers.js";
@@ -35,9 +31,6 @@ import { closeProactiveQueues } from "../queue/proactive-queue.js";
 // Disabled: shared agent memory is off.
 // import { initMemoryCron } from "../services/memoryCronService.js";
 import { initSlackConfigTokenCron } from "../surfaces/slack/config-token-cron.js";
-// Disabled: WhatsApp is off.
-// import { initMessagingAccountManager, closeMessagingAccountManager } from "../surfaces/messaging/bootstrap.js";
-import { initDigitalTwinDaily } from "../services/digitalTwinDailyCron.js";
 import { startMcpRestartListener } from "../lib/mcp-restart-signal.js";
 import { initRoutingCardCron } from "../agent-proactivity/card-cron.js";
 import {
@@ -60,7 +53,6 @@ const WORKERS: WorkerEntry[] = [
   { name: "local-harness-bridge", closeSync: beginLocalHarnessDrain },
   { name: "bitbucket-stats", closeSync: stopBitbucketStatsBackgroundRefresh },
   { name: "scheduled-jobs-worker", init: initScheduledJobsWorker, close: closeWorker },
-  { name: "eval-sweeper", init: initEvalSweeper, close: closeEvalSweeper },
   { name: "fast-drift-sweeper", init: initFastDriftSweeper, close: closeFastDriftSweeper },
   { name: "scheduled-jobs-queue", close: closeQueue },
   { name: "run-recovery-worker", init: initRunRecoveryWorker, close: closeRunRecoveryWorker },
@@ -68,27 +60,21 @@ const WORKERS: WorkerEntry[] = [
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
   { name: "experiment-supervisor", /* off: Spaces thread mentions only (2026-11-12) */ // init: initExperimentSupervisor,
     closeSync: closeExperimentSupervisor },
-  { name: "digital-twin-backfill-worker", init: initDigitalTwinBackfillWorker },
+  { name: "digital-twin-backfill-worker", /* off: G4 step 1, curators paused (2026-12) */ // init: initDigitalTwinBackfillWorker,
+  },
   { name: "digital-twin-backfill-queue", close: closeBackfillQueue },
   // Disabled: shared agent memory is off.
   // { name: "agent-backfill-worker", init: initAgentBackfillWorker, close: closeAgentBackfillWorker },
   { name: "agent-backfill-queue", close: closeAgentBackfillQueue },
-  { name: "eval-import-worker", /* off: Spaces thread mentions only (2026-11-12) */ // init: initEvalImportWorker,
-    close: closeEvalImportWorker },
-  { name: "eval-generation-worker", init: initEvalGenerationWorker, close: closeEvalGenerationWorker },
-  { name: "eval-judge-worker", init: initEvalJudgeWorker, close: closeEvalJudgeWorker },
   { name: "search-eval-run-worker", init: initSearchEvalRunWorker, close: closeSearchEvalRunWorker },
-  { name: "entity-extraction-worker", init: initEntityExtractionWorker, close: closeEntityExtractionWorker },
+  // Not started while its route is off (http/routes.ts).
+  { name: "entity-extraction-worker", close: closeEntityExtractionWorker },
   { name: "entity-extraction-queue", close: closeEntityExtractionQueue },
   // Disabled: shared agent memory is off.
   // { name: "memory-cron", init: initMemoryCron },
   { name: "slack-config-token-cron", init: initSlackConfigTokenCron },
-  // Messaging channels: leases + sockets for WhatsApp/Telegram accounts. Must
-  // stop early on shutdown so the lease release and socket close reach Redis
-  // and the messenger before the shared connection goes away.
-  // Disabled: WhatsApp is off.
-  // { name: "messaging-account-manager", init: initMessagingAccountManager, close: closeMessagingAccountManager },
-  { name: "digital-twin-daily", init: initDigitalTwinDaily },
+  { name: "digital-twin-daily", /* off: G4 step 1, curators paused (2026-12) */ // init: initDigitalTwinDaily,
+  },
   { name: "agent-proactivity-card-cron", init: initRoutingCardCron },
   // Daily Brief: bounded worker (caps concurrent LLM runs) + leader-locked
   // enqueue cron (fans out opted-in users once/day). See services/dailyBrief*.
@@ -98,9 +84,12 @@ const WORKERS: WorkerEntry[] = [
   // Usage patterns: weekly leader-locked cron enqueues one job per ACTIVE
   // agent, bounded worker drains them. Same two-stage shape as Daily Brief,
   // and the reason synthesis is no longer only whatever a human clicks.
-  { name: "usage-pattern-worker", init: initUsagePatternWorker, close: closeUsagePatternWorker },
+  { name: "usage-pattern-worker", /* off: G4 step 1, curators paused (2026-12) */ // init: initUsagePatternWorker,
+    close: closeUsagePatternWorker },
   { name: "usage-pattern-queue", close: closeUsagePatternQueue },
-  { name: "usage-pattern-cron", init: initUsagePatternCron, closeSync: closeUsagePatternCron },
+  { name: "usage-pattern-cron", /* off: G4 step 1, curators paused (2026-12) */ // init: initUsagePatternCron,
+    closeSync: closeUsagePatternCron },
+  { name: "key-deletion-sweeper", init: initKeyDeletionSweeper, closeSync: closeKeyDeletionSweeper },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
   // Disabled: the Gmail inbox is off.
   // { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },
@@ -109,15 +98,11 @@ const WORKERS: WorkerEntry[] = [
 
 const SHUTDOWN_SEQUENCE: string[] = [
   "local-harness-bridge",
-  // "messaging-account-manager", // Disabled: WhatsApp is off.
   "bitbucket-stats",
   "scheduled-jobs-worker",
   "run-recovery-worker",
   "provider-retry-worker",
   "experiment-supervisor",
-  "eval-import-worker",
-  "eval-generation-worker",
-  "eval-judge-worker",
   "search-eval-run-worker",
   "entity-extraction-worker",
   "entity-extraction-queue",

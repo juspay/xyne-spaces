@@ -21,13 +21,17 @@ vi.mock("./spaces-agent-client.js", () => ({
 vi.mock("../surfaces/spaces/client.js", () => ({ spacesAppFetch: vi.fn(async () => ({ channelId: "dm1" })) }));
 vi.mock("../db.js", () => ({
   prisma: {
-    user: { findUnique: vi.fn(async () => null) },
+    user: { findUnique: vi.fn(async () => ({ id: "claw-1", orgId: "org-1" })) },
     userSurfaceIdentity: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => m.synced) },
     agentSpacesInstall: { findFirst: vi.fn(async () => m.bot) },
+    connectedSurface: { findMany: vi.fn(async () => [{ surfaceTenantId: "ws1" }]) },
+    surfaceTenantLink: { findMany: vi.fn(async () => [{ surfaceTenantId: "ws1" }]) },
   },
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
+import { runAs } from "../acl/principal.js";
+import { prisma } from "../db.js";
 import { getSpacesGroupByAlias, getSpacesUserById, getSpacesUsersByName, getWorkspaceIdForUser } from "./spaces-db.js";
 
 beforeEach(() => { m.calls = []; m.synced = null; m.bot = null; });
@@ -40,6 +44,23 @@ describe("Spaces directory (as the agent's bot, never across workspaces)", () =>
     m.bot = { workspaceId: "ws2" };
     expect(await getWorkspaceIdForUser("bot1")).toBe("ws2");
     expect(m.calls).toEqual([]);
+  });
+
+  it("inside a user's run, their workspace is the one the run started in", async () => {
+    m.synced = { surfaceWorkspaceId: "ws1" };
+    const run = { kind: "run" as const, userId: "u1", ids: ["u1"], orgId: "o1", sessionId: "s1", agentSlug: "a", workspaceId: "ws-run" };
+    const asked = async (userId: string, named?: string) => {
+      await runAs(run, () => getWorkspaceIdForUser(userId, "mcp-runner", named));
+      return vi.mocked(prisma.userSurfaceIdentity.findFirst).mock.lastCall?.[0]?.where?.surfaceWorkspaceId;
+    };
+    expect(await asked("u1")).toBe("ws-run");
+    expect(await asked("u1", "ws-named")).toBe("ws-named");
+    expect(await asked("u2")).toBeUndefined();
+  });
+
+  it("a user with no link to a workspace has none, also when their org has just one", async () => {
+    expect(await getWorkspaceIdForUser("claw-1")).toBeNull();
+    expect(await getWorkspaceIdForUser("claw-1", "unknown", "ws2")).toBeNull();
   });
 
   describe("a user who is signing in", () => {

@@ -1,4 +1,5 @@
 import type { CustomObjectsApi } from "@kubernetes/client-node";
+import type { Session } from "./session.js";
 
 export interface ExecResult {
   stdout: string;
@@ -32,8 +33,10 @@ export interface GitScopeClaim {
 export interface CreateSessionOptions {
   template?: string;
   namespace?: string;
+  /** How long the sandbox lives; at most 24 hours. */
   timeoutMs?: number;
   readyTimeoutMs?: number;
+  /** How long it stays while nobody uses it; at most 24 hours. */
   idleTimeoutMs?: number;
   /**
    * Returns the signed git scope for this claim. Called once, after the claim
@@ -42,15 +45,49 @@ export interface CreateSessionOptions {
    * claim is created and the error propagates. Omit for a claim without a list.
    */
   gitScope?: (claim: GitScopeClaim) => Promise<string>;
+  /**
+   * Who the sandbox is for, as a label value. With one, the sandbox outlives this process and
+   * `KataClient.findSessions` finds it again under the same owner; its idle timeout and the
+   * claim's shutdownTime still remove it. Without one it is deleted when the process is told to stop.
+   */
+  owner?: string;
+  /** More labels for the claim of a sandbox with an `owner`, asked for after `gitScope`. */
+  labels?: () => Record<string, string>;
 }
+
+/** A sandbox another process may have made, found by its owner. */
+export interface FoundSession {
+  session: Session;
+  template: string;
+  /** The signed list on the claim, when it has one. */
+  gitScope?: string;
+  labels: Record<string, string>;
+  createdAt: number;
+}
+
+/** What one call through the sandbox router may reach. */
+export interface SandboxTarget {
+  sandboxId: string;
+  namespace: string;
+  port: number;
+  method: string;
+  /** Without its query. */
+  path: string;
+}
+
+/** Returns the headers that let the router accept a call to `target` for `lifetimeSeconds`. */
+export type SandboxCallSigner = (target: SandboxTarget, lifetimeSeconds: number) => Record<string, string>;
 
 export interface KataClientOptions {
   routerUrl: string;
+  /** Signs each call to the router. The router refuses a call without it. */
+  signCall: SandboxCallSigner;
   namespace?: string;
   template?: string;
   /**
-   * Minimum spacing between successive `createSession` calls on this client
-   * instance, in milliseconds. Each SandboxClaim triggers a CoW clone off the
+   * Minimum spacing between successive `createSession` calls for one template
+   * by all clients of this process, in milliseconds: they wait in order, and
+   * one that would wait over 10 minutes fails. Each SandboxClaim triggers a CoW clone off the
    * template's source VolumeSnapshot; GCP enforces a per-source-snapshot
    * `CreateVolume` rate limit and every retry counts. Spacing calls out ~10s
    * apart keeps well under that budget under bursty callers. Set 0 to
@@ -66,11 +103,13 @@ export interface SessionConstructorOptions {
   namespace: string;
   routerUrl: string;
   k8sClient: CustomObjectsApi;
+  signCall: SandboxCallSigner;
   idleTimeoutMs?: number;
-}
-
-export interface SandboxRequestHeaders {
-  "X-Sandbox-ID": string;
-  "X-Sandbox-Namespace": string;
-  "X-Sandbox-Port": string;
+  /** The sandbox has an owner: it stays when this process stops, and another one may use it too. */
+  kept?: boolean;
+  /** When the claim was made and when its shutdownTime is (ms since epoch); now and never when left out. */
+  createdAt?: number;
+  endsAt?: number;
+  /** Only looked at: no idle timer. */
+  untimed?: boolean;
 }

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { useMcpCredentialFields } from './useMcpCredentialFields';
-import { clawErrorText } from '@/services/claw/clawRequest';
+import { clawAdminActionErrorText } from '@/services/claw/clawDevice';
 import type { CredentialField, McpServer } from '@/services/claw/clawMcpTypes';
 import { connectMcpServer, connectStrategyFor, type ConnectStrategy } from './mcpConnectionService';
 
@@ -39,7 +39,7 @@ export function useMcpConnect(server: McpServer | undefined, onConnected: () => 
     fields,
     strategy: server ? connectStrategyFor(server) : 'credentials',
     isPending: mutation.isPending,
-    error: mutation.error ? clawErrorText(mutation.error, 'Could not connect') : null,
+    error: mutation.error ? clawAdminActionErrorText(mutation.error, 'Could not connect') : null,
     connect: credentials => mutation.mutate(credentials),
     reset: mutation.reset,
   };

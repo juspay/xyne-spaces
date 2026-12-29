@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import { NodeType, FailedCollectionItem } from '../../../services/Knowledge/collectionService';
-import { CollectionItem, IngestionStatus, MessageAttachment } from '@xyne/shared';
+import {
+  CollectionItem,
+  collectionItemName,
+  IngestionStatus,
+  MessageAttachment,
+} from '@xyne/shared';
 import { CollectionTreeNode } from '../tree/treeTypes';
 
 interface ZeroFolder {
@@ -63,7 +68,7 @@ export function useCollectionNodes({
       result[item.id] = {
         id: item.id,
         fileId: item.fileId,
-        name: item.name,
+        name: collectionItemName(item),
         type: 'FILE' as NodeType,
         parentId: item.collectionId === collectionId ? null : item.collectionId,
         uploadStatus: item.ingestionStatus !== IngestionStatus.NONE ? item.ingestionStatus : null,
@@ -96,7 +101,7 @@ export function useCollectionNodes({
       .filter(item => item.ingestionStatus === IngestionStatus.FAILED)
       .map(item => ({
         id: item.id,
-        name: item.name,
+        name: collectionItemName(item),
         parentId: item.collectionId === collectionId ? null : item.collectionId,
         statusMessage: null,
       }));

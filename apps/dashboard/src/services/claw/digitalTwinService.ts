@@ -5,6 +5,7 @@
 // `digitalTwinMemoryService.ts`.
 
 import { clawApiRequest } from './clawRequest';
+import { sealClawText } from './clawDevice';
 import type {
   DigitalTwinMemoryFile,
   DigitalTwinRespondPolicy,
@@ -160,15 +161,16 @@ export function listDigitalTwinMemoryFiles(
 const memoryFilePath = (name: string): string =>
   `/digital-twin/memory-files/${encodeURIComponent(name)}`;
 
-export function saveDigitalTwinMemoryFile(
+export async function saveDigitalTwinMemoryFile(
   userId: string,
   name: string,
   content: string,
 ): Promise<{ file: DigitalTwinMemoryFile; truncated: boolean }> {
+  const memoryFile = { agentSlug: 'digital-twin', name, shared: false };
   return clawApiRequest(memoryFilePath(name), {
     userId,
     method: 'PUT',
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content: await sealClawText('memory-file', { memoryFile }, content) }),
   });
 }
 

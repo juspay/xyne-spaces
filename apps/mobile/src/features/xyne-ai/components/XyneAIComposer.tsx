@@ -40,7 +40,6 @@ import {
   Plus,
   Square,
   SquareSlash,
-  Target,
   X,
   type LucideIcon,
 } from 'lucide-react-native';
@@ -334,7 +333,7 @@ const PlusSheet = ({
   onOpen: (sheet: Sheet) => void;
   onAttach: (picker: AttachmentPicker) => void;
 }): ReactElement => {
-  const { webSearch, deepResearch } = selection.modes;
+  const { webSearch } = selection.modes;
   const { afterDismiss, onDismiss } = useAfterDismiss();
   const attach = (picker: AttachmentPicker) => (): void => {
     afterDismiss(() => onAttach(picker));
@@ -364,13 +363,6 @@ const PlusSheet = ({
           label='Web search'
           mode={webSearch}
           onToggle={toggleAndClose(webSearch)}
-        />
-        <ListRowDivider />
-        <ModeRow
-          icon={Target}
-          label='Deep search'
-          mode={deepResearch}
-          onToggle={toggleAndClose(deepResearch)}
         />
       </SheetCard>
       <SheetCard>
@@ -593,7 +585,6 @@ export const XyneAIComposer = ({
     thread !== undefined ||
     editing !== undefined ||
     modes.webSearch.enabled ||
-    modes.deepResearch.enabled ||
     context.length + attachments.length > 0;
 
   const submit = (value = text): void => {
@@ -730,7 +721,6 @@ export const XyneAIComposer = ({
               />
             ) : null}
             <ModeChip icon={Globe} label='Web search' mode={modes.webSearch} />
-            <ModeChip icon={Target} label='Deep search' mode={modes.deepResearch} />
             {context.map(item => {
               const Icon = ICONS[item.type];
               return (

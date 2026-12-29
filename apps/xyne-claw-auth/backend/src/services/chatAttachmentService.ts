@@ -1,5 +1,6 @@
+import { openFile, type RunAttachment } from "../lib/delivered-files.js";
 import { randomUUID } from "node:crypto";
-import { errMsg } from "../lib/errors.js";
+import { errKind } from "../lib/errors.js";
 import { gcsService } from "./storageService.js";
 import { chatAttachmentRepository } from "../repositories/chatAttachmentRepository.js";
 import { createLogger } from "../logger.js";
@@ -24,11 +25,7 @@ export interface UploadedAttachment {
   height: number | null;
 }
 
-export interface Base64Attachment {
-  fileName: string;
-  mimeType: string;
-  data: string;
-}
+export type Base64Attachment = RunAttachment;
 
 export interface PersistedAttachmentRef {
   id: string;
@@ -117,7 +114,7 @@ export async function persistBase64ChatAttachments(
   const orgId = actingOrgId();
   for (const attachment of attachments) {
     try {
-      const buffer = Buffer.from(attachment.data, "base64");
+      const buffer = attachment.file ? await openFile({ size: attachment.size, file: attachment.file }) : Buffer.from(attachment.data, "base64");
       const destPath = pathFor(uploaderUserId, attachment.fileName);
       await gcsService.uploadFile(buffer, destPath, attachment.mimeType);
       const row = await chatAttachmentRepository.create({
@@ -131,7 +128,7 @@ export async function persistBase64ChatAttachments(
       });
       results.push({ id: row.id, originalFilename: row.originalFilename, mimeType: row.mimeType });
     } catch (err) {
-      log.warn(`[callback] failed to persist attachment ${attachment.fileName}: ${errMsg(err)}`);
+      log.warn(`[callback] failed to persist attachment ${attachments.indexOf(attachment)} of message ${chatMessageId}: ${errKind(err)}`);
     }
   }
   return results;

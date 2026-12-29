@@ -42,7 +42,7 @@ Deliver one self-contained HTML page named `lesson.html`, written to the workspa
 
 1. **The topic and the depth**, plus a one-sentence statement of what the reader will be able to do afterwards.
 2. **The explanation**, in the five-part order above.
-3. **A diagram** of how the pieces relate, in a `<pre class="mermaid">` block with mermaid from a CDN and a dark theme. Make it clickable to expand into a fixed overlay covering the viewport, with escape to close. Never use the fullscreen API; the page is served inside a sandboxed frame where it silently fails.
+3. **A diagram** of how the pieces relate, in a `<pre class="mermaid">` block with mermaid from `https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js` (a preview loads it from nowhere else) and a dark theme. Make it clickable to expand into a fixed overlay covering the viewport, with escape to close. Never use the fullscreen API; the page is served inside a sandboxed frame where it silently fails.
 4. **Sources**, one row each: the link, what it contributed, and for anything that failed, what went wrong.
 5. **Check yourself**, three or four questions whose answers are in the lesson.
 

@@ -24,6 +24,7 @@ import {
   type ConversationalFlowJobData,
 } from '@/queues/conversationalFlowQueue';
 import { initWorkflows } from '@/workflowsV2/runtime';
+import { assertWorkflowTransitConfigured } from '@/workflowsV2/encryption/workflowTransit';
 
 const CONCURRENCY = config.workflows.conversationalFlow.workerConcurrency;
 
@@ -32,6 +33,9 @@ class ConversationalFlowWorker {
 
   async start(): Promise<void> {
     if (this.isStarted) return;
+
+    // It runs the same steps as the workflows worker: one that cannot seal what it writes must not take jobs.
+    assertWorkflowTransitConfigured();
 
     await initWorkflows();
 

@@ -26,12 +26,15 @@ export const callLobbyController = {
 
   /**
    * POST /api/call-lobby/:externalId/request
-   * Body: { displayName?: string }
+   * Body: { displayName?: string, publicKey?: string }
    *
    * Cookie exists → restore ACCEPTED, optionally update displayName, return skipApproval.
    * No cookie   → validate displayName, create participant with REQUESTED, SET COOKIE.
    */
-  requestToJoin: controller(api.callLobby.request, { checks: { lobby: callSession } }, async (input, reply) => await requestToJoinCallInCallWorkspace(input, reply)),
+  requestToJoin: controller(
+    api.callLobby.request,
+    { checks: { lobby: callSession }, bodyLimit: '16kb', invalidRequest: () => new ContractError(400, { error: 'publicKey must be a base64 raw P-256 public key' }) },
+    async (input, reply) => await requestToJoinCallInCallWorkspace(input, reply)),
 
   /**
    * GET /api/call-lobby/:externalId/status

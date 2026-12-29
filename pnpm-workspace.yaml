@@ -11,7 +11,6 @@ packages:
   - apps/dashboard
   - apps/dashboard-external
   - apps/electron
-  - apps/meet-bot
   - apps/site
   - apps/xyne-claw
   - apps/xyne-claw-auth/backend
@@ -22,12 +21,15 @@ packages:
   - packages/shared
   - packages/spec
   - packages/transform
+  - packages/crypto
   - packages/storage
   - packages/icons
   - packages/framework
   - packages/kata-sdk
   - packages/litellm-client
+  - packages/brain-core
   - packages/cache
+  - packages/redis-iam
   - packages/orchestrator
   - packages/file-extract
   - packages/xyne-claw-shared

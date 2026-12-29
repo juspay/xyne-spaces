@@ -65,13 +65,13 @@ function authUrl(context: ToolExecutionContext): string {
 }
 
 
-export function currentSandbox(context: ToolExecutionContext): Session | undefined {
+export async function currentSandbox(context: ToolExecutionContext): Promise<Session | undefined> {
   const storeKey = buildSandboxStoreKey(
     context.meta?.["userId"],
     sandboxConversationIdFromMeta(context.meta),
     context.meta?.["agentSlug"],
   );
-  return storeKey ? getSandboxSession(storeKey) : undefined;
+  return storeKey ? await getSandboxSession(storeKey, context) : undefined;
 }
 
 async function run(session: Session, command: string, timeoutMs = 60_000): Promise<string> {
@@ -275,8 +275,8 @@ async function renderManim(
 
 /**
  * Render an ordered set of D2 boards to a silent progressive-reveal clip,
- * entirely offline: d2 (layout+SVG) → rsvg-convert (raster) → ffmpeg. No
- * headless browser and no network, so it runs in the sealed studio image.
+ * entirely offline: d2 (layout+SVG) → rsvg-convert (raster) → ffmpeg. It needs
+ * no headless browser and no network.
  */
 export function buildD2TransitionPlan(stepCount: number): {
   filterComplex: string;

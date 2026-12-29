@@ -211,7 +211,6 @@ export class CallController {
         sdlcLink,
         summaryModelPreference,
         recordingType,
-        supportsEncryption,
       } = input.body;
       // Recording summary LLM tier the client carried from its localStorage;
       // stamped onto the detailed summary canvas so headless call-end
@@ -327,14 +326,13 @@ export class CallController {
           ...(headlessAgentName && { agentName: headlessAgentName }),
         });
 
-        // End-to-end encrypted when the recorder joins encrypted and the call can be recorded
-        // encrypted. Pinned now, not at activation: this response hands out the key.
+        // End-to-end encrypted. Pinned now, not at activation: this response hands out the key.
         const headlessE2ee = callEncryptionService.stateAtActivation(
-          callEncryptionService.stateForNewCall({
-            callType: CallType.HEADLESS,
-            clientSupportsEncryption: supportsEncryption === true,
-          }),
+          callEncryptionService.stateForNewCall({ callType: CallType.HEADLESS }),
         );
+        if (!headlessE2ee) {
+          logger.warn(`[${callExternalId}] headless_recording_unencrypted | reason=key_source_${config.livekit.e2eeKeySource}`);
+        }
 
         // The Call row is the webhook's only source of truth for this recording.
         // Written PENDING here; noteTakerWebhookController activates it on first join.
@@ -707,7 +705,6 @@ export class CallController {
       } else {
         logger.error(`[${callExternalId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
       }
-      void livekitService.dispatchColleagueForCall(callExternalId);
 
       setTimeout(async () => {
         try {
@@ -961,7 +958,6 @@ export class CallController {
         } else {
           logger.error(`[${callId}] transcription_agent_dispatch_skipped | reason=no_active_agent_name_configured`);
         }
-        void livekitService.dispatchColleagueForCall(callId);
       }
 
       // Removed users re-enter through the admit queue.

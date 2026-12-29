@@ -5,7 +5,7 @@ import { evaluateEta, buildEtaActivityIntents, writeEtaActivitiesPrisma, resolve
 import { loadBoardEtaContext } from '@/bypassAcl/transactions/prismaContext';
 import { logger } from '@/utils/logger';
 import { calculateETADeadline } from '@/utils/etaCalculation';
-import { ActivitySource, CreateTicketRequest } from '@/types/ticket';
+import { ActivitySource, type CreateTicketData } from '@/types/ticket';
 import type { FormFieldChanges } from '@/automations/triggers/ticket-updated.trigger';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
 import { TicketStatusV2, TicketPriority, PRStatusEvent, parseTicketEtaManagement, mergeTicketEtaManagement, parseBoardEtaManagement, PRActivityValue, ActivityType } from '@xyne/shared';
@@ -17,7 +17,7 @@ import type { Db, DbTx } from '@/database/db';
  * client it is handed: the caller's own transaction when one was passed in, or the one
  * createTicketTx opens.
  */
-export async function createTicketWithClient(client: PrismaTransaction | Db, data: CreateTicketRequest & { xyneId: string; createdBy: string; updatedBy: string; formFieldChanges?: FormFieldChanges }, selectedStage: any, stages: any[], kanbanPosition: string) {
+export async function createTicketWithClient(client: PrismaTransaction | Db, data: CreateTicketData & { xyneId: string; createdBy: string; updatedBy: string; formFieldChanges?: FormFieldChanges }, selectedStage: any, stages: any[], kanbanPosition: string) {
   const board = await client.board.findUnique({ where: { id: data.boardId } });
   if (!board) {
     throw new Error(`Board ${data.boardId} not found`);
@@ -137,7 +137,7 @@ export async function createTicketWithClient(client: PrismaTransaction | Db, dat
   return { finalTicket, etaResult };
 }
 
-export function createTicketTx(data: CreateTicketRequest & { xyneId: string; createdBy: string; updatedBy: string; formFieldChanges?: FormFieldChanges }, selectedStage: any, stages: any[], kanbanPosition: string) {
+export function createTicketTx(data: CreateTicketData & { xyneId: string; createdBy: string; updatedBy: string; formFieldChanges?: FormFieldChanges }, selectedStage: any, stages: any[], kanbanPosition: string) {
   return transaction(['Board', 'StageTransition', 'Ticket', 'TicketActivity', 'TicketStageEta'], 'createTicket: ticket creation with stage visit, ETA evaluation, and activity writes must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => createTicketWithClient(tx, data, selectedStage, stages, kanbanPosition));
 }
 

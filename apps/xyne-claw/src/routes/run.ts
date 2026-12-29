@@ -1,9 +1,11 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
-import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
+import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun, withOwnToolCalls } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -36,7 +38,7 @@ import {
   type TokenUsage,
 } from "../agent.js";
 import { mergeLlmCallSeries, type LlmCallStat } from "../llm-turn-stats.js";
-import { parseReplyFormat,
+import {
   frameSseEvent,
   KEEPALIVE_FRAME,
   type ClawStreamEvent,
@@ -96,7 +98,6 @@ import {
 } from "../run-execution.js";
 import { reportUndeclaredBodyKeys, validate } from "./schema/common.js";
 import {
-  chainJudgeSchema,
   clearSessionSchema,
   cloneSessionSchema,
   generateOutputFormatSchema,
@@ -106,7 +107,6 @@ import {
   providerProbeSchema,
   runSessionParamsSchema,
   suggestToolsSchema,
-  type ChainJudgeBody,
   type ClearSessionBody,
   type CloneSessionBody,
   type GenerateOutputFormatBody,
@@ -147,7 +147,7 @@ import {
   withoutBuiltinSubagents,
 } from "../subagent-tools.js";
 import { createChildTaskRegistry } from "../child-tasks.js";
-import { childRunIdFor } from "../debug/index.js";
+import { childRunIdFor, distinctRunToken } from "../debug/index.js";
 import { buildChildTaskTools } from "../child-task-tools.js";
 import { reportDelegatedRunStart, reportDelegatedRunFinish } from "../delegated-run.js";
 import {
@@ -173,6 +173,7 @@ import {
   type CallableAgentSpec,
   type NestedAgentRunner,
 } from "../agent-delegation.js";
+import { readsSandboxOnly, sandboxToolsFor, withoutSelfStarting } from "../read-only-sandbox.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
@@ -180,6 +181,11 @@ import {
   getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
+  fetchOnlyNote,
+  CUSTOM_PROFILE_NOTE,
+  DEFAULT_REPO_CONFIGS,
+  getsSandbox,
+  isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
   clearPlan,
@@ -194,7 +200,6 @@ import {
   branchPrefix,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
-import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
@@ -217,14 +222,18 @@ import {
 } from "../suggest-goal-tool.js";
 import {
   createWorkspace,
-  deleteWorkspace,
+  releaseWorkspace,
+  deleteIdleWorkspace,
   isAllowedCwd,
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
 import { forkRefs } from "../encryption-client.js";
-import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
-import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
+import { toolOutputBaseDir, deleteSession, dropClearedCopy, branchSession, forkSession, hasOwnSession, sessionDir, sessionRefIds } from "../session-store.js";
+import { gcsUploadResultMarker } from "../storage.js";
+import { finishedResult, markerRun } from "../result-marker.js";
 import { takeLlmCitations } from "xyne-claw-shared";
+import { withReaderCall } from "xyne-claw-shared/reader";
+import { BRAIN_BUILD_AGENT_SLUG, isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
 import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
@@ -237,7 +246,7 @@ import {
   resolveTaskCommandMode,
 } from "../task-commands.js";
 import { createLogger } from "../logger.js";
-import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
+import { buildUiTesterTools, uiTesterSandboxToolsOf } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
@@ -248,6 +257,9 @@ const clog = createLogger("run");
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
 export const PROVIDER_REFUSAL_REPLY =
   "Claude declined to answer in this conversation: its safety filter stopped the reply. Asking again in this thread will be declined the same way, so please start a new thread and rephrase the request.";
+
+/** Ends the reply of a run that was stopped by the end of the drain. */
+const DRAIN_CUT_NOTE = "_The service restarted before I finished this. Ask me to continue and I'll pick it up from here._";
 
 const router = Router();
 
@@ -273,9 +285,15 @@ export interface ActiveRunControl {
   sseClientAttached?: boolean;
   sseReconnectGraceTimer?: ReturnType<typeof setTimeout>;
   sseEmitter?: SseProgressEmitter;
+  /** Its queue job can go back for another pod (run-queue-worker.ts). A run without one stays here to the end of the drain. */
+  canHandOver?: boolean;
+  /** True while the run holds something only its own final callback delivers. */
+  mustFinish?: () => boolean;
   handoffRequested?: boolean;
   handoffCapFired?: boolean;
   handoffLastTurn?: number;
+  /** The run goes back to the queue: its data-plane run is released, not ended. */
+  handedOver?: boolean;
   handoffCapTimer?: ReturnType<typeof setTimeout>;
   /** True when the abort came from the SIGTERM drain deadline (pod shutdown),
    *  not from anything the run did. The failure callback prefixes its error
@@ -422,11 +440,7 @@ export function getActiveRunCount(): number {
   return activeRuns.size;
 }
 
-export function getActiveSessionIds(): string[] {
-  return [...activeRuns.keys()];
-}
-
-/** Ownership fencing (run-queue path only): this pod lost the run-owner key to
+/** Ownership fencing: this pod lost the run-owner key to
  *  a stalled-job takeover, so its in-flight copy must stop producing output. */
 export function abortRunForOwnershipLoss(sessionId: string): boolean {
   const active = activeRuns.get(sessionId);
@@ -457,8 +471,8 @@ export function requestActiveRunHandoffs(capMs: number): number {
   const boundedCapMs = Number.isFinite(capMs) && capMs > 0 ? Math.floor(capMs) : 120_000;
   for (const [sessionId, active] of activeRuns.entries()) {
     if (active.handoffRequested) continue;
-    if (!active.hasCallbackUrl) {
-      clog.warn(`[run] handoff skipped for active run without callback/recovery path sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"} user=${active.userId}`);
+    if (!active.canHandOver) {
+      clog.warn(`[run] handoff skipped for a run that isn't from the queue sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"} user=${active.userId}`);
       continue;
     }
     active.handoffRequested = true;
@@ -468,7 +482,7 @@ export function requestActiveRunHandoffs(capMs: number): number {
     clog.warn(`[run] handoff requested for active run sessionId=${sessionId} agent=${active.agentSlug ?? "unknown"} user=${active.userId} ageS=${ageS} capMs=${boundedCapMs}`);
     active.handoffCapTimer = setTimeout(() => {
       const current = activeRuns.get(sessionId);
-      if (current !== active || !current.handoffRequested || current.abortController.signal.aborted) return;
+      if (current !== active || !current.handoffRequested || current.abortController.signal.aborted || current.mustFinish?.()) return;
       current.handoffCapFired = true;
       clog.warn(`[run] handoff cap fired — aborting in-flight turn sessionId=${sessionId} agent=${current.agentSlug ?? "unknown"} user=${current.userId} capMs=${boundedCapMs}`);
       metric.count("handoff_turn_aborted", { agent: current.agentSlug ?? "unknown", session: sessionId });
@@ -625,7 +639,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId: payloadMemoryBankId,
     senderName,
     channelName,
     mode,
@@ -636,7 +649,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     orgId,
   } = req.body as ValidatedRunPayload;
   // Agent memory banks are per org; the queued path (run-execution.ts) derives it the same way.
-  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
+  const memoryBankId = runMemoryBankId(agentSlug, orgId);
 
   const experiment = normalizeExperimentContext(rawExperiment);
   beginJudgeRun();
@@ -767,7 +780,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     hasCallbackUrl: typeof callbackUrl === "string" && !!callbackUrl.trim(),
   };
   activeRuns.set(sessionId, activeRun);
-  const runOwnerToken = await advertiseRunOwner(sessionId);
+  const runOwnerToken = await advertiseRunOwner(sessionId, () => abortRunForOwnershipLoss(sessionId));
 
   if (detached === true) {
     clog.info(`[run] detached dispatch accepted (sessionId=${sessionId}, eventType=${eventType ?? ""})`);
@@ -969,6 +982,8 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       if (activeRun.gracefulInterruptSummaryTimer) clearTimeout(activeRun.gracefulInterruptSummaryTimer);
       activeRuns.delete(sessionId);
       releaseRunScopeToken(sessionId);
+      // Another runner holds the session now and reports its result: this copy says nothing about it.
+      const superseded = isFencedSession(sessionId);
       void withdrawRunOwner(sessionId, runOwnerToken);
       // Backstop: processTask has several silent-return paths (most notably
       // SessionLockedError — another pod owns this run and suppresses the
@@ -978,7 +993,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       // frame on THIS connection — without it, the stream hangs and the
       // consumer raises "ended without a done frame". So if the emitter
       // hasn't written done by the time we get here, write one now.
-      if (!emitter.wroteDone()) {
+      if (!superseded && !emitter.wroteDone()) {
         const reason = processTaskError instanceof Error
           ? processTaskError.message
           : processTaskError !== undefined
@@ -996,7 +1011,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         emitter.forceDone(sessionId, "failed", reason);
       }
       const terminal = emitter.terminalPayload();
-      if (terminal && emitter.deliveryFailed() && typeof callbackUrl === "string" && callbackUrl.trim()) {
+      if (!superseded && terminal && emitter.deliveryFailed() && typeof callbackUrl === "string" && callbackUrl.trim()) {
         clog.warn(`[run/sse] terminal frame was not delivered over SSE; posting fallback callback (sessionId=${sessionId})`);
         await sendCallback(callbackUrl, sessionToken.trim(), terminal.payload).catch((err) =>
           clog.error(`[run/sse] fallback callback failed (session=${sessionId}): ${err instanceof Error ? err.message : String(err)}`),
@@ -1164,13 +1179,35 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
   };
 }
 
+/** Answer a request whose device signature the data plane refused (403, its reason) or couldn't check (502). */
+function replyNotChecked(res: Response, route: string, err: unknown): void {
+  const refused = err instanceof SignatureRefusedError;
+  clog.warn(`[run] ${route}: ${err instanceof Error ? err.message : String(err)}`);
+  res.status(refused ? 403 : 502).json({ success: false, error: refused ? err.reason : "signature not checked" });
+}
+
 // `/clear` — delete a thread's persisted agent session so the next message
 // starts fresh (the agent forgets all prior context). Keyed the same way runs
 // resume: `buildSandboxStoreKey(userId, conversationId, agentSlug)` →
 // `<conversationId>_<agentSlug>`. S2S-only; claw-auth calls this when a user
-// types `/clear`. Idempotent — deleting a non-existent session is a no-op.
+// types `/clear`. Can be repeated; clearing a session that isn't here still
+// marks it cleared, so that no other pod's copy of it comes back.
+// Typed in Spaces, the session cleared is the one the data plane answers with, from the message's
+// device signature (`signed`); without one nothing is cleared.
 router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(clearSessionSchema, "clear-session"), validate({ body: clearSessionSchema }), async (req, res: Response) => {
-  const { userId, conversationId, agentSlug } = req.body as ClearSessionBody;
+  const { signed } = req.body as ClearSessionBody;
+  if (!signed) {
+    res.status(403).json({ success: false, error: "device-signature-required" });
+    return;
+  }
+  let session: { user: string; conversation: string; agent: string };
+  try {
+    session = await checkCommand("/clear", signed);
+  } catch (err) {
+    replyNotChecked(res, "/clear-session", err);
+    return;
+  }
+  const { user: userId, conversation: conversationId, agent: agentSlug } = session;
   const sessionKey = buildSandboxStoreKey(userId, conversationId, agentSlug) ?? conversationId;
   // NOT redundant with clearSessionSchema, and must not be removed: this guards
   // the DERIVED key, which is what reaches path.join and then a recursive rm in
@@ -1184,6 +1221,7 @@ router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
   try {
     await deleteSession(sessionKey);
+    await deleteIdleWorkspace(sessionKey);
     clog.info(`[run] /clear-session: deleted session ${sessionKey}`);
     res.json({ success: true });
   } catch (err) {
@@ -1332,50 +1370,79 @@ registerRunControlApplier((msg: RunControlMessage): boolean => {
   return true;
 });
 
-// POST /clone-session — branch a persistent session's sealed transcript to a new
-// conversationId (session-store.ts branchSession). Used by claw-auth to set up a
-// branched session BEFORE /run dispatches so the regenerate / edit-user turn
-// runs on a sibling subtree rather than appending to the original history.
-//
 /** The encryption fields of a run payload, which claw-auth adds. */
 const RunEncryption = z.object({
   encryptionScopeToken: z.string().min(1).optional(),
   dataPlane: z.object({ task: z.object({ command: z.string().optional() }).optional() }).optional(),
 }).catch({});
 
-// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken?, forkSignature? }
-//   branchMode = "lastUser"       → regenerate (default)
-//   branchMode = "beforeLastUser" → edit-user
-// Both ids go straight into sessionDir() → path.join(sessionsRoot(), id), and
-// from there into cp(sourceDir, targetDir, { recursive: true }) and
-// rename(). branchSession has no containment check of its own (unlike
-// sessionExistsAnywhere), so `safeId` in cloneSessionSchema — no dots, no
-// separators — is what keeps both paths inside the sessions root.
+/**
+ * Which session of `conversation` the store key `key` is, for that person and agent: "" its own,
+ * `__branch__<message id>` a chat branch's; undefined for any other key.
+ */
+function sessionNamed(key: string, user: string, conversation: string, agent: string): string | undefined {
+  const own = buildSandboxStoreKey(user, conversation, agent) ?? "";
+  if (key === own) return "";
+  const suffix = own.slice(conversation.length);
+  if (!key.startsWith(`${conversation}__branch__`) || !key.endsWith(suffix)) return undefined;
+  const branch = key.slice(conversation.length, key.length - suffix.length);
+  return /^__branch__[A-Za-z0-9-]+$/.test(branch) ? branch : undefined;
+}
+
+// POST /clone-session — copy a persistent session's sealed transcript to a new store key, for
+// claw-auth, BEFORE /run dispatches: a chat's new branch (regenerate / edit: branchMode
+// "beforeLastUser"), which runs beside the original history rather than after it, or a fork into
+// another conversation ("full").
+//
+// The data plane is asked first, with the person's device signature (`signed`), and both keys must
+// be the ones of the conversations and agent it answers with. No file is touched before.
 router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(cloneSessionSchema, "clone-session"), validate({ body: cloneSessionSchema }), async (req, res: Response) => {
-  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature } =
-    req.body as CloneSessionBody;
-  const branchMode = requestedBranchMode ?? "lastUser";
+  const { sourceConversationId, targetConversationId, branchMode, signed, encryptionTransferToken, refs: rowRefs } = req.body as CloneSessionBody;
+  const full = branchMode === "full";
+  if (!signed || (full && !encryptionTransferToken)) {
+    res.status(403).json({ success: false, error: "device-signature-required" });
+    return;
+  }
+  const fork = full && encryptionTransferToken ? { transferToken: encryptionTransferToken } : undefined;
+  let checked: Awaited<ReturnType<typeof checkCopy>>;
+  try {
+    checked = await checkCopy(signed, fork ?? { branch: targetConversationId });
+  } catch (err) {
+    replyNotChecked(res, "/clone-session", err);
+    return;
+  }
+  const { user, agent, from, to } = checked;
+  const target = sessionNamed(targetConversationId, user, to, agent);
+  if (sessionNamed(sourceConversationId, user, from, agent) === undefined || (fork ? target !== "" : !target)) {
+    clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: not the sessions signed for (${from} → ${to}, ${agent})`);
+    res.status(400).json({ success: false, error: "not the sessions signed for" });
+    return;
+  }
 
   try {
-    const targetExisted = branchMode === "full" && (await sessionExistsAnywhere(targetConversationId));
-    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature);
-    // A sealed fork also needs the references its history points at, and the saved results with
-    // their names: copied here, under the same proof as the transcript. Without them the copy is
-    // dropped: every model call in it would fail.
-    if (success && encryptionTransferToken && !targetExisted) {
-      try {
-        if (!forkSignature) throw new Error("no device signature for the fork");
-        const refs = await sessionRefIds(targetConversationId);
-        const copied = await forkRefs(encryptionTransferToken, forkSignature, refs);
-        if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
-      } catch (err) {
-        await deleteSession(targetConversationId).catch(() => {});
-        clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: references not copied, clone dropped: ${err instanceof Error ? err.message : String(err)}`);
-        res.json({ success: false, error: "The history's references could not be copied; the clone was dropped" });
-        return;
-      }
+    if (await hasOwnSession(targetConversationId)) {
+      // A fork into a thread that has its own session keeps that one; a branch is always new.
+      if (fork) res.json({ success: true, targetExisted: true });
+      else res.status(409).json({ success: false, error: "The branch already exists" });
+      return;
     }
-    res.json({ success, targetExisted });
+    if (!fork) {
+      const branched = await branchSession(sourceConversationId, targetConversationId);
+      if (branched === "exists") res.status(409).json({ success: false, error: "The branch already exists" });
+      else res.json({ success: branched === "copied" });
+      return;
+    }
+    // A fork also needs the references its history points at, and the saved results with their
+    // names: copied under the same proof as the transcript. Without them there is no fork: every
+    // model call in it would fail.
+    const copyRefs = async (sessionName: string): Promise<void> => {
+      const refs = [...new Set([...(await sessionRefIds(sessionName)), ...(rowRefs ?? [])])];
+      const copied = await forkRefs(fork.transferToken, signed.deviceSignature, refs);
+      if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
+    };
+    const forked = await forkSession(sourceConversationId, targetConversationId, fork.transferToken, signed.deviceSignature, copyRefs);
+    if (forked === "failed") res.json({ success: false, error: "The session could not be copied" });
+    else res.json({ success: true, ...(forked === "exists" ? { targetExisted: true } : {}) });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
@@ -1440,13 +1507,19 @@ export function abortTelemetry(
 
 /**
  * Run a task bound to its data-plane run (data-plane.ts): claimed by this pod first, ended
- * after. Throws when the run can't be claimed (another pod holds it, or the data plane is
+ * after (released when it goes back to the queue). Throws when the run can't be claimed (another pod holds it, or the data plane is
  * down), before any of the task runs.
  */
 export async function processTask(...args: Parameters<typeof processBoundTask>): Promise<void> {
   const [sessionId, sessionToken] = args;
+  const active = activeRuns.get(sessionId);
+  // Another pod goes on with it: it goes back to the queue, or another one took it over (not one stopped or out of time).
+  const handedOver = () => isFencedSession(sessionId) || (active?.handedOver === true && !active.userCancelled && !active.abandoned);
   // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
-  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args), activeRuns.get(sessionId)?.abortController.signal));
+  const stop = active?.abortController.signal;
+  // The files it reads (skills, fetched attachments) are this person's, and end with the run.
+  const task = () => withReaderCall({ person: active?.userId, signal: stop }, () => processBoundTask(...args));
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, task, stop, handedOver));
 }
 
 async function processBoundTask(
@@ -1537,18 +1610,19 @@ async function processBoundTask(
   // tools (see answer-context.ts).
   const answerFromContext = answerFromContextEnabled(agentConfig);
   let mcpCleanup: (() => Promise<void>) | undefined;
-  // Absolute paths of raw recordings staged into a CALLER-OWNED cwd. Ephemeral
-  // workspaces are deleted whole in the finally, but a persistent cwd survives
-  // the run — without explicit cleanup, up-to-1GB screen captures accumulate
-  // under <cwd>/.context/recordings/ forever.
-  const stagedRecordingAbsPaths: string[] = [];
+  // Where this run put its raw recordings (up to 1 GB each). A conversation's workspace and a
+  // caller's cwd outlive the run, so the finally deletes them.
+  let recordingsDir: string | undefined;
+  /** The workspace this run holds (workspace.ts), when it has one of its own. */
+  let workspace: { key: string; oneOff: boolean } | undefined;
   const tid = traceId ?? sessionId.slice(0, 8);
   const log = (msg: string) => clog.info(`[run] [${tid}] ${msg}`);
   const logErr = (msg: string, err?: unknown) =>
     clog.error(`[run] [${tid}] ${msg}`, err ?? "");
   const fastModeForCallback = effectiveFastMode(fastMode, agentConfig);
+  const runMark = { run: idempotencyKey ?? sessionId, start: randomUUID() };
   const handoffControl = {
-    isRequested: () => activeRuns.get(sessionId)?.handoffRequested === true,
+    isRequested: () => activeRuns.get(sessionId)?.handoffRequested === true && !mustFinish(),
     isCapAborted: () => activeRuns.get(sessionId)?.handoffCapFired === true,
     isUserCancelled: () => activeRuns.get(sessionId)?.userCancelled === true,
     onTurnBoundary: (lastTurn: number) => {
@@ -1564,13 +1638,8 @@ async function processBoundTask(
   // before dispatch; this covers any path that still reaches /run.)
   if (idempotencyKey) {
     try {
-      const markerBuf = await gcsDownloadResultMarker(idempotencyKey);
-      if (markerBuf) {
-        const marker = JSON.parse(markerBuf.toString("utf8")) as {
-          status?: string;
-          result?: string;
-          toolsUsed?: string[];
-        };
+      const marker = await finishedResult(idempotencyKey, { userId, conversationId, agentSlug });
+      if (marker) {
         log(
           `Idempotency hit for ${idempotencyKey}: run already completed — replaying result, skipping execution`,
         );
@@ -1611,7 +1680,25 @@ async function processBoundTask(
   const suggestProvidersRef: SuggestProvidersRef = {};
   const blockedConnectors = new Set<string>();
   const emitBriefRef: EmitBriefRef = {};
+  const structuredOutputRef: StructuredOutputRef = {};
+  const twinDeliverRef: TwinDeliverRef = {};
   let experimentEnded = false;
+  // Kept in this process only, until the final callback carries it: such a run ends here, not on another pod.
+  const mustFinish = () =>
+    experimentEnded ||
+    !!pendingGoalSuggestion ||
+    [proposePlanRef, proposeAgentRef, describeAgentRef, suggestConnectorsRef, suggestProvidersRef, emitBriefRef, structuredOutputRef, twinDeliverRef].some((ref) => ref.value !== undefined) ||
+    [
+      customToolsResult?.getPendingResponses(),
+      customToolsResult?.getPendingActions(),
+      customToolsResult?.getPendingQuestions(),
+      customToolsResult?.getAttachments(),
+      mcpGetPendingActions?.(),
+      mcpGetAttachments?.(),
+      delegatedPendingActions(),
+    ].some((held) => held && held.length > 0);
+  const activeRun = activeRuns.get(sessionId);
+  if (activeRun) activeRun.mustFinish = mustFinish;
   let callbackProvider = provider ?? "spaces";
   // Seed from THIS run's provider — a hardcoded default made every early
   // failure report the wrong model (740 codex / 461 claude rows, 2026-08-29).
@@ -1712,17 +1799,14 @@ async function processBoundTask(
       !isPlanMode &&
       !isDailyBrief &&
       !isProactivity;
+    // The conversation's key for its session, its subagents' sessions and its workspace; none for a
+    // one-off run. When claw-auth has cloned the session to a branch, `piSessionConversationId` names
+    // that; the DB `conversationId` stays the same (a single logical chat).
+    const sessionKey =
+      buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ?? (piSessionConversationId || conversationId);
     const planGatePreviousReply =
-      planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
-        ? previousAgentReply(
-            sessionDir(
-              buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
-                piSessionConversationId ??
-                conversationId ??
-                "",
-            ),
-            sessionId,
-          )
+      sessionKey && planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
+        ? dropClearedCopy(sessionKey).catch(() => false).then((good) => (good ? previousAgentReply(sessionDir(sessionKey), sessionId) : undefined))
         : Promise.resolve(undefined);
     const planGateDecision = planGateEligible
       ? planGatePreviousReply.then((previous) => decidePlanTracking(task, agentConfig, {}, previous)).catch(() => null)
@@ -1739,14 +1823,11 @@ async function processBoundTask(
     // the agent would answer follow-ups with "I don't have any record of that in
     // this conversation" (2026-08-30).
     //
-    // Same identifier as the session store below, so cwd is stable exactly when
-    // the session is. Runs with no conversation (one-shots, automations) keep a
-    // per-run ephemeral workspace.
-    const workspaceStoreKey =
-      buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
-      (piSessionConversationId ?? conversationId);
-    const workspaceDir =
-      requestCwd ?? (await createWorkspace(workspaceStoreKey ?? sessionId));
+    // Same identifier as the session store, so cwd is stable exactly when the
+    // session is. Runs with no conversation (one-shots, automations) keep a
+    // per-run workspace, deleted when they end.
+    if (!requestCwd) workspace = { key: sessionKey || sessionId, oneOff: !sessionKey };
+    const workspaceDir = workspace ? await createWorkspace(workspace.key) : requestCwd!;
     const toolPermissions =
       (agentConfig?.["toolPermissions"] as
         | Record<string, string>
@@ -1804,9 +1885,9 @@ async function processBoundTask(
     const dropped = derivedContextFiles.filter((f) => !f.path.endsWith(".video.md")).length;
     if (dropped > 0) log(`Attachments other than images and videos dropped: ${dropped} (claw-auth converts them)`);
 
-    // /record-skill only: retain the raw recording in the ephemeral run
-    // workspace until analyze-skill-recording copies it into this
-    // conversation's sandbox. The workspace is deleted by normal run cleanup.
+    // /record-skill only: keep the raw recording in the workspace, in a folder of
+    // this run, until analyze-skill-recording copies it into this conversation's
+    // sandbox. The finally deletes that folder.
     const recordingFiles: Array<{
       fileName: string;
       mimeType: string;
@@ -1815,14 +1896,14 @@ async function processBoundTask(
       attachmentId?: string;
     }> = (recordingRefs ?? []).map((recording) => ({ ...recording }));
     if (videoBuffersByName.length > 0) {
+      recordingsDir = join(workspaceDir, ".context", "recordings", sessionId);
       for (const video of videoBuffersByName) {
-        const requestedPath = `recordings/${video.fileName}`;
+        const requestedPath = `recordings/${sessionId}/${video.fileName}`;
         const [writtenPath] = await writeWorkspaceBinaryFiles(workspaceDir, [
           { path: requestedPath, data: video.buf },
         ]);
         if (writtenPath) {
           recordingFiles.push({ fileName: video.fileName, mimeType: video.mimeType, relPath: writtenPath });
-          if (requestCwd) stagedRecordingAbsPaths.push(join(workspaceDir, writtenPath));
         }
       }
       log(`Record-skill originals staged: ${recordingFiles.length}`);
@@ -1939,6 +2020,9 @@ async function processBoundTask(
     // an unrestricted orchestrator (see above), which already has everything, so
     // do not create one.
     const effectiveTools = effectiveConfig["tools"];
+    // An agent whose config says `surfaceDefaults: false` gets exactly its own tools (the Brain agent:
+    // its build must run only as its owner, and a `spaces` subagent would call Spaces as the agent).
+    const surfaceDefaults = effectiveConfig["surfaceDefaults"] !== false;
     const isSpacesSurfaceEvent =
       eventType === "APP_MENTIONED" ||
       eventType === "DIRECT_MESSAGE" ||
@@ -1948,6 +2032,7 @@ async function processBoundTask(
       eventType === "scheduled" ||
       (conversationId?.startsWith("scheduled_") ?? false);
     if (
+      surfaceDefaults &&
       isSpacesSurfaceEvent &&
       effectiveTools &&
       typeof effectiveTools === "object" &&
@@ -1996,12 +2081,43 @@ async function processBoundTask(
       forcedCustomSlugs: [...forcedTaskCommandTools],
     });
     const {
-      tools: customToolDefs,
       getAttachments,
       getPendingQuestions,
       getPendingActions: getCustomPendingActions,
       getPendingResponses,
     } = customToolsResult;
+
+    const isScheduledRun =
+      eventType === "scheduled_job" ||
+      (conversationId?.startsWith("scheduled_") ?? false);
+    // Read-only routing (sbx-git): scheduled / automation / proactivity runs are diverted to
+    // the SHARED read-only sbx-git sandbox (see sandboxRepoSetup → resolveSbxGit),
+    // so they must not carry mutating sandbox tools. Strip them here as the
+    // tool-level half of read-only enforcement (the sbx-git pod also mounts
+    // repos read-only). A rare automation that genuinely needs to write/run can
+    // opt out with agentConfig.allowWriteInReadOnlyJob.
+    const isReadOnlyJob =
+      eventType === "automation" || eventType === "scheduled" || eventType === "proactivity" || isScheduledRun;
+    const allowWriteInReadOnlyJob = agentConfig?.["allowWriteInReadOnlyJob"] === true;
+    // forceReadOnlySandbox: per-agent opt-in to the read-only sbx-git path for ALL
+    // runs (reviewer agents). It wins over allowWriteInReadOnlyJob — explicit
+    // read-only intent — and applies even to interactive (non-job) runs.
+    const forceReadOnlySandbox = agentConfig?.["forceReadOnlySandbox"] === true;
+
+    // Apply the same selection before building the catalog and subagent palettes (including UI tester).
+    const restrictedMode = isPlanMode || isDailyBrief || isProactivity;
+    const readOnlyJob = isReadOnlyJob && !allowWriteInReadOnlyJob;
+    const pinnedProfile = readOnlyJob && !forceReadOnlySandbox && !restrictedMode && meta["sandboxRepo"]
+      ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
+      : undefined;
+    const readOnlySandbox = readsSandboxOnly({ restricted: restrictedMode, forced: forceReadOnlySandbox, readOnlyJob, pinnedProfile });
+    // The authoritative half of the app limits: claw-auth strips the slugs from tools.custom at
+    // dispatch, but an agent with no tools config gets every tool.
+    const startedBy = {
+      scheduled: isScheduledRun,
+      artifactApp: eventType === "artifact_app" || (conversationId?.startsWith("app_") ?? false),
+    };
+    const customToolDefs = withoutSelfStarting(startedBy, sandboxToolsFor(readOnlySandbox, customToolsResult.tools));
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
@@ -2202,18 +2318,16 @@ async function processBoundTask(
      *  loadable on demand and must never be always-active. */
     const paletteAdmittedNames = new Set<string>();
 
-    const uiTesterSandboxTools = customToolDefs.filter(
-      (t) => (t as { source?: string }).source === "custom:sandbox" && UI_TESTER_SANDBOX_TOOL_NAMES.has(t.name),
-    );
+    const uiTesterSandboxTools = uiTesterSandboxToolsOf(customToolDefs);
     const uiTesterTools =
       !fastModeEnabled &&
       ((toolsConfigEarly?.subagents ?? []).includes("ui-tester") ||
         (experiment ? (resolveLoop(experiment).subagents ?? []).includes("ui-tester") : false)) &&
-      uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      uiTesterSandboxTools.length > 0
         ? buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files") })
         : [];
     const clonedUiTesterTools: Record<string, ToolDefinition[]> =
-      !fastModeEnabled && uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      !fastModeEnabled && uiTesterSandboxTools.length > 0
         ? Object.fromEntries(
             (customSubagents ?? [])
               .filter((c) => (c.tools.custom ?? []).includes("ui-test-variations"))
@@ -2255,6 +2369,7 @@ async function processBoundTask(
               ...(agentSlug ? { agentSlug } : {}),
               ...(userId ? { userId } : {}),
             },
+            sessionKey: () => sessionKey,
             // Propagate the cancel signal so any in-flight subagent session
             // (sandbox, spaces, bitbucket, ...) disposes itself when the user
             // hits Stop, instead of running for its full duration and orphaning
@@ -2350,16 +2465,13 @@ async function processBoundTask(
       const allowedSubagents = new Set(cfg.subagents ?? []);
       const allowedDirect = cfg.direct ?? [];
       const allowedCustom = expandCustomSelection(cfg.custom);
-      const allowedGatewayServices = new Set(cfg.gateway ?? []);
       return tools.filter((t) => {
         if (sets.subagentTools.some((s) => s.name === t.name)) {
           return allowedSubagents.has(t.name);
         }
         if (sets.directTools.some((d) => d.name === t.name)) {
-          const serviceName = (t as { serviceName?: string }).serviceName;
           const selectionKey = (t as { selectionKey?: string }).selectionKey;
           return selectedAsDirect(t, allowedDirect) ||
-            (serviceName ? allowedGatewayServices.has(serviceName) : false) ||
             (selectionKey ? allowedCustom.has(selectionKey) : false);
         }
         if (sets.customTools.some((c) => c.name === t.name)) {
@@ -2369,9 +2481,9 @@ async function processBoundTask(
       });
     };
 
-    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's.
+    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's; its tool calls are its own too.
     const buildNestedRunner = (): NestedAgentRunner => (args) =>
-      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => runNested(args));
+      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => withOwnToolCalls(() => runNested(args)));
     const runNested: NestedAgentRunner = async ({ spec, question, childGovernor, toolCallId, followUpId, signal, onProgress }) => {
       const calleeSessionToken = currentRunSessionToken() ?? sessionToken;
       const label = spec.progressLabels?.[0] ?? `Delegating to ${spec.name}...`;
@@ -2381,6 +2493,7 @@ async function processBoundTask(
       // granted unless the callee itself is an orchestrator.
       const calleeToolsConfig = resolveAgentToolsConfig(calleeConfig, spec.delegationTier ?? "standard");
       const calleeMeta: Record<string, string> = { userId };
+      if (readOnlySandbox || calleeConfig["forceReadOnlySandbox"] === true) calleeMeta["forceReadOnlySandbox"] = "true";
       if (userName) calleeMeta["userName"] = userName;
       if (userEmail) calleeMeta["userEmail"] = userEmail;
       calleeMeta["agentSlug"] = spec.slug;
@@ -2417,6 +2530,8 @@ async function processBoundTask(
           emitUiWidget: emitUiWidgetForCustom,
         });
         calleePendingActions.push(calleeCustom.getPendingActions);
+        // Creation and one-shot commands can start without a session.
+        const calleeCustomTools = withoutSelfStarting(startedBy, sandboxToolsFor(calleeMeta["forceReadOnlySandbox"] === "true", calleeCustom.tools));
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -2430,9 +2545,11 @@ async function processBoundTask(
         const calleeNestedInvocations: ToolInvocation[] = [];
         const calleeNestedLlmCalls: LlmCallStat[] = [];
         const calleeDebugHandle: import("../subagent-tools.js").ParentDebugHandle = {};
+        /** Set by runCallee, once the call has its handle. */
+        let calleeSessionKey: string | undefined;
         const calleeSubagents = buildSubagentTools(
           calleeGroups,
-          calleeCustom.tools,
+          calleeCustomTools,
           undefined,
           undefined,
           {
@@ -2459,6 +2576,7 @@ async function processBoundTask(
               agentSlug: spec.slug,
               userId,
             },
+            sessionKey: () => calleeSessionKey,
             ...(signal ? { abortSignal: signal } : {}),
             parentDebug: calleeDebugHandle,
           },
@@ -2466,7 +2584,7 @@ async function processBoundTask(
           spec.customSubagents as import("../subagent-tools.js").CustomSubagentSpec[] | undefined,
           calleeDirectPickSuffixes,
         );
-        const calleeParentHoistedTools = calleeCustom.tools.filter((t) => {
+        const calleeParentHoistedTools = calleeCustomTools.filter((t) => {
           const src = (t as { source?: string }).source ?? "";
           return src === "custom:sandbox" && t.name !== "sandbox-destroy";
         });
@@ -2480,7 +2598,7 @@ async function processBoundTask(
         calleePalette = applyAgentToolFilter(calleePalette, calleeToolsConfig, {
           subagentTools: calleeSubagents.subagentTools,
           directTools: calleeSubagents.directTools,
-          customTools: calleeCustom.tools,
+          customTools: calleeCustomTools,
         });
         const beforeReadOnly = calleePalette.length;
         calleePalette = calleePalette.filter((tool) => !isWriteTool(tool, calleeGroups));
@@ -2501,7 +2619,7 @@ async function processBoundTask(
         const parentStoreKey =
           parentDebugHandle.storeKey ??
           (conversationId ? buildSandboxStoreKey(userId, conversationId, agentSlug) : undefined);
-        const calleeSessionId = `${sessionId}-a2a-${toolCallId}`;
+        const calleeSessionId = `${sessionId}-a2a-${distinctRunToken(toolCallId)}`;
         const calleeRunId = childRunIdFor(Date.now(), spec.slug, toolCallId);
         const calleeChildRun = parentStoreKey
           ? {
@@ -2535,6 +2653,7 @@ async function processBoundTask(
         const calleeStartedAt = Date.now();
         const runCallee = async (handle: string) => {
           const chatConversationId = `a2a_${handle}`;
+          calleeSessionKey = buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId;
           await reportDelegatedRunStart({
             sessionId: calleeSessionId,
             userId,
@@ -2556,7 +2675,7 @@ async function processBoundTask(
             provider: spec.provider,
             providerConfig,
             progressUrl: undefined,
-            conversationId: buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId,
+            conversationId: calleeSessionKey,
             sessionId: calleeSessionId,
             skills: spec.skills,
             abortSignal: signal,
@@ -2661,8 +2780,8 @@ async function processBoundTask(
       // Orchestrator-tier runs fan a multi-part request out to one specialist
       // per part; serializing them would make the wait the SUM of the callees
       // instead of the slowest, which is the whole point of routing. Standard
-      // callers keep the concurrency-1 mutex. Budget + depth cap still bound it.
-      ...(delegationMode === "orchestrator" ? { concurrency: Number.POSITIVE_INFINITY } : {}),
+      // callers keep the concurrency-1 mutex.
+      ...(delegationMode === "orchestrator" ? { concurrency: A2A_DEFAULTS.CONCURRENCY_ORCHESTRATOR } : {}),
       onEvent: (ev) => {
         log(`A2A ${ev.kind}: ${ev.caller} -> ${ev.callee}${ev.reason ? ` (${ev.reason})` : ""}`);
         if (ev.kind === "requested" || ev.kind === "queued" || ev.kind === "started") {
@@ -2770,8 +2889,6 @@ async function processBoundTask(
       const allowedSubagents = new Set(toolsConfigEarly.subagents ?? []);
       const allowedDirect = toolsConfigEarly.direct ?? [];
       const allowedCustom = expandCustomSelection(toolsConfigEarly.custom);
-      const allowedGatewayServices = new Set(toolsConfigEarly.gateway ?? []);
-
 
       const grantedByConfig = (t: (typeof allTools)[number]): boolean => {
         if (subagentTools.some((s) => s.name === t.name))
@@ -2790,11 +2907,6 @@ async function processBoundTask(
           // accidentally grant tools from server B that share a bare name.
           const toolSelectionKey = (t as { selectionKey?: string }).selectionKey;
           const isDirectPick = matchesDirectPick(t, allowedDirect);
-          // Gateway tools are exposed as direct tools; keep them when their
-          // service name (e.g. "mettle") is selected in tools.gateway.
-          // Use stable serviceName metadata instead of mutable display label.
-          const toolServiceName = (t as { serviceName?: string }).serviceName;
-          const isGatewayPick = toolServiceName ? allowedGatewayServices.has(toolServiceName) : false;
           // Some claw-auth-executed direct tools are catalogued under "System
           // Tools" (source custom:*), so the user selects them by slug into
           // tools.custom rather than by name into tools.direct (e.g. webfetch).
@@ -2802,7 +2914,7 @@ async function processBoundTask(
           // in the MCP service through the data plane while the picker shows it
           // as a System Tool. See xyne-claw-shared mcp/webfetch-tools.ts.
           const isCustomPick = toolSelectionKey ? allowedCustom.has(toolSelectionKey) : false;
-          return isDirectPick || isGatewayPick || isCustomPick;
+          return isDirectPick || isCustomPick;
         }
         if (customToolDefs.some((c) => c.name === t.name)) {
           // Slash-command contracts own their minimum palette. Keep these
@@ -2862,6 +2974,10 @@ async function processBoundTask(
       });
       const granted = allTools.filter(grantedByConfig).length;
 
+      // The brain's build tools belong to the Brain agent alone (they write the person's brain without
+      // an approval card): any other agent's run never gets them, whatever its tool config says.
+      if (agentSlug !== BRAIN_BUILD_AGENT_SLUG) allTools = allTools.filter((t) => !isBrainBuildTool(t.name));
+
       log(
         `Agent tools config applied: ${allTools.length} tools after filtering` +
         (paletteMode === "off" ? "" : ` (open palette "${paletteMode}" admitted ${allTools.length - granted} beyond the grant, of ${before} offered)`),
@@ -2887,9 +3003,7 @@ async function processBoundTask(
     // overrides the per-agent `tools.custom` gate above: any agent gets them on
     // a direct run without needing config, and no agent gets them on a
     // scheduled/automation run. Uses the tool objects from remainingCustomTools
-    // (already ctx-threaded by loadCustomTools). Mirrors the isScheduledRun /
-    // isReadOnlyJob logic computed later — inlined here because tool assembly
-    // runs before it.
+    // (already ctx-threaded by loadCustomTools).
     const planGate = await planGateDecision;
     const planToolsDefaultOn = planGateEligible && (planGate?.plan ?? true);
     if (!planTrackingEnabled) log("[plan] planTracking=false — todo tools and primer suppressed");
@@ -3020,7 +3134,6 @@ async function processBoundTask(
         ? { ...(agentConfig ?? {}), ...taskCommand.agentConfigOverlay }
         : agentConfig,
     );
-    const structuredOutputRef: StructuredOutputRef = {};
     const structuredOutputActive = !!outputFormat && !isPlanMode && !isDailyBrief;
     requiresStructuredDelivery = structuredOutputActive;
     if (structuredOutputActive && outputFormat) {
@@ -3039,8 +3152,6 @@ async function processBoundTask(
     // casual chat (rhetorical questions, no verifiable deliverable), so the
     // GLOBAL default skips Twin agents; an explicit per-agent `true` still
     // honors them. Always yields to structured output (it owns delivery).
-    const replyFormat = parseReplyFormat(agentConfig?.["replyFormat"]);
-    if (replyFormat) log(`replyFormat enabled — ≤${replyFormat.maxSections} sections of ≤${replyFormat.maxWords} words`);
     const verifyAllDefault =
       (process.env["RESPONSE_VERIFY_ALL"] ?? "off").toLowerCase() === "on";
     const verifyCfg = agentConfig?.["verifyResponses"] as boolean | undefined;
@@ -3052,7 +3163,6 @@ async function processBoundTask(
     // normally and are untouched. verifyResponses is forced off here so we never
     // stack two terminal delivery tools. (isTwinMentionFlow is computed with the
     // plan-tools gate above.)
-    const twinDeliverRef: TwinDeliverRef = {};
     if (isTwinMentionFlow && agentSlug) {
       // No candidate list injected: the Twin discovers channel/thread/user ids
       // itself via its Spaces tools (Vespa search + psql) and passes them to
@@ -3080,7 +3190,6 @@ async function processBoundTask(
           evidenceRef,
           agentSlug,
           ...(verifyResponseCriteria ? { criteria: verifyResponseCriteria } : {}),
-          ...(replyFormat ? { replyFormat } : {}),
         }),
       );
       log(
@@ -3129,94 +3238,12 @@ async function processBoundTask(
       log("suggestGoal enabled — injected suggest-goal tool");
     }
 
-    // A scheduled run must NEVER see the schedule-task tool. Without this,
-    // agents whose task text implies recurrence ("hourly PR report") re-arm
-    // themselves every run — a chain of once-jobs that user deletion can't
-    // kill because the in-flight run respawns the next link (prod 2026-06-11:
-    // doctor-agent re-created its job 90s after a mass-delete). Agents also
-    // abused delayMs=0 "scheduled" jobs as a post-to-channel hack, spawning
-    // 1-3 extra jobs + full agent runs per report. Recurrence belongs to the
-    // ONE originating cron/once job; only interactive runs may create jobs.
-    const isScheduledRun =
-      eventType === "scheduled_job" ||
-      (conversationId?.startsWith("scheduled_") ?? false);
-    if (isScheduledRun) {
-      const before = allTools.length;
-      allTools = allTools.filter((t) => t.name !== "schedule-task");
-      if (allTools.length !== before) {
-        log("Scheduled run — schedule-task tool removed (self-scheduling ban)");
-      }
-    }
-
-    // An artifact app must NEVER be able to build another artifact app. Left
-    // alone, an app that asks its agent to "make me a dashboard for this" gets
-    // one, whose agent can be asked again — the same unbounded self-replication
-    // the schedule-task ban above exists to stop, with the same inability to
-    // kill it from the outside once a chain is in flight. Apps also lose
-    // schedule-task, so one cannot arm a cron that keeps invoking agents after
-    // the user has closed and forgotten it.
-    //
-    // This filter is the AUTHORITATIVE half of the guard. claw-auth also strips
-    // both slugs from tools.custom at dispatch, but that alone is not enough:
-    // an agent with no tools config gets every tool by default, so there would
-    // be nothing there to filter.
-    const isArtifactAppRun =
-      eventType === "artifact_app" || (conversationId?.startsWith("app_") ?? false);
-    if (isArtifactAppRun) {
-      const before = allTools.length;
-      // The app tools go with create-app: an app-invoked run acts as the viewer,
-      // so leaving them in would let an app read, rewrite or publish apps —
-      // including itself — on whoever opens it.
-      allTools = allTools.filter(
-        (t) =>
-          t.name !== "create-app" &&
-          t.name !== "read-app-file" &&
-          t.name !== "publish-app" &&
-          t.name !== "schedule-task",
-      );
-      if (allTools.length !== before) {
-        log(
-          "Artifact-app run — create-app + read-app-file + publish-app + schedule-task removed (self-replication ban)",
-        );
-      }
-    }
-
-    // Read-only routing (sbx-git): scheduled / automation / proactivity runs are diverted to
-    // the SHARED read-only sbx-git sandbox (see sandboxRepoSetup → resolveSbxGit),
-    // so they must not carry mutating sandbox tools. Strip them here as the
-    // tool-level half of read-only enforcement (the sbx-git pod also mounts
-    // repos read-only). A rare automation that genuinely needs to write/run can
-    // opt out with agentConfig.allowWriteInReadOnlyJob.
-    const isReadOnlyJob =
-      eventType === "automation" || eventType === "scheduled" || eventType === "proactivity" || isScheduledRun;
-    const allowWriteInReadOnlyJob = agentConfig?.["allowWriteInReadOnlyJob"] === true;
-    // forceReadOnlySandbox: per-agent opt-in to the read-only sbx-git path for ALL
-    // runs (reviewer agents). It wins over allowWriteInReadOnlyJob — explicit
-    // read-only intent — and applies even to interactive (non-job) runs.
-    const forceReadOnlySandbox = agentConfig?.["forceReadOnlySandbox"] === true;
-
     // Default off. Read once here so the palette filter and the search tool's
     // wording stay in sync.
     const openPaletteEnabled = openPaletteMode(agentConfig) !== "off";
-    if (forceReadOnlySandbox || (isReadOnlyJob && !allowWriteInReadOnlyJob)) {
-      // Keep in sync with SBX_GIT.disabledTools (xyne-claw-shared/.../repo-configs.ts).
-      const RO_DISABLED = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
-      const pinnedProfile = meta["sandboxRepo"]
-        ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
-        : undefined;
-      if (!forceReadOnlySandbox && pinnedProfile && !pinnedProfile.repoUrl) {
-        RO_DISABLED.delete("sandbox-create");
-        RO_DISABLED.delete("sandbox-destroy");
-        RO_DISABLED.delete("sandbox-run");
-        RO_DISABLED.delete("sandbox-run-detached");
-        RO_DISABLED.delete("sandbox-write-file");
-        RO_DISABLED.delete("write");
-      }
+    if (readOnlySandbox) {
       const before = allTools.length;
-      allTools = allTools.filter((t) => !RO_DISABLED.has(t.name));
+      allTools = sandboxToolsFor(readOnlySandbox, allTools);
       if (allTools.length !== before) {
         log(`Read-only ${eventType ?? "scheduled"} run — stripped ${before - allTools.length} mutating sandbox tool(s) (sbx-git read-only)`);
       }
@@ -3228,15 +3255,11 @@ async function processBoundTask(
     // approves. The terminal propose-plan tool (not a write tool) always
     // survives. Applies ONLY when isPlanMode — auto runs are untouched.
     if (isPlanMode) {
-      const RO_PLAN = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforePlan = allTools.length;
       allTools = allTools.filter(
         (t) =>
           t.name === PROPOSE_PLAN_TOOL_NAME ||
-          (!isWriteTool(t, allGroups) && !RO_PLAN.has(t.name)),
+          !isWriteTool(t, allGroups),
       );
       if (allTools.length !== beforePlan) {
         log(`Plan mode read-only — stripped ${beforePlan - allTools.length} write/mutating tool(s)`);
@@ -3251,15 +3274,11 @@ async function processBoundTask(
     // covers the interactive regenerate path, which is NOT a scheduled read-only
     // run and so wouldn't otherwise be stripped. Applies ONLY when isDailyBrief.
     if (isDailyBrief) {
-      const RO_BRIEF = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforeBrief = allTools.length;
       allTools = allTools.filter(
         (t) =>
           t.name === EMIT_BRIEF_TOOL_NAME ||
-          (!isWriteTool(t, allGroups) && !RO_BRIEF.has(t.name)),
+          !isWriteTool(t, allGroups),
       );
       if (allTools.length !== beforeBrief) {
         log(`Daily brief read-only — stripped ${beforeBrief - allTools.length} write/mutating tool(s) (read tools + subagents kept)`);
@@ -3267,12 +3286,8 @@ async function processBoundTask(
     }
 
     if (isProactivity) {
-      const RO_PROACTIVE = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforeProactive = allTools.length;
-      allTools = allTools.filter((t) => !isWriteTool(t, allGroups) && !RO_PROACTIVE.has(t.name));
+      allTools = allTools.filter((t) => !isWriteTool(t, allGroups));
       if (allTools.length !== beforeProactive) {
         log(`Proactivity read-only — stripped ${beforeProactive - allTools.length} write/mutating tool(s)`);
       }
@@ -3649,6 +3664,19 @@ async function processBoundTask(
       return customList.some((s) => s.startsWith("sandbox-"));
     })();
     if (sandboxEnabledForPrompt) {
+      // Pinned repo config (agent.config.sandboxRepo). When set, the runtime
+      // forces sandbox-repo-setup onto this repo — the LLM gets workdir + port
+      // map so it doesn't guess `/home/user/` paths.
+      const pinnedRepoName =
+        (agentConfig?.["sandboxRepo"] as string | undefined) ?? undefined;
+      const pinnedRepo = pinnedRepoName
+        ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
+          (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
+        : undefined;
+      const customProfile = pinnedRepo && !getsSandbox(pinnedRepo);
+      // Asked only when the pinned sandbox has a repository to push to.
+      const push = pinnedRepo?.repoUrl && !customProfile ? await requireRun().push.get() : undefined;
+      const noPush = customProfile ? CUSTOM_PROFILE_NOTE : push && !push.mayPush ? fetchOnlyNote(push) : undefined;
       const sandboxLines: string[] = [
         "## Sandbox usage",
         "READ vs WRITE — this matters. For read-first repos (e.g. xyne-spaces) `sandbox-repo-setup` DEFAULTS to an instant READ-ONLY git sandbox (no wait): use it for reading, grepping, and inspecting code / PR review — which is almost everything. Only call `sandbox-repo-setup` with `write:true` when you must actually EDIT files, build, run tests, or commit — that claims a short-lived, auto-expiring writable dev sandbox. Do NOT request write just to look at code; default to read and escalate to write only when you're about to change something.",
@@ -3656,8 +3684,10 @@ async function processBoundTask(
         "- To send a file BACK to the user, you MUST call `sandbox-deliver-files` with the path(s). Returning file contents as text in your reply is NOT delivery — Spaces won't render it as an attachment.",
         "- Reuse a single sandbox session across many commands when possible. Avoid one-shot `sandbox-run` calls if you need to keep state.",
         "- For URLs of the form `http://localhost:<port>` (dashboard :5173, backend :3001) use `sandbox-pw-*` tools, NOT `sandbox-run` with inline Playwright. The browser inside the sandbox can reach those addresses.",
-        "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
-        "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
+        ...(noPush ? [`- ${noPush}`] : [
+          "- Opening PRs (any git host): make + commit your changes in the sandbox and `git push` the branch from there (the sandbox holds no git login: git goes through the git gateway, which adds the login for the repositories on this sandbox's list and refuses any other repository). Cut your branch as `" + branchPrefix(conversationId || sessionId) + "<short-name>` (its tag is this conversation's own): the gateway refuses a push to any other branch, and to any tag, unless the pinned repo below names other branches; don't retry a refused push under the same name. There is NO `gh`/`glab`/host CLI — do NOT try `gh pr create`. The push only creates the branch; to OPEN the PR, hand it to the subagent that MATCHES the repo's host: for a **GitHub** repo use the **github** subagent's `create_pull_request` (`head`=<your branch>, `base`=<default branch>); for a **Bitbucket** repo use the **bitbucket** subagent's `create_pull_request` (`workspace`=<project key, e.g. XYNE>, `repository`=<repo slug>, `source_branch`=<your branch>, `destination_branch`=<default branch>). Do NOT use the github subagent for a Bitbucket repo (or vice-versa) — it hits the wrong API and fails. Only fall back to giving the user a compare URL if `create_pull_request` actually returns an error — and report that real error.",
+          "- NEVER claim a branch was pushed or a PR was opened from memory. Verify first: a push is only real if `git ls-remote --heads origin <branch>` shows the ref (or `git push` printed the upstream-tracking/'new branch' line). State exactly what the command returned — do not narrate a success or a failure you did not observe.",
+        ]),
       ];
       // Surface an active session for this conversation so the agent reuses
       // it instead of cold-starting. Only repo-template sessions are worth
@@ -3668,13 +3698,15 @@ async function processBoundTask(
           conversationId,
           agentSlug,
         );
-        const existing = storeKey ? getSandboxSession(storeKey) : undefined;
+        const existing = storeKey ? await getSandboxSession(storeKey, requireRun()) : undefined;
         const isRepoTemplate =
           !!existing &&
           (existing.id.includes("agent-workspace") ||
             existing.id.includes("docker-dev"));
-        if (existing && isRepoTemplate) {
-          const alive = await probeSession(existing, storeKey).catch(
+        // a run that may push sets up its own instead of a fetch-only one made for someone who may not
+        const usable = !existing || !isLimitedSandbox(existing) || push?.mayPush !== true;
+        if (existing && isRepoTemplate && usable) {
+          const alive = await probeSession(existing).catch(
             () => false,
           );
           if (alive) {
@@ -3685,16 +3717,7 @@ async function processBoundTask(
           }
         }
       }
-      // Pinned repo config (agent.config.sandboxRepo). When set, the runtime
-      // forces sandbox-repo-setup onto this repo — the LLM gets workdir + port
-      // map so it doesn't guess `/home/user/` paths.
-      const pinnedRepoName =
-        (agentConfig?.["sandboxRepo"] as string | undefined) ?? undefined;
-      const pinnedRepo = pinnedRepoName
-        ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
-          (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
-        : undefined;
-      if (pinnedRepoName && pinnedRepo) {
+      if (pinnedRepoName && pinnedRepo && !customProfile) {
         const installPkgs = pinnedRepo.steps
           .filter(
             (
@@ -3717,11 +3740,11 @@ async function processBoundTask(
           // No-repo profile (e.g. "Browser (no repo)") — no clone, no dev
           // servers. The sandbox is a browser-only environment.
           sandboxLines.push(
-            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP + noVNC), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
+            `- Pinned sandbox: **${pinnedRepoName}** — a browser-only sandbox (headless chromium + CDP), NO repository and NO dev servers. Use the \`sandbox-pw-*\` tools for web automation; do not expect a repo at \`${pinnedRepo.workDir}\`.`,
           );
         } else {
           sandboxLines.push(
-            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${pushBranchesNote(pinnedRepo, branchPrefix(conversationId || sessionId))}` +
+            `- Pinned repo: **${pinnedRepoName}** — repo \`${cleanRepoAddress(pinnedRepo.repoUrl)}\`, default branch \`${pinnedRepo.defaultBranch}\`, workdir in VM \`${pinnedRepo.workDir}\`. ${noPush ? "This run only fetches it." : pushBranchesNote(DEFAULT_REPO_CONFIGS[pinnedRepoName] ?? pinnedRepo, branchPrefix(conversationId || sessionId))}` +
               (setupLines.length > 0
                 ? `\n  \`sandbox-repo-setup\` auto-runs:\n${setupLines.join("\n")}`
                 : "") +
@@ -3807,7 +3830,7 @@ async function processBoundTask(
       const retrieveStartedAt = Date.now();
       const scope = answerScopeFrom(agentConfig);
       const { block, sections } =
-        renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId }) ??
+        (await renderProvidedAnswerContext({ agentConfig, scope, askerName: userName, progressUrl, sessionId })) ??
         (await buildAnswerContext({
           query: task,
           scope,
@@ -3820,14 +3843,6 @@ async function processBoundTask(
       log(`[answer-context] scope=${scope} sources=${sections.length} chars=${block.length} in ${Date.now() - retrieveStartedAt}ms`);
     }
 
-    // Key sessions by user + conversationId + agentSlug so each caller gets an isolated sandbox per thread.
-    // Branching: when claw-auth has cloned the source session to a sibling
-    // `piSessionConversationId`, use THAT as the storage key — the DB
-    // `conversationId` stays the same (single logical chat) but the PI
-    // session JSONL file lives at the branched dir.
-    const sessionConversationId = piSessionConversationId ?? conversationId;
-    const sessionKey =
-      buildSandboxStoreKey(userId, sessionConversationId, agentSlug) ?? sessionConversationId;
     const runtimeProvider = parentProviderConfig ? provider : undefined;
     const providerConfig = parentProviderConfig;
     // Convert image attachments to ImageContent format for the LLM, then
@@ -4099,12 +4114,11 @@ async function processBoundTask(
         // this ref so the tool can check drafts against gathered tool results.
         ...(verifyResponses ? { verifyResponsesRef: evidenceRef } : {}),
         citationReflection: answerFromContext ? false : citationReflection,
-        replyFormat,
         autoToolCitations,
         // Thread invocations (Spaces/Slack replies — channelId present) keep a
         // clean posted reply = the last 2 assistant turns; ask-ai and every other
         // surface keep ALL turns so the stored answer matches the streamed one.
-        finalAnswerMaxTurns: channelId ? (optEnabled("interim_messages") ? 1 : 2) : undefined,
+        finalAnswerMaxTurns: channelId ? 2 : undefined,
         ...(isRegenerate ? { isRegenerate: true } : {}),
         backgroundRegistry: childTaskRegistry,
         parentDebug: parentDebugHandle,
@@ -4113,6 +4127,8 @@ async function processBoundTask(
         ...(catalogActive ? { fastToolController } : {}),
         ...(catalogActive ? { fastMaxActiveTools: fastModeLoadedToolBudget } : {}),
         ...(resumedFromHandoff === true ? { resumedFromHandoff: true } : {}),
+        stoppedTasks: execution?.stoppedTasks,
+        runMark,
         handoff: handoffControl,
         gracefulInterrupt: {
           isRequested: () => activeRuns.get(sessionId)?.gracefulInterruptRequested === true,
@@ -4279,7 +4295,11 @@ async function processBoundTask(
         // already been produced, and tearing down the run must not cancel
         // suggestions for it. The generator enforces its own timeout. The
         // data-plane run stays open until it's done: the call goes through it.
-        followUpPromise = startFollowUpGeneration(undefined);
+        // Sealed inside the hold: the suggestions reach claw-auth as markers.
+        followUpPromise = startFollowUpGeneration(undefined).then(async (settled) => ({
+          ...settled,
+          generation: { ...settled.generation, suggestions: await sealReplyTexts(settled.generation.suggestions) },
+        }));
         holdDataPlaneRun(followUpPromise);
       } else {
         inlineFollowUps = await startFollowUpGeneration(abortSignal);
@@ -4302,7 +4322,7 @@ async function processBoundTask(
               : "parallel_pending";
     let generatedFollowUpCount = 0;
     if (inlineFollowUps) {
-      const { suggestions } = inlineFollowUps.generation;
+      const suggestions = await sealReplyTexts(inlineFollowUps.generation.suggestions);
       generatedFollowUpCount = suggestions.length;
       const followUpQuestion = asFollowUpPendingQuestion(suggestions);
       pendingQuestions.push(followUpQuestion);
@@ -4340,11 +4360,9 @@ async function processBoundTask(
           conversationMessageCount: followUpConversationHistory.length,
           agentContextProvided: Boolean(followUpAgentContext),
           agentContextName: followUpAgentContext?.name,
-          agentContextDescription: followUpAgentContext?.description,
           generationSource: inlineFollowUps?.generation.source,
           generationModel: inlineFollowUps?.generation.model,
           failureCode: inlineFollowUps?.generation.failureCode,
-          failureMessage: inlineFollowUps?.generation.failureMessage,
           httpStatus: inlineFollowUps?.generation.httpStatus,
         },
         result: `Follow-up generation ${followUpOutcome}.`,
@@ -4388,9 +4406,6 @@ async function processBoundTask(
     callbackModel = completedModel;
 
     // Flatten: parent's top-level tools + nested MCP tools run inside subagents.
-    // Chain conditions evaluate against this combined list so users can match
-    // on specific inner tools (Bitbucket__create_pull_request) in addition to
-    // subagent wrappers (bitbucket).
     const combinedToolsUsed = [...result.toolsUsed, ...subagentInnerTools];
     if (nestedInvocations.length > 0) {
       result.toolInvocations.push(...nestedInvocations);
@@ -4576,6 +4591,7 @@ async function processBoundTask(
         JSON.stringify({
           idempotencyKey: idempotencyKey ?? sessionId,
           sessionId,
+          ...markerRun({ userId, conversationId, agentSlug }),
           status: "completed",
           completedAt: new Date().toISOString(),
           result: callbackResultText,
@@ -4663,7 +4679,7 @@ async function processBoundTask(
       result: callbackResultText,
       ...(emptyReason ? { emptyReason } : {}),
       ...(emptyReasonDetail ? { emptyReasonDetail } : {}),
-      // Raw JSON for machine consumers (chain-workflows/triggers). Present only
+      // Raw JSON for machine consumers. Present only
       // for type "json" structured output; the chat `result` above may be the
       // template-rendered markdown instead.
       ...(structuredOutputPayload !== undefined
@@ -4700,7 +4716,7 @@ async function processBoundTask(
       ...(resultAttachments.length > 0
         ? { attachments: resultAttachments }
         : {}),
-      ...(pendingQuestions.length > 0 ? { pendingQuestions } : {}),
+      ...(pendingQuestions.length > 0 ? { pendingQuestions: await sealReplyTexts(pendingQuestions, QUESTION_TEXT_KEYS) } : {}),
       ...(dedupedPendingActions.length > 0 ? { pendingActions: dedupedPendingActions } : {}),
       ...(pendingResponses.length > 0 ? { pendingResponses } : {}),
       ...(pendingGoalSuggestion ? { pendingGoalSuggestion } : {}),
@@ -4708,7 +4724,7 @@ async function processBoundTask(
       // the run finished cleanly with a plan proposed, carry it here too.
       // claw-auth's /webhook/result posts the plan card and (if trivial)
       // auto-continues into the auto-mode execution turn.
-      ...(proposePlanRef.value ? { pendingPlan: proposePlanRef.value } : {}),
+      ...(proposePlanRef.value ? { pendingPlan: await sealReplyTexts(proposePlanRef.value, PLAN_TEXT_KEYS) } : {}),
       // Agent authoring: propose-agent normally aborts (→ catch branch below),
       // but if the run finished cleanly with a draft proposed, carry it here too.
       // claw-auth validates it, persists the AgentRequest and posts the agent card.
@@ -4754,11 +4770,9 @@ async function processBoundTask(
             conversationMessageCount: followUpConversationHistory.length,
             agentContextProvided: Boolean(followUpAgentContext),
             agentContextName: followUpAgentContext?.name,
-            agentContextDescription: followUpAgentContext?.description,
             generationSource: generation.source,
             generationModel: generation.model,
             failureCode: generation.failureCode,
-            failureMessage: generation.failureMessage,
             httpStatus: generation.httpStatus,
           });
           if (!delivered) {
@@ -4774,9 +4788,11 @@ async function processBoundTask(
   } catch (err) {
     if (err instanceof RunHandoffError) {
       if (execution?.hooks?.onDrainRequested) {
-        const decision = await execution.hooks.onDrainRequested();
+        const decision = await execution.hooks.onDrainRequested(err.begun, err.stoppedTasks);
         if (decision === "reschedule") {
           execution.outcome = "rescheduled";
+          const active = activeRuns.get(sessionId);
+          if (active) active.handedOver = true;
           log(`Run rescheduled for drain: ${sessionId} lastTurn=${err.lastTurn}`);
           return;
         }
@@ -4955,7 +4971,7 @@ async function processBoundTask(
         fastMode: fastModeForCallback,
         status: "completed",
         result: "",
-        pendingPlan: proposePlanRef.value,
+        pendingPlan: await sealReplyTexts(proposePlanRef.value, PLAN_TEXT_KEYS),
         ...abortFields,
         provider: callbackProvider,
         model: callbackModel,
@@ -5052,6 +5068,39 @@ async function processBoundTask(
           fastMode: fastModeForCallback,
           status: "completed",
           result: interruptSummary,
+          ...abortFields,
+          provider: callbackProvider,
+          model: callbackModel,
+        });
+        return;
+      }
+      const stoppedRun = activeRuns.get(sessionId);
+      if (stoppedRun?.drainCancelled && !stoppedRun.abandoned && !isUserCancel) {
+        // Cut at the end of the drain. What it holds is delivered with a note; otherwise it failed,
+        // which recovery may start again and the user is told of.
+        log(`Session stopped by the drain: ${sessionId}`);
+        const deliver = !requiresStructuredDelivery && mustFinish();
+        const card = describeAgentCardForReply(describeAgentRef.value, dedupedPendingActionsAtError);
+        const questions = customToolsResult?.getPendingQuestions() ?? [];
+        await sendCallback(callbackUrl, sessionToken, {
+          sessionId,
+          userId,
+          conversationId: conversationId ?? null,
+          agentSlug: agentSlug ?? null,
+          fastMode: fastModeForCallback,
+          ...(deliver
+            ? {
+                status: "completed",
+                result: [partialResult, DRAIN_CUT_NOTE].filter(Boolean).join("\n\n"),
+                ...(dedupedPendingActionsAtError.length > 0 ? { pendingActions: dedupedPendingActionsAtError } : {}),
+                ...(attachmentsAtError.length > 0 ? { attachments: attachmentsAtError } : {}),
+                ...(questions.length > 0 ? { pendingQuestions: await sealReplyTexts(questions, QUESTION_TEXT_KEYS) } : {}),
+                ...(card ? { pendingAgentCard: card } : {}),
+                ...(suggestConnectorsRef.value ? { pendingConnectorSuggestions: suggestConnectorsRef.value } : {}),
+                ...(suggestProvidersRef.value ? { pendingProviderSuggestions: suggestProvidersRef.value } : {}),
+                ...(pendingGoalSuggestion ? { pendingGoalSuggestion } : {}),
+              }
+            : { status: "failed", error: "run_interrupted: the service restarted before the run finished — please retry" }),
           ...abortFields,
           provider: callbackProvider,
           model: callbackModel,
@@ -5173,18 +5222,11 @@ async function processBoundTask(
     if (mcpCleanup) {
       await mcpCleanup().catch(() => {});
     }
-    if (!requestCwd) {
-      // Clean up ephemeral workspace. (Host-side git worktrees no longer
-      // exist — repo work happens in the sandbox.)
-      await deleteWorkspace(sessionId).catch(() => {});
-    } else if (stagedRecordingAbsPaths.length > 0) {
-      // Persistent cwd survives the run — remove the raw recordings we staged
-      // into it (the sandbox has its own copy once analysis ran).
-      const { unlink } = await import("node:fs/promises");
-      for (const p of stagedRecordingAbsPaths) {
-        await unlink(p).catch(() => {});
-      }
+    // The sandbox has its own copy once analysis ran.
+    if (recordingsDir) {
+      await rm(recordingsDir, { recursive: true, force: true }).catch(() => clog.warn(`[run] recordings of ${sessionId} not removed`));
     }
+    if (workspace) await releaseWorkspace(workspace.key, workspace);
     // Free the per-run plan/todo state (todo-write store) so it doesn't
     // accumulate across runs. No-op when the run never used todo-write.
     clearPlan(sessionId);
@@ -5338,33 +5380,6 @@ export async function sendCallback(
   return false;
 }
 
-// ── Chain judge endpoint (called by xyne-claw-auth webhook) ──────────────
-
-router.post("/chain-judge", requireClawAuthService, reportUndeclaredBodyKeys(chainJudgeSchema, "chain-judge"), validate({ body: chainJudgeSchema }), async (req, res: Response) => {
-  const {
-    agentResult,
-    sourceAgent,
-    targetAgent,
-    taskTemplate,
-    userQuery,
-    judgeContext,
-    toolInvocations,
-  } = req.body as ChainJudgeBody;
-
-  const decision = await judgeChainContinuation(
-    agentResult,
-    sourceAgent,
-    targetAgent,
-    taskTemplate,
-    userQuery,
-    judgeContext,
-    // Same values, two dialects: zod renders optionals as `T | undefined`,
-    // which exactOptionalPropertyTypes refuses against ChainJudgeToolInvocation.
-    toolInvocations as ChainJudgeToolInvocation[] | undefined,
-  );
-  res.json({ success: true, data: decision });
-});
-
 // ── Provider availability penny-drop (called by claw-auth's retry poller) ──
 // A run that died on provider capacity can't be retried blindly — claw-auth
 // polls this to learn whether the exact model+key is serving again. The keys
@@ -5453,12 +5468,11 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 // ── Routing card for agent proactivity (called by xyne-claw-auth) ────────
 
 router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBodyKeys(generateRoutingCardSchema, "generate-routing-card"), validate({ body: generateRoutingCardSchema }), async (req, res: Response) => {
-  const { name, description, systemPrompt, tools, skills, asked } = req.body as GenerateRoutingCardBody;
+  const { name, description, tools, skills, asked } = req.body as GenerateRoutingCardBody;
   try {
     const card = await generateRoutingCard({
       name,
       description: typeof description === "string" ? description : "",
-      systemPrompt,
       tools: Array.isArray(tools) ? tools.filter((t): t is string => typeof t === "string") : [],
       skills: Array.isArray(skills) ? skills.filter((k): k is string => typeof k === "string") : [],
       asked: Array.isArray(asked)

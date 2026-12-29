@@ -5,7 +5,7 @@ import { newConnectId, createConnectGroupForEntity, resolveCanvasConnectId, Conn
 import { PageAction, SdlcWikiPageStore, WikiScope, versionName } from '@/sdlc/wiki/SdlcWikiPageStore';
 import { Prisma, type Canvas } from '@prisma/client';
 import type { WrittenCanvas } from '@/utils/canvasContentWriter';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { CanvasVisibility, SDLC_HUB_ITEM_RELATION } from '@xyne/shared';
 import { randomUUID, createHash } from 'crypto';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';

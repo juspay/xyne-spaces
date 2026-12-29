@@ -18,6 +18,13 @@ vi.mock("../logger.js", () => ({
 }));
 // Runs as the twin's owner (lib/act-as.ts).
 vi.mock("../lib/act-as.js", () => ({ asPerson: mocks.asPerson }));
+vi.mock("../acl/principal.js", () => ({ currentPrincipal: () => ({ kind: "user", userId: "u", ids: ["u"], orgId: "o1" }), isPersonInOrg: () => true }));
+// The texts are the twin's owner's: sealed before they are stored ("" stays "").
+vi.mock("../lib/data-plane.js", () => ({
+  heldOwnerOfRun: async (row: unknown) => row,
+  sealHeld: async (_owner: unknown, texts: string[], reason: string) => texts.map((t) => (t ? `sealed:${reason}(${t})` : t)),
+}));
+const sealed = (t: string) => `sealed:held(${t})`;
 
 import { recordTwinApprovalOutcome, recordTwinApprovalPending } from "./twinResponseFeedback.js";
 
@@ -68,11 +75,11 @@ describe("recordTwinApprovalPending", () => {
         channelId: "ch",
         channelName: "n",
         sourceMessageId: "s1",
-        incomingTask: "x".repeat(2000),
+        incomingTask: sealed("x".repeat(2000)),
         deliveryAction: "react_and_reply",
         deliveryEmoji: "👍",
         destinationKind: "thread",
-        draftMessage: "m".repeat(4000),
+        draftMessage: sealed("m".repeat(4000)),
         status: "pending",
       },
     });
@@ -151,7 +158,7 @@ describe("recordTwinApprovalOutcome", () => {
 
   it("upserts with a full create payload; the update carries only the decision", async () => {
     await recordTwinApprovalOutcome(full, "accepted_edited", "f".repeat(4200));
-    const decided = { status: "accepted_edited", decidedAt: NOW, finalMessage: "f".repeat(4000) };
+    const decided = { status: "accepted_edited", decidedAt: NOW, finalMessage: sealed("f".repeat(4000)) };
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     expect(mocks.upsert.mock.calls[0]![0]).toStrictEqual({
@@ -163,11 +170,11 @@ describe("recordTwinApprovalOutcome", () => {
         channelId: "tch",
         channelName: "eng",
         sourceMessageId: "sm",
-        incomingTask: "t".repeat(2000),
+        incomingTask: sealed("t".repeat(2000)),
         deliveryAction: "react_and_reply",
         deliveryEmoji: "x",
         destinationKind: "origin_thread",
-        draftMessage: "d".repeat(4000),
+        draftMessage: sealed("d".repeat(4000)),
         ...decided,
       },
     });
@@ -198,10 +205,10 @@ describe("recordTwinApprovalOutcome", () => {
         userId: "u1",
         conversationId: "tc",
         deliveryAction: "react_and_reply",
-        draftMessage: "d".repeat(4000),
+        draftMessage: sealed("d".repeat(4000)),
         status: "accepted_edited",
         decidedAt: NOW,
-        finalMessage: "f".repeat(4000),
+        finalMessage: sealed("f".repeat(4000)),
       },
     });
     expect(mocks.info).toHaveBeenCalledWith("[twin-feedback] recorded outcome", {
@@ -219,7 +226,7 @@ describe("recordTwinApprovalOutcome", () => {
         userId: "u1",
         conversationId: "tc",
         deliveryAction: "reply",
-        draftMessage: "d".repeat(4000),
+        draftMessage: sealed("d".repeat(4000)),
         status: "declined",
         decidedAt: NOW,
       },

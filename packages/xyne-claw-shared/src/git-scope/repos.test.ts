@@ -1,14 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-
-// The built-in Bitbucket profiles take their host from the environment when the module loads.
-vi.hoisted(() => {
-  process.env["BITBUCKET_SSH_HOST"] ??= "ssh.bitbucket.example.net";
-});
+import { describe, expect, it } from "vitest";
 
 import { normalizeRepoUrl } from "../tools/sandbox/repo-url.js";
 import { REPO_CONFIGS } from "../tools/sandbox/repo-configs.js";
 import type { RepoSetupConfig } from "../tools/sandbox/tools.js";
-import { GitScopeError, gitScopeReposForProfile, isCanonicalGitScopeHost, isCanonicalGitScopeRepo, type GitScopeProfileRepos } from "./index.js";
+import { GitScopeError, gitScopePushEntriesForProfile, gitScopeReposForProfile, isCanonicalGitScopeHost, isCanonicalGitScopeRepo, type GitScopeProfileRepos } from "./index.js";
 
 
 const aux = (name: string, url: string) => ({ name, url, defaultBranch: "main", workDir: `/workspace/${name}` });
@@ -60,6 +55,12 @@ describe("gitScopeReposForProfile", () => {
     expect(gitScopeReposForProfile(config)).toEqual(["github.com/example-org/app", "github.com/example-org/tools"]);
   });
 
+  it("takes push branches only for a repository whose default branch is named", () => {
+    const profile = { repoUrl: "https://github.com/example-org/app", pushBranches: { "github.com/example-org/app": ["fix/*"] } };
+    expect(gitScopePushEntriesForProfile({ ...profile, defaultBranch: "dev" })).toEqual([{ repo: "github.com/example-org/app", access: "rw", push: ["fix/*"] }]);
+    for (const defaultBranch of [undefined, ""]) expect(() => gitScopePushEntriesForProfile({ ...profile, defaultBranch })).toThrow("defaultBranch");
+  });
+
   it("can list every built-in profile", () => {
     expect(Object.keys(REPO_CONFIGS).length).toBeGreaterThan(0);
     for (const [key, config] of Object.entries(REPO_CONFIGS)) {
@@ -76,7 +77,7 @@ describe("gitScopeReposForProfile", () => {
       ["a bare name", "app"],
       ["a host with one path segment", "https://github.com/example-org"],
       ["a local path", "file:///srv/git/app.git"],
-      ["an address without a host (a built-in Bitbucket profile when BITBUCKET_SSH_HOST is not set)", "ssh://git@/proj/service.git"],
+      ["an address without a host", "ssh://git@/proj/service.git"],
       ["free text", "not an address"],
       ["a space in the path", "https://github.com/example-org/app name"],
       ["a percent-encoded character", "https://github.com/example-org/app%20name"],

@@ -89,6 +89,11 @@ export async function usersByHandle(handle: string): Promise<UserHit[]> {
   });
 }
 
+/** The active user of this org member. */
+export async function usersByOrgMember(orgMemberId: string): Promise<UserHit[]> {
+  return db.user.findMany({ where: { status: 'ACTIVE', orgMemberId }, select: { id: true, name: true }, take: LIMIT });
+}
+
 /** Active user group by mention alias. */
 export async function groupsByAlias(alias: string): Promise<Array<{ id: string; name: string; alias: string | null }>> {
   const a = alias.trim();

@@ -20,6 +20,8 @@ import { Dialog } from "./ui/Dialog";
 import { SelectField } from "./ui/SelectField";
 import { TextField } from "./ui/TextField";
 import { useSnackbar } from "./ui/Snackbar";
+import { hasAnyMarker, openStoredTexts } from "../../lib/transit";
+import { SealedText } from "./DevicesCard";
 
 const NAME_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 
@@ -317,7 +319,7 @@ export function LoopCommandsPage() {
                     {r.mine && catalogue && (
                       <div className="flex justify-end gap-1.5">
                         {isSequence(r) && <Button size="sm" variant="ghost" onClick={() => navigate(`/v3/loop-commands/editor?id=${r.id}`)}>Open in editor</Button>}
-                        <Button size="sm" variant="ghost" onClick={() => { setError(null); setDraft(draftFrom(r, catalogue.templates)); }}>Edit</Button>
+                        <Button size="sm" variant="ghost" onClick={() => { setError(null); void openStoredTexts(r).then((o) => setDraft(draftFrom(o, catalogue.templates))); }}>Edit</Button>
                         <Button size="sm" variant="ghost" onClick={() => void publish(r, !r.published)}>{r.published ? "Unpublish" : "Publish"}</Button>
                         <button type="button" aria-label={`Delete ${r.command}`} onClick={() => void remove(r)} className="px-1 text-xyne-fg-muted hover:text-xyne-error-fg">
                           <TrashIcon size={15} />
@@ -417,12 +419,14 @@ export function LoopCommandsPage() {
               </div>
             )}
             {!t.composite && <>
+            <SealedText value={[draft.instruction, draft.judgeQuestion]} />
             <TextField
               label="Task instruction"
               hint="What every pass should do. The template adds the loop and exit rules for you."
               multiline
               rows={6}
-              value={draft.instruction}
+              value={hasAnyMarker(draft.instruction) ? "" : draft.instruction}
+              readOnly={hasAnyMarker(draft.instruction)}
               placeholder={t.example}
               onChange={(e) => u({ instruction: e.target.value })}
             />
@@ -430,7 +434,8 @@ export function LoopCommandsPage() {
               <TextField
                 label={t.question.label}
                 hint={t.question.retryWhen ? "After each pass xor asks this; 'yes' sends it back for another pass." : "After each pass xor asks this; 'no' sends it back for another pass."}
-                value={draft.judgeQuestion}
+                value={hasAnyMarker(draft.judgeQuestion) ? "" : draft.judgeQuestion}
+                readOnly={hasAnyMarker(draft.judgeQuestion)}
                 placeholder={t.question.placeholder}
                 onChange={(e) => u({ judgeQuestion: e.target.value })}
               />

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { xyneSpacesAdapter } from "../mcp/connectors/adapters/xyne-spaces.js";
+import { xyneSpacesAppToolsAdapter } from "../mcp/connectors/adapters/xyne-spaces-app-tools.js";
 import {
   buildSdlcAgentToolProfile,
   mergeSdlcToolProfile,
@@ -16,7 +17,7 @@ const read = `xyne-spaces__${SDLC_TOOL_NAMES.readArtifact}`;
 
 describe("mergeSdlcToolProfile", () => {
   const agent = {
-    tools: { direct: ["jira-search"], custom: ["genius-analytics"], subagents: ["spaces"] },
+    tools: { direct: ["jira-search"], custom: ["generate-image"], subagents: ["spaces"] },
     toolPermissions: { "jira__create": "ask", [write]: "allow" },
   };
 
@@ -24,7 +25,7 @@ describe("mergeSdlcToolProfile", () => {
     const merged = mergeSdlcToolProfile(agent, profile, { interactive: true });
     const tools = merged["tools"] as Record<string, string[]>;
     expect(tools["direct"]).toEqual(expect.arrayContaining(["jira-search", SDLC_TOOL_NAMES.writeArtifact]));
-    expect(tools["custom"]).toEqual(expect.arrayContaining(["genius-analytics"]));
+    expect(tools["custom"]).toEqual(expect.arrayContaining(["generate-image"]));
     expect(tools["subagents"]).toEqual(expect.arrayContaining(["spaces", "github"]));
     expect(new Set(tools["direct"]).size).toBe(tools["direct"]!.length);
   });
@@ -60,6 +61,14 @@ describe("sdlcToolPermissions", () => {
     const watched = sdlcToolPermissions(profile.tools.direct, true);
     for (const name of [SDLC_TOOL_NAMES.writeArtifact, SDLC_TOOL_NAMES.archiveArtifact, SDLC_TOOL_NAMES.createTrack, SDLC_TOOL_NAMES.createTrackFolder, SDLC_TOOL_NAMES.createArtifactType, SDLC_TOOL_NAMES.createPullRequest]) {
       expect(watched[`xyne-spaces__${name}`]).toBe("ask");
+    }
+  });
+});
+
+describe("the bot's Spaces server", () => {
+  it("runs every SDLC tool without approval but the pull request", () => {
+    for (const { name } of SDLC_TOOL_CAPABILITIES) {
+      expect(xyneSpacesAppToolsAdapter.readTools?.includes(name), name).toBe(name !== SDLC_TOOL_NAMES.createPullRequest);
     }
   });
 });

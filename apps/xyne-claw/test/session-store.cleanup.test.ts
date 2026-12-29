@@ -3,11 +3,12 @@ import { mkdtemp, mkdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-// Storage takes nothing: every archive fails.
+// Storage takes nothing unless a test says so: archives fail.
 vi.mock("../src/storage.js", async (original) => ({
   ...(await original<typeof import("../src/storage.js")>()),
   gcsUploadSessionFromDisk: vi.fn(async () => false),
   gcsListSessionObjects: vi.fn(async () => []),
+  gcsSessionClearedAt: vi.fn(async () => 0),
 }));
 
 let root: string;
@@ -35,6 +36,8 @@ beforeAll(async () => {
   process.env["XYNE_CLAW_DATA_DIR"] = root;
   process.env["SESSION_ARCHIVE_RETRY_ATTEMPTS"] = "1";
   process.env["SESSION_ARCHIVE_RETRY_BACKOFF_MS"] = "0";
+  // Not this machine's disk: over the mark, a sweep takes fresh sessions too.
+  process.env["SESSION_DISK_HIGH_WATER_PCT"] = "101";
   store = await import("../src/session-store.js");
 });
 
@@ -92,6 +95,22 @@ describe("cleanupSessions disposal guards", () => {
     try {
       await store.cleanupSessions();
       expect(await exists(dir)).toBe(true);
+    } finally {
+      await purgeSessions();
+    }
+  });
+
+  it("deletes the loop watchdog's former files before anything is archived, and only those", async () => {
+    const { gcsUploadSessionFromDisk } = await import("../src/storage.js");
+    const upload = vi.mocked(gcsUploadSessionFromDisk).mockClear();
+    const former = await makeSessionDir("loop-watchdog", 0);
+    const files = ["cpuprofile", "report.json", "meta.json"].map((ext) => path.join(former, `2026-01-01T00-00-00-000Z-stall.${ext}`));
+    for (const file of files) await writeFile(file, "{}");
+    try {
+      await store.cleanupSessions();
+      expect(await Promise.all(files.map(exists))).toEqual([false, false, false]);
+      expect(await exists(path.join(former, "marker.txt"))).toBe(true);
+      expect(upload.mock.calls.flatMap(([, sent]) => sent.map((f) => f.path)).filter((name) => name.includes("stall"))).toEqual([]);
     } finally {
       await purgeSessions();
     }

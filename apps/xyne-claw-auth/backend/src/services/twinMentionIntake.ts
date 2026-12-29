@@ -107,7 +107,7 @@ async function gateAllowsDispatch(userId: string, payload: TwinMentionPayload, l
     log.info(
       `Twin: staying silent for ${userId} — ${
         decision
-          ? `gate ignore (conf ${decision.confidence.toFixed(2)}): ${decision.reason}`
+          ? `gate ignore (conf ${decision.confidence.toFixed(2)})`
           : "gate unavailable (fail-closed)"
       }`,
     );

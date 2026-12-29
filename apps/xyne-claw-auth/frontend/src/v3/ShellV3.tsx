@@ -20,7 +20,6 @@ import {
   PlugsConnectedIcon,
   WrenchIcon,
   TreeStructureIcon, ArrowsClockwiseIcon,
-  GitBranchIcon,
   GearSixIcon,
   SparkleIcon,
   PaintBrushIcon,
@@ -43,6 +42,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "./hooks/useTheme";
 import { Avatar } from "./components/ui/Avatar";
 import { Badge } from "./components/ui/Badge";
+import { ApproveBrowserBanner } from "./components/DevicesCard";
 
 /* ── Types ─────────────────────────────────────────────────────────── */
 
@@ -113,11 +113,9 @@ const SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     items: [
       { label: "Agents",    path: "/v3/agents",    icon: RobotIcon },
       { label: "MCPs",          path: "/v3/mcp",       icon: PlugsConnectedIcon },
-      { label: "MCP Registry",  path: "/v3/gateway-registry", icon: PlugsConnectedIcon },
       { label: "Skills",       path: "/v3/skills",    icon: WrenchIcon },
       { label: "Subagents",  path: "/v3/subagents", icon: TreeStructureIcon },
       { label: "Loop commands", path: "/v3/loop-commands", icon: ArrowsClockwiseIcon },
-      { label: "Workflows", path: "/v3/workflows", icon: GitBranchIcon },
     ],
   },
   {
@@ -423,6 +421,8 @@ export function ShellV3({ children, isAgentAdmin = false, hasSearchEvalAccess = 
             ))}
           </nav>
         </header>
+
+        {user && <ApproveBrowserBanner />}
 
         {/* ═══════════════ ZONE 2 — SIDEBAR + MAIN ═══════════════ */}
         <div className="flex flex-1 overflow-hidden">

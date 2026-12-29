@@ -9,25 +9,28 @@ import {
   TransitHttpError,
   TransitKeyVerificationError,
   TransitRegistrationBlockedError,
-} from '../crypto/transit.js';
+  TransitKeyring,
+  TransitKeyUnavailableError,
+  buildTransitKeyPop,
+  sealTransitKeyCode,
+  transitKeyFingerprint,
+  decryptionCache,
+  refreshClientManifest,
+  clearClientManifest,
+  setClientManifestKeyring,
+  getClientManifestRaw,
+  restoreClientManifest,
+} from '../crypto.js';
 import type {
   EncryptionConfig,
   TransitKeyChallenge,
   TransitKeyRegistration,
   TransitKeyResend,
   TransitKeyVerification,
-} from '../crypto/transit.js';
-import { TransitKeyring, TransitKeyUnavailableError } from '../crypto/keyring.js';
-import type { TransitKeyPair, TransitKeyStore, TransitServerKeys } from '../crypto/keyring.js';
-import { buildTransitKeyPop, sealTransitKeyCode, transitKeyFingerprint } from '../crypto/transit-proof.js';
-import { decryptionCache } from '../crypto/decryption-cache.js';
-import {
-  refreshClientManifest,
-  clearClientManifest,
-  setClientManifestKeyring,
-  getClientManifestRaw,
-  restoreClientManifest,
-} from '../crypto/client-manifest.js';
+  TransitKeyPair,
+  TransitKeyStore,
+  TransitServerKeys,
+} from '../crypto.js';
 import { consoleLogger, Event } from '../logger/index.js';
 import type { Logger } from '../logger/index.js';
 

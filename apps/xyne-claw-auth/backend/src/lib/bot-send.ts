@@ -2,8 +2,8 @@ import { expandSpacesMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { BotNotInChannelError } from "./flow-action-error.js";
-import { internalFetch } from "./safe-fetch.js";
-import { botBearer, spacesBotUrl, type BotRef } from "./spaces-bot.js";
+import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
+import type { BotRef } from "./spaces-bot.js";
 
 const log = createLogger("bot-send");
 
@@ -30,18 +30,17 @@ const NOT_IN_CHANNEL_RE = /^Spaces (?:403: .*Bot does not have channel access|40
  * Returns what was sent; throws the Spaces error when nothing was.
  */
 export async function sendAsBot(bot: BotRef, params: Record<string, unknown>): Promise<string> {
+  // The text goes through the data plane (spacesBot, which fills markers); the zero-text routes (open a DM, join) stay on the Spaces API.
   const post = async (path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const r = await internalFetch(spacesBotUrl(path), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(bot)}` },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!r.ok) {
-      const refusal = `Spaces ${r.status}: ${(await r.text().catch(() => "")).slice(0, 300)}`;
+    try {
+      if (path === "/chat/postMessage") return { ...(await spacesBot("chat/postMessage", { body }, bot)) };
+      return (await spacesAppFetch(path, body, bot)) as Record<string, unknown>;
+    } catch (err) {
+      const m = /^Spaces app API (\d{3}): ([\s\S]*)$/.exec(errMsg(err));
+      if (!m) throw err;
+      const refusal = `Spaces ${m[1]}: ${m[2]}`;
       throw NOT_IN_CHANNEL_RE.test(refusal) ? new BotNotInChannelError(refusal) : new Error(refusal);
     }
-    return (await r.json()) as Record<string, unknown>;
   };
   const param = (name: string): string | undefined => {
     const v = params[name];

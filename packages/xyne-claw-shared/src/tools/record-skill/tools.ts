@@ -20,6 +20,7 @@ import {
   getSandboxSession,
   probeSession,
 } from "../sandbox/index.js";
+import { readOnlyGuard } from "../sandbox/tools.js";
 import { serviceFetch } from "../../mcp/outbound.js";
 
 const MAX_RECORDING_BYTES = 1024 * 1024 * 1024;
@@ -76,7 +77,7 @@ function finiteDuration(raw: string): number {
 }
 
 async function runLongSandboxCommand(
-  session: NonNullable<ReturnType<typeof getSandboxSession>>,
+  session: NonNullable<Awaited<ReturnType<typeof getSandboxSession>>>,
   command: string,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const jobId = await session.commands.runDetached(command);
@@ -141,8 +142,10 @@ export const analyzeSkillRecording: ToolDefinition = {
       context.meta?.["agentSlug"],
     );
     if (!storeKey) return "Error: No conversation context is available for the sandbox.";
-    const session = getSandboxSession(storeKey);
-    if (!session || !(await probeSession(session, storeKey))) {
+    const session = await getSandboxSession(storeKey, context);
+    const denied = session && readOnlyGuard(session, { run: true });
+    if (denied) return denied;
+    if (!session || !(await probeSession(session))) {
       return "Error: No live sandbox exists for this conversation. Call sandbox-create first, then retry.";
     }
 

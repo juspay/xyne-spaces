@@ -78,7 +78,8 @@ export function useMcpConnectors(userId: string): UseMcpConnectorsReturn {
         // (which would land as a permanently "Unhealthy" row with no tokens).
         window.location.href = await connectOAuth(userId, server.type);
       } else {
-        await createConnection(userId, { mcpServerId: server.id, credentials: {} });
+        await createConnection(userId, { server, credentials: {} });
+        setConnectingId(null);
         reload();
       }
     } catch (err) {

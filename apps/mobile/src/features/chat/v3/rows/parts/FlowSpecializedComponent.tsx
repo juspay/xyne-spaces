@@ -183,7 +183,6 @@ export const renderFlowSpecializedComponent = (
           component={component}
           canPressButtons={context.canPressButtons}
           containerStyle={inheritedContainerStyle}
-          recyclingKey={`${model.conversationId}:${componentKey}`}
         />
       </View>
     ) : null;

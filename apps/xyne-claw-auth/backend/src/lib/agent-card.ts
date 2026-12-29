@@ -10,19 +10,21 @@
  * describes the created agent are built from the same shape.
  *
  * Capability resolution is deliberately CONSERVATIVE. A token is accepted only
- * as an exact match on a catalog subagent name, custom tool slug, MCP tool
- * selection key, or gateway integration slug. Near-misses are reported on the
- * card instead of being silently guessed into the wrong bucket.
+ * as an exact match on a catalog subagent name, custom tool slug, or MCP tool
+ * selection key. Near-misses are reported on the card instead of being silently guessed into the wrong bucket.
  */
 
 import {
   agentIdentity,
+  parseToolsConfig,
   type AgentCapability,
   type AgentIdentity,
   type AgentKnowledge,
   type AgentSkill,
 } from "xyne-claw-shared";
+import { isTextMarker } from "xyne-claw-shared/text-refs";
 import { errMsg } from "./errors.js";
+import { copyText, deleteTexts, ensureText, storeText, textTarget, type PutTextResult } from "./data-plane.js";
 import type { AvailableToolsCatalog, Integration, IntegrationToolEntry } from "../routes/tools.js";
 import { agentRepository, agentRequestRepository, skillRepository } from "../repositories/index.js";
 import { availableServerTypesSafe } from "./connector-availability.js";
@@ -34,6 +36,9 @@ import { createLogger } from "../logger.js";
 const log = createLogger("agent-card");
 
 const trimToken = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+/** A reviewer's note is a sealed text, which a card posted to Spaces may not carry: only the platform's own wording goes on it. */
+export const postableNote = (note: string | null | undefined) => (note && !isTextMarker(note) ? { note } : {});
 
 /** Slug rule enforced everywhere an agent slug is accepted (tool → card → create). */
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -62,8 +67,6 @@ export interface ResolvedCapabilities {
   subagents: string[];
   /** config.tools.direct — matched MCP tool selection keys. */
   direct: string[];
-  /** config.tools.gateway — matched gateway service/source selection keys. */
-  gateway: string[];
   /** config.tools.custom — matched custom tool slugs. */
   custom: string[];
   /** config.tools.callableAgents — matched agent slugs this agent may call. */
@@ -103,12 +106,6 @@ export async function resolveAgentCapabilities(
       if (tool.name && !directBySlug.has(tool.name)) directBySlug.set(tool.name, { integration, tool });
     }
   }
-  const gatewayBySlug = new Map(
-    catalog.integrations
-      .filter((integration) => integration.kind === "gateway")
-      .map((integration) => [integration.slug, integration] as const),
-  );
-
   const parentOf = (slug: string): { parentId: string; parentLabel: string } | undefined => {
     const integration = directBySlug.get(slug)?.integration;
     if (!integration) return undefined;
@@ -117,7 +114,6 @@ export async function resolveAgentCapabilities(
 
   const subagents: string[] = [];
   const direct: string[] = [];
-  const gateway: string[] = [];
   const custom: string[] = [];
   const callableAgents: string[] = [];
   const unknown: string[] = [];
@@ -130,7 +126,6 @@ export async function resolveAgentCapabilities(
     if (subagentByName.has(token)) subagents.push(token);
     else if (customBySlug.has(token)) custom.push(token);
     else if (directBySlug.has(token)) direct.push(token);
-    else if (gatewayBySlug.has(token)) gateway.push(token);
     else if (agentBySlug.has(token)) callableAgents.push(token);
     else unknown.push(token);
   }
@@ -189,12 +184,6 @@ export async function resolveAgentCapabilities(
         ...(parentOf(slug) ?? {}),
       };
     }),
-    ...gateway.map((slug) => ({
-      id: slug,
-      label: gatewayBySlug.get(slug)?.label ?? slug,
-      kind: "tool" as const,
-      group: "mcp" as const,
-    })),
     ...custom.map((slug) => ({
       id: slug,
       label: customBySlug.get(slug)?.name ?? slug,
@@ -214,18 +203,16 @@ export async function resolveAgentCapabilities(
     }),
   ];
 
-  return { capabilities, subagents, direct, gateway, custom, callableAgents, unknown };
+  return { capabilities, subagents, direct, custom, callableAgents, unknown };
 }
 
 /**
  * Flatten a persisted agent's `config.tools` back into the flat identifier list
- * `resolveAgentCapabilities` takes. Only the two buckets the resolver owns are
- * read; gateway/direct selections are a different addressing scheme and are not
- * capabilities in this card's sense.
+ * `resolveAgentCapabilities` takes.
  */
 export function toolIdsFromConfig(config: unknown): string[] {
   const record = (config ?? {}) as Record<string, unknown>;
-  const tools = (record["tools"] ?? {}) as Record<string, unknown>;
+  const tools = (parseToolsConfig(record) ?? {}) as Record<string, unknown>;
   const read = (key: string): string[] =>
     Array.isArray(tools[key])
       ? (tools[key] as unknown[]).filter((v): v is string => typeof v === "string")
@@ -233,7 +220,6 @@ export function toolIdsFromConfig(config: unknown): string[] {
   return [
     ...read("subagents"),
     ...read("direct"),
-    ...read("gateway"),
     ...read("custom"),
     ...read("callableAgents"),
   ];
@@ -243,19 +229,17 @@ export function toolIdsFromConfig(config: unknown): string[] {
 export function toConfigTools(
   resolved: Pick<
     ResolvedCapabilities,
-    "subagents" | "direct" | "gateway" | "custom" | "callableAgents"
+    "subagents" | "direct" | "custom" | "callableAgents"
   >,
 ): {
   subagents?: string[];
   direct?: string[];
-  gateway?: string[];
   custom?: string[];
   callableAgents?: string[];
 } {
   return {
     ...(resolved.subagents.length > 0 ? { subagents: resolved.subagents } : {}),
     ...(resolved.direct.length > 0 ? { direct: resolved.direct } : {}),
-    ...(resolved.gateway.length > 0 ? { gateway: resolved.gateway } : {}),
     ...(resolved.custom.length > 0 ? { custom: resolved.custom } : {}),
     ...(resolved.callableAgents.length > 0 ? { callableAgents: resolved.callableAgents } : {}),
   };
@@ -275,7 +259,7 @@ export function expandMcpRequests(
 
   const byKey = new Map<string, Integration>();
   for (const integration of catalog.integrations) {
-    if (integration.kind !== "mcp" && integration.kind !== "gateway") continue;
+    if (integration.kind !== "mcp") continue;
     byKey.set(integration.slug.toLowerCase(), integration);
     byKey.set(integration.label.toLowerCase(), integration);
   }
@@ -291,10 +275,6 @@ export function expandMcpRequests(
     }
     if (seenIntegration.has(integration.slug)) continue;
     seenIntegration.add(integration.slug);
-    if (integration.kind === "gateway") {
-      tokens.push(integration.slug);
-      continue;
-    }
     for (const tool of [...integration.readTools, ...integration.writeTools]) {
       tokens.push(tool.name || tool.slug);
     }
@@ -480,7 +460,6 @@ export interface AgentRowLike {
   name: string;
   slug: string;
   description?: string | null;
-  systemPrompt: string;
   modelId?: string | null;
   color?: string | null;
   scope?: string | null;
@@ -508,7 +487,7 @@ export function identityFromAgentRow(
     ...(owner?.id ? { ownedById: owner.id } : {}),
     ...(row.scope ? { scope: row.scope } : {}),
     description: row.description ?? "",
-    systemPrompt: row.systemPrompt,
+    // No prompt: the row holds its marker, and a card is posted with no run to open it.
     ...(row.modelId ? { modelId: row.modelId } : {}),
     ...(row.color ? { color: row.color } : {}),
     capabilities: resolved.capabilities,
@@ -546,7 +525,6 @@ export interface AgentDraftEdits {
   toolSelection?: {
     subagents?: string[];
     direct?: string[];
-    gateway?: string[];
     custom?: string[];
     callableAgents?: string[];
   };
@@ -582,7 +560,6 @@ export function parseAgentDraftEdits(raw: unknown): AgentDraftEdits | undefined 
     edits.toolSelection = {
       subagents: bucket("subagents"),
       direct: bucket("direct"),
-      gateway: bucket("gateway"),
       custom: bucket("custom"),
       callableAgents: bucket("callableAgents"),
     };
@@ -637,7 +614,6 @@ export function flattenToolSelection(selection: AgentDraftEdits["toolSelection"]
   return [
     ...(selection.subagents ?? []),
     ...(selection.direct ?? []),
-    ...(selection.gateway ?? []),
     ...(selection.custom ?? []),
     ...(selection.callableAgents ?? []),
   ];
@@ -858,7 +834,7 @@ export async function resolveAgentDraft(
       identity,
       toolSelection: toConfigTools(resolved),
       alreadyResolved: true,
-      ...(request.reviewNote ? { note: request.reviewNote } : {}),
+      ...postableNote(request.reviewNote),
     };
   }
 
@@ -876,7 +852,7 @@ export async function resolveAgentDraft(
       identity,
       toolSelection: toConfigTools(resolved),
       alreadyResolved: true,
-      ...(fresh?.reviewNote ? { note: fresh.reviewNote } : {}),
+      ...postableNote(fresh?.reviewNote),
     };
   }
 
@@ -938,7 +914,8 @@ export async function resolveAgentDraft(
       slug: draft.slug,
       name: draft.name,
       description: draft.description ?? "",
-      systemPrompt: draft.systemPrompt,
+      // The draft's text is copied at the data plane below (or the approver's edit is put).
+      systemPrompt: "",
       scope: effectiveScope,
       kbScope: effectiveKbScope,
       color: draft.color?.trim() || "#6366f1",
@@ -950,6 +927,22 @@ export async function resolveAgentDraft(
       owner: { connect: { id: request.requesterId } },
       org: { connect: { id: request.orgId } },
     });
+
+    const draftRow = { orgId: request.orgId, requestId, requesterId: request.requesterId };
+    const draftText = draft.systemPrompt === spec.systemPrompt ? await ensureText("draft", draftRow) : undefined;
+    const actor = { orgId: request.orgId, userId: callerUserId };
+    let put: PutTextResult | undefined;
+    try {
+      put = draftText
+        ? await copyText(actor, { from: draftText.id, to: textTarget("agent-prompt", { orgId: request.orgId, agentId: created.id }), reason: "adopt-draft" })
+        : await storeText(actor, "agent-prompt", { orgId: request.orgId, agentId: created.id }, { plain: draft.systemPrompt, reason: "agent-builder" });
+      await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: request.requesterId });
+    } catch (err) {
+      // An agent with no prompt would only hold its name: removed, so the approval can be tried again.
+      await agentRepository.delete(draft.slug, request.orgId).catch(() => {});
+      if (put) await deleteTexts(actor, [put.id]).catch(() => {});
+      throw err;
+    }
 
     // Skills were resolved to ids when the draft was built; attach them the same
     // way the REST route does. A failure here must not undo the agent, so each
@@ -1013,7 +1006,7 @@ export async function resolveAgentDraft(
 /** Catalog fetch isolated so the resolver stays testable and the import stays lazy. */
 async function buildCatalogFor(orgId: string): Promise<AvailableToolsCatalog> {
   const { buildAvailableToolsCatalog } = await import("../routes/tools.js");
-  return buildAvailableToolsCatalog(undefined, orgId);
+  return buildAvailableToolsCatalog(orgId);
 }
 
 export async function listCallableAgentOptions(

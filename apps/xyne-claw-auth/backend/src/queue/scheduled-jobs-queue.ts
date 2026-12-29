@@ -1,12 +1,11 @@
 import { Queue } from "bullmq";
 import { redisService } from "../redis.js";
 
+/** Ids only (G4): the worker reads the task and context from the ScheduledJob row. */
 export interface ScheduledJobData {
   scheduledJobId: string;
   userId: string;
   agentSlug: string;
-  task: string;
-  context?: string | undefined;
   channelId?: string | undefined;
   conversationId?: string | undefined;
 }
@@ -23,7 +22,8 @@ export function getQueue(): Queue<ScheduledJobData> {
         attempts: 3,
         backoff: { type: "exponential", delay: 5_000 },
         removeOnComplete: true,
-        removeOnFail: false,
+        // A failed job's reason is worker error text: kept a day, not forever.
+        removeOnFail: { age: 86_400 },
       },
     });
   }

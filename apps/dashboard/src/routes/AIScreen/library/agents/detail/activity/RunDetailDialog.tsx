@@ -3,11 +3,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Bug, Loader2, X } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog/Dialog';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import { Link } from '@/components/ui/WorkspaceLink';
 import { useAuth } from '@/hooks/useAuth';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { closeLostAgentRuns, getAgentRunMonitorDetail } from '@/services/claw/clawRunsService';
-import { RUN_TEXT_HIDDEN, runTaskText, type AgentRun } from '@/services/claw/clawRunsTypes';
+import {
+  RUN_TEXT_HIDDEN,
+  runErrorLabel,
+  runTaskText,
+  type AgentRun,
+} from '@/services/claw/clawRunsTypes';
 import {
   RUN_SOURCE_LABEL,
   formatRunDuration,
@@ -200,7 +206,7 @@ export function RunDetailDialog({
             label='Retries'
             value={
               run.llmRetries
-                ? `${run.llmRetries}${run.lastRetryReason ? ` · ${run.lastRetryReason.slice(0, 60)}` : ''}`
+                ? `${run.llmRetries}${run.lastRetryReason ? ` · ${runErrorLabel(run.lastRetryReason)}` : ''}`
                 : '0'
             }
           />
@@ -263,12 +269,32 @@ export function RunDetailDialog({
 
         {run.error && (
           <Block title='Error' tone='error'>
-            {run.error}
+            {runErrorLabel(run.error)}
+            <RunDetailText text={run.metadata?.errorDetail} />
           </Block>
         )}
-        {run.result && <Block title='Result'>{run.result}</Block>}
+        {run.metadata?.retryDetail && (
+          <Block title='Last retry'>
+            <RunDetailText text={run.metadata.retryDetail} />
+          </Block>
+        )}
+        {run.result && (
+          <Block title='Result'>
+            <ClawSealedText value={run.result}>{run.result}</ClawSealedText>
+          </Block>
+        )}
       </div>
     </Dialog>
+  );
+}
+
+/** The detail behind an error class: sealed text, so it shows only once this browser has opened it. */
+function RunDetailText({ text }: { text: string | undefined }): ReactElement | null {
+  if (!text) return null;
+  return (
+    <ClawSealedText value={text} className='mt-2'>
+      <span className='mt-2 block'>{text}</span>
+    </ClawSealedText>
   );
 }
 

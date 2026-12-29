@@ -4,9 +4,10 @@ import type { IndexItem, IndexItemResult } from './types.js';
 
 /**
  * One Vespa search request, as the backend builds it, and its answer as Vespa gives it. `encryptedSummaries`: the caller
- * sent `X-Vespa-Summaries: encrypted`, asking for the hits from the encrypted twins.
+ * sent `X-Vespa-Summaries: encrypted`, asking for the hits from the encrypted twins. `workspaceId`: the caller's
+ * `X-Workspace-Id` header when it is a well-formed id, otherwise undefined.
  */
-export type SearchFn = (request: object, options: { encryptedSummaries: boolean }) => Promise<unknown>;
+export type SearchFn = (request: object, options: { encryptedSummaries: boolean; workspaceId?: string }) => Promise<unknown>;
 
 /** Builds and writes a batch of documents to Vespa, one result per item in order. A failed item never fails the others. */
 export type IndexFn = (items: IndexItem[]) => Promise<IndexItemResult[]>;
@@ -52,6 +53,8 @@ export const FILE_INDEX_PATH = '/index-files';
 const BEARER_PREFIX = 'Bearer ';
 /** The request header asking for a search's hits from the encrypted twins, with ENCRYPTED_SUMMARIES. */
 const SUMMARIES_HEADER = 'x-vespa-summaries';
+const WORKSPACE_HEADER = 'x-workspace-id';
+const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const ENCRYPTED_SUMMARIES = 'encrypted';
 
 function readBody(req: IncomingMessage, limit: number): Promise<string> {
@@ -160,7 +163,9 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
       const raw = await readBody(req, limit);
       const request = parseSearchRequest(raw);
       const encryptedSummaries = req.headers[SUMMARIES_HEADER] === ENCRYPTED_SUMMARIES;
-      const answer = await options.search(request, { encryptedSummaries });
+      const workspaceHeader = req.headers[WORKSPACE_HEADER];
+      const workspaceId = typeof workspaceHeader === 'string' && WORKSPACE_ID_PATTERN.test(workspaceHeader) ? workspaceHeader : undefined;
+      const answer = await options.search(request, { encryptedSummaries, ...(workspaceId ? { workspaceId } : {}) });
       served++;
       sendJson(res, 200, answer);
     } catch (error) {

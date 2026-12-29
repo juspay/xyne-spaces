@@ -18,6 +18,7 @@ import { configuredFetch } from "./safe-fetch.js";
  */
 
 import { isCanvasChunk } from "./canvas-blob.js";
+import { quotedLine, quotedText } from "./quoted-text.js";
 
 /** The hit fields that can hold canvas-key chunks (`CC:v1|…`). */
 const CANVAS_CHUNK_FIELDS = ["chunks", "claw_chunks", "chunks_summary"];
@@ -237,6 +238,10 @@ function str(...vals: unknown[]): string | undefined {
   return undefined;
 }
 
+/** A hit's one-line details, each string as quotedLine. */
+const quotedValues = (values: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(values).map(([k, v]) => [k, typeof v === "string" ? quotedLine(v) : v]));
+
 export function transformHit(
   hit: Record<string, unknown>,
   includeRawFields = false,
@@ -295,9 +300,6 @@ export function transformHit(
     // present); `text` doesn't exist on the attachment schema.
     const chunksVal = Array.isArray(chunks) ? (chunks as string[]).join("\n") : String(chunks ?? "");
     context = [String(f["description"] ?? ""), chunksVal].filter(Boolean).join("\n") || textVal;
-  } else if (docType === "sam_transcript") {
-    title = String(f["title"] ?? f["meetingTitle"] ?? "Transcript");
-    context = String(f["meetingSummary"] ?? textVal);
   } else if (docType === "mail") {
     // subject comes back with Vespa <hi>…</hi> highlight markup on query
     // matches (`bolding: on` in mail.sd) — strip it; this string becomes the
@@ -379,11 +381,11 @@ export function transformHit(
   return {
     id: String(f["docId"] ?? hit["id"] ?? ""),
     type: docType,
-    title,
-    ...(subtitle ? { subtitle } : {}),
-    ...(context ? { context } : {}),
+    title: quotedLine(title),
+    ...(subtitle ? { subtitle: quotedLine(subtitle) } : {}),
+    ...(context ? { context: quotedText(context) } : {}),
     relevanceScore: relevance,
-    metadata: {
+    metadata: quotedValues({
       ...(tsStr ? { timestamp: tsStr } : {}),
       ...(f["updatedAt"] ? { updatedAt: String(f["updatedAt"]) } : {}),
       ...(f["channelName"] ? { channelName: String(f["channelName"]) } : {}),
@@ -395,8 +397,8 @@ export function transformHit(
       ...(f["visibility"] ? { visibility: String(f["visibility"]) } : {}),
       ...(typeof f["memberCount"] === "number" ? { memberCount: f["memberCount"] } : {}),
       ...(f["lastActivityAt"] ? { lastActivityAt: String(f["lastActivityAt"]) } : {}),
-    },
-    searchContext: {
+    }),
+    searchContext: quotedValues({
       ...(channelId ? { channelId } : {}),
       ...(conversationId ? { conversationId } : {}),
       ...(messageId ? { messageId } : {}),
@@ -444,7 +446,7 @@ export function transformHit(
       ...(collectionId ? { collectionId } : {}),
       ...(folderId ? { folderId } : {}),
       ...(projectId ? { projectId } : {}),
-    },
+    }),
     ...("matchfeatures" in f || "rankfeatures" in f
       ? {
           debugInfo: {
@@ -548,7 +550,7 @@ export async function callVespa(payload: Record<string, unknown>, endpoint: stri
  * - channel (chat_container):
  *     A channel the user is a member of OR a public channel
  *     (`permissions contains <userId> or isPrivate contains "false"`).
- * - user / project / sam_transcript / memory:
+ * - user / project / memory:
  *     NO permissions field exists, so a membership guard is impossible. These
  *     are public / workspace-isolated by design (workspaceId at top level).
  * - default:
@@ -584,7 +586,6 @@ export function aclConditionForSchema(schema: string, userId: string, _yql: stri
     // No `permissions` field — public / workspace-isolated, left unguarded.
     case "user":
     case "project":
-    case "sam_transcript":
       return null;
     default:
       // Fail closed: unknown source still gets a membership guard.
@@ -670,7 +671,7 @@ function splitYqlClauses(yql: string): { whereStart: number | null; tailStart: n
 }
 
 /**
- * Inject the correct per-schema ACL guard into agent-written YQL if missing.
+ * Inject the correct per-schema ACL guard into the YQL, whatever it already names.
  * Matches the ACL logic of backend YqlBuilder exactly.
  *
  * The guard must land INSIDE the where clause — before any `order by` /
@@ -679,10 +680,6 @@ function splitYqlClauses(yql: string): { whereStart: number | null; tailStart: n
  * (`where a or b and ACL` would parse as `a or (b and ACL)`).
  */
 function injectAclGuard(yql: string, userId: string): string {
-  // If any ACL field is already present, trust the agent.
-  // Use \b to avoid false match on "channelPermissions contains" for the bare "permissions" check.
-  if (/\bpermissions\s+contains|ownerId\s+contains|channelPermissions\s+contains/i.test(yql)) return yql;
-
   // Extract the source from `from sources <source>`. The source may be
   // cluster-qualified (e.g. `my_content.chat_message`), so capture the full
   // dotted token and use the last segment as the schema name.
@@ -731,8 +728,8 @@ export interface DirectSearchResponse {
 
 /**
  * Execute a raw agent-written YQL query directly against Vespa.
- * ACL guard (`permissions contains "<userId>"`) is injected automatically
- * if the agent omitted it.
+ * ACL guard (`permissions contains "<userId>"`) and the workspace guard are
+ * always injected.
  */
 export async function queryDirect(
   yql: string,
@@ -741,20 +738,20 @@ export async function queryDirect(
   hits: number,
   offset: number,
   vespaQueryEndpoint: string,
-  rankProfile?: string,
-  rankInputs?: Record<string, unknown>,
-  workspaceId?: string,
+  rankProfile: string | undefined,
+  rankInputs: Record<string, unknown> | undefined,
+  workspaceId: string,
   includeRawFields = false,
   /** presentation.summary for the hits; omitted → the schema's `default` summary. */
   summary?: string,
 ): Promise<DirectSearchResponse> {
   if (!userId) throw new Error("queryDirect: userId is required for ACL enforcement — XYNE_USER_ID is not set.");
-  if (workspaceId !== undefined && !workspaceId.trim()) throw new Error("queryDirect: workspaceId is required for workspace enforcement.");
+  if (!workspaceId?.trim()) throw new Error("queryDirect: workspaceId is required for workspace enforcement.");
   // Rewrite any dd/mm/yy date literals the agent wrote inline to epoch ms before
   // ACL injection / execution — the timestamp fields Vespa compares against are ms.
   const datedYql = convertDateLiteralsToMs(yql.trim());
   const aclYql = injectAclGuard(datedYql, userId);
-  const safeYql = workspaceId ? injectWorkspaceGuard(aclYql, workspaceId.trim()) : aclYql;
+  const safeYql = injectWorkspaceGuard(aclYql, workspaceId.trim());
 
   // Rank profile selection:
   //  1. An explicit profile wins — the caller (agent) reads the schema's

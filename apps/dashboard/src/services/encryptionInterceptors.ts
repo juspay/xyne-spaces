@@ -1,4 +1,4 @@
-import { InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
+import { AxiosHeaders, InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 import {
   encryptField,
   decryptTransitFields,
@@ -184,6 +184,25 @@ export async function encryptionRequestInterceptor(
 }
 
 /**
+ * A JSON request body encrypted exactly as `encryptionRequestInterceptor` encrypts an axios
+ * request's, for a request that cannot go through axios: an event stream, read with
+ * `res.body.getReader()` (apiClient.ts apiFetch). `path` is below BASE_URL, as the manifest matches it.
+ */
+export async function encryptRequestBody(
+  method: string,
+  path: string,
+  data: unknown,
+): Promise<unknown> {
+  const config = await encryptionRequestInterceptor({
+    method,
+    url: path,
+    data,
+    headers: new AxiosHeaders(),
+  });
+  return config.data;
+}
+
+/**
  * Axios response interceptor for decrypting response bodies.
  * Recursively scans for encrypted fields and decrypts them.
  */
@@ -271,6 +290,29 @@ export async function decryptSocketPayload<T>(payload: T): Promise<T> {
   return (await decryptObject(payload)) as T;
 }
 
+/** Whether a response is the backend's rejection of a write for a stale client manifest (409 ENC_MANIFEST_STALE). */
+export function isStaleClientManifest(status: number | undefined, data: unknown): boolean {
+  return (
+    getEncryptionState().apiClientEncryptionEnabled &&
+    status === 409 &&
+    (data as { code?: unknown } | undefined)?.code === CLIENT_MANIFEST_STALE_CODE
+  );
+}
+
+/** After a stale-manifest rejection (`data` its body): the manifest the server expects, fetched; false when it could not be. */
+export async function refreshStaleClientManifest(
+  url: string | undefined,
+  data: unknown,
+): Promise<boolean> {
+  const latestVersion = (data as { latestVersion?: number } | undefined)?.latestVersion;
+  if (await refetchClientManifest(latestVersion)) return true;
+  logger.error('[encryption] Client manifest still not the one the server expects', {
+    url,
+    latestVersion,
+  });
+  return false;
+}
+
 /**
  * Retry once when the backend rejects a write for a stale client manifest (409
  * ENC_MANIFEST_STALE): refresh the manifest, then re-send through `resend` (the same
@@ -281,27 +323,17 @@ export async function retryOnStaleClientManifest(
   error: AxiosError,
   resend: (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>,
 ): Promise<AxiosResponse | null> {
-  if (!getEncryptionState().apiClientEncryptionEnabled) {
-    return null;
-  }
-
   const config = error.config as ClientManifestRetryConfig | undefined;
-  const data = error.response?.data as { code?: string; latestVersion?: number } | undefined;
   if (
     !config ||
-    error.response?.status !== 409 ||
-    data?.code !== CLIENT_MANIFEST_STALE_CODE ||
-    config._encManifestRetried
+    config._encManifestRetried ||
+    !isStaleClientManifest(error.response?.status, error.response?.data)
   ) {
     return null;
   }
   config._encManifestRetried = true;
 
-  if (!(await refetchClientManifest(data.latestVersion))) {
-    logger.error('[encryption] Client manifest still not the one the server expects', {
-      url: config.url,
-      latestVersion: data.latestVersion,
-    });
+  if (!(await refreshStaleClientManifest(config.url, error.response?.data))) {
     return null;
   }
 

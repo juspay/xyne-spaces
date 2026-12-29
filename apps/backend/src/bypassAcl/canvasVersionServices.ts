@@ -1,4 +1,4 @@
-import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 import { SYSTEM_USER_ID } from '@/database/tenant/context';
 import { deleteCanvasVersion, getCanvasVersion, hasCanvasVersion, putCanvasVersion } from '@/services/canvasVersionStore';
 import { inWorkspace } from './base';

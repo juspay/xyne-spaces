@@ -1,4 +1,5 @@
 import type { Server } from 'node:http';
+import { isCiphertextValue } from '@xyne/shared';
 import { createDefaultConfig } from '@xyne/vespa-ts';
 import {
   buildDocument,
@@ -14,10 +15,11 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import VespaClient from '@/vespa/src/client/vespaClient';
 import { CRUDService } from '@/vespa/src/services/crudService';
-import { VESPA_SCHEMAS, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import { appSchema, VESPA_SCHEMAS, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
 import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { documentBuildDeps } from './documentBuild';
+import { BRAIN_SCHEMAS } from './brainSchemas';
 import { decodeRow } from './wireRow';
 
 /**
@@ -43,17 +45,72 @@ function errorText(error: unknown): string {
   return message.slice(0, ERROR_CHARS);
 }
 
-/** Writes one document as crudService does (put, update or delete), sealed for the gateway first. */
-async function writeItem(crud: CRUDService, item: WriteItem): Promise<IndexItemResult> {
+/** A Brain document's written text: with encryption on it only ever travels as ciphertext. (A folder's name and a source's origin are stored readable.) */
+const BRAIN_TEXT_FIELDS = ['title', 'aliases', 'nameKeys', 'identifiers', 'participants', 'oneLiner', 'body', 'embedText', 'owner', 'for', 'chunks'];
+
+/** Why a Brain document must not be written, or null: it is its owner's and its workspace's, as its id and its item say, and its text is sealed. */
+function brainDocumentProblem(item: WriteItem): string | null {
+  const fields = item.fields ?? {};
+  const { ownerId, workspaceId } = fields;
+  if (typeof ownerId !== 'string' || !ownerId || !item.docId.startsWith(`${ownerId}~`)) return 'the document is not under its own owner';
+  if (!workspaceId || workspaceId !== item.workspaceId) return 'the document is not of the workspace it is written for';
+  if (!config.enc.enableDbEncryption) return null;
+  const readable = BRAIN_TEXT_FIELDS.find((name) => [fields[name]].flat().some((value) => typeof value === 'string' && value !== '' && !isCiphertextValue(value)));
+  return readable ? `${readable} is not encrypted` : null;
+}
+
+/** Deletes a Brain document that is its owner's, as its id and Vespa say, and of the item's workspace, as Vespa holds it. One already gone is done. */
+async function deleteBrainItem(vespa: VespaClient, item: WriteItem): Promise<IndexItemResult> {
+  const { schema, docId, ownerId, workspaceId } = item;
+  if (!ownerId || !docId.startsWith(`${ownerId}~`)) return { ok: false, error: `${schema}: the document is not under its own owner` };
+  const stored = await vespa.getDocument({ namespace: NAMESPACE, cluster: CLUSTER, schema: schema as VespaSchema, docId });
+  if (!stored) return { ok: true };
+  if (stored.fields?.ownerId !== ownerId) return { ok: false, error: `${schema}: the document is not its owner's` };
+  if (!workspaceId || stored.fields?.workspaceId !== workspaceId) return { ok: false, error: `${schema}: the document is not of the workspace it is deleted for` };
+  await vespa.removeDocument(schema, docId, { namespace: NAMESPACE, workspaceId });
+  return { ok: true };
+}
+
+/** A Brain document under its explicit id (orchestratorClient writeBrainDocument), sealed for the gateway first. */
+async function writeBrainItem(vespa: VespaClient, item: WriteItem): Promise<IndexItemResult> {
+  try {
+    if (item.op === 'delete') return await deleteBrainItem(vespa, item);
+    const problem = brainDocumentProblem(item);
+    if (problem) return { ok: false, error: `${item.schema}: ${problem}` };
+    const fields = (await sealForVespaGateway(item.fields ?? {}, { workspaceId: item.workspaceId })) as Record<string, unknown>;
+    // Brain documents are only ever written whole.
+    if (item.op !== 'put') return { ok: false, error: `unsupported operation '${item.op}' for ${item.schema}` };
+    await vespa.putDocument(item.schema, item.docId, fields, { namespace: NAMESPACE, workspaceId: item.workspaceId });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
+/** Whether a document names another workspace than its item does. One that names none (its channel does) is not checked. */
+function isOfAnotherWorkspace(fields: DocFields | undefined, item: WriteItem): boolean {
+  return Boolean(fields?.workspaceId) && fields?.workspaceId !== item.workspaceId;
+}
+
+async function writeItem(crud: CRUDService, vespa: VespaClient, item: WriteItem): Promise<IndexItemResult> {
+  if (BRAIN_SCHEMAS.has(item.schema)) {
+    return writeBrainItem(vespa, item);
+  }
   if (!isSchema(item.schema)) {
     return { ok: false, error: `unknown schema '${item.schema}'` };
   }
   const schema = item.schema;
   try {
     if (item.op === 'delete') {
+      // An app is its organisation's: whoever deletes it may be in another workspace than who made it.
+      if (item.workspaceId && schema !== appSchema) {
+        const stored = await crud.getDocument(item.docId, schema);
+        if (isOfAnotherWorkspace(stored?.fields, item)) return { ok: false, error: `${schema}: the document is not of the workspace it is deleted for` };
+      }
       await crud.delete(item.docId, schema);
       return { ok: true };
     }
+    if (isOfAnotherWorkspace(item.fields, item)) return { ok: false, error: `${schema}: the document is not of the workspace it is written for` };
     const fields = await sealForVespaGateway(item.fields ?? {}, { workspaceId: item.workspaceId });
     let result;
     if (item.op === 'put') {
@@ -126,7 +183,7 @@ export function startOrchestratorServer(): Server {
   const buildDeps = documentBuildDeps(crud);
 
   function index(items: IndexItem[]): Promise<IndexItemResult[]> {
-    return Promise.all(items.map(item => (item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, item))));
+    return Promise.all(items.map(item => (item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, vespa, item))));
   }
 
   function get(schema: string, docId: string): Promise<unknown> {
@@ -136,8 +193,8 @@ export function startOrchestratorServer(): Server {
     return crud.getDocument(docId, schema);
   }
 
-  function search(request: object, { encryptedSummaries }: { encryptedSummaries: boolean }): Promise<unknown> {
-    return vespa.searchDirect(request, { privateQuery: true, encryptedSummaries });
+  function search(request: object, { encryptedSummaries, workspaceId }: { encryptedSummaries: boolean; workspaceId?: string }): Promise<unknown> {
+    return vespa.searchDirect(request, { encryptedSummaries, workspaceId });
   }
 
   function logError(message: string, error: unknown): void {

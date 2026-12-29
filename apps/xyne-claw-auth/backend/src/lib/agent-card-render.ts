@@ -1,4 +1,5 @@
 import { buildAgentCardFlow, buildAgentSummaryFlow, hashSkillContent, MAX_AGENT_LIST_CARDS, withSpacesAppId, type AgentIdentity, type FlowDefinition } from "xyne-claw-shared";
+import { cardVisibleWhere } from "./agent-card-visibility.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { agentRepository } from "../repositories/index.js";
@@ -6,6 +7,8 @@ import { agentRequestRepository } from "../repositories/agentRequestRepository.j
 import { chatMessageRepository } from "../repositories/chatMessageRepository.js";
 import { buildAvailableToolsCatalog } from "../routes/tools.js";
 import { errMsg } from "./errors.js";
+import { AGENT_CARD_TEXT_OPENERS, PLATFORM_TEXT } from "./transit.js";
+import { putText, textTarget } from "./data-plane.js";
 import {
   draftNote,
   expandMcpRequests,
@@ -52,12 +55,14 @@ export async function renderAgentProfileCard(
   id: AgentCardIdentity,
   target: FlowCardTarget,
 ): Promise<FlowDefinition | null> {
-  const row = await agentRepository.findBySlug(targetSlug, id.orgId);
+  const visible = await cardVisibleWhere(id);
+  if (!visible) return null;
+  const row = await prisma.agent.findFirst({ where: { ...visible, slug: targetSlug } });
   if (!row) {
     log.info(`[agent-card] profile card skipped — no agent "${targetSlug}" in org ${id.orgId}`);
     return null;
   }
-  const catalog = await buildAvailableToolsCatalog(undefined, id.orgId);
+  const catalog = await buildAvailableToolsCatalog(id.orgId);
   const resolved = await resolveAgentCapabilities(
     toolIdsFromConfig(row.config),
     catalog,
@@ -87,11 +92,14 @@ export async function renderAgentSummaryCard(
   id: AgentCardIdentity,
   target: FlowCardTarget,
 ): Promise<FlowDefinition | null> {
+  const visible = await cardVisibleWhere(id);
+  if (!visible) return null;
+  const where = { ...visible, enabled: true };
   const [total, globalCount, sampleAgents] = await Promise.all([
-    prisma.agent.count({ where: { orgId: id.orgId, enabled: true } }),
-    prisma.agent.count({ where: { orgId: id.orgId, enabled: true, scope: "global" } }),
+    prisma.agent.count({ where }),
+    prisma.agent.count({ where: { ...where, scope: "global" } }),
     prisma.agent.findMany({
-      where: { orgId: id.orgId, enabled: true },
+      where,
       select: { slug: true, name: true, description: true },
       orderBy: { name: "asc" },
       take: AGENT_SUMMARY_SAMPLE,
@@ -133,12 +141,18 @@ export async function renderAgentProfileListCard(
   id: AgentCardIdentity,
   target: FlowCardTarget,
 ): Promise<FlowDefinition | null> {
+  const visible = await cardVisibleWhere(id);
+  if (!visible) return null;
   const unique = [...new Set(slugs.map((slug) => slug.trim()).filter((slug) => slug.length > 0))];
   const capped = unique.slice(0, MAX_AGENT_LIST_CARDS);
 
+  const found = new Map((await prisma.agent.findMany({
+    where: { ...visible, slug: { in: capped } },
+    select: { slug: true, name: true, description: true },
+  })).map((row) => [row.slug, row]));
   const rows = [];
   for (const slug of capped) {
-    const row = await agentRepository.findBySlug(slug, id.orgId);
+    const row = found.get(slug);
     if (!row) {
       log.info(`[agent-card] list row skipped — no agent "${slug}" in org ${id.orgId}`);
       continue;
@@ -214,13 +228,9 @@ export type AgentDraftCardResult =
   | { ok: false; reason: "invalid-slug" | "duplicate"; message: string }
   | { ok: true; flow: FlowDefinition; identity: AgentIdentity; requestId: string; leadIn: string };
 
-/** The neutral lead-in used when the drafting agent wrote no `summary`. */
-export const DEFAULT_AGENT_DRAFT_LEAD_IN =
-  "I've drafted an agent for this — have a look and approve it below if it's right.";
-
 /** Lead-in shown above a draft card: the agent's own summary when present. */
 export function agentDraftLeadIn(spec: Pick<DraftAgentSpec, "summary">): string {
-  return spec.summary?.trim() || DEFAULT_AGENT_DRAFT_LEAD_IN;
+  return spec.summary?.trim() || PLATFORM_TEXT.agentDraftLeadIn;
 }
 
 /**
@@ -234,7 +244,7 @@ export function agentDraftLeadIn(spec: Pick<DraftAgentSpec, "summary">): string 
  * surfaces share one validation + persistence path and cannot drift.
  */
 export async function resolveDraftCapabilities(spec: DraftAgentSpec, orgId: string, userId: string) {
-  const catalog = await buildAvailableToolsCatalog(undefined, orgId);
+  const catalog = await buildAvailableToolsCatalog(orgId);
   const callableOptions = await listCallableAgentOptions(orgId, userId, spec.slug);
   const expandedMcps = expandMcpRequests(spec.mcps, catalog);
   const resolved = await resolveAgentCapabilities(
@@ -246,6 +256,28 @@ export async function resolveDraftCapabilities(spec: DraftAgentSpec, orgId: stri
   return { resolved, expandedMcps };
 }
 
+/**
+ * Record a draft as a pending `agent_create` request (superseding the proposer's stale ones). The
+ * request holds the spec with its prompt as a draft text's marker: the prompt goes to the data
+ * plane (reason agent-builder), the rest of the spec, which approval reads, stays plain.
+ */
+export async function createAgentDraftRequest(spec: DraftAgentSpec, requesterId: string, orgId: string) {
+  const outcome = await agentRequestRepository.supersedeAndCreateAgentCreate({
+    agentSlug: spec.slug,
+    requesterId,
+    orgId,
+    proposedContent: JSON.stringify({ ...spec, systemPrompt: "" }),
+    proposedContentHash: "",
+  });
+  const put = await putText({ orgId, userId: requesterId }, {
+    target: textTarget("draft", { orgId, requestId: outcome.request.id, requesterId }),
+    source: { plain: spec.systemPrompt, reason: "agent-builder" },
+  });
+  const proposedContent = JSON.stringify({ ...spec, systemPrompt: put.marker });
+  await prisma.agentRequest.update({ where: { id: outcome.request.id }, data: { proposedContent, proposedContentHash: hashSkillContent(proposedContent) } });
+  return outcome;
+}
+
 export async function prepareAgentDraftCard(
   spec: DraftAgentSpec,
   id: AgentCardIdentity,
@@ -255,7 +287,7 @@ export async function prepareAgentDraftCard(
     return {
       ok: false,
       reason: "invalid-slug",
-      message: `I drafted an agent but \`${spec.slug}\` isn't a usable identifier. Ask me again with a simple name like "ticket triage".`,
+      message: `${AGENT_CARD_TEXT_OPENERS[1]}${spec.slug}\` isn't a usable identifier. Ask me again with a simple name like "ticket triage".`,
     };
   }
 
@@ -265,7 +297,7 @@ export async function prepareAgentDraftCard(
     return {
       ok: false,
       reason: "duplicate",
-      message: `An agent called **${existing.name}** (\`${spec.slug}\`) already exists here, so I didn't create a draft. Ask me again with a different name, or edit the existing agent.`,
+      message: `${AGENT_CARD_TEXT_OPENERS[2]}${existing.name}** (\`${spec.slug}\`) already exists here, so I didn't create a draft. Ask me again with a different name, or edit the existing agent.`,
     };
   }
 
@@ -277,14 +309,7 @@ export async function prepareAgentDraftCard(
     log.info(`[agent-card] draft ${spec.slug}: unmatched tools [${resolved.unknown.join(", ")}]`);
   }
 
-  const proposedContent = JSON.stringify(spec);
-  const outcome = await agentRequestRepository.supersedeAndCreateAgentCreate({
-    agentSlug: spec.slug,
-    requesterId: id.userId,
-    orgId: id.orgId,
-    proposedContent,
-    proposedContentHash: hashSkillContent(proposedContent),
-  });
+  const outcome = await createAgentDraftRequest(spec, id.userId, id.orgId);
   if (outcome.supersededCount > 0) {
     log.info(`[agent-card] superseded ${outcome.supersededCount} stale draft(s) for ${spec.slug} by ${id.userId}`);
     void retireSupersededAgentCards(outcome.supersededIds, id.conversationId).catch((err: unknown) => {
@@ -327,5 +352,5 @@ export function agentDraftTranscript(identity: AgentIdentity): string {
   const capabilityLine = identity.capabilities?.length
     ? `\n\n**Capabilities:** ${identity.capabilities.map((c) => c.label).join(", ")}`
     : "";
-  return `**🤖 Drafted an agent — ${identity.name}** (\`${identity.slug}\`)\n\n${identity.description ?? ""}${capabilityLine}\n\n_Approve the card to create it._`;
+  return `${AGENT_CARD_TEXT_OPENERS[0]}${identity.name}** (\`${identity.slug}\`)\n\n${identity.description ?? ""}${capabilityLine}\n\n_Approve the card to create it._`;
 }

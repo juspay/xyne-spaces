@@ -1,5 +1,6 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
-import { SANDBOX_PW_TOOLS } from "../sandbox-pw/tools.js";
+import { refusedAddress } from "../browser-address.js";
+import { openCheckedAddress, SANDBOX_PW_TOOLS } from "../sandbox-pw/tools.js";
 import { requestSurfaceCall, surfaceResultText } from "../surface-call.js";
 
 const SOURCE = "custom:workspace-browser";
@@ -118,9 +119,11 @@ export const pageNavigate: ToolDefinition = {
     required: ["url"],
   },
   async execute(params, context) {
+    const refusal = await refusedAddress(params["url"], context);
+    if (refusal) return refusal;
     const desktop = await viaDesktop("page-navigate", params, context);
     if (desktop !== null) return desktop;
-    return viaSandbox("sandbox-pw-navigate", { url: params["url"] }, context);
+    return openCheckedAddress(String(params["url"]), context);
   },
 };
 

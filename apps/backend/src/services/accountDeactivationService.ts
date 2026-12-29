@@ -42,6 +42,11 @@ class AccountDeactivationService {
     await authSessionService.revokeAllForOrgMember(user.orgMemberId, AuthSessionRevokeReason.ACCOUNT_DEACTIVATED);
   }
 
+  private async revokeClawAccess(userId: string): Promise<void> {
+    const user = await db.user.findUnique({ where: { id: userId }, select: { orgMemberId: true } });
+    if (user) await revokeClawDevices({ id: userId, memberId: user.orgMemberId });
+  }
+
   /**
    * Resolve every user row owning `email` and clean each one up.
    *
@@ -118,7 +123,7 @@ class AccountDeactivationService {
       // Stop notifications: clear mobile push tokens and browser subscriptions.
       { name: 'unregisterPushTokens', run: () => fcmPushService.unregisterUserTokens(userId) },
       // Claw device keys and delegations: no run starts or history opens in their name.
-      { name: 'revokeClawDevices', run: () => revokeClawDevices(userId) },
+      { name: 'revokeClawDevices', run: () => this.revokeClawAccess(userId) },
     ];
 
     const results = await Promise.allSettled(steps.map((step) => step.run()));

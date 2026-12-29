@@ -22,7 +22,7 @@ import { see } from "../../acl/policies/agent.js";
 import { agentView } from "../../acl/policies/agent-run.js";
 import { visibleSlugs, visibleWhere } from "../../acl/policies/agent-list.js";
 import type { McpToolInfo } from "../types.js";
-import { AGENT_INTROSPECT_TOOL_DEFS } from "xyne-claw-shared";
+import { AGENT_INTROSPECT_TOOL_DEFS, parseToolsConfig } from "xyne-claw-shared";
 import { WEBFETCH_SERVER_NAME } from "xyne-claw-shared/mcp/webfetch-tools";
 
 import { createLogger } from "../../logger.js";
@@ -58,13 +58,12 @@ export const AGENT_INTROSPECT_TOOLS: McpToolInfo[] = AGENT_INTROSPECT_TOOL_DEFS.
 export const AGENT_INTROSPECT_TOOL_NAMES = AGENT_INTROSPECT_TOOLS.map((t) => t.name);
 
 function toolsSummary(config: unknown): Record<string, unknown> {
-  const tools = (config as { tools?: Record<string, unknown> } | null)?.tools ?? {};
+  const tools = parseToolsConfig(config as Record<string, unknown> | null) ?? {};
   const arr = (k: string) => (Array.isArray((tools as Record<string, unknown>)[k]) ? ((tools as Record<string, unknown>)[k] as unknown[]) : []);
   return {
     subagents: arr("subagents"),
     direct: arr("direct"),
     custom: arr("custom"),
-    gateway: arr("gateway"),
   };
 }
 
@@ -234,7 +233,7 @@ export async function handleSearchTools(
 
   // Lazy import: routes/tools imports mcp pieces, so a static import here is a load-order cycle.
   const { buildAvailableToolsCatalog } = await import("../../routes/tools.js");
-  const catalog = await buildAvailableToolsCatalog(undefined, contextOrgId);
+  const catalog = await buildAvailableToolsCatalog(contextOrgId);
 
   return JSON.stringify({
     mode: "list",
@@ -402,14 +401,13 @@ export async function handleGetAgentRuns(
     perDayBuckets.set(day, bucket);
   }
 
+  // Samples carry no task: stored tasks are markers (G4).
   const sampleRows = await prisma.$queryRaw<Array<{
-    task: string;
     status: string;
     started_at: Date;
     duration_s: number | null;
   }>>`
     SELECT
-      LEFT(task, 200) AS task,
       status,
       "startedAt" AS started_at,
       CASE
@@ -454,7 +452,6 @@ export async function handleGetAgentRuns(
       p95DurationS: roundSeconds(percentile(bucket.completedDurationsS, 0.95)),
     })),
     samples: sampleRows.map((r) => ({
-      task: r.task,
       status: r.status,
       startedAt: r.started_at,
       durationS: roundSeconds(r.duration_s),

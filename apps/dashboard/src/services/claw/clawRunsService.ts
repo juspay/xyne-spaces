@@ -1,4 +1,4 @@
-import { clawApiRequest, clawRequest } from './clawRequest';
+import { clawApiRequest, clawRequest, openClawRunText, openClawRuns } from './clawRequest';
 import type {
   AgentRun,
   AgentRunHealth,
@@ -58,7 +58,11 @@ export async function listAgentRuns(
   }>(`/api/v1/runs/paged?${params.toString()}`, {
     headers: { ...(userId ? { 'x-user-id': userId } : {}) },
   });
-  return { rows: body.data, total: body.total, users: body.facets?.users ?? [] };
+  return {
+    rows: await openClawRuns(body.data),
+    total: body.total,
+    users: body.facets?.users ?? [],
+  };
 }
 
 const agentMonitorPath = (agentSlug: string): string =>
@@ -72,15 +76,17 @@ export function getAgentRunHealth(
   return clawApiRequest<AgentRunHealth>(`${agentMonitorPath(agentSlug)}?days=${days}`, { userId });
 }
 
-export function getAgentRunMonitorDetail(
+export async function getAgentRunMonitorDetail(
   userId: string,
   agentSlug: string,
   sessionId: string,
 ): Promise<AgentRunMonitorDetail> {
-  return clawApiRequest<AgentRunMonitorDetail>(
+  const detail = await clawApiRequest<AgentRunMonitorDetail>(
     `${agentMonitorPath(agentSlug)}/runs/${encodeURIComponent(sessionId)}`,
     { userId },
   );
+  // A delegated child's text lives in its parent's run: the detail opens in the run's conversation.
+  return openClawRunText(detail.run.agentSlug, detail.run.conversationId, detail);
 }
 
 export function closeLostAgentRuns(
@@ -109,18 +115,19 @@ export async function listOwnFailedRuns(
   const body = await clawRequest<{ data: AgentRun[] }>(`/api/v1/runs/paged?${params.toString()}`, {
     headers: { 'x-user-id': userId },
   });
-  return body.data;
+  return openClawRuns(body.data);
 }
 
-export function getAgentRun(userId: string, sessionId: string): Promise<AgentRun> {
-  return clawApiRequest<AgentRun>(`/runs/${encodeURIComponent(sessionId)}`, { userId });
+export async function getAgentRun(userId: string, sessionId: string): Promise<AgentRun> {
+  const run = await clawApiRequest<AgentRun>(`/runs/${encodeURIComponent(sessionId)}`, { userId });
+  return openClawRunText(run.agentSlug, run.conversationId, run);
 }
 
-export function listConversationRuns(
+export async function listConversationRuns(
   userId: string,
   conversationId: string,
   agentSlug: string,
 ): Promise<AgentRun[]> {
   const params = new URLSearchParams({ conversationId, agentSlug, limit: '200' });
-  return clawApiRequest<AgentRun[]>(`/runs?${params.toString()}`, { userId });
+  return openClawRuns(await clawApiRequest<AgentRun[]>(`/runs?${params.toString()}`, { userId }));
 }

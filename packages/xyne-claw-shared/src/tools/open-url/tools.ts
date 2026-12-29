@@ -1,8 +1,7 @@
 import type { ToolDefinition } from "../types.js";
-import { SANDBOX_PW_TOOLS } from "../sandbox-pw/tools.js";
+import { refusedAddress } from "../browser-address.js";
+import { openCheckedAddress } from "../sandbox-pw/tools.js";
 import { requestSurfaceCall, surfaceResultText } from "../surface-call.js";
-
-const navigate = SANDBOX_PW_TOOLS.find((tool) => tool.slug === "sandbox-pw-navigate");
 
 export const openUrl: ToolDefinition = {
   slug: "open-url",
@@ -23,16 +22,14 @@ export const openUrl: ToolDefinition = {
   },
   async execute(params, context) {
     const url = typeof params["url"] === "string" ? params["url"].trim() : "";
-    if (!/^https?:\/\//i.test(url)) {
-      return "Error: url must be an absolute http(s) URL (starting with http:// or https://).";
-    }
+    const refusal = await refusedAddress(url, context);
+    if (refusal) return refusal;
     if (context?.sessionId && context.meta?.["userId"]) {
       const title = typeof params["title"] === "string" ? params["title"] : undefined;
       const outcome = await requestSurfaceCall("open-url", { url, ...(title ? { title } : {}) }, context);
       if (!("error" in outcome) && !outcome.result.unavailable) return surfaceResultText(outcome.result, "open-url");
     }
-    if (!navigate) return `Error: the sandbox browser is not available, so ${url} could not be opened.`;
-    const result = await navigate.execute({ url }, context);
+    const result = await openCheckedAddress(url, context);
     if (result.startsWith("Error")) return result;
     return `Opened ${url} in the sandbox browser.\n${result}`;
   },

@@ -59,7 +59,8 @@ describe("raw-sql-needs-scope", () => {
     ["a filter for each table", 'Prisma.sql`SELECT 1 FROM agent_runs r, chat_messages m WHERE ${rawScope("AgentRun", "r")} AND ${rawScope("ChatMessage", "m")}`'],
     ["a stats row joined with its own filter", 'Prisma.sql`LEFT JOIN "agent_run_stats" xs ON xs."runId" = x.id AND ${rawScope("AgentRunStats", "xs")}`'],
     ["the usage filters", "Prisma.sql`SELECT 1 FROM llm_call_usage u WHERE ${usageScope(q)} OR ${filterSql(q)}`"],
-    ["a table with no rule", `db.${raw("query")}\`SELECT * FROM agents\``],
+    ["a table with no rule", `db.${raw("query")}\`SELECT * FROM organizations\``],
+    ["a column named like a table", `db.${raw("query")}\`SELECT COUNT(*) AS "agents" FROM organizations\``],
     ["text that isn't SQL", 'log.info("batches from agent_runs")'],
   ])("allows %s", (_name, code) => expect(refused("raw-sql-needs-scope", code)).toBe(false));
 });

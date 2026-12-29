@@ -38,7 +38,7 @@ export function mintClawUserToken(claims: ClawUserClaims): string | undefined {
 
 /**
  * The claims of the token in a Claw call as a user, or undefined unless it is one the backend minted
- * (signature, audience, issuer and algorithm checked) carrying a Claw user token's claims.
+ * (signature, expiry, audience, issuer and algorithm checked) carrying a Claw user token's claims.
  */
 export function clawUserTokenClaims(token: string): ClawUserClaims | undefined {
   if (!clawUserTokensEnabled()) return undefined;
@@ -48,8 +48,6 @@ export function clawUserTokenClaims(token: string): ClawUserClaims | undefined {
       algorithms: ['HS256'],
       audience: AUDIENCE,
       issuer: ISSUER,
-      // Expiry and refresh are left for later: the envelope's iat already bounds each call's age.
-      ignoreExpiration: true,
     });
   } catch {
     return undefined;

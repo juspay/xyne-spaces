@@ -35,7 +35,7 @@ interface Props {
 type Detail = { status: AgentIndexStatus; documents: AgentIndexDocument[] };
 type Tone = "success" | "warning" | "error";
 
-const ALL_KINDS: AgentIndexKind[] = ["identity", "persona", "usage"];
+const ALL_KINDS: AgentIndexKind[] = ["identity", "usage"];
 
 const TONE_CARD: Record<Tone, string> = {
   success: "border-xyne-success-border bg-xyne-success-bg",
@@ -310,7 +310,6 @@ export function AgentIndexPanel({ agentSlug }: Props) {
 
   const { status, documents } = detail;
   const health = describeHealth(status);
-  const promptDrift = status.promptVersion !== status.indexedPromptVersion;
   const thisAgentRank = matches?.findIndex((match) => match.slug === agentSlug) ?? -1;
   const humanEdited = patternFile?.humanEdited === true;
   const rangeInvalid = rangeStart !== "" && rangeEnd !== "" && rangeStart > rangeEnd;
@@ -354,15 +353,6 @@ export function AgentIndexPanel({ agentSlug }: Props) {
             />
           ))}
         </div>
-
-        {promptDrift && (
-          <div className="mt-3 rounded-lg border border-xyne-warning-border bg-xyne-surface-subtle p-2.5 text-[12px] text-xyne-fg-secondary">
-            Prompt changed without a re-sync — live is{" "}
-            <span className="font-mono text-xyne-fg-primary">v{status.promptVersion ?? "—"}</span>, indexed is{" "}
-            <span className="font-mono text-xyne-fg-primary">v{status.indexedPromptVersion ?? "—"}</span>. Recall still
-            answers with the old prompt.
-          </div>
-        )}
 
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px] sm:grid-cols-3">
           <div>

@@ -23,6 +23,7 @@ const shared = vi.hoisted(() => {
       ["sonnet", row("sonnet", "claude", "sonnet-key")],
       ["opus", row("opus", "claude", "opus-key")],
       ["codex-main", row("codex-main", "codex", "codex-key")],
+      ["elsewhere", { ...row("elsewhere", "claude", "elsewhere-key"), orgId: "org-b" }],
     ]),
   };
 });
@@ -83,8 +84,8 @@ describe("shared credential override", () => {
     expect(resolver).toHaveBeenCalledWith({ provider: "claude", sharedCredentialId: "sonnet", agentId: "agent-1" });
   });
 
-  it("ignores a replacement for another provider, an unknown id, the same id or a failing resolver", async () => {
-    for (const resolver of [() => "codex-main", () => "missing", () => "sonnet", () => { throw new Error("boom"); }]) {
+  it("ignores a replacement for another provider or of another org, an unknown id, the same id or a failing resolver", async () => {
+    for (const resolver of [() => "codex-main", () => "elsewhere", () => "missing", () => "sonnet", () => { throw new Error("boom"); }]) {
       setSharedCredentialOverride(resolver);
       const result = await applySharedCredentialOverride(binding("agent-1"), { agentId: "agent-1" });
       expect(result.sharedCredentialId).toBe("sonnet");

@@ -7,9 +7,6 @@ import { SelectField } from "./ui/SelectField";
 import { Dialog } from "./ui/Dialog";
 import { TextField } from "./ui/TextField";
 import { useAuth } from "../../hooks/useAuth";
-// Disabled: WhatsApp is off.
-// import { LinkNumberPanel } from "./LinkNumberPanel";
-// import { MessagingChannelsCard } from "./MessagingChannelsCard";
 import { DevicesCard } from "./DevicesCard";
 import {
   listProviderCredentials,
@@ -43,6 +40,7 @@ import {
   ShareNetworkIcon,
 } from "@phosphor-icons/react";
 import type { AgentLight } from "../../lib/types";
+import { ShareKeySummary } from "./ShareKeySummary";
 
 /* =================================================================== */
 /*  CONFIG                                                              */
@@ -146,25 +144,6 @@ export function SettingsPageV3() {
             onError={(msg) => setError(msg)}
           />
 
-          {/* Both halves of "WhatsApp is mine", and both are per-user config:
-              tell the org's business number who you are, or hand the agent your
-              own number outright. */}
-          {/* Disabled: WhatsApp is off.
-          {auth.status === "authenticated" && (
-            <section className="rounded-xl border border-xyne-border-subtle bg-xyne-surface p-4">
-              <h2 className="text-[13px] font-semibold text-xyne-fg-primary">Your WhatsApp number</h2>
-              <p className="mt-0.5 text-[12px] text-xyne-fg-muted">
-                Add the number you message from so the assistant answers as you, with your own access.
-              </p>
-              <div className="mt-2.5">
-                <LinkNumberPanel channel={["whatsapp-cloud", "whatsapp"]} channelName="WhatsApp" userEmail={auth.user.email} />
-              </div>
-            </section>
-          )}
-
-          {auth.status === "authenticated" && <MessagingChannelsCard userId={auth.user.id} scope="user" />}
-          */}
-
           {auth.status === "authenticated" && <DevicesCard userId={auth.user.id} />}
 
           <AdvancedSettingsSection />
@@ -242,6 +221,7 @@ function AIProvidersSection({
       {shareDialog && (
         <ShareToAgentsDialog
           provider={shareDialog}
+          sharedAs={credMap.get(shareDialog)?.sharedCredentialName}
           userId={userId}
           onClose={() => setShareDialog(null)}
           onMutate={onMutate}
@@ -261,18 +241,21 @@ function AIProvidersSection({
  *  the same account keep invalidating each other's OAuth sessions. */
 function ShareToAgentsDialog({
   provider,
+  sharedAs,
   userId,
   onClose,
   onMutate,
 }: {
   provider: string;
+  /** The shared key the user's own already is, if any. */
+  sharedAs: string | undefined;
   userId: string;
   onClose: () => void;
   onMutate: () => void;
 }) {
   const meta = PROVIDER_META[provider];
   const displayName = meta?.name ?? provider;
-  const [name, setName] = useState(`${displayName} (shared)`);
+  const [name, setName] = useState(sharedAs ?? `${displayName} (shared)`);
   const [agents, setAgents] = useState<AgentLight[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -369,6 +352,12 @@ function ShareToAgentsDialog({
           <div className="text-[11px] text-xyne-fg-tertiary">
             You can bind agents you own (admins can bind any). Binding replaces the agent&apos;s own {displayName} credential.
           </div>
+          <ShareKeySummary
+            source={`Your ${displayName} key`}
+            target={sharedAs ?? (name.trim() || `${provider} (shared)`)}
+            agents={(agents ?? []).filter((a) => selected.has(a.id)).map((a) => a.name)}
+            copies={!sharedAs}
+          />
           {err && <div className="text-[12px] text-xyne-error-fg">{err}</div>}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={onClose} disabled={busy}>

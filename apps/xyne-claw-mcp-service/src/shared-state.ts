@@ -7,6 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { Redis, type RedisOptions } from "ioredis";
+import { redisConnectionOptions } from "@xyne/redis-iam";
 import { createLogger } from "xyne-claw-shared";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 
@@ -66,12 +67,22 @@ export function parseClose(raw: string): { from: string; message: CloseMessage }
 export function redisOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): RedisOptions | null {
   const host = env["REDIS_HOST"]?.trim();
   if (!host) return null;
+  const iamAuth = env["REDIS_IAM_AUTH"] === "true";
+  const connection = redisConnectionOptions(
+    {
+      host,
+      port: Number(env["REDIS_PORT"] || 6379),
+      tls: /^(1|true)$/i.test(env["REDIS_TLS"] ?? ""),
+      password: env["REDIS_PASSWORD"],
+      iamAuth,
+      tlsCa: env["REDIS_TLS_CA"],
+    },
+    Redis,
+    log,
+  );
   return {
-    host,
-    port: Number(env["REDIS_PORT"] || 6379),
-    ...(env["REDIS_USERNAME"] ? { username: env["REDIS_USERNAME"] } : {}),
-    ...(env["REDIS_PASSWORD"] ? { password: env["REDIS_PASSWORD"] } : {}),
-    ...(/^(1|true)$/i.test(env["REDIS_TLS"] ?? "") ? { tls: { rejectUnauthorized: false } } : {}),
+    ...connection,
+    ...(!iamAuth && env["REDIS_USERNAME"] ? { username: env["REDIS_USERNAME"] } : {}),
     maxRetriesPerRequest: null,
     retryStrategy: (times) => Math.min(times * 200, 5_000),
     reconnectOnError: (err) => /READONLY/.test(err.message),

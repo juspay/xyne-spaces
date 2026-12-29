@@ -51,7 +51,6 @@ The xyne-claw deployment needs:
 - `runtimeClassName: kata-fc`
 - `nodeAffinity` pointing to `kata-sandbox-ng` pool
 - Toleration for `workload=xyne-claw:NoSchedule`
-- Dockerfile updated to run full `dockerd` (not just CLI)
 
 ## Files
 | File | Purpose |
@@ -60,4 +59,3 @@ The xyne-claw deployment needs:
 | `01-rbac.yaml` | RBAC for kata-deploy service account |
 | `02-kata-deploy.yaml` | DaemonSet that installs Kata+Firecracker on nodes |
 | `03-node-warmer.yaml` | Temporary pod to force autoscaler to bring up a node |
-| `docker-entrypoint.sh` | Entrypoint that starts dockerd before xyne-claw app |

@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { cn } from '@/utils/classNames';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 
 export const PROSE_BOX_HEIGHT = 298;
 
@@ -84,9 +85,11 @@ export function ProseBox({
       {...(className ? { className } : {})}
       resetKeys={[children]}
     >
-      <p className='whitespace-pre-wrap wrap-break-word text-sm font-normal leading-5 tracking-[-0.28px] text-foreground'>
-        {children}
-      </p>
+      <ClawSealedText value={children}>
+        <p className='whitespace-pre-wrap wrap-break-word text-sm font-normal leading-5 tracking-[-0.28px] text-foreground'>
+          {children}
+        </p>
+      </ClawSealedText>
     </ScrollFadeBox>
   );
 }

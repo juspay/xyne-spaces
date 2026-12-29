@@ -10,7 +10,6 @@ import {
   type SearchFeedbackSource,
 } from '@/services/searchFeedbackMessage';
 import { ContractError, controller } from '@/framework/api';
-import { searchFeedbackLimiter } from '@/middleware/rateLimiters';
 
 /** Input size limits, so a huge paste can't produce an unreadable message. */
 const MAX_FEEDBACK_LENGTH = 2000;
@@ -48,7 +47,7 @@ export class SearchFeedbackController {
   submit = controller(
     api.searchFeedback.submit,
     {
-      rateLimit: searchFeedbackLimiter,
+      rateLimit: 'searchFeedback',
       // A body that is not an object (a JSON array) carried no query or feedback.
       invalidRequest: () => new ContractError(400, { success: false, error: 'A search query or feedback is required' }),
     },

@@ -141,7 +141,7 @@ class TicketCleanupWorkerService {
         return;
       }
 
-      await this.updateVespaTicketDescription(ticket.id, cleaned.description_clean, attempt);
+      await this.updateVespaTicketDescription(ticket.id, ticket.workspaceId, cleaned.description_clean, attempt);
       await this.deleteProcessedLog(log.id, ticket.id, attempt);
 
       logger.info('[TicketCleanupWorker] Cleanup succeeded', {
@@ -162,12 +162,13 @@ class TicketCleanupWorkerService {
 
   private async updateVespaTicketDescription(
     ticketId: string,
+    workspaceId: string,
     descriptionClean: string,
     attempt: number,
   ): Promise<void> {
     try {
       await orchestratorWrites.update(
-        [{ docId: ticketId, fields: { description_clean: descriptionClean } }],
+        [{ docId: ticketId, workspaceId, fields: { description_clean: descriptionClean } }],
         ticketSchema,
       );
     } catch (error) {

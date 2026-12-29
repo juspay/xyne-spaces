@@ -892,6 +892,17 @@ export class EmailController {
     }
   });
 
+  /** The caller is a member of the channel, and the conversation is one of that channel's. */
+  private async requireConversationInChannel(conversationId: string, channelId: string, userId: string): Promise<void> {
+    if (!(await this.channelParticipantRepo.isParticipant(channelId, userId))) {
+      throw new ContractError(403, { error: 'Not a member of this channel' });
+    }
+    const conversation = await this.conversationRepo.findById(conversationId);
+    if (conversation?.channelId !== channelId) {
+      throw new ContractError(404, { error: 'Conversation not found in this channel' });
+    }
+  }
+
   autoDraftTranscript = controller(api.email.autoDraftTranscript, async (input, reply) => {
     try {
       const { conversationId } = input.params;
@@ -902,10 +913,7 @@ export class EmailController {
 
       const userId = input.user?.id;
       if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
-      const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
-      if (!isMember) {
-        throw new ContractError(403, { error: 'Not a member of this channel' });
-      }
+      await this.requireConversationInChannel(conversationId, channelId, userId);
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';
@@ -926,6 +934,10 @@ export class EmailController {
 
       reply.status(200);
       reply.header('Cache-Control', 'no-store');
+      // Sealed history opens only in the persona's own browser: another member gets none, not markers.
+      if (userId !== personaUserId && JSON.stringify(transcript.data ?? []).includes('⟦ref:')) {
+        return { available: false, messages: [] };
+      }
       return { available: true, agentSlug, ...transcript };
     } catch (error: any) {
       if (error instanceof ContractError) throw error;
@@ -946,10 +958,7 @@ export class EmailController {
 
       const userId = input.user?.id;
       if (!userId) throw new ContractError(401, { error: 'Unauthenticated' });
-      const isMember = await this.channelParticipantRepo.isParticipant(channelId, userId);
-      if (!isMember) {
-        throw new ContractError(403, { error: 'Not a member of this channel' });
-      }
+      await this.requireConversationInChannel(conversationId, channelId, userId);
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channelId);
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';

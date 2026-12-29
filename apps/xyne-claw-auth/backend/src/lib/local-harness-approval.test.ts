@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   fetchBodies: [] as Array<Record<string, unknown>>,
   finished: [] as string[],
   started: [] as Array<Record<string, unknown>>,
+  paused: false,
 }));
 
 vi.mock("../config.js", () => ({
@@ -45,6 +46,13 @@ vi.mock("../repositories/localHarnessRepository.js", () => ({
     finishAwaitingApproval: vi.fn(async (runId: string) => {
       state.finished.push(runId);
     }),
+  },
+}));
+
+vi.mock("./http.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  get G4_PAUSED() {
+    return state.paused;
   },
 }));
 
@@ -95,6 +103,7 @@ describe("resumeLocalHarnessRunForAction", () => {
     state.runForWho = [];
     state.finished = [];
     state.started = [];
+    state.paused = false;
     state.fallbackBody = { userId: "user-1", agentSlug: "assistant", task: "original", context: "prior" };
   });
 
@@ -158,5 +167,16 @@ describe("resumeLocalHarnessRunForAction", () => {
     // The fallback is approved and encrypted like the browser's turn, never a plain run.
     expect(state.runForWho[0]).toEqual({ userId: "user-1", browser });
     expect(body).not.toHaveProperty("deviceSignature");
+  });
+
+  it("takes the server fallback while the local harness is paused, even with a device online", async () => {
+    state.paused = true;
+    const { resumeLocalHarnessRunForAction } = await import("./local-harness-approval.js");
+    const outcome = await resumeLocalHarnessRunForAction({
+      userId: "user-1", signature: "sig-1", tool: "spaces-create-ticket", approved: true, resultText: "XYNE-42 created",
+    });
+    expect(outcome).toMatchObject({ handled: true, fellBackToServer: true });
+    expect(state.dispatchArgs).toHaveLength(0);
+    expect(state.runForWho[0]).toEqual({ userId: "user-1", browser });
   });
 });

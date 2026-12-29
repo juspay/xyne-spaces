@@ -1,4 +1,5 @@
 import { clawApiRequest } from './clawRequest';
+import { providerLink } from '../../../../../packages/xyne-claw-shared/browser/links';
 import type {
   SlackAgentStatus,
   SlackAppCreated,
@@ -25,11 +26,15 @@ export async function createSlackAgentApp(
   slug: string,
   orgId?: string | null,
 ): Promise<SlackAppCreated> {
-  return clawApiRequest<SlackAppCreated>(`${SLACK_BASE}/${encodeURIComponent(slug)}/create-app`, {
-    userId,
-    method: 'POST',
-    body: orgBody(orgId),
-  });
+  const app = await clawApiRequest<SlackAppCreated>(
+    `${SLACK_BASE}/${encodeURIComponent(slug)}/create-app`,
+    {
+      userId,
+      method: 'POST',
+      body: orgBody(orgId),
+    },
+  );
+  return { ...app, installUrl: providerLink('slack', app.installUrl) };
 }
 
 export async function syncSlackAgentApp(
@@ -37,11 +42,15 @@ export async function syncSlackAgentApp(
   slug: string,
   orgId?: string | null,
 ): Promise<SlackAppSynced> {
-  return clawApiRequest<SlackAppSynced>(`${SLACK_BASE}/${encodeURIComponent(slug)}/sync-app`, {
-    userId,
-    method: 'POST',
-    body: orgBody(orgId),
-  });
+  const app = await clawApiRequest<SlackAppSynced>(
+    `${SLACK_BASE}/${encodeURIComponent(slug)}/sync-app`,
+    {
+      userId,
+      method: 'POST',
+      body: orgBody(orgId),
+    },
+  );
+  return { ...app, installUrl: providerLink('slack', app.installUrl) };
 }
 
 export async function removeSlackAgentRegistration(

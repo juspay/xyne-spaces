@@ -25,7 +25,7 @@ import {
   storedModelList,
   verifyStoredCredential,
 } from "../lib/provider-credential-verify.js";
-import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
+import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { guard } from "../acl/guard.js";
 import { isSelf, principalOf } from "../acl/principal.js";
@@ -63,6 +63,7 @@ router.get("/provider-credentials", guard({ who: ["user"], check: org.member }),
     authType: r.authType,
     reasoningEffort: r.reasoningEffort,
     hasApiKey: Boolean(r.encryptedKey),
+    sharedCredentialName: r.sharedCredentialName,
   }));
   ok(res, data);
 }));
@@ -87,7 +88,7 @@ router.put("/provider-credentials/:provider", guard({ who: ["user"], check: org.
 
   if (baseUrl) {
     try {
-      await assertSafeOutboundUrl(baseUrl);
+      await assertSafeOutboundUrl(baseUrl, { allowLoopbackInDev: true });
     } catch {
       throw badRequest("baseUrl must be a public https endpoint");
     }
@@ -223,7 +224,7 @@ router.post("/provider-credentials/:provider/share", guard({ who: ["user"], chec
   if (!VALID_PROVIDERS.has(provider) || provider === "spaces") {
     throw badRequest("Provider cannot be shared");
   }
-  const { name, agentIds, platform, sharedId: pendingSharedId, deviceSignature } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; deviceSignature?: string };
+  const { name, agentIds, platform, sharedId: pendingSharedId, approval } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; approval?: unknown };
   const targetAgentIds = Array.isArray(agentIds) ? agentIds.filter((a): a is string => typeof a === "string" && !!a.trim()) : [];
   if (targetAgentIds.length === 0) {
     throw badRequest("agentIds (non-empty array) is required");
@@ -247,27 +248,26 @@ router.post("/provider-credentials/:provider/share", guard({ who: ["user"], chec
     if (!raw.encryptedKey) {
       throw badRequest(`Your ${provider} credential has no key material — reconnect it first`);
     }
-    // The data plane copies the user's key to a new shared row on their device signature (op
-    // "share"); claw-auth never opens it. First call: the row is made and the browser gets what
-    // to sign; the second (with sharedId and the signature) copies.
+    // The data plane copies the user's key to a new shared row on their passkey's approval;
+    // claw-auth never opens it. First call: the row is made and the browser gets what to
+    // approve; the second (with sharedId and the approval) copies.
+    const settings = { model: raw.model, baseUrl: raw.baseUrl, authType: raw.authType, reasoningEffort: raw.reasoningEffort };
     const copied = await copyToShared({
       actor: { orgId: user.orgId, userId },
       from: userCredentialScope(user.orgId, userId, provider),
       sharedId: pendingSharedId,
-      deviceSignature,
+      approval,
+      settings,
       create: () => sharedProviderCredentialRepository.create({
         orgId: user.orgId,
         provider,
         name: name?.trim() || `${provider} (shared)`,
-        model: raw.model,
-        baseUrl: raw.baseUrl,
-        authType: raw.authType,
-        reasoningEffort: raw.reasoningEffort,
+        ...settings,
         ownerUserId: userId,
       }),
     });
-    if (copied.status === "sign") {
-      ok(res, { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign });
+    if (copied.status === "approve") {
+      ok(res, { needsApproval: true, sharedId: copied.sharedId, share: copied.share });
       return;
     }
     const shared = { id: copied.sharedId };

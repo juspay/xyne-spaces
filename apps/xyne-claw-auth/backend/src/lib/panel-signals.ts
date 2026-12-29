@@ -12,12 +12,13 @@
 import { EventEmitter } from "node:events";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
+import { eventReader, sealEvent } from "./channel-events.js";
 import { errMsg } from "./errors.js";
 import { boundToCaller, inRootContext } from "./root-context.js";
 
 const log = createLogger("panel-signals");
 
-const PREFIX = "claw:page-panel:";
+const PREFIX = "sealed:claw:page-panel:";
 const CALL_PREFIX = `${PREFIX}wake:`;
 const ARTIFACTS_PREFIX = `${PREFIX}artifacts:`;
 
@@ -33,6 +34,7 @@ function ensureSubscriber(): void {
 
 function openSubscriber(): void {
   subscriberReady = true;
+  const readEvent = eventReader();
   const sub = redisService.getConnection().duplicate();
   sub
     .psubscribe(`${CALL_PREFIX}*`, `${ARTIFACTS_PREFIX}*`)
@@ -45,14 +47,16 @@ function openSubscriber(): void {
       log.error(`[panel-signals] psubscribe failed: ${errMsg(err)}`);
     });
   // The channel names the run or conversation; the local event is the channel.
-  sub.on("pmessage", (_pattern: string, channel: string) => local.emit(channel));
+  sub.on("pmessage", (_pattern: string, channel: string, raw: string) => {
+    if (readEvent(channel, raw)) local.emit(channel);
+  });
   sub.on("error", (err: Error) => log.error(`[panel-signals] subscriber error: ${err.message}`));
 }
 
 function publish(channel: string): void {
   void redisService
     .getConnection()
-    .publish(channel, "1")
+    .publish(channel, sealEvent(channel, 1))
     .catch((err) => log.warn(`[panel-signals] publish failed ${channel}: ${errMsg(err)}`));
 }
 

@@ -32,7 +32,7 @@
     "typecheck": "tsc --noEmit",
     "prepare": "pnpm run build",
     "check:boundaries": "node scripts/check-boundaries.mjs",
-    "test": "pnpm run build && node --test \"test/*.test.mjs\""
+    "test": "pnpm --filter @xyne/brain-core run build && pnpm run build && node --test \"test/*.test.mjs\""
   },
   "devDependencies": {
     "@types/html-to-text": "9.0.4",
@@ -50,6 +50,7 @@
     "html-to-text": "9.0.5",
     "isomorphic-dompurify": "2.36.0",
     "js-yaml": "4.3.2",
+    "jsonata": "2.3.3",
     "node-html-parser": "6.1.13",
     "remark-frontmatter": "5.0.0",
     "remark-parse": "11.0.0",

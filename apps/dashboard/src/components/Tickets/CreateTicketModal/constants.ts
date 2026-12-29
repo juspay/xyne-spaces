@@ -12,3 +12,6 @@ export const CREATE_TICKET_PARAM_KEYS = {
 
 export const CREATE_TICKET_FIELD_PARAM_KEYS: readonly string[] =
   Object.values(CREATE_TICKET_PARAM_KEYS);
+
+export const NO_BOARDS_MESSAGE =
+  'No boards are configured for this channel. Link a board to it before creating tickets.';

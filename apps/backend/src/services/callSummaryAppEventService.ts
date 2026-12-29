@@ -4,7 +4,7 @@ import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { readCanvasContent } from '@/utils/canvasContentWriter.js';
 import type { CanvasBlobEnvelope } from '@/services/encryption';
 import { canvasRefToken, newCanvasRefNonce, type CanvasRefs } from '@/utils/canvasRef';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import {
   AppEventType,

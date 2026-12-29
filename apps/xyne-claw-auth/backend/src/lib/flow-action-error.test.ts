@@ -3,6 +3,11 @@ import { SpacesApiError } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { classifyToolError, extractErrorStatus, extractUpstreamMessage, flowActionError } from "./flow-action-error.js";
 
 describe("classifyToolError (XYNE-66467)", () => {
+  it("says a 401 is about the sign-in, not about edit access", () => {
+    const out = classifyToolError(new Error('Automation create error: Spaces API 401: {"error":"Unauthorized"}'), { tool: "spaces-automation-create" });
+    expect(out).toMatchObject({ code: "PERMISSION_DENIED", message: expect.stringContaining("didn't accept the sign-in") });
+  });
+
   it("maps the 13 Oct canvas incident (read-only user, Spaces 403) to PERMISSION_DENIED with readable copy", () => {
     // What callTool throws: plain Error from the MCP text + httpStatus lifted from _meta.
     const err = Object.assign(new Error('Edit canvas error: Spaces API 403: {"error":"Permission denied"}'), {
@@ -31,8 +36,8 @@ describe("classifyToolError (XYNE-66467)", () => {
     [400, "INVALID_INPUT", false],
     [422, "INVALID_INPUT", false],
     [429, "RATE_LIMITED", true],
-    [500, "UPSTREAM_UNAVAILABLE", true],
-    [503, "UPSTREAM_UNAVAILABLE", true],
+    [500, "UPSTREAM_UNAVAILABLE", false],
+    [503, "UPSTREAM_UNAVAILABLE", false],
     [418, "INTERNAL", false],
   ] as const)("SpacesApiError %i → %s (retryable=%s)", (status, code, retryable) => {
     const out = classifyToolError(new SpacesApiError(status, `Spaces API ${status}: nope`), { tool: "spaces-create-ticket" });
@@ -40,14 +45,20 @@ describe("classifyToolError (XYNE-66467)", () => {
     expect(out.retryable).toBe(retryable);
   });
 
-  it("treats status 0 / network failures as retryable UPSTREAM_UNAVAILABLE", () => {
+  it("asks to check first when the service failed or didn't answer", () => {
     expect(classifyToolError(new SpacesApiError(0, "Spaces API network error: "), { tool: "x" }).code).toBe(
       "UPSTREAM_UNAVAILABLE",
     );
-    expect(classifyToolError(new Error("fetch failed: ECONNRESET"), { tool: "x" })).toMatchObject({
-      code: "UPSTREAM_UNAVAILABLE",
-      retryable: true,
-    });
+    for (const text of [
+      "fetch failed",
+      "timed out",
+      "Issue created but webhook failed: connect ECONNREFUSED 10.0.0.5:443",
+      "Spaces 502: data plane 503",
+      "https://api.example.com/issues: 502 Bad Gateway []",
+      "Request failed with status code 503",
+    ]) {
+      expect(classifyToolError(new Error(text), { tool: "x" }), text).toMatchObject({ code: "UPSTREAM_UNAVAILABLE", retryable: false, message: expect.stringContaining("Check before you try again") });
+    }
   });
 
   it("tells the person a Spaces write runs only as its approver, from the runner or the data plane", () => {
@@ -55,6 +66,11 @@ describe("classifyToolError (XYNE-66467)", () => {
     for (const err of [Object.assign(new Error(message), { reason: "spaces-user-token-required" }), { status: 403, reason: "spaces-user-token-required" }]) {
       expect(classifyToolError(err, { tool: "spaces-create-ticket" })).toMatchObject({ code: "PERMISSION_DENIED", message });
     }
+  });
+
+  it("says an org admin can allow a connection the agent isn't granted", () => {
+    const err = Object.assign(new Error("credential-not-granted"), { status: 403, reason: "credential-not-granted" });
+    expect(classifyToolError(err, { tool: "jira-create-issue" })).toMatchObject({ code: "PERMISSION_DENIED", message: expect.stringContaining("Access requests") });
   });
 
   it("keeps the old conversation-not-found guidance", () => {
@@ -67,10 +83,6 @@ describe("classifyToolError (XYNE-66467)", () => {
     expect(classifyToolError(new Error("invalid_grant: token has been revoked"), { tool: "gmail-send" }).code).toBe(
       "CONNECTION_REQUIRED",
     );
-  });
-
-  it("prefers an out-of-band status (gateway backendStatus) over text", () => {
-    expect(classifyToolError(new Error("HTTP 500"), { tool: "x", status: 409 }).code).toBe("CONFLICT");
   });
 
   it("passes a readable validation message through for INVALID_INPUT, but never raw JSON", () => {

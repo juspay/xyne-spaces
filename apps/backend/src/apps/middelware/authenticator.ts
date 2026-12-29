@@ -1,10 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
+import { config } from '@/config/env';
 import { decrypt } from '@/services/encryptionService';
 import jwt from 'jsonwebtoken';
 import { UserType } from '@xyne/shared';
-import { clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
+import { CLAW_TRANSIT_LANE_HEADER, clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
 import {
   findAppForAppTokenData,
   findInstalledAppForAppTokenData,
@@ -56,6 +57,12 @@ export async function authenticateApp(
     const agent = isAgentAppToken(jwtToken) ? await verifyAgentAppToken(jwtToken) : undefined;
     if (agent === null) {
       logger.warn('[APP-AUTH] Agent app token rejected');
+      sendError(res, 401);
+      return;
+    }
+    // Only an agent may ask for Claw's lane: a bot that sends it is refused, never served as plaintext.
+    if (!agent && req.headers[CLAW_TRANSIT_LANE_HEADER] !== undefined) {
+      logger.warn('[APP-AUTH] Claw transit lane refused for a non-agent token');
       sendError(res, 401);
       return;
     }
@@ -193,7 +200,13 @@ export async function authenticateApp(
     // Only after the JWT verified: which Xyne transit proxy relayed the request. Infra lets only
     // the proxies reach /api/apps, and the proxies drop this header from bot requests.
     // A Claw agent may ask for its data plane's lane instead (claw/agentApps.ts).
-    const proxyClient = (agent ? clawTransitLane(req) : undefined) ?? parseTransitProxyHeader(req.headers[TRANSIT_PROXY_HEADER]);
+    const lane = agent ? clawTransitLane(req) : undefined;
+    // Without client encryption nothing opens the lane: the data plane's sealed text would be stored as the text.
+    if (lane && !config.enc.enableDbEncryption && req.method !== 'GET') {
+      res.status(503).json({ error: 'Service unavailable', code: 'ENC_CLAW_LANE_UNAVAILABLE', message: 'Client encryption is off: a Claw lane request cannot be stored' });
+      return;
+    }
+    const proxyClient = lane ?? parseTransitProxyHeader(req.headers[TRANSIT_PROXY_HEADER]);
     if (proxyClient) {
       req.proxyClient = proxyClient;
     }
