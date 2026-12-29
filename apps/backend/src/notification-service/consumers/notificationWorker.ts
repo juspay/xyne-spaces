@@ -22,6 +22,7 @@ import {
 } from '@/services/otel';
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisFactory';
 
 const STALE_CALL_PUSH_MS = 45_000;
 const STALE_PUSH_MS = 6 * 60 * 60 * 1000;
@@ -50,11 +51,7 @@ export class NotificationWorker {
       host: config.redis.host,
       port: config.redis.port,
       ...(config.redis.password && { password: config.redis.password }),
-      ...(config.redis.tls && {
-        tls: {
-          rejectUnauthorized: false
-        }
-      })
+      ...redisTlsOptions
     };
 
     // Rename queue to explicitly reflect its purpose

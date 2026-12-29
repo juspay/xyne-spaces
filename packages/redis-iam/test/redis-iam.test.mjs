@@ -12,7 +12,7 @@ import { Redis } from 'ioredis';
 const USER = 'claw@project.iam.gserviceaccount.com';
 const dir = mkdtempSync(path.join(tmpdir(), 'redis-iam-'));
 const originalConnect = Redis.prototype.connect;
-let installRedisIamAuth, metadata, valkey, own, other;
+let installRedisIamAuth, redisConnectionOptions, metadata, valkey, own, other;
 let answer; // 'token' | 'error' | 'hang'
 let refuse; // the server refuses good tokens
 let logins, sockets, clients;
@@ -43,7 +43,7 @@ before(async () => {
   process.env.GCE_METADATA_HOST = `127.0.0.1:${await listen(metadata)}`;
   process.env.HOME = process.env.CLOUDSDK_CONFIG = dir; // no credentials file of the developer's
   delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
-  ({ installRedisIamAuth } = await import('../dist/index.js'));
+  ({ installRedisIamAuth, redisConnectionOptions } = await import('../dist/index.js'));
 
   valkey = tls.createServer({ key: own.key, cert: own.cert }, (socket) => {
     let loggedIn = false;
@@ -104,6 +104,25 @@ test('never sends the token to a server another CA signed', async () => {
   const redis = client(other.cert, { tls: { rejectUnauthorized: false }, maxRetriesPerRequest: 1 });
   await assert.rejects(redis.ping());
   assert.deepEqual(logins, []);
+});
+
+const base64 = (text) => Buffer.from(text).toString('base64');
+
+/** A client that logs in with a password, over TLS checked against `tlsCa`. */
+function passwordClient(tlsCa) {
+  const settings = { host: '127.0.0.1', port: valkey.address().port, tls: true, password: 'token', iamAuth: false, tlsCa };
+  const redis = new Redis({ ...redisConnectionOptions(settings, Redis, console), username: USER, retryStrategy: () => 50, maxRetriesPerRequest: 1 });
+  redis.on('error', () => {});
+  clients.push(redis);
+  return redis;
+}
+
+test('with a password: only sends it to a server the CA signed', async () => {
+  for (const tlsCa of [base64(other.cert), undefined]) await assert.rejects(passwordClient(tlsCa).ping());
+  assert.deepEqual(logins, []);
+  assert.equal(await passwordClient(base64(other.cert + own.cert)).ping(), 'PONG');
+  assert.deepEqual(logins, [[USER, 'token']]);
+  assert.throws(() => passwordClient(base64('not a certificate')), /REDIS_TLS_CA/);
 });
 
 // Bull's settings: without a ready check, any open connection counts as ready.

@@ -1,5 +1,5 @@
 import Redis, { RedisOptions } from 'ioredis';
-import { installRedisIamAuth } from '@xyne/redis-iam';
+import { installRedisIamAuth, redisTls } from '@xyne/redis-iam';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { retryForever } from '@/utils/retry';
@@ -15,12 +15,15 @@ if (config.redis.iamAuth) {
   if (config.redis.password) logger.warn('[redis] REDIS_PASSWORD is ignored while REDIS_IAM_AUTH=true');
 }
 
+/** The TLS part of every Redis client's options, Bull's included; empty without TLS. */
+export const redisTlsOptions = config.redis.tls ? { tls: redisTls(config.redis.tlsCa) } : {};
+
 export function getBaseRedisOptions(role: 'default' | 'bullmq' = 'default'): RedisOptions {
   return {
     host: config.redis.host,
     port: config.redis.port,
     ...(config.redis.password && { password: config.redis.password }),
-    ...(config.redis.tls && { tls: { rejectUnauthorized: false } }),
+    ...redisTlsOptions,
     lazyConnect: true,
     // BullMQ requires null and manages its own retries.
     maxRetriesPerRequest: role === 'bullmq' ? null : 3,

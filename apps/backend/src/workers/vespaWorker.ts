@@ -3,6 +3,7 @@ import vespaClient from '@/vespa/client';
 import { logger } from '@/utils/logger';
 import { VespaJob } from '@/zero/vespa-injection/core/types';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisFactory';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
 import { processVespaJob, processVespaJobInWorkspace } from '@/bypassAcl/workerServices';
 
@@ -25,11 +26,7 @@ export class VespaWorker {
 				port: config.redis.port,
 				maxRetriesPerRequest: 3,
 				...(config.redis.password && { password: config.redis.password }),
-				...(config.redis.tls && {
-					tls: {
-						rejectUnauthorized: false
-					}
-				})
+				...redisTlsOptions
 			};
 
 			// Worker connects to the EXISTING queue created by the API server

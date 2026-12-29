@@ -35,20 +35,40 @@ export interface RedisSettings {
   password?: string | undefined;
   /** Valkey: authenticate with an IAM access token instead of the password. */
   iamAuth: boolean;
-  /** Required with `iamAuth`: see RedisIamAuthOptions. */
+  /** The server's own CA, as base64 of its PEM (redisTls). Required with `iamAuth`. */
   tlsCa?: string | undefined;
+}
+
+/** TLS options for a Redis client; always with the server's certificate checked. */
+export interface RedisTls {
+  rejectUnauthorized: true;
+  ca?: string;
+  checkServerIdentity?: () => undefined;
 }
 
 export interface RedisConnectionOptions {
   host: string;
   port: number;
   password?: string;
-  tls?: { rejectUnauthorized: boolean };
+  tls?: RedisTls;
 }
 
 export interface RedisAuthLogger {
   info(message: string): void;
   error(message: string): void;
+}
+
+/**
+ * TLS to a server that `tlsCa` signed (base64 of the PEM; it may hold several CAs, for a rotation),
+ * or without one to a server whose certificate a public CA signed for its host name.
+ */
+export function redisTls(tlsCa?: string): RedisTls {
+  if (!tlsCa) return { rejectUnauthorized: true };
+  const ca = Buffer.from(tlsCa, 'base64').toString('utf8');
+  if (!ca.includes('BEGIN CERTIFICATE')) throw new Error('REDIS_TLS_CA must be base64 of the CA PEM');
+  // The CA signs this one instance only, so its signature is the check. The name isn't compared:
+  // clients connect by IP, and Google doesn't document IPv4 addresses in the certificate.
+  return { ca, rejectUnauthorized: true, checkServerIdentity: () => undefined };
 }
 
 /**
@@ -68,7 +88,7 @@ export function redisConnectionOptions(
   const connection: RedisConnectionOptions = {
     host: settings.host,
     port: settings.port,
-    ...(settings.tls ? { tls: { rejectUnauthorized: false } } : {}),
+    ...(settings.tls ? { tls: redisTls(settings.tlsCa) } : {}),
   };
   if (settings.password) {
     return { ...connection, password: settings.password };
@@ -98,11 +118,8 @@ export function installRedisIamAuth(RedisClass: { prototype: object }, options: 
   const proto = RedisClass.prototype as RedisClient;
   if (patchedClasses.has(proto)) return false;
 
-  const ca = Buffer.from(options.tlsCa ?? '', 'base64').toString('utf8');
-  if (!ca.includes('BEGIN CERTIFICATE')) throw new Error('REDIS_IAM_AUTH needs REDIS_TLS_CA: base64 of the CA PEM');
-  // The CA signs this one instance only, so its signature is the check. The name isn't compared:
-  // clients connect by IP, and Google doesn't document IPv4 addresses in the certificate.
-  const tls = { ca, rejectUnauthorized: true, checkServerIdentity: () => undefined };
+  if (!options.tlsCa) throw new Error('REDIS_IAM_AUTH needs REDIS_TLS_CA: base64 of the CA PEM');
+  const tls = redisTls(options.tlsCa);
 
   patchedClasses.add(proto);
 

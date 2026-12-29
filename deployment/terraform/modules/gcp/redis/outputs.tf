@@ -23,7 +23,7 @@ output "redis" {
     port     = google_redis_instance.this[0].port
     tls      = var.tls
     iam_auth = false
-    tls_ca   = ""
+    tls_ca   = var.tls ? base64encode(join("\n", google_redis_instance.this[0].server_ca_certs[*].cert)) : ""
   }
 }
 
@@ -33,7 +33,7 @@ output "redis_auth" {
   sensitive = true
 }
 
-# Redis CA certificates; for valkey they are redis.tls_ca.
+# Redis CA certificates (also in redis.tls_ca, as base64); empty for valkey.
 output "server_ca_certs" {
   value = var.engine == "valkey" ? [] : [for c in google_redis_instance.this[0].server_ca_certs : c.cert]
 }
