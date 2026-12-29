@@ -14,7 +14,47 @@ const scopeType = z.enum(['WORKSPACE', 'PROJECT', 'BOARD', 'CHANNEL', 'CONVERSAT
 const dateish = z.union([z.date(), z.string()]);
 const id = z.object({ id: z.string().min(1) });
 
-const grant = z.object({
+// `grant` and `accessRequest` are given named types: the whole API tree's type is written out for
+// the package's declarations, and their inferred shapes, repeated in several answers, take it past
+// the size the compiler will write (TS7056).
+type Dateish = Date | string;
+export interface DlpGrantShape {
+  id: string;
+  subjectType: 'USER' | 'GROUP';
+  userId: string | null;
+  userGroupId: string | null;
+  scopeType: 'WORKSPACE' | 'PROJECT' | 'BOARD' | 'CHANNEL' | 'CONVERSATION';
+  scopeId: string;
+  piiType: string;
+  source: string;
+  createdBy: string;
+  createdAt: Dateish;
+  revokedAt: Dateish | null;
+  revokedBy: string | null;
+  revokeReason: string | null;
+}
+export interface DlpAccessRequestShape {
+  id: string;
+  requesterId: string;
+  entityType: string;
+  entityId: string;
+  tokenId: string;
+  piiType: string;
+  contextType: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE';
+  contextId: string;
+  channelId: string | null;
+  ticketId: string | null;
+  link?: string | null | undefined;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'DENIED' | 'CANCELLED';
+  decidedBy: string | null;
+  decidedAt: Dateish | null;
+  decisionNote: string | null;
+  grantId: string | null;
+  createdAt: Dateish;
+}
+
+const grant: z.ZodType<DlpGrantShape, DlpGrantShape> = z.object({
   id: z.string(),
   subjectType: z.enum(['USER', 'GROUP']),
   userId: z.string().nullable(),
@@ -33,7 +73,7 @@ const grant = z.object({
 });
 
 /** A request by a user who can open a row but cannot see a hidden value in it (section 7.8). */
-const accessRequest = z.object({
+const accessRequest: z.ZodType<DlpAccessRequestShape, DlpAccessRequestShape> = z.object({
   id: z.string(),
   requesterId: z.string(),
   /** The row the token was created in, as in the reveal call. */
