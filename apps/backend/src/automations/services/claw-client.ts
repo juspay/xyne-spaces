@@ -2,15 +2,11 @@ import type { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { externalBody } from '@/services/encryption/egress';
 import { db } from '@/database/client';
-import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
+import { automationRunConversation } from '@/claw/ownRunConversation';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
-import { listS2SClawAgents } from '@/services/clawAgentService';
-import crypto from 'crypto';
-
-function signWebhookPayload(payload: string, signingSecret: string): string {
-  return crypto.createHmac('sha256', signingSecret).update(payload).digest('hex');
-}
+import { listS2SClawAgents, ownRunNotes } from '@/services/clawAgentService';
+import { signForApp, type AppSecret } from '@/services/encryption/appSecret';
 
 export interface ClawAgent {
   id: string;
@@ -82,7 +78,7 @@ class ClawClient {
   }
 
   async runAgent(req: RunAgentRequest): Promise<RunAgentResponse> {
-    const signingSecret = await resolveAppSigningSecret(req.spacesAppId, req.agentSlug);
+    const app = await resolveAppSecret(req.spacesAppId, req.agentSlug);
 
     const url = `${config.xyneClaw.clawAuthCallbackUrlAutomation.replace(/\/$/, '')}/app/${encodeURIComponent(req.spacesAppId)}`;
     const payload = {
@@ -98,7 +94,7 @@ class ClawClient {
       ...(req.channelId ? { channelId: req.channelId } : {}),
     };
     const body = JSON.stringify(payload);
-    const signature = signWebhookPayload(body, signingSecret);
+    const signature = await signForApp(app, body);
     let res: Response;
     try {
       res = await fetch(url, {
@@ -133,13 +129,14 @@ class ClawClient {
   /** Start an automation step's agent run, signed as Spaces (RunAutomationAgentRequest). */
   async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
     const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
+    const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId }, undefined, automationRunConversation(req.sessionId));
     let res: Response;
     try {
       res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
+        headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url), ...notes.headers },
         // A sealed task goes as stored (see RunAutomationAgentRequest.task).
-        body: externalBody(req),
+        body: externalBody({ ...req, ...notes.body }),
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
@@ -158,86 +155,19 @@ class ClawClient {
     }
     return json;
   }
-
-  /**
-   * One turn of an agent-owned conversation (claw-auth POST /webhook/agent-conversation), with
-   * `context` as background for the run (e.g. the call so far as the colleague heard it): the raw response, an SSE
-   * stream on 2xx. No timeout: the turn lasts as long as the run; `signal` ends it.
-   */
-  async streamAgentConversation(req: AgentConversationRef & { message: string; context?: string }, signal: AbortSignal): Promise<Response> {
-    const url = `${this.authUrl}/claw/api/v1/webhook/agent-conversation`;
-    return fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...this.serviceHeaders('POST', url) },
-      body: JSON.stringify(req),
-      signal,
-    });
-  }
-
-  /** Cancels the conversation's active run(s); answers how many were cancelled. */
-  async cancelAgentConversation(req: AgentConversationRef): Promise<number> {
-    const url = `${this.authUrl}/claw/api/v1/webhook/agent-conversation/cancel`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
-      body: JSON.stringify(req),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const json = (await res.json().catch(() => ({}))) as { cancelled?: number; error?: string };
-    if (!res.ok) {
-      throw new Error(`[claw-client] cancelAgentConversation: HTTP ${res.status} (error=${json.error ?? 'unknown'})`);
-    }
-    return typeof json.cancelled === 'number' ? json.cancelled : 0;
-  }
-
-  /** Xyne Colleague's prompts as a claw admin set them (null = the worker's built-in one). */
-  async getXyneColleagueConfig(): Promise<{ voicePrompt: string | null; routerPrompt: string | null }> {
-    const url = `${this.authUrl}/claw/api/v1/internal/xyne-colleague/config`;
-    let res: Response;
-    try {
-      res = await fetch(url, { method: 'GET', headers: this.serviceHeaders('GET', url), signal: AbortSignal.timeout(5_000) });
-    } catch (err) {
-      throw new Error(`[claw-client] getXyneColleagueConfig: failed to reach claw-auth at ${url}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    if (!res.ok) {
-      throw new Error(`[claw-client] getXyneColleagueConfig: HTTP ${res.status} — ${await safeReadText(res)}`);
-    }
-    const json = (await res.json().catch(() => null)) as { success?: unknown; data?: { voicePrompt?: unknown; routerPrompt?: unknown } } | null;
-    const data = json?.success === true ? json.data : undefined;
-    const ok = (v: unknown): v is string | null => v === null || typeof v === 'string';
-    if (!data || !ok(data.voicePrompt) || !ok(data.routerPrompt)) {
-      throw new Error(`[claw-client] getXyneColleagueConfig: bad response shape — ${JSON.stringify(json)?.slice(0, 200)}`);
-    }
-    return { voicePrompt: data.voicePrompt, routerPrompt: data.routerPrompt };
-  }
 }
 
-/** An agent-owned conversation in claw-auth: the agent added to `workspaceId`, keyed by the caller. */
-export interface AgentConversationRef {
-  agentSlug: string;
-  workspaceId: string;
-  conversationKey: string;
-}
-
-async function resolveAppSigningSecret(spacesAppId: string, agentSlug: string): Promise<string> {
+async function resolveAppSecret(spacesAppId: string, agentSlug: string): Promise<AppSecret> {
   const app = await db.apps.findUnique({
     where: { id: spacesAppId },
-    select: { signingSecret: true },
+    select: { signingSecret: true, workspaceId: true },
   });
   if (!app?.signingSecret) {
     throw new Error(
       `[claw-client] runAgent: no app signing secret for agent "${agentSlug}" (spacesAppId=${spacesAppId})`,
     );
   }
-  return decrypt(app.signingSecret);
-}
-
-async function safeReadText(res: Response): Promise<string> {
-  try {
-    return await res.text();
-  } catch {
-    return '<unreadable>';
-  }
+  return app;
 }
 
 export const clawClient = new ClawClient();

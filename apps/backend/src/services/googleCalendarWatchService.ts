@@ -54,7 +54,7 @@ export class GoogleCalendarWatchService {
     const channelToken = uuidv4();
     const address = getWebhookUrl();
 
-    logger.info(`${TAG} Setting up calendar watch`, { sourceId, email, channelId });
+    logger.info(`${TAG} Setting up calendar watch`, { sourceId, channelId });
 
     const { resourceId, expiration } = await watchGoogleCalendarEvents({
       accessToken: credentials.accessToken,
@@ -84,7 +84,6 @@ export class GoogleCalendarWatchService {
         } catch (err) {
           logger.warn(`${TAG} Failed to stop old channel during setup`, {
             sourceId,
-            email,
             oldChannelId: existing.externalIdentifier,
             error: err instanceof Error ? err.message : String(err),
           });
@@ -105,7 +104,6 @@ export class GoogleCalendarWatchService {
 
     logger.info(`${TAG} Calendar watch setup complete`, {
       sourceId,
-      email,
       channelId,
       resourceId,
       expiration: expirationDate.toISOString(),
@@ -121,8 +119,6 @@ export class GoogleCalendarWatchService {
 
   static async stopWatchForSource(sourceId: string): Promise<void> {
     const subscription = await repositories.externalSources.findById(sourceId);
-    const email = subscription?.displayName ?? sourceId;
-
     if (!subscription?.externalIdentifier) {
       logger.warn(`${TAG} No active watch to stop`, { sourceId });
       return;
@@ -139,7 +135,6 @@ export class GoogleCalendarWatchService {
       } catch (err) {
         logger.warn(`${TAG} Failed to stop channel via API`, {
           sourceId,
-          email,
           error: err instanceof Error ? err.message : String(err),
         });
       }
@@ -147,7 +142,7 @@ export class GoogleCalendarWatchService {
 
     await repositories.externalSources.revokeGoogleCalendarWatchById(sourceId);
 
-    logger.info(`${TAG} Calendar watch stopped`, { email, sourceId });
+    logger.info(`${TAG} Calendar watch stopped`, { sourceId });
   }
 
   static async updateSyncStateBySourceId(

@@ -3,7 +3,7 @@
  * client-supplied `x-user-id` header.
  *
  * Wiring under test (copy of http/routes.ts):
- *   app.use(`${BASE}/public/design-shares`, requireUserAuth, publicDesignSharesRouter);
+ *   app.use(`${BASE}/public/design-shares`, requireSpacesUser, publicDesignSharesRouter);
  *
  * `authorizePublicShare` gates review_room shares on
  * `isOrgMember(getRequesterId(req), share.orgId)`, a pure DB lookup. If a
@@ -79,11 +79,11 @@ vi.mock("../middleware/rate-limiters.js", () => ({
 }));
 
 async function startApp(): Promise<{ server: Server; port: number }> {
-  const { requireUserAuth } = await import("../middleware/require-auth.js");
+  const { requireSpacesUser } = await import("../middleware/require-auth.js");
   const { publicDesignSharesRouter } = await import("./design-shares.js");
   const app = express();
   // Same wiring as http/routes.ts
-  app.use("/claw/api/v1/public/design-shares", requireUserAuth, publicDesignSharesRouter);
+  app.use("/claw/api/v1/public/design-shares", requireSpacesUser, publicDesignSharesRouter);
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.on("listening", resolve));
   const address = server.address();
@@ -110,7 +110,7 @@ function seedShare(kind: "design" | "review_room"): { rawToken: string } {
   return { rawToken };
 }
 
-describe("public design-shares: review_room org gate vs spoofed x-user-id (requireUserAuth)", () => {
+describe("public design-shares: review_room org gate vs spoofed x-user-id (requireSpacesUser)", () => {
   let port: number;
   let server: Server;
 

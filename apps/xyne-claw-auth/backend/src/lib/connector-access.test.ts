@@ -27,9 +27,6 @@ vi.mock("./connector-visibility.js", () => ({
   isUsableInOrg: (row: { hidden?: boolean }) => !row.hidden,
   userOrgId: async () => "org-1",
 }));
-vi.mock("../mcpgateway/key-format.js", () => ({
-  parseGatewayToolSelectionKey: (key: string) => (key.startsWith("gw:") ? { serviceName: "x" } : null),
-}));
 
 const { findUnresolvedConfiguredServers } = await import("./connector-access.js");
 
@@ -77,10 +74,10 @@ describe("findUnresolvedConfiguredServers", () => {
     expect(out).toEqual([]);
   });
 
-  it("matches human-cased prefixes and ignores resolved, hidden and gateway picks", async () => {
+  it("matches human-cased prefixes and ignores resolved and hidden picks", async () => {
     const out = await findUnresolvedConfiguredServers({
       userId: "u1",
-      config: { direct: ["Grafana__query_prometheus", "Xyne_Spaces__spaces-whoami", "gw:svc:tool", "hidden__x"] },
+      config: { direct: ["Grafana__query_prometheus", "Xyne_Spaces__spaces-whoami", "hidden__x"] },
       resolvedServerTypes: new Set(["xyne-spaces"]),
       credentialedServerTypes: new Set(),
     });

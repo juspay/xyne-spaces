@@ -5,12 +5,10 @@ import { WebhookStepForm } from '../../Automation/AutomationBuilder/StepCard/Web
 import { appsService } from '../../../services/Apps/appsService';
 import { cn } from '../../../utils/classNames';
 import { AppFetchMapping } from './AppFetchMapping';
-import { AppFetchTestResult } from './AppFetchTestResult';
 import type {
   AppFetchConfig,
   AppFetchFormValue,
   AppFetchSectionProps,
-  FetchConfigTestResult,
 } from './AppFetchSection.types';
 import {
   EMPTY_FETCH_FORM,
@@ -31,7 +29,7 @@ import {
  * the stored config has the same shape, so the method/URL/auth/headers/body
  * controls and the `(x)` variable picker all work unchanged — only the variables
  * offered differ, and those are a prop. What lives here is the surrounding
- * load / save / test / clear behaviour, which a step inside an automation does
+ * load / save / clear behaviour, which a step inside an automation does
  * not need.
  *
  * One configuration covers every desk channel this app is connected to: the app
@@ -48,8 +46,6 @@ export const AppFetchSection = ({
   const [configured, setConfigured] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<FetchConfigTestResult | null>(null);
   /** A stored config the server could not parse. Still removable — see canSave. */
   const [invalid, setInvalid] = useState(false);
   /** Server-side validation messages from the last rejected save. */
@@ -106,9 +102,6 @@ export const AppFetchSection = ({
 
   const handleChange = useCallback((next: AppFetchFormValue): void => {
     setValue(next);
-    // A result describes a request built from the old config; keeping it on
-    // screen next to edited fields would misreport what the app answered.
-    setTestResult(null);
   }, []);
 
   /**
@@ -123,7 +116,6 @@ export const AppFetchSection = ({
       if (willRemove) {
         await appsService.deleteFetchConfig(installedAppId);
         setConfigured(false);
-        setTestResult(null);
         toast.success('Fetch configuration removed');
       } else {
         const saved = await appsService.saveFetchConfig(
@@ -172,32 +164,12 @@ export const AppFetchSection = ({
     }
   }, [willRemove, value, installedAppId]);
 
-  const handleTest = useCallback(async (): Promise<void> => {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      // The unsaved form is sent, so a config can be proven before it is stored.
-      setTestResult(
-        await appsService.testFetchConfig(installedAppId, {
-          config: value as unknown as AppFetchConfig,
-        }),
-      );
-    } catch (err) {
-      toast.error('Could not run the test fetch', {
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setTesting(false);
-    }
-  }, [value, installedAppId]);
-
   /**
    * Empties the form only. Nothing is removed server-side until Save, so this is
    * undone by closing the dialog — the same as any other unsaved edit.
    */
   const handleClear = useCallback((): void => {
     setValue({ ...EMPTY_FETCH_FORM });
-    setTestResult(null);
     setSaveIssues([]);
     setFormKey(k => k + 1);
   }, []);
@@ -259,8 +231,6 @@ export const AppFetchSection = ({
 
       {error && !blank ? <span className='text-[11px] text-destructive'>{error}</span> : null}
 
-      {testResult ? <AppFetchTestResult result={testResult} /> : null}
-
       {!readOnly && (
         <div className='flex items-center justify-between gap-2 flex-wrap'>
           <Button
@@ -283,18 +253,6 @@ export const AppFetchSection = ({
                     : 'Unsaved changes'}
               </span>
             )}
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
-              className='h-7 text-xs'
-              onClick={() => void handleTest()}
-              disabled={testing || Boolean(error)}
-              data-track-category='Apps'
-              data-track-name='TestAppFetchConfig'
-            >
-              {testing ? 'Testing…' : 'Test fetch'}
-            </Button>
             <Button
               type='button'
               size='sm'

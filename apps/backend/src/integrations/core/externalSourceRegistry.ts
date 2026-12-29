@@ -8,6 +8,7 @@ import { botRegistry } from '@/bots/core/bot-registry';
 import { listActiveExternalSourcesPerWorkspace } from '@/bypassAcl/serviceLayerServices';
 import { BaseBot } from '@/bots/core/base-bot';
 import { logger } from '@/utils/logger';
+import { logSourceName } from '@/utils/redact';
 import { z } from 'zod';
 import type { BotExecutionContext } from '@/bots/core/types/bot';
 import { ExternalSourcePlatform } from './types';
@@ -83,9 +84,9 @@ export function registerExternalSource(
       },
       ExternalSourceBot
     );
-    logger.info(`Registered external source as bot: ${sourceName} (${displayName})`);
+    logger.info(`Registered external source as bot: ${logSourceName(sourceName)} (${displayName})`);
   } catch (error) {
-    logger.error(`Failed to register external source ${sourceName}:`, error);
+    logger.error(`Failed to register external source ${logSourceName(sourceName)}:`, error);
   }
 }
 

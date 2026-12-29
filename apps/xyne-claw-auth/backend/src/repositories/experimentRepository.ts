@@ -1,4 +1,5 @@
 import type { ExperimentRun, Prisma } from "@prisma/client";
+import { rawScope } from "../acl/raw-scope.js";
 import { prisma } from "../db.js";
 
 export type ExperimentStatus = "running" | "finishing" | "done" | "aborted";
@@ -91,14 +92,14 @@ export const experimentRepository = {
     const rows = await prisma.$queryRaw<ExperimentRun[]>`
       SELECT run.*
       FROM "experiment_runs" AS run
-      WHERE run."conversationId" = ${conversationId}
+      WHERE run."conversationId" = ${conversationId} AND ${rawScope("ExperimentRun", "run")}
       ORDER BY
         CASE
           WHEN run."status" IN ('running', 'finishing') THEN 0
           WHEN EXISTS (
             SELECT 1
             FROM "experiment_findings" AS finding
-            WHERE finding."experimentId" = run."id"
+            WHERE finding."experimentId" = run."id" AND ${rawScope("ExperimentFinding", "finding")}
           ) THEN 1
           ELSE 2
         END,

@@ -69,6 +69,12 @@ function allowedMtlsHosts(): Set<string> {
     return hosts;
 }
 
+let certificatePresented = false;
+
+export function hasPresentedCertificate(): boolean {
+    return certificatePresented;
+}
+
 export async function setupMTLS() {
     log.info('[mTLS] setupMTLS called - registering event handlers');
 
@@ -120,6 +126,7 @@ export async function setupMTLS() {
                 return;
             }
             log.info(`[mTLS] Selecting certificate: Subject: ${cert.subjectName}, Issuer: ${cert.issuerName}, Serial: ${cert.serialNumber}`);
+            certificatePresented = true;
             callback(cert);
         } else {
             log.warn('[mTLS] No client certificates found matching the server request.');

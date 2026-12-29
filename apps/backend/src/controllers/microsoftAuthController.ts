@@ -25,6 +25,7 @@ import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
 import { ContractError, controller, type HandlerInput, redirect, type Reply } from '@/framework/api';
+import { assertJsonBody } from '@/utils/assertJsonBody';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
 const workspaceOutcome = (count: number): string =>
@@ -37,21 +38,13 @@ export class MicrosoftAuthController {
   private tenantId: string = '';
   private msJwks!: ReturnType<typeof createRemoteJWKSet>;
 
-  private async storePendingOAuthTokens(
-    refreshToken?: string | null,
-    accessToken?: string | null,
-    accessTokenExpiry?: Date,
-  ): Promise<string> {
+  /**
+   * The pending login's one-time key in Redis (the cookie names it; it is deleted when the login completes, so a used
+   * or expired cookie cannot sign in again). It holds no provider token: a sign-in keeps none.
+   */
+  private async storePendingOAuthTokens(): Promise<string> {
     const tokenKey = randomUUID();
-    await redisService.set(
-      `${config.pendingOAuthTokens.redisKeyPrefix}${tokenKey}`,
-      JSON.stringify({
-        refreshToken: refreshToken ?? null,
-        accessToken: accessToken ?? null,
-        accessTokenExpiry: accessTokenExpiry?.toISOString() ?? null,
-      }),
-      config.pendingOAuthTokens.ttlSeconds,
-    );
+    await redisService.set(`${config.pendingOAuthTokens.redisKeyPrefix}${tokenKey}`, '1', config.pendingOAuthTokens.ttlSeconds);
     return tokenKey;
   }
 
@@ -123,35 +116,10 @@ export class MicrosoftAuthController {
       'email',
       'profile',
       'User.Read',
-      'offline_access',
     ];
   }
 
-  private getAccessTokenExpiry(token: Record<string, unknown>): Date | undefined {
-    const expiresAt = token.expires_at;
-    if (expiresAt instanceof Date) return expiresAt;
-
-    if (typeof expiresAt === 'string' || typeof expiresAt === 'number') {
-      const date = new Date(expiresAt);
-      if (!Number.isNaN(date.getTime())) return date;
-    }
-
-    const expiresIn = token.expires_in;
-    const expiresInSeconds =
-      typeof expiresIn === 'number'
-        ? expiresIn
-        : typeof expiresIn === 'string'
-          ? Number(expiresIn)
-          : null;
-
-    if (expiresInSeconds && !Number.isNaN(expiresInSeconds)) {
-      return new Date(Date.now() + expiresInSeconds * 1000);
-    }
-
-    return undefined;
-  }
-
-  initiateLogin = controller(api.authV2.microsoftLogin, async (input, reply) => {
+  initiateLogin = controller(api.authV2.microsoftLogin, { rateLimit: 'login' }, async (input, reply) => {
     const flowId = randomUUID();
     const tag = (): string => authTag(flowId);
 
@@ -285,7 +253,7 @@ export class MicrosoftAuthController {
     };
   }
 
-  handleCallback = controller(api.authV2.microsoftCallback, async (input, reply) => {
+  handleCallback = controller(api.authV2.microsoftCallback, { rateLimit: 'login' }, async (input, reply) => {
     let resolvedPlatform: string = 'web';
     let peekedState: Awaited<ReturnType<typeof oauthStateServiceV2.validateState>> = null;
     let flowId = 'web-login';
@@ -350,7 +318,8 @@ export class MicrosoftAuthController {
             launchParams.set('invitationId', peekedState.invitationId);
           }
           const launchUrl = `${frontendUrl}/launch?${launchParams.toString()}`;
-          logger.info(`${tag()} Microsoft OAuth login handed off to Electron (outcome=electron_handoff) — redirecting to launch page: ${launchUrl}`);
+          // The launch URL carries the live code and state: it is never logged.
+          logger.info(`${tag()} Microsoft OAuth login handed off to Electron (outcome=electron_handoff)`);
           return redirect(launchUrl);
         }
 
@@ -411,7 +380,6 @@ export class MicrosoftAuthController {
         }
 
         const accessToken = token.access_token as string;
-        const accessTokenExpiry = this.getAccessTokenExpiry(token as Record<string, unknown>);
 
         if (!accessToken) {
           throw new Error('No access token received from Microsoft');
@@ -476,19 +444,13 @@ export class MicrosoftAuthController {
         const workspaces = await this.userService.getWorkspacesByEmail(microsoftUserData.email);
         logger.info(`${tag()} User has ${workspaces.length} workspace(s) before invitation check`);
 
-        const refreshToken = token.refresh_token as string | undefined;
         const isProduction = config.env === 'production';
 
-        // Keep Microsoft provider tokens in Redis; the cookie contains identity
-        // plus only the short-lived Redis lookup key.
+        // The cookie carries the identity plus the short-lived Redis gate key; no provider token is kept.
         const cookieInvitationId = input.cookies?.pending_invitation_id as string | undefined;
         const pendingInvitationId = cookieInvitationId || peekedState?.invitationId;
         if (pendingInvitationId) {
-          const tokenKey = await this.storePendingOAuthTokens(
-            refreshToken,
-            accessToken,
-            accessTokenExpiry,
-          );
+          const tokenKey = await this.storePendingOAuthTokens();
           reply.cookie(
             PENDING_AUTH_COOKIE,
             signMicrosoftInvitationPendingAuthToken(
@@ -546,11 +508,7 @@ export class MicrosoftAuthController {
             }
           }
 
-          const tokenKey = await this.storePendingOAuthTokens(
-            refreshToken,
-            accessToken,
-            accessTokenExpiry,
-          );
+          const tokenKey = await this.storePendingOAuthTokens();
           reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
             providerUserId: microsoftUserData.providerUserId,
             email: microsoftUserData.email,
@@ -611,11 +569,7 @@ export class MicrosoftAuthController {
         };
 
         // Pending identity cookie (bridge for loginWorkspace / create-org) — set for BOTH paths.
-        const tokenKey = await this.storePendingOAuthTokens(
-          refreshToken,
-          accessToken,
-          accessTokenExpiry,
-        );
+        const tokenKey = await this.storePendingOAuthTokens();
         reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           providerUserId: microsoftUserData.providerUserId,
           email: microsoftUserData.email,
@@ -689,6 +643,7 @@ export class MicrosoftAuthController {
   async exchangeElectron(input: HandlerInput<typeof api.auth.exchangeElectron, Record<never, never>>, reply: Reply) {
     let flowId = 'electron-login';
     const tag = (): string => authTag(flowId);
+    assertJsonBody(input);
 
     try {
       if (!this.oauthClient || !this.userService) {
@@ -771,7 +726,6 @@ export class MicrosoftAuthController {
       } as Parameters<typeof this.oauthClient.getToken>[0]);
       const { token } = tokenResult;
       const accessToken = token.access_token as string;
-      const accessTokenExpiry = this.getAccessTokenExpiry(token as Record<string, unknown>);
       if (!accessToken) {
         throw new Error('No access token received from Microsoft');
       }
@@ -875,11 +829,7 @@ export class MicrosoftAuthController {
             : null;
         }
 
-        const tokenKey = await this.storePendingOAuthTokens(
-          token.refresh_token as string | undefined,
-          accessToken,
-          accessTokenExpiry,
-        );
+        const tokenKey = await this.storePendingOAuthTokens();
         reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           providerUserId: profile.id,
           email,
@@ -918,11 +868,7 @@ export class MicrosoftAuthController {
         logger.info(`${tag()} Microsoft OAuth login succeeded (platform=electron, outcome=pending_invitation, invitationId=${effectiveInvitationId})`);
         // Use sameSite: 'lax' for Electron invitation flow - cookies need to be sent
         // from the renderer (localhost:5173) to backend (localhost:3001)
-        const tokenKey = await this.storePendingOAuthTokens(
-          token.refresh_token as string | undefined,
-          accessToken,
-          accessTokenExpiry,
-        );
+        const tokenKey = await this.storePendingOAuthTokens();
         reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           providerUserId: profile.id,
           email,
@@ -937,7 +883,7 @@ export class MicrosoftAuthController {
           path: '/',
           maxAge: 10 * 60 * 1000,
         });
-        logger.info(`${tag()} xyne_pending_auth set for invitation (provider=microsoft, hasRefreshToken=${!!(token.refresh_token)}, sameSite=lax, maxAge=10min)`);
+        logger.info(`${tag()} xyne_pending_auth set for invitation (provider=microsoft, sameSite=lax, maxAge=10min)`);
         return {
           success: true,
           hasInvitation: true,
@@ -973,8 +919,6 @@ export class MicrosoftAuthController {
           `${tag()} User resolved: ${user.email} (ID: ${user.id}, isNew: ${isNewUser})`
         );
 
-        const refreshToken = token.refresh_token as string | undefined;
-
         // Auth session (xs) + JWT cookies. The exchange comes from the Electron main process;
         // without x-device-id the auto-login is skipped and the renderer completes the login
         // through /auth/login-workspace using the pending cookie set below.
@@ -994,11 +938,7 @@ export class MicrosoftAuthController {
           logger.warn(`${tag()} Electron exchange without x-device-id - deferring login to login-workspace`);
         }
 
-        const tokenKey = await this.storePendingOAuthTokens(
-          refreshToken,
-          accessToken,
-          accessTokenExpiry,
-        );
+        const tokenKey = await this.storePendingOAuthTokens();
         reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
           providerUserId: profile.id,
           email,
@@ -1030,11 +970,7 @@ export class MicrosoftAuthController {
       // MULTIPLE workspaces (or removed user) → SELECTION (Path B): pending cookie ONLY. No auth
       // session here — the renderer shows the picker and loginWorkspace issues xs + the JWT
       // cookies. Mirrors Google's exchangeElectronCode multi branch (no user creation either).
-      const tokenKey = await this.storePendingOAuthTokens(
-        token.refresh_token as string | undefined,
-        accessToken,
-        accessTokenExpiry,
-      );
+      const tokenKey = await this.storePendingOAuthTokens();
       reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         providerUserId: profile.id,
         email,
@@ -1085,9 +1021,10 @@ export class MicrosoftAuthController {
    *
    * Body: { code: string, code_verifier: string, redirect_uri: string }
    */
-  exchangeMobile = controller(api.authV2.microsoftExchangeMobile, async (input, reply) => {
+  exchangeMobile = controller(api.authV2.microsoftExchangeMobile, { rateLimit: 'login' }, async (input, reply) => {
     const flowId = 'native-mobile';
     const tag = (): string => authTag(flowId);
+    assertJsonBody(input);
 
     try {
       logger.info(`${tag()} Microsoft OAuth callback received (mobile exchange, native)`);
@@ -1133,6 +1070,7 @@ export class MicrosoftAuthController {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: tokenParams.toString(),
+          signal: AbortSignal.timeout(15_000),
         }
       );
 
@@ -1150,7 +1088,6 @@ export class MicrosoftAuthController {
       if (!accessToken) {
         throw new Error('No access token received from Microsoft');
       }
-      const token = tokenBody;
 
       const idToken = tokenBody.id_token as string;
       if (!idToken) {
@@ -1235,19 +1172,9 @@ export class MicrosoftAuthController {
         path: '/',
       };
 
-      const refreshToken = token.refresh_token as string | undefined;
-      const mobileExpiresIn = token.expires_in as number | undefined;
-      const mobileAccessTokenExpiry = mobileExpiresIn
-        ? new Date(Date.now() + mobileExpiresIn * 1000)
-        : undefined;
-
-      // Always set the pending identity cookie (bridge for loginWorkspace / create-org). Provider
-      // tokens live in Redis; the cookie holds only the lookup key.
-      const tokenKey = await this.storePendingOAuthTokens(
-        refreshToken,
-        accessToken,
-        mobileAccessTokenExpiry,
-      );
+      // Always set the pending identity cookie (bridge for loginWorkspace / create-org). It holds only the Redis gate
+      // key; no provider token is kept.
+      const tokenKey = await this.storePendingOAuthTokens();
       reply.cookie(PENDING_AUTH_COOKIE, signPendingAuthToken({
         providerUserId: profile.id,
         email,

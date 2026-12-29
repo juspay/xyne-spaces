@@ -24,6 +24,7 @@ import type { DbExternalSource } from '@/database/db';
 import { ExternalMessage } from '@prisma/client';
 import { isDeskChannelType, ExternalEntityType, EmailType, ChannelType, MessageDirection, MessageType, DeskType } from '@xyne/shared';
 import { logger } from '../../utils/logger';
+import { logSourceName } from '../../utils/redact';
 import { conversationService } from '../../services/conversationService';
 import { emailService } from '../../services/emailService';
 import {
@@ -111,7 +112,7 @@ export class ExternalSourceCore {
     source?: DbExternalSource,
     options?: IngestionOptions,
   ): Promise<IngestionResult[]> {
-    logger.info(`Ingesting data from ${sourceName} using ${adapter.name} adapter`);
+    logger.info(`Ingesting data from ${logSourceName(sourceName)} using ${adapter.name} adapter`);
 
     // 1. Preprocess (optional - fetch extra data if needed)
     const enrichedPayload = adapter.preprocess
@@ -127,7 +128,7 @@ export class ExternalSourceCore {
     for (const payload of payloads) {
       if (payload && typeof payload === 'object' && (payload as any).__skipIngestion) {
         const reason = (payload as any).__skipReason || 'unspecified';
-        logger.info(`Skipping ingestion for ${sourceName}: ${reason}`);
+        logger.info(`Skipping ingestion for ${logSourceName(sourceName)}: ${reason}`);
         allResults.push({ success: true, conversationId: '', entityId: '', action: 'skipped' });
         continue;
       }
@@ -151,7 +152,7 @@ export class ExternalSourceCore {
         } catch (error) {
           failedExternalIds.push(normalizedData.externalId);
           firstFailureMessage ??= error instanceof Error ? error.message : String(error);
-          logger.error(`Failed to sync interaction from ${sourceName}`, {
+          logger.error(`Failed to sync interaction from ${logSourceName(sourceName)}`, {
             externalId: normalizedData.externalId,
             eventType: normalizedData.metadata.eventType,
             errorMessage: error instanceof Error ? error.message : String(error),
@@ -167,14 +168,14 @@ export class ExternalSourceCore {
       try {
         await adapter.onIngestFailures(source, failedExternalIds);
       } catch (error) {
-        logger.error('Failed to record ingest failures', { sourceName, error });
+        logger.error('Failed to record ingest failures', { sourceName: logSourceName(sourceName), error });
       }
     }
 
     if (failedExternalIds.length > 0) {
       logger.error(
         `[INGEST_INCOMPLETE] ${failedExternalIds.length} message(s) not ingested from ${sourceName}`,
-        { sourceName, externalIds: failedExternalIds },
+        { sourceName: logSourceName(sourceName), externalIds: failedExternalIds },
       );
       throw new Error(
         `Failed to sync ${failedExternalIds.length} interaction${failedExternalIds.length === 1 ? '' : 's'} from ${sourceName}: ${firstFailureMessage}`,
@@ -195,7 +196,7 @@ export class ExternalSourceCore {
     normalizedData: NormalizedData,
     resolvedSource?: DbExternalSource,
   ): Promise<IngestionResult[]> {
-    logger.info(`Syncing ${sourceName}`, {
+    logger.info(`Syncing ${logSourceName(sourceName)}`, {
       externalId: normalizedData.externalId,
       eventType: normalizedData.metadata.eventType,
     });
@@ -280,7 +281,7 @@ export class ExternalSourceCore {
     } else if (normalizedData.attachments && normalizedData.attachments.length > 0) {
       try {
         logger.info(
-          `Downloading ${normalizedData.attachments.length} attachments for ${sourceName}`
+          `Downloading ${normalizedData.attachments.length} attachments for ${logSourceName(sourceName)}`
         );
 
         downloadedAttachments = await new ExternalAttachmentService().downloadAttachmentsForSource(
@@ -298,7 +299,7 @@ export class ExternalSourceCore {
           `Successfully downloaded ${downloadedAttachments.length}/${normalizedData.attachments.length} attachments`
         );
       } catch (error) {
-        logger.error(`Failed to download attachments for ${sourceName}:`, error);
+        logger.error(`Failed to download attachments for ${logSourceName(sourceName)}:`, error);
         // Continue processing even if attachment download fails
         // This ensures messages are still created even if attachments fail
       }
@@ -390,7 +391,7 @@ export class ExternalSourceCore {
       );
 
     if (blocked) {
-      logger.warn(`Ingestion skipped (${blockedReason ?? 'unknown'}) for source ${sourceName}`, {
+      logger.warn(`Ingestion skipped (${blockedReason ?? 'unknown'}) for source ${logSourceName(sourceName)}`, {
         externalThreadId: normalizedData.externalThreadId,
         externalId: normalizedData.externalId,
         blockedReason,
@@ -445,7 +446,7 @@ export class ExternalSourceCore {
       });
     }
 
-    logger.info(`Successfully ingested data from ${sourceName}`, {
+    logger.info(`Successfully ingested data from ${logSourceName(sourceName)}`, {
       externalId: normalizedData.externalId,
       channelId: source.channelId,
       isNew,

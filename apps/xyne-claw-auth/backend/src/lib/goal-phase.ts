@@ -1,5 +1,5 @@
 import { emitAgentProgressWorking } from "../surfaces/spaces/agent-progress.js";
-import { spacesAppFetch } from "../surfaces/spaces/client.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import type { BotRef } from "./spaces-bot.js";
 
@@ -41,7 +41,7 @@ export async function postGoalPhase(
       }, label);
     } else if (fields.channelId) {
       await postAgentMessage(
-        { spacesAppUserId: fields.spacesAppUserId, bot: fields.bot },
+        fields.bot,
         {
           channelId: fields.channelId,
           conversationId: fields.conversationId,
@@ -50,12 +50,12 @@ export async function postGoalPhase(
         }
       );
     } else {
-      await spacesAppFetch("/chat/postMessage", {
+      await spacesBot("chat/postMessage", { body: {
         conversationId: fields.conversationId,
         markdownText: label,
         userId: fields.spacesAppUserId,
         metadata: { contentFormat: "markdown" },
-      }, fields.bot);
+      } }, fields.bot);
     }
   } catch {
     // Best-effort: a missed progress signal must never break the goal loop.

@@ -18,6 +18,7 @@ import type { ExternalSourceAdapter } from './types';
 import { adapterRegistry } from './adapterRegistry';
 import { isMetaMessagingPlatform } from '../social-media/constants';
 import { logger } from '../../utils/logger';
+import { logSourceName } from '../../utils/redact';
 import { resolveIngestSourceForPayload, backfillExternalSourceCredentials } from '@/bypassAcl/serviceLayerServices';
 import { decrypt, encrypt } from '../../services/encryptionService';
 
@@ -62,7 +63,7 @@ function resolveAdapter(sourceName: string, query: Record<string, unknown>): Ada
         return { ok: false, answer: { status: result.response.status, send: result.response.body, type: 'text/plain' } };
       }
     }
-    logger.debug(`Resolved ${adapter.name} adapter for ${sourceName}`);
+    logger.debug(`Resolved ${adapter.name} adapter for ${logSourceName(sourceName)}`);
     return { ok: true, adapter };
   } catch (error) {
     logger.error('Adapter resolution error:', error);
@@ -114,11 +115,25 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
           return { ok: false, answer: { status: testPayloadResult.response.status, json: testPayloadResult.response.body } };
         }
       }
+      // The EXACT original string the provider sent (before any parsing), for HMAC verification.
+      // Empty for a urlencoded body, which no signature covers.
+      const rawBodyText = rawBody?.toString('utf8') ?? '';
+
+      // Meta signs with the app's secret, not a source's, so an unsigned or forged request is
+      // refused before any lookup: finding the source queries every workspace for each Page named.
+      if (isMetaMessagingPlatform(adapter.name)) {
+        const signed = await adapter.authenticate(rawBodyText, headers as Record<string, string | string[]>, '', sourceName);
+        if (!signed.authenticated) {
+          logger.warn(`Authentication failed for source: ${logSourceName(sourceName)}`);
+          return { ok: false, answer: { status: 401, json: { error: 'Authentication failed', hint: 'Invalid signature or JWT' } } };
+        }
+      }
+
       // Found one workspace at a time, then read once in the workspace that has it.
       const { source, resolvedSourceName } = await resolveIngestSourceForPayload(sourceName, payload);
 
       if (!source) {
-        logger.warn(`Sync request received for unknown source: ${resolvedSourceName} (route: ${sourceName})`);
+        logger.warn(`Sync request received for unknown source: ${logSourceName(resolvedSourceName)} (route: ${logSourceName(sourceName)})`);
         return {
           ok: false,
           answer: {
@@ -129,7 +144,7 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
       }
 
       if (!source.isActive) {
-        logger.warn(`Skipping ingest for disconnected source: ${resolvedSourceName} (isActive=false)`);
+        logger.warn(`Skipping ingest for disconnected source: ${logSourceName(resolvedSourceName)} (isActive=false)`);
         // Meta retries on non-2xx indefinitely; return 200 for Instagram/Facebook so a disconnected
         // account doesn't trigger a retry storm. Other providers keep the original 504
         // so their own retry semantics are unaffected.
@@ -147,16 +162,13 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
       try {
         decryptedCredentials = decrypt(source.credentials);
       } catch (error) {
-        logger.error(`Failed to decrypt credentials for source: ${resolvedSourceName}`, error);
+        logger.error(`Failed to decrypt credentials for source: ${logSourceName(resolvedSourceName)}`, error);
         return {
           ok: false,
           answer: { status: 500, json: { error: 'Server configuration error', hint: 'Failed to decrypt credentials' } },
         };
       }
 
-      // The EXACT original string the provider sent (before any parsing), for HMAC verification.
-      // Undefined for a urlencoded body, as express.json's verify left it before.
-      const rawBodyText = rawBody?.toString('utf8') as string;
       const authResult = await adapter.authenticate(
         rawBodyText,
         headers as Record<string, string | string[]>,
@@ -165,7 +177,7 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
       );
 
       if (!authResult.authenticated) {
-        logger.warn(`Authentication failed for source: ${resolvedSourceName}`);
+        logger.warn(`Authentication failed for source: ${logSourceName(resolvedSourceName)}`);
         return { ok: false, answer: { status: 401, json: { error: 'Authentication failed', hint: 'Invalid signature or JWT' } } };
       }
 
@@ -178,10 +190,10 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
             const encryptedCredentials = encrypt(JSON.stringify(credentials));
             await backfillExternalSourceCredentials(source.id, source.workspaceId, encryptedCredentials);
             source.credentials = encryptedCredentials;
-            logger.info(`Backfilled Microsoft clientState for source: ${resolvedSourceName}`);
+            logger.info(`Backfilled Microsoft clientState for source: ${logSourceName(resolvedSourceName)}`);
           }
         } catch (error) {
-          logger.warn(`Failed to backfill Microsoft clientState for source: ${resolvedSourceName}`, {
+          logger.warn(`Failed to backfill Microsoft clientState for source: ${logSourceName(resolvedSourceName)}`, {
             error: error instanceof Error ? error.message : String(error),
           });
         }
@@ -189,11 +201,11 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
 
       // Test webhooks, health checks...: acknowledged, not processed.
       if (authResult.skipProcessing) {
-        logger.info(`Skipping processing for ${resolvedSourceName}: ${authResult.reason || 'no reason provided'}`);
+        logger.info(`Skipping processing for ${logSourceName(resolvedSourceName)}: ${authResult.reason || 'no reason provided'}`);
         return { ok: false, answer: { status: 200, json: { success: true, skipped: true, reason: authResult.reason } } };
       }
 
-      logger.info(`Authenticated source: ${resolvedSourceName}`);
+      logger.info(`Authenticated source: ${logSourceName(resolvedSourceName)}`);
       return { ok: true, adapter, sourceName: resolvedSourceName, source };
     } catch (error) {
       logger.error('Authentication error:', error);

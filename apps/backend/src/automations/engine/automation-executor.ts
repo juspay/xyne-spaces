@@ -363,6 +363,16 @@ export class AutomationExecutor {
     return { ctx: freshContext, chain, startIndex: 0, label: 'STARTED' };
   }
 
+  private async readStepData(runId: string, stepName: string): Promise<Record<string, unknown>> {
+    const row = await this.prisma.workflowStep.findUnique({
+      where: { workflowExecutionId_stepName: { workflowExecutionId: runId, stepName } },
+      select: { data: true },
+    });
+    return row?.data && typeof row.data === 'string'
+      ? (safeParseJson(row.data) as Record<string, unknown> | undefined) ?? {}
+      : {};
+  }
+
   private async invokeResume(
     actionImpl: BaseActionStep<z.ZodSchema, Record<string, unknown>>,
     runId: string,
@@ -370,14 +380,7 @@ export class AutomationExecutor {
     resolvedInput: Record<string, unknown>,
     context: AutomationContext,
   ): Promise<Record<string, unknown>> {
-    const row = await this.prisma.workflowStep.findUnique({
-      where: { workflowExecutionId_stepName: { workflowExecutionId: runId, stepName } },
-      select: { data: true },
-    });
-    const rowData: Record<string, unknown> =
-      row?.data && typeof row.data === 'string'
-        ? (safeParseJson(row.data) as Record<string, unknown> | undefined) ?? {}
-        : {};
+    const rowData = await this.readStepData(runId, stepName);
 
     if (typeof actionImpl.onResume === 'function') {
       return actionImpl.onResume(rowData, resolvedInput, context);
@@ -518,6 +521,7 @@ export class AutomationExecutor {
             where: { id: runId },
             data: { status: EXTERNAL_WAIT_STATUS },
           });
+          if (err.start) await this.startWaitedFor(runId, err.start, [stepName, ...err.branchPath.map(s => s.stepName)]);
           return { kind: 'paused', atIndex: i, externalRef: err.externalRef };
         }
         const errMessage = err instanceof Error ? err.message : String(err);
@@ -526,6 +530,28 @@ export class AutomationExecutor {
       }
     }
     return { kind: 'completed' };
+  }
+
+  /** Runs a parked step's `start`. A failure fails the step (and those it is nested in), then throws. */
+  private async startWaitedFor(runId: string, start: () => Promise<unknown>, stepNames: string[]): Promise<void> {
+    try {
+      await start();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // The answer may have come although the start reported a failure: then the run has moved on.
+      const failed = await this.prisma.workflowExecution.updateMany({
+        where: { id: runId, status: EXTERNAL_WAIT_STATUS },
+        data: { status: AutomationRunStatus.FAILED },
+      });
+      if (failed.count === 0) {
+        logger.warn(`[automations] run ${runId} was already resumed, ignoring a failed start: ${message}`);
+        return;
+      }
+      for (const stepName of stepNames) {
+        await this.markStepFailed(runId, stepName, message, await this.readStepData(runId, stepName));
+      }
+      throw err;
+    }
   }
 
   private async walkNestedBranch(
@@ -651,7 +677,7 @@ export class AutomationExecutor {
     runId: string,
     stepName: string,
     error: string,
-    ctxEntry: { input?: unknown; output: unknown } | undefined,
+    ctxEntry: { input?: unknown; output?: unknown } | undefined,
   ): Promise<void> {
     await this.prisma.workflowStep.update({
       where: {

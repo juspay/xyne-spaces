@@ -15,7 +15,7 @@ import (
 func testTrack(s *services) *track {
 	c := &call{id: "room", services: s, ctx: context.Background()}
 	c.enabled.Store(true)
-	return &track{call: c, quiet: true, names: func() []string { return nil }, speaker: func() speakerRef { return speakerRef{} }}
+	return &track{call: c, quiet: true, speaker: func() speakerRef { return speakerRef{} }}
 }
 
 // hear adds 20 ms frames that arrived `ago`, numbered and timed from their index.
@@ -116,7 +116,6 @@ func TestALostStreamLosesNothing(t *testing.T) {
 	s, got := media(t, &heard{Keep: 1 * 960}, nil, &heard{Keep: 4 * 960}, &heard{})
 	tr := testTrack(newServices(service{}, s, service{}, service{}))
 	tr.call.session.MediaKey = "key"
-	tr.names = func() []string { return []string{"Asha"} }
 	ctx, settled := context.Background(), 100*time.Millisecond
 	reachable := tr.call.services.media.url
 	send := func(ok bool) {
@@ -148,7 +147,8 @@ func TestALostStreamLosesNothing(t *testing.T) {
 		frames []int
 	}{{"key", []int{0, 1, 2}}, {"", []int{3}}, {"key", []int{1, 2, 3, 4}}, {"", []int{}}} {
 		a := (*got)[i]
-		if a.Key != want.key || (len(a.Hints) == 1) != (want.key != "") || !slices.Equal(timestamps(a.Frames), want.frames) || a.End != (i == 3) || a.Frames == nil {
+		// A stream's first message brings the key and the hot words, never anyone's name.
+		if a.Key != want.key || slices.Equal(a.Hints, hotWords) != (want.key != "") || !slices.Equal(timestamps(a.Frames), want.frames) || a.End != (i == 3) || a.Frames == nil {
 			t.Errorf("message %d: %+v", i, a)
 		}
 	}

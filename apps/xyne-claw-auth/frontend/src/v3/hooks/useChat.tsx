@@ -52,8 +52,6 @@ export interface LiveEventInput {
   /** Coalesced assistant answer/reasoning fragments for a viewed run. */
   textDelta?: string;
   reasoningDelta?: string;
-  /** Answer-so-far from the /live snapshot (set, not appended — idempotent). */
-  partial?: { msgId: string; content: string; reasoning: string };
 }
 
 /** Synthetic streaming-assistant placeholder id for a VIEWED (not driven) run.
@@ -1215,25 +1213,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       switch (event.type) {
         case "snapshot": {
           const inProg = event.inProgress ?? [];
-          const partial = event.partial;
-          // A live run exists if there are in-progress tools OR persisted partial
-          // answer text. Seed the placeholder with both so a reloaded viewer sees
-          // the answer-so-far + tools before the first live delta.
-          if (inProg.length === 0 && !partial) return s; // no live run; transcript already loaded
-          const hadPlaceholder = s.messages.some((m) => m.id === placeholderId);
-          let seeded = ensurePlaceholder(s);
-          // Seed the persisted partial ONLY when the bubble was just created. On a
-          // reconnect re-snapshot the placeholder already holds live deltas that
-          // are AHEAD of the (debounced ~1s) persisted partial, so overwriting
-          // with the stale partial would truncate the visible answer.
-          if (partial && !hadPlaceholder) {
-            seeded = {
-              ...seeded,
-              messages: seeded.messages.map((m) => (m.id === placeholderId ? { ...m, content: partial.content } : m)),
-              liveReasoning: partial.reasoning,
-            };
-          }
-          return { ...seeded, liveInvocations: inProg.length ? inProg : seeded.liveInvocations };
+          // A live run exists if there are in-progress tools; its answer so far arrives as live deltas.
+          if (inProg.length === 0) return s; // no live run; transcript already loaded
+          return { ...ensurePlaceholder(s), liveInvocations: inProg };
         }
         case "label": {
           return { ...ensurePlaceholder(s), toolLabel: event.toolLabel ?? null };

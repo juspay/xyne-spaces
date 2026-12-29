@@ -24,6 +24,7 @@
 import type { AgentMemoryFile, Prisma } from "@prisma/client";
 import { DIGITAL_TWIN_SLUG, type UserMemorySubsystem } from "xyne-claw-shared";
 import { prisma } from "../db.js";
+import { deleteNamedTexts, storeText, TEXT_AGENT, type TextActor, type TextRows, type TextSource } from "../lib/data-plane.js";
 import { createLogger, createTraceId } from "../logger.js";
 
 const logger = createLogger("agent-memory-files", createTraceId());
@@ -197,19 +198,19 @@ export async function ensureDefaultFiles(agentSlug: string, userId: string): Pro
   const missing = DEFAULT_TWIN_FILES.filter((d) => !have.has(d.name));
   if (missing.length === 0) return;
 
-  const scope = await newRowScope(userId);
-  await prisma.agentMemoryFile.createMany({
-    data: missing.map((d) => ({
-      ...scope,
-      agentSlug,
-      name: d.name,
-      content: clampContent(d.seed),
-      loadInPrompt: d.loadInPrompt,
-      sortOrder: d.sortOrder,
-      updatedBy: "seed",
-    })),
-    skipDuplicates: true,
-  });
+  await Promise.all(
+    missing.map((d) =>
+      upsertFile({
+        agentSlug,
+        owner: userId,
+        name: d.name,
+        content: { plain: d.seed, reason: "memory-seed" },
+        updatedBy: "seed",
+        loadInPrompt: d.loadInPrompt,
+        sortOrder: d.sortOrder,
+      }),
+    ),
+  );
   logger.info("[agent-memory-files] seeded defaults", { agentSlug, userId, seeded: missing.map((m) => m.name) });
 }
 
@@ -243,40 +244,62 @@ export async function getFile(agentSlug: string, owner: FileOwner, name: string)
   return row ? toDTO(row) : null;
 }
 
+/** A file's new content: put at the data plane, a marker it already holds, or a curator's plaintext. */
+export type MemoryFileContent = TextSource | { marker: string } | { curated: string };
+
+/** The data plane's row for a file; a shared file's text is owned by its agent. */
+async function textRow(row: AgentMemoryFile): Promise<TextRows["memory-file"]> {
+  const { orgId, agentSlug, userId, name } = row;
+  if (userId) return { orgId, agentSlug, userId, name };
+  const agent = await prisma.agent.findFirst({ where: { orgId, slug: agentSlug }, select: { id: true } });
+  return { orgId, agentSlug, userId: null, name, agentId: agent?.id ?? null };
+}
+
 /** Create or replace a file's content (findFirst + create/update so a shared
- *  file's NULL userId is handled uniformly). Clamped to MAX_FILE_CHARS. */
+ *  file's NULL userId is handled uniformly). The column holds the text's marker;
+ *  a plain text is clamped to MAX_FILE_CHARS. */
 export async function upsertFile(args: {
   agentSlug: string;
   owner: FileOwner;
   name: string;
-  content: string;
+  content: MemoryFileContent;
   updatedBy: string;
+  /** The person writing; absent, the file's own person (their text is only theirs to write) or the server. */
+  actor?: TextActor | undefined;
+  base?: number | undefined;
   /** Only used on create. */
   loadInPrompt?: boolean;
   sortOrder?: number;
 }): Promise<AgentMemoryFileDTO> {
-  const { agentSlug, owner, name, updatedBy } = args;
-  const content = clampContent(args.content);
+  const { agentSlug, owner, name, updatedBy, content } = args;
+  // G4: curators (paused) hold the file's plaintext; they write again once they run at the data plane.
+  if ("curated" in content) throw new Error("memory curation is paused (G4)");
   const existing = await getFileRow(agentSlug, owner, name);
-  if (existing) {
-    const updated = await prisma.agentMemoryFile.update({
-      where: { id: existing.id },
-      data: { content, updatedBy },
-    });
-    return toDTO(updated);
+  const row =
+    existing ??
+    (await prisma.agentMemoryFile.create({
+      data: {
+        ...(await newRowScope(owner)),
+        agentSlug,
+        name,
+        content: "",
+        updatedBy,
+        loadInPrompt: args.loadInPrompt ?? false,
+        sortOrder: args.sortOrder ?? 100,
+      },
+    }));
+  let marker: string;
+  try {
+    marker =
+      "marker" in content
+        ? content.marker
+        : (await storeText(args.actor ?? { orgId: row.orgId, userId: row.userId ?? TEXT_AGENT }, "memory-file", await textRow(row), "plain" in content ? { ...content, plain: clampContent(content.plain) } : content, { base: args.base })).marker;
+  } catch (err) {
+    if (!existing) await prisma.agentMemoryFile.delete({ where: { id: row.id } }).catch(() => {});
+    throw err;
   }
-  const created = await prisma.agentMemoryFile.create({
-    data: {
-      ...(await newRowScope(owner)),
-      agentSlug,
-      name,
-      content,
-      updatedBy,
-      loadInPrompt: args.loadInPrompt ?? false,
-      sortOrder: args.sortOrder ?? 100,
-    },
-  });
-  return toDTO(created);
+  const updated = await prisma.agentMemoryFile.update({ where: { id: row.id }, data: { content: marker, updatedBy } });
+  return toDTO(updated);
 }
 
 /** Toggle whether a file is injected into the prompt. Enforces MAX_LOADED_FILES. */
@@ -311,6 +334,7 @@ export async function deleteFile(agentSlug: string, owner: FileOwner, name: stri
   const row = await getFileRow(agentSlug, owner, name);
   if (!row) return false;
   await prisma.agentMemoryFile.delete({ where: { id: row.id } });
+  await deleteNamedTexts({ orgId: row.orgId, userId: row.userId ?? TEXT_AGENT }, [row.content]);
   return true;
 }
 

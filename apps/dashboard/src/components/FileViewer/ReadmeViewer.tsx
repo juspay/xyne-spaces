@@ -4,22 +4,25 @@ import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeRaw from 'rehype-raw';
 import { MermaidBlock } from '../Markdown/MermaidBlock';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import { AnswerImage, answerImageSchema } from '../Markdown/AnswerImage';
+import rehypeSanitize from 'rehype-sanitize';
 import rehypeSlug from 'rehype-slug';
 import type { Components } from 'react-markdown';
 import { BaseViewerProps } from './utils';
 import { TableOfContents } from '../Canvas/TableOfContents';
 import type { TocHeading } from '../Canvas/TableOfContents';
+import { BrainLink, useIsBrainCollection } from './BrainLink';
+import { brainHeader, brainLinkTarget, linkifyBrainMarkdown } from './brainMarkdown';
 
 // Sanitize schema for file-provided markdown. Starts from rehype-sanitize's
 // safe defaults (scripts / event handlers stripped; img `src` and anchor
 // `href` restricted to http(s)/mailto) and additionally preserves the
 // `checked` attribute so GFM task-list checkboxes still render their state.
 const markdownSanitizeSchema = {
-  ...defaultSchema,
+  ...answerImageSchema,
   attributes: {
-    ...defaultSchema.attributes,
-    input: [...(defaultSchema.attributes?.['input'] ?? []), 'checked'],
+    ...answerImageSchema.attributes,
+    input: [...(answerImageSchema.attributes?.['input'] ?? []), 'checked'],
   },
 };
 
@@ -43,13 +46,29 @@ const ErrorDisplay: React.FC<{ error: string }> = ({ error }) => (
   </div>
 );
 
-export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
+interface ReadmeViewerProps extends BaseViewerProps {
+  /** The caller knows the file is not a Brain's. Without it, outside the KB, nothing from outside is loaded. */
+  notBrain?: boolean;
+}
+
+export const ReadmeViewer: React.FC<ReadmeViewerProps> = memo(({ source, notBrain }) => {
   // ----- State (always runs) -----
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [markdownContent, setMarkdownContent] = useState<string>('');
   const [tocHeadings, setTocHeadings] = useState<TocHeading[]>([]);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // A Brain wiki page (its KB collection is a Brain): its details are shown as a header, and
+  // footnote source ids and [[slug]] links open their files. Any other markdown renders exactly as written.
+  const brainCollection = useIsBrainCollection(notBrain);
+  const isBrain = brainCollection === true;
+  // Until it is known not to be one, a file may be a Brain's: nothing from outside is loaded for it.
+  const noOutside = brainCollection !== false;
+  const renderedMarkdown = useMemo(
+    () => (isBrain ? linkifyBrainMarkdown(brainHeader(markdownContent)) : markdownContent),
+    [isBrain, markdownContent],
+  );
 
   // ----- Stable key (always runs) -----
   const sourceKey = useMemo(() => {
@@ -183,23 +202,58 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         </h6>
       ),
       p: ({ children }) => <p className='text-foreground leading-relaxed mb-4'>{children}</p>,
-      a: ({ href, children }) => (
-        <a
-          href={href}
-          className='text-action-primary underline'
-          target='_blank'
-          rel='noopener noreferrer'
-        >
-          {children}
-        </a>
-      ),
+      a: ({ id, href, children }) => {
+        const brainTarget = isBrain ? brainLinkTarget(href) : null;
+        if (brainTarget) return <BrainLink target={brainTarget}>{children}</BrainLink>;
+        // Brain pages are written by an agent from other people's words: a link out shows where it goes. A link
+        // within the page (a footnote's number, and back) stays one.
+        if (noOutside && href?.startsWith('#')) {
+          return (
+            <a
+              id={id}
+              href={href}
+              className='text-action-primary cursor-pointer'
+              onClick={event => {
+                // rehype-sanitize prefixes every id once more, and leaves the links to them as they were.
+                event.preventDefault();
+                handleHeadingClick(`user-content-${href.slice(1)}`);
+              }}
+              data-track-category='FileViewer'
+              data-track-name='open-brain-footnote'
+            >
+              {children}
+            </a>
+          );
+        }
+        if (noOutside) {
+          return (
+            <span>
+              {children} ({href})
+            </span>
+          );
+        }
+        return (
+          <a
+            href={href}
+            className='text-action-primary underline'
+            target='_blank'
+            rel='noopener noreferrer'
+          >
+            {children}
+          </a>
+        );
+      },
       ul: ({ children }) => (
         <ul className='list-disc pl-6 mb-4 space-y-1 text-foreground'>{children}</ul>
       ),
       ol: ({ children }) => (
         <ol className='list-decimal pl-6 mb-4 space-y-1 text-foreground'>{children}</ol>
       ),
-      li: ({ children }) => <li className='text-foreground leading-relaxed'>{children}</li>,
+      li: ({ id, children }) => (
+        <li id={id} className='text-foreground leading-relaxed'>
+          {children}
+        </li>
+      ),
       strong: ({ children }) => (
         <strong className='font-semibold text-foreground'>{children}</strong>
       ),
@@ -211,7 +265,13 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         </blockquote>
       ),
       hr: () => <hr className='border-border my-6' />,
-      img: ({ src, alt }) => <img src={src} alt={alt} className='max-w-full h-auto rounded my-4' />,
+      // In a Brain never loaded: its address could carry the page's text to another host.
+      img: ({ src, alt }) =>
+        noOutside ? (
+          <span>[image: {alt}]</span>
+        ) : (
+          <AnswerImage src={src} alt={alt} className='max-w-full h-auto rounded my-4' />
+        ),
       table: ({ children }) => (
         <div className='overflow-x-auto mb-4'>
           <table className='w-full border-collapse text-foreground'>{children}</table>
@@ -266,7 +326,7 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         );
       },
     }),
-    [],
+    [isBrain, noOutside, handleHeadingClick],
   );
 
   // ----- Rendering (safe conditional) -----
@@ -295,14 +355,15 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
                   rehypePlugins={[
-                    rehypeRaw,
+                    // A Brain page's HTML stays text.
+                    ...(noOutside ? [] : [rehypeRaw]),
                     rehypeSlug,
                     [rehypeSanitize, markdownSanitizeSchema],
                     rehypeHighlight,
                   ]}
                   components={markdownComponents}
                 >
-                  {markdownContent}
+                  {renderedMarkdown}
                 </ReactMarkdown>
               </div>
             </div>

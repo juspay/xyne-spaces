@@ -90,13 +90,12 @@ export function useBookmarkMessage(bookmark: BookmarkRow, currentUserId: string)
     (channel ? getChannelDisplayName(channel, currentUserId, users) : undefined) ??
     'Conversation';
   const preview = truncateBookmarkPreview(
-    reminder?.messagePreview ??
-      (hydratedMessage?.isDeleted
-        ? 'Message deleted'
-        : buildReminderMessagePreview(
-            hydratedMessage?.content,
-            !!hydratedMessage?.hasAttachment || !!hydratedMessage?.attachments?.length,
-          )),
+    hydratedMessage?.isDeleted
+      ? 'Message deleted'
+      : buildReminderMessagePreview(
+          hydratedMessage?.content,
+          !!hydratedMessage?.hasAttachment || !!hydratedMessage?.attachments?.length,
+        ),
   );
   const initialMessageId =
     reminder?.initialMessageId ?? hydratedMessage?.conversation?.initialMessageId;

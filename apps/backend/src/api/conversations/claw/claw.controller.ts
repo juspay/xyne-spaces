@@ -61,11 +61,6 @@ export const clawRecentVisited = controller(api.conversations.claw.recentVisited
   conversations.recentVisitedConversations({ params: {}, query: {}, body: undefined, user }),
 );
 
-/** POST /conversations/claw/reply-drafts/:draftId/approve */
-export const clawApproveReplyDraft = controller(api.conversations.claw.approveReplyDraft, async ({ params, body, user }) =>
-  conversations.approveDraft({ params, query: {}, body, user }),
-);
-
 /** POST /conversations/claw/reply-drafts/:draftId/decline: 200, or 204 when the draft is already gone. */
 export const clawDeclineReplyDraft = controller(api.conversations.claw.declineReplyDraft, async ({ params, user }, reply) => {
   const declined = await conversations.declineDraft({ params, query: {}, body: undefined, user });

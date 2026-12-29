@@ -7,6 +7,7 @@ import {
   hasGuestChannelAccess,
   hasGuestChannelAccessForUser,
 } from '../core/guest-access';
+import { getUserInWorkspaceOrThrow } from './users-acl';
 
 export class ChannelParticipantsACL extends BaseACL<'channel_participants'> {
 
@@ -55,8 +56,8 @@ export class ChannelParticipantsACL extends BaseACL<'channel_participants'> {
     }
 
     if (args.userId !== this.ctx.userID) {
-      const target = await tx.run(zql.users.where('id', args.userId).one());
-      if (target?.role === 'GUEST') {
+      const target = await getUserInWorkspaceOrThrow(args.userId, this.ctx.workspaceId, tx);
+      if (target.role === 'GUEST') {
         const hasAccess = await hasGuestChannelAccessForUser(this.ctx, tx, args.userId, args.channelId);
         if (!hasAccess) {
           throw new MutationACLError(

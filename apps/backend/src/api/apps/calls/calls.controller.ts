@@ -146,7 +146,7 @@ export const getSummaryTemplate = controller(api.apps.calls.summaryTemplate, { c
  */
 export const scheduleAppCall = controller(
   api.apps.calls.schedule,
-  { checks: { permission: appPermission('calls:write') }, invalidRequest: invalidScheduleRequest },
+  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidScheduleRequest },
   async ({ body, user, app }) => {
     const caller = requireUser(user);
     try {
@@ -235,7 +235,7 @@ export const getCallSummary = controller(
       const canvasGrants = summary.canvasRefs
         ? await Promise.all(
             summary.canvasRefs.refs.map(async (ref) => {
-              const grant = await getEncryptionProvider().grantCanvasKeyToIngress({ workspaceId: ref.workspaceId, canvasId: ref.canvasId, version: proxyClient!.version });
+              const grant = await getEncryptionProvider().grantCanvasKey({ workspaceId: ref.workspaceId, canvasId: ref.canvasId, role: 'ingress', version: proxyClient!.version });
               if (!grant) throw new Error(`Summary canvas ${ref.canvasId} is encrypted but has no key`);
               return grant;
             }),
@@ -264,7 +264,7 @@ export const getCallSummary = controller(
  */
 export const updateAppCall = controller(
   api.apps.calls.update,
-  { checks: { permission: appPermission('calls:write') }, invalidRequest: invalidEditRequest },
+  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidEditRequest },
   async ({ params, body, user }) => {
     try {
       return await scheduleCallController.updateCall(requireUser(user), params.callId, body);

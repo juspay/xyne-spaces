@@ -1,5 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+const findFirst = vi.hoisted(() => vi.fn());
+vi.mock("../db.js", () => ({ prisma: { agentWidgetBinding: { findFirst } } }));
+
 import {
+  findPrBindingByUrl,
   normalizePrUrl,
   readPrBindingData,
   planScreenId,
@@ -127,5 +132,15 @@ describe("readPlanBindingData", () => {
       }),
     );
     expect(parsed?.todos).toEqual([{ id: "t1", title: "keep" }]);
+  });
+});
+
+describe("findPrBindingByUrl", () => {
+  it("finds a card of the given org only", async () => {
+    const rows = [{ orgId: "org-b", externalKey: "github.com/acme/app/pull/7" }];
+    findFirst.mockImplementation(async ({ where }: { where: { orgId: string; externalKey: string } }) =>
+      rows.find((row) => row.orgId === where.orgId && row.externalKey === where.externalKey) ?? null);
+    expect(await findPrBindingByUrl("org-b", "https://github.com/acme/app/pull/7")).toBe(rows[0]);
+    expect(await findPrBindingByUrl("org-a", "https://github.com/acme/app/pull/7")).toBeNull();
   });
 });

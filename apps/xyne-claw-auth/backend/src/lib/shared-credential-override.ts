@@ -45,5 +45,7 @@ export async function applySharedCredentialOverride<
   if (!replacementId) return row;
   const replacement = await prisma.sharedProviderCredential.findUnique({ where: { id: replacementId } });
   if (!replacement || replacement.provider !== row.provider) return row;
+  // The replacement is a login of the same org as the one it stands in for.
+  if (!row.sharedCredential || replacement.orgId !== row.sharedCredential.orgId) return row;
   return { ...row, sharedCredentialId: replacement.id, sharedCredential: replacement };
 }

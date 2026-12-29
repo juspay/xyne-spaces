@@ -20,12 +20,15 @@
  * The XyneAI Web Worker cannot see the fetch wrapper; it reports a 401 to the manager,
  * which calls `refreshSessionOnce` and restarts the stream.
  *
- * This file imports nothing from the rest of the app so that both apiClient.ts and
+ * claw-auth is covered too: its session cookie is set with the JWT, so the same refresh renews it.
+ *
+ * This file imports only leaf modules of the app so that both apiClient.ts and
  * logger.ts can import it without a cycle.
  */
 
 import axios from 'axios';
 import { API_BASE_URL } from '../../config';
+import { CLAW_API_BASE } from '../claw/clawRequest';
 
 export type RefreshOutcome = 'ok' | 'dead' | 'transient';
 
@@ -72,16 +75,22 @@ export const isRefreshableAuthFailureResponse = async (response: Response): Prom
 export const isRefreshSessionUrl = (url: string | undefined): boolean =>
   !!url && url.includes(REFRESH_SESSION_PATH);
 
-/** True for URLs under API_BASE_URL (ours); third-party requests are never refreshed. */
-export const isBackendUrl = (rawUrl: string): boolean => {
+const isUrlUnder = (baseUrl: string, rawUrl: string): boolean => {
   try {
-    const base = new URL(API_BASE_URL, window.location.href).href.replace(/\/+$/, '');
+    const base = new URL(baseUrl, window.location.href).href.replace(/\/+$/, '');
     const target = new URL(rawUrl, window.location.href).href;
     return target === base || target.startsWith(`${base}/`) || target.startsWith(`${base}?`);
   } catch {
     return false;
   }
 };
+
+/** True for URLs under API_BASE_URL (ours). */
+export const isBackendUrl = (rawUrl: string): boolean => isUrlUnder(API_BASE_URL, rawUrl);
+
+/** True for URLs whose 401 a session refresh can fix: the backend's and claw-auth's, never a third party's. */
+export const isSessionUrl = (rawUrl: string): boolean =>
+  isBackendUrl(rawUrl) || isUrlUnder(CLAW_API_BASE, rawUrl);
 
 // ── Proactive refresh ────────────────────────────────────────────────────────
 // Cookie-only loads (<img>, <video>, <audio>, pdf.js) cannot retry on 401, so the
@@ -169,7 +178,7 @@ export const resolveAxiosUrl = (config: RetryableRequestConfig): string =>
 
 /**
  * Whether a failed axios request should go through refresh-and-retry: a 401 from our
- * backend with a refreshable `code` (see `isRefreshableAuthFailure`), not the refresh call,
+ * backend or claw-auth with a refreshable `code` (see `isRefreshableAuthFailure`), not the refresh call,
  * not already retried. Marks the config as retried.
  */
 export const claimAxiosRetry = (
@@ -180,7 +189,7 @@ export const claimAxiosRetry = (
   if (status !== 401 || !config || config._retry === true) return false;
   if (!isRefreshableAuthFailure(body)) return false;
   const url = resolveAxiosUrl(config);
-  if (!isBackendUrl(url) || isRefreshSessionUrl(url)) return false;
+  if (!isSessionUrl(url) || isRefreshSessionUrl(url)) return false;
   config._retry = true;
   return true;
 };

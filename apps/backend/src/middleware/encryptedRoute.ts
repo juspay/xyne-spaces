@@ -23,12 +23,14 @@ import { measureEncTransform, recordEncTransformRefused, recordEncTransformSkipp
  * 2. afterTransform: the framework's field check and facts.
  * 3. makeBodyUnreadable: the `unreadableString()` fields become UnreadableString.
  * A bot route where the ingress transit proxy is not deployed has no step 1: its bots send
- * plaintext straight to the backend, with no transit key to transform with.
+ * plaintext straight to the backend, with no transit key to transform with. A call on Claw's lane
+ * (authenticateApp lets only an agent token ask for it) is the exception: Claw encrypted it.
  */
 export function encryptedRoute(contract: RequestContract, options: EncryptedRouteOptions): RequestHandler[] {
   const botWithoutProxy = options.transitProxyIngress && !config.internal.transitProxyEnabled;
+  const transform = transformRequest(contract, options);
   return [
-    botWithoutProxy ? skippedWithoutProxy(options.operation) : transformRequest(contract, options),
+    botWithoutProxy ? skippedWithoutProxy(options.operation, transform) : transform,
     options.afterTransform,
     makeBodyUnreadable(contract),
   ];
@@ -48,9 +50,10 @@ export type EncryptedRouteOptions = {
 /** Entity type of the keys the Prisma encryption extension writes rows under. */
 const WORKSPACE_ENTITY_TYPE = 'WORKSPACE';
 
-/** A bot route's body where the ingress transit proxy is not deployed: counted as skipped. */
-function skippedWithoutProxy(operation: string | undefined): RequestHandler {
-  return (_req, _res, next) => {
+/** A bot route's body where the ingress transit proxy is not deployed: counted as skipped, unless it is on Claw's lane. */
+function skippedWithoutProxy(operation: string | undefined, transform: RequestHandler): RequestHandler {
+  return (req, res, next) => {
+    if (req.proxyClient?.role === 'claw') return transform(req, res, next);
     recordEncTransformSkipped({ kind: 'api', name: operation ?? 'unnamed', reason: 'transit_proxy_off' });
     next();
   };

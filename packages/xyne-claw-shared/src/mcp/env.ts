@@ -23,6 +23,13 @@ export const SERVER_ENV = {
   get brainSearch(): boolean {
     return ["1", "true", "on", "yes"].includes((callEnv("BRAIN_SEARCH") ?? "").trim().toLowerCase());
   },
+  /**
+   * The second brain's build tools (spaces-brain-start-build, -add-call, -write-page, -finish-build):
+   * listed only with BRAIN_SEARCH and BRAIN_WRITE on; the backend needs ENABLE_BRAIN_INGEST too.
+   */
+  get brainWrite(): boolean {
+    return ["1", "true", "on", "yes"].includes((callEnv("BRAIN_WRITE") ?? "").trim().toLowerCase());
+  },
   get vespaQueryEndpoint(): string {
     return vespaQuery();
   },

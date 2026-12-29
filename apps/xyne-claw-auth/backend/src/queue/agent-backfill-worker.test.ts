@@ -14,7 +14,7 @@ beforeEach(() => backfillBatches.mockClear());
 
 describe("agent backfill worker", () => {
   it("runs a job that names its org and requester", async () => {
-    const out = await runAgentBackfillJob({ id: "j1", data: { orgId: "org-1", agentSlug: "helper", from: "2026-12-01", to: "2026-12-02", requestedBy: "u1" } });
+    const out = await runAgentBackfillJob({ id: "j1" }, { orgId: "org-1", agentSlug: "helper", from: "2026-12-01", to: "2026-12-02", requestedBy: "u1" });
     expect(out).toEqual({ batchesCreated: 1 });
     expect(backfillBatches).toHaveBeenCalledWith("org-1", "helper", { from: "2026-12-01", to: "2026-12-02" });
   });

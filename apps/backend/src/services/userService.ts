@@ -199,7 +199,7 @@ export class UserService {
       });
 
       logger.info(
-        `Created new user: ${user.email} (${user.id}) without assigning to a default group.`
+        `Created new user: ${user.id} (workspace: ${user.workspaceId}) without assigning to a default group.`
       );
 
       // grantPermissionsForRole swallows errors internally — user creation must not rollback on grant failure
@@ -242,7 +242,7 @@ export class UserService {
         data: updateData,
       });
 
-      logger.info(`Updated user: ${user.email} (${user.id})`);
+      logger.info(`Updated user: ${user.id}`);
       return user;
     } catch (error) {
       logger.error('Error updating user:', error);
@@ -307,7 +307,7 @@ export class UserService {
       );
 
       if (channelId) {
-        logger.info(`[GENERAL_CHANNEL] ✅ Successfully added user ${user.email} to general channel ${channelId}`);
+        logger.info(`[GENERAL_CHANNEL] ✅ Successfully added user ${user.id} to general channel ${channelId}`);
       } else {
         logger.warn(`[GENERAL_CHANNEL] ❌ General channel not found in workspace ${user.workspaceId}`);
       }
@@ -597,12 +597,16 @@ export class UserService {
       // moment of revocation, so one comparison covers both a lapsed invitation and a
       // withdrawn one. An already-accepted invitation is not a second entry: whoever used it
       // holds an account in the workspace and is resolved before this point.
+      // An invitation still waiting for org-admin approval (isOrgApproved false) is not entry yet:
+      // accepting it is refused until approved, so signing in must not get around that. NULL means
+      // the flow skipped the check (read as approved), so it is written as an OR, not `not: false`.
       const invitation = await this.prisma.invitation.findFirst({
         where: {
           workspaceId: userData.workspaceId,
           email: { equals: userData.email, mode: 'insensitive' },
           acceptedAt: null,
-          expiredAt: { gt: new Date() }
+          expiredAt: { gt: new Date() },
+          OR: [{ isOrgApproved: null }, { isOrgApproved: true }],
         }
       });
 
@@ -625,9 +629,12 @@ export class UserService {
 
       const role = invitation?.role || 'MEMBER';
 
-      // Fetch existing orgMember by email
+      // The org member must belong to this workspace's org. OrgMember.email is unique across orgs,
+      // so an email-only lookup can return a member of another org, whose org role would then apply
+      // in this workspace. A member of another org joins through accepting the invitation, which
+      // moves their membership; here they are refused below ("orgMember not found").
       let orgMember = await this.prisma.orgMember.findFirst({
-        where: { email: { equals: userData.email, mode: 'insensitive' } },
+        where: { orgId: workspace.orgId, email: { equals: userData.email, mode: 'insensitive' } },
         select: { memberId: true }
       });
 
@@ -678,7 +685,7 @@ export class UserService {
         role: ChannelRole.MEMBER,
       });
 
-      logger.info(`Created workspace user for ${userData.email} in workspace ${userData.workspaceId}`);
+      logger.info(`Created workspace user ${workspaceUser.id} in workspace ${userData.workspaceId}`);
       return { user: workspaceUser, isNewUser: !hasCompletedOnboarding };
     } catch (error) {
       logger.error('Error creating workspace user:', error);
@@ -842,7 +849,7 @@ export class UserService {
       // Sync all hardcoded bots into the new workspace
       await unifiedBotUserService.syncAllBotUsers(workspace.id);
 
-      logger.info(`Created organization ${orgName} with workspace ${workspaceName} for ${userData.email}`);
+      logger.info(`Created organization ${organization.orgId} with workspace ${workspace.id} for user ${workspaceUser.id}`);
       return { organization, workspace, workspaceUser, isNewUser: !hasCompletedOnboarding };
     } catch (error) {
       logger.error('Error creating organization:', error);

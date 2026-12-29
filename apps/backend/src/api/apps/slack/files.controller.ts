@@ -23,6 +23,7 @@ import { redisService } from '@/services/redisService';
 import type { AuthenticatedUser } from '@/types/express';
 import { decodeUploadFilename } from '@/utils/filename';
 import { logger } from '@/utils/logger';
+import { fieldNames } from '@/utils/redact';
 import { resolveSlackThreadConversationId } from './chat.controller';
 
 // ─── Slack-compatible file uploads (/apps/slack/files.*, /apps/slack/_upload/:fileId) ────────
@@ -239,9 +240,9 @@ export const slackFilesUpload = controller(
 		]),
 		checks: filesWrite,
 	},
-	async ({ body, query, headers, files, user, app }) =>
+	async ({ body, query, files, user, app }) =>
 		slackStream(async (res) => {
-			logger.info('[SLACK-FILES-UPLOAD] Received request', { body, query, headers });
+			logger.info('[SLACK-FILES-UPLOAD] Received request', { bodyFields: fieldNames(body), queryFields: fieldNames(query) });
 			const parsed = FilesUploadSchema.safeParse(body);
 			if (!parsed.success) {
 				res.status(200).json({ ok: false, error: 'invalid_arguments' });

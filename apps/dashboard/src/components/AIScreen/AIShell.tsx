@@ -10,6 +10,7 @@ import {
 import { PanelRight, X } from 'lucide-react';
 import { cn } from '../../utils/classNames';
 import { AISidebar } from './AISidebar';
+import { ClawApproveBrowserBanner } from '../ClawDeviceApproval/ClawDeviceApproval';
 import {
   ResizableGroup,
   Panel,
@@ -386,6 +387,7 @@ export function AIShell({
             mainClassName ?? 'bg-background',
           )}
         >
+          <ClawApproveBrowserBanner />
           {children}
           {hasWorkspace && !workspaceEnabled && onExpandWorkspace && (
             // With the debugger open (460px column on the right) it shrinks to a round icon

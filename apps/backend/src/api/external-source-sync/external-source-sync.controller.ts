@@ -17,7 +17,7 @@ import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { facebookPageIdsInPayload } from '@/integrations/adapters/social-media/facebook/flow';
 import { logger } from '@/utils/logger';
-import { webhookLimiter } from '@/middleware/rateLimiters';
+import { logSourceName } from '@/utils/redact';
 import { ContractError, controller, stream } from '@/framework/api';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { emailFetchQueue } from '@/queues/emailFetchQueue';
@@ -142,7 +142,7 @@ async function assertChannelParticipant(channelId: string, userId: string): Prom
 }
 
 /** The providers' webhooks: no login (their adapter authenticates them), rate limited. */
-const ingestOptions = { rateLimit: webhookLimiter };
+const ingestOptions = { rateLimit: 'webhook' as const };
 
 /**
  * GET /external-source-sync/:sourceName/ingest: a provider checking the address. `OK`, or the
@@ -179,7 +179,7 @@ export const ingestWebhook = controller(
       const startTime = Date.now();
 
       try {
-        logger.info(`Data received from ${sourceName}`, {
+        logger.info(`Data received from ${logSourceName(sourceName)}`, {
           adapter: adapter.name,
         });
 
@@ -191,11 +191,11 @@ export const ingestWebhook = controller(
         const ingestWorkspaceId: string | null = source?.workspaceId ?? null;
         if (!ingestWorkspaceId) {
           logger.error('[External-Source] ingest with no resolvable workspaceId — refusing to ingest untenanted', {
-            sourceName,
+            sourceName: logSourceName(sourceName),
             sourceId: source?.id,
             channelId: source?.channelId,
           });
-          throw new Error(`External source ingest: no resolvable workspaceId for source ${source?.id ?? sourceName}`);
+          throw new Error(`External source ingest: no resolvable workspaceId for source ${source?.id ?? logSourceName(sourceName)}`);
         }
         const results = await ingestExternalSource(ingestWorkspaceId, adapter, sourceName, body, source);
 
@@ -221,7 +221,7 @@ export const ingestWebhook = controller(
 
         const duration = Date.now() - startTime;
         logger.info(`Data processed in ${duration}ms`, {
-          sourceName,
+          sourceName: logSourceName(sourceName),
           resultCount: results.length,
           actions: results.map(r => r.action),
           conversationIds: results.map(r => r.conversationId),

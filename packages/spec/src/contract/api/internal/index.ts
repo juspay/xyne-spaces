@@ -1,11 +1,9 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { sdlc } from './sdlc/index.js';
-import { canvas } from './canvas/index.js';
 import { transitProxy } from './transit-proxy/index.js';
-import { appsChatActionResponseSchema } from '../apps/chat/index.js';
 
-// ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
+// ─── The S2S routes app.ts wrote inline (the twin reply draft, the ─────────────────────────
 // ─── Claw run callbacks): claw-auth calls them with its service assertion, checked by the ───────
 // ─── controllers. Bodies are open here: the controllers check them as app.ts did, ───────────────
 // ─── with the same answers. Their plaintext bodies are never logged. ────────────────────────────
@@ -21,27 +19,12 @@ const callbackResponse = z.object({ success: z.literal(true), persisted: z.boole
  */
 export const internal = route('/internal', {
   sdlc,
-  canvas,
   transitProxy,
-  /** Posts a message as the human user `userId` (claw-auth's twin approvals): the bot route's body plus `userId`. */
-  postAsUser: {
-    method: 'POST',
-    path: '/postAsUser',
-    body,
-    response: appsChatActionResponseSchema,
-  },
-  /** Adds the reaction `emojiName` to `messageId` as the user `userId`. */
-  reactAsUser: {
-    method: 'POST',
-    path: '/reactAsUser',
-    body,
-    response: z.object({ success: z.literal(true), reactions: z.unknown() }),
-  },
   /**
    * The encryption service's check before it uses or deletes registered transit keys: which of these
    * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) are gone or expired. Only the
-   * ids answered may lose their key; the rest are live logins. `x-s2s-key` must be ENC_S2S_KEY (the
-   * controller's check).
+   * ids answered may lose their key; the rest are live logins. Only the encryption service's signed
+   * service assertion for this body is accepted (the controller's check).
    */
   deadTransitKeyOwners: {
     method: 'POST',
@@ -53,7 +36,8 @@ export const internal = route('/internal', {
   },
   /**
    * Whether `workspaceAccessId` (an `auth_session_workspace_access` id, the JWT `wsa`) is a live
-   * login of `workspaceId`. `x-s2s-key` must be ENC_S2S_KEY (the controller's check).
+   * login of `workspaceId`. Only the encryption service's signed service assertion for this body is
+   * accepted (the controller's check).
    */
   transitKeyOwnerInWorkspace: {
     method: 'POST',
@@ -61,19 +45,24 @@ export const internal = route('/internal', {
     body: z.object({ workspaceAccessId: z.string().min(1), workspaceId: z.string().min(1) }),
     response: z.object({ active: z.boolean() }),
   },
-  /** The DM channel between `userId` and `targetUserId` in `workspaceId`, created when missing. */
-  getOrCreateDm: {
-    method: 'POST',
-    path: '/getOrCreateDm',
-    body,
-    response: z.object({ channelId: z.string() }),
-  },
   /** Stores a twin reply draft for the user to review. */
   twinReplyDraft: {
     method: 'POST',
     path: '/twin-reply-draft',
     body,
     response: z.object({ ok: z.literal(true) }),
+  },
+  /**
+   * A canvas's CanvasContentKey for claw-auth, as a grant sealed to claw-auth's own key (role `claw-auth`
+   * in the encryption service's service_keys): the backend asks the encryption service and relays the
+   * grant, which it can't open. claw-auth never calls the encryption service itself. 404
+   * `CANVAS_KEY_NOT_FOUND`: the canvas has no key.
+   */
+  clawCanvasKey: {
+    method: 'POST',
+    path: '/claw-canvas-key',
+    body: z.object({ workspaceId: z.string().min(1), canvasId: z.string().min(1) }),
+    response: z.object({ grant: z.string(), keyVersion: z.number() }),
   },
   /** Whether `conversationId` exists and `userId` may access it (Claw, before binding a session). */
   conversationAccess: {
@@ -102,11 +91,12 @@ export const internal = route('/internal', {
     body,
     response: callbackResponse,
   },
-  /** Claw's result for a desk thread canvas run. */
+  /** Claw's result for a desk thread canvas run. `runId` is the run Spaces dispatched for this canvas. */
   deskCanvasCallback: {
     method: 'POST',
     path: '/desk-canvas/callback/:canvasId',
     params: z.object({ canvasId: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: callbackResponse,
   },
@@ -115,6 +105,7 @@ export const internal = route('/internal', {
     method: 'POST',
     path: '/automations/claw-callback/:executionId/:stepName',
     params: z.object({ executionId: z.string(), stepName: z.string() }),
+    query: z.object({ runId: z.string().optional() }),
     body,
     response: z.object({ success: z.literal(true) }),
   },
@@ -128,6 +119,7 @@ export const internal = route('/internal', {
     path: '/workflows-v2/claw-callback/:executionId',
     params: z.object({ executionId: z.string() }),
     query: z.object({
+      runId: z.string().optional(),
       nodePath: z.unknown().optional(),
       attempt: z.unknown().optional(),
       turn: z.unknown().optional(),
@@ -145,6 +137,39 @@ export const internal = route('/internal', {
     params: z.object({ runKey: z.string() }),
     body,
     response: callbackResponse,
+  },
+  /**
+   * A person's brain build run ended, however it ended (xyne-claw-auth, when the run's result comes
+   * back or its recovery gives up). The backend stops the batch the run left unfinished, so the
+   * brain card shows Continue at once. Claw-only: claw-auth's service assertion. 404 when the person isn't in
+   * the workspace.
+   */
+  brainBuildEnded: {
+    method: 'POST',
+    path: '/claw/brain-build-ended',
+    body: z.object({
+      userId: z.string().trim().min(1).max(128),
+      workspaceId: z.string().trim().min(1).max(128),
+      /** When the run that ended started (ms): only a batch it claimed is stopped. */
+      runStartedAt: z.number().int().positive().optional(),
+      /** The person pressed Stop: the items left unfinished don't lose a try. */
+      stoppedByPerson: z.boolean().optional(),
+    }),
+    response: z.object({ success: z.literal(true), stopped: z.boolean(), waiting: z.number(), lastBatchFailed: z.boolean() }),
+  },
+  /**
+   * The person clicked Try again on their brain card: the sources given up on (3 failed tries) wait for
+   * the next Build all again. claw-auth checks that the clicker is the brain's owner; the backend, that this
+   * person is in this workspace (404 otherwise).
+   */
+  brainRetryGivenUp: {
+    method: 'POST',
+    path: '/claw/brain-retry-given-up',
+    body: z.object({
+      userId: z.string().trim().min(1).max(128),
+      workspaceId: z.string().trim().min(1).max(128),
+    }),
+    response: z.object({ success: z.literal(true), retried: z.number() }),
   },
   /**
    * The Spaces profile xyne-claw-auth creates its own user row from, the first time that user

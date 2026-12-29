@@ -9,7 +9,11 @@ import { isClientFileEncryption } from './clientFileEncryption';
 import { config } from '@/config/env';
 import { db } from '../database/client';
 import { runInRequestContext } from '../database/tenant/context';
+import { BRAIN_UPLOAD_MAX_BYTES, uploadProblem } from '@xyne/brain-core';
 import { AttachmentUploadStatus, isHeicBuffer } from '@xyne/shared';
+import type { RequestHandler } from 'express';
+import { findBrainRoot } from '@/services/brain/brainCollection';
+import { getEncryptionProvider } from '@/services/encryption/provider';
 import { workflowStorage } from '@/workflowsV2/adapters/storage';
 import { uploadAttachmentStream } from '../services/attachmentNaming';
 
@@ -265,7 +269,7 @@ async function readHeadAndRewind(
  */
 async function screenExecutableContent(
   stream: Readable,
-  originalName: string,
+  _originalName: string,
   mimetype: string | undefined,
 ): Promise<Readable> {
   const { head, body } = await readHeadAndRewind(stream, SNIFF_BYTES);
@@ -274,7 +278,6 @@ async function screenExecutableContent(
   if (!reason) return body;
 
   logger.warn('[UPLOAD] Rejected executable content', {
-    originalName,
     declaredMimetype: mimetype,
     detected: reason,
   });
@@ -419,7 +422,7 @@ export function __setArchiveScreeningModeForTest(mode: ArchiveScreeningMode): vo
  */
 function screenArchiveContent(
   stream: Readable,
-  originalName: string,
+  _originalName: string,
 ): { body: Readable; verdict: Promise<void> } {
   const body = new PassThrough();
   const toInspector = new PassThrough();
@@ -433,10 +436,9 @@ function screenArchiveContent(
   const verdict = inspectZipEntries(toInspector, 1, { entries: 0, bytes: 0 }).catch((err) => {
     const violation = err instanceof ArchiveViolation ? err : null;
     logger.warn('[UPLOAD] Archive content violation', {
-      originalName,
       mode: archiveScreeningMode,
       reason: violation?.reason ?? String(err),
-      entryPath: violation?.entryPath,
+      entryExtension: violation ? extensionOf(violation.entryPath) : undefined,
     });
     toInspector.destroy();
     if (archiveScreeningMode === 'shadow') return;
@@ -485,8 +487,6 @@ async function uploadScreened<R extends { path: string }>(
     if (uploadOutcome.status === 'fulfilled') {
       await storageService.deleteFile(uploadOutcome.value.path).catch((err) => {
         logger.error('[UPLOAD] Failed to remove rejected archive from storage', {
-          originalName,
-          storagePath: uploadOutcome.value.path,
           error: err,
         });
       });
@@ -508,7 +508,7 @@ const uploadFileFilter: multer.Options['fileFilter'] = (_req, file, cb) => {
     logger.warn('[UPLOAD] Rejected file type', {
       reason: verdict,
       mimetype: file.mimetype,
-      originalname: file.originalname,
+      extension: extensionOf(file.originalname ?? ''),
     });
     cb(null, false);
     return;
@@ -549,7 +549,7 @@ const officeConversionFileFilter: multer.Options['fileFilter'] = (_req, file, cb
   if (!OFFICE_CONVERSION_EXTENSIONS.has(ext) && !OFFICE_CONVERSION_MIME_TYPES.has(mime)) {
     logger.warn('[UPLOAD] Rejected non-office file for conversion', {
       mimetype: file.mimetype,
-      originalname: file.originalname,
+      extension: ext,
     });
     cb(null, false);
     return;
@@ -704,7 +704,6 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
         traceLabel,
         requestId,
         fieldName: file.fieldname,
-        originalName,
         mimeType: file.mimetype || 'application/octet-stream',
       });
 
@@ -713,7 +712,6 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
           traceLabel,
           requestId,
           fieldName: file.fieldname,
-          originalName,
         });
       });
 
@@ -722,7 +720,6 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
           traceLabel,
           requestId,
           fieldName: file.fieldname,
-          originalName,
           error: error,
         });
       });
@@ -761,8 +758,7 @@ const makeStreamingStorage = (rowIdSource: RowIdSource): multer.StorageEngine =>
         traceLabel,
         requestId,
         fieldName: file.fieldname,
-        originalName,
-        storagePath: result.path,
+        rowId,
         storedBytes: result.size,
         durationMs: Date.now() - startedAt,
       });
@@ -804,7 +800,7 @@ export const uploadConfig = multer({
 
 // Factory: creates a streaming Multer storage engine that pipes files directly to GCS.
 // scopeIdParam — the req.params key to use as the GCS scopeId (e.g. 'collectionId', 'itemId').
-function makeCollectionStreamingStorage(scopeIdParam: string): multer.StorageEngine {
+function makeCollectionStreamingStorage(scopeIdParam: string, accepts?: (fileName: string) => boolean): multer.StorageEngine {
   return inRequestContext({
     _handleFile(req, file, cb) {
       const scopeId = req.params?.[scopeIdParam];
@@ -814,7 +810,14 @@ function makeCollectionStreamingStorage(scopeIdParam: string): multer.StorageEng
         return;
       }
 
-      uploadScreened(file.stream, file.originalname, file.mimetype, (body) =>
+      // A Brain takes only its own file types: another file is read off the request and never stored (the controller names it).
+      if (accepts && !accepts(file.originalname)) {
+        file.stream.resume();
+        file.stream.once('end', () => cb(null, { path: '', filename: file.originalname, size: 0 }));
+        file.stream.once('error', cb);
+        return;
+      }
+      const store = (body: Readable) =>
         storageService.uploadStream(body, {
           filename: file.originalname || `upload-${Date.now()}`,
           contentType: file.mimetype || 'application/octet-stream',
@@ -824,12 +827,16 @@ function makeCollectionStreamingStorage(scopeIdParam: string): multer.StorageEng
             originalName: file.originalname,
             uploadedAt: new Date().toISOString(),
           },
-        }),
-      ).then((result) => {
-        logger.info(`[COLLECTION-UPLOAD] Streamed to GCS: ${file.originalname} -> ${result.path} (${result.size} bytes)`);
+        });
+      // A client-encrypted file can't be read here: the encryption service refuses an executable as it stores it.
+      const stored = isClientFileEncryption(req)
+        ? store(file.stream)
+        : uploadScreened(file.stream, file.originalname, file.mimetype, store);
+      stored.then((result) => {
+        logger.info(`[COLLECTION-UPLOAD] Streamed to GCS (${result.size} bytes, ${file.mimetype})`);
         cb(null, { path: result.path, filename: result.filename, size: result.size });
       }).catch((error) => {
-        logger.error(`[COLLECTION-UPLOAD] Stream failed for ${file.originalname}:`, error);
+        logger.error(`[COLLECTION-UPLOAD] Stream failed (${file.mimetype}):`, error);
         cb(error instanceof Error ? error : new Error(String(error)));
       });
     },
@@ -869,19 +876,20 @@ const workflowAttachmentStorage: multer.StorageEngine = {
           : `upload-${Date.now()}`;
       const mimeType = file.mimetype || 'application/octet-stream';
 
-      // Screened in flight, as collection uploads are.
-      const attachment = await uploadScreened(
-        file.stream,
-        originalName,
-        file.mimetype,
-        async (screened) => {
-          const ref = await workflowStorage.put(
-            { workspaceId } as never,
-            { name: originalName, mimeType, stream: screened },
-          );
-          return { ...ref, path: ref.handle };
-        },
-      );
+      const store = async (body: Readable) => {
+        const ref = await workflowStorage.put(
+          { workspaceId } as never,
+          { name: originalName, mimeType, stream: body },
+        );
+        return { ...ref, path: ref.handle };
+      };
+      // A client-encrypted file is the client's transit container (a bot's, through the transit
+      // proxy): its bytes cannot be read here, so it is stored as it is, re-encrypted under the
+      // workspace's key by the storage, unscreened as on the other upload paths. Any other file is
+      // screened in flight, as collection uploads are.
+      const attachment = isClientFileEncryption(req)
+        ? await store(file.stream)
+        : await uploadScreened(file.stream, originalName, file.mimetype, store);
 
       cb(null, {
         path: attachment.handle,
@@ -924,12 +932,14 @@ const workflowAttachmentStorage: multer.StorageEngine = {
  * What a workflow attachment may weigh — a build log, a test report, a document
  * to mount. Streaming makes this about storage cost rather than survival, but
  * unbounded is still an invitation, so it sits below the gigabyte the shared
- * `uploadConfig` allows without cutting into what a real report weighs.
+ * `uploadConfig` allows without cutting into what a real report weighs. A client-encrypted file is
+ * weighed as its container, a little larger than the file it holds.
  */
 const WORKFLOW_ATTACHMENT_MAX_BYTES = 300 * 1024 * 1024;
 
 export const workflowAttachmentUpload = multer({
-  storage: workflowAttachmentStorage,
+  // In the request's context, so the storage knows a client-encrypted request's caller.
+  storage: inRequestContext(workflowAttachmentStorage),
   fileFilter: uploadFileFilter,
   limits: { fileSize: WORKFLOW_ATTACHMENT_MAX_BYTES, files: 10 },
 });
@@ -939,6 +949,42 @@ export const collectionUpload = multer({
   fileFilter: uploadFileFilter,
   limits: { fileSize: 100 * 1024 * 1024, files: 50 },
 });
+
+/** A Brain file is at most 1 MB; what arrives is a little more, encrypted by the browser. The controller checks the file's own size. */
+const BRAIN_UPLOAD_LIMITS = { fileSize: 2 * BRAIN_UPLOAD_MAX_BYTES, files: 50 };
+
+const brainFiles = multer({
+  storage: makeCollectionStreamingStorage('collectionId', (fileName) => uploadProblem(fileName, 0) === null),
+  limits: BRAIN_UPLOAD_LIMITS,
+}).array('files', BRAIN_UPLOAD_LIMITS.files);
+
+/** Whether the app encrypts the files it uploads, by the same settings it reads (GET /transit/config; dashboard fileEncryptionActive). */
+async function appEncryptsFiles(): Promise<boolean> {
+  return config.enc.enableDbEncryption && (await getEncryptionProvider().getClientConfig()).apiClientEncryptionEnabled;
+}
+
+/** Files into the caller's own Brain: whose Brain it is comes first, so nothing is read or stored for anyone else. */
+export const brainUpload: RequestHandler = (req, res, next) => {
+  const user = req.user;
+  if (!user?.workspaceId) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  Promise.all([findBrainRoot(user.id, user.workspaceId), isClientFileEncryption(req) ? true : appEncryptsFiles().then((encrypts) => !encrypts)])
+    .then(([root, asTheAppSends]) => {
+      if (root?.id !== req.params['collectionId']) {
+        res.status(403).json({ error: 'Forbidden: This is not your Brain' });
+        return;
+      }
+      // Nobody but the encryption service reads a Brain's files, so a readable one is not taken.
+      if (!asTheAppSends) {
+        res.status(400).json({ error: 'Reload the page to add files to your Brain: they must arrive encrypted' });
+        return;
+      }
+      brainFiles(req, res, next);
+    })
+    .catch(next);
+};
 
 export const versionUpload = multer({
   storage: makeCollectionStreamingStorage('itemId'),
@@ -1046,7 +1092,7 @@ export const uploadSingle = (options: UploadSingleOptions = {}) => {
 
       const file = req.file as Express.Multer.File | undefined;
       if (file) {
-        logger.info(`[MULTER] Single file proxied to storage: ${file.originalname} -> ${file.path}`);
+        logger.info(`[MULTER] Single file proxied to storage (${file.size} bytes, ${file.mimetype})`);
       }
 
       next();
@@ -1097,11 +1143,11 @@ const makeUploadMultiple = (streamConfig: multer.Multer) => (req: any, res: any,
     logger.info(`fixingAttachment 💾 [MULTER] Files proxied to storage: ${files.length} files, ${thumbnails.length} thumbnails`);
 
     files.forEach((file: Express.Multer.File, index: number) => {
-      logger.info(`fixingAttachment 📁 [MULTER] File ${index + 1} proxied: ${file.originalname} -> ${file.path}`);
+      logger.info(`fixingAttachment 📁 [MULTER] File ${index + 1} proxied: attachment ${file.attachmentId} (${file.size} bytes, ${file.mimetype})`);
     });
 
     thumbnails.forEach((thumbnail: Express.Multer.File, index: number) => {
-      logger.info(`fixingAttachment 🖼️ [MULTER] Thumbnail ${index + 1} proxied: ${thumbnail.originalname} -> ${thumbnail.path}`);
+      logger.info(`fixingAttachment 🖼️ [MULTER] Thumbnail ${index + 1} proxied (${thumbnail.size} bytes, ${thumbnail.mimetype})`);
     });
 
     logger.info('fixingAttachment ✅ [MULTER] All files successfully proxied to storage');

@@ -255,7 +255,7 @@ export const VespaDocView: React.FC<{ itemId: string; name: string }> = ({ itemI
     setLoading(true);
     setError(null);
     void apiInstance
-      .get<VespaDocInspect>(`/collections/items/${itemId}/vespa-doc`)
+      .get<VespaDocInspect>(`/collections/items/${encodeURIComponent(itemId)}/vespa-doc`)
       .then(response => {
         if (cancelled) return;
         setDoc(response.data);

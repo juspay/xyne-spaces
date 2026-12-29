@@ -5,8 +5,6 @@ import {
   skillHashEquals,
   computeSkillDiff,
   formatSkillDiffForCard,
-  resolveSkillUpdateApprover,
-  authorizeSkillUpdateApproval,
   authorizeSkillFileUpdate,
 } from "./index.js";
 
@@ -102,62 +100,6 @@ describe("formatSkillDiffForCard", () => {
     expect(formatSkillDiffForCard(computeSkillDiff("x", "x"))).toBe("_No changes._");
   });
 });
-
-describe("resolveSkillUpdateApprover", () => {
-  it("routes personal skills to the owner (no admin required)", () => {
-    const r = resolveSkillUpdateApprover({ scope: "personal", ownerUserId: "u1" });
-    expect(r).toEqual({ ok: true, approverUserId: "u1", requiresAdmin: false });
-  });
-  it("requires admin for global skills, notifying owner/promoter", () => {
-    const r = resolveSkillUpdateApprover({ scope: "global", ownerUserId: null, promotedBy: "admin1" });
-    expect(r.ok).toBe(true);
-    expect(r.approverUserId).toBe("admin1");
-    expect(r.requiresAdmin).toBe(true);
-  });
-  it("fails for personal skill with no owner", () => {
-    const r = resolveSkillUpdateApprover({ scope: "personal", ownerUserId: null });
-    expect(r.ok).toBe(false);
-    expect(r.requiresAdmin).toBe(false);
-  });
-  it("fails for global skill with no owner or promoter", () => {
-    const r = resolveSkillUpdateApprover({ scope: "global", ownerUserId: null, promotedBy: null });
-    expect(r.ok).toBe(false);
-    expect(r.requiresAdmin).toBe(true);
-  });
-});
-
-describe("authorizeSkillUpdateApproval", () => {
-  const base = { currentContentHash: "h", baseContentHash: "h" };
-
-  it("allows the designated owner", () => {
-    expect(authorizeSkillUpdateApproval({ ...base, approverUserId: "u1", requiresAdmin: false, callerUserId: "u1", callerIsAdmin: false })).toEqual({ ok: true });
-  });
-  it("rejects a non-owner non-admin caller (403)", () => {
-    const r = authorizeSkillUpdateApproval({ ...base, approverUserId: "u1", requiresAdmin: false, callerUserId: "attacker", callerIsAdmin: false });
-    expect(r).toEqual({ ok: false, code: 403, reason: expect.any(String) });
-  });
-  it("allows an admin to approve a personal skill", () => {
-    expect(authorizeSkillUpdateApproval({ ...base, approverUserId: "u1", requiresAdmin: false, callerUserId: "admin", callerIsAdmin: true }).ok).toBe(true);
-  });
-  it("allows the owner/promoter to approve their own global skill (non-admin)", () => {
-    const r = authorizeSkillUpdateApproval({ ...base, approverUserId: "u1", requiresAdmin: true, callerUserId: "u1", callerIsAdmin: false });
-    expect(r).toEqual({ ok: true });
-  });
-  it("rejects a non-owner non-admin on a global (admin-gated) skill (403)", () => {
-    const r = authorizeSkillUpdateApproval({ ...base, approverUserId: "u1", requiresAdmin: true, callerUserId: "attacker", callerIsAdmin: false });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.code).toBe(403);
-  });
-  it("allows an admin on a global skill", () => {
-    expect(authorizeSkillUpdateApproval({ ...base, approverUserId: "u1", requiresAdmin: true, callerUserId: "admin", callerIsAdmin: true }).ok).toBe(true);
-  });
-  it("returns 409 when the skill drifted since the proposal (optimistic concurrency)", () => {
-    const r = authorizeSkillUpdateApproval({ approverUserId: "u1", requiresAdmin: false, callerUserId: "u1", callerIsAdmin: false, currentContentHash: "NEW", baseContentHash: "OLD" });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.code).toBe(409);
-  });
-});
-
 
 describe("authorizeSkillFileUpdate", () => {
   it("allows the owner to edit their own PERSONAL skill's files (non-admin)", () => {

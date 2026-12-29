@@ -6,8 +6,16 @@ import { assertWorkspaceMatch } from '../core/workspace-match';
 import { zql } from '../../queries';
 
 export class DashboardQueriesMappingACL extends BaseACL<'dashboard_queries_mapping'> {
-  async canInsert(args: InsertValue<TableSchema<'dashboard_queries_mapping'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canInsert(args: InsertValue<TableSchema<'dashboard_queries_mapping'>>, tx: Transaction<Schema>): Promise<void> {
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'dashboard_queries_mapping');
+    const dashboard = await tx.run(zql.dashboards.where('id', args.dashboardId).where('workspaceId', this.ctx.workspaceId).one());
+    if (!dashboard) {
+      throw new MutationACLError('Dashboard queries mapping insert failed: dashboard not found in this workspace', 'dashboard_queries_mapping');
+    }
+    const query = await tx.run(zql.queries.where('id', args.queryId).where('workspaceId', this.ctx.workspaceId).one());
+    if (!query) {
+      throw new MutationACLError('Dashboard queries mapping insert failed: query not found in this workspace', 'dashboard_queries_mapping');
+    }
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'dashboard_queries_mapping'>>, tx: Transaction<Schema>): Promise<void> {

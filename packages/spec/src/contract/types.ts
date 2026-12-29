@@ -1,5 +1,6 @@
 // Types, schemas and constants the contracts are built from, one section per area.
 import { z } from 'zod';
+import { unreadableString } from "../core/unreadable-string.js";
 
 // ─── channel ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -209,23 +210,6 @@ export const SDLC_GITHUB_HOST = "github.com";
 
 const sdlcCredentialNameSchema = z.string().trim().min(1).max(80);
 
-export const sdlcGithubTokenSchema = z
-  .string()
-  .trim()
-  .min(20)
-  .max(512)
-  .regex(
-    /^github_pat_[A-Za-z0-9_]+$/,
-    "Enter a GitHub fine-grained personal access token",
-  );
-
-export const sdlcBitbucketTokenSchema = z
-  .string()
-  .trim()
-  .min(20)
-  .max(512)
-  .regex(/^[A-Za-z0-9+/=_-]+$/, "Enter a Bitbucket personal HTTP access token");
-
 const sdlcBitbucketHostSchema = z
   .string()
   .trim()
@@ -233,24 +217,24 @@ const sdlcBitbucketHostSchema = z
   .regex(/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/, "Enter a host name such as bitbucket.example.com")
   .refine((host) => host !== SDLC_GITHUB_HOST, "Use the GitHub provider for github.com");
 
-export const createSdlcVcsCredentialSchema = z.discriminatedUnion("provider", [
-  z.object({
-    provider: z.literal("GITHUB"),
+// One object, not a union: a sealed field (token) inside a union isn't seen as sealed.
+export const createSdlcVcsCredentialSchema = z
+  .object({
+    provider: sdlcVcsProviderSchema,
     name: sdlcCredentialNameSchema,
-    token: sdlcGithubTokenSchema,
-  }),
-  z.object({
-    provider: z.literal("BITBUCKET_SERVER"),
-    name: sdlcCredentialNameSchema,
-    host: sdlcBitbucketHostSchema,
-    token: sdlcBitbucketTokenSchema,
-  }),
-]);
+    // Bitbucket Server only; GitHub's host is fixed, whatever is sent here.
+    host: sdlcBitbucketHostSchema.optional().catch(undefined),
+    token: unreadableString(),
+  })
+  .refine((value) => value.provider !== "BITBUCKET_SERVER" || value.host !== undefined, {
+    message: "Enter a host name such as bitbucket.example.com (github.com uses the GitHub provider)",
+    path: ["host"],
+  });
 
 export const updateSdlcVcsCredentialSchema = z
   .object({
     name: sdlcCredentialNameSchema.optional(),
-    token: z.string().trim().min(20).max(512).optional(),
+    token: unreadableString().optional(),
   })
   .refine((value) => value.name !== undefined || value.token !== undefined, {
     message: "Provide a name or a token",
@@ -346,6 +330,72 @@ export const createSdlcClawWikiPageSchema = z.object({
   folderPath: sdlcWikiFolderPathSchema.optional(),
   title: sdlcWikiTitleSchema,
   markdown: z.string().min(1).max(5_000_000),
+});
+
+const sdlcWikiHeadingSchema = z.string().trim().min(1).max(255);
+
+const sdlcWikiCanvasIdSchema = z.string().min(1);
+
+export const sdlcWikiPageActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("create"),
+    folderPath: sdlcWikiFolderPathSchema.optional(),
+    title: sdlcWikiTitleSchema,
+    markdown: z.string().min(1).max(5_000_000),
+  }),
+  z.object({
+    action: z.literal("update"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    title: sdlcWikiTitleSchema.optional(),
+    markdown: z.string().min(1).max(5_000_000),
+  }),
+  z.object({
+    action: z.literal("replace_section"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    heading: sdlcWikiHeadingSchema,
+    markdown: z.string().min(1).max(1_000_000),
+  }),
+  z.object({
+    action: z.literal("insert_section"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    heading: sdlcWikiHeadingSchema,
+    markdown: z.string().min(1).max(1_000_000),
+  }),
+  z.object({
+    action: z.literal("remove_section"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    heading: sdlcWikiHeadingSchema,
+  }),
+  z.object({
+    action: z.literal("move"),
+    canvasId: sdlcWikiCanvasIdSchema,
+    folderPath: sdlcWikiFolderPathSchema,
+    title: sdlcWikiTitleSchema.optional(),
+  }),
+]);
+
+/** Which Wiki: a repository's, or the Hub Wiki when `repoId` is absent. */
+const sdlcWikiScopeSchema = z.object({
+  channelId: z.string().min(1),
+  repoId: z.string().min(1).optional(),
+});
+
+export const listSdlcWikiPagesSchema = sdlcWikiScopeSchema.extend({
+  includeArchived: z.boolean().optional(),
+});
+
+export const writeSdlcWikiPageSchema = sdlcWikiScopeSchema.extend({
+  generationCommit: z.string().trim().min(1).max(255).optional(),
+  page: sdlcWikiPageActionSchema,
+});
+
+export const createSdlcPullRequestSchema = z.object({
+  repoId: z.string().min(1),
+  title: z.string().trim().min(1).max(256),
+  body: z.string().max(65_536).default(""),
+  head: z.string().trim().min(1).max(255),
+  base: z.string().trim().min(1).max(255),
+  draft: z.boolean().default(true),
 });
 
 export const sdlcRepoIdsSchema = z.array(z.string().min(1)).max(50).optional();

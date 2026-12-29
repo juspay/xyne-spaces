@@ -1,10 +1,9 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 
-// ─── SDLC service-to-service routes (/internal/sdlc/...): Claw and claw-auth only. ─────────────
-// Their login is run by the controller as an access check, so they are `public` in the auth map:
-// claw-auth's service assertion for `agent`, the S2S key (INTERNAL_S2S_KEY) for the others. Bodies are open here: the controller checks them with the schemas it always has, after the
-// key check, with the same answers.
+// ─── SDLC service-to-service routes (/internal/sdlc/...): claw-auth only. ──────────────────────
+// claw-auth's service assertion is their login, run by the controller as an access check, so they are
+// `public` in the auth map. Bodies are open here: the controller checks them after the login.
 
 const body = z.unknown();
 
@@ -48,62 +47,7 @@ const agent = route('/agent', {
   },
 });
 
-/** `/internal/sdlc/artifact-versions`: a hub's artifacts and their version history. */
-const artifactVersions = route('/artifact-versions', {
-  /** The hub's current artifacts. */
-  currentList: {
-    method: 'POST',
-    path: '/current/list',
-    body,
-    response: z.object({ success: z.literal(true), artifacts: z.array(z.unknown()) }),
-  },
-  /** One artifact as Markdown, or one of its versions (`versionId`). */
-  currentRead: {
-    method: 'POST',
-    path: '/current/read',
-    body,
-    response: z.record(z.string(), z.unknown()),
-  },
-  /** An artifact's versions, newest first (`limit` 1 to 25, `cursor`). */
-  list: {
-    method: 'POST',
-    path: '/list',
-    body,
-    response: z.record(z.string(), z.unknown()),
-  },
-});
-
-/** `/internal/sdlc/vcs`: pull requests for a run. A sandbox gets no repository login from here: its git goes through git-gateway. */
-const vcs = route('/vcs', {
-  /** Opens a pull request (201). */
-  pullRequests: {
-    method: 'POST',
-    path: '/pull-requests',
-    body,
-    response: z.object({ success: z.literal(true), pullRequest: z.unknown() }),
-  },
-});
-
-/** `/internal/sdlc/wiki`: the hub's wiki pages. */
-const wiki = route('/wiki', {
-  pagesList: {
-    method: 'POST',
-    path: '/pages/list',
-    body,
-    response: z.object({ success: z.literal(true), pages: z.array(z.unknown()) }),
-  },
-  pagesWrite: {
-    method: 'POST',
-    path: '/pages/write',
-    body,
-    response: z.object({ success: z.literal(true), page: z.unknown() }),
-  },
-});
-
-/** `/internal/sdlc`: SDLC routes for Claw and claw-auth. Key order is the mount order. */
+/** `/internal/sdlc`: SDLC routes for claw-auth. Key order is the mount order. */
 export const sdlc = route('/sdlc', {
   agent,
-  artifactVersions,
-  vcs,
-  wiki,
 });

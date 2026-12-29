@@ -3,6 +3,7 @@ import { db } from '../database/client';
 import { repositories } from '../database/repositories';
 import { canvasAuthService } from './canvasAuthService';
 import { callShareService } from './callShareService';
+import { resolveCollectionAccess } from './collectionAccess';
 import { logger } from '../utils/logger';
 import { findFormEntityValueKeys } from '@/database/repositories/formEntityValueRepository';
 import type { DbMessageAttachment } from '@/database/db';
@@ -52,11 +53,12 @@ async function resolveTicketIdForAttachmentEntity(
  *  7. IMPACT / FORM_ENTITY_VALUE — resolve the owning ticket's channel and require
  *     the same access the ticket needs (public: any workspace member; private:
  *     participants only).
+ *  8. COLLECTION (a knowledge-base file) — the caller must be able to read its collection.
  * Non-chat types without a conversation and not ticket-scoped are bounded by the
  * workspace check only, preserving existing in-workspace access.
  */
 export async function assertAttachmentAccess(
-  attachment: DbMessageAttachment,
+  attachment: Pick<DbMessageAttachment, 'id' | 'workspaceId' | 'createdBy' | 'entityType' | 'entityId' | 'conversationId'>,
   userId: string,
   workspaceId?: string,
 ): Promise<AttachmentAccessResult> {
@@ -167,11 +169,16 @@ export async function assertAttachmentAccess(
   }
 
   // 6) Conversation-backed (chat/DM/transcript) attachments — must participate.
-  if (attachment.conversationId) {
-    const conversation = await repositories.conversations.findById(attachment.conversationId);
+  let conversationId = attachment.conversationId;
+  if (!conversationId && attachment.entityType === AttachmentEntityType.CHAT) {
+    conversationId = await repositories.messages.getConversationIdByMessageId(attachment.entityId);
+    if (!conversationId) return { ok: false, status: 404, body: { error: 'Attachment not found' } };
+  }
+  if (conversationId) {
+    const conversation = await repositories.conversations.findById(conversationId);
     if (!conversation) {
       logger.warn('Attachment access denied: conversation not found', {
-        conversationId: attachment.conversationId,
+        conversationId,
         attachmentId: attachment.id,
         userId,
       });
@@ -242,6 +249,22 @@ export async function assertAttachmentAccess(
           };
         }
       }
+    }
+  }
+
+  // 8) Knowledge-base files — the root collection's sharing decides, as for the KB's own downloads.
+  if (attachment.entityType === AttachmentEntityType.COLLECTION) {
+    const item = await db.collectionItem.findUnique({
+      where: { id: attachment.entityId },
+      select: { rootCollectionId: true },
+    });
+    const collection = item && (await db.collection.findUnique({
+      where: { id: item.rootCollectionId },
+      include: { permissions: true },
+    }));
+    if (!collection || !(await resolveCollectionAccess(userId, collection)).role) {
+      logger.warn('Unauthorized knowledge-base attachment access', { userId, attachmentId: attachment.id });
+      return { ok: false, status: 404, body: { error: 'Attachment not found' } };
     }
   }
 

@@ -27,7 +27,7 @@ type services struct {
 	backend, media, gateway, encryption service
 }
 
-type service struct{ url, header, secret string }
+type service struct{ url, header, secret, session string }
 
 func newServices(backend, media, gateway, encryption service) *services {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -41,6 +41,8 @@ type session struct {
 	MediaKey  string `json:"mediaKey"`  // the call key, for the media service
 	STTTarget string `json:"sttTarget"` // where and how speech is transcribed, for the gateway
 	Grant     string `json:"grant"`     // the call's keys, for the encryption service
+	// Token is sent with every later request to the backend about this call.
+	Token string `json:"sessionToken"`
 }
 
 // frame is one RTP packet's payload, still encrypted with the call key.
@@ -53,21 +55,24 @@ type frame struct {
 
 // audio is one message to the media service.
 type audio struct {
-	Key    string   `json:"key,omitempty"`   // in a stream's first message
-	Hints  []string `json:"hints,omitempty"` // names the recogniser should expect, when they changed
-	Frames []frame  `json:"frames"`          // after the last message's
-	End    bool     `json:"end"`             // the speech in progress ends here
+	Key    string   `json:"key,omitempty"`    // in a stream's first message
+	Stream bool     `json:"stream,omitempty"` // in the first message: answer with chunks as speech goes on
+	Hints  []string `json:"hints,omitempty"`  // phrases the recogniser should expect, in the first message
+	Frames []frame  `json:"frames"`           // after the last message's
+	End    bool     `json:"end"`              // the speech in progress ends here
 }
 
 // heard is its answer.
 type heard struct {
 	Speech []utterance `json:"speech"`
-	Keep   uint32      `json:"keep"` // no later utterance needs a frame from before this RTP timestamp
+	Chunks []chunk     `json:"chunks"` // when streaming: the next pieces of the speeches going on
+	Keep   uint32      `json:"keep"`   // no later utterance needs a frame from before this RTP timestamp
 }
 
 type utterance struct {
 	Start  uint32 `json:"start"`  // RTP timestamp
 	Sealed string `json:"sealed"` // its audio, for the gateway
+	SkipMs int64  `json:"-"`      // how much of its start is already captioned
 }
 
 // packet is a data packet encrypted with the call key, as everyone in the room expects it.
@@ -89,7 +94,7 @@ type captionAnswer struct {
 type transcriptAnswer struct {
 	Object     []byte          `json:"object"`
 	Stats      json.RawMessage `json:"stats"`
-	WrappedKey string          `json:"wrappedKey"`
+	WrappedKey string          `json:"wrappedKey"` // kept on the object, never sent to the backend
 }
 
 // session opens the call for this job. A dispatch stays bound to the first public key that claims
@@ -103,15 +108,16 @@ func (s *services) session(ctx context.Context, callID, dispatchID string) (out 
 	return out, err
 }
 
-func (s *services) transcriptReady(ctx context.Context, callID string, report map[string]any) error {
-	return s.post(ctx, s.backend, "/"+url.PathEscape(callID)+"/transcript-ready", 15*time.Second, report, nil)
+func (s *services) transcriptReady(ctx context.Context, callID, token string, report map[string]any) error {
+	backend := s.backend
+	backend.session = token
+	return s.post(ctx, backend, "/"+url.PathEscape(callID)+"/transcript-ready", 15*time.Second, report, nil)
 }
 
 // stream is one participant's connection to the media service, which keeps what it has heard there.
 type stream struct {
 	conn   *websocket.Conn
 	opened time.Time
-	hints  []string
 }
 
 func (s *services) openStream(ctx context.Context, callID string) (*stream, error) {
@@ -146,8 +152,11 @@ func (s *stream) close() {
 }
 
 // transcribe returns the utterance's text, encrypted for the encryption service.
-func (s *services) transcribe(ctx context.Context, target, utterance string) (string, error) {
-	body := map[string]any{"sealed": target, "utterance": utterance}
+func (s *services) transcribe(ctx context.Context, target string, u utterance) (string, error) {
+	body := map[string]any{"sealed": target, "utterance": u.Sealed}
+	if u.SkipMs > 0 {
+		body["skipMs"] = u.SkipMs
+	}
 	var out struct {
 		Status int
 		Body   *string
@@ -233,6 +242,9 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 	req.Header.Set("Content-Type", "application/json")
 	if to.header != "" {
 		req.Header.Set(to.header, to.secret)
+	}
+	if to.session != "" {
+		req.Header.Set("x-agent-session", to.session)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {

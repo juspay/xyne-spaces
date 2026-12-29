@@ -40,7 +40,6 @@ ENV_PATTERNS=(
 # Service mappings - format: "path_prefix:service_name"
 # Order matters! More specific patterns should come first
 SERVICE_MAPPINGS=(
-    "apps/backend/python-agent/:xyne-transcription-agent"
     "apps/backend/src/workflows/:runner"
     "apps/backend/src/:backend"
     "apps/backend/prisma/:backend"

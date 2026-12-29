@@ -1,13 +1,15 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import type { MessagingChannelKey } from "../surfaces/messaging/plugin.js";
 import { prisma, type AppTransactionClient } from "../db.js";
 import { formatDayIST } from "../lib/ist-time.js";
+import { PLATFORM_TEXT } from "../lib/transit.js";
 import { persistRunStats, summarizeRun, type RunStatsTarget } from "../lib/tool-stats.js";
 import { createLogger } from "../logger.js";
 import { userIdFilter } from "./userIdFilter.js";
 import { rawScope } from "../acl/raw-scope.js";
 import { currentPrincipal, runAs, type Principal } from "../acl/principal.js";
+import { deleteNamedTexts, heldOwnerOfRun, sealHeld, storeText } from "../lib/data-plane.js";
+import { RUN_ERROR_CLASSES, runErrorClass } from "../lib/run-error-class.js";
 
 const log = createLogger("agent-run");
 
@@ -207,7 +209,7 @@ export interface StartRunInput {
   userId: string;
   agentSlug: string;
   orgId: string;
-  triggerSource: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | "app" | "delegation" | MessagingChannelKey;
+  triggerSource: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | "app" | "delegation";
   task: string;
   conversationId?: string | null;
   scheduledJobId?: string | null;
@@ -227,6 +229,10 @@ export interface StartRunInput {
   workspaceId?: string | null;
   /** A retry of a run that used its person's own credential: it resumes that run's session, so it is as private. */
   usedUserToken?: boolean;
+  /** The run is about to be dispatched: a failed row under its session id (an earlier attempt's) is set running again. */
+  restart?: boolean;
+  /** Its user's own message started the run (lib/start-run.ts StartRunInput); kept in `metadata`, so a retry copies it. */
+  startedByPerson?: boolean;
 }
 
 export interface FinalizeRunInput {
@@ -396,7 +402,7 @@ function buildRunListWhere(f: RunListFilter): Prisma.AgentRunWhereInput {
 
   if (f.scope === "own") {
     // No orgId predicate — userId already implies the org, and adding one
-    // would diverge from listByUser / listByUserLight / searchByUser for no
+    // would diverge from listByUser / listByUserLight for no
     // gain while pushing the query off the (userId, startedAt) index.
     return {
       ...userIdFilter(f.requesterIds),
@@ -511,6 +517,41 @@ export function settleRunStatsWrites(): Promise<void> {
   return Promise.all([...inflightRunStats]).then(() => undefined);
 }
 
+/** A rating comment as a stored text (G4) its rater and the agent's editors open; null for none, and a cleared one goes. */
+async function storedRatingComment(where: Prisma.AgentRunWhereInput, comment: string | null | undefined): Promise<string | null> {
+  const run = await prisma.agentRun.findFirst({ where, select: { id: true, orgId: true, userId: true, agentSlug: true, ratingComment: true } });
+  if (!run) return null;
+  const actor = { orgId: run.orgId, userId: run.userId };
+  if (!comment?.trim()) {
+    // The thumb is saved even when the plane can't delete the old comment now.
+    await deleteNamedTexts(actor, [run.ratingComment]).catch((err: unknown) =>
+      log.warn(`[agent-run] old rating comment not deleted run=${run.id}: ${err instanceof Error ? err.message : String(err)}`),
+    );
+    return null;
+  }
+  const { agentId } = await heldOwnerOfRun(run);
+  if (!agentId) return null;
+  return (await storeText(actor, "rating-comment", { ...actor, agentId, runId: run.id }, { plain: comment, reason: "rating" })).marker;
+}
+
+/**
+ * The error and retry-reason texts of a run, sealed for its owner (G4); the columns hold only
+ * their class. A run with no conversation, or a plane that fails, keeps the class and no detail.
+ */
+async function sealedErrorDetails(sessionId: string, texts: Array<string | null | undefined>): Promise<Array<string | null>> {
+  const detail = texts.map((t) => (t && !RUN_ERROR_CLASSES.includes(t) ? t : null));
+  if (detail.every((t) => t === null)) return detail;
+  try {
+    const run = await prisma.agentRun.findFirst({ where: { sessionId }, select: { orgId: true, userId: true, agentSlug: true, conversationId: true } });
+    if (!run?.conversationId) return detail.map(() => null);
+    const markers = await sealHeld(await heldOwnerOfRun(run), detail.filter((t): t is string => t !== null), "held");
+    return detail.map((t) => (t === null ? null : markers.shift()!));
+  } catch (err) {
+    log.warn(`[agent-run] error detail not sealed session=${sessionId}: ${err instanceof Error ? err.message : String(err)}`);
+    return detail.map(() => null);
+  }
+}
+
 export const agentRunRepository = {
   start: async (input: StartRunInput) => {
     // Stamp the agent's active prompt version so quality/latency can later be
@@ -537,7 +578,9 @@ export const agentRunRepository = {
           ...(input.channelId ? { channelId: input.channelId } : {}),
           ...(input.projectId ? { projectId: input.projectId } : {}),
           ...(input.projectName ? { projectName: input.projectName } : {}),
-          ...(input.metadata !== undefined ? { metadata: input.metadata as Prisma.InputJsonValue } : {}),
+          ...(input.metadata !== undefined || input.startedByPerson
+            ? { metadata: { ...(input.metadata as Prisma.InputJsonObject | undefined), ...(input.startedByPerson ? { startedByPerson: true } : {}) } }
+            : {}),
           ...(input.parentSessionId ? { parentSessionId: input.parentSessionId } : {}),
           ...(input.parentAgentSlug ? { parentAgentSlug: input.parentAgentSlug } : {}),
           ...(input.parentToolCallId ? { parentToolCallId: input.parentToolCallId } : {}),
@@ -580,7 +623,11 @@ export const agentRunRepository = {
       // attribution should be the sole writer (pass __persistedByCaller).
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
         const existing = await prisma.agentRun.findUnique({ where: { sessionId: input.sessionId } });
-        if (existing) return existing;
+        if (existing && input.restart && existing.status === "failed") {
+          return await prisma.agentRun.update({ where: { sessionId: input.sessionId }, data: { status: "running", startedAt: new Date(), completedAt: null, error: null, task: input.task } });
+        }
+        // Another start's row: a caller that then fails to dispatch must not close it.
+        if (existing) return { ...existing, alreadyStarted: true as const };
       }
       throw err;
     }
@@ -614,6 +661,12 @@ export const agentRunRepository = {
     });
   },
 
+  /** Did `userId` start their run `sessionId` with a message of their own? False for a run whose row doesn't say so. */
+  startedByPerson: async (sessionId: string, userId: string): Promise<boolean> => {
+    const run = await prisma.agentRun.findFirst({ where: { sessionId, userId }, select: { metadata: true } });
+    return (run?.metadata as { startedByPerson?: unknown } | null | undefined)?.startedByPerson === true;
+  },
+
   /** Close a run that never reached a terminal callback. Guarded on status
    *  "running" so a late failure path can't flip a run the result callback has
    *  already finalized — same discipline as services/orphan-run-finalizer.ts.
@@ -621,15 +674,19 @@ export const agentRunRepository = {
   failIfRunning: async (sessionId: string, error: string) => {
     const res = await prisma.agentRun.updateMany({
       where: { sessionId, status: "running" },
-      data: { status: "failed", error, completedAt: new Date(), currentToolLabel: null },
+      data: { status: "failed", error: runErrorClass(error), completedAt: new Date(), currentToolLabel: null },
     });
     return res.count;
   },
 
-  /** Set a run's task: a sealed chat turn's marker, written once the data plane holds the text
-   *  (lib/chat-run-record.ts recordSealedTask). Returns the rows updated. */
-  setTask: async (sessionId: string, task: string): Promise<number> =>
-    (await prisma.agentRun.updateMany({ where: { sessionId }, data: { task } })).count,
+  /** Set a run's task: its marker, written once the data plane holds the text
+   *  (StartRunInput.onTask), and the /command that text starts with (`metadata.command`).
+   *  Returns the rows updated. */
+  setTask: async (sessionId: string, task: string, command?: string): Promise<number> => {
+    const current = command ? (await prisma.agentRun.findFirst({ where: { sessionId }, select: { metadata: true } }))?.metadata : undefined;
+    const metadata = command ? { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}), command } : undefined;
+    return (await prisma.agentRun.updateMany({ where: { sessionId }, data: { task, ...(metadata ? { metadata } : {}) } })).count;
+  },
 
   /** Hard-delete one run row. Used only when a chat turn pre-created its run and
    *  the dispatch was then DEFERRED — another worker already owned the
@@ -665,6 +722,10 @@ export const agentRunRepository = {
     // to commit before reading `existing`, guaranteeing finalize sees every
     // persisted invocation. All DB ops use `tx`.
     await flushToolInvocations(sessionId);
+    // Sealing is a network call, so it stays outside the session write lock.
+    const errorClass = input.error ? runErrorClass(input.error) : input.error;
+    const retryClass = input.latency?.lastRetryReason ? runErrorClass(input.latency.lastRetryReason) : null;
+    const [errorDetail, retryDetail] = await sealedErrorDetails(sessionId, [input.error, input.latency?.lastRetryReason]);
     const outcome = await withSessionWriteLock(sessionId, async (tx) => {
     let finalInvocations: unknown[] | undefined;
     // Always merge once the run is finalizing, even if the callback didn't
@@ -704,7 +765,7 @@ export const agentRunRepository = {
       for (const inv of merged) {
         if (inv["status"] === "running") {
           inv["status"] = "completed";
-          if (!inv["result"]) inv["result"] = "(no result — tool end event was not received)";
+          if (!inv["result"]) inv["result"] = PLATFORM_TEXT.toolEndDropped;
         }
       }
       finalInvocations = merged;
@@ -724,6 +785,8 @@ export const agentRunRepository = {
       ...(input.citationReflection ? { citationReflection: input.citationReflection } : {}),
       ...(input.citationTokens ? { citationTokens: input.citationTokens.slice(0, 2000) } : {}),
       ...(llm.dropped > 0 ? { llmCallsDropped: llm.dropped } : {}),
+      ...(errorDetail ? { errorDetail } : {}),
+      ...(retryDetail ? { retryDetail } : {}),
     };
     const existingMetadata = existingRow?.metadata;
     const mergedMetadata = Object.keys(metadataPatch).length > 0
@@ -742,7 +805,7 @@ export const agentRunRepository = {
         status: input.status,
         ...(mergedMetadata ? { metadata: mergedMetadata as Prisma.InputJsonValue } : {}),
         ...(input.result !== undefined ? { result: input.result } : {}),
-        ...(input.error !== undefined ? { error: input.error } : {}),
+        ...(errorClass !== undefined ? { error: errorClass } : {}),
         ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
         ...(input.provider !== undefined ? { provider: input.provider } : {}),
         ...(modelBackstop ? { model: modelBackstop } : input.model !== undefined ? { model: input.model } : {}),
@@ -770,7 +833,7 @@ export const agentRunRepository = {
           ttftMs: input.latency.firstTurnTtftMs ?? null,
           tokensPerSec: input.latency.tokensPerSec ?? null,
           toolMs: input.latency.toolMs ?? null,
-          lastRetryReason: input.latency.lastRetryReason ?? null,
+          lastRetryReason: retryClass,
         } : {}),
         ...(input.chatMessageId !== undefined ? { chatMessageId: input.chatMessageId } : {}),
         completedAt,
@@ -785,7 +848,7 @@ export const agentRunRepository = {
             userId: existingRow.userId,
             agentSlug: existingRow.agentSlug,
             completedAt,
-            error: input.error ?? null,
+            error: errorClass ?? null,
             model: modelBackstop ?? input.model ?? existingRow.model ?? null,
           },
           invocations: cleanInvocations ?? [],
@@ -802,7 +865,7 @@ export const agentRunRepository = {
       ...(existingRow?.agentSlug ? { agentSlug: existingRow.agentSlug } : {}),
       ...(input.fastMode !== undefined ? { fastMode: input.fastMode === true } : {}),
       status: input.status,
-      ...(input.error ? { error: String(input.error).slice(0, 500) } : {}),
+      ...(errorClass ? { error: errorClass } : {}),
       toolsUsedCount: input.toolsUsed?.length ?? 0,
       totalMs: input.latency?.totalMs ?? null,
       llmTotalMs: input.latency?.llmTotalMs ?? null,
@@ -828,27 +891,25 @@ export const agentRunRepository = {
     return outcome.updated;
   },
 
-  rate: (sessionId: string, userIds: string | string[], rating: "up" | "down", comment?: string | null) =>
-    prisma.agentRun.updateMany({
-      where: { sessionId, ...userIdFilter(userIds) },
-      data: { rating, ratingComment: comment ?? null, ratedAt: new Date() },
-    }),
+  rate: async (sessionId: string, userIds: string | string[], rating: "up" | "down", comment?: string | null) => {
+    const where = { sessionId, ...userIdFilter(userIds) };
+    return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await storedRatingComment(where, comment), ratedAt: new Date() } });
+  },
 
   // Rate by the assistant ChatMessage the run produced. Preferred by the Spaces
   // ask-ai v2 surfaces: the assistant message id is known the instant a turn
   // completes (synced on the `done` frame), whereas the run's sessionId only
   // reaches the client via a later /messages refetch. Scoped by userId so a
   // caller can only rate their own run.
-  rateByChatMessageId: (
+  rateByChatMessageId: async (
     chatMessageId: string,
     userIds: string | string[],
     rating: "up" | "down",
     comment?: string | null,
-  ) =>
-    prisma.agentRun.updateMany({
-      where: { chatMessageId, ...userIdFilter(userIds) },
-      data: { rating, ratingComment: comment ?? null, ratedAt: new Date() },
-    }),
+  ) => {
+    const where = { chatMessageId, ...userIdFilter(userIds) };
+    return prisma.agentRun.updateMany({ where, data: { rating, ratingComment: await storedRatingComment(where, comment), ratedAt: new Date() } });
+  },
 
   appendToolInvocation: (sessionId: string, invocation: unknown): Promise<void> =>
     enqueueToolInvocation(sessionId, invocation),
@@ -1102,6 +1163,25 @@ export const agentRunRepository = {
       },
     }),
 
+  /**
+   * Each row with `open`: the conversation and agent its stored texts open in (the browser's
+   * `/:slug/chat/:convId/open`). A delegated run's are its parent's: the callee's refs live in
+   * the parent's plane run. Rows are matched by `sessionId`; one query, two for delegated rows.
+   */
+  withOpenScope: async <T extends { sessionId?: string | null }>(rows: T[]): Promise<Array<T & { open: { conversationId: string | null; agentSlug: string } | null }>> => {
+    const ids = [...new Set(rows.map((r) => r.sessionId).filter((id): id is string => !!id))];
+    const select = { sessionId: true, conversationId: true, agentSlug: true, parentSessionId: true } as const;
+    const runs = ids.length > 0 ? await prisma.agentRun.findMany({ where: { sessionId: { in: ids } }, select }) : [];
+    const parentIds = [...new Set(runs.map((r) => r.parentSessionId).filter((id): id is string => !!id))];
+    const parents = parentIds.length > 0 ? await prisma.agentRun.findMany({ where: { sessionId: { in: parentIds } }, select }) : [];
+    const bySession = new Map([...runs, ...parents].map((r) => [r.sessionId, r]));
+    return rows.map((row) => {
+      const run = row.sessionId ? bySession.get(row.sessionId) : undefined;
+      const scope = run?.parentSessionId ? bySession.get(run.parentSessionId) : run;
+      return { ...row, open: scope ? { conversationId: scope.conversationId, agentSlug: scope.agentSlug } : null };
+    });
+  },
+
   findBySessionId: (sessionId: string) =>
     prisma.agentRun.findUnique({ where: { sessionId } }),
 
@@ -1274,45 +1354,6 @@ export const agentRunRepository = {
       },
       orderBy: { startedAt: "desc" },
       take: opts?.limit ?? 500,
-    }),
-
-  /**
-   * Content search over the user's OWN runs: case-insensitive substring match
-   * on the task text (what the user asked the agent). Powers GET /runs/search
-   * and the claw_search_sessions MCP tool — replaces the model brute-forcing
-   * batched /runs/light pages + spill-file grep to answer "find the session
-   * where I asked X" (2026-07-16: 14 tool calls to find one architect
-   * session). Light projection plus the task itself so the caller can render
-   * a match snippet.
-   */
-  searchByUser: (
-    userIds: string | string[],
-    query: string,
-    opts?: { agentSlug?: string; limit?: number },
-  ) =>
-    prisma.agentRun.findMany({
-      where: {
-        ...userIdFilter(userIds),
-        ...(opts?.agentSlug ? { agentSlug: opts.agentSlug } : {}),
-        task: { contains: query, mode: "insensitive" },
-        // A sealed turn's task is its marker: no text here to match.
-        NOT: { task: { startsWith: "⟦ref:" } },
-      },
-      select: {
-        sessionId: true,
-        agentSlug: true,
-        status: true,
-        triggerSource: true,
-        startedAt: true,
-        completedAt: true,
-        conversationId: true,
-        parentSessionId: true,
-        parentAgentSlug: true,
-        channelId: true,
-        task: true,
-      },
-      orderBy: { startedAt: "desc" },
-      take: opts?.limit ?? 20,
     }),
 
   /**
@@ -1547,7 +1588,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
     `;
     const r = rows[0]!;
@@ -1896,7 +1937,7 @@ export const agentRunRepository = {
       FROM agent_runs
       WHERE "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId"
       ORDER BY run_count DESC
@@ -1935,7 +1976,7 @@ export const agentRunRepository = {
       WHERE "userId" = ANY(${topUserIds}::text[])
         AND "orgId" = ${orgId}
         AND ${rawScope("AgentRun")}
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId} AND ${rawScope("Agent")})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId", "agentSlug"
       ORDER BY run_count DESC
@@ -2210,7 +2251,7 @@ export const agentRunRepository = {
           AND ${rawScope("AgentRun")}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
-      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId},
+      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")},
         jsonb_array_elements_text(
           COALESCE(a.config->'tools'->'subagents', '[]'::jsonb)
         ) AS subagent_name
@@ -2251,9 +2292,10 @@ export const agentRunRepository = {
           AND ${rawScope("AgentRun")}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
-      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId}
+      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId} AND ${rawScope("Agent", "a")}
       JOIN agent_skills aks ON aks."agentId" = a.id
       JOIN skills s ON s.id = aks."skillId"
+      WHERE ${rawScope("Skill", "s")} AND ${rawScope("AgentSkill", "aks")}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;

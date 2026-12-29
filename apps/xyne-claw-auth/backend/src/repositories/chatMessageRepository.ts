@@ -1,10 +1,44 @@
 import { Prisma } from "@prisma/client";
+import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
+import { heldOwnerOfRun, sealHeld, sealHeldJson } from "../lib/data-plane.js";
+import { isLocalFolderContextItem, PLAIN_CONTEXT_KEYS } from "../lib/local-folder-context.js";
+import { flowTokenIds, isAgentCardFlow } from "../lib/transit.js";
 import type { AssistantPart } from "../lib/chat-run-record.js";
 import { prisma } from "../db.js";
 import { userIdFilter } from "./userIdFilter.js";
 
+type HeldRow = { orgId: string; userId: string; agentSlug: string; conversationId: string };
+
+/**
+ * Attached context with each item's labels sealed in place for the row's owner (a string becomes
+ * its marker, any other value a `{ sealedJson }`), in one seal. A local folder stays plain: its
+ * path is device metadata the sticky folder reads back (latestLocalFolderContext).
+ */
+async function sealedContext(row: HeldRow, items: unknown): Promise<unknown> {
+  if (!Array.isArray(items)) return items;
+  const fields: Array<{ item: Record<string, unknown>; key: string; value: unknown }> = [];
+  const out = items.map((raw: unknown) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || isLocalFolderContextItem(raw)) return raw;
+    const item = { ...(raw as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(item)) if (!PLAIN_CONTEXT_KEYS.has(key) && value != null) fields.push({ item, key, value });
+    return item;
+  });
+  if (!fields.length) return items;
+  const sealed = await sealHeld(await heldOwnerOfRun(row), fields.map((f) => (typeof f.value === "string" ? f.value : JSON.stringify(f.value))), "inbound");
+  fields.forEach((f, i) => { f.item[f.key] = typeof f.value === "string" ? sealed[i] : { sealedJson: sealed[i] }; });
+  return out;
+}
+
+/** A card as message `id` stores it: sealed for the row's owner as `{ screenId, sealedJson }` with its token ids, an agent card as is. */
+async function storedFlow(id: string, screenId: string, flow: unknown): Promise<unknown> {
+  if (isAgentCardFlow(screenId)) return flow;
+  const row = await prisma.chatMessage.findUnique({ where: { id }, select: { orgId: true, userId: true, agentSlug: true, conversationId: true } });
+  const ids = flowTokenIds(flow);
+  return row ? { screenId, ...(ids && { data: ids }), ...(await sealHeldJson(await heldOwnerOfRun(row), flow, "flow")) } : null;
+}
+
 export const chatMessageRepository = {
-  create: (data: {
+  create: async (data: {
     pendingActions?: unknown;
     runProvider?: string | null;
     conversationId: string;
@@ -30,7 +64,7 @@ export const chatMessageRepository = {
         ...rest,
         ...(parts ? { parts: parts as unknown as Prisma.InputJsonValue } : {}),
         ...(attachedContext !== undefined
-          ? { attachedContext: attachedContext as Prisma.InputJsonValue }
+          ? { attachedContext: (await sealedContext(data, attachedContext)) as Prisma.InputJsonValue }
           : {}),
         ...(pendingActions !== undefined
           ? { pendingActions: pendingActions as Prisma.InputJsonValue }
@@ -61,20 +95,27 @@ export const chatMessageRepository = {
     });
   },
 
+  /** Finishes a message that is still running; false when it no longer is (its result is kept). */
+  finishRunning: async (id: string, data: { content: string; status: string }): Promise<boolean> =>
+    (await prisma.chatMessage.updateMany({ where: { id, status: "running" }, data })).count > 0,
+
   /** Appends finished user/assistant pairs in one transaction, chained from
    *  `parentId` so the tree stays linear. `createdAt` is set a millisecond
    *  apart: rows of one transaction would otherwise share a timestamp and the
-   *  transcript (ordered by createdAt) could show a reply before its request. */
-  appendTurns: (data: {
+   *  transcript (ordered by createdAt) could show a reply before its request.
+   *  Plain text is sealed for the conversation's owner first (G4). */
+  appendTurns: async (data: {
     conversationId: string;
     agentSlug: string;
     userId: string;
     orgId: string;
     parentId: string | null;
     turns: Array<{ request: string; reply: string }>;
-  }) =>
-    prisma.$transaction(async (tx) => {
-      const { turns, parentId: firstParentId, ...owner } = data;
+  }) => {
+    const sealed = await sealHeld(await heldOwnerOfRun(data), data.turns.flatMap((t) => [t.request, t.reply]), "note");
+    const turns = data.turns.map((_, i) => ({ request: sealed[2 * i]!, reply: sealed[2 * i + 1]! }));
+    return prisma.$transaction(async (tx) => {
+      const { turns: _plain, parentId: firstParentId, ...owner } = data;
       const start = Date.now();
       const ids: string[] = [];
       let parentId = firstParentId;
@@ -90,11 +131,8 @@ export const chatMessageRepository = {
         parentId = row.id;
       }
       return ids;
-    }),
-
-  /** Whether `id` is an assistant message of one of `userIds` in `conversationId`: a callback's placeholder must be its run's. */
-  isRunPlaceholder: async (id: string, conversationId: string, userIds: string[]): Promise<boolean> =>
-    !!(await prisma.chatMessage.findFirst({ where: { id, conversationId, role: "assistant", userId: { in: userIds } }, select: { id: true } })),
+    });
+  },
 
   /** The pending action exactly as the run stored it, found by signature. */
   findPendingAction: async (conversationId: string, signature: string): Promise<Record<string, unknown> | null> => {
@@ -140,6 +178,8 @@ export const chatMessageRepository = {
 
   /** Append a FlowUI artifact card, deduped by screenId. */
   appendUiFlow: async (id: string, flow: { screenId: string }): Promise<void> => {
+    const stored = await storedFlow(id, flow.screenId, flow);
+    if (!stored) return;
     await prisma.$transaction(async (tx) => {
       const row = await tx.chatMessage.findUnique({ where: { id }, select: { uiFlows: true } });
       if (!row) return;
@@ -149,7 +189,7 @@ export const chatMessageRepository = {
       if (existing.some((entry) => entry?.["screenId"] === flow.screenId)) return;
       await tx.chatMessage.update({
         where: { id },
-        data: { uiFlows: [...existing, flow] as unknown as Prisma.InputJsonValue },
+        data: { uiFlows: [...existing, stored] as unknown as Prisma.InputJsonValue },
       });
     });
   },
@@ -157,12 +197,14 @@ export const chatMessageRepository = {
   /** Swap a stored card for a new version of itself (pending → answered /
    *  declined). Returns false when the message or screenId is gone. */
   replaceUiFlow: async (id: string, screenId: string, flow: unknown): Promise<boolean> => {
+    const stored = await storedFlow(id, screenId, flow);
+    if (!stored) return false;
     return prisma.$transaction(async (tx) => {
       const row = await tx.chatMessage.findUnique({ where: { id }, select: { uiFlows: true } });
       if (!row || !Array.isArray(row.uiFlows)) return false;
       const existing = row.uiFlows as Array<Record<string, unknown>>;
       if (!existing.some((entry) => entry?.["screenId"] === screenId)) return false;
-      const next = existing.map((entry) => (entry?.["screenId"] === screenId ? flow : entry));
+      const next = existing.map((entry) => (entry?.["screenId"] === screenId ? stored : entry));
       await tx.chatMessage.update({
         where: { id },
         data: { uiFlows: next as unknown as Prisma.InputJsonValue },
@@ -171,18 +213,8 @@ export const chatMessageRepository = {
     });
   },
 
-  /** Persist mid-run PARTIAL content, but ONLY while the row is still "running".
-   *  Conditional (updateMany + status guard) so a late/cross-pod debounced write
-   *  can never clobber the final content the completion callback wrote (which
-   *  flips status off "running"). Returns count of rows updated (0 = ignored). */
-  updatePartialContent: (id: string, data: { content?: string; reasoning?: string | null; parts?: AssistantPart[] }) =>
-    prisma.chatMessage.updateMany({
-      where: { id, status: "running" },
-      data: { ...data, ...(data.parts ? { parts: data.parts as unknown as Prisma.InputJsonValue } : {}) },
-    }),
-
-  /** Give a sealed question of `userId`'s that was never sent (lib/chat-run-record.ts
-   *  recordSealedTask) its marker. No-op on any other message, another person's included. */
+  /** Give a question of `userId`'s that was never sent (lib/chat-run-record.ts
+   *  recordRunTask) its marker. No-op on any other message, another person's included. */
   setUnsentText: (id: string, userId: string, content: string) =>
     prisma.chatMessage.updateMany({
       where: { id, userId, role: "user", status: "failed", content: "" },
@@ -258,6 +290,10 @@ export const chatMessageRepository = {
       orderBy: { createdAt: "asc" },
       include: { attachments: true },
     }),
+
+  /** Whether the caller (`userIds`, their ids) has messages in this conversation with this agent. */
+  hasMessagesWith: async (conversationId: string, agentSlug: string, userIds: string | string[]): Promise<boolean> =>
+    (await prisma.chatMessage.findFirst({ where: { conversationId, agentSlug, ...userIdFilter(userIds) }, select: { id: true } })) !== null,
 
   /** Messages for ONE agent within a conversation. A thread (conversationId) is
    *  shared across agents (e.g. a host agent AND a mentioned user's digital
@@ -345,13 +381,9 @@ export const chatMessageRepository = {
       const key = `${conversationId}:${agentSlug}`;
       if (seen.has(key)) return [];
       seen.add(key);
-      return [{ conversationId, agentSlug, content: content.slice(0, 200) }];
+      return [{ conversationId, agentSlug, content: sliceOutsideMarkers(content, 0, 200) }];
     });
   },
-
-  /** The ordered parts a still-running placeholder accumulated (partial writes). */
-  partialParts: async (id: string): Promise<unknown> =>
-    (await prisma.chatMessage.findUnique({ where: { id }, select: { parts: true } }))?.parts ?? null,
 
   /** Delete every message in a conversation belonging to this user+agent.
    *  Scoped by all three to prevent one user from deleting another's chat

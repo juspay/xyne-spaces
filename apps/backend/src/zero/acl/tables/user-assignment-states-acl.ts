@@ -100,6 +100,15 @@ export class UserAssignmentStatesACL extends BaseACL<'user_assignment_states'> {
       throw new MutationACLError('User assignment state upsert failed: you can only modify your own assignment state unless you have ADMIN access to USER-GROUPS', 'user_assignment_states');
     }
 
+    // The id comes from the client, so an existing row must pass the same checks as canUpdate.
+    const existing = await tx.run(zql.user_assignment_states.where('id', args.id).one());
+    if (existing) {
+      await this.verifyUserGroupInWorkspace(existing.userGroupId, tx);
+      if (existing.userId !== this.ctx.userID && !hasAdminAccess) {
+        throw new MutationACLError('User assignment state upsert failed: cannot modify another user\'s assignment state', 'user_assignment_states');
+      }
+    }
+
     // Check if user is a group member
     const membership = await tx.run(
       zql.user_group_mappings

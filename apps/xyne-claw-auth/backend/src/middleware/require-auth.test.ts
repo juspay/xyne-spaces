@@ -19,6 +19,12 @@ vi.mock("../config.js", () => ({
 vi.mock("../lib/users-jit.js", () => ({
   ensureUserExists: vi.fn(async () => undefined),
   resolveClawUserIdForSpacesIdentity: vi.fn(async () => state.clawUserId),
+  userIdAliasesFor: vi.fn(async (id: string) => [id]),
+}));
+
+vi.mock("../lib/service-assertion.js", async (original) => ({
+  ...(await original<typeof import("../lib/service-assertion.js")>()),
+  serviceAuthHeaders: () => ({ "x-service-assertion": "signed" }),
 }));
 
 vi.mock("../db.js", () => ({
@@ -117,7 +123,7 @@ describe("x-spaces-* header trust boundary", () => {
  * "not you" (or no cookie at all) is a 401.
  */
 describe("requireAuth: unverifiable identity is 503, not 401", () => {
-  const COOKIE = { headers: { cookie: "xyne-session=abc" } } as unknown as Request;
+  const COOKIE = { headers: { cookie: "xyne_last_workspace=ws-1; xyne_claw_ws-1_token=claw-session" } } as unknown as Request;
 
   function mockRes(): Response & { _status?: number; _body?: unknown } {
     const res = {
@@ -167,8 +173,66 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
     vi.unstubAllGlobals();
   });
 
+  describe("a signed-in person's Claw user", () => {
+    type Gate = "requireAuth" | "requireUserAuth" | "requireSpacesUser";
+    async function signedInRequest(gate: Gate) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ user: { id: "spaces-1", workspaceId: "ws-1" } }), { status: 200, headers: { "content-type": "application/json" } })));
+      const auth = await import("./require-auth.js");
+      const res = mockRes();
+      const next: NextFunction = vi.fn();
+      await auth[gate]({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, res, next);
+      vi.unstubAllGlobals();
+      return { status: res._status, code: (res._body as { code?: string } | undefined)?.code, next };
+    }
+    const jit = () => import("../lib/users-jit.js");
+    beforeEach(async () => {
+      state.clawUserId = undefined;
+      vi.mocked((await jit()).ensureUserExists).mockClear();
+    });
+
+    it.each(["requireAuth", "requireUserAuth"] as const)("%s links them, and refuses with 409 when they have none", async (gate) => {
+      const { status, code, next } = await signedInRequest(gate);
+      expect((await jit()).ensureUserExists).toHaveBeenCalledWith("spaces-1", "require-auth", undefined, { signedInTo: "ws-1" });
+      expect([status, code]).toEqual([409, "NOT_LINKED_TO_CLAW"]);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it.each(["requireAuth", "requireUserAuth"] as const)("%s lets a linked person through", async (gate) => {
+      state.clawUserId = "claw-1";
+      const { status, next } = await signedInRequest(gate);
+      expect(status).toBeUndefined();
+      expect(next).toHaveBeenCalledOnce();
+    });
+
+    it("answers 503, not 409, when linking could not be tried", async () => {
+      vi.mocked((await jit()).ensureUserExists).mockRejectedValueOnce(new Error("timeout"));
+      const { status, code, next } = await signedInRequest("requireAuth");
+      expect([status, code]).toEqual([503, "AUTH_UPSTREAM_UNAVAILABLE"]);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("a failed read of the link is not taken for having none", async () => {
+      vi.mocked((await jit()).resolveClawUserIdForSpacesIdentity).mockRejectedValueOnce(new Error("db"));
+      expect((await signedInRequest("requireAuth")).status).not.toBe(409);
+    });
+
+    it("requireSpacesUser lets them through without one", async () => {
+      const { status, next } = await signedInRequest("requireSpacesUser");
+      expect(status).toBeUndefined();
+      expect(next).toHaveBeenCalledOnce();
+    });
+
+    it("signedInUserId links them too", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ user: { id: "spaces-1", workspaceId: "ws-1" } }), { status: 200 })));
+      const { signedInUserId } = await import("./require-auth.js");
+      await signedInUserId({ ...COOKIE, headers: { ...COOKIE.headers } } as Request);
+      expect((await jit()).ensureUserExists).toHaveBeenCalledWith("spaces-1", "require-auth", undefined, { signedInTo: "ws-1" });
+      vi.unstubAllGlobals();
+    });
+  });
+
   it("still returns 401 when Spaces actively rejects the session", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 401 })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "TOKEN_INVALID" }, { status: 401 })));
     const { requireAuth } = await import("./require-auth.js");
     const res = mockRes();
     const next: NextFunction = vi.fn();
@@ -176,6 +240,44 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
     await requireAuth({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, res, next);
 
     expect(res._status).toBe(401);
+    vi.unstubAllGlobals();
+  });
+
+  it("returns 503 when Spaces refuses claw-auth itself, not the user", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "unauthorized" }, { status: 401 })));
+    const { requireAuth } = await import("./require-auth.js");
+    const res = mockRes();
+    await requireAuth({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, res, vi.fn());
+    expect(res._status).toBe(503);
+    vi.unstubAllGlobals();
+  });
+
+  it("sends Spaces the Claw session token with claw-auth's assertion, and no cookie", async () => {
+    const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => ({ ok: false, status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { requireAuth } = await import("./require-auth.js");
+    await requireAuth({ ...COOKIE, headers: { ...COOKIE.headers } } as Request, mockRes(), vi.fn());
+    const sent = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(sent.get("x-xyne-claw-session")).toBe("claw-session");
+    expect(sent.get("x-service-assertion")).toBeTruthy();
+    expect(sent.get("cookie")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("a Spaces session cookie signs nobody in, and never leaves claw-auth", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { requireAuth } = await import("./require-auth.js");
+    const res = mockRes();
+    const next: NextFunction = vi.fn();
+    await requireAuth(
+      { headers: { cookie: "xyne_last_workspace=ws-1; xyne_ws_ws-1_token=spaces-session" } } as unknown as Request,
+      res,
+      next,
+    );
+    expect(next).not.toHaveBeenCalled();
+    expect(res._status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 
@@ -200,7 +302,7 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
     const next: NextFunction = vi.fn();
 
     await requireAuth(
-      { headers: { cookie: "xyne-session=abc", "x-s2s-key": "s2s-secret" } } as unknown as Request,
+      { headers: { cookie: "xyne_last_workspace=ws-1; xyne_claw_ws-1_token=claw-session", "x-s2s-key": "s2s-secret" } } as unknown as Request,
       res,
       next,
     );

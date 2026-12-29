@@ -14,6 +14,7 @@
  * request rendering, the signature scheme and throttling.
  */
 
+import type { SubjectPriority, UnreadableString } from '@xyne/spec';
 import type { MappedExportAttachment } from '@/apps/core/appFetchConfig';
 
 export interface AppDeskExportSender {
@@ -24,8 +25,14 @@ export interface AppDeskExportSender {
 export interface AppDeskExportMessage {
   externalId: string;
   externalThreadId?: string;
-  subject?: string;
-  body: string;
+  /** Sealed (with the body) when the export came through the egress gateway. */
+  subject?: string | UnreadableString;
+  /** With a sealed subject: the sealed ticket title and the priority the subject names. */
+  ticketTitle?: UnreadableString;
+  subjectPriority?: SubjectPriority;
+  body: string | UnreadableString;
+  /** A sealed body's Meet links (fact `meetLinks`), for the meeting scan. */
+  meetLinks?: string[];
   sender: AppDeskExportSender;
   recipients?: string[];
   sentAt: string;

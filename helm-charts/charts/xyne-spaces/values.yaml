@@ -64,9 +64,6 @@ xyne-claw-auth-frontend:
 xyne-claw-mcp-service:
   enabled: false
 
-xyne-transcription-agent:
-  enabled: false
-
 xyne-lighton-ocr:
   enabled: false
 

@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { toast } from 'sonner';
+import { ASSIGNMENT_OFFLINE_UNTIL, type AssignmentAvailability } from '@xyne/shared';
 
 import { useTheme } from './useTheme';
 import { useAiLaunchPreference } from './useAiLaunchPreference';
@@ -28,6 +29,7 @@ import {
 import { useZero } from './useZero';
 import { useSelf } from './useUsers';
 import { useCurrentUserAssignmentState } from './useAssignmentState';
+import { useConfirmDialog } from './useConfirmDialog';
 import { useCachedQuery } from './useCachedQuery';
 
 import { isElectronApp } from '../utils/electronApp';
@@ -80,7 +82,7 @@ export function usePreferencesState(enabled: boolean) {
     subscribeLinkOpenPref,
     getLinkOpenExternalDefault,
   );
-  const { isCurrentlyUnavailable, unavailableUntil, isActiveInAtLeastOneGroup } =
+  const { isCurrentlyUnavailable, availability, unavailableUntil, isActiveInAtLeastOneGroup } =
     useCurrentUserAssignmentState();
 
   const [userProfile] = useCachedQuery(queries.getUserProfile({ userId: user?.id ?? '' }), {
@@ -89,23 +91,59 @@ export function usePreferencesState(enabled: boolean) {
   const hasVoiceSignature = userProfile?.hasVoiceSignature ?? false;
 
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
+  const { confirm: confirmAvailability, ConfirmDialog: AvailabilityConfirmDialog } =
+    useConfirmDialog();
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
 
-  const resumeAssignment = (e: React.MouseEvent<HTMLButtonElement>): void => {
-    e.stopPropagation();
-    if (!user?.id) return;
+  const writeAssignmentUnavailableUntil = (until: number | null): void => {
+    zero.mutate(
+      mutators.userPresence.upsert({
+        assignmentUnavailableUntil: until,
+        timestamp: Date.now(),
+        presenceId: uuidv4(),
+      }),
+    );
+  };
+
+  // Break needs an end time, so it opens its dialog; Online and Offline are confirmed first.
+  const changeAssignmentAvailability = async (next: AssignmentAvailability): Promise<void> => {
+    if (!user?.id || next === availability) return;
+    if (next === 'BREAK') {
+      setIsAssignmentModalOpen(true);
+      return;
+    }
+    const confirmed = await confirmAvailability(
+      next === 'ONLINE'
+        ? {
+            title: 'Go online?',
+            description:
+              "You'll start getting new tickets again, and your on-call and active settings from before you paused come back.",
+            confirmLabel: 'Go online',
+          }
+        : {
+            title: 'Go offline?',
+            description:
+              "You won't get new tickets until you go online again. Your open tickets will be handed to other members in groups that allow it; in other groups they stay with you.",
+            confirmLabel: 'Go offline',
+            variant: 'destructive',
+          },
+    );
+    if (!confirmed) return;
+    if (next === 'ONLINE') {
+      void apiInstance
+        .post('/user-assignment-state/toggle', { isUnavailable: false })
+        .then(() => writeAssignmentUnavailableUntil(null))
+        .catch(() => toast.error('Failed to go online'));
+      return;
+    }
     void apiInstance
-      .post('/user-assignment-state/toggle', { isUnavailable: false })
-      .then(() => {
-        zero.mutate(
-          mutators.userPresence.upsert({
-            assignmentUnavailableUntil: null,
-            timestamp: Date.now(),
-            presenceId: uuidv4(),
-          }),
-        );
+      .post('/user-assignment-state/toggle', {
+        isUnavailable: true,
+        unavailableUntil: ASSIGNMENT_OFFLINE_UNTIL,
+        reassignExistingTickets: true,
       })
-      .catch(() => toast.error('Failed to resume assignment'));
+      .then(() => writeAssignmentUnavailableUntil(ASSIGNMENT_OFFLINE_UNTIL))
+      .catch(() => toast.error('Failed to go offline'));
   };
 
   const openChangelog = (e: React.MouseEvent): void => {
@@ -168,13 +206,15 @@ export function usePreferencesState(enabled: boolean) {
     setLinksOpenExternalByDefault: setLinkOpenExternalDefault,
     hasVoiceSignature,
     isCurrentlyUnavailable,
+    availability,
     unavailableUntil,
     isActiveInAtLeastOneGroup,
     isAssignmentModalOpen,
     setIsAssignmentModalOpen,
     isVoiceModalOpen,
     setIsVoiceModalOpen,
-    resumeAssignment,
+    changeAssignmentAvailability,
+    AvailabilityConfirmDialog,
     openChangelog,
     copyClientId,
     calendarVisibility,

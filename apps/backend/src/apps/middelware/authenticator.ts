@@ -1,10 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
-import { decrypt } from '@/services/encryptionService';
+import { config } from '@/config/env';
 import jwt from 'jsonwebtoken';
 import { UserType } from '@xyne/shared';
-import { clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
+import { CLAW_TRANSIT_LANE_HEADER, clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
 import {
   findAppForAppTokenData,
   findInstalledAppForAppTokenData,
@@ -14,6 +14,7 @@ import {
 } from '@/bypassAcl/requestAuthServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
+import { verifyAppToken } from '@/services/encryption/appSecret';
 
 const TokenPayloadSchema = z.object({
   appId: z.string().min(1, 'appId is required').trim(),
@@ -56,6 +57,12 @@ export async function authenticateApp(
     const agent = isAgentAppToken(jwtToken) ? await verifyAgentAppToken(jwtToken) : undefined;
     if (agent === null) {
       logger.warn('[APP-AUTH] Agent app token rejected');
+      sendError(res, 401);
+      return;
+    }
+    // Only an agent may ask for Claw's lane: a bot that sends it is refused, never served as plaintext.
+    if (!agent && req.headers[CLAW_TRANSIT_LANE_HEADER] !== undefined) {
+      logger.warn('[APP-AUTH] Claw transit lane refused for a non-agent token');
       sendError(res, 401);
       return;
     }
@@ -107,21 +114,15 @@ export async function authenticateApp(
         return;
       }
 
-      // 4. Decrypt the APP-LEVEL signing secret and VERIFY the JWT — this is the actual auth check
+      // 4. VERIFY the JWT against the APP-LEVEL signing secret — this is the actual auth check
       const app = await findAppForAppTokenData(scope, tokenResult.data.appId);
       if (!app?.signingSecret) {
         logger.warn('[APP-AUTH] App signing secret missing');
         sendError(res, 401);
         return;
       }
-      const signingSecret = decrypt(app.signingSecret);
-
-      let verified: unknown;
-      try {
-        verified = jwt.verify(jwtToken, signingSecret, {
-          algorithms: ['HS256'],  // Restrict to expected algorithm — prevents algorithm confusion attacks
-        });
-      } catch (error) {
+      const verified = await verifyAppToken(app, jwtToken);
+      if (!verified) {
         logger.warn('[APP-AUTH] JWT verification failed');
         sendError(res, 401);
         return;
@@ -193,7 +194,13 @@ export async function authenticateApp(
     // Only after the JWT verified: which Xyne transit proxy relayed the request. Infra lets only
     // the proxies reach /api/apps, and the proxies drop this header from bot requests.
     // A Claw agent may ask for its data plane's lane instead (claw/agentApps.ts).
-    const proxyClient = (agent ? clawTransitLane(req) : undefined) ?? parseTransitProxyHeader(req.headers[TRANSIT_PROXY_HEADER]);
+    const lane = agent ? clawTransitLane(req) : undefined;
+    // Without client encryption nothing opens the lane: the data plane's sealed text would be stored as the text.
+    if (lane && !config.enc.enableDbEncryption && req.method !== 'GET') {
+      res.status(503).json({ error: 'Service unavailable', code: 'ENC_CLAW_LANE_UNAVAILABLE', message: 'Client encryption is off: a Claw lane request cannot be stored' });
+      return;
+    }
+    const proxyClient = lane ?? parseTransitProxyHeader(req.headers[TRANSIT_PROXY_HEADER]);
     if (proxyClient) {
       req.proxyClient = proxyClient;
     }

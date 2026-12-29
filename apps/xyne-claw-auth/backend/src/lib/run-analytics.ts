@@ -136,7 +136,6 @@ export interface AgentSentiment {
   failedRate: number;
   retriedRate: number;
   retriesKnown: number;
-  apologeticRate: number;
   recentComments: SentimentComment[];
 }
 
@@ -676,10 +675,7 @@ export async function fetchJudgeSummary(w: AnalyticsWindow): Promise<JudgeSummar
 }
 
 
-/** "The agent said it could not do it". String.raw + a bind: a Prisma.sql template cooks the backslashes away. */
-export const APOLOGETIC_PATTERN = String.raw`\m(I couldn|I can\W?t|I don\W?t have|sorry|unable to|I am not able|I cannot|I do not have|I don\W?t know|no findings|I was unable)`;
-
-/** Reads `result` and `ratingComment`, so not index-only; always agent-scoped by the caller. */
+/** Counts only: stored results are markers (G4). Always agent-scoped by the caller. */
 export function sentimentSql(w: AnalyticsWindow): Prisma.Sql {
   return Prisma.sql`
     SELECT
@@ -689,11 +685,7 @@ export function sentimentSql(w: AnalyticsWindow): Prisma.Sql {
       count(*) FILTER (WHERE r."status" = 'cancelled')::int        AS cancelled,
       count(*) FILTER (WHERE r."status" = 'failed')::int           AS failed,
       count(r."llmRetries")::int                                   AS retries_known,
-      count(*) FILTER (WHERE r."llmRetries" > 0)::int              AS retried,
-      count(*) FILTER (WHERE r."status" = 'completed')::int        AS completed,
-      count(*) FILTER (
-        WHERE r."status" = 'completed' AND r."result" IS NOT NULL AND r."result" ~* ${APOLOGETIC_PATTERN}
-      )::int                                                       AS apologetic
+      count(*) FILTER (WHERE r."llmRetries" > 0)::int              AS retried
     FROM "agent_runs" r
     WHERE ${windowPredicate(w)}
   `;
@@ -712,28 +704,32 @@ export function sentimentCommentsSql(w: AnalyticsWindow): Prisma.Sql {
   `;
 }
 
+/** The recall hits a viewer may count: the window's agents, org and (own scope) person. */
+function recallScope(w: AnalyticsWindow, alias: "h" | "x"): Prisma.Sql {
+  const col = (name: string): Prisma.Sql => Prisma.raw(`${alias}."${name}"`);
+  const org = !w.allOrgs && w.orgId !== undefined ? Prisma.sql`AND ${col("orgId")} = ${w.orgId}` : Prisma.empty;
+  const user = w.userId !== undefined ? Prisma.sql`AND ${col("userId")} = ${w.userId}` : Prisma.empty;
+  return Prisma.sql`TRUE ${agentPredicate(w.agentSlugs, alias)} ${org} ${user}`;
+}
+
 /** Sessions that recalled >= 1 memory, scoped like the runs they are divided by (else the rate could exceed 1). */
 export function memoryRecallSql(w: AnalyticsWindow): Prisma.Sql {
-  const orgOf = (a: string): Prisma.Sql => (!w.allOrgs && w.orgId !== undefined ? Prisma.sql`AND ${Prisma.raw(a)}."orgId" = ${w.orgId}` : Prisma.empty);
-  const org = orgOf("h");
-  const user = w.userId !== undefined ? Prisma.sql`AND h."userId" = ${w.userId}` : Prisma.empty;
-  const capturedOrg = orgOf("x");
   return Prisma.sql`
     SELECT
       count(DISTINCT h."sessionId")::int AS recalled,
       EXISTS (
         SELECT 1 FROM "memory_recall_hits" x
-        WHERE TRUE ${agentPredicate(w.agentSlugs, "x")} ${capturedOrg}
+        WHERE ${recallScope(w, "x")}
       ) AS captured
     FROM "memory_recall_hits" h
-    WHERE TRUE ${agentPredicate(w.agentSlugs, "h")} ${org} ${user}
+    WHERE ${recallScope(w, "h")}
       AND h."sessionId" IN (SELECT r."sessionId" FROM "agent_runs" r WHERE ${windowPredicate(w)})
   `;
 }
 
 interface SentimentRow {
   total_runs: number; rating_up: number; rating_down: number; cancelled: number; failed: number;
-  retries_known: number; retried: number; completed: number; apologetic: number;
+  retries_known: number; retried: number;
 }
 
 const ratio = (n: number, d: number): number => (d > 0 ? n / d : 0);
@@ -750,7 +746,6 @@ export async function fetchSentiment(w: AnalyticsWindow): Promise<{ sentiment: A
   const up = n0(r?.rating_up);
   const down = n0(r?.rating_down);
   const retriesKnown = n0(r?.retries_known);
-  const completed = n0(r?.completed);
   const m = (recall as Array<{ recalled: number; captured: boolean }>)[0];
   const recalled = n0(m?.recalled);
 
@@ -765,7 +760,6 @@ export async function fetchSentiment(w: AnalyticsWindow): Promise<{ sentiment: A
       failedRate: ratio(n0(r?.failed), total),
       retriedRate: ratio(n0(r?.retried), retriesKnown),
       retriesKnown,
-      apologeticRate: ratio(n0(r?.apologetic), completed),
       recentComments: (comments as Array<{ session_id: string; rating: string; comment: string; completed_at: Date | null }>).map((c) => ({
         sessionId: c.session_id,
         rating: c.rating as "up" | "down",

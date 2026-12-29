@@ -76,7 +76,8 @@ export async function applyCreateSkill(
       slug,
       name,
       description,
-      content: content.trim(),
+      // The approved body is put at the data plane below; the column holds its marker.
+      content: "",
       source: "agent-authored",
       scope: "personal",
       owner: { connect: { id: userId } },
@@ -87,6 +88,12 @@ export async function applyCreateSkill(
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
       return { status: "duplicate", error: `A skill with slug "${slug}" already exists.` };
     }
+    throw err;
+  }
+  try {
+    await skillRepository.putBody({ orgId: skillOrgId, userId }, created, { plain: content.trim(), reason: "skill-create-approved" });
+  } catch (err) {
+    await skillRepository.delete(slug, skillOrgId).catch(() => {});
     throw err;
   }
   log.info(`[skill-apply] create-skill approved slug=${slug} owner=${userId} org=${skillOrgId}`);

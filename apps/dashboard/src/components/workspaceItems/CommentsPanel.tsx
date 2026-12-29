@@ -4,6 +4,7 @@ import { cn } from '../../utils/classNames';
 import { selectionSinkFor } from './annotate/selectionSink';
 import {
   commentStoreFor,
+  commentText,
   notifyCommentsChanged,
   onCommentsChanged,
   sortComments,
@@ -150,11 +151,11 @@ export function CommentsPanel({
                 data-track-category='Workspace'
                 data-track-name='comment-jump'
               >
-                {comment.anchor.quote.slice(0, MAX_QUOTE_PREVIEW)}
+                {commentText(comment.anchor.quote).slice(0, MAX_QUOTE_PREVIEW)}
               </button>
             ) : null}
 
-            <p className='mt-1 whitespace-pre-wrap text-foreground'>{comment.body}</p>
+            <p className='mt-1 whitespace-pre-wrap text-foreground'>{commentText(comment.body)}</p>
           </div>
         ))}
       </div>

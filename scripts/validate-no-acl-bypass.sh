@@ -82,8 +82,8 @@ declare -a PATTERNS=(
 # of these, fails the guard until someone reviews it and updates the line here.
 #   zero/server.ts:8      import { Pool } from 'pg' (Zero's pool: every Zero write and read runs on it)
 #   zero/server.ts:99     getServerSchema(tx.dbTransaction, ...) (column types for the compiler)
-#   zero/server.ts:671    executePostgresQuery(tx.dbTransaction, ...) (Zero's executor for catalog reads)
-ZERO_DIRECT_SQL_ALLOWED='apps/backend/src/zero/server\.ts:(8|99|671):'
+#   zero/server.ts:678    executePostgresQuery(tx.dbTransaction, ...) (Zero's executor for catalog reads)
+ZERO_DIRECT_SQL_ALLOWED='apps/backend/src/zero/server\.ts:(8|99|678):'
 # Zero's dbTransaction may only be handed, as is, to these bypassAcl/ operations (each takes the
 # handle and runs its own SQL on it). Anything else done with the handle is a violation.
 DB_TRANSACTION_HANDOFF_ALLOWED='[^A-Za-z0-9_$](lockCanvasRow)\(tx\.dbTransaction,'
@@ -93,7 +93,7 @@ CASE_INSENSITIVE_PATTERN='\.(query|execute|unsafe)\('
 # runInRequestContext opens a per-user ACL context from any request-shaped object, so outside
 # bypassAcl/ only these files may call it: each one passes a real request or an identity resolved
 # through bypassAcl (getUserIdentityData + identityRequest).
-REQUEST_CONTEXT_ALLOWED='apps/backend/src/(middleware/upload|queues/callCalendarPushQueue|services/meetTranscriptService|workflowsV2/agents/callback)\.ts:'
+REQUEST_CONTEXT_ALLOWED='apps/backend/src/(middleware/upload|queues/callCalendarPushQueue|services/meetTranscriptService|services/websocketService|workflowsV2/agents/callback)\.ts:'
 
 violations=0
 

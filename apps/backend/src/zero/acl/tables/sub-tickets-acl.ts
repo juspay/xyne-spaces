@@ -10,9 +10,18 @@ import { hasGuestTicketAccess } from '../core/guest-access';
 
 export class SubTicketsACL extends BaseACL<'sub_tickets'> {
 
-  async canInsert(args: InsertValue<TableSchema<'sub_tickets'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canInsert(args: InsertValue<TableSchema<'sub_tickets'>>, tx: Transaction<Schema>): Promise<void> {
     if (args.workspaceId !== this.ctx.workspaceId) {
       throw new MutationACLError('Sub-ticket not in this workspace', 'sub_tickets');
+    }
+    if (args.conversationId) await this.verifyConversationNotForeign(args.conversationId, tx);
+  }
+
+  // Queries join the conversation by id with no workspace filter. A missing row is allowed: it may not be created yet.
+  private async verifyConversationNotForeign(conversationId: string, tx: Transaction<Schema>): Promise<void> {
+    const conversation = await tx.run(zql.conversations.where('conversationId', conversationId).one());
+    if (conversation && conversation.workspaceId !== this.ctx.workspaceId) {
+      throw new MutationACLError('Sub-ticket conversation not found in this workspace', 'sub_tickets');
     }
   }
 
@@ -32,6 +41,7 @@ export class SubTicketsACL extends BaseACL<'sub_tickets'> {
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'sub_tickets'>>, tx: Transaction<Schema>): Promise<void> {
+    if (args.conversationId) await this.verifyConversationNotForeign(args.conversationId, tx);
     if (this.ctx.role === 'GUEST') {
       await this.verifyGuestScope(args.id, tx);
       // verifyGuestScope only covers the CURRENT mapping - re-pointing needs the new target.

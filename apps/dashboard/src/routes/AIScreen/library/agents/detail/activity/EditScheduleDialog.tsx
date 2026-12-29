@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/Button/index';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import type { ScheduledJobPatch } from '@/services/claw/clawScheduledJobsService';
+import { hasAnyMarker } from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 import { BehaviourSelect } from '../behaviour/BehaviourRows';
 import {
@@ -102,9 +104,11 @@ export function EditScheduleDialog({
             <label htmlFor='edit-schedule-task' className={LABEL}>
               Prompt
             </label>
+            <ClawSealedText value={draft.task} />
             <textarea
               id='edit-schedule-task'
-              value={draft.task}
+              value={hasAnyMarker(draft.task) ? '' : draft.task}
+              readOnly={hasAnyMarker(draft.task)}
               onChange={e => update({ task: e.target.value })}
               data-track-category='Claw Agents'
               data-track-name='Schedule: edit prompt'
@@ -116,9 +120,11 @@ export function EditScheduleDialog({
             <label htmlFor='edit-schedule-label' className={LABEL}>
               Name
             </label>
+            <ClawSealedText value={draft.label} />
             <input
               id='edit-schedule-label'
-              value={draft.label}
+              value={hasAnyMarker(draft.label) ? '' : draft.label}
+              readOnly={hasAnyMarker(draft.label)}
               onChange={e => update({ label: e.target.value })}
               placeholder='Optional — shown in the schedules list'
               data-track-category='Claw Agents'

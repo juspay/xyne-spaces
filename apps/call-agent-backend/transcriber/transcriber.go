@@ -13,15 +13,19 @@ type Config struct {
 	GatewayURL             string
 	EncryptionURL          string
 	Bucket                 *storage.BucketHandle
+	// STTStreaming transcribes speech as it goes (the gateway's /stt/stream); off, each speech
+	// goes whole once it ends (/deliver).
+	STTStreaming bool
 }
 
 type Transcriber struct {
-	services *services
-	bucket   *storage.BucketHandle
+	services  *services
+	bucket    *storage.BucketHandle
+	streaming bool
 }
 
 func New(c Config) *Transcriber {
-	return &Transcriber{bucket: c.Bucket, services: newServices(
+	return &Transcriber{bucket: c.Bucket, streaming: c.STTStreaming, services: newServices(
 		service{url: c.BackendURL + "/internal/transcription-agent", header: "x-api-key", secret: c.BackendKey},
 		service{url: c.MediaURL, header: "Authorization", secret: "Bearer " + c.MediaToken},
 		service{url: c.GatewayURL},

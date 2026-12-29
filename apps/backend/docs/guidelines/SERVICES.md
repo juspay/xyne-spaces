@@ -56,8 +56,6 @@ Services contain the core business logic. Located in `src/services/`.
 | `gcsServiceFactory.ts` | Factory for creating GCS service instances per bucket |
 | `fileUploadService.ts` | Handle file uploads with validation |
 | `fileValidationService.ts` | Validate file types, sizes, content |
-| `attachmentUploadService.ts` | Message attachment uploads |
-| `attachmentRetrievalService.ts` | Retrieve attachments with signed URLs |
 | `externalAttachmentService.ts` | Handle external platform attachments |
 
 ### Search & Query
@@ -84,12 +82,9 @@ Services contain the core business logic. Located in `src/services/`.
 ### Git & Code
 | Service | Purpose |
 |---------|---------|
-| `bitbucketService.ts` | Bitbucket API operations, PR fetching, comments |
 | `bitbucketWebhookService.ts` | Process Bitbucket webhooks |
-| `multiBitbucketService.ts` | Multi-repository Bitbucket operations |
 | `pullRequestDbService.ts` | PR database operations |
 | `pullRequestValidationService.ts` | Validate PR data |
-| `multiPullRequestService.ts` | Multi-PR operations |
 | `prTicketStatusSyncService.ts` | Sync PR status with ticket status |
 | `jenkinsService.ts` | Jenkins CI integration, trigger builds, fetch stages |
 

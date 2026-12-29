@@ -190,8 +190,8 @@ export const ticketRecheckDuplicates = controller(api.tickets.actions.recheckDup
 
 /** The project's boards, and the model's pick among them (none when the project has no board). */
 async function analyzeBoardCandidates(params: {
-  title: string;
-  description: string;
+  title: UnreadableString;
+  description?: UnreadableString;
   projectId: string;
   userId: string;
 }): Promise<{ candidates: TicketBoardCandidate[]; analysis: TicketBoardAnalysis }> {
@@ -214,13 +214,24 @@ async function analyzeBoardCandidates(params: {
 }
 
 /** POST /tickets/suggest-board */
-export const ticketSuggestBoard = controller(api.tickets.actions.suggestBoard, { checks: acl, invalidRequest: joiRefusal(false) }, async ({ body, user }) => {
+export const ticketSuggestBoard = controller(api.tickets.actions.suggestBoard, { checks: acl, invalidRequest: joiRefusal(false) }, async ({ body, derived, user }) => {
   try {
     const userId = user?.id;
     if (!userId) throw new ContractError(401, { error: 'User not authenticated' });
     const { title, description, projectId } = body;
-    // As sent: validate() checked the body but passed it on unchanged.
-    const data = await analyzeBoardCandidates({ title, description: description as string, projectId, userId });
+    const titleFacts = derived?.fields.title;
+    const descriptionLength = derived?.fields.description?.textLength ?? 0;
+    // The Joi messages, checked on the visible text's length.
+    const refusal =
+      !titleFacts || titleFacts.textIsEmpty ? 'Title is required'
+      : titleFacts.textLength < 3 ? 'Title must be at least 3 characters'
+      : titleFacts.textLength > 500 ? 'Title must be 500 characters or less'
+      : descriptionLength > 4000 ? 'Description must be 4000 characters or less'
+      : undefined;
+    if (refusal) {
+      throw new ContractError(400, { success: false, error: `Validation error: ${refusal}`, timestamp: new Date().toISOString() });
+    }
+    const data = await analyzeBoardCandidates({ title, description, projectId, userId });
     return { success: true as const, data };
   } catch (error) {
     if (error instanceof ContractError) throw error;
@@ -230,11 +241,13 @@ export const ticketSuggestBoard = controller(api.tickets.actions.suggestBoard, {
 });
 
 /** POST /tickets/suggest-fields: `{}` when the XOR suggestions are turned off. */
-export const ticketSuggestFields = controller(api.tickets.actions.suggestFields, { checks: acl, invalidRequest: joiRefusal(true) }, async ({ body }) => {
+export const ticketSuggestFields = controller(api.tickets.actions.suggestFields, { checks: acl, invalidRequest: joiRefusal(true) }, async ({ body, user }) => {
   try {
     if (!(await AgentsConfig.fetch()).ticketFieldSuggestionsXorEnabled) return { success: true as const, data: {} };
-    const { title, description = '', boards } = body;
-    return { success: true as const, data: await suggestTicketFields({ title, description, boards }) };
+    const workspaceId = user?.workspaceId;
+    if (!workspaceId) return { success: true as const, data: {} };
+    const { title, description, boards } = body;
+    return { success: true as const, data: await suggestTicketFields({ title, description, boards }, workspaceId) };
   } catch (error) {
     logger.error('Error suggesting ticket fields:', error);
     throw new ContractError(500, { error: 'Failed to suggest ticket fields' });

@@ -68,7 +68,7 @@ export async function judgeGoalViaClaw(req: GoalJudgeRequest, usage: UsageScope 
     }
     const data = (await res.json()) as { success?: boolean; done?: boolean; reason?: string };
     if (!data.success || typeof data.done !== "boolean" || typeof data.reason !== "string") {
-      logger.warn("[goal-judge-client] malformed response", { data });
+      logger.warn("[goal-judge-client] malformed response", { fields: Object.keys(data) });
       return { done: false, reason: "judge_unavailable" };
     }
     return { done: data.done, reason: data.reason };

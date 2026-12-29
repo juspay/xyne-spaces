@@ -10,6 +10,7 @@ import { useStore } from '@tanstack/react-store';
 import { useZero } from '../../../hooks/useZero';
 import { isTestEnv } from '../../../config';
 import {
+  AttachmentEntityType,
   BaseTicketType,
   BoardType,
   ChannelScopeType,
@@ -83,6 +84,7 @@ import {
 import { AttachmentPreview } from '../../ui/files/AttachmentPreview';
 import type { UploadedFile } from '../../ui/files/Files.types';
 import Input from '../../ui/Input';
+import { ConversationWithTicket } from '../../ui/MessageBubble/MessageBubble.types';
 import Textarea from '../../ui/Textarea';
 import { getFilesDimensions } from '../../ui/utils/files';
 import {
@@ -116,6 +118,7 @@ import {
 } from '../../../utils/board/resolveDisplayFormFields';
 import { BoardFieldsPanel, orderFieldsRequiredFirst } from './BoardFieldsPanel';
 import { FieldError } from '../../ui/Field/Field';
+import { NO_BOARDS_MESSAGE } from './constants';
 import { useTicketNoun } from '../../../contexts/TicketNounContext';
 
 interface CreateTicketModalProps {
@@ -124,6 +127,7 @@ interface CreateTicketModalProps {
   standalone?: boolean;
   standaloneSeed?: {
     workflowType?: string;
+    excludedChatAttachmentIds?: string[];
   };
   enableUrlSync?: boolean;
   channelId: string;
@@ -145,6 +149,7 @@ interface CreateTicketModalProps {
   initialTicketKind?: 'task' | 'release';
   releaseOnly?: boolean;
   releaseChannelIds?: string[];
+  sourceConversation?: ConversationWithTicket | undefined;
   sourceMessageId?: string | undefined;
   entityLinkContext?: EntityLinkScope | undefined;
   isFromSubTicket?: boolean;
@@ -260,6 +265,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   focusDescriptionOnOpen = false,
   ticketSequence,
   parentTicketId,
+  sourceConversation,
   sourceMessageId,
   entityLinkContext: entityLinkContextProp,
   onBeforeCreate,
@@ -293,9 +299,32 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
   const tab = searchParams.get('tab');
 
-  const isFromTicketsTab = tab === 'tickets';
+  const displayConversation = useMemo(
+    () => (sourceConversation && isOpen ? sourceConversation : undefined),
+    [sourceConversation, isOpen],
+  );
+
+  // Determine if we're creating from conversation or tickets tab
+  const isFromTicketsTab = tab === 'tickets' && !sourceConversation;
   const canSelectChannel = isFromSubTicket || isFromAI || releaseOnly || allowChannelSelection;
   const usesLocalAttachments = isFromTicketsTab || useLocalAttachments;
+  // Fetch existing CHAT attachments from INITIAL MESSAGE ONLY using Zero
+
+  const messageIdForQuery =
+    sourceConversation && isOpen && displayConversation?.initialMessageId
+      ? displayConversation.initialMessageId
+      : undefined;
+
+  const [chatAttachments] = useCachedQuery(
+    queries.attachmentsByInitialMessage({ initialMessageId: messageIdForQuery || 'nonexistent' }),
+    { enabled: !!messageIdForQuery },
+  );
+
+  // Track which chat attachments to exclude from the ticket
+  const [excludedChatAttachmentIds, setExcludedChatAttachmentIds] = useState<Set<string>>(
+    () => new Set(standaloneSeed?.excludedChatAttachmentIds ?? []),
+  );
+
   // Track assignee search
   const [assigneeSearchValue, setAssigneeSearchValue] = useState('');
   // Persist the selected option so the pill stays visible after search resets on close
@@ -318,6 +347,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   const seedSnapshotRef = useRef<TicketFormSnapshot | null>(null);
   const baselineAttachmentCountRef = useRef<number | null>(null);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [showContextError, setShowContextError] = useState(false);
 
   const markAutoApplied = useCallback((patch: Partial<TicketFormSnapshot>): void => {
     if (!seedSnapshotRef.current) return;
@@ -367,7 +397,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       if (!usesLocalAttachments) {
         // Load from DraftProvider (DB-backed)
         try {
-          const map = getDroppedFilesForEntity(channelId, null);
+          const map = getDroppedFilesForEntity(
+            channelId,
+            sourceConversation?.conversationId ?? null,
+          );
           setAttachmentsMap(map);
           if (baselineAttachmentCountRef.current === null) {
             baselineAttachmentCountRef.current = map.size;
@@ -389,20 +422,20 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     };
 
     void loadAttachments();
-  }, [isOpen, usesLocalAttachments, channelId, getDroppedFilesForEntity]);
+  }, [isOpen, usesLocalAttachments, sourceConversation, channelId, getDroppedFilesForEntity]);
 
   // Unified add file handler
   const addFile = useCallback(
     async (file: File): Promise<void> => {
       if (!usesLocalAttachments) {
         // Use DraftProvider (DB-backed)
-        await providerAddDroppedFiles(file, channelId);
+        await providerAddDroppedFiles(file, channelId, sourceConversation?.conversationId);
       } else {
         // Use local state (memory only)
         setTicketLocalFiles(prev => [...prev, { id: newLocalFileId(), file }]);
       }
     },
-    [usesLocalAttachments, providerAddDroppedFiles, channelId],
+    [usesLocalAttachments, providerAddDroppedFiles, channelId, sourceConversation],
   );
 
   // Unified remove file handler
@@ -422,11 +455,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   // Clear all files handler
   const clearFiles = useCallback(async () => {
     if (!usesLocalAttachments) {
-      await providerClearDroppedFiles(channelId, null);
+      await providerClearDroppedFiles(channelId, sourceConversation?.conversationId ?? null);
     } else {
       setTicketLocalFiles([]);
     }
-  }, [usesLocalAttachments, providerClearDroppedFiles, channelId]);
+  }, [usesLocalAttachments, providerClearDroppedFiles, channelId, sourceConversation]);
 
   // Not filtered by whether the channel has boards: that lives in
   // channel_board_mappings and cannot be evaluated cheaply for every channel.
@@ -511,7 +544,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   // Boards for ticket creation are the boards LINKED to the selected channel
   // (channel_board_mappings), which may span projects. A channel with no linked
   // boards yields none, and the board field renders an empty state instead.
-  const { boards } = useChannelBoards(effectiveChannelId);
+  const { boards, isSynced: boardsSynced } = useChannelBoards(effectiveChannelId);
 
   // Read by the open-reset effect without adding `boards` to its deps.
   const boardsRef = useRef(boards);
@@ -890,8 +923,28 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       size?: number;
       url?: string;
       thumbnailUrl?: string | undefined;
+      isFromChat?: boolean;
       file?: File | UploadedFile;
     }> = [];
+
+    // Add chat attachments only if creating from a conversation (draft)
+    // Exclude any that the user has chosen to remove
+    if (sourceConversation && chatAttachments) {
+      const chatAtts = chatAttachments
+        .filter(
+          a => a.entityType === AttachmentEntityType.CHAT && !excludedChatAttachmentIds.has(a.id),
+        )
+        .map(a => ({
+          id: a.id,
+          originalFilename: a.originalFilename,
+          mimetype: a.mimetype,
+          size: a.size,
+          url: a.url,
+          thumbnailUrl: a.thumbnailUrl ?? undefined,
+          isFromChat: true,
+        }));
+      result.push(...chatAtts);
+    }
 
     // Add newly uploaded files (from DraftProvider or local state)
     if (!usesLocalAttachments) {
@@ -905,6 +958,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           id: attachmentId,
           name: file instanceof File ? file.name : file.originalName,
           file,
+          isFromChat: false,
         });
       });
     } else {
@@ -914,12 +968,20 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           id,
           name: file.name,
           file,
+          isFromChat: false,
         });
       });
     }
 
     return result;
-  }, [attachmentsMap, usesLocalAttachments, ticketLocalFiles]);
+  }, [
+    chatAttachments,
+    attachmentsMap,
+    sourceConversation,
+    excludedChatAttachmentIds,
+    usesLocalAttachments,
+    ticketLocalFiles,
+  ]);
 
   // Reset form when modal opens/closes, and set initial values
   useEffect(() => {
@@ -930,6 +992,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       hasPopulatedDeployedCommitId.current = false;
       seedSnapshotRef.current = null;
       setShowDiscardConfirm(false);
+      setShowContextError(false);
       setSubTickets(normalizeSubTicketDrafts(initialSubTickets));
       setEditingSubTicketIndex(null);
       setEditingSubTicketTitle('');
@@ -1336,6 +1399,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         source: trackSource,
         aiOriginated: isAiOriginatedSource(trackSource) || isFromAI,
         fromSourceMessage: !!sourceMessageId,
+        fromSourceConversation: !!sourceConversation,
         prefilledFromShareLink: enableUrlSync && hasCreateTicketFlag(searchParamsRef.current),
         isSubTicket: !!parentTicketId,
         isRelease: formData.workflowType === 'release' || releaseOnly,
@@ -1571,6 +1635,15 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           formDataPayload.append('entityLinkContext', JSON.stringify(entityLinkScope));
         }
 
+        if (sourceConversation) {
+          formDataPayload.append('sourceConversationId', sourceConversation.conversationId);
+          if (excludedChatAttachmentIds.size > 0) {
+            excludedChatAttachmentIds.forEach(id => {
+              formDataPayload.append('excludedChatAttachmentIds', id);
+            });
+          }
+        }
+
         // Extract dimensions for all files (images/videos only)
         const dimensionsMap = await getFilesDimensions(draftFiles);
 
@@ -1625,10 +1698,16 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           ...(selectedBoard?.projectId && { projectId: selectedBoard.projectId }),
           ticketType: formData.ticketType,
           ...(draftAttachmentIds.length > 0 && { draftAttachmentIds }),
+          ...(sourceConversation && { eta: formData.eta?.toISOString() }),
           ...(formData.tags && formData.tags.length > 0 && { tags: formData.tags }),
+          ...(sourceConversation && { sourceConversationId: sourceConversation.conversationId }),
           ...(sourceMessageId && { sourceMessageId }),
           ...(entityLinkScope && { entityLinkContext: entityLinkScope }),
           ...(formData.workflowType && { workflowType: formData.workflowType }),
+          ...(sourceConversation &&
+            excludedChatAttachmentIds.size > 0 && {
+              excludedChatAttachmentIds: Array.from(excludedChatAttachmentIds),
+            }),
           ...(parentTicketId && { parentTicketId }),
           // Include dynamic fields (pruned of any now-inactive branch field's stale value)
           ...createFieldValues,
@@ -1709,6 +1788,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     if (usesLocalAttachments) {
       void clearFiles();
     }
+    setExcludedChatAttachmentIds(new Set());
     setEditingSubTicketIndex(null);
     setEditingSubTicketTitle('');
     setEditingSubTicketDescription('');
@@ -1745,6 +1825,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     } else if (attachmentsMap.size > (baselineAttachmentCountRef.current ?? 0)) {
       return true;
     }
+    const seededExclusions = standaloneSeed?.excludedChatAttachmentIds?.length ?? 0;
+    if (excludedChatAttachmentIds.size !== seededExclusions) return true;
 
     return false;
   };
@@ -1778,13 +1860,17 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       channelId,
       ...(projectId ? { projectId } : {}),
       tab: tab || undefined,
+      sourceConversationId: sourceConversation?.conversationId,
       sourceMessageId,
       entityLinkContext: entityLinkScope ?? undefined,
+      initialMessageId: sourceConversation?.initialMessageId,
       parentTicketId,
       isFromSubTicket,
       isFromAI,
       trackSource,
       subTickets: subTickets.length > 0 ? subTickets : undefined,
+      excludedChatAttachmentIds:
+        excludedChatAttachmentIds.size > 0 ? Array.from(excludedChatAttachmentIds) : undefined,
       form: {
         title: values.title || undefined,
         description: descriptionTextareaRef.current?.value || values.description || undefined,
@@ -2013,6 +2099,15 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       })),
     [taskBoards],
   );
+
+  const contextRowRef = useRef<HTMLDivElement>(null);
+  const hasNoBoards = !!effectiveChannelId && boardsSynced && boardOptions.length === 0;
+  const contextError = ((): string | undefined => {
+    if (ticketKind === 'release') return undefined;
+    if (canSelectChannel && !effectiveChannelId) return 'Select a channel';
+    if (hasNoBoards) return NO_BOARDS_MESSAGE;
+    return selectedBoard ? undefined : 'Select a board';
+  })();
 
   const boardTouchedRef = useRef(false);
   const ticketTypeTouchedRef = useRef(false);
@@ -2304,6 +2399,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       if (empty) missing[field.fieldName] = `Required to create this ${noun.singular}`;
     }
     setDynamicFieldErrors(missing);
+    setShowContextError(true);
 
     if (!values.title?.trim()) {
       void form.validateAllFields('submit');
@@ -2313,6 +2409,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     if (!currentDescription || currentDescription.trim().length < 5) {
       void form.validateAllFields('submit');
       descriptionTextareaRef.current?.focus();
+      return;
+    }
+    if (contextError) {
+      const pickers = contextRowRef.current?.querySelectorAll<HTMLElement>('button');
+      pickers?.[contextError === 'Select a board' ? pickers.length - 1 : 0]?.focus();
       return;
     }
 
@@ -2334,12 +2435,19 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       getMandatoryFieldMessage({ ...values, description: currentDescription }) ??
       releaseGateMessage;
     if (gateMessage) {
-      toast.error(gateMessage);
+      toast.error(gateMessage, { id: 'create-ticket-gate' });
       return;
     }
 
     void form.handleSubmit();
-  }, [form, visibleDynamicFields, getMandatoryFieldMessage, releaseGateMessage, noun]);
+  }, [
+    form,
+    visibleDynamicFields,
+    getMandatoryFieldMessage,
+    releaseGateMessage,
+    noun,
+    contextError,
+  ]);
 
   // Field error
 
@@ -2492,7 +2600,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                       <Input
                         ref={titleInputRef}
                         value={field.state.value}
-                        required={true}
+                        aria-required='true'
+                        aria-invalid={field.state.meta.errors.length > 0}
                         onChange={e => {
                           // If user starts typing, cancel the ongoing generation
                           if (isTitleGenerating) {
@@ -2576,7 +2685,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   <Textarea
                     ref={descriptionTextareaRef}
                     rows={2}
-                    required={true}
                     aria-required='true'
                     id='ticket-description'
                     defaultValue={field.state.value || ''}
@@ -2620,7 +2728,6 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                         : 'border-transparent!',
                       'resize-none overflow-y-auto',
                       'placeholder:text-muted-foreground/50 text-foreground',
-                      field.state.meta.errors.length > 0 && 'text-red-600',
                     )}
                   />
                   <FieldError error={field.state.meta.errors[0]} />
@@ -2732,6 +2839,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
             {/* Channel and Board Selection */}
             <div
+              ref={contextRowRef}
               data-ticket-context-row
               className={cn(
                 'mt-auto flex shrink-0 items-center gap-2.5 pb-2 pt-3',
@@ -2752,16 +2860,17 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                 >
                   {field => (
                     <EntitySelector
-                      variant='inline'
                       options={releaseOnly ? releaseChannelOptions : channelOptions}
                       selectedValue={field.state.value || ''}
                       onSelect={(value: string | null) => {
                         field.handleChange(value as CreateTicketFormData['channelId']);
                         if (allowChannelSelection) form.setFieldValue('boardId', '');
                       }}
-                      searchPlaceholder={releaseOnly ? 'release channel' : 'channel'}
-                      placeholder={releaseOnly ? 'Select release channel' : 'channel'}
+                      allowDeselect={false}
+                      searchPlaceholder='Search channels'
+                      placeholder={releaseOnly ? 'Select release channel' : 'Select a channel'}
                       inputIcon={<Hash className='size-3.5' strokeWidth={2.33} />}
+                      inputClassName='h-8! rounded-lg'
                     />
                   )}
                 </form.Field>
@@ -2784,12 +2893,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   // picker and only explain itself via "Board is required" on submit.
                   // Guarded on a channel actually being chosen — in the pick-a-channel
                   // variant there is none yet, and the boards are empty for that reason.
-                  if (effectiveChannelId && boardOptions.length === 0) {
-                    return (
-                      <p className='text-xs text-muted-foreground'>
-                        No boards are configured for this channel. Link a board to it before
-                        creating tickets.
-                      </p>
+                  if (hasNoBoards) {
+                    return showContextError ? (
+                      <FieldError error={NO_BOARDS_MESSAGE} className='mt-0' />
+                    ) : (
+                      <p className='text-xs text-muted-foreground'>{NO_BOARDS_MESSAGE}</p>
                     );
                   }
                   return (
@@ -2801,6 +2909,13 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                         field.handleChange(value as CreateTicketFormData['boardId']);
                         setBoardSelectorOpen(false);
                       }}
+                      showSearch={!!effectiveChannelId}
+                      isLoading={!boardsSynced && boardOptions.length === 0}
+                      emptyMessage={
+                        effectiveChannelId
+                          ? undefined
+                          : 'No channel selected. Select a channel first.'
+                      }
                       searchPlaceholder='Search boards'
                       placeholder='Select a board'
                       inputIcon={<SquareKanban className='size-3.5' strokeWidth={2.33} />}
@@ -2814,6 +2929,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                 }}
               </form.Field>
             </div>
+            <FieldError
+              error={showContextError && boardsSynced && !hasNoBoards ? contextError : undefined}
+              className='mb-2 mt-0'
+            />
 
             {isReleaseLine && (
               <ReleaseRepositoriesSection
@@ -2864,6 +2983,32 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
             )}
           >
             {allAttachments.map(attachment => {
+              if (attachment.isFromChat) {
+                if (!attachment.id) return null;
+                const attachmentId = attachment.id;
+                return (
+                  <AttachmentPreview
+                    key={`chat-${attachmentId}`}
+                    file={{
+                      id: attachmentId,
+                      originalName: attachment.originalFilename || 'Unknown',
+                      fileName: attachment.originalFilename || 'Unknown',
+                      fileSize: attachment.size || 0,
+                      mimeType: attachment.mimetype || 'application/octet-stream',
+                      fileUrl: attachment.url || '',
+                      thumbnailUrl: attachment.thumbnailUrl ?? '',
+                    }}
+                    onRemove={() => {
+                      // Exclude this chat attachment from the ticket
+                      setExcludedChatAttachmentIds(prev => new Set([...prev, attachmentId]));
+                    }}
+                    onPreview={() => undefined}
+                    isUploading={form.state.isSubmitting}
+                    variant='detailed'
+                  />
+                );
+              }
+
               // Handle new uploaded files (removable)
               if (attachment.file) {
                 const isFileObject = attachment.file instanceof File;
@@ -2988,8 +3133,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                     onSelect={(value: string | null) =>
                       field.handleChange(value as CreateTicketFormData['status'])
                     }
-                    searchPlaceholder={`status${mandatoryTodo ? ' *' : ''}`}
-                    placeholder={`status${mandatoryTodo ? ' *' : ''}`}
+                    searchPlaceholder={`Status${mandatoryTodo ? ' *' : ''}`}
+                    placeholder={`Status${mandatoryTodo ? ' *' : ''}`}
                     inputIcon={<Ellipsis className='size-3.5' strokeWidth={2.33} />}
                     inputClassName='rounded-md h-7'
                     showClearButton={true}
@@ -3030,8 +3175,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                       onSelect={(value: string | null) =>
                         field.handleChange(value as CreateTicketFormData['priority'])
                       }
-                      searchPlaceholder='priority'
-                      placeholder='priority'
+                      searchPlaceholder='Priority'
+                      placeholder='Priority'
                       inputIcon={<Ellipsis className='size-3.5' strokeWidth={2.33} />}
                       inputClassName='rounded-md h-7'
                       showClearButton={true}
@@ -3100,8 +3245,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                         ticketTypeTouchedRef.current = true;
                         field.handleChange(value as CreateTicketFormData['ticketType']);
                       }}
-                      searchPlaceholder={`${noun.singular} type`}
-                      placeholder={`${noun.singular} type${mandatoryTicketType ? ' *' : ''}`}
+                      searchPlaceholder={`${noun.singularTitle} Type`}
+                      placeholder={`${noun.singularTitle} Type${mandatoryTicketType ? ' *' : ''}`}
                       inputIcon={<Ticket className='size-3.5' strokeWidth={2.33} />}
                       inputClassName='rounded-md h-7'
                       showClearButton={!isFlowRootTicket}

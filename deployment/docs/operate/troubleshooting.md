@@ -118,7 +118,7 @@ kubectl -n xyne-apps logs <pod> --previous --tail=50   # why the last container 
 | `https://livekit.<domain>` returns `502`/`503`, VMs replaced every few minutes | the LiveKit service fails at boot, so the load balancer health check fails | on a VM: `sudo journalctl -u livekit -n 100`, `sudo tail /var/log/cloud-init-output.log`; typical causes: config not fetched, Redis unreachable, bad key |
 | Calls connect but no call-ended events reach the app | the server has no webhook, or VMs still run an old config | the config has a webhook to `https://<domain>/api/livekit/webhook`; replace the VMs ([calls](../features/calls.md#changing-the-configuration-or-the-keys)) |
 | Clients get signalling but no media | UDP 50000 to 60000 or 3478 blocked between the client and the VMs | check the firewall rules; corporate networks need TURN over TLS |
-| No transcripts | no speech-to-text provider or key | [calls](../features/calls.md#transcription) |
+| No transcripts | this install has no transcription agent | [calls](../features/calls.md) |
 
 ## Search (Vespa)
 

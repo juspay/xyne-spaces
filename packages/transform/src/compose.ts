@@ -4,7 +4,9 @@
  * declared template (a missing or unknown name is a compile error). Builds get the inputs with the
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
+import { emailTicketTitle } from './utils/deskEmail.js';
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
+import { htmlToSlackMrkdwn } from './utils/slack/htmlToMrkdwn.js';
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeSubTicketsMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { gmailMessageText, parseGmailMessage } from './utils/gmailMessage.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
@@ -20,12 +22,13 @@ import { extractFlowJSONFromHtml, resolveMentionsFromHtml } from './utils/appCom
 import { buildAppFlowMessage } from './utils/appFlowMessage.js';
 import { RADAR_EDITOR_HTML, RADAR_THREAD_PREVIEW_CHARS, applySteps, appsStyleContent, asStored, escapeHtmlText, isStrippedControl, joinMailText, slackStyleContent, stripJoinedHtmlText, summaryReplyPoints, text } from './utils/composeHelpers.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
+import { livekitToken, livekitWebhook } from './utils/livekit.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
 import { outermostJsonObject } from './extract.js';
-import { buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
+import { base64ToBytes, buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
-import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
+import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, restoreCustomBlocks, withServerEditor, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
 import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { extractLinksFromContent } from './indexing/messageLinks.js';
 import { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
@@ -34,6 +37,9 @@ import { upsertManagedDescription } from './utils/calendarDescription.js';
 import { buildSealedTranscriptDocument } from './utils/transcriptFormat.js';
 import { linkPreviewFromHtml } from './utils/linkPreviewPage.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
+import { hmacSha256Hex } from './utils/hmacSha256Hex.js';
+import { fillWorkflowText } from './utils/workflowText.js';
+import { evaluateWorkflowExpression } from './utils/workflowExpression.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
 
@@ -52,7 +58,7 @@ import type { z } from 'zod';
 type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string | Promise<string> };
 
 // Canvas templates: `doc` is a y-sweet doc and `update` a change to it, both Yjs v1, base64.
-const stateOf = (doc: string) => Uint8Array.from(atob(doc), c => c.charCodeAt(0));
+const stateOf = (doc: string) => base64ToBytes(doc);
 const blocksOf = (state: Uint8Array) => getServerEditor().yDocToBlocks(docOf(state), YSWEET_XML_FRAGMENT) as unknown[];
 const withMarkdown = async (blocks: unknown[]) => ({ blocks: canonicalBlocks(blocks), markdown: await blocksToMarkdown(blocks) });
 const parseMarkdown = async (markdown: string) => (await getServerEditor().tryParseMarkdownToBlocks(markdown)) as unknown[];
@@ -65,6 +71,13 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   }),
   canvasSealedMarkdown: async ({ markdown, blocks, doc }) =>
     JSON.stringify({ update: bytesToBase64(replaceBodyDiff(stateOf(doc), blocks ?? (await parseMarkdown(markdown)))) }),
+  canvasMarkdownEdit: async ({ markdown, doc }) => {
+    const state = stateOf(doc);
+    const parsed = await withServerEditor(editor => editor.tryParseMarkdownToBlocks(markdown));
+    const blocks = restoreCustomBlocks(parsed as never, blocksOf(state) as never);
+    if (blocks.length === 0 && markdown.trim()) throw new Error('canvasMarkdownEdit: the markdown has no blocks');
+    return JSON.stringify({ ...(await withMarkdown(blocks)), update: bytesToBase64(replaceBodyDiff(state, blocks)) });
+  },
   canvasPlainYsweetDoc: async ({ doc, blocks }) => {
     const state = stateOf(doc);
     return JSON.stringify({ ...(await withMarkdown(blocks ?? blocksOf(state))), update: bytesToBase64(rebuildDocDiff(state, blocks)) });
@@ -168,6 +181,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (md === null) throw new Error('subTicketsMd: no sub-tickets');
     return md;
   },
+  emailTicketTitle: ({ subject }) => emailTicketTitle(subject as unknown as string),
   gmailMessageText: ({ message, part, index }) => gmailMessageText(parseGmailMessage(message as unknown as string), part, index),
   jsonMerge: ({ json, patch }) => {
     let base: Record<string, unknown> = {};
@@ -179,10 +193,18 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     }
     return JSON.stringify({ ...base, ...patch });
   },
-  jsonText: ({ json, key }) => {
-    const texts = JSON.parse(json) as Record<string, unknown>;
-    const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
-    return typeof text === 'string' ? text.trim() : '';
+  livekitToken: ({ operation, body, ...pair }) => JSON.stringify(livekitToken(operation, body, pair)),
+  livekitWebhook: ({ token, ...pair }) => JSON.stringify({ signedBodySha256: livekitWebhook(token, pair) }),
+  jsonText: ({ json, key, any }) => {
+    let texts: Record<string, unknown> | null = null;
+    try {
+      texts = JSON.parse(json) as Record<string, unknown> | null;
+    } catch (error) {
+      if (!any) throw error;
+    }
+    const text = texts && Object.hasOwn(texts, key) ? texts[key] : undefined;
+    if (typeof text === 'string') return text.trim();
+    return any && text !== undefined && text !== null ? JSON.stringify(text) : '';
   },
   calendarManagedDescription: inputs => upsertManagedDescription(inputs.description as unknown as string | null, inputs.roomLink),
   sealedTranscriptDocument: inputs =>
@@ -240,6 +262,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   appActionActioned: inputs => markAppActionActioned(text(inputs.content), inputs.actionId, inputs.actionedAt),
   notificationPreview: inputs => buildNotificationPreview({ ...inputs, content: text(inputs.content) }),
   keywordMatches: inputs => JSON.stringify(buildKeywordMatches({ ...inputs, content: text(inputs.content) })),
+  slackMrkdwn: ({ html }) => htmlToSlackMrkdwn(text(html)),
   replyQuote: ({ body, unreadableBody, quoted, from, dateLabel }) =>
     replyQuoteHtml({ body: (unreadableBody as unknown as string | undefined) ?? body ?? '', quoted: (quoted as unknown as string | null) ?? '', from, dateLabel }),
   telephonyCallBody: ({ previous, payload, keep }) =>
@@ -264,8 +287,33 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     // As the automation filters and conditions matched: case-insensitive unless asked.
     const norm = (s: string) => (caseSensitive ? s : s.toLowerCase());
     const haystack = norm(text(value));
-    const matches = (needle: string) =>
-      mode === 'equals' ? haystack === needle : mode === 'startsWith' ? haystack.startsWith(needle) : haystack.includes(needle);
+    // A number comparison holds only between two finite numbers, read as the engine reads them
+    // (Number): text that is not one never matches.
+    const asNumber = (s: string) => (s.trim() === '' ? NaN : Number(s));
+    const compare = (needle: string, holds: (a: number, b: number) => boolean) => {
+      const [a, b] = [asNumber(haystack), asNumber(needle)];
+      return Number.isFinite(a) && Number.isFinite(b) && holds(a, b);
+    };
+    const matches = (needle: string) => {
+      switch (mode) {
+        case 'equals':
+          return haystack === needle;
+        case 'startsWith':
+          return haystack.startsWith(needle);
+        case 'endsWith':
+          return haystack.endsWith(needle);
+        case 'gt':
+          return compare(needle, (a, b) => a > b);
+        case 'gte':
+          return compare(needle, (a, b) => a >= b);
+        case 'lt':
+          return compare(needle, (a, b) => a < b);
+        case 'lte':
+          return compare(needle, (a, b) => a <= b);
+        default:
+          return haystack.includes(needle);
+      }
+    };
     return JSON.stringify(needles.filter(needle => matches(norm(needle))));
   },
   botMentionQuestionHtml: inputs =>
@@ -333,9 +381,11 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   sealedJson: inputs => {
     const root = JSON.parse(JSON.stringify(inputs.skeleton ?? null)) as unknown;
     for (const leaf of inputs.sealed) {
+      // A path walks only the skeleton's own keys: `__proto__` or `constructor` would reach the prototypes every later request shares.
+      if (leaf.path.some(key => key === '__proto__' || key === 'constructor' || key === 'prototype')) throw new Error('sealedJson: path not in skeleton');
       let node = root as Record<string | number, unknown> | null;
       for (const key of leaf.path.slice(0, -1)) {
-        node = (node?.[key] ?? null) as Record<string | number, unknown> | null;
+        node = (node && typeof node === 'object' && Object.hasOwn(node, key) ? node[key] : null) as Record<string | number, unknown> | null;
       }
       if (!node || typeof node !== 'object') throw new Error('sealedJson: path not in skeleton');
       const key = leaf.path[leaf.path.length - 1];
@@ -378,6 +428,9 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     const clipped = text.length > inputs.max ? `${text.slice(0, inputs.max)}…` : text;
     return inputs.form === 'clip' ? clipped : clipped.replace(/"{3,}/g, '"').replace(/`/g, "'");
   },
+  workflowText: inputs => fillWorkflowText(inputs.template as unknown as string, inputs.values as unknown as { name: string; value: string | null }[]),
+  hmacSha256Hex: inputs => hmacSha256Hex(inputs.key as unknown as string, inputs.messageBase64),
+  workflowExpression: inputs => evaluateWorkflowExpression(inputs.expression, inputs.input, inputs.values as unknown as { name: string; value: string }[]),
   promptText: inputs => {
     let text = inputs.text as unknown as string;
     if (inputs.trim) text = text.trim();
@@ -515,7 +568,19 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   vespaTextChunks: inputs => JSON.stringify(chunkPlainText(extractPlainTextFromHtml(text(inputs.content)))),
   vespaTicketDescriptionClean: inputs => cleanTicketDescriptionHtml(text(inputs.content)).cleaned,
   vespaLabeledText: inputs => `${inputs.label}: ${text(inputs.value)}`,
+  // ─── a Brain page's generated sections ───────────────────────────────────────────────────────
+  brainGenerated: inputs => fillBrainGenerated(inputs.block, inputs.values.map((value) => text(value))),
 };
+
+/**
+ * `block` with each `{{v:N}}` replaced by the N-th value as one line: `|`, `[`, `]` and line breaks become spaces
+ * (a value can't break a link, a table cell or the line); a missing value becomes empty.
+ */
+export function fillBrainGenerated(block: string, values: readonly string[]): string {
+  return block.replace(/\{\{v:(\d{1,5})\}\}/g, (_match, index: string) =>
+    (values[Number(index)] ?? '').replace(/[|[\]\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(),
+  );
+}
 
 /**
  * Runs template `name` on `inputs` as they arrive over the wire (unreadable fields as plain

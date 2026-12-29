@@ -17,6 +17,11 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../lib/users-jit.js", () => ({ orgIdForSpacesUser: vi.fn(async () => undefined) }));
 vi.mock("../lib/panel-signals.js", () => ({ signalArtifacts: vi.fn() }));
+// A rename is held text: sealed for the artifact's creator, agent and conversation.
+vi.mock("../lib/data-plane.js", () => ({
+  heldOwnerOfRun: async (run: { agentSlug: string }) => ({ ...run, agentId: run.agentSlug === "helper" ? "ag-1" : undefined }),
+  sealHeld: async (_owner: unknown, texts: string[]) => texts.map((t) => `sealed(${t})`),
+}));
 vi.mock("../lib/conversation-access.js", () => ({
   baseConversationId: (id: string | null | undefined) => (id ? id.split("__branch__")[0] : undefined),
   checkConversationAccess: vi.fn(async (conversationId: string, userId: string) => {
@@ -111,8 +116,8 @@ describe("conversation artifact route authorization", () => {
       // A and B both wrote in thread cconv10000000000000000000; A owns it.
       Conversation: [{ id: "cconv10000000000000000000", ownerUserId: "user-a", orgId: ORG, kind: "thread" }],
       ChatMessage: [
-        { id: "m1", conversationId: "cconv10000000000000000000", userId: "user-a", orgId: ORG },
-        { id: "m2", conversationId: "cconv10000000000000000000", userId: "user-b", orgId: ORG },
+        { id: "m1", conversationId: "cconv10000000000000000000", userId: "user-a", orgId: ORG, agentSlug: "helper", createdAt: new Date(1) },
+        { id: "m2", conversationId: "cconv10000000000000000000", userId: "user-b", orgId: ORG, agentSlug: "helper", createdAt: new Date(2) },
       ],
       ArtifactComment: [],
       User: [],
@@ -139,7 +144,14 @@ describe("conversation artifact route authorization", () => {
   it("lets the creator PATCH their own artifact", async () => {
     const patched = await requestJson("PATCH", "/art-1", { userId: "user-a", body: { title: "Renamed", pinned: true } });
     expect(patched.status).toBe(200);
-    expect(state.tables["ConversationArtifact"]![0]).toMatchObject({ title: "Renamed", pinned: true });
+    expect(state.tables["ConversationArtifact"]![0]).toMatchObject({ title: "sealed(Renamed)", pinned: true });
+    expect(patched.body["artifact"]).toMatchObject({ agentSlug: "helper" });
+  });
+
+  it("refuses a rename it has no agent to seal for, and stores nothing", async () => {
+    state.tables["ChatMessage"] = [];
+    expect((await requestJson("PATCH", "/art-1", { userId: "user-a", body: { title: "Renamed" } })).status).toBe(409);
+    expect(state.tables["ConversationArtifact"]![0]!["title"]).toBe("A's canvas");
   });
 
   it("404s a GET and a PATCH from someone outside the conversation", async () => {
@@ -179,6 +191,12 @@ describe("conversation artifact route authorization", () => {
       const resolved = await requestJson("PATCH", "/art-1/comments/cm-a", { userId: "user-b", body: { resolved: true } });
       expect(resolved.status).toBe(404);
       expect(state.tables["ArtifactComment"]![0]!["resolved"]).toBe(false);
+    });
+
+    it("stores the comment and its quoted passage sealed, and says where to open them", async () => {
+      const added = await requestJson("POST", "/art-1/comments", { userId: "user-b", body: { body: "B here", anchor: { quote: "the passage", line: 3 } } });
+      expect(added.body["comment"]).toMatchObject({ body: "sealed(B here)", anchor: { quote: "sealed(the passage)", line: 3 }, agentSlug: "helper", conversationId: "cconv10000000000000000000" });
+      expect(state.tables["ArtifactComment"]![1]).toMatchObject({ body: "sealed(B here)", anchor: { quote: "sealed(the passage)" } });
     });
 
     it("lets the artifact's creator resolve any comment on it", async () => {

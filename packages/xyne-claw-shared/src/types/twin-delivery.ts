@@ -3,16 +3,15 @@
  *
  * The Twin agent (xyne-claw) MUST finish by calling the mandatory `twin_deliver`
  * tool; its arguments become a `TwinDelivery`, which rides back on the run's done
- * payload and is rendered by claw-auth as an owner-only in-thread reply draft (the
- * legacy approval DM is used only when the Spaces draft endpoint returns 401/404;
- * any other draft failure stays silent, fail-closed). It is executed (react-as-user
+ * payload and is rendered by claw-auth as an owner-only in-thread reply draft (a
+ * draft failure stays silent, fail-closed). It is executed (react-as-user
  * and/or post-as-user) only after the owner approves. Free-form assistant text is
  * discarded on the Twin path, so assistant-style narration ("Saved to memory",
  * "Searching…", todo chatter) can never leak into a channel.
  */
 
 /** What the Twin does with a turn. `ignore` = a confident decision to post
- *  NOTHING (no reply, no emoji, no approval DM) — the turn ends silently. It is
+ *  NOTHING (no reply, no emoji, no draft) — the turn ends silently. It is
  *  distinct from a fail-closed non-delivery: `ignore` is an explicit choice that
  *  still rides back so the caller can tell "chose to stay silent" from "never
  *  delivered". */

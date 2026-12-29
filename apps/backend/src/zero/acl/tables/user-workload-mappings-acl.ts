@@ -83,6 +83,9 @@ export class UserWorkloadMappingsACL extends BaseACL<'user_workload_mappings'> {
       throw new MutationACLError('User workload mapping upsert failed: you can only modify your own workload unless you have ADMIN access to USER-GROUPS', 'user_workload_mappings');
     }
     const existing = await tx.run(zql.user_workload_mappings.where('id', args.id).one());
+    if (existing) {
+      await this.verifyUserGroupInWorkspace(existing.userGroupId, tx);
+    }
     if (existing && existing.userId !== this.ctx.userID && !hasAdminAccess) {
       throw new MutationACLError('User workload mapping upsert failed: cannot modify another user\'s workload', 'user_workload_mappings');
     }

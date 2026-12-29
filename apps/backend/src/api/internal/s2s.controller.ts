@@ -1,80 +1,28 @@
 import { api } from '@xyne/spec';
 import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
+import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
+import { getEncryptionProvider } from '@/services/encryption';
 import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { clawService } from './clawService';
+import { clawService, clawSignedBody } from './clawService';
 import {
   checkConversationAccessForNamedUser,
-  getOrCreateDmInNamedWorkspace,
   handleAutoDraftClawCallbackInChannelWorkspace,
   handleAutomationClawCallbackInExecutionWorkspace,
   handleDeskCanvasClawCallbackInCanvasWorkspace,
   handleDeskReportClawCallbackInChannelWorkspace,
-  postAsNamedUser,
-  reactAsNamedUser,
   readClawUserProfileForNamedUser,
   storeTwinReplyDraftInOwnerWorkspace,
 } from '@/bypassAcl/apiRouteServices';
+import { endBuildRunInWorkspace, retryGivenUpInWorkspace } from '@/bypassAcl/brainServices';
 
-// ─── The S2S routes app.ts wrote inline (/internal/postAsUser, the ────────────────────────────
+// ─── The S2S routes app.ts wrote inline (the twin reply draft, the ─────────────────────────
 // ─── Claw run callbacks), with the same answers. claw-auth alone calls them, and signs each call. ─
 // ─── The bodies can carry message plaintext: never log them. ────────────────────────────────────
 
 const clawOptions = { checks: { clawService } };
-
-/** POST /internal/postAsUser: a USER message posted for the human `userId` (never a BOT one). 201. */
-export const internalPostAsUser = controller(api.internal.postAsUser, clawOptions, async ({ body }, reply) => {
-  const result = await postAsNamedUser((body as { userId?: string } | undefined)?.userId, body);
-  reply.status(201);
-  return result;
-});
-
-/** POST /internal/reactAsUser: adds `emojiName` to `messageId` as `userId`. */
-export const internalReactAsUser = controller(api.internal.reactAsUser, clawOptions, async ({ body }) => {
-  try {
-    const { messageId, emojiName, userId } = (body ?? {}) as {
-      messageId?: string;
-      emojiName?: string;
-      userId?: string;
-    };
-
-    if (!messageId || !emojiName || !userId) {
-      throw new ContractError(400, { error: 'messageId, emojiName and userId are required' });
-    }
-    const emoji = emojiName.trim();
-    if (!emoji || emoji.length > 100) {
-      throw new ContractError(400, { error: 'Invalid emoji name' });
-    }
-
-    const reactions = await reactAsNamedUser(userId, messageId, emoji);
-    logger.info(`[reactAsUser] ${emoji} as user ${userId} on message ${messageId}`);
-    return { success: true as const, reactions };
-  } catch (error) {
-    if (error instanceof ContractError) throw error;
-    logger.error('Error in reactAsUser:', error);
-    throw new ContractError(500, { error: 'Internal server error' });
-  }
-});
-
-/** POST /internal/getOrCreateDm: the DM channel between `userId` and `targetUserId`. */
-export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, clawOptions, async ({ body }) => {
-  try {
-    const { userId, targetUserId, workspaceId } = (body ?? {}) as {
-      userId?: string; targetUserId?: string; workspaceId?: string;
-    };
-    if (!userId || !targetUserId || !workspaceId) {
-      throw new ContractError(400, { error: 'userId, targetUserId and workspaceId are required' });
-    }
-    const channelId = await getOrCreateDmInNamedWorkspace(userId, targetUserId, workspaceId);
-    return { channelId };
-  } catch (err) {
-    if (err instanceof ContractError) throw err;
-    logger.error('[getOrCreateDm] failed', err);
-    throw new ContractError(500, { error: 'Internal error' });
-  }
-});
 
 /** POST /internal/twin-reply-draft: stores a twin reply draft, with its destination's name. */
 export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, clawOptions, async ({ body }) => {
@@ -92,6 +40,17 @@ export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, cl
     logger.error('[twin-reply-draft] create failed', err);
     throw new ContractError(500, { error: 'Internal error' });
   }
+});
+
+/**
+ * POST /internal/claw-canvas-key: a canvas's key for claw-auth. The backend asks the encryption service (its own
+ * signed call) for a grant sealed to claw-auth's pinned key and relays it: the backend can't open it, and claw-auth
+ * never reaches the encryption service. The encryption service answers only for a canvas keyed under `workspaceId`.
+ */
+export const internalClawCanvasKey = controller(api.internal.clawCanvasKey, clawOptions, async ({ body }) => {
+  const grant = await getEncryptionProvider().grantCanvasKey({ workspaceId: body.workspaceId, canvasId: body.canvasId, role: 'claw-auth' });
+  if (!grant) throw new ContractError(404, { error: 'Canvas has no key', code: 'CANVAS_KEY_NOT_FOUND' });
+  return { grant: grant.grant, keyVersion: grant.keyVersion };
 });
 
 /**
@@ -124,17 +83,17 @@ export const internalDeskReportCallback = controller(api.internal.deskReportCall
   handleDeskReportClawCallbackInChannelWorkspace(params, body),
 );
 
-/** POST /internal/desk-canvas/callback/:canvasId: Claw's desk thread canvas result. */
-export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, body }) =>
-  handleDeskCanvasClawCallbackInCanvasWorkspace(params, body),
+/** POST /internal/desk-canvas/callback/:canvasId?runId=: Claw's desk thread canvas result. */
+export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, query, body }) =>
+  handleDeskCanvasClawCallbackInCanvasWorkspace({ ...params, runId: query.runId }, body),
 );
 
-/** POST /internal/automations/claw-callback/:executionId/:stepName: Claw's result for an automation's parked agent step. */
-export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, body }) =>
-  handleAutomationClawCallbackInExecutionWorkspace(params, body),
+/** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */
+export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, query, body }) =>
+  handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId }, body),
 );
 
-/** POST /internal/workflows-v2/claw-callback/:executionId?nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
+/** POST /internal/workflows-v2/claw-callback/:executionId?runId=&nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
 export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, clawOptions, async ({ params, query, body }) =>
   handleWorkflowClawCallback(params, query, body),
 );
@@ -143,6 +102,25 @@ export const internalWorkflowClawCallback = controller(api.internal.workflowClaw
 export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, clawOptions, async ({ params, body }) =>
   handleClawCallAiCallback(params, body),
 );
+
+/**
+ * POST /internal/claw/brain-build-ended { userId, workspaceId }: the person's brain build run ended.
+ * The batch it left unfinished is stopped now (services/brain/brainWrites.ts endBuildRun).
+ */
+export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, clawSignedBody, async ({ body }) => {
+  if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
+  const ended = await endBuildRunInWorkspace(body.userId, body.workspaceId, body.runStartedAt, body.stoppedByPerson);
+  if (!ended) throw new ContractError(404, { error: 'User not found in this workspace' });
+  return { success: true as const, ...ended };
+});
+
+/** POST /internal/claw/brain-retry-given-up { userId, workspaceId }: the sources given up on wait for the next Build all again. */
+export const internalBrainRetryGivenUp = controller(api.internal.brainRetryGivenUp, clawSignedBody, async ({ body }) => {
+  if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
+  const retried = await retryGivenUpInWorkspace(body.userId, body.workspaceId);
+  if (retried === null) throw new ContractError(404, { error: 'User not found in this workspace' });
+  return { success: true as const, retried };
+});
 
 /** POST /internal/claw/user-profile { userId }: the Spaces profile claw-auth creates its own user row from. */
 export const internalClawUserProfile = controller(api.internal.clawUserProfile, clawOptions, async ({ body }) => {

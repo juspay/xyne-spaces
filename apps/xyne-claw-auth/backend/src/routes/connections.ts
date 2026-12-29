@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { asyncHandler, ok, badRequest, notFound, unauthorized } from "../lib/http.js";
-import { isUsableInOrg, isVisibleInOrg, userOrgId } from "../lib/connector-visibility.js";
+import { connectorAccessSelect, isUsableInOrg, isVisibleInOrg, userOrgId } from "../lib/connector-visibility.js";
 import { prisma } from "../db.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
 import { availabilityForServerIds } from "../lib/connector-availability.js";
@@ -55,7 +55,11 @@ router.get("/:userId/connections", guard({ who: ["user"], params: { userId: user
 // GET /:userId/connections/availability
 router.get("/:userId/connections/availability", guard({ who: ["user"], params: { userId: userAcl.self } }), asyncHandler(async (req: Request<{ userId: string }>, res: Response) => {
   const userId = canonicalUserId(req);
-  const servers = await prisma.mcpServer.findMany({ where: { enabled: true, type: { notIn: [...SPACES_SERVERS] } }, select: { id: true, type: true } });
+  const orgId = await userOrgId(userId);
+  const servers = (await prisma.mcpServer.findMany({
+    where: { enabled: true, type: { notIn: [...SPACES_SERVERS] } },
+    select: { ...connectorAccessSelect, id: true },
+  })).filter((server) => isVisibleInOrg(server, orgId));
   const availability = await availabilityForServerIds(userId, servers.map((s) => s.id));
 
   ok(

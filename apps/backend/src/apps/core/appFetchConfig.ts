@@ -15,6 +15,7 @@
  * Sensitive header values are `enc:`-encrypted at rest by the same helpers.
  */
 
+import type { UnreadableString } from '@xyne/spec';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { tokenize } from '@xyne/shared/automations/variable-ref';
@@ -25,6 +26,7 @@ import {
 } from '@/automations/engine/webhook-step-encryption';
 import { buildWebhookHeaders, toWebhookFormBody } from '@/automations/engine/webhook-request';
 import { buildSignedAppRequestHeaders } from './webhookRequestSigner';
+import { signAppFetch, type AppSecret } from '@/services/encryption/appSecret';
 
 /** Path suggested when an install has no config yet. */
 export const DEFAULT_EXPORT_PATH = '/export/messages';
@@ -474,7 +476,7 @@ export function renderTemplate(
 }
 
 /** Resolve a dot-separated path against an arbitrary decoded JSON value. */
-function readPath(source: unknown, path: string): unknown {
+export function readPath(source: unknown, path: string): unknown {
   if (!path) return source;
   let current: unknown = source;
   for (const segment of path.split('.')) {
@@ -608,6 +610,10 @@ export function mapExportPage(
 /** One attachment an app offers for download alongside a pulled message. */
 export interface MappedExportAttachment {
   fileName: string;
+  /** The file's real name, when the export came sealed: `fileName` is then a stand-in. */
+  sealedName?: UnreadableString;
+  /** With `sealedName`: the name's extension, to store the file under. */
+  extension?: string | null;
   fileUrl: string;
   mimeType?: string;
   size?: number;
@@ -648,12 +654,12 @@ export interface SignedFetchRequest {
  * Returns the URL and init separately; dispatching (host rewriting, SSRF guard)
  * stays with the caller, which already owns that policy.
  */
-export function buildSignedFetchRequest(params: {
+export async function buildSignedFetchRequest(params: {
   config: AppFetchConfig;
   vars: AppFetchVariables;
-  signingSecret: string;
-}): SignedFetchRequest {
-  const { config, vars, signingSecret } = params;
+  app: AppSecret;
+}): Promise<SignedFetchRequest> {
+  const { config, vars, app } = params;
 
   // Query values are percent-encoded; the template's own separators are not.
   const renderedUrl = renderTemplate(config.url, vars, 'url');
@@ -691,15 +697,17 @@ export function buildSignedFetchRequest(params: {
 
   Object.assign(
     headers,
-    buildSignedAppRequestHeaders({
-      signingSecret,
-      method: config.method,
-      host: url.host,
-      pathWithQuery: `${url.pathname}${url.search}`,
-      installedAppId: vars.installedApp.id,
-      channelId: vars.channel.id,
-      bodyHash: sha256Hex(body ?? ''),
-    }),
+    buildSignedAppRequestHeaders(
+      await signAppFetch(app, {
+        method: config.method,
+        host: url.host,
+        pathWithQuery: `${url.pathname}${url.search}`,
+        installedAppId: vars.installedApp.id,
+        channelId: vars.channel.id,
+        bodyHash: sha256Hex(body ?? ''),
+      }),
+      { installedAppId: vars.installedApp.id, channelId: vars.channel.id },
+    ),
   );
 
   return {

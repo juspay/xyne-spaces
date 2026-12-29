@@ -116,6 +116,8 @@ describe("requireAuth: Spaces delegation token", () => {
     expect(req.headers["x-user-id"]).toBe("claw-canonical-1");
     expect(req.headers["x-spaces-user-id"]).toBe("spaces-user-1");
     expect(req.headers["x-spaces-workspace-id"]).toBe("ws-1");
+    const { ensureUserExists } = await import("../lib/users-jit.js");
+    expect(ensureUserExists).toHaveBeenCalledWith("spaces-user-1", "require-auth", undefined, { signedInTo: "ws-1" });
   });
 
   it.each([

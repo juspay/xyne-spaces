@@ -26,6 +26,7 @@ export class FormEntityValuesACL extends BaseACL<'form_entity_values'> {
   private async ticketChannelAccessible(ticketId: string, tx: Transaction<Schema>): Promise<boolean> {
     const accessible = await tx.run(zql.tickets
       .where('id', ticketId)
+      .where('workspaceId', this.ctx.workspaceId)
       .whereExists('channel', (channel) =>
         channel.where(({ or, cmp, exists }) =>
           or(

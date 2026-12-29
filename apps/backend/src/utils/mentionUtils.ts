@@ -82,7 +82,7 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
     const userPictureMatch = spanTag.match(/data-user-picture=["']([^"']*)["']/i);
 
     if (!userIdMatch || !usernameMatch) {
-      logger.warn(`⚠️ [MENTION-HTML] Skipping span tag missing required attributes: ${spanTag.substring(0, 100)}`);
+      logger.warn(`⚠️ [MENTION-HTML] Skipping span tag missing required attributes`);
       continue;
     }
 
@@ -107,7 +107,7 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
       userPicture: userPicture || undefined,
     });
 
-    logger.info(`✅ [MENTION-HTML] Extracted mention from HTML span: @${username} -> ${userId}`);
+    logger.info(`✅ [MENTION-HTML] Extracted mention from HTML span: ${userId}`);
   }
 
   // Method 2: Fallback to zero-width space delimited mentions (legacy format)
@@ -149,12 +149,12 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
           userPicture: user.picture || undefined,
         });
 
-        logger.info(`✅ [MENTION-ZWSP] Resolved @${username} to user ${user.id}`);
+        logger.info(`✅ [MENTION-ZWSP] Resolved a name to user ${user.id}`);
       } else {
-        logger.warn(`⚠️ [MENTION-ZWSP] Could not resolve username: ${username}`);
+        logger.warn(`⚠️ [MENTION-ZWSP] Could not resolve a username`);
       }
     } catch (error) {
-      logger.error(`❌ [MENTION-ZWSP] Error resolving username ${username}:`, error);
+      logger.error(`❌ [MENTION-ZWSP] Error resolving a username:`, error);
     }
   }
 
@@ -220,7 +220,7 @@ export async function extractGroupMentionsFromContent(
     const memberCountMatch = spanTag.match(/data-member-count=["']([^"']*)["']/i);
 
     if (!groupIdMatch || !groupNameMatch) {
-      logger.warn(`⚠️ [GROUP-MENTION-HTML] Skipping span tag missing required attributes: ${spanTag.substring(0, 100)}`);
+      logger.warn(`⚠️ [GROUP-MENTION-HTML] Skipping span tag missing required attributes`);
       continue;
     }
 
@@ -240,7 +240,7 @@ export async function extractGroupMentionsFromContent(
       memberCount,
     });
 
-    logger.info(`✅ [GROUP-MENTION-HTML] Extracted group mention from HTML span: @${groupName} -> ${groupId} (${memberCount} members)`);
+    logger.info(`✅ [GROUP-MENTION-HTML] Extracted group mention from HTML span: ${groupId} (${memberCount} members)`);
   }
 
   // Method 2: Fallback to zero-width space delimited group mentions (legacy format)
@@ -285,12 +285,12 @@ export async function extractGroupMentionsFromContent(
         });
 
         const resolvedAs = group.alias === groupName ? 'alias' : 'name';
-        logger.info(`✅ [GROUP-MENTION-ZWSP] Resolved @${groupName} to group ${group.id} (${group.name}) via ${resolvedAs}`);
+        logger.info(`✅ [GROUP-MENTION-ZWSP] Resolved a name to group ${group.id} via ${resolvedAs}`);
       } else {
-        logger.warn(`⚠️ [GROUP-MENTION-ZWSP] Could not resolve group alias or name: ${groupName}`);
+        logger.warn(`⚠️ [GROUP-MENTION-ZWSP] Could not resolve a group alias or name`);
       }
     } catch (error) {
-      logger.error(`❌ [GROUP-MENTION-ZWSP] Error resolving group name ${groupName}:`, error);
+      logger.error(`❌ [GROUP-MENTION-ZWSP] Error resolving a group name:`, error);
     }
   }
 
@@ -335,12 +335,12 @@ export async function extractAllUsersForNotification(
   // Expand group mentions to individual users
   for (const groupMention of groupMentions) {
     try {
-      logger.info(`🏷️ [MENTION-EXPANSION] Expanding group @${groupMention.groupName} (${groupMention.groupId}) to individual users`);
+      logger.info(`🏷️ [MENTION-EXPANSION] Expanding group ${groupMention.groupId} to individual users`);
 
       // Get all group members
       const groupMembers = await getGroupMembersForNotification(groupMention.groupId);
 
-      logger.info(`🏷️ [MENTION-EXPANSION] Found ${groupMembers.length} members in group ${groupMention.groupName}`);
+      logger.info(`🏷️ [MENTION-EXPANSION] Found ${groupMembers.length} members in group ${groupMention.groupId}`);
 
       // Add each group member (avoid duplicates)
       for (const member of groupMembers) {
@@ -358,7 +358,7 @@ export async function extractAllUsersForNotification(
         }
       }
     } catch (error) {
-      logger.error(`❌ [MENTION-EXPANSION] Error expanding group @${groupMention.groupName}:`, error);
+      logger.error(`❌ [MENTION-EXPANSION] Error expanding group ${groupMention.groupId}:`, error);
       // Continue with other groups if one fails
     }
   }
@@ -370,7 +370,6 @@ export async function extractAllUsersForNotification(
     logger.info('🏷️ [SPECIAL-MENTION-DEBUG] extractSpecialMentions result', {
       hasChannel: specialMentions.hasChannel,
       hasHere: specialMentions.hasHere,
-      contentSnippet: content.slice(0, 200),
       hasAtChannel: content.includes('@channel'),
       hasBroadcastToken: content.includes('<broadcast:channel>'),
     });
@@ -500,7 +499,7 @@ export async function extractAllUsersForNotificationFromDerived(
         }
       }
     } catch (error) {
-      logger.error(`❌ [MENTION-EXPANSION] Error expanding group @${groupMention.groupName}:`, error);
+      logger.error(`❌ [MENTION-EXPANSION] Error expanding group ${groupMention.groupId}:`, error);
     }
   }
 

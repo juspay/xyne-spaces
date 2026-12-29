@@ -1,15 +1,16 @@
+import { requestPath } from "../lib/request-path.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
+import { encodedTerms, newWriteActionTerms } from "../lib/write-action-terms.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
 import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
-import { internalFetch } from "../lib/safe-fetch.js";
 import { listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
-import { listRunCredential, runTools } from "../lib/data-plane.js";
+import { DataPlaneError, dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
 import { connectionTarget } from "../lib/mcp-connection-relay.js";
 import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -19,23 +20,14 @@ import { resolveConnectorDefinitionForUser, isWriteTool } from "../mcp/connector
 import { orgCredentialsFallBack } from "../lib/connector-availability.js";
 import { userOrgId } from "../lib/connector-visibility.js";
 import { BITBUCKET_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/bitbucket";
+import { BRAIN_BUILD_AGENT_SLUG, isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
+import { answersOnlyItsPerson, BRAIN_READ_REFUSED, isBrainReadTool } from "../lib/brain-answers.js";
 import { GITHUB_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github";
 import { GITHUB_INSIGHTS_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github-insights";
 import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafana";
 import { isConnectorTool, isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
 import { type Citation } from "xyne-claw-shared";
 import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
-import {
-  channelAgentTools,
-  // findNotifyTarget, // Disabled: WhatsApp is off (canNotifyOnWhatsApp).
-  handleChannelAgentTool,
-  isChannelAgentTool,
-  NOTIFY_SERVER_TYPE,
-  NOTIFY_TOOL,
-  NOTIFY_TOOL_NAME,
-  notifyUser,
-} from "../surfaces/messaging/agent-tools.js";
-import { getChannel, isMessagingChannelKey, MESSAGING_CHANNEL_KEYS } from "../surfaces/messaging/plugin.js";
 import { POSTMAN_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/postman";
 import { WEBFETCH_SERVER_TYPE, WEBFETCH_SERVER_NAME, WEBFETCH_TOOLS } from "xyne-claw-shared/mcp/webfetch-tools";
 import { knowledgeBaseDispatch, webfetchDispatch } from "../mcp/in-process-dispatch.js";
@@ -63,12 +55,6 @@ import { callerService, requireRuntime, requireService } from "../lib/service-as
 import { validateWriteAction, validatorCredentials } from "../mcp/validators.js";
 import { KB_TOOLS, KB_TOOL_NAMES } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/tools";
 import { createLogger } from "../logger.js";
-// gateway: off until its JWT key and service URLs move behind the data plane.
-// import { executeTool as executeGatewayTool } from "../mcpgateway/services/execution.js";
-import { GATEWAY_KEY_PREFIX, gatewayToolSelectionKey, parseGatewayCatalogSource } from "../mcpgateway/key-format.js";
-// gateway: off until its JWT key and service URLs move behind the data plane.
-// import { gatewayCatalogSource, parseGatewayToolSelectionKey } from "../mcpgateway/key-format.js";
-// import { requiresGatewayToolApproval } from "../mcpgateway/tool-approval.js";
 import { buildAgentCallProposalFlow, isEmptyToolsSelection, parseToolsConfig, resolveAgentToolsConfig, type AgentToolsConfig } from "xyne-claw-shared";
 import { findUnresolvedConfiguredServers, visibleConnectors, type UnresolvedConfiguredServer } from "../lib/connector-access.js";
 import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.js";
@@ -85,7 +71,8 @@ import {
   type SubagentToolRefs,
 } from "./mcp-agent-tools.js";
 import { keywordQueryWords, listTools, searchToolsWithFallback } from "../services/tool-index/index.js";
-import { botBearer, getAgentBotAuth, spacesBotUrl, type BotRef } from "../lib/spaces-bot.js";
+import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
 import { ownSubagent } from "../acl/policies/runtime.js";
@@ -96,9 +83,6 @@ function sanitizeForLog(value: unknown): string {
   return String(value).replace(/[\r\n]+/g, " ");
 }
 
-const DEFAULT_GATEWAY_TENANT = process.env.ALLOWED_TENANTS?.split(",")
-  .map((tenant) => tenant.trim())
-  .find((tenant) => tenant.length > 0);
 const loggedGlobalServerExclusions = new Set<string>();
 
 // Tools implemented locally by xyne-spaces-app-tools-server.ts (not part of the
@@ -115,12 +99,6 @@ function isStrictAgentToolsEnabled(): boolean {
   return (process.env.MCP_STRICT_AGENT_TOOLS ?? "on").toLowerCase() !== "off";
 }
 
-function resolveGatewayTenantForRequest(): string | null {
-  // Do not trust caller-provided tenant headers for gateway selection.
-  // Gateway tenant context is deployment-scoped for this backend instance.
-  return DEFAULT_GATEWAY_TENANT ?? null;
-}
-
 async function resolveSessionAgentOrgId(userId: string, spacesAppId?: string): Promise<string | undefined> {
   if (spacesAppId) {
     const agent = await prisma.agent.findUnique({ where: { spacesAppId }, select: { orgId: true } });
@@ -128,159 +106,6 @@ async function resolveSessionAgentOrgId(userId: string, spacesAppId?: string): P
   }
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   return user?.orgId;
-}
-
-// gateway: off until its JWT key and service URLs move behind the data plane.
-// type GatewayToolDescriptor = {
-//   name: string;
-//   description: string;
-//   inputSchema: Record<string, unknown>;
-//   method?: string;
-//   requiresApproval?: boolean;
-//   isWriteTool?: boolean;
-// };
-
-// gateway: off until its JWT key and service URLs move behind the data plane.
-// function isRecord(value: unknown): value is Record<string, unknown> {
-//   return typeof value === "object" && value !== null && !Array.isArray(value);
-// }
-
-function parseGatewayServerType(serverType: string): { serviceName: string; backendId?: string } | null {
-  const parsed = parseGatewayCatalogSource(serverType);
-  if (parsed) return { serviceName: parsed.serviceName, backendId: parsed.backendId };
-
-  if (!serverType.startsWith(GATEWAY_KEY_PREFIX)) return null;
-  const raw = serverType.slice(GATEWAY_KEY_PREFIX.length).trim();
-  if (!raw) return null;
-  const parts = raw.split(":");
-  if (parts.length !== 1) return null;
-  const [serviceName] = parts;
-  if (!serviceName) return null;
-  return { serviceName };
-}
-
-// gateway: off until its JWT key and service URLs move behind the data plane.
-// function humaniseGatewayService(serviceName: string): string {
-//   return serviceName
-//     .split(/[-_]/)
-//     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-//     .join(" ");
-// }
-
-// function gatewayDisplayName(serviceName: string, backendId: string): string {
-//   return `${humaniseGatewayService(serviceName)} (${backendId})`;
-// }
-
-// function parseGatewayTools(rawTools: unknown): GatewayToolDescriptor[] {
-//   if (!Array.isArray(rawTools)) return [];
-//   const parsed: GatewayToolDescriptor[] = [];
-//   for (const entry of rawTools) {
-//     if (!isRecord(entry) || typeof entry.name !== "string") continue;
-//     parsed.push({
-//       name: entry.name,
-//       description: typeof entry.description === "string" ? entry.description : "",
-//       inputSchema: isRecord(entry.inputSchema) ? entry.inputSchema : {},
-//       ...(typeof entry.method === "string" ? { method: entry.method.toUpperCase() } : {}),
-//       ...(typeof entry.requiresApproval === "boolean" ? { requiresApproval: entry.requiresApproval } : {}),
-//       ...(typeof entry.isWriteTool === "boolean" ? { isWriteTool: entry.isWriteTool } : {}),
-//     });
-//   }
-//   return parsed;
-// }
-
-// function formatGatewayExecutionError(
-//   execution: { error?: string; errorDetail?: unknown },
-//   serviceName: string,
-//   toolName: string,
-// ): string {
-//   const detail = execution.errorDetail;
-//   if (detail && typeof detail === "object" && !Array.isArray(detail)) {
-//     const record = detail as Record<string, unknown>;
-//     const responseMessage = typeof record.responseMessage === "string" ? record.responseMessage.trim() : "";
-//     if (responseMessage.length > 0) return responseMessage;
-
-//     const message = typeof record.message === "string" ? record.message.trim() : "";
-//     if (message.length > 0) return message;
-
-//     const error = typeof record.error === "string" ? record.error.trim() : "";
-//     if (error.length > 0) return error;
-//   }
-
-//   const directError = typeof execution.error === "string" ? execution.error.trim() : "";
-//   if (directError.length > 0) return directError;
-
-//   return `Gateway execution failed for ${serviceName}/${toolName}`;
-// }
-
-// async function findGatewayToolDescriptor(
-//   tenantUniqueId: string,
-//   serviceName: string,
-//   toolName: string,
-//   backendId?: string,
-// ): Promise<GatewayToolDescriptor | null> {
-//   const rows = await prisma.serviceRegistry.findMany({
-//     where: {
-//       tenantUniqueId,
-//       serviceName,
-//       ...(backendId ? { backendId } : {}),
-//     },
-//     select: { tools: true },
-//   });
-
-//   for (const row of rows) {
-//     const found = parseGatewayTools(row.tools).find((tool) => tool.name === toolName);
-//     if (found) return found;
-//   }
-//   return null;
-// }
-
-type GatewayConfigEntry = { serviceName: string; backendId?: string };
-
-function parseGatewayConfigEntry(entry: unknown): GatewayConfigEntry | null {
-  if (typeof entry !== "string") return null;
-  const trimmed = entry.trim();
-  if (!trimmed) return null;
-
-  const parsed = parseGatewayCatalogSource(trimmed);
-  if (parsed) return { serviceName: parsed.serviceName, backendId: parsed.backendId };
-
-  if (trimmed.startsWith(GATEWAY_KEY_PREFIX)) return null;
-  return { serviceName: trimmed };
-}
-
-function getEnabledGatewayConfigEntries(config: ReturnType<typeof parseToolsConfig>): GatewayConfigEntry[] {
-  return (config?.gateway ?? [])
-    .map(parseGatewayConfigEntry)
-    .filter((entry): entry is GatewayConfigEntry => entry !== null);
-}
-
-function gatewayEntryMatchesBackend(
-  entry: GatewayConfigEntry,
-  serviceName: string,
-  backendId?: string,
-): boolean {
-  if (entry.serviceName !== serviceName) return false;
-  if (!entry.backendId) return true;
-  return backendId === entry.backendId;
-}
-
-function isGatewayToolEnabledInConfig(
-  config: ReturnType<typeof parseToolsConfig>,
-  serviceName: string,
-  toolName: string,
-  backendId?: string,
-): boolean {
-  if (
-    getEnabledGatewayConfigEntries(config).some((entry) =>
-      gatewayEntryMatchesBackend(entry, serviceName, backendId),
-    )
-  ) {
-    return true;
-  }
-  if (!backendId) return false;
-  return (config?.direct ?? []).some(
-    (entry) => entry === toolName || entry === gatewayToolSelectionKey(serviceName, backendId, toolName),
-  );
 }
 
 type SessionAgentToolsContext = {
@@ -373,27 +198,18 @@ async function isToolAllowedForSessionAgent(
   agentOrgId: string | undefined,
   userId: string,
   serverType: string,
-  toolName: string,
 ): Promise<boolean> {
   if (!agentSlug && !spacesAppId) {
     return true;
   }
   const sessionAgent = spacesAppId
-    ? await prisma.agent.findUnique({ where: { spacesAppId }, select: { id: true, config: true } })
+    ? await prisma.agent.findUnique({ where: { spacesAppId }, select: { id: true } })
     : agentSlug && agentOrgId
       ? await prisma.agent.findUnique({
           where: { orgId_slug: { orgId: agentOrgId, slug: agentSlug } },
-          select: { id: true, config: true },
+          select: { id: true },
         })
       : null;
-
-  const gatewayTarget = parseGatewayServerType(serverType);
-  if (gatewayTarget) {
-    const config = parseToolsConfig(
-      (sessionAgent?.config as Record<string, unknown> | null | undefined) ?? undefined,
-    );
-    return isGatewayToolEnabledInConfig(config, gatewayTarget.serviceName, toolName, gatewayTarget.backendId);
-  }
 
   const agentConn = await prisma.agentMcpConnection.findFirst({
     where: {
@@ -415,15 +231,9 @@ async function isToolAllowedForSessionAgent(
   return effective !== null;
 }
 
-async function resolveServerNameForMcpCall(serverType: string, backendId?: string): Promise<string> {
+async function resolveServerNameForMcpCall(serverType: string): Promise<string> {
   if (serverType === WEBFETCH_SERVER_TYPE) return WEBFETCH_SERVER_NAME;
   if (serverType === BUILTIN_SERVER_TYPE) return BUILTIN_SERVER_NAME;
-
-  const gatewayTarget = parseGatewayServerType(serverType);
-  if (gatewayTarget) {
-    const effectiveBackendId = gatewayTarget.backendId ?? backendId;
-    return effectiveBackendId ? `${gatewayTarget.serviceName}/${effectiveBackendId}` : serverType;
-  }
 
   if (serverType === "xyne-spaces") {
     const server = await prisma.mcpServer.findUnique({ where: { type: serverType }, select: { name: true } });
@@ -456,8 +266,10 @@ function hmac(key: string | Buffer, payload: string): string {
   return crypto.createHmac("sha256", key).update(payload).digest("hex");
 }
 
-export function signAction(action: Record<string, unknown>): string {
-  return hmac(CONFIG.actionSigningKey, canonicalActionPayload(action));
+/** `terms` (lib/write-action-terms.ts): signed with the action and carried in the signature. */
+export function signAction(action: Record<string, unknown>, terms = ""): string {
+  const signature = hmac(CONFIG.actionSigningKey, canonicalActionPayload(terms ? { ...action, terms } : action));
+  return terms ? `${signature}.${terms}` : signature;
 }
 
 /** The fields an agent-call proposal card's HMAC covers (minted in postAgentCallProposal, checked by flow-action). */
@@ -517,8 +329,12 @@ function candidateSignatures(action: Record<string, unknown>): string[] {
 }
 
 function matchesAny(action: Record<string, unknown>, signature: string): boolean {
-  const given = Buffer.from(signature, "hex");
-  return candidateSignatures(action).some((candidate) => {
+  const [mac = ""] = signature.split(".");
+  const terms = encodedTerms(signature);
+  // One spelling per signature: a use is remembered by its text.
+  if (!/^[0-9a-f]{64}$/.test(mac) || signature !== (terms ? `${mac}.${terms}` : mac)) return false;
+  const given = Buffer.from(mac, "hex");
+  return candidateSignatures(terms ? { ...action, terms } : action).some((candidate) => {
     const current = Buffer.from(candidate, "hex");
     return current.length === given.length && crypto.timingSafeEqual(current, given);
   });
@@ -620,20 +436,18 @@ async function postAgentCallProposal(
   });
   flow.data = { ...(flow.data ?? {}), orgId: proposer.orgId, ...(proposer.spacesAppId ? { spacesAppId: proposer.spacesAppId } : {}) };
 
-  const postRes = await internalFetch(spacesBotUrl("/chat/postMessage"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await botBearer(proposerBot)}` },
-    body: JSON.stringify({
-      channelId,
-      conversationId,
-      flow,
-      userId: proposerAuth.botUserId,
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!postRes.ok) {
-    const body = await postRes.text().catch(() => "");
-    return `propose-agent-call failed: could not post proposal card (${postRes.status}: ${body.slice(0, 200)})`;
+  try {
+    await spacesBot("chat/postMessage", {
+      body: {
+        channelId,
+        conversationId,
+        flow,
+        userId: proposerAuth.botUserId,
+      },
+      runId: await dataPlaneRunFor(context.sessionId),
+    }, proposerBot);
+  } catch (err) {
+    return `propose-agent-call failed: could not post proposal card (${errMsg(err).slice(0, 200)})`;
   }
 
   return `Proposal card posted for ${target.name}. The user decides now; do NOT call propose-agent-call again for the same task.`;
@@ -680,7 +494,6 @@ async function serverTypesAgentCannotUse(
         serverType,
         serverName,
         knownTools: known.get(entry.serverType) ?? null,
-        parseGatewayServerType,
         subagentRefs: sessionAgentTools.subagentToolRefs,
       });
     const alias = configuredAs.get(entry.serverType);
@@ -717,7 +530,6 @@ function enforceMcpToolsListing(
     const selfFiltered = filterMcpServerToolsForAgentConfig(
       serverTools,
       config,
-      parseGatewayServerType,
       subagentRefs,
       retainedForSubagents,
     );
@@ -727,7 +539,6 @@ function enforceMcpToolsListing(
       ? filterMcpServerToolsForAgentConfig(
           { ...serverTools, serverType: alias, serverName: alias },
           config,
-          parseGatewayServerType,
           subagentRefs,
           retainedForSubagents,
         )
@@ -792,41 +603,8 @@ const CUSTOM_TOOL_INJECTIONS: ReadonlyArray<{
   { match: (t) => t === "github", tools: [...GITHUB_CUSTOM_TOOLS, ...GITHUB_INSIGHTS_TOOLS], createIfMissing: true },
   { match: (t) => t === "postman", tools: POSTMAN_CUSTOM_TOOLS, createIfMissing: false },
   { match: (t) => t === "slack", tools: SLACK_CUSTOM_TOOLS, createIfMissing: true },
-  // Messaging channels (WhatsApp over Baileys, WhatsApp Cloud API, …): fully
-  // virtual — no upstream MCP server, every tool executes in claw-auth against
-  // the account's connection. A getter, not a value: the list depends on the
-  // channel plugin's capabilities, and plugins register at boot, after this
-  // module loads — computed here it saw no plugin, so only the
-  // capability-free send tool was ever offered.
-  ...MESSAGING_CHANNEL_KEYS.map((key) => ({
-    match: (t: string) => t === key,
-    get tools() {
-      return channelAgentTools(key);
-    },
-    createIfMissing: true,
-  })),
-  // "Message me on WhatsApp" for runs that did not start in a chat — granted
-  // per run only when the user can be reached (canNotifyOnWhatsApp below).
-  { match: (t) => t === NOTIFY_SERVER_TYPE, tools: [NOTIFY_TOOL], createIfMissing: true },
   { match: isGrafanaFamilyType, tools: GRAFANA_CUSTOM_TOOLS, createIfMissing: true },
 ];
-
-/**
- * Whether this run gets the WhatsApp notify tool: it did not start in a chat
- * (those reply with the channel's own send tool) and its user has a WhatsApp
- * to be reached on. Shared by the listing, the call gate and start-run's
- * forwarded config, so the three can never disagree.
- *
- * Disabled: WhatsApp is off, so no run gets the notify tool.
- */
-export async function canNotifyOnWhatsApp(
-  _userId: string | undefined,
-  _runCtx: { channelDelivery?: unknown; agentOrgId?: string | null | undefined } | null | undefined,
-): Promise<boolean> {
-  return false;
-  // if (!userId || runCtx?.channelDelivery) return false;
-  // return (await findNotifyTarget(userId, runCtx?.agentOrgId ?? null).catch(() => null)) !== null;
-}
 
 /**
  * Append each injection's custom tools to every matching server in `data`,
@@ -911,23 +689,6 @@ async function loadSlackSurfaceCredentials(
   };
 }
 
-/**
- * Add a tool to the agent's `direct` allowlist for THIS run only.
- *
- * For a tool that never appears in the agent tool picker, so a strict
- * `tools.direct` allowlist would always exclude it.
- *
- * Per-run and in-memory: the stored agent config is untouched, and other
- * runs of the same agent are unaffected.
- */
-function withDirectTool(config: AgentToolsConfig, toolName: string): AgentToolsConfig {
-  const direct = Array.isArray(config.direct)
-    ? config.direct.filter((value): value is string => typeof value === "string")
-    : [];
-  if (direct.includes(toolName)) return config;
-  return { ...config, direct: [...direct, toolName] };
-}
-
 function withSubagent(config: AgentToolsConfig, subagentName: string): AgentToolsConfig {
   const subagents = Array.isArray(config.subagents)
     ? config.subagents.filter((value): value is string => typeof value === "string")
@@ -942,11 +703,10 @@ function withSubagent(config: AgentToolsConfig, subagentName: string): AgentTool
  * override forwarded to claw, so without this a surface-default virtual group
  * is created and then immediately filtered back out.
  */
-export async function withSurfaceDefaultToolsConfig(
+async function withSurfaceDefaultToolsConfig(
   config: AgentToolsConfig | undefined,
   sessionId: string,
   sessionSpacesAppId?: string,
-  sessionUserId?: string,
 ): Promise<AgentToolsConfig | undefined> {
   if (!config) return undefined;
 
@@ -957,9 +717,6 @@ export async function withSurfaceDefaultToolsConfig(
   if (runCtx?.slackDelivery?.surfaceAgentId && runCtx.slackDelivery.teamId) {
     effective = withSubagent(effective, "slack");
   }
-  if (runCtx?.channelDelivery) {
-    effective = withSubagent(effective, runCtx.channelDelivery.channel);
-  }
 
   // Spaces-originated runs already carry the agent's Spaces app/user context in
   // the session and credential fallback. Give those runs the Spaces subagent by
@@ -968,7 +725,7 @@ export async function withSurfaceDefaultToolsConfig(
   // jobs post their result into a Spaces channel, so a scheduled run that
   // carries Spaces app context counts as a Spaces surface too and gets the same
   // default (a non-Spaces scheduled run, lacking that context, does not).
-  const hasSpacesContext = !!runCtx?.spacesAppId && !!runCtx?.spacesAppUserId && !runCtx?.slackDelivery && !runCtx?.channelDelivery;
+  const hasSpacesContext = !!runCtx?.spacesAppId && !!runCtx?.spacesAppUserId && !runCtx?.slackDelivery;
   // The run-context (`getSession`) can come back empty or partial at tool-list
   // time — a Redis miss or a race — and that silently strips a Spaces-app
   // agent's Spaces tools (prod 2026-08-24: agent `xyne` kept only its hand-
@@ -981,7 +738,6 @@ export async function withSurfaceDefaultToolsConfig(
   const sessionIsSpacesApp =
     !!sessionSpacesAppId &&
     !runCtx?.slackDelivery &&
-    !runCtx?.channelDelivery &&
     runCtx?.triggerSource !== "api" &&
     runCtx?.triggerSource !== "chat";
   const isSpacesSurface =
@@ -996,11 +752,6 @@ export async function withSurfaceDefaultToolsConfig(
       log.info(`[mcp/tools] spaces default injected from session spacesAppId (run-context absent) app=${sessionSpacesAppId}`);
     }
     effective = withSubagent(effective, "spaces");
-  }
-
-  // A run that can reach its user on WhatsApp may message them there.
-  if (await canNotifyOnWhatsApp(sessionUserId, runCtx)) {
-    effective = withDirectTool(effective, NOTIFY_TOOL_NAME);
   }
 
   // A run in an SDLC hub gets the SDLC tools; start-run adds the same ones to the config claw filters by.
@@ -1062,8 +813,7 @@ async function loadEffectiveCredentialsWithSpacesFallback(
 
 /**
  * What a run's dispatched call carries: a sealed row by handle (listed in the run's token so
- * the data plane may open it), else the issued or opened credentials. Bitbucket connections
- * without their own baseUrl use this deployment's.
+ * the data plane may open it), else the ones claw-auth issued.
  */
 async function runDispatchCredentials(sessionId: string, serverType: string, effective: EffectiveCredentials): Promise<DispatchCredentials> {
   if (effective.sealed) await listRunCredential(sessionId, effective.sealed.scope);
@@ -1104,7 +854,7 @@ function mcpCallerGate(req: Request, res: Response, next: NextFunction): void {
     next();
     return;
   }
-  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${req.originalUrl ?? req.path}`);
+  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${requestPath(req)}`);
   res.status(403).json({ success: false, error: isCall ? "MCP tool calls go through the data plane" : "Not allowed for this caller" });
 }
 
@@ -1342,18 +1092,6 @@ async function buildMcpResolutionEntries(args: {
     }
   }
 
-  // Messaging-channel runs get their channel's action tools (send, react,
-  // list groups) as a virtual server; execution is local (agent-tools.ts).
-  if (runCtx?.channelDelivery && !entries.some((entry) => entry.serverType === runCtx.channelDelivery?.channel)) {
-    const channel = runCtx.channelDelivery.channel;
-    entries.push({ type: "user", serverType: channel, serverName: getChannel(channel)?.displayName ?? channel, enforcementType: "virtual" });
-    log.info(`[mcp/tools] added virtual ${channel} entry (channel account) for userId=${userId}`);
-  }
-
-  if (await canNotifyOnWhatsApp(userId, runCtx)) {
-    entries.push({ type: "user", serverType: NOTIFY_SERVER_TYPE, serverName: "WhatsApp", enforcementType: "virtual" });
-  }
-
   // A proactivity run uses only what the agent itself was given: drop personal and
   // org-wide fallback connectors, so an unprompted answer never shows more than
   // tagging the agent would. The call route enforces the same (agent-proactivity/).
@@ -1398,7 +1136,10 @@ async function listStoredForRun(
       const target = await connectionTarget(userId, serverType, sealed, agentSlug, instance);
       const listed = (await runTools(sessionId, [{ key: serverType, credential: sealed.scope, ...target }])).get(serverType);
       if (!listed) throw new Error(`${serverType}: the data plane returned no listing`);
-      if (!Array.isArray(listed)) throw new Error(`${serverType}: ${listed.error}`);
+      if (!Array.isArray(listed)) {
+        const message = `${serverType}: ${listed.error}`;
+        throw listed.busy ? new DataPlaneError(429, message) : new Error(message);
+      }
       void recordServerTools(serverType, listed).catch((err: unknown) => log.warn(`[mcp/tools] catalog record failed for ${serverType}:`, err));
       return listed;
     },
@@ -1413,9 +1154,8 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
   const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
   const strictAgentToolsConfig = isStrictAgentToolsEnabled()
-    ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, sessionId, spacesAppId, userId)
+    ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, sessionId, spacesAppId)
     : undefined;
-  const tenantUniqueId = resolveGatewayTenantForRequest();
 
   const { entries, automationAppSwap, runCtx } = await buildMcpResolutionEntries({
     userId,
@@ -1585,7 +1325,6 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
     sessionAgentOrgId,
     sessionAgentTools,
     strictAgentToolsConfig,
-    tenantUniqueId,
   };
 }
 
@@ -1615,94 +1354,7 @@ export async function listSessionMcpTools(run: { userId: string; sessionId: stri
     sessionAgentOrgId,
     sessionAgentTools,
     strictAgentToolsConfig,
-    tenantUniqueId,
   } = await listContextMcpServers({ userId, sessionId: run.sessionId, agentSlug, spacesAppId });
-
-  // gateway: off until its JWT key and service URLs move behind the data plane.
-  // // Add gateway tools selected in the agent config as extra MCP groups.
-  // // This is additive: legacy MCP loading remains unchanged.
-  // if ((agentSlug || spacesAppId) && tenantUniqueId) {
-    // const agent = spacesAppId
-      // ? await prisma.agent.findUnique({ where: { spacesAppId }, select: { config: true } })
-      // : agentSlug && sessionAgentOrgId
-        // ? await prisma.agent.findUnique({
-            // where: { orgId_slug: { orgId: sessionAgentOrgId, slug: agentSlug } },
-            // select: { config: true },
-          // })
-        // : null;
-    // const config = parseToolsConfig(
-      // (agent?.config as Record<string, unknown> | null | undefined) ?? undefined,
-    // );
-    // const selectedGatewayEntries = getEnabledGatewayConfigEntries(config);
-    // const selectedGatewayToolKeys = new Set(
-      // (config?.direct ?? []).filter(
-        // (key): key is string => typeof key === "string" && parseGatewayToolSelectionKey(key) !== null,
-      // ),
-    // );
-    // const selectedGatewayToolTargets = Array.from(selectedGatewayToolKeys)
-      // .map(parseGatewayToolSelectionKey)
-      // .filter(
-        // (target): target is NonNullable<ReturnType<typeof parseGatewayToolSelectionKey>> => target !== null,
-      // );
-    // const selectedGatewayServiceNames = new Set([
-      // ...selectedGatewayEntries.map((entry) => entry.serviceName),
-      // ...selectedGatewayToolTargets.map((target) => target.serviceName),
-    // ]);
-
-    // if (selectedGatewayServiceNames.size > 0) {
-      // const gatewayRows = await prisma.serviceRegistry.findMany({
-        // where: {
-          // tenantUniqueId,
-          // serviceName: { in: Array.from(selectedGatewayServiceNames) },
-        // },
-        // select: {
-          // serviceName: true,
-          // backendId: true,
-          // tools: true,
-        // },
-        // orderBy: [{ serviceName: "asc" }, { backendId: "asc" }],
-      // });
-
-      // for (const row of gatewayRows) {
-        // const serviceEnabled = selectedGatewayEntries.some((entry) =>
-          // gatewayEntryMatchesBackend(entry, row.serviceName, row.backendId),
-        // );
-        // const rowTools = parseGatewayTools(row.tools);
-        // const exposedTools = serviceEnabled
-          // ? rowTools
-          // : rowTools.filter((tool) =>
-              // selectedGatewayToolKeys.has(
-                // gatewayToolSelectionKey(row.serviceName, row.backendId, tool.name),
-              // ),
-            // );
-        // if (exposedTools.length === 0) continue;
-
-        // const tools = exposedTools.map((tool) => ({
-          // name: tool.name,
-          // description: tool.description,
-          // inputSchema: tool.inputSchema,
-          // serviceName: row.serviceName,
-          // backendId: row.backendId,
-          // selectionKey: gatewayToolSelectionKey(row.serviceName, row.backendId, tool.name),
-        // }));
-        // const writeTools = exposedTools
-          // .filter((tool) => requiresGatewayToolApproval(tool))
-          // .map((tool) => tool.name);
-
-        // data.push({
-          // serverType: gatewayCatalogSource(row.serviceName, row.backendId),
-          // // Runtime tool names are derived from serverName in xyne-claw.
-          // // Keep the historical namespace stable (service/backendId) while
-          // // the toolbox catalog presents the friendly "Service (backendId)"
-          // // label to users.
-          // serverName: `${row.serviceName}/${row.backendId}`,
-          // displayName: gatewayDisplayName(row.serviceName, row.backendId),
-          // tools,
-          // writeTools,
-        // });
-      // }
-    // }
-  // }
 
   // Append custom HTTP tools (bitbucket/slack/grafana) to their servers — see
   // CUSTOM_TOOL_INJECTIONS. Slack/grafana surface even when the upstream MCP
@@ -1880,14 +1532,13 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
     const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
     const strictAgentToolsConfig = isStrictAgentToolsEnabled()
-      ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId, userId)
+      ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId)
       : undefined;
-    const { serverType: requestedServerType, tool, params, permission, backendId, subagentId, argsWithheld, needsApproval } = req.body as {
+    const { serverType: requestedServerType, tool, params, permission, subagentId, argsWithheld, needsApproval } = req.body as {
       serverType?: string;
       tool?: string;
       params?: Record<string, unknown>;
       permission?: string;
-      backendId?: string;
       // Set by xyne-claw when the invoking tool belongs to a subagent's
       // palette. Selects a SubagentMcpConnection identity in the resolver.
       subagentId?: string;
@@ -1921,7 +1572,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // never come here. Before the connector and credential checks: it has neither.
     // - All kb-* tools are read-only (writeTools []), so none goes through the approval below.
     // - agentSlug and userId come from the signed session token (require-session-token.ts).
-    // - Every call re-reads what the agent's bot can see in Spaces, so a revoked permission
+    // - Every call re-reads what its caller (the person or the agent's bot) can see in Spaces, so a revoked permission
     //   stops working at once.
     if (serverType === KNOWLEDGE_BASE_SERVER_TYPE) {
       if (!(KB_TOOL_NAMES as readonly string[]).includes(tool)) {
@@ -1932,14 +1583,8 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         res.status(400).json({ success: false, error: "agentSlug is required for KB tools" });
         return;
       }
-      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool);
+      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool, req.params.sessionId);
       res.json({ success: true, data: "error" in dispatch ? { content: dispatch.error, isError: true } : { dispatch } });
-      return;
-    }
-
-    // gateway: off until its JWT key and service URLs move behind the data plane.
-    if (parseGatewayServerType(serverType)) {
-      res.status(400).json({ success: false, error: "Gateway tools are off" });
       return;
     }
 
@@ -1949,6 +1594,18 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const { getSession: getRunSession } = await import("./webhook.js");
     const proactivityCtx = await getRunSession(req.params.sessionId).catch(() => null);
     let callParams = params ?? {};
+    // The brain's build tools write the person's brain without an approval card: only a Brain agent
+    // run may call them (the runtime doesn't offer them to other agents either).
+    if (isBrainBuildTool(tool) && (proactivityCtx?.rootAgentSlug ?? proactivityCtx?.agentSlug) !== BRAIN_BUILD_AGENT_SLUG) {
+      log.warn(`[mcp/call] brain build tool refused outside the Brain agent ${serverType}/${tool} session=${req.params.sessionId}`);
+      res.json({ success: true, data: { content: "Only the Brain agent can build the brain.", isError: true } });
+      return;
+    }
+    if (isBrainReadTool(tool) && !(await answersOnlyItsPerson(req.params.sessionId, proactivityCtx))) {
+      log.info(`[mcp/call] brain read refused where others read the answer ${tool} session=${req.params.sessionId}`);
+      res.json({ success: true, data: { content: BRAIN_READ_REFUSED, isError: true } });
+      return;
+    }
     if (isProactivityRun(proactivityCtx?.triggerSource)) {
       if (withheld) {
         needArgs("proactivity");
@@ -1990,7 +1647,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     }
 
     const callServerName = strictAgentToolsConfig
-      ? await resolveServerNameForMcpCall(serverType, backendId)
+      ? await resolveServerNameForMcpCall(serverType)
       : serverType;
 
     if (
@@ -2000,7 +1657,6 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         serverType,
         callServerName,
         tool,
-        parseGatewayServerType,
         // Connector is the source of record for write tools, so the call gate's
         // open-palette check matches what the listing already showed.
         isWriteTool(await resolveConnectorDefinitionForUser(serverType, userId).catch(() => undefined), tool),
@@ -2010,7 +1666,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       !(
         serverType === "xyne-spaces" &&
         (await backingServerType(serverType, userId, req.params.sessionId, spacesAppId)) === "xyne-spaces-app-tools" &&
-        isMcpToolAllowedByAgentConfig(strictAgentToolsConfig, "xyne-spaces-app-tools", "xyne-spaces-app-tools", tool, parseGatewayServerType)
+        isMcpToolAllowedByAgentConfig(strictAgentToolsConfig, "xyne-spaces-app-tools", "xyne-spaces-app-tools", tool)
       ) &&
       // Custom-subagent escape hatch: tools referenced by the agent's enabled
       // subagent definitions are callable even though the agent's own config
@@ -2021,57 +1677,6 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       !subagentReferencingTool(sessionAgentTools?.subagentToolRefs ?? [], { name: tool })
     ) {
       res.status(403).json({ success: false, error: "MCP tool is not enabled for this agent" });
-      return;
-    }
-
-    // WhatsApp notify — virtual server. The recipient is the session's own
-    // user, never a parameter, and the grant is re-checked here because the
-    // listing is not the authority.
-    if (serverType === NOTIFY_SERVER_TYPE) {
-      const { getSession } = await import("./webhook.js");
-      const notifyCtx = await getSession(req.params.sessionId).catch(() => null);
-      if (tool !== NOTIFY_TOOL_NAME || !(await canNotifyOnWhatsApp(userId, notifyCtx))) {
-        res.status(403).json({ success: false, error: "WhatsApp notifications are not available for this run" });
-        return;
-      }
-      if (withheld) {
-        needArgs("builtin");
-        return;
-      }
-      const text = typeof (params as Record<string, unknown> | undefined)?.["text"] === "string"
-        ? ((params as Record<string, unknown>)["text"] as string).trim()
-        : "";
-      if (!text) {
-        res.json({ success: true, data: { content: JSON.stringify({ ok: false, error: "text is required" }) } });
-        return;
-      }
-      const sent = await notifyUser({ userId, orgId: notifyCtx?.agentOrgId ?? null, text });
-      res.json({ success: true, data: { content: JSON.stringify(sent) } });
-      return;
-    }
-
-    // Messaging-channel action tools — virtual server, no connector / no
-    // credentials; the account's live connection is the credential. Only a run
-    // that ORIGINATED on that channel account may use them (the session ctx
-    // is the authority), and per-account gates decide what the agent may do.
-    if (isMessagingChannelKey(serverType)) {
-      const { getSession } = await import("./webhook.js");
-      const channelCtx = await getSession(req.params.sessionId).catch(() => null);
-      const delivery = channelCtx?.channelDelivery;
-      if (!delivery || delivery.channel !== serverType) {
-        res.status(403).json({ success: false, error: `${serverType} tools are only available to runs started from a ${serverType} account` });
-        return;
-      }
-      if (!isChannelAgentTool(serverType, tool)) {
-        res.status(400).json({ success: false, error: `Unknown ${serverType} tool: ${tool}` });
-        return;
-      }
-      if (withheld) {
-        needArgs("builtin");
-        return;
-      }
-      const content = await handleChannelAgentTool({ target: delivery, tool, params: (params ?? {}) as Record<string, unknown> });
-      res.json({ success: true, data: { content } });
       return;
     }
 
@@ -2124,123 +1729,6 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       return;
     }
 
-    // gateway: off until its JWT key and service URLs move behind the data plane.
-    // // Gateway server handling (gateway:<serviceName>[:<backendId>]) — passes
-    // // calls through to the mcpgateway execution service. Validate agent has
-    // // enabled the service in its config and enforce write-tool approval.
-    // const gatewayTarget = parseGatewayServerType(serverType);
-    // if (gatewayTarget) {
-      // const tenantUniqueId = resolveGatewayTenantForRequest();
-      // if (!tenantUniqueId) {
-        // res.status(400).json({ success: false, error: "Gateway tenant is not configured" });
-        // return;
-      // }
-
-      // if (!agentSlug && !spacesAppId) {
-        // res.status(401).json({ success: false, error: "No agent session" });
-        // return;
-      // }
-
-      // const agent = spacesAppId
-        // ? await prisma.agent.findUnique({ where: { spacesAppId }, select: { config: true } })
-        // : agentSlug && sessionAgentOrgId
-          // ? await prisma.agent.findUnique({
-              // where: { orgId_slug: { orgId: sessionAgentOrgId, slug: agentSlug } },
-              // select: { config: true },
-            // })
-          // : null;
-      // const config = parseToolsConfig((agent?.config as Record<string, unknown> | null | undefined) ?? {});
-
-      // if (backendId && gatewayTarget.backendId && backendId !== gatewayTarget.backendId) {
-        // res.status(400).json({ success: false, error: "backendId conflicts with serverType" });
-        // return;
-      // }
-
-      // const effectiveBackendId = gatewayTarget.backendId ?? backendId;
-      // const gatewayEnabled =
-        // (config &&
-          // isGatewayToolEnabledInConfig(config, gatewayTarget.serviceName, tool, effectiveBackendId)) ||
-        // // Same custom-subagent escape hatch as the strict gate above.
-        // !!subagentReferencingTool(sessionAgentTools?.subagentToolRefs ?? [], { name: tool });
-      // if (!gatewayEnabled) {
-        // res.status(403).json({ success: false, error: "Gateway tool not enabled for this agent" });
-        // return;
-      // }
-
-      // const user = await prisma.user.findUnique({
-        // where: { id: userId },
-        // select: { email: true },
-      // });
-      // if (!user) {
-        // res.status(404).json({ success: false, error: "User not found" });
-        // return;
-      // }
-
-      // const descriptor = await findGatewayToolDescriptor(
-        // tenantUniqueId,
-        // gatewayTarget.serviceName,
-        // tool,
-        // effectiveBackendId,
-      // );
-      // if (!descriptor) {
-        // res
-          // .status(404)
-          // .json({ success: false, error: `Gateway tool not found: ${gatewayTarget.serviceName}/${tool}` });
-        // return;
-      // }
-
-      // const requiresApproval = requiresGatewayToolApproval(descriptor);
-      // const effectivePermission = requiresApproval ? "ask" : (permission ?? "allow");
-
-      // log.info(
-        // `[mcp/call] user=${userId} server=${serverType} tool=${tool} permission=${effectivePermission}${requiresApproval ? " (gateway approval required, forced ask)" : ""}`,
-      // );
-
-      // // Hard deny. Distinct from "ask": there is no approval that unblocks it,
-      // // because there is nobody to ask. Used by unattended runs where a write
-      // // must be impossible rather than merely queued behind a card no human
-      // // will ever click.
-      // if (effectivePermission === "deny") {
-        // log.info(`[mcp/call] denied ${serverType}/${tool} for user=${userId} (permission=deny)`);
-        // res.json({
-          // success: true,
-          // data: {
-            // content: `Blocked: this run is not permitted to call ${tool}. It is running without write access; describe what you would have done instead.`,
-          // },
-        // });
-        // return;
-      // }
-
-      // if (effectivePermission === "ask") {
-        // const action = { serverType, tool, params: params ?? {}, userId };
-        // const signature = signAction(action);
-        // res.json({
-          // success: true,
-          // data: { content: queuedForApproval(tool), pendingAction: { ...action, signature } },
-        // });
-        // return;
-      // }
-
-      // const execution = await executeGatewayTool(tenantUniqueId, user.email, {
-        // serviceName: gatewayTarget.serviceName,
-        // toolName: tool,
-        // arguments: params ?? {},
-        // ...(effectiveBackendId ? { backendId: effectiveBackendId } : {}),
-      // });
-
-      // if (!execution.success) {
-        // const errorMessage = formatGatewayExecutionError(execution, gatewayTarget.serviceName, tool);
-        // res.json({ success: true, data: { content: `Error: ${errorMessage}` } });
-        // return;
-      // }
-
-      // const content =
-        // typeof execution.result === "string" ? execution.result : JSON.stringify(execution.result ?? {});
-
-      // res.json({ success: true, data: { content } });
-      // return;
-    // }
-
     // The agent-config gates above saw the type the runner listed; from here on the call
     // runs against the server that serves it (app-tools for xyne-spaces under the swap).
     serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
@@ -2277,7 +1765,6 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         serverType,
         callServerName,
         tool,
-        parseGatewayServerType,
       ) &&
       !subagentReferencingTool(sessionAgentTools.subagentToolRefs, { name: tool })
     ) {
@@ -2363,7 +1850,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         return;
       }
       const action = writeActionPayload({
-        // The executing server (app-tools under the swap): approved-write runs the action
+        // The executing server (app-tools under the swap): approving the card runs the action
         // by this type, with that server's credentials.
         serverType,
         tool,
@@ -2372,7 +1859,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         subagentId: effective.viaSubagent,
         queuedBy: req.session!.callee ? agentSlug : undefined,
       });
-      const signature = signAction(action);
+      const signature = signAction(action, newWriteActionTerms(req.params.sessionId, canonicalActionPayload(action), effective.sealed && effective.connectionId));
       res.json({
         success: true,
         data: { content: queuedForApproval(tool), pendingAction: { ...action, signature } },
@@ -2482,6 +1969,9 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
     // fresh signature binds whatever the resolver reports below.
     let subagentId = body.subagentId;
     let signedSubagentId: string | undefined;
+    // A re-sign keeps the terms the action was queued with.
+    let terms = "";
+    let connection: string | undefined;
     let queuedBy: string | undefined = req.session!.callee ? req.session!.agentSlug : undefined;
 
     if (body.pendingAction && typeof body.pendingAction === "object") {
@@ -2510,6 +2000,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         res.status(400).json({ success: false, error: "Invalid pendingAction signature" });
         return;
       }
+      terms = encodedTerms(signature);
       subagentId = action.subagentId;
       signedSubagentId = action.subagentId;
       queuedBy = action.queuedBy;
@@ -2539,7 +2030,6 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
       sessionAgentOrgId,
       userId,
       serverType,
-      tool,
     );
     if (!allowedForAgent) {
       log.warn(
@@ -2547,94 +2037,41 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
       );
     }
 
-    // Revalidate gateway actions before issuing a signature.
-    const gatewayTarget = parseGatewayServerType(serverType);
-    if (gatewayTarget) {
-      // gateway: off until its JWT key and service URLs move behind the data plane.
-      // if (!agentSlug && !spacesAppId) {
-        // res.status(401).json({ success: false, error: "No agent session" });
-        // return;
-      // }
-
-      // const agent = spacesAppId
-        // ? await prisma.agent.findUnique({ where: { spacesAppId }, select: { config: true } })
-        // : agentSlug && sessionAgentOrgId
-          // ? await prisma.agent.findUnique({
-              // where: { orgId_slug: { orgId: sessionAgentOrgId, slug: agentSlug } },
-              // select: { config: true },
-            // })
-          // : null;
-      // const config = parseToolsConfig((agent?.config as Record<string, unknown> | null | undefined) ?? {});
-      // if (!isGatewayToolEnabledInConfig(config, gatewayTarget.serviceName, tool, gatewayTarget.backendId)) {
-        // res.status(403).json({ success: false, error: "Gateway tool not enabled for this agent" });
-        // return;
-      // }
-
-      // const tenantUniqueId = resolveGatewayTenantForRequest();
-      // if (!tenantUniqueId) {
-        // res.status(400).json({ success: false, error: "Gateway tenant is not configured" });
-        // return;
-      // }
-
-      // const descriptor = await findGatewayToolDescriptor(
-        // tenantUniqueId,
-        // gatewayTarget.serviceName,
-        // tool,
-        // gatewayTarget.backendId,
-      // );
-      // if (!descriptor) {
-        // res
-          // .status(404)
-          // .json({ success: false, error: `Gateway tool not found: ${gatewayTarget.serviceName}/${tool}` });
-        // return;
-      // }
-      // if (!requiresGatewayToolApproval(descriptor)) {
-        // res
-          // .status(400)
-          // .json({ success: false, error: "Only approval-required gateway actions can be signed" });
-        // return;
-      // }
-      res.status(400).json({ success: false, error: "Gateway tools are off" });
-      return;
+    // Custom in-claw write tools (source `custom:<serverType>` in the
+    // shared registry, e.g. create-skill → serverType "skill") have no
+    // connector definition or credentials — validate against the registry
+    // instead: the tool must exist under that source AND be a write tool.
+    // Their execution side is a dedicated flow-action branch (e.g.
+    // serverType==="skill"), not the MCP runner.
+    const { getAllCustomTools } = await import("xyne-claw-shared");
+    const customWriteTool = getAllCustomTools().find(
+      (ct) => ct.source === `custom:${serverType}` && ct.slug === tool && ct.isWriteTool === true,
+    );
+    if (customWriteTool) {
+      // These are made as the approver's own agents, skills and apps: an agent's own run has nobody to own them.
+      if (isAgentRunUser(userId)) {
+        res.status(400).json({ success: false, error: `${tool} needs a person to approve it as their own, and this run has none.` });
+        return;
+      }
+      // Registry match is the validation; fall through to signing.
+      if (tool === "create-skill") {
+        // Signed with the action, so the approval links the skill to the hub it was proposed in.
+        const sdlcChannelId = await sdlcRunChannelId(req.params.sessionId);
+        if (sdlcChannelId) actionParams = { ...actionParams, sdlcChannelId };
+      }
     } else {
-      // Custom in-claw write tools (source `custom:<serverType>` in the
-      // shared registry, e.g. create-skill → serverType "skill") have no
-      // connector definition or credentials — validate against the registry
-      // instead: the tool must exist under that source AND be a write tool.
-      // Their execution side is a dedicated flow-action branch (e.g.
-      // serverType==="skill"), not the MCP runner.
-      const { getAllCustomTools } = await import("xyne-claw-shared");
-      const customWriteTool = getAllCustomTools().find(
-        (ct) => ct.source === `custom:${serverType}` && ct.slug === tool && ct.isWriteTool === true,
-      );
-      if (customWriteTool) {
-        // These are made as the approver's own agents, skills and apps: an agent's own run has nobody to own them.
-        if (isAgentRunUser(userId)) {
-          res.status(400).json({ success: false, error: `${tool} needs a person to approve it as their own, and this run has none.` });
-          return;
-        }
-        // Registry match is the validation; fall through to signing.
-        if (tool === "create-skill") {
-          // Signed with the action, so the approval links the skill to the hub it was proposed in.
-          const sdlcChannelId = await sdlcRunChannelId(req.params.sessionId);
-          if (sdlcChannelId) actionParams = { ...actionParams, sdlcChannelId };
-        }
-      } else {
-        // Sign for the server that executes the action (app-tools for xyne-spaces under the
-        // swap): approved-write runs it by the signed type, with that server's credentials.
-        serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
-        // Revalidate non-gateway actions before issuing a signature.
-        if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
-          res.status(400).json({ success: false, error: `No adapter for server type: ${serverType}` });
-          return;
-        }
-
-        const definition = await resolveConnectorDefinitionForUser(serverType, userId);
-        if (!isWriteTool(definition, tool)) {
-          res.status(400).json({ success: false, error: "Only write actions can be signed" });
-          return;
-        }
-
+      // Sign for the server that executes the action (app-tools for xyne-spaces under the
+      // swap): approving the card runs it by the signed type, with that server's credentials.
+      serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
+      if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
+        res.status(400).json({ success: false, error: `No adapter for server type: ${serverType}` });
+        return;
+      }
+      const definition = await resolveConnectorDefinitionForUser(serverType, userId);
+      if (!isWriteTool(definition, tool)) {
+        res.status(400).json({ success: false, error: "Only write actions can be signed" });
+        return;
+      }
       const effective = await loadEffectiveCredentialsWithSpacesFallback(
         userId,
         serverType,
@@ -2648,20 +2085,19 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         return;
       }
       if (!body.pendingAction) signedSubagentId = effective.viaSubagent;
-
-        const validationError = await validateWriteAction(serverType, tool, actionParams, {
-          ...validatorCredentials(serverType, effective.credentials),
-          userId,
-        });
-        if (validationError) {
-          res.status(400).json({ success: false, error: validationError });
-          return;
-        }
+      connection = effective.sealed && effective.connectionId;
+      const validationError = await validateWriteAction(serverType, tool, actionParams, {
+        ...validatorCredentials(serverType, effective.credentials),
+        userId,
+      });
+      if (validationError) {
+        res.status(400).json({ success: false, error: validationError });
+        return;
       }
     }
 
     const signedAction = writeActionPayload({ serverType, tool, params: actionParams, userId, subagentId: signedSubagentId, queuedBy });
-    const signedSignature = signAction(signedAction);
+    const signedSignature = signAction(signedAction, terms || newWriteActionTerms(req.params.sessionId, canonicalActionPayload(signedAction), connection));
 
     log.info(`[actions/sign] Signed write action: user=${userId} server=${serverType} tool=${tool}`);
 
@@ -2697,7 +2133,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
     const opts = {
       ...(integrations.length ? { integrations } : {}),
       ...(maxRisk ? { maxRisk } : {}),
-      ...(orgId ? { orgId } : {}),
+      orgId: orgId ?? null,
       limit,
     };
 

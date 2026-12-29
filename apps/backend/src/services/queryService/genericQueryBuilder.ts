@@ -672,13 +672,10 @@ export class GenericQueryBuilder {
     const entities = await model.findMany({
       where,
       select: { id: true },
+      take: MAX_QUERY_LIMIT,
     });
 
-    let entityIds = entities.map((e: any) => e.id);
-    
-    if (entityIds.length > MAX_QUERY_LIMIT) {
-      entityIds = entityIds.slice(0, MAX_QUERY_LIMIT);
-    }
+    const entityIds = entities.map((e: any) => e.id);
     
     if (entityIds.length === 0) {
       // Return 0 for all aggregations
@@ -838,17 +835,14 @@ export class GenericQueryBuilder {
       const systemGroupByFields = groupByFields.filter(f => !f.startsWith('custom.'));
       
       // Single query to get all entity data (fixes double-fetch)
-      let entityData = await model.findMany({
+      const entityData = await model.findMany({
         where,
         select: {
           id: true,
           ...systemGroupByFields.reduce((acc, field) => ({ ...acc, [field]: true }), {}),
         },
+        take: MAX_QUERY_LIMIT,
       });
-
-      if (entityData.length > MAX_QUERY_LIMIT) {
-        entityData = entityData.slice(0, MAX_QUERY_LIMIT);
-      }
 
       if (entityData.length === 0) {
         return {

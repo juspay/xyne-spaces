@@ -5,6 +5,7 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { redisService } from './redisService';
+import { decrypt, encrypt } from './encryptionService';
 import { sendLocalIosPush } from './localIosPush';
 import { getNotificationFcmPayloadTruncated } from '@/services/otel';
 import { Prisma } from '@prisma/client';
@@ -21,6 +22,7 @@ type CachedAccessToken = {
 };
 
 const TOKEN_CACHE_KEY = 'fcm:v1:access_token';
+const TOKEN_CACHE_FORMAT = 'enc1:';
 const TOKEN_LOCK_KEY = 'fcm:v1:access_token:lock';
 const RELEASE_LOCK_SCRIPT = `
 if redis.call('get', KEYS[1]) == ARGV[1] then
@@ -38,7 +40,9 @@ class FcmAccessTokenManager {
   private lockTtlMs = 30_000;
 
   constructor(opts: { redis?: Redis; serviceAccountJson?: Record<string, unknown> }) {
-    this.redis = opts.redis;
+    // The token is shared between pods through Redis only where it can be stored encrypted;
+    // elsewhere each pod keeps its own.
+    this.redis = config.encryptionKey ? opts.redis : undefined;
     this.auth = new GoogleAuth({
       credentials: opts.serviceAccountJson,
       scopes: ['https://www.googleapis.com/auth/firebase.messaging'],
@@ -141,7 +145,8 @@ class FcmAccessTokenManager {
     if (!raw) return undefined;
 
     try {
-      return JSON.parse(raw) as CachedAccessToken;
+      if (!raw.startsWith(TOKEN_CACHE_FORMAT)) return undefined;
+      return JSON.parse(decrypt(raw.slice(TOKEN_CACHE_FORMAT.length))) as CachedAccessToken;
     } catch {
       return undefined;
     }
@@ -155,7 +160,7 @@ class FcmAccessTokenManager {
 
     const now = Math.floor(Date.now() / 1000);
     const ttlSeconds = Math.max(60, token.expiresAt - now + 60);
-    await this.redis.set(TOKEN_CACHE_KEY, JSON.stringify(token), 'EX', ttlSeconds);
+    await this.redis.set(TOKEN_CACHE_KEY, TOKEN_CACHE_FORMAT + encrypt(JSON.stringify(token)), 'EX', ttlSeconds);
   }
 }
 
@@ -213,10 +218,8 @@ type SessionPushTarget = {
 
 class FcmPushService {
   private accessTokenManager?: FcmAccessTokenManager;
-  private accessTokenManagerNew?: FcmAccessTokenManager;
   private redis?: Redis;
   private projectId?: string;
-  private projectIdNew?: string;
   private sendEnabled = false;
 
   constructor() {
@@ -238,17 +241,6 @@ class FcmPushService {
       redis: this.redis,
       serviceAccountJson: serviceAccount,
     });
-
-    this.projectIdNew = config.fcm.projectIdNew || undefined;
-    if (this.projectIdNew) {
-      const serviceAccountNew = this.loadServiceAccountNew();
-      if (serviceAccountNew) {
-        this.accessTokenManagerNew = new FcmAccessTokenManager({
-          redis: this.redis,
-          serviceAccountJson: serviceAccountNew,
-        });
-      }
-    }
 
     this.sendEnabled = true;
     logger.info('FCM push service initialized');
@@ -590,9 +582,8 @@ class FcmPushService {
       return;
     }
 
-    const useNew = platform && shouldUseNewFcmCredentials(platform, appVersion);
-    const manager = useNew ? this.accessTokenManagerNew : this.accessTokenManager;
-    const pid = useNew ? this.projectIdNew : this.projectId;
+    const manager = this.accessTokenManager;
+    const pid = this.projectId;
 
     if (!manager || !pid) {
       throw new Error('FCM access token manager not initialized');
@@ -989,20 +980,6 @@ class FcmPushService {
 
     return undefined;
   }
-
-  private loadServiceAccountNew(): Record<string, unknown> | undefined {
-    try {
-      const base64Json = config.fcm.serviceAccountBase64New;
-      if (base64Json) {
-        const decoded = Buffer.from(base64Json, 'base64').toString('utf8');
-        return JSON.parse(decoded);
-      }
-    } catch (error) {
-      logger.error('Failed to load FCM service account (new)', error);
-    }
-
-    return undefined;
-  }
 }
 
 // FCM/APNs hard ceiling for the `data` payload. We trim proactively at
@@ -1136,23 +1113,6 @@ export function fcmErrorCodeOf(facts: Record<string, { externalId?: string | nul
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function shouldUseNewFcmCredentials(platform: string, appVersion: string | undefined): boolean {
-  if (!appVersion) return false;
-  const target = platform === 'ios' ? '1.0.44' : platform === 'android' ? '1.0.37' : '';
-  if (!target) return false;
-  try {
-    const [major, minor, patch] = appVersion.split('.').map(Number);
-    const [tMajor, tMinor, tPatch] = target.split('.').map(Number);
-    if (major > tMajor) return true;
-    if (major < tMajor) return false;
-    if (minor > tMinor) return true;
-    if (minor < tMinor) return false;
-    return patch >= tPatch;
-  } catch {
-    return false;
-  }
 }
 
 export const fcmPushService = new FcmPushService();

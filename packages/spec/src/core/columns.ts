@@ -12,6 +12,8 @@ import type { z } from 'zod';
  */
 
 const agentToolsMapping = ['specialDescription'] as const;
+/** The Brain's page index: the written text derive passes on to compose (a page's name, title, one-liner, a task's text and ticket, the people it shows). */
+const brainPage = ['pageSlug', 'title', 'oneLiner', 'taskText', 'ownerLabel', 'taskForLabel', 'ticketKey'] as const;
 const call = ['title', 'aiSummary', 'description'] as const;
 const callMessage = ['message'] as const;
 const canvas = ['title'] as const;
@@ -33,6 +35,7 @@ const email = ['subject', 'body'] as const;
 // A source's OAuth tokens: from the token endpoint through the egress gateway, sent out as an Authorization header's
 // parts (opened inside the seal). The rest of `credentials` (expiry, channel ids) stays readable.
 const externalSource = ['accessToken', 'refreshToken'] as const;
+const apps = ['signingSecret'] as const;
 const emailChannelPreference = ['classificationPrompt', 'priorityClassificationPrompt'] as const;
 const emailDraft = ['subject', 'draftContent'] as const;
 const emailSignature = ['content'] as const;
@@ -111,6 +114,8 @@ export const UNREADABLE_ZERO_COLUMNS = {
  */
 export const UNREADABLE_PRISMA_COLUMNS = {
   AgentToolsMapping: agentToolsMapping,
+  Apps: apps,
+  BrainPage: brainPage,
   Call: call,
   CallMessage: callMessage,
   Canvas: canvas,

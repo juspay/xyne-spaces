@@ -7,7 +7,8 @@
  */
 import { BaseTicketType, OrgLLMServiceAccountPurpose, type ClassifiableTicketType } from '@xyne/shared';
 import { replyJsonTextTemplate, type UnreadableString } from '@xyne/spec';
-import { getTitleGeneratorSystemPrompt, buildTitleGeneratorUserPrompt } from './prompts.js';
+import type { UnreadablePart } from '@/services/encryption/egress';
+import { getTitleGeneratorSystemPrompt, buildTitleGeneratorUserPromptParts } from './prompts.js';
 import { AgentsConfig } from '../../agents/config.js';
 import { logLLMCallStart, logLLMError } from '../../agents/agentLogger.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
@@ -27,7 +28,7 @@ export interface TitleGeneratorContext {
 }
 
 export interface TitleGeneratorInput {
-  readonly description: string;
+  readonly description: UnreadablePart;
   readonly maxLength?: number; // Default: 100 characters
 }
 
@@ -64,7 +65,7 @@ export async function generateTitle(
         model: modelName,
         messages: [
           { role: 'system', content: getTitleGeneratorSystemPrompt() },
-          { role: 'user', content: buildTitleGeneratorUserPrompt(input.description, input.maxLength) },
+          { role: 'user', content: buildTitleGeneratorUserPromptParts(input.description, input.maxLength) },
         ],
         workspaceId: context.workspaceId,
         options: { temperature: 0.3, chat_template_kwargs: { enable_thinking: false } },

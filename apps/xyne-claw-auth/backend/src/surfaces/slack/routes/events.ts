@@ -4,7 +4,6 @@
  * the shared Slack run pipeline. Acks inside Slack's 3-second deadline; all
  * heavy work happens after the response is committed.
  */
-import type { Prisma } from "@prisma/client";
 import { errMsg } from "../../../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../../../db.js";
@@ -20,6 +19,7 @@ import {
   resolveSurfaceTenant,
   SurfaceResolverError,
 } from "../../../lib/surface-resolver.js";
+import { slackSignatureHeaders } from "../adapter.js";
 import { agentBotToken, postSlackMessage } from "../delivery.js";
 import { dispatchSlackRun, slackConversationId, type BoundSlackSurfaceAgent } from "../dispatch.js";
 import { resolveSlackUserByEmail } from "../identity.js";
@@ -30,7 +30,6 @@ import { EVENT_DEDUP_TTL_MS, MAX_EVENT_DEDUP_ENTRIES } from "../const.js";
 const log = createLogger("slack-events");
 export const eventsRouter = Router();
 const router = eventsRouter;
-
 
 const seenEvents = new Map<string, number>();
 
@@ -151,8 +150,12 @@ async function processBoundSlackEvent(input: {
  * Slack's ":"-separated ids and "."-form timestamps must be flattened.
  */
 
-// Slack signs every event (checked below with the agent's or the team's signing secret).
-router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Response) => {
+// Slack signs every event (checked in handleEvent with the agent's or the team's signing secret, which it
+// reads as Slack's own caller).
+router.post("/events", guard({ who: ["public"] }), (req: Request, res: Response) =>
+  runAs(servicePrincipal("slack-ingress"), () => handleEvent(req, res)));
+
+async function handleEvent(req: Request, res: Response): Promise<void> {
   let claimedEventKey: string | null = null;
   try {
     const payload = objectPayload(req.body);
@@ -164,31 +167,27 @@ router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Res
     }
 
     if (payload["type"] === "url_verification" && typeof payload["challenge"] === "string") {
-      let verified = false;
-      if (!verified) {
-        const apiAppId = typeof payload["api_app_id"] === "string" ? payload["api_app_id"].trim() : "";
-        const verifyCandidates = async (where: Prisma.SurfaceAgentWhereInput): Promise<boolean> => {
-          const candidates = await prisma.surfaceAgent.findMany({
-            where,
+      // The headers are checked before any secret is looked up.
+      if (!slackSignatureHeaders(req.headers)) {
+        res.status(401).json({ success: false, error: "Unauthorized" });
+        return;
+      }
+      const apiAppId = typeof payload["api_app_id"] === "string" ? payload["api_app_id"].trim() : "";
+      // The one app it is for: named in the body, or by its agent in the URL the manifest gives Slack.
+      const agentId = typeof req.query["agent"] === "string" ? req.query["agent"].trim() : "";
+      const app = apiAppId ? { externalAppId: apiAppId } : agentId ? { agentId } : null;
+      const candidate = app
+        ? await prisma.surfaceAgent.findFirst({
+            where: { ...app, surface: { key: "slack" }, signingSecret: { not: null } },
             select: { signingSecret: true },
-          });
-          for (const candidate of candidates) {
-            if (!candidate.signingSecret) continue;
-            try {
-              const secret = decryptSurfaceSecret(candidate.signingSecret, "Slack signing secret");
-              if (adapter.verifySignature(rawBody, req.headers, secret)) return true;
-            } catch {
-              // A malformed row must not prevent another per-agent secret from matching.
-            }
-          }
-          return false;
-        };
-        verified = await verifyCandidates({
-          signingSecret: { not: null },
-          ...(apiAppId ? { config: { path: ["appId"], equals: apiAppId } } : {}),
-        });
-        if (!verified && apiAppId) {
-          verified = await verifyCandidates({ signingSecret: { not: null } });
+          })
+        : null;
+      let verified = false;
+      if (candidate?.signingSecret) {
+        try {
+          verified = adapter.verifySignature(rawBody, req.headers, decryptSurfaceSecret(candidate.signingSecret, "Slack signing secret"));
+        } catch {
+          verified = false;
         }
       }
       if (!verified) {
@@ -263,13 +262,13 @@ router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Res
     if (surfaceAgent && (event.eventType === "APP_MENTIONED" || event.eventType === "DIRECT_MESSAGE")) {
       // Slack's three-second deadline ends here. Identity auto-link, provider
       // resolution and run dispatch all happen after the response is committed.
-      void runAs(servicePrincipal("slack-ingress"), () => processBoundSlackEvent({
+      void processBoundSlackEvent({
         event,
         surfaceId: tenant.surface.id,
         orgId: tenant.connectedSurface.orgId,
         resolvedUserId: resolved.userId,
         surfaceAgent: surfaceAgent as BoundSlackSurfaceAgent,
-      })).catch(async (error) => {
+      }).catch(async (error) => {
         log.error("[surfaces-slack] asynchronous event dispatch failed", {
           eventId: event.eventId,
           error: errMsg(error),
@@ -311,4 +310,4 @@ router.post("/events", guard({ who: ["public"] }), async (req: Request, res: Res
     log.error("[surfaces-slack] inbound event failed:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
-});
+}

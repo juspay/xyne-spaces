@@ -110,21 +110,18 @@ export class TicketACl extends BaseACL<'tickets'> {
         }
         if (this.ctx.role === 'GUEST') return;
 
-        // Require the assignee to be an active (non-left) user. Intentionally NOT filtered by
-        // users.workspaceId — that column is the user's home workspace, not a tenant boundary,
-        // so a legitimate cross-workspace/guest participant would be wrongly rejected. (Being
-        // assigned does not grant channel access, so an out-of-workspace assignee is a data
-        // concern, not an access one.)
+        // The assignee must be an active (non-left) user of this workspace.
         if (args.assignedTo) {
             const assignee = await tx.run(
                 zql.users
                     .where('id', args.assignedTo as string)
+                    .where('workspaceId', this.ctx.workspaceId)
                     .where('status', UserStatus.ACTIVE)
                     .where('leftAt', 'IS', null)
                     .one()
             );
             if (!assignee) {
-                throw new MutationACLError('Ticket update failed: assignee must be an active user', 'tickets');
+                throw new MutationACLError('Ticket update failed: assignee must be an active user in this workspace', 'tickets');
             }
         }
     }

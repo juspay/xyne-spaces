@@ -64,7 +64,8 @@ export function buildAppFlowMessage(input: {
     input.token === null ? result.data : { ...result.data, data: { ...(result.data.data ?? {}), __xyneFlowToken: input.token } };
   if (input.output === 'json') return JSON.stringify(flowJSON);
   const flowId = input.idFromScreen ? (result.data.screenId ?? input.flowId) : input.flowId;
-  const escapedJSON = JSON.stringify(flowJSON).replace(/"/g, '&quot;');
+  // `&` as a JSON escape: text such as `&amp;` in the flow must not be decoded with the attribute.
+  const escapedJSON = JSON.stringify(flowJSON).replace(/&/g, '\\u0026').replace(/"/g, '&quot;');
   // Inner text = notification/preview fallback (shown when the widget isn't rendered).
   const fallback = encodeHtmlAttr(flowFallbackLabel(flowJSON));
   return `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(input.appId)}" data-flow-id="${encodeHtmlAttr(flowId)}">${fallback}</div>`;

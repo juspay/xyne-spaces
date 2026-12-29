@@ -1,10 +1,9 @@
 import { repositories } from '@/database/repositories';
-import { decrypt } from '@/services/encryptionService';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { readCanvasContent } from '@/utils/canvasContentWriter.js';
 import type { CanvasBlobEnvelope } from '@/services/encryption';
 import { canvasRefToken, newCanvasRefNonce, type CanvasRefs } from '@/utils/canvasRef';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import {
   AppEventType,
@@ -72,8 +71,7 @@ export async function emitCallSummaryReadyToApp(
     // InstalledApps.signingSecret is deprecated — the app-level secret is the
     // one every app-facing signature is built from, same as authenticateApp.
     const app = installedApp ? await repositories.apps.findById(installedApp.appId) : null;
-    const signingSecret = app?.signingSecret ?? null;
-    if (!installedApp?.webhookUrl?.trim() || !signingSecret) {
+        if (!installedApp?.webhookUrl?.trim() || !app?.signingSecret) {
       logger.info(`${TAG} [${callExternalId}] skipped | reason=webhook_not_configured`, { installedAppId });
       return;
     }
@@ -111,7 +109,7 @@ export async function emitCallSummaryReadyToApp(
       timestamp: new Date().toISOString(),
     };
 
-    await sendWebhookNotification(installedApp.webhookUrl, event, decrypt(signingSecret), canvasRefs);
+    await sendWebhookNotification(installedApp.webhookUrl, event, app, canvasRefs);
 
     logger.info(`${TAG} [${callExternalId}] delivered`, {
       installedAppId,

@@ -12,7 +12,9 @@ import {
 } from '@/api/canvas/canvas.controller';
 import { clawReader } from '@/api/clawReader';
 import { ContractError, controller } from '@/framework/api';
+import { AppError } from '@/middleware/errorHandler';
 import { uploadSingle } from '@/middleware/upload';
+import { readClawCanvas, writeClawCanvas } from '@/services/clawCanvasContent';
 
 // ─── Canvases for Claw (/canvas/claw/...) ───────────────────────────────────────
 // The logic is the dashboard's /canvas routes' (api/canvas/canvas.controller): createCanvasFromMarkdown
@@ -149,6 +151,24 @@ export const clawAddCanvasLabels = controller(api.canvas.claw.addLabels, async (
 /** DELETE /canvas/claw/:canvasId/labels */
 export const clawRemoveCanvasLabels = controller(api.canvas.claw.removeLabels, async ({ params, body, user }) =>
   removeCanvasLabelsFor(user, params, body),
+);
+
+/** An AppError as the route's own answer, with its code. */
+const refusal = (error: unknown) =>
+  error instanceof AppError ? new ContractError(error.statusCode, { error: error.message, ...(error.code ? { code: error.code } : {}) }) : error;
+
+/** GET /canvas/claw/:canvasId/content?versionId= */
+export const clawCanvasContent = controller(api.canvas.claw.content, { encryptAnswer: true }, async ({ params, query, user, transitCaller }) =>
+  readClawCanvas(user, params.canvasId, query, transitCaller).catch((error) => {
+    throw refusal(error);
+  }),
+);
+
+/** POST /canvas/claw/:canvasId/write */
+export const clawCanvasWrite = controller(api.canvas.claw.write, { invalidRequest }, async ({ params, body, user }) =>
+  writeClawCanvas(user, params.canvasId, body).catch((error) => {
+    throw refusal(error);
+  }),
 );
 
 /** POST /canvas/claw/:canvasId/mentions */

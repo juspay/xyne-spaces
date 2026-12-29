@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withCallEnv } from "../call-env.js";
 import { callAppTool, appToolsList } from "./app-tools.js";
 import { tools as spacesTools } from "./xyne-spaces-tools.js";
 
@@ -11,9 +12,19 @@ describe("xyne-spaces-app-tools-server", () => {
     expect(await callAppTool("user-send-message", {})).toMatchObject({ isError: true });
   });
 
+  it("sends to a channel named by a plain id only", async () => {
+    const env = { XYNE_SPACES_APP_TOKEN: "t", XYNE_SPACES_URL: "http://spaces.test" };
+    for (const targetChannelId of ["../openDm?x=", "c1/leave", ".."]) {
+      const result = await withCallEnv(env, () => callAppTool("apps-send-message", { content: "hi", targetChannelId }));
+      expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("must be a channel ID") }] });
+    }
+  });
+
   it("marks the tools whose handlers require a human session as userOnly", () => {
     const userOnly = spacesTools.filter((t) => t.userOnly).map((t) => t.name).sort();
     expect(userOnly).toEqual([
+      // The workflow tools stay out of the bot's server: /api/workflows-v2/claw refuses an app that is not a Claw agent.
+      ...spacesTools.map((t) => t.name).filter((n) => /^spaces-(workflows-|workflow-(?!stats$)|flow-)/.test(n)),
       ...["agents", "create", "get", "run", "runs", "schema", "submit", "update", "validate", "variables", "versions", "webhook", "webhook-issue"].map(
         (t) => `spaces-automation-${t}`,
       ),
@@ -24,7 +35,7 @@ describe("xyne-spaces-app-tools-server", () => {
       "spaces-update-ticket",
       "spaces-upload-to-kb",
       "user-send-message",
-    ]);
+    ].sort());
   });
 
   it("keeps every appHandler-bearing tool available in app mode", () => {

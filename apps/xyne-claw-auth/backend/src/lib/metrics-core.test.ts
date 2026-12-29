@@ -65,7 +65,7 @@ describe("SQL expressions", () => {
 
   it("WALL_MS and TRIGGER_GROUP render their expressions", () => {
     expect(WALL_MS("a").text).toBe('(EXTRACT(EPOCH FROM (a."completedAt" - a."startedAt")) * 1000)');
-    for (const part of [`'spaces', 'chat', 'app') THEN 'user'`, `'heartbeat', 'reflex') THEN 'awakened'`, `'whatsapp-cloud') THEN 'messaging'`, "ELSE 'other' END"]) expect(TRIGGER_GROUP().text).toContain(part);
+    for (const part of [`'spaces', 'chat', 'app') THEN 'user'`, `'heartbeat', 'reflex') THEN 'awakened'`, `'slack') THEN 'messaging'`, "ELSE 'other' END"]) expect(TRIGGER_GROUP().text).toContain(part);
   });
 
   it("agentPredicate emits equality for one agent, a bound IN for several, nothing for none", () => {

@@ -1,12 +1,12 @@
 /**
  * sandbox-pw__* tools — Playwright MCP wrapped to drive a chromium running
- * INSIDE the user's sandbox pod (via sandbox-router-test → CDP forwarder).
+ * INSIDE the user's sandbox pod, where the Playwright MCP server runs too.
  *
  * Each tool is shaped as a custom:sandbox tool so it bundles into the
  * existing sandbox subagent's palette (see SUBAGENT_DEFINITIONS in
  * subagents/definitions.ts and the buildSubagentTools logic in
  * xyne-claw/src/subagent-tools.ts). At execute() time the tool resolves
- * the per-conversation MCP child (xyne-claw-shared/src/tools/sandbox-pw/client.ts)
+ * the per-conversation MCP client (xyne-claw-shared/src/tools/sandbox-pw/client.ts)
  * and forwards the call.
  *
  * The tool catalog is hardcoded against @playwright/mcp's public surface.
@@ -18,101 +18,34 @@
  * version upgrades.
  */
 
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+import type { ToolDefinition, ToolExecutionContext } from "../types.js";
+import { redactSecrets } from "../sandbox/redact.js";
+import { refusedAddress } from "../browser-address.js";
+import { getSandboxPwClient, evictSandboxPwClient } from "./client.js";
+import { buildSandboxStoreKey, SANDBOX_CONFIG_SCHEMA, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
 
-import type { ToolDefinition } from "../types.js";
-import { getOrSpawnSandboxPwClient, evictSandboxPwClient } from "./client.js";
-import { buildSandboxStoreKey, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
-
-import { createLogger } from "../../logger.js";
-const log = createLogger("tools");
-
-// playwright-mcp writes screenshots / page snapshots into a `.playwright-mcp/`
-// directory inside its cwd (we spawn it with cwd=/tmp). The MCP response is
-// markdown text that references the file by relative path, NOT an inline
-// image content block. To surface the screenshot to the LLM/user, we
-// detect those references in the response, read the file from claw's
-// filesystem, and append it as an ATTACHMENT marker (which xyne-claw
-// recognizes and propagates to the user as an attachment).
-const PLAYWRIGHT_MCP_CWD = "/tmp";
-const ATTACHMENT_RE = /\.playwright-mcp\/([A-Za-z0-9._-]+\.(?:png|jpg|jpeg|gif|webp|pdf))/g;
-const MIME_BY_EXT: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
-  gif: "image/gif", webp: "image/webp", pdf: "application/pdf",
-};
-
-async function inlinePlaywrightAttachments(text: string): Promise<string> {
-  const matches = new Set<string>();
-  for (const m of text.matchAll(ATTACHMENT_RE)) {
-    if (m[1]) matches.add(m[1]);
-  }
-  if (matches.size === 0) {
-    // Tool text didn't reference any .playwright-mcp/ file at all — nothing to inline.
-    // This is normal for non-screenshot tools (browser_click, browser_type, etc.).
-    return text;
-  }
-  // Pick the FIRST file we can read. xyne-claw's ATTACHMENT_RE
-  // (xyne-claw/src/custom-tools.ts:29) is anchored with ^ and $ so the
-  // marker has to be at the start of the result and there can be exactly
-  // one. base64 must be one line; anything after the first newline that
-  // follows the base64 is the tool's text result.
-  let chosen: { file: string; base64: string; mime: string } | null = null;
-  const failures: string[] = [];
-  for (const file of matches) {
-    try {
-      const buf = await readFile(path.join(PLAYWRIGHT_MCP_CWD, ".playwright-mcp", file));
-      const ext = (file.split(".").pop() ?? "png").toLowerCase();
-      const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
-      chosen = { file, base64: buf.toString("base64"), mime };
-      log.info(`[sandbox-pw] inlined ${file} (${buf.length} bytes, ${mime})`);
-      break;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      failures.push(`${file}: ${msg}`);
-      log.warn(`[sandbox-pw] failed to inline attachment ${file}: ${msg}`);
-    }
-  }
-  if (!chosen) {
-    // None of the referenced files were readable from claw's filesystem. This
-    // happens when the file lives in the sandbox VM only (different fs mount)
-    // or playwright-mcp cleaned it up before we got there. The text result
-    // still flows through; only the inline image bytes are lost.
-    log.info(
-      `[sandbox-pw] no inline attachment for ${matches.size} referenced file(s) ` +
-      `(text still returned). Files: [${[...matches].join(", ")}]. Read failures: [${failures.join(" | ")}]`,
-    );
-    return text;
-  }
-  // Rewrite all path references in the body text so the LLM doesn't try
-  // to access them inside the sandbox VM.
-  let rewritten = text;
-  for (const file of matches) {
-    const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    rewritten = rewritten.replace(
-      new RegExp(`\\[([^\\]]*)\\]\\(\\.playwright-mcp/${escaped}\\)`, "g"),
-      `$1 (auto-attached as ${file} — already delivered to user; do NOT cat/cp/ls this path inside the sandbox, the file lives in claw's filesystem only)`,
-    );
-    rewritten = rewritten.replace(
-      new RegExp(`\\.playwright-mcp/${escaped}`, "g"),
-      `(attached as ${file})`,
-    );
-  }
-  // Marker FIRST, then base64 on its own line, then the (rewritten) tool
-  // text. This matches xyne-claw's regex exactly so the chat UI surfaces
-  // the image as an attachment instead of leaving the marker in the
-  // response text.
-  return `[ATTACHMENT:${chosen.file}:${chosen.mime}]\n${chosen.base64}\n${rewritten}`;
+/** The arguments as @playwright/mcp names them: an element is its `target`. Only a screenshot
+ *  without a file name comes back as an image. */
+function upstreamArguments({ ref, filename: _filename, ...rest }: Record<string, unknown>): Record<string, unknown> {
+  return ref === undefined ? rest : { ...rest, target: ref };
 }
 
-export const SANDBOX_PW_CONFIG_SCHEMA = {
-  SANDBOX_PW_ROUTER_URL: {
-    label: "Sandbox Playwright Router URL",
-    default: "http://sandbox-router-test-svc:8080",
-    required: false,
-    placeholder: "http://sandbox-router-test-svc:8080",
-  },
-};
+interface ContentBlock { type: string; text?: string; data?: string; mimeType?: string }
+
+/**
+ * The call's own image first, in the marker xyne-claw reads (custom-tools.ts ATTACHMENT_RE),
+ * then its text. A page's text can't carry a marker of its own.
+ */
+function toolResult(content: ContentBlock[], upstreamName: string): string {
+  const text = redactSecrets(content
+    .flatMap((c) => (c.type === "text" && typeof c.text === "string" ? [c.text] : []))
+    .join("\n"))
+    .replace(/\[(ATTACHMENT|INSPECT):/g, "[$1 ");
+  const image = content.find((c) => c.type === "image" && typeof c.data === "string");
+  if (!image) return text || "(no result)";
+  const mime = image.mimeType ?? "image/png";
+  return `[ATTACHMENT:${upstreamName}-${Date.now()}.${mime.split("/").pop()}:${mime}]\n${image.data}\n${text}`;
+}
 
 interface PwToolSpec {
   slug: string;
@@ -131,7 +64,7 @@ const PW_TOOLS: PwToolSpec[] = [
     description:
       "Navigate the sandbox-internal browser to a URL. Use http://localhost:5173 " +
       "to drive the dashboard or http://localhost:3001 for the backend. " +
-      "Returns the page snapshot (ARIA tree) after navigation completes.",
+      "Returns the page's URL and title; call sandbox-pw-snapshot to see what is on it.",
     parameters: {
       url: { type: "string", description: "Target URL — typically http://localhost:5173 or http://localhost:3001 inside the sandbox." },
     },
@@ -259,6 +192,8 @@ const STALE_PATTERNS = [
   /ECONNREFUSED/i,
   /ECONNRESET/i,
   /HTTP request failed/i,
+  /Streamable HTTP error/i, // the server restarted, or ended our session
+  /fetch failed/i,
   /Target page, context or browser has been closed/i,
 ];
 
@@ -268,99 +203,86 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
     name: spec.name,
     description: spec.description,
     source: "custom:sandbox",
-    configSchema: SANDBOX_PW_CONFIG_SCHEMA,
+    configSchema: SANDBOX_CONFIG_SCHEMA,
     inputSchema: {
       type: "object",
       properties: spec.parameters,
       required: spec.required ?? [],
     },
 
-    async execute(params, context) {
-      if (!context) return "Error: No execution context available.";
-      const conversationId = context.meta?.["conversationId"];
-      if (!conversationId) return "Error: No conversationId in context.";
-      const storeKey = buildSandboxStoreKey(
-        context.meta?.["userId"],
-        sandboxConversationIdFromMeta(context.meta) ?? conversationId,
-        context.meta?.["agentSlug"],
-      );
-      if (!storeKey) return "Error: No userId/conversationId in context.";
-
-      // URL validation for navigate. Common upstream bug: chat UI renders a
-      // markdown link as visible text "Open link" / similar, parent agent
-      // extracts the visible text and passes it as the URL. Catch malformed
-      // URLs here so the LLM gets a clear hint instead of an
-      // "ERR_NAME_NOT_RESOLVED" / DNS error 30s later from chromium.
-      if (spec.upstreamName === "browser_navigate") {
-        const raw = (params as Record<string, unknown>)?.["url"];
-        if (typeof raw !== "string" || raw.trim() === "") {
-          return "Error: missing or empty `url` parameter for sandbox-pw-navigate.";
-        }
-        const url = raw.trim();
-        // Reject URLs that look like UI placeholders ("Open link", "click here", etc.)
-        // or are missing a scheme, or have whitespace inside the URL itself.
-        try {
-          const parsed = new URL(url);
-          if (!["http:", "https:"].includes(parsed.protocol)) {
-            return `Error: unsupported URL scheme '${parsed.protocol}'. Use http:// or https://. Got: ${url}`;
-          }
-          // /\s/ catches the "Open link" / "Open%20link"-after-scheme cases.
-          if (/\s/.test(parsed.hostname) || parsed.hostname.includes("%20")) {
-            return `Error: malformed hostname '${parsed.hostname}' in URL '${url}'. Looks like a UI placeholder ("Open link" etc.) was passed instead of an actual URL. Ask the user for the literal URL (e.g. http://localhost:5173).`;
-          }
-          // Catch the specific "https://https//..." double-scheme cookie.
-          if (/^https?:\/\/https?[:/]/i.test(url)) {
-            return `Error: URL has duplicated scheme: '${url}'. Pass a single http://... or https://... URL.`;
-          }
-        } catch {
-          return `Error: '${url}' is not a valid URL. Pass a literal URL like http://localhost:5173, not visible link text.`;
-        }
-      }
-
-      const routerUrl =
-        context.config["SANDBOX_PW_ROUTER_URL"] ??
-        SANDBOX_PW_CONFIG_SCHEMA.SANDBOX_PW_ROUTER_URL.default;
-
-      const got = await getOrSpawnSandboxPwClient(storeKey, routerUrl);
-      if (!got.ok) return `Error: ${got.error}`;
-
-      try {
-        const result = await got.client.callTool({
-          name: spec.upstreamName,
-          arguments: (params ?? {}) as Record<string, unknown>,
-        });
-        const content = (result.content ?? []) as Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
-
-        // Translate MCP content blocks back into our string-result contract.
-        // - text blocks: concatenated.
-        // - image blocks: emit ATTACHMENT marker (xyne-claw recognizes it
-        //   as a base64 attachment and surfaces it as an image to the LLM).
-        const parts: string[] = [];
-        for (const c of content) {
-          if (c.type === "text" && typeof c.text === "string") {
-            parts.push(c.text);
-          } else if ((c.type === "image" || c.type === "resource") && typeof c.data === "string") {
-            const ext = (c.mimeType ?? "image/png").split("/").pop() ?? "png";
-            parts.push(`[ATTACHMENT:browser-${spec.upstreamName}.${ext}:${c.mimeType ?? "image/png"}]\n${c.data}`);
-          }
-        }
-        const text = parts.join("\n") || "(no result)";
-        // playwright-mcp doesn't return image content blocks for screenshot
-        // tools — it writes the file to .playwright-mcp/ in its cwd and
-        // references it from a markdown link in the text response. We read
-        // those files from claw's filesystem (cwd=/tmp from client.ts) and
-        // inline them as ATTACHMENT so the user sees the actual image.
-        return await inlinePlaywrightAttachments(text);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (STALE_PATTERNS.some((re) => re.test(msg))) {
-          evictSandboxPwClient(storeKey);
-          return `Error: sandbox-pw client died (${msg}). Re-run sandbox-repo-setup if the sandbox was replaced; otherwise retry this tool to respawn the MCP child.`;
-        }
-        return `Error: ${msg}`;
-      }
-    },
+    execute: (params, context) => callPw(spec, params, context),
   };
 }
+
+/** `addressChecked`: the caller had `refusedAddress` check this address. */
+async function callPw(spec: PwToolSpec, params: Record<string, unknown>, context: ToolExecutionContext | undefined, addressChecked = false): Promise<string> {
+  if (!context) return "Error: No execution context available.";
+  const conversationId = context.meta?.["conversationId"];
+  if (!conversationId) return "Error: No conversationId in context.";
+  const storeKey = buildSandboxStoreKey(
+    context.meta?.["userId"],
+    sandboxConversationIdFromMeta(context.meta) ?? conversationId,
+    context.meta?.["agentSlug"],
+  );
+  if (!storeKey) return "Error: No userId/conversationId in context.";
+
+  // URL validation for navigate. Common upstream bug: chat UI renders a
+  // markdown link as visible text "Open link" / similar, parent agent
+  // extracts the visible text and passes it as the URL. Catch malformed
+  // URLs here so the LLM gets a clear hint instead of an
+  // "ERR_NAME_NOT_RESOLVED" / DNS error 30s later from chromium.
+  if (spec.upstreamName === "browser_navigate") {
+    const raw = (params as Record<string, unknown>)?.["url"];
+    if (typeof raw !== "string" || raw.trim() === "") {
+      return "Error: missing or empty `url` parameter for sandbox-pw-navigate.";
+    }
+    const url = raw.trim();
+    // Reject URLs that look like UI placeholders ("Open link", "click here", etc.)
+    // or are missing a scheme, or have whitespace inside the URL itself.
+    try {
+      const parsed = new URL(url);
+      if (!["http:", "https:"].includes(parsed.protocol)) {
+        return `Error: unsupported URL scheme '${parsed.protocol}'. Use http:// or https://. Got: ${url}`;
+      }
+      // /\s/ catches the "Open link" / "Open%20link"-after-scheme cases.
+      if (/\s/.test(parsed.hostname) || parsed.hostname.includes("%20")) {
+        return `Error: malformed hostname '${parsed.hostname}' in URL '${url}'. Looks like a UI placeholder ("Open link" etc.) was passed instead of an actual URL. Ask the user for the literal URL (e.g. http://localhost:5173).`;
+      }
+      // Catch the specific "https://https//..." double-scheme cookie.
+      if (/^https?:\/\/https?[:/]/i.test(url)) {
+        return `Error: URL has duplicated scheme: '${url}'. Pass a single http://... or https://... URL.`;
+      }
+    } catch {
+      return `Error: '${url}' is not a valid URL. Pass a literal URL like http://localhost:5173, not visible link text.`;
+    }
+    const refusal = addressChecked ? null : await refusedAddress(url, context);
+    if (refusal) return refusal;
+  }
+
+  const got = await getSandboxPwClient(storeKey, context, spec.upstreamName);
+  if (!got.ok) return got.error.startsWith("Error:") ? got.error : `Error: ${got.error}`;
+
+  const ended = got.session.callStarted();
+  try {
+    const result = await got.client.callTool({
+      name: spec.upstreamName,
+      arguments: upstreamArguments((params ?? {}) as Record<string, unknown>),
+    });
+    return toolResult((result.content ?? []) as ContentBlock[], spec.upstreamName);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (STALE_PATTERNS.some((re) => re.test(msg))) {
+      evictSandboxPwClient(storeKey, got.session.id);
+      return `Error: lost the browser connection (${msg}). Re-run sandbox-repo-setup if the sandbox was replaced; otherwise retry this tool.`;
+    }
+    return `Error: ${msg}`;
+  } finally {
+    ended();
+  }
+}
+
+/** Open `url`, which `refusedAddress` let through, in the sandbox's browser. */
+export const openCheckedAddress = (url: string, context: ToolExecutionContext | undefined): Promise<string> =>
+  callPw(PW_TOOLS.find((t) => t.slug === "sandbox-pw-navigate")!, { url }, context, true);
 
 export const SANDBOX_PW_TOOLS: ToolDefinition[] = PW_TOOLS.map(makeSandboxPwTool);

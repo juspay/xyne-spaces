@@ -1,3 +1,4 @@
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import type { WorkspaceItem, WorkspaceItemSource } from './itemDescriptor';
 
 /**
@@ -25,6 +26,10 @@ export interface ItemComment {
   /** Written by a run rather than a person. */
   byAgent?: boolean;
 }
+
+/** A comment's text as shown: one this browser couldn't open stays a marker. */
+export const commentText = (text: string): string =>
+  hasAnyMarker(text) ? 'Encrypted comment' : text;
 
 export interface NewItemComment {
   body: string;

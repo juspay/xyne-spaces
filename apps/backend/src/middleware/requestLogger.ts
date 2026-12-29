@@ -15,7 +15,6 @@ export const requestLogger = (req: CustomRequest, res: Response, next: NextFunct
     requestId: (req.headers['x-request-id'] as string) || uuidv4(),
     zeroClientId: (req.headers['x-client-id'] as string) || undefined,
     zeroClientGroupId: (req.headers['x-zero-client-group-id'] as string) || req.get('x-zero-client-group-id') || undefined,
-    emailId: req.headers['x-user-email'] as string,
     clientSessionId: deviceId || legacyClientSessionId,
     appVersion: (req.headers['x-app-version'] as string) || undefined,
   };
@@ -35,8 +34,6 @@ export const requestLogger = (req: CustomRequest, res: Response, next: NextFunct
       clientPlatform: (req.headers['x-platform'] as string) || undefined,
       deviceIdPresent: !!deviceId,
       legacyClientSessionIdPresent: !!legacyClientSessionId,
-      // Temporary: confirm the Istio sidecar forwards x-forwarded-client-cert to the app.
-      xfcc: (req.headers['x-forwarded-client-cert'] as string) || null,
     });
 
     res.on('finish', () => {

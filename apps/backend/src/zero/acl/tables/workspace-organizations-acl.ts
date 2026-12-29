@@ -1,9 +1,10 @@
 import type { DeleteID, InsertValue, Transaction, UpdateValue } from '@rocicorp/zero';
-import { Schema, WorkspaceRole } from '@xyne/shared';
+import { OrgRole, Schema, WorkspaceRole } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { verifyWorkspaceAdminOrOwnerFromContext } from '../core/admin-access';
 import { assertGuestWriteBlocked } from '../core/guest-access';
+import { zql } from '../../queries';
 
 /**
  * Workspace Organizations ACL
@@ -12,7 +13,7 @@ import { assertGuestWriteBlocked } from '../core/guest-access';
  */
 export class WorkspaceOrganizationsACL extends BaseACL<'workspace_organizations'> {
 
-  async canInsert(args: InsertValue<TableSchema<'workspace_organizations'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canInsert(args: InsertValue<TableSchema<'workspace_organizations'>>, tx: Transaction<Schema>): Promise<void> {
     if (this.ctx.role === WorkspaceRole.COMMUNITY_MEMBER) {
       throw new MutationACLError('Workspace organization insert failed: community members cannot link workspaces to organizations', 'workspace_organizations');
     }
@@ -25,6 +26,21 @@ export class WorkspaceOrganizationsACL extends BaseACL<'workspace_organizations'
     // Ensure the row belongs to the caller's workspace.
     if (args.workspaceId !== this.ctx.workspaceId) {
       throw new MutationACLError('Workspace organization insert failed: workspace ID mismatch', 'workspace_organizations');
+    }
+
+    // The caller must run the org being linked: an active ADMIN/OWNER member of it, or its
+    // creator (org.create links the new org before its membership row exists).
+    const membership = await tx.run(
+      zql.org_members
+        .where('memberId', this.ctx.memberId)
+        .where('orgId', args.orgId)
+        .where('leftAt', 'IS', null)
+        .one()
+    );
+    if (membership && (membership.role === OrgRole.ADMIN || membership.role === OrgRole.OWNER)) return;
+    const org = await tx.run(zql.organizations.where('orgId', args.orgId).one());
+    if (!org || org.createdBy !== this.ctx.userID) {
+      throw new MutationACLError('Workspace organization insert failed: only an admin or owner of the organization can link it', 'workspace_organizations');
     }
   }
 

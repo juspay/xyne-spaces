@@ -162,6 +162,9 @@ export async function clearBrowserTabsData(): Promise<void> {
  */
 const XYNE_SPACES_PARTITION = 'persist:xyne-spaces';
 
+/** Where Spaces' sign-in cookies are sent (the backend's accessTokenService.ts). */
+const SIGN_IN_PATHS = ['/', '/api', '/zero', '/claw/api'];
+
 /**
  * Copies the main-app auth cookies for a given Xyne origin from the default
  * session into the `persist:xyne-spaces` partition. This is what lets a Xyne
@@ -185,7 +188,9 @@ export async function syncXyneCookiesToBrowserPanel(xyneUrl: string): Promise<vo
   try {
     const src = session.defaultSession;
     const dst = session.fromPartition(XYNE_SPACES_PARTITION);
-    const cookies = await src.cookies.get({ url: origin });
+    // A url matches only the cookies sent to its path; the sign-in cookies are kept to these.
+    const found = await Promise.all(SIGN_IN_PATHS.map((path) => src.cookies.get({ url: origin + path })));
+    const cookies = [...new Map(found.flat().map((c) => [`${c.name} ${c.domain} ${c.path}`, c])).values()];
     await Promise.all(
       cookies.map((cookie) =>
         dst.cookies

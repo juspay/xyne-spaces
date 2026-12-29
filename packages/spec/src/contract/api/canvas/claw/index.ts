@@ -56,6 +56,12 @@ const canvasRow = z.object({
   content: z.unknown().optional(),
 });
 
+/** An SDLC edit: the caller is checked by the SDLC rules, and the artifact or wiki records are kept. */
+const sdlcScope = z.union([
+  z.object({ artifact: z.literal(true) }),
+  z.object({ wiki: z.object({ channelId: z.string().min(1), repoId: z.string().optional(), generationCommit: z.string().optional() }) }),
+]);
+
 /** `/canvas/claw`. Key order is the mount order: the literal paths before `/:canvasId/...`. */
 export const claw = route('/claw', {
   /**
@@ -161,9 +167,43 @@ export const claw = route('/claw', {
     body: z.object({ labelIds: z.unknown().optional() }),
     response: z.object({ success: z.literal(true) }),
   },
+  /** The canvas, or one version of it, as markdown; a keyed canvas's is sealed to the caller's Claw key. */
+  content: {
+    method: 'GET',
+    path: '/:canvasId/content',
+    params: canvasId,
+    // `try` does nothing: a retry's own URL, since a tool call's record answers a repeated GET.
+    query: z.object({ versionId: z.string().optional(), try: z.string().optional() }),
+    response: z.object({ id: z.string(), title: unreadableString(), url: z.string(), markdown: z.string(), rev: z.number() }),
+  },
+  /**
+   * Replaces the canvas's text, for a caller who can edit it. `markdown` is sealed; a canvas with no
+   * key answers 409 CANVAS_NOT_KEYED and takes `plainMarkdown`. `baseRev`: only if the canvas is still at it.
+   */
+  write: {
+    method: 'POST',
+    path: '/:canvasId/write',
+    params: canvasId,
+    body: z.object({
+      markdown: unreadableString().optional(),
+      plainMarkdown: z.string().optional(),
+      title: unreadableString().optional(),
+      baseRev: z.number().int().min(0).optional(),
+      sdlc: sdlcScope.optional(),
+    }),
+    sourceToDerived: { markdown: {}, title: {} },
+    response: z.object({
+      id: z.string(),
+      title: unreadableString(),
+      url: z.string(),
+      artifact: z.object({ canvasId: z.string(), viewAccessId: z.string().optional(), url: z.string() }).optional(),
+      /** false: the live doc has the edit, the row does not yet. */
+      persisted: z.boolean().optional(),
+    }),
+  },
   /**
    * One mention's notifications. Body `{ mentionType: 'user' | 'group', mentionId, blockId,
-   * commentThreadId?, canvasTitle?, mentionContext?: 'canvas' | 'comment', slackUrl? }`, checked
+   * commentThreadId?, mentionContext?: 'canvas' | 'comment', slackUrl? }`, checked
    * by the backend, which answers its own 400.
    */
   mentions: {
@@ -175,7 +215,6 @@ export const claw = route('/claw', {
       mentionId: z.unknown().optional(),
       blockId: z.unknown().optional(),
       commentThreadId: z.unknown().optional(),
-      canvasTitle: z.unknown().optional(),
       mentionContext: z.unknown().optional(),
       slackUrl: z.unknown().optional(),
     }),

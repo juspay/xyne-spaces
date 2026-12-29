@@ -283,6 +283,10 @@ AWS_SECRET_ACCESS_KEY:
 REDIS_HOST: {{ include "xyne-root.redisHost" .root | quote }}
 REDIS_PORT: {{ $r.port | default 6379 | toString | quote }}
 REDIS_TLS: {{ ternary "true" "false" ($r.tls | default false) | quote }}
+REDIS_IAM_AUTH: {{ ternary "true" "false" ($r.iamAuth | default false) | quote }}
+{{- if $r.iamAuth }}
+REDIS_TLS_CA: {{ $r.tlsCa | default "" | quote }}
+{{- end }}
 {{- end }}
 
 {{- define "xyne-root.publicUrl" -}}
@@ -566,31 +570,19 @@ pdb:
 
 {{- define "xyne-root.appValues.xyne-claw-mcp-service" -}}
 {{- $root := .root }}
-{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general") | fromYaml }}
+{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general" "identity" "clawMcp") | fromYaml }}
 {{- $env := dict "SPACES_BACKEND_URL" "http://xyne-backend" "XYNE_CLAW_AUTH_URL" "http://xyne-claw-auth:3003" "PUBLIC_SPACES_URL" (include "xyne-root.publicUrl" $root) }}
 {{- $env = mergeOverwrite $env (include "xyne-root.otelEnv" (dict "root" $root) | fromYaml) }}
-{{- $_ := set $v "env" $env }}
-{{- toYaml $v }}
-{{- end }}
-
-{{- define "xyne-root.appValues.xyne-transcription-agent" -}}
-{{- $root := .root }}
-{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general" "identity" "transcription") | fromYaml }}
-{{- $env := dict "BACKEND_URL" "http://xyne-backend" }}
+{{- if $root.Values.infra.redis.iamAuth }}
 {{- $env = mergeOverwrite $env (include "xyne-root.redisEnv" (dict "root" $root) | fromYaml) }}
-{{- $env = mergeOverwrite $env (include "xyne-root.storageEnv" (dict "root" $root "mainBucket" "transcription") | fromYaml) }}
-{{- with $root.Values.infra.storage.buckets.transcription }}
-{{- $_ := set $env "TRANSCRIPTION_BUCKET_NAME" . }}
 {{- end }}
-{{- $env = mergeOverwrite $env (include "xyne-root.livekitEnv" (dict "root" $root) | fromYaml) }}
 {{- $_ := set $v "env" $env }}
-{{- $_ := set $v "secretEnv" (include "xyne-root.storageSecretEnv" (dict "root" $root "secret" "xyne-transcription-agent-secrets") | fromYaml) }}
 {{- toYaml $v }}
 {{- end }}
 
 {{- define "xyne-root.appValues.xyne-lighton-ocr" -}}
 {{- $root := .root }}
-{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general") | fromYaml }}
+{{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general" "identity" "lighton") | fromYaml }}
 {{- $env := include "xyne-root.redisEnv" (dict "root" $root) | fromYaml }}
 {{- if (index $root.Values.apps "xyne-lighton-model").enabled }}
 {{- $_ := set $env "LIGHTON_URL" "http://xyne-lighton-model:8000/v1/chat/completions" }}

@@ -2,10 +2,13 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Pencil, Pin, PinOff } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { formatRelativeTime } from '../../../utils/dateUtils';
-import type {
-  ConversationArtifact,
-  ConversationArtifactPatch,
+import {
+  artifactTitle,
+  type ConversationArtifact,
+  type ConversationArtifactPatch,
 } from '../../../services/XyneAI/XyneAIArtifactsService';
+import { ClawSealedText } from '../../ClawDeviceApproval/ClawDeviceApproval';
+import { hasAnyMarker } from '../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { artifactKindIcon, artifactKindLabel } from './artifactKinds';
 
 interface ArtifactRowProps {
@@ -19,6 +22,9 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
   const [draft, setDraft] = useState(artifact.title);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const stale = artifact.status === 'STALE';
+  // A title this browser couldn't open can't be renamed: the marker would be saved as the title.
+  const sealed = hasAnyMarker(artifact.title);
+  const title = artifactTitle(artifact);
 
   useEffect(() => {
     if (editing) inputRef.current?.select();
@@ -72,15 +78,16 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
             type='button'
             onClick={() => onOpen(artifact)}
             onDoubleClick={() => {
+              if (sealed) return;
               setDraft(artifact.title);
               setEditing(true);
             }}
             className='w-full truncate text-left text-[13px] font-medium text-foreground'
-            title={artifact.title}
+            title={title}
             data-track-category='AskAI'
             data-track-name='workspace-artifact-open'
           >
-            {artifact.title}
+            {title}
           </button>
         )}
         <span className='flex items-center gap-1.5 text-[11px] text-muted-foreground'>
@@ -94,11 +101,12 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
             </>
           )}
         </span>
+        <ClawSealedText value={artifact.title} className='mt-0.5' />
       </div>
 
       <button
         type='button'
-        aria-label={artifact.pinned ? `Unpin ${artifact.title}` : `Pin ${artifact.title}`}
+        aria-label={artifact.pinned ? `Unpin ${title}` : `Pin ${title}`}
         title={artifact.pinned ? 'Unpin' : 'Pin'}
         onClick={() => onPatch(artifact.id, { pinned: !artifact.pinned })}
         className={cn(
@@ -113,13 +121,14 @@ function ArtifactRow({ artifact, onOpen, onPatch }: ArtifactRowProps): ReactElem
 
       <button
         type='button'
-        aria-label={`Rename ${artifact.title}`}
+        aria-label={`Rename ${title}`}
         title='Rename'
+        disabled={sealed}
         onClick={() => {
           setDraft(artifact.title);
           setEditing(true);
         }}
-        className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground opacity-0 hover:bg-foreground/10 hover:text-foreground focus:opacity-100 group-hover:opacity-100'
+        className='grid h-7 w-7 shrink-0 place-items-center rounded text-muted-foreground opacity-0 hover:bg-foreground/10 hover:text-foreground focus:opacity-100 disabled:hidden group-hover:opacity-100'
         data-track-category='AskAI'
         data-track-name='workspace-artifact-rename'
       >

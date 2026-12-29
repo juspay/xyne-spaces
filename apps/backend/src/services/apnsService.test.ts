@@ -6,6 +6,8 @@ jest.mock('@/utils/logger', () => {
   return { logger: { ...log, child: () => log } };
 });
 
+jest.mock('@/services/encryption/egress', () => ({ isEgressGatewayOn: () => false, sendExternal: jest.fn() }));
+
 import { apnsProxyFromUrl } from './apnsService';
 
 describe('apnsProxyFromUrl', () => {

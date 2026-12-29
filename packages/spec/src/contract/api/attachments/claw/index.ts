@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { clawPage, commaList } from '../../claw-query.js';
 
 // ── Attachments for Claw (/attachments/claw), app login ──
-// An attachment's details (its bytes are read through the download routes), with the caller's
-// attachment ACL and workspace. Deleted attachments never match. `originalFilename` is sealed:
+// The caller can read details for each attachment they can open in the workspace.
+// Deleted attachments never match. `download` serves the bytes. `originalFilename` is sealed:
 // through the transit proxy it goes out re-encrypted for the caller.
 
 /** An attachment as Claw reads it. */
@@ -49,5 +49,13 @@ export const claw = route('/claw', {
     path: '/:attachmentId',
     params: z.object({ attachmentId: z.string().min(1) }),
     response: attachment,
+  },
+  /** Its bytes, under the same access as `get`; a stored encrypted file only for a caller that decrypts it (`x-file-encryption`). */
+  download: {
+    method: 'GET',
+    path: '/:attachmentId/download',
+    params: z.object({ attachmentId: z.string().min(1) }),
+    response: z.never(),
+    file: true,
   },
 });

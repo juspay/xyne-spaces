@@ -43,6 +43,12 @@ export interface AgentRequestItem {
   status: string;
   note?: string | null;
   proposedContent?: string | null;
+  /** A skill_update's base: `v:<n>` for a sealed proposal, else a content hash. */
+  baseContentHash?: string | null;
+  /** A sealed skill_update's base version, opened in the browser (listPendingRequests). */
+  baseContent?: string | null;
+  /** A sealed skill_update's proposed version (`t_…@n`), which approve and reject sign. */
+  proposedTextKey?: string | null;
   createdAt: string;
 }
 
@@ -130,20 +136,6 @@ export const auditEventLabel = (value: string): string =>
 export const auditDescription = (value: string): string =>
   value.replace(/("[^"]*")\s*\([^)]*\)/g, '$1');
 
-export interface WorkflowGlobalRequest {
-  id: string;
-  workflowId: string;
-  workflow: { id: string; name: string; description?: string | null } | null;
-  requestedByUserId: string;
-  requestedByUser?: { id: string; name: string | null; email: string } | null;
-  orgId?: string;
-  orgName?: string | null;
-  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
-  reviewedByUserId?: string | null;
-  reviewNote?: string | null;
-  createdAt: string;
-}
-
 export interface AdminMcpServerSummary {
   id: string;
   type: string;
@@ -158,6 +150,8 @@ export interface AdminMcpServerSummary {
 
 export interface McpPublishRequest {
   id: string;
+  /** The Claw org the connector belongs to. */
+  orgId: string;
   name: string;
   type: string;
   description: string | null;
@@ -165,7 +159,7 @@ export interface McpPublishRequest {
   connectorMeta?: Record<string, unknown> | null;
   credentialForm?: unknown;
   launchConfigTemplate?: unknown;
-  httpConfigTemplate?: unknown;
+  httpConfigTemplate?: { url?: string; headers?: Record<string, string> } | null;
   healthcheckSpec?: unknown;
   writeToolPolicy?: unknown;
   /** The definition's version, sent back when approving it. */

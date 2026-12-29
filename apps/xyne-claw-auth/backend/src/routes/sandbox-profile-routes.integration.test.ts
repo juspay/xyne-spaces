@@ -5,7 +5,7 @@
  * read-only sandboxes are kept, stored addresses come back clean, and the template rule's record
  * is read from the table. Every row is one org's: an org's edit of a built-in is its own.
  *
- * Needs a throwaway database with the schema pushed (the same one as git-scope.integration.test.ts):
+ * Needs a throwaway database with the schema pushed:
  *   GIT_SCOPE_TEST_DATABASE_URL=postgresql://user@127.0.0.1:PORT/db pnpm exec vitest run src/routes/sandbox-profile-routes.integration.test.ts
  * Skipped without it.
  */
@@ -20,6 +20,11 @@ vi.hoisted(() => {
   process.env["ENCRYPTION_KEY"] = "11".repeat(32);
   if (process.env["GIT_SCOPE_TEST_DATABASE_URL"]) process.env["DATABASE_URL"] = process.env["GIT_SCOPE_TEST_DATABASE_URL"];
 });
+// both orgs have every built-in that lists repos
+vi.mock("../lib/data-plane.js", async (orig) => ({
+  ...(await orig<typeof import("../lib/data-plane.js")>()),
+  orgSandboxProfiles: async () => Object.entries((await import("xyne-claw-shared")).DEFAULT_REPO_CONFIGS).map(([profile, c]) => ({ profile, template: c.template, repos: [] })),
+}));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 
 describe.skipIf(!DB_URL)("saving sandbox profiles (real app, real database)", () => {

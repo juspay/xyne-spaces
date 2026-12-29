@@ -1,8 +1,10 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { ChannelRole, ChannelAddUserPolicy, ChannelScopeType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { derive, joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
+import { readRowFacts } from '@/database/readFacts';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { logger } from '@/utils/logger';
 import {
   agentSlugFromWebhookUrl,
@@ -45,6 +47,7 @@ export type ShareErrorCode =
   | 'RESHARE_CONFIRMATION_REQUIRED'
   | 'EMPTY_TRANSCRIPT'
   | 'TRANSCRIPT_TOO_LARGE'
+  | 'TRANSCRIPT_NOT_OPENED'
   | 'NO_NEW_MESSAGES'
   | 'ADD_AGENT_FORBIDDEN'
   | 'AGENT_NOT_INSTALLED'
@@ -104,7 +107,11 @@ function buildSharedTranscriptCitationMetadata(
         continue;
       const jsonCitations = citations.filter(
         (citation): citation is Prisma.InputJsonObject =>
-          citation !== null && typeof citation === 'object' && !Array.isArray(citation)
+          citation !== null &&
+          typeof citation === 'object' &&
+          !Array.isArray(citation) &&
+          // A sealed citation is a marker Claw could not open here; message metadata is stored plain.
+          !('sealedJson' in citation)
       );
       if (jsonCitations.length === 0) continue;
       byToolCallId.set(toolCallId, { toolCallId, citations: jsonCitations });
@@ -171,19 +178,34 @@ function sharerLabel(
   return user?.displayName || user?.name || user?.email || 'User';
 }
 
-function convertTranscriptToMarkdown(
+/** A message still holding a sealed marker takes the sharer's opened text for it, unread here. */
+async function convertTranscriptToMarkdown(
   data: ClawChatMessageLike[],
+  opened: Map<string, UnreadableString>,
   agentName: string,
-  userName = 'User'
-): { markdown: string; tipMessageId: string | null; visibleCount: number } {
+  userName: string,
+  workspaceId: string
+): Promise<{ markdown: string | UnreadableString; tipMessageId: string | null; visibleCount: number }> {
   const visible = data.filter((m) => typeof m.content === 'string' && m.content.trim().length > 0);
 
-  const parts = visible.map((m) => {
+  const parts = visible.flatMap((m, index) => {
     const label = m.role === 'user' ? userName : m.role === 'assistant' ? agentName : m.role;
-    return `**${label}**\n\n${(m.content as string).trim()}`;
+    const text = m.content as string;
+    const sealed = text.includes('⟦ref:') ? opened.get(m.id) : undefined;
+    return [
+      `${index > 0 ? '\n\n---\n\n' : ''}**${label}**\n\n`,
+      sealed ? { sealed, steps: ['trim' as const] } : text.trim(),
+    ];
   });
 
-  const markdown = parts.join('\n\n---\n\n');
+  let markdown: string | UnreadableString;
+  if (parts.every((part) => typeof part === 'string')) {
+    markdown = parts.join('');
+  } else {
+    const built = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId });
+    if (built.unchanged) throw new Error('share transcript: compose returned unchanged without a current value');
+    markdown = built.value;
+  }
   const tipMessageId = visible.length ? visible[visible.length - 1]!.id : null;
   return { markdown, tipMessageId, visibleCount: visible.length };
 }
@@ -377,9 +399,7 @@ interface RenderSourceInput {
 }
 
 async function renderSourceTranscript(input: RenderSourceInput): Promise<{
-  markdown: string;
   tipMessageId: string | null;
-  visibleCount: number;
   turns: AgentConversationPreviewTurn[];
 }> {
   const { agentSlug, sourceConversationId, userId, workspaceId } = input;
@@ -399,16 +419,22 @@ async function renderSourceTranscript(input: RenderSourceInput): Promise<{
   ]);
   const agentName = agentAppUser?.name ?? agentSlug;
   const userName = sharerLabel(sharer);
-  const turns = data
-    .filter((m) => typeof m.content === 'string' && m.content.trim().length > 0)
-    .map((m) => ({
-      role: m.role,
-      name: m.role === 'user' ? userName : m.role === 'assistant' ? agentName : m.role,
-      userId:
-        m.role === 'user' ? userId : m.role === 'assistant' ? (agentAppUser?.userId ?? null) : null,
-      content: (m.content as string).trim(),
-    }));
-  return { ...convertTranscriptToMarkdown(data, agentName, userName), turns };
+  const visible = data.filter((m) => typeof m.content === 'string' && m.content.trim().length > 0);
+  const turns = visible.map((m) => ({
+    role: m.role,
+    name: m.role === 'user' ? userName : m.role === 'assistant' ? agentName : m.role,
+    userId:
+      m.role === 'user' ? userId : m.role === 'assistant' ? (agentAppUser?.userId ?? null) : null,
+    content: (m.content as string).trim(),
+  }));
+  return { tipMessageId: visible.at(-1)?.id ?? null, turns };
+}
+
+/** `text`'s first `end` chars, ending before a `⟦…⟧` marker the cut would split (the browser opens whole ones). */
+function cutOutsideMarker(text: string, end: number): string {
+  const cut = text.slice(0, end);
+  const open = cut.lastIndexOf('⟦');
+  return open > cut.lastIndexOf('⟧') ? cut.slice(0, open) : cut;
 }
 
 export async function getAgentConversationPreview(
@@ -423,7 +449,7 @@ export async function getAgentConversationPreview(
   for (const turn of allTurns.slice(0, MAX_SHARE_PREVIEW_TURNS)) {
     if (budget <= 0) break;
     if (turn.content.length > budget) bodyTruncated = true;
-    turns.push({ ...turn, content: turn.content.slice(0, budget) });
+    turns.push({ ...turn, content: cutOutsideMarker(turn.content, budget) });
     budget -= turn.content.length;
   }
 
@@ -449,6 +475,9 @@ export interface ShareInput {
   shareOperationId?: string;
 
   note?: string;
+
+  /** The sealed messages' text, from the sharer's browser: Spaces can't open them. */
+  contents?: { id: string; text: UnreadableString }[];
 }
 
 export interface ShareResult {
@@ -535,6 +564,14 @@ export async function shareAgentConversationToChannel(input: ShareInput): Promis
     spacesWorkspaceId: workspaceId,
   });
   const data = (Array.isArray(payload.data) ? payload.data : []) as ClawChatMessageLike[];
+  const opened = new Map((input.contents ?? []).map(({ id, text }) => [id, text]));
+  // A sealed message the sharer's browser didn't open would post its marker to the channel.
+  if (data.some((m) => m.content?.includes('⟦ref:') && !opened.has(m.id))) {
+    throw new ShareAgentConversationError(
+      'TRANSCRIPT_NOT_OPENED',
+      'Some messages could not be opened in this browser. Open the conversation in Claw and share again.'
+    );
+  }
 
   const agentAppUser = await resolveClawAgentAppUser(agentSlug, workspaceId);
   const agentName = agentAppUser?.name ?? agentSlug;
@@ -542,10 +579,12 @@ export async function shareAgentConversationToChannel(input: ShareInput): Promis
     where: { id: userId },
     select: { name: true, displayName: true, email: true },
   });
-  const { markdown, tipMessageId, visibleCount } = convertTranscriptToMarkdown(
+  const { markdown, tipMessageId, visibleCount } = await convertTranscriptToMarkdown(
     data,
+    opened,
     agentName,
-    sharerLabel(sharer)
+    sharerLabel(sharer),
+    workspaceId
   );
   const citationMetadata = buildSharedTranscriptCitationMetadata(
     data,
@@ -558,7 +597,12 @@ export async function shareAgentConversationToChannel(input: ShareInput): Promis
       'This conversation has no visible messages to share'
     );
   }
-  if (markdown.length > MAX_SHARED_TRANSCRIPT_CHARS) {
+  const length =
+    typeof markdown === 'string'
+      ? markdown.length
+      : ((await readRowFacts('Message', { content: markdown }, { content: { rawLength: derive.rawLength } }, workspaceId))
+          .content?.rawLength ?? 0);
+  if (length > MAX_SHARED_TRANSCRIPT_CHARS) {
     throw new ShareAgentConversationError(
       'TRANSCRIPT_TOO_LARGE',
       `This conversation is too large to share. The maximum is ${MAX_SHARED_TRANSCRIPT_CHARS.toLocaleString()} characters.`

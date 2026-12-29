@@ -3,6 +3,7 @@ import type {
   CreateSdlcVcsCredentialInput,
   UpdateSdlcVcsCredentialInput,
 } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import type { SdlcActor } from '../types';
 
 export type VcsProvider = 'GITHUB' | 'BITBUCKET_SERVER';
@@ -97,22 +98,23 @@ export interface PullRequestInspection {
 export interface VcsProviderAdapter {
   readonly provider: VcsProvider;
   parseRepositoryUrl(url: string): ParsedRepository;
-  validateCredential(token: string): Promise<ValidatedCredential>;
-  repositoryReach(token: string): Promise<RepositoryReach>;
-  searchRepositories(token: string, query: string, limit: number): Promise<ParsedRepository[]>;
+  validateCredential(token: UnreadableString): Promise<ValidatedCredential>;
+  /** `cacheKey` names the credential and its revision: a sealed token cannot be hashed. */
+  repositoryReach(token: UnreadableString, cacheKey: string): Promise<RepositoryReach>;
+  searchRepositories(token: UnreadableString, query: string, limit: number, cacheKey: string): Promise<ParsedRepository[]>;
   inspectRepository(input: {
     repository: ParsedRepository;
     baseBranch?: string;
-    token?: string;
+    token?: UnreadableString;
   }): Promise<RepositoryInspection>;
-  createPullRequest(token: string, input: PullRequestInput): Promise<PullRequestResult>;
+  createPullRequest(token: UnreadableString, input: PullRequestInput): Promise<PullRequestResult>;
   inspectPullRequest(
-    token: string,
+    token: UnreadableString,
     repository: ParsedRepository,
     number: number
   ): Promise<PullRequestInspection>;
   resolveBranchHead(
-    token: string | undefined,
+    token: UnreadableString | undefined,
     repository: ParsedRepository,
     branch: string
   ): Promise<string>;
@@ -157,7 +159,7 @@ export interface SdlcVcs {
     repoId: string,
     capabilities: VcsCapability[]
   ): Promise<void>;
-  createPullRequest(input: CreateSdlcPullRequestInput): Promise<PullRequestResult>;
+  createPullRequest(actor: SdlcActor, input: CreateSdlcPullRequestInput): Promise<PullRequestResult>;
   inspectPullRequest(repoId: string, number: number): Promise<PullRequestInspection>;
   resolveBaseBranchHead(repoId: string): Promise<string>;
   // listBaseBranchFirstParentHistory(repoId: string): Promise<FirstParentHistory>;

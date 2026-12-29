@@ -106,10 +106,12 @@ export default function SdkSsoAuthorizeScreen(): ReactElement {
 
     setIsSubmitting(true);
     try {
-      await apiInstance.post('/sdk/auth/sso/approve', {
-        userCode,
-        approved,
-      });
+      await apiInstance.post(
+        '/sdk/auth/sso/approve',
+        { userCode, approved },
+        // The backend refuses a decision without it; see SDK_SSO_CONSENT_HEADER there.
+        { headers: { 'x-sdk-sso-consent': '1' } },
+      );
 
       setScreenState(approved ? 'success' : 'denied');
     } catch (err) {

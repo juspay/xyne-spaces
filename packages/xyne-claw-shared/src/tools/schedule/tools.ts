@@ -1,5 +1,6 @@
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { serviceFetch } from "../../mcp/outbound.js";
+import { hasAnyMarker } from "../../text-refs.js";
 
 export const SCHEDULE_CONFIG_SCHEMA = {
   XYNE_CLAW_AUTH_URL: {
@@ -128,11 +129,10 @@ export const scheduleTask: ToolDefinition = {
       const job = data.data!;
       const label = (params["label"] as string) ?? (params["task"] as string);
 
-      // A channel-broadcast job is NOT armed on creation. claw-auth persists it
-      // as pending_approval and posts an approval card to this thread; the job
-      // only starts running once the user taps Approve on that card.
+      // Not armed on creation: claw-auth posts a card, and the job starts only
+      // once a person approves it there.
       if (job.requiresApproval || job.status === "pending_approval") {
-        return `"${label}" is set to post its result to a CHANNEL, so it needs approval before it will run. An approval card has been posted in this thread — the schedule activates only after you tap Approve (job ID: ${job.id}).`;
+        return `"${label}" is NOT scheduled yet: it needs a person's approval. An approval card was posted in this Spaces thread, or as a direct message when there is no thread. The schedule starts only after they tap Approve (job ID: ${job.id}).`;
       }
 
       if (type === "once" && job.nextRunAt) {
@@ -198,13 +198,17 @@ export async function listScheduledJobs(opts: {
         ? "No scheduled jobs found for this user on this agent."
         : "No active or paused scheduled jobs found for this user on this agent.";
     }
+    // A job's name and task are sealed: they come as markers the data plane fills only in that job's own runs.
+    const sealed = jobs.some((j) => hasAnyMarker([j.label, j.task]));
     const lines = jobs.map((j) => {
       const when = j.type === "cron" && j.cronExpression ? `cron "${j.cronExpression}"` : "one-time";
       const next = j.nextRunAt ? `, next run ${j.nextRunAt}` : "";
-      const task = j.task ? ` — task: ${j.task.length > 160 ? `${j.task.slice(0, 157)}...` : j.task}` : "";
-      return `- jobId: ${j.id} | "${j.label ?? "(no label)"}" | ${j.status ?? "unknown"} | ${when}${next}${task}`;
+      const task = j.task && !hasAnyMarker(j.task) ? ` — task: ${j.task.length > 160 ? `${j.task.slice(0, 157)}...` : j.task}` : "";
+      const label = hasAnyMarker(j.label) ? "(name sealed)" : `"${j.label ?? "(no label)"}"`;
+      return `- jobId: ${j.id} | ${label} | ${j.status ?? "unknown"} | ${when}${next}${task}`;
     });
-    return `Scheduled jobs (${jobs.length}):\n${lines.join("\n")}\nUse one of these exact jobIds with action='pause' | 'resume' | 'cancel' | 'update'.`;
+    const note = sealed ? "Sealed names and tasks can't be read here: tell those jobs apart by their schedule, and ask the user which one they mean when that isn't enough (they see the names in Claw).\n" : "";
+    return `Scheduled jobs (${jobs.length}):\n${lines.join("\n")}\n${note}Use one of these exact jobIds with action='pause' | 'cancel' | 'update'.`;
   } catch (err) {
     return `Error: Failed to list scheduled jobs: ${err instanceof Error ? err.message : String(err)}`;
   }
@@ -214,10 +218,10 @@ export const scheduledJobControl: ToolDefinition = {
   slug: "scheduled-job-control",
   name: "Control Scheduled Job",
   description:
-    "List, pause, resume, cancel, or update the current user's scheduled agent jobs. " +
+    "List, pause, cancel, or update the current user's scheduled agent jobs. " +
     "Use action='list' (no jobId needed) to see the user's schedules on this agent with their job IDs — call it first whenever you do not already have the exact jobId (e.g. the user says 'stop my sneakers alert' or the chat was reset with /new). " +
     "When this tool is called from a scheduled-job run, use jobId='current' to control the schedule that triggered this turn. " +
-    "Use action='pause' to temporarily stop future runs, action='resume' to restart a paused job, action='cancel' to permanently stop future runs, and action='update' to rewrite the task/prompt (pass 'task') and/or the label (pass 'label') the job runs on each fire. " +
+    "Use action='pause' to temporarily stop future runs, action='cancel' to permanently stop future runs, and action='update' to rename it (pass 'label'). You can't resume a paused job: its owner does that in the agent's schedules in Spaces. The task can't be changed, as a person approved that exact text: cancel the job and schedule a new one. " +
     "Only control jobs owned by the current user/agent; never guess job IDs — list first.",
   source: "custom:schedule",
   configSchema: SCHEDULE_CONFIG_SCHEMA,
@@ -226,9 +230,9 @@ export const scheduledJobControl: ToolDefinition = {
     properties: {
       action: {
         type: "string",
-        enum: ["list", "pause", "resume", "cancel", "update"],
+        enum: ["list", "pause", "cancel", "update"],
         description:
-          "The action to apply. Use 'list' to find the user's jobs and their IDs. Use 'update' to rewrite the task/prompt (and optionally the label) the job runs on each fire.",
+          "The action to apply. Use 'list' to find the user's jobs and their IDs. Use 'update' to change the job's label.",
       },
       jobId: {
         type: "string",
@@ -239,15 +243,10 @@ export const scheduledJobControl: ToolDefinition = {
         type: "string",
         description: "Optional human-readable reason for audit/logging",
       },
-      task: {
-        type: "string",
-        description:
-          "For action='update': the new task/prompt the agent should run on each fire. Takes effect on the next run.",
-      },
       label: {
         type: "string",
         description:
-          "For action='update': optional new human-friendly label for the job.",
+          "For action='update': the job's new human-friendly label.",
       },
       includeInactive: {
         type: "boolean",
@@ -269,8 +268,8 @@ export const scheduledJobControl: ToolDefinition = {
       return "Error: Cannot control scheduled job — no agent slug available in execution context.";
 
     const action = params["action"] as string;
-    if (!["list", "pause", "resume", "cancel", "update"].includes(action)) {
-      return "Error: action must be one of list, pause, resume, cancel, or update.";
+    if (!["list", "pause", "cancel", "update"].includes(action)) {
+      return "Error: action must be one of list, pause, cancel, or update. A paused job is resumed by its owner in the agent's schedules in Spaces.";
     }
 
     if (action === "list") {
@@ -282,8 +281,8 @@ export const scheduledJobControl: ToolDefinition = {
         includeInactive: params["includeInactive"] === true,
       });
     }
-    if (action === "update" && params["task"] == null && params["label"] == null) {
-      return "Error: action='update' requires 'task' and/or 'label'.";
+    if (action === "update" && params["label"] == null) {
+      return "Error: action='update' requires 'label'. A job's task can't be changed: cancel it and schedule a new one.";
     }
 
     const requestedJobId = String(params["jobId"] ?? "").trim();
@@ -325,10 +324,7 @@ export const scheduledJobControl: ToolDefinition = {
             reason: params["reason"],
             currentScheduledJobId,
             ...(action === "update"
-              ? {
-                  ...(params["task"] != null ? { task: params["task"] } : {}),
-                  ...(params["label"] != null ? { label: params["label"] } : {}),
-                }
+              ? { label: params["label"] }
               : {}),
           }),
           signal: AbortSignal.timeout(10_000),
@@ -346,15 +342,11 @@ export const scheduledJobControl: ToolDefinition = {
       }
 
       if (action === "update") {
-        return `Updated scheduled job ${jobId}${params["task"] != null ? " (new task/prompt)" : ""}${params["label"] != null ? " (new label)" : ""}.`;
+        return `Updated scheduled job ${jobId} (new label).`;
       }
       const status =
         data.data?.status ??
-        (action === "resume"
-          ? "active"
-          : action === "pause"
-            ? "paused"
-            : "cancelled");
+        (action === "pause" ? "paused" : "cancelled");
       return `Scheduled job ${jobId} is now ${status}.`;
     } catch (err) {
       return `Error: Failed to ${action} scheduled job: ${err instanceof Error ? err.message : String(err)}`;

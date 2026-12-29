@@ -3,10 +3,14 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
 import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
+import { withGlobalLlmSlot } from "../lib/llm-slot.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
+import { TextInput, textSource } from "./texts.js";
+import { deleteNamedTexts } from "../lib/data-plane.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import {
+  agentRunRepository,
   userAgentInstructionRepository,
   generatedContentRepository,
   DAILY_BRIEF_KIND,
@@ -35,6 +39,16 @@ import { agentAdmin, member } from "../acl/policies/org.js";
 const log = createLogger("daily-brief-routes");
 
 const MAX_INSTRUCTIONS = 8000;
+const MAX_REGENERATIONS_PER_DAY = 20;
+
+/** One regeneration at a time per person; a pod that dies gives the slot back after ttlMs. */
+const regenerationSlot = (userId: string) => ({
+  key: `claw:daily-brief:regenerating:${userId}`,
+  cap: 1,
+  waitMs: 100,
+  ttlMs: 15 * 60 * 1000,
+  label: "daily-brief-regenerate",
+});
 
 const router = Router();
 
@@ -90,22 +104,21 @@ router.put("/config", guard({ who: ["user"], check: member }), asyncHandler(asyn
   }
 
   if (body.instructions !== undefined || body.instructionsEnabled !== undefined) {
-    if (
-      body.instructions !== undefined &&
-      body.instructions !== null &&
-      typeof body.instructions !== "string"
-    ) {
-      throw badRequest("instructions must be a string or null");
+    const input = body.instructions === undefined || body.instructions === null ? undefined : TextInput.safeParse(body.instructions);
+    if (input && !input.success) throw badRequest("instructions must be a string, a sealed text or null");
+    // Absent instructionsEnabled keeps the historical write-enables behaviour.
+    const enabled = typeof body.instructionsEnabled === "boolean" ? body.instructionsEnabled : true;
+    const text = input?.data;
+    if (text === undefined || text === "") {
+      // null or "" clears the text, and deletes the stored one.
+      const clear = body.instructions !== undefined;
+      const before = clear ? await userAgentInstructionRepository.findByUserAndAgent(userId, orgId, DAILY_BRIEF_SLUG) : null;
+      await userAgentInstructionRepository.upsert(userId, orgId, DAILY_BRIEF_SLUG, { enabled, ...(clear ? { instructions: "" } : {}) });
+      await deleteNamedTexts({ orgId, userId }, [before?.instructions]);
+    } else {
+      const { source, base } = textSource(req, typeof text === "string" ? text.slice(0, MAX_INSTRUCTIONS) : text, true);
+      await userAgentInstructionRepository.putInstructions({ orgId, userId }, DAILY_BRIEF_SLUG, source, base, enabled);
     }
-    const data: { instructions?: string; enabled?: boolean } = {
-      // Absent instructionsEnabled keeps the historical write-enables behaviour.
-      enabled: typeof body.instructionsEnabled === "boolean" ? body.instructionsEnabled : true,
-    };
-    if (body.instructions !== undefined) {
-      data.instructions =
-        typeof body.instructions === "string" ? body.instructions.slice(0, MAX_INSTRUCTIONS) : "";
-    }
-    await userAgentInstructionRepository.upsert(userId, orgId, DAILY_BRIEF_SLUG, data);
   }
 
   const [user, instruction] = await Promise.all([
@@ -139,6 +152,7 @@ router.get("/latest", guard({ who: ["user"], check: member }), asyncHandler(asyn
     data: row.data,
     generatedAt: row.generatedAt,
     isToday: row.dateBucket === today,
+    open: (await agentRunRepository.withOpenScope([row]))[0]!.open,
   });
 }));
 
@@ -148,13 +162,14 @@ router.get("/history", guard({ who: ["user"], check: member }), asyncHandler(asy
   const limitRaw = Number(req.query.limit);
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 100) : 30;
   const rows = await generatedContentRepository.findHistory(userId, DAILY_BRIEF_KIND, limit);
-  ok(res, rows.map((row) => ({
+  ok(res, (await agentRunRepository.withOpenScope(rows)).map((row) => ({
     date: row.dateBucket,
     status: row.status,
     content: row.content,
     data: row.data,
     agentSlug: row.agentSlug,
     generatedAt: row.generatedAt,
+    open: row.open,
   })));
 }));
 
@@ -187,6 +202,7 @@ router.get("/by-date/:date", guard({ who: ["user"], check: member }), asyncHandl
     agentSlug: row.agentSlug,
     generatedAt: row.generatedAt,
     isToday: row.dateBucket === briefDateBucket(),
+    open: (await agentRunRepository.withOpenScope([row]))[0]!.open,
   });
 }));
 
@@ -268,26 +284,34 @@ router.post("/regenerate", guard({ who: ["user"], check: member }), async (req: 
   const existing = await generatedContentRepository
     .findForBucket(userId, DAILY_BRIEF_KIND, dateBucket)
     .catch(() => null);
-  const attempt = orgId
-    ? await recordDailyBriefRegeneration(userId, orgId, dateBucket, existing)
-    : 1;
-  send("start", { date: dateBucket });
+  let started = false;
   try {
-    const result = await generateDailyBrief(userId, {
-      signal: abort.signal,
-      trigger: "regenerate",
-      attempt,
-      ...(runSessionId ? { sessionId: runSessionId } : {}),
-      onProgress: (label) => send("progress", { label }),
+    await withGlobalLlmSlot(regenerationSlot(userId), async () => {
+      started = true;
+      const attempt = orgId ? await recordDailyBriefRegeneration(userId, orgId, dateBucket, existing) : 1;
+      if (attempt > MAX_REGENERATIONS_PER_DAY) {
+        send("error", { message: `You have regenerated today's brief ${MAX_REGENERATIONS_PER_DAY} times. You can do it again tomorrow.` });
+        return;
+      }
+      send("start", { date: dateBucket });
+      const result = await generateDailyBrief(userId, {
+        signal: abort.signal,
+        trigger: "regenerate",
+        attempt,
+        ...(runSessionId ? { sessionId: runSessionId } : {}),
+        onProgress: (label) => send("progress", { label }),
+      });
+      if (result) {
+        send("complete", { brief: result.brief satisfies DailyBriefPayload, content: result.content });
+      } else {
+        send("error", { message: "Could not generate the brief. Please try again." });
+      }
     });
-    if (result) {
-      send("complete", { brief: result.brief satisfies DailyBriefPayload, content: result.content });
-    } else {
-      send("error", { message: "Could not generate the brief. Please try again." });
-    }
   } catch (err) {
     log.error("[daily-brief] regenerate", err);
-    send("error", { message: err instanceof Error ? err.message : "Regeneration failed" });
+    send("error", {
+      message: !started ? "Your brief is already being generated. Try again when it is done." : err instanceof Error ? err.message : "Regeneration failed",
+    });
   } finally {
     if (keepalive) { clearInterval(keepalive); keepalive = null; }
     if (!res.writableEnded) res.end();

@@ -35,7 +35,7 @@ const GONE_AFTER: Duration = Duration::from_secs(30);
 
 struct App {
     transit: Transit,
-    /// The key shared with the egress gateway, for utterances.
+    /// The key shared with the egress gateway, for utterances and stream chunks.
     gateway_key: [u8; 32],
     /// Opening a call key takes tens of milliseconds: each pod keeps the ones in use.
     call_keys: moka::sync::Cache<String, Arc<CallKey>>,
@@ -149,7 +149,7 @@ async fn listen(app: Arc<App>, call_id: &str, mut socket: WebSocket) -> Result<(
                         .key
                         .as_deref()
                         .context("the first message has no key")?;
-                    Track::new(&call_id, app.call_key(&call_id, key)?)
+                    Track::new(&call_id, app.call_key(&call_id, key)?, audio.stream)
                 }
             };
             let heard = vad::with(&app.silero_model, |silero| {

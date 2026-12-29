@@ -19,7 +19,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join as joinPath } from "node:path";
-import { isPdfAttachment, isTextAttachment, isXlsxAttachment, normalizeAttachmentBase64, pdfBufferToMarkdown, xlsxBufferToMarkdown } from "xyne-claw-shared/attachments";
+import { documentBufferToMarkdown, isPdfAttachment, isTextAttachment, isXlsxAttachment } from "xyne-claw-shared/attachments";
 
 export { isTextAttachment, normalizeAttachmentBase64, TEXT_ATTACHMENT_EXTENSIONS, TEXT_ATTACHMENT_MIME_TYPES } from "xyne-claw-shared/attachments";
 
@@ -68,20 +68,13 @@ export async function writeAttachmentToContext(
   const contextDir = joinPath(workspaceDir, ".context");
   await mkdir(contextDir, { recursive: true });
 
-  if (isXlsxAttachment(safeName, mimeType)) {
-    const md = await xlsxBufferToMarkdown(buffer, safeName);
+  const document = isXlsxAttachment(safeName, mimeType) ? "xlsx" : isPdfAttachment(safeName, mimeType) ? "pdf" : undefined;
+  const md = document && (await documentBufferToMarkdown(buffer, safeName, mimeType));
+  if (md) {
     const out = `${safeName}.md`;
     await writeFile(joinPath(contextDir, out), md, "utf8");
     await writeFile(joinPath(contextDir, safeName), buffer);
-    return { relPath: `.context/${out}`, kind: "xlsx → md", byteSize: Buffer.byteLength(md, "utf8") };
-  }
-
-  if (isPdfAttachment(safeName, mimeType)) {
-    const md = await pdfBufferToMarkdown(buffer, safeName);
-    const out = `${safeName}.md`;
-    await writeFile(joinPath(contextDir, out), md, "utf8");
-    await writeFile(joinPath(contextDir, safeName), buffer);
-    return { relPath: `.context/${out}`, kind: "pdf → md", byteSize: Buffer.byteLength(md, "utf8") };
+    return { relPath: `.context/${out}`, kind: `${document} → md`, byteSize: Buffer.byteLength(md, "utf8") };
   }
 
   if (isTextAttachment(safeName, mimeType)) {

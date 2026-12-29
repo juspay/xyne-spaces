@@ -5,17 +5,20 @@
 
 import { normalizeAssistantParts, type FlowDefinition } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
-import { CLAW_API_BASE } from '../claw/clawRequest';
-import { clawForkSignature } from '../claw/clawDevice';
+import { CLAW_API_BASE, openClawRunText, openClawTexts } from '../claw/clawRequest';
+import { clawForkSignature, sealedClawCreate, withSealedClawTexts } from '../claw/clawDevice';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { z } from 'zod';
 import {
+  chatTitleText,
   checkedAnswers,
+  openChatTitles,
   TransitHistory,
   TransitMessage,
   TransitReader,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
 import { isSealedText } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import type {
   ConversationHistory as ConversationHistoryType,
   Message,
@@ -181,10 +184,7 @@ export async function fetchV2Conversations(
       // rowId is unique even when a non-chat thread lists once per agent.
       id: conv.rowId,
       sessionId: conv.conversationId,
-      // A title still holding a sealed task's reference reads as an untitled chat.
-      title: (!isSealedText(conv.title) && conv.title) || 'New Chat',
-      titleGenerated:
-        conv.titleGenerated === true && Boolean(conv.title) && !isSealedText(conv.title),
+      ...listedTitle(conv.title, conv.titleGenerated === true),
       channelId: '',
       isStarred: conv.pinned === true,
       lastUpdated: new Date(conv.lastMessageAt),
@@ -200,11 +200,56 @@ export async function fetchV2Conversations(
   };
 }
 
+/** A row's title. A sealed one reads as an untitled chat until openV2Titles has opened it. */
+function listedTitle(
+  title: string,
+  generated: boolean,
+): Pick<ConversationHistoryType, 'title' | 'titleGenerated' | 'sealedTitle'> {
+  const text = chatTitleText(title);
+  return {
+    title: text || 'New Chat',
+    titleGenerated: generated && Boolean(text),
+    ...(!text && isSealedText(title) ? { sealedTitle: { marker: title, generated } } : {}),
+  };
+}
+
+/** Opens the sealed titles of these rows, in one request; true when it opened any. */
+export function openV2Titles(rows: ConversationHistoryType[]): Promise<boolean> {
+  return openChatTitles(
+    `${CLAW_API_BASE}/api/v1/agent-chat`,
+    rows.map(row => ({
+      conversationId: row.sessionId,
+      title: row.sealedTitle?.marker ?? '',
+      agentSlugs: row.agentSlugs ?? [],
+    })),
+  );
+}
+
+/** `row` with its sealed title, once opened. */
+export function withOpenedTitle(row: ConversationHistoryType): ConversationHistoryType {
+  const { sealedTitle, ...rest } = row;
+  if (!sealedTitle || !chatTitleText(sealedTitle.marker)) return row;
+  return { ...rest, ...listedTitle(sealedTitle.marker, sealedTitle.generated) };
+}
+
 /** A claw history transit can open: messages carry their agent (a chat can switch agents). */
 const ClawTransitHistory = TransitHistory.extend({
   success: z.literal(true),
   data: z.array(TransitMessage.extend({ agentSlug: z.string().nullish() })),
 });
+
+/** An opened card takes the action token the Spaces proxy minted on its sealed copy. */
+function withFlowTokens(
+  opened: ClawChatMessage,
+  sealed: ClawChatMessage | undefined,
+): ClawChatMessage {
+  if (!opened.uiFlows) return opened;
+  const uiFlows = opened.uiFlows.map((flow, i) => {
+    const token = sealed?.uiFlows?.[i]?.data?.['__xyneFlowToken'];
+    return token ? { ...flow, data: { ...flow.data, ['__xyneFlowToken']: token } } : flow;
+  });
+  return { ...opened, uiFlows };
+}
 
 /**
  * Claw transit runs (packages/xyne-claw-shared/browser/transit.ts) store answers and tool cards
@@ -216,11 +261,13 @@ async function openTransitHistory(
   history: ClawMessagesResponse,
   defaultAgentSlug: string,
 ): Promise<ClawMessagesResponse> {
+  // A rating's comment is a stored text of its own, not the chat's.
+  const ratings = await openClawTexts({ ...(history.ratingByMsgId ?? {}) });
   if (
     !JSON.stringify(history).includes('⟦ref:') ||
     !ClawTransitHistory.safeParse(history).success
   ) {
-    return history;
+    return { ...history, ratingByMsgId: ratings };
   }
   const messages = new Map(history.data.map(m => [m.id, m]));
   const invocations: Record<string, unknown[]> = { ...(history.invocationsByMsgId ?? {}) };
@@ -240,7 +287,7 @@ async function openTransitHistory(
     );
     try {
       const opened = await reader.openMarkers(conversationId, part);
-      for (const m of opened.messages) messages.set(m.id, m);
+      for (const m of opened.messages) messages.set(m.id, withFlowTokens(m, messages.get(m.id)));
       Object.assign(invocations, opened.invocations);
     } catch (err) {
       locked = true;
@@ -264,17 +311,10 @@ async function openTransitHistory(
       return content === undefined ? m : { ...m, content };
     }),
     ...(history.invocationsByMsgId ? { invocationsByMsgId: invocations } : {}),
+    ...(history.ratingByMsgId ? { ratingByMsgId: ratings } : {}),
     ...(locked ? { historyLocked: true } : {}),
   };
 }
-
-/** An answer whose sealed text this browser may not open yet: the card approves it, then reloads. */
-const HISTORY_LOCKED: NonNullable<Message['errorInfo']> = {
-  code: 'CLAW_HISTORY_LOCKED',
-  title: 'Approve this browser to read this chat',
-  message: 'Claw opens your chat history only in browsers you approved with your passkey.',
-  retryable: false,
-};
 
 /** An answer whose sealed text Claw no longer has. */
 const MESSAGE_GONE: NonNullable<Message['errorInfo']> = {
@@ -283,6 +323,23 @@ const MESSAGE_GONE: NonNullable<Message['errorInfo']> = {
   message: "This answer's text can't be opened any more.",
   retryable: false,
 };
+
+/** The conversation's message texts this browser opened from markers, by message id (a share sends them). */
+export async function fetchOpenedMessageTexts(
+  conversationId: string,
+  agentSlug: string,
+): Promise<Record<string, string>> {
+  const { data } = await apiInstance.get<ClawMessagesResponse>(
+    `/xyne-ai/v2/conversations/${conversationId}/messages?agentSlug=${encodeURIComponent(agentSlug)}&scope=conversation`,
+  );
+  const opened = await openTransitHistory(conversationId, data, agentSlug);
+  const before = new Map((data.data ?? []).map(m => [m.id, m.content]));
+  return Object.fromEntries(
+    (opened.data ?? []).flatMap(m =>
+      typeof m.content === 'string' && m.content !== before.get(m.id) ? [[m.id, m.content]] : [],
+    ),
+  );
+}
 
 /**
  * Fetch messages for a specific conversation from claw.
@@ -436,30 +493,36 @@ export async function fetchV2ConversationMessages(
     // reason as its text: show it as the live turn showed it, the card with the approve button.
     const approvalFailure =
       !isUser && msg.status === 'failed' ? getAskAIErrorInfo(msg.content) : undefined;
-    // An answer still holding markers after openTransitHistory: locked for this browser, or gone.
-    const unopened = !isUser && msg.status !== 'failed' && msg.content.includes('⟦ref:');
-    const errorInfo =
-      approvalFailure?.code === 'CLAW_DEVICE_REQUIRED'
+    const needsApproval = approvalFailure?.code === 'CLAW_DEVICE_REQUIRED';
+    // Still holding markers after openTransitHistory: locked for this browser, or gone.
+    const unopened = isUser ? isSealedText(msg.content) : msg.content.includes('⟦ref:');
+    const locked = !!response.data.historyLocked && (unopened || needsApproval);
+    const errorInfo = locked
+      ? undefined
+      : needsApproval
         ? approvalFailure
-        : unopened
-          ? response.data.historyLocked
-            ? HISTORY_LOCKED
-            : MESSAGE_GONE
+        : unopened && !isUser
+          ? MESSAGE_GONE
           : undefined;
 
     // A sealed question this browser couldn't open, or one that failed before it was sent.
     const questionLabel = !isUser
       ? undefined
-      : isSealedText(msg.content)
+      : unopened
         ? 'Encrypted message'
         : msg.status === 'failed' && !msg.content
           ? 'Message not sent'
           : undefined;
 
+    // A card this browser couldn't open is still { screenId, sealedJson }: it has nothing to draw.
+    const uiFlows = msg.uiFlows?.filter(flow => !hasAnyMarker(flow));
+    const followUpSuggestions = msg.followUpSuggestions?.filter(text => !hasAnyMarker(text));
+
     const mappedMessage: Message = {
       id: msg.id,
       type: isUser ? ('user' as const) : ('bot' as const),
-      content: errorInfo ? '' : (questionLabel ?? msg.content),
+      content: errorInfo || (locked && !isUser) ? '' : (questionLabel ?? msg.content),
+      ...(locked ? { locked: true } : {}),
       ...(questionLabel ? { textUnavailable: true } : {}),
       ...(errorInfo ? { errorInfo } : {}),
       timestamp: new Date(msg.createdAt),
@@ -471,9 +534,7 @@ export async function fetchV2ConversationMessages(
       toolOutputs: [],
       toolInvocations: msgToolInvocations,
       pendingActions,
-      ...(!isUser && msg.followUpSuggestions?.length
-        ? { followUpSuggestions: msg.followUpSuggestions }
-        : {}),
+      ...(!isUser && followUpSuggestions?.length ? { followUpSuggestions } : {}),
       ...(!isUser && runByMsgId?.[msg.id] ? { debugSessionId: runByMsgId[msg.id] } : {}),
       ...(!isUser && typeof msg.durationMs === 'number' ? { durationMs: msg.durationMs } : {}),
       // Seed 👍/👎 thumb state from the run's persisted rating (up→1, down→2).
@@ -485,7 +546,7 @@ export async function fetchV2ConversationMessages(
         : {}),
       // Read-only context pills for a user turn (persisted per message in claw-auth).
       ...(isUser && msg.attachedContext?.length ? { attachedContext: msg.attachedContext } : {}),
-      ...(!isUser && msg.uiFlows?.length ? { uiFlows: msg.uiFlows } : {}),
+      ...(!isUser && uiFlows?.length ? { uiFlows } : {}),
     };
 
     // Map attachments from claw format to frontend format
@@ -505,11 +566,14 @@ export async function fetchV2ConversationMessages(
     }
 
     // Map reasoning content from claw format
-    if (msg.reasoning && msg.reasoning.length > 0) {
+    if (msg.reasoning && msg.reasoning.length > 0 && !hasAnyMarker(msg.reasoning)) {
       mappedMessage.reasoning = msg.reasoning;
     }
     // The turn in order, for the step timeline (absent on older turns).
-    const parts = isUser ? null : normalizeAssistantParts(msg.parts);
+    // Text that stayed sealed has nothing to show.
+    const parts = isUser
+      ? null
+      : normalizeAssistantParts(msg.parts)?.filter(p => p.type === 'tool' || !hasAnyMarker(p.text));
     if (parts) mappedMessage.parts = parts;
 
     return mappedMessage;
@@ -599,20 +663,20 @@ const CHAT_PROJECTS_URL = '/xyne-ai/v2/chat-projects';
 
 export async function fetchV2ChatProjects(): Promise<ChatProject[]> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject[]>>(CHAT_PROJECTS_URL);
-  return response.data.success ? (response.data.data ?? []) : [];
+  return response.data.success ? openClawTexts(response.data.data ?? []) : [];
 }
 
 export async function fetchV2ChatProject(projectId: string): Promise<ChatProject> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
   );
-  return response.data.data;
+  return openClawTexts(response.data.data);
 }
 
 export async function createV2ChatProject(input: ChatProjectInput): Promise<ChatProject> {
   const response = await apiInstance.post<ChatProjectResponse<ChatProject>>(
     CHAT_PROJECTS_URL,
-    input,
+    await sealedClawCreate(input, { instructions: ['project-instructions', {}] }),
   );
   return response.data.data;
 }
@@ -623,7 +687,7 @@ export async function updateV2ChatProject(
 ): Promise<ChatProject> {
   const response = await apiInstance.patch<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
-    input,
+    await withSealedClawTexts(input, { instructions: ['project-instructions', { projectId }] }),
   );
   return response.data.data;
 }
@@ -871,7 +935,9 @@ export async function fetchV2DebugArtifacts(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/debug${query}`,
   );
   if (!response.data.success) throw new Error('Failed to fetch debug artifacts');
-  return response.data.data;
+  return agentSlug
+    ? openClawRunText(agentSlug, conversationId, response.data.data)
+    : response.data.data;
 }
 
 /** URL for a desk auto-draft's transcript, proxied by Spaces as the desk

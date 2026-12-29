@@ -22,7 +22,7 @@ jest.mock('@/services/encryption', () => ({
 // (no sealed parts) and the facts path is not exercised here.
 jest.mock('@/services/encryption/facts', () => ({ deriveFactsFromPlaintext: jest.fn() }));
 jest.mock('@/services/llm/unreadablePrompt', () => ({ holdsUnreadable: () => false }));
-jest.mock('@xyne/shared/crypto/canvasBlob', () => ({
+jest.mock('@xyne/crypto/canvasBlob', () => ({
   isEncryptedBlob: (v: unknown) => typeof v === 'object' && v !== null && (v as { _enc?: unknown })._enc === 'v1',
 }));
 

@@ -1,16 +1,27 @@
 /**
  * End to end through the real sandbox tools and the real kata-sdk client:
  * claims go to a fake Kubernetes API (via KUBECONFIG), commands to a fake
- * sandbox router, list requests to a fake signer that signs with a test key.
+ * sandbox router, list requests to a fake data plane that signs with a test key.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { gitScopeReposForProfile } from "../../git-scope/repos.js";
 import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
-import { SBX_GIT } from "./repo-configs.js";
-import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
-import { startFakeK8s, startFakeRouter, startFakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
+import { postmanSbxRunCollection } from "../postman-sbx/tools.js";
+import { analyzeSkillRecording } from "../record-skill/tools.js";
+import { createVideoExplainer } from "../video-explainer/tools.js";
+import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, sandboxWriteFile, type RepoSetupConfig } from "./tools.js";
+import { startFakeK8s, startFakeRouter, fakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
 
 const ANNOTATION = "xyne.ai/git-scope";
 const REPO_URL = "ssh://git@example.test/acme/app.git";
@@ -35,6 +46,7 @@ const PROFILES: Record<string, RepoSetupConfig> = {
   "proj-aux": profile("sandbox-proj-aux-setup", {
     repoUrl: "ssh://git@example.test/acme/aux-app.git",
     template: "test-aux-tpl",
+    cloneTimeoutMs: 3_000,
     auxRepos: [{ name: "lib", url: "ssh://git@example.test/acme/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }],
   }),
   "browser-test": (({ repoUrl: _none, ...noRepo }) => noRepo)(
@@ -44,20 +56,23 @@ const PROFILES: Record<string, RepoSetupConfig> = {
 
 let k8s: FakeK8s;
 let router: FakeRouter;
-let signer: FakeSigner;
+const signer: FakeSigner = fakeSigner();
 let conversation = 0;
 
 beforeAll(async () => {
-  [k8s, router, signer] = await Promise.all([startFakeK8s(), startFakeRouter(), startFakeSigner()]);
+  [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
   k8s.useAsKubeconfig();
   setRepoConfigLoader(async () => PROFILES);
+  // the vault has its own copy of every profile here
+  for (const [key, config] of Object.entries(PROFILES)) signer.reposFor[key] = gitScopeReposForProfile(config).map((repo) => ({ repo, access: "rw" }));
+  signer.reposFor[SHARED_SANDBOX_PROFILE_KEY] = [{ repo: "example.test/acme/app", access: "r" }];
 });
 afterAll(async () => {
   setRepoConfigLoader(null);
   // Sessions destroy their claims when the worker exits (SIGTERM handler), so
   // the fake Kubernetes API stays up (unref'd) until then.
   k8s.unref();
-  await Promise.all([router.close(), signer.close()]);
+  await router.close();
 });
 beforeEach(() => {
   signer.mode = "sign";
@@ -67,26 +82,20 @@ beforeEach(() => {
   router.execute = null;
 });
 
-/** A fresh chat in a claw-auth run; `meta` adds to it. `authUrl` overrides claw-auth's address; `noRunSession` drops the run's session. */
-function chat(meta: Record<string, string> = {}, authUrl?: string, noRunSession = false): ToolExecutionContext {
+/** A fresh chat in a run; `meta` adds to it. `noRun` leaves out the data plane run. */
+function chat(meta: Record<string, string> = {}, noRun = false): ToolExecutionContext {
   conversation += 1;
   return {
-    config: {
-      KATA_ROUTER_URL: router.url,
-      KATA_NAMESPACE: "test-ns",
-      KATA_TEMPLATE: "kata-workspace-template",
-      XYNE_CLAW_AUTH_URL: authUrl ?? signer.url,
-    },
+    signSandboxCall: () => ({}),
+    config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
     meta: { userId: "user-1", conversationId: `conv-${conversation}`, agentSlug: "test-agent", ...meta },
-    ...(noRunSession
-      ? {}
-      : {
-          sessionId: `run-${conversation}`,
-          sessionToken: `session-token-${conversation}`,
-          serviceAuth: (method: string, url: string) => ({ "x-service-assertion": `proof ${method} ${new URL(url).pathname}` }),
-        }),
+    sessionId: `run-${conversation}`,
+    ...(noRun ? {} : signer.forRun(`run-${conversation}`)),
   };
 }
+
+/** The data plane can't be reached: fetch's own error, which names no reason. */
+const DOWN = new Error("connect ECONNREFUSED 127.0.0.1:1");
 
 /** The repository of the profiles proj-a and proj-b, as an entry of a shared sandbox's list. */
 const SHARED_APP = { name: "app", url: REPO_URL, defaultBranch: "main", workDir: "/workspace/app" };
@@ -136,9 +145,19 @@ describe("sandbox-create", () => {
     const [claim] = claimsSince(before);
     expect(claimsSince(before)).toHaveLength(1);
     expect(claim!.metadata.annotations).toBeUndefined();
-    expect(Object.keys(claim!.metadata)).toEqual(["name", "namespace"]);
+    expect(Object.keys(claim!.metadata)).toEqual(["name", "namespace", "labels"]);
     expect(claim!.spec.sandboxTemplateRef.name).toBe("kata-workspace-template");
     expect(signer.requests.length).toBe(requests);
+  });
+
+  it("a sandbox lives at most a day, whatever the model asks for", async () => {
+    const before = k8s.claimBodies.length;
+    await sandboxCreate.execute({ timeoutMs: 30 * 24 * 3600_000, idleTimeoutMs: 2 ** 31 }, chat());
+    const [claim] = claimsSince(before);
+    const left = Date.parse(claim!.spec.lifecycle.shutdownTime) - Date.now();
+    expect(left).toBeGreaterThan(23 * 3600_000);
+    expect(left).toBeLessThanOrEqual(24 * 3600_000 + 60_000);
+    expect(claim!.metadata.labels!["xyne.ai/sandbox-idle-ms"]).toBe(String(3 * 3600_000));
   });
 
   it("with a template named by the agent and no profile: no annotation", async () => {
@@ -149,29 +168,27 @@ describe("sandbox-create", () => {
 
   it("with a pinned profile: the claim carries a list that verifies for it", async () => {
     const before = k8s.claimBodies.length;
-    const calls = signer.calls.length;
-    signer.reposFor["proj-a"] = [{ repo: "example.test/acme/app", access: "rw" }];
     const ctx = chat({ sandboxRepo: "proj-a" });
     const out = await sandboxCreate.execute({}, ctx);
     expect(JSON.parse(out).status).toBe("ready");
     const claims = claimsSince(before);
     expect(claims).toHaveLength(1);
     expectVerifiedList(claims[0]!, "proj-a");
-    // Asked claw-auth for this run's session, with the runtime proof and the run's session token.
-    expect(signer.calls.slice(calls)).toEqual([
-      {
-        sessionId: ctx.sessionId,
-        authorization: `Bearer ${ctx.sessionToken}`,
-        serviceAssertion: `proof POST /claw/api/v1/sessions/${ctx.sessionId}/git-scope`,
-      },
-    ]);
+    // a built-in: only its key is sent, no repositories
+    expect(signer.requests.at(-1)).toEqual({
+      profileKey: "proj-a",
+      ns: "test-ns",
+      claim: claims[0]!.metadata.name,
+      tpl: "test-tpl",
+      exp: Math.ceil(Date.parse(claims[0]!.spec.lifecycle.shutdownTime) / 1000),
+    });
   });
 
-  it("claw-auth refuses (e.g. unknown profile): no claim, its reason is in the error", async () => {
-    signer.mode = 403;
+  it("a refusal (e.g. unknown profile): no claim, its reason is in the error", async () => {
+    signer.mode = new Error("data plane /v1/sandbox/seal-for-claim: 403 refused by the fake vault");
     const before = k8s.claimBodies.length;
     const out = await sandboxCreate.execute({}, chat({ sandboxRepo: "proj-a" }));
-    expect(out).toMatch(/^Error: The git-scope signer \(claw-auth\) refused the request \(HTTP 403: refused by the fake signer\)/);
+    expect(out).toMatch(/^Error: The sandbox's git list \(signed by the vault, asked for through the data plane\) was refused or could not be asked for \(data plane .*: 403 refused by the fake vault\); the sandbox for profile "proj-a" was not created\.$/);
     expect(k8s.claimBodies.length).toBe(before);
   });
 
@@ -181,17 +198,33 @@ describe("sandbox-create", () => {
     expectVerifiedList(claimsSince(before)[0]!, "proj-a");
   });
 
-  it("signer down: no claim, error names the signer", async () => {
+  it("data plane down: no claim, the error names it", async () => {
+    signer.mode = DOWN;
     const before = k8s.claimBodies.length;
-    const out = await sandboxCreate.execute({}, chat({ sandboxRepo: "proj-a" }, "http://127.0.0.1:1"));
-    expect(out).toMatch(/^Error: The git-scope signer \(claw-auth\) could not be reached .*profile "proj-a" was not created/);
+    const out = await sandboxCreate.execute({}, chat({ sandboxRepo: "proj-a" }));
+    expect(out).toMatch(/^Error: The sandbox's git list \(.*data plane\) was refused or could not be asked for; .*profile "proj-a" was not created/);
     expect(k8s.claimBodies.length).toBe(before);
   });
 
-  it("no run session (not a claw-auth run): no claim, error names the signer", async () => {
+  it("a built-in, while the run's profiles can't be loaded: no claim and nothing asked, since the org may have switched it off", async () => {
+    const [key] = Object.entries(REPO_CONFIGS).find(([, config]) => config.repoUrl)!;
+    setRepoConfigLoader(async () => { throw new Error("down"); });
+    try {
+      const before = k8s.claimBodies.length;
+      const asked = signer.requests.length;
+      expect(await sandboxCreate.execute({}, chat({ sandboxRepo: key }))).toMatch(/is unknown or disabled, or the profiles could not be loaded/);
+      expect(await sandboxRepoSetup.execute({ write: true, branchName: "x" }, chat({ sandboxRepo: key }))).toMatch(/^Error: .*could not be loaded/);
+      expect(k8s.claimBodies.length).toBe(before);
+      expect(signer.requests.length).toBe(asked);
+    } finally {
+      setRepoConfigLoader(async () => PROFILES);
+    }
+  });
+
+  it("no data plane run: no claim, the error says so", async () => {
     const before = k8s.claimBodies.length;
-    const out = await sandboxCreate.execute({}, chat({ sandboxRepo: "proj-a" }, undefined, true));
-    expect(out).toMatch(/git-scope signer \(claw-auth\) cannot be asked from this run \(no claw-auth URL, service signer or run session token\)/);
+    const out = await sandboxCreate.execute({}, chat({ sandboxRepo: "proj-a" }, true));
+    expect(out).toMatch(/cannot be asked for here \(no data plane run\)/);
     expect(k8s.claimBodies.length).toBe(before);
   });
 
@@ -199,7 +232,7 @@ describe("sandbox-create", () => {
     signer.mode = "other-claim";
     const before = k8s.claimBodies.length;
     const out = await sandboxCreate.execute({}, chat({ sandboxRepo: "proj-a" }));
-    expect(out).toMatch(/returned an unusable list: token is for another claim/);
+    expect(out).toMatch(/is unusable: token is for another claim/);
     expect(k8s.claimBodies.length).toBe(before);
   });
 
@@ -237,10 +270,11 @@ describe("sandbox-run one-shot", () => {
     expect(claimsSince(before)[0]!.metadata.annotations).toBeUndefined();
   });
 
-  it("pinned and signer down: no claim, error names the signer", async () => {
+  it("pinned and data plane down: no claim, the error names it", async () => {
+    signer.mode = DOWN;
     const before = k8s.claimBodies.length;
-    const out = await sandboxRun.execute({ cmd: "echo hi" }, chat({ sandboxRepo: "proj-a" }, "http://127.0.0.1:1"));
-    expect(out).toMatch(/git-scope signer \(claw-auth\) could not be reached/);
+    const out = await sandboxRun.execute({ cmd: "echo hi" }, chat({ sandboxRepo: "proj-a" }));
+    expect(out).toMatch(/data plane\) was refused or could not be asked for/);
     expect(k8s.claimBodies.length).toBe(before);
   });
 });
@@ -301,14 +335,15 @@ describe("sandbox-repo-setup", () => {
     expectVerifiedList(claimsSince(before)[0]!, "browser-test");
   });
 
-  it("signer down: error names the signer, no claim, no read-only fallback", async () => {
+  it("data plane down: the error names it, no claim, no read-only fallback", async () => {
+    signer.mode = DOWN;
     const before = k8s.claimBodies.length;
-    const out = await setup(chat({}, "http://127.0.0.1:1"), "proj-a");
-    expect(out).toMatch(/^Error: The git-scope signer \(claw-auth\) could not be reached/);
+    const out = await setup(chat(), "proj-a");
+    expect(out).toMatch(/^Error: The sandbox's git list .* could not be asked for/);
     expect(k8s.claimBodies.length).toBe(before);
   });
 
-  // This PR does not change how repo setup treats a failed git fetch. These two pin that down.
+  // A failed git fetch never fails the setup.
   it("an extra repo whose fetch fails is still only a warning: setup finishes", async () => {
     const auxSetup = (ctx: ToolExecutionContext) =>
       sandboxRepoSetup.execute({ write: true, branchName: "feat/y" }, { ...ctx, meta: { ...ctx.meta!, sandboxRepo: "proj-aux" } });
@@ -320,14 +355,42 @@ describe("sandbox-repo-setup", () => {
     expect(out.log.join("\n")).toContain("Aux lib: WARN main checkout failed (exit 128); leaving on baked default.");
   }, 30_000);
 
-  it("a reused sandbox whose fetch fails is still returned, as before", async () => {
+  it("an extra repo that was never fetched gets the time of a clone, and the answer says when it isn't there", async () => {
+    const auxSetup = (ctx: ToolExecutionContext) =>
+      sandboxRepoSetup.execute({ write: true, branchName: "feat/y" }, { ...ctx, meta: { ...ctx.meta!, sandboxRepo: "proj-aux" } });
+    const dir = mkdtempSync(join(tmpdir(), "aux-"));
+    execFileSync("bash", ["-c", `git init -q ${dir}/lib && git -C ${dir}/lib remote add origin ${dir}/none.git`]);
+    let running = false;
+    router.jobStatus = (job) => {
+      if (!job.command.includes("/workspace/lib")) return undefined;
+      const { status, stdout } = spawnSync("bash", ["-c", job.command.replaceAll("/workspace/lib", `${dir}/lib`)], { encoding: "utf8" });
+      return running ? { done: false, exitCode: null, stdout } : { done: true, exitCode: status, stdout };
+    };
+    try {
+      const ctx = chat();
+      const out = JSON.parse(await auxSetup(ctx));
+      expect(out.sessionId).toBeTypeOf("string");
+      expect(out.note).toBe("Repository lib is not in this sandbox: /workspace/lib has no files, because fetching main failed (exit 1). Call this tool again to retry, or work without it.");
+      expect(out.log.join("\n")).toContain("Aux lib: WARN not in the sandbox");
+      expect(out.log.join("\n")).not.toContain("baked default");
+      running = true;
+      const again = JSON.parse(await auxSetup(ctx));
+      expect(again.sessionId).toBe(out.sessionId);
+      expect(again.note).toContain("Repository lib is not in this sandbox: /workspace/lib has no files, because fetching main is still running after 3s.");
+    } finally {
+      router.jobStatus = null;
+      rmSync(dir, { recursive: true });
+    }
+  }, 30_000);
+
+  it("a reused sandbox whose fetch fails is still returned, and says so", async () => {
     const ctx = chat();
     const first = JSON.parse(await setup(ctx, "proj-a"));
     expect(first.sessionId).toBeTypeOf("string");
     router.refuseFetch = { exitCode: 1, stderr: "fatal: could not read from remote repository.\n" };
     const again = JSON.parse(await setup(ctx, "proj-a"));
     expect(again.sessionId).toBe(first.sessionId);
-    expect(again.log.join("\n")).toContain("Checked out feat/x on existing session.");
+    expect(again.log.join("\n")).toContain("WARN feat/x was not checked out (exit 1)");
   }, 30_000);
 
   it("sbx-git: with no profile of its own (one without a workspace owner), the shared read-only sandbox is not created, even when a workspace has a profile of that name", async () => {
@@ -348,7 +411,7 @@ describe("sandbox-repo-setup", () => {
     }
   });
 
-  it("sbx-git: with its own profile (no workspace owner, and none in code), the shared read-only sandbox gets that profile's list", async () => {
+  it("sbx-git: with a profile that has no workspace owner, the shared read-only sandbox gets the vault's list for it", async () => {
     await withSharedSandboxBuiltIn(async () => {
       const before = k8s.claimBodies.length;
       const out = await sandboxRepoSetup.execute({ repoName: "proj-a" }, chat({ eventType: "automation" }));
@@ -359,6 +422,41 @@ describe("sandbox-repo-setup", () => {
       expectVerifiedList(claims[0]!, SHARED_SANDBOX_PROFILE_KEY);
     });
   });
+
+  it("keeps a delegated sandbox read-only even when setup asks to write", async () => {
+    await withSharedSandboxBuiltIn(async () => {
+      const ctx = chat({
+        forceReadOnlySandbox: "true",
+        taskCommand: "/record-skill",
+        recordingFiles: JSON.stringify([{ fileName: "clip.mp4", mimeType: "video/mp4", attachmentId: "clip" }]),
+      });
+      expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
+      const before = router.sent.length;
+      expect(await postmanSbxRunCollection.execute({ collectionJson: "{}" }, ctx)).toContain("read-only");
+      expect(await analyzeSkillRecording.execute({}, ctx)).toContain("read-only");
+      const story = { title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] };
+      expect(await createVideoExplainer.execute(story, ctx)).toContain("read-only");
+      expect(router.sent).toHaveLength(before);
+    });
+  });
+
+  it("lets an automation with write access claim its profile sandbox", async () => {
+    const ctx = chat({ eventType: "automation", allowWriteInReadOnlyJob: "true" });
+    const { sessionId } = JSON.parse(await setup(ctx, "proj-a"));
+    const result = await sandboxWriteFile.execute({ sessionId, path: "/workspace/note.txt", content: "hello" }, ctx);
+    expect(JSON.parse(result)).toMatchObject({ written: true });
+  }, 30_000);
+
+  it("a failed video render gives its error with secrets masked", async () => {
+    const ctx = chat();
+    expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
+    const secret = randomBytes(24).toString("hex");
+    router.execute = (_sandbox, command) =>
+      command.includes("command -v ffmpeg") ? { stdout: "", stderr: `render failed\nAPI_TOKEN=${secret}`, exit_code: 1 } : undefined;
+    const out = await createVideoExplainer.execute({ title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] }, ctx);
+    expect(out).toContain("render failed");
+    expect(out).not.toContain(secret);
+  }, 30_000);
 
   it("a chat that is later pointed at the shared read-only sandbox does not get it back as its profile's sandbox", async () => {
     await withSharedSandboxBuiltIn(async () => {
@@ -414,14 +512,13 @@ describe("no profile, no template choice", () => {
       const [claim] = claimsSince(before);
       expect(claim!.spec.sandboxTemplateRef.name, template).toBe(template);
       expect(claim!.metadata.annotations, template).toBeUndefined();
-      // no profile, so claw-auth is not asked for a list
+      // no profile, so no list is asked for
       expect(signer.requests.length, template).toBe(asked);
     }
   });
 
   it("with a profile in play the profile's own template is used, whatever name the model passes", async () => {
     const before = k8s.claimBodies.length;
-    signer.reposFor["proj-a"] = [{ repo: "example.test/acme/app", access: "rw" }];
     expect(JSON.parse(await sandboxCreate.execute({ template: "test-aux-tpl" }, chat({ sandboxRepo: "proj-a" }))).status).toBe("ready");
     const [claim] = claimsSince(before);
     expect(claim!.spec.sandboxTemplateRef.name).toBe("test-tpl");
@@ -457,7 +554,7 @@ describe("a shared read-only sandbox's own profile is not a profile for the norm
     }
   }
 
-  it.each(SHARED_KEYS)("%s: refused by sandbox-create, sandbox-run and sandbox-repo-setup; no sandbox, claw-auth not asked", async (key) => {
+  it.each(SHARED_KEYS)("%s: refused by sandbox-create, sandbox-run and sandbox-repo-setup; no sandbox, no list asked for", async (key) => {
     await withBothSharedProfiles(async () => {
       const before = k8s.claimBodies.length;
       const asked = signer.requests.length;

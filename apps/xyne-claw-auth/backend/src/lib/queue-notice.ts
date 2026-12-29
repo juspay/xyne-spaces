@@ -1,12 +1,14 @@
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
-import { spacesAppFetch } from "../surfaces/spaces/client.js";
+import { spacesBot } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import type { BotRef } from "./spaces-bot.js";
 import { errMsg } from "./errors.js";
 import { notice, pluralize } from "./notice-format.js";
 import { QUEUE_CAP, type EnqueueResult, type QueuedMessage } from "./message-queue.js";
 import { twinScopedKey } from "./twin-scope.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("queue-notice");
 
@@ -39,7 +41,7 @@ export type QueueNoticeEvent =
   | { kind: "cleared"; discarded: number };
 
 const noticeKey = (scope: QueueNoticeScope): string =>
-  twinScopedKey(`claw:mq:notice:${scope.conversationId}:${scope.agentSlug}`, scope.agentSlug, scope.twinUserScopeId);
+  twinScopedKey(`sealed:claw:mq:notice:${scope.conversationId}:${scope.agentSlug}`, scope.agentSlug, scope.twinUserScopeId);
 
 export function queueNoticeText(event: QueueNoticeEvent): string {
   if (event.kind === "drained") return notice("Queue done.", "Every queued message has been picked up.");
@@ -79,7 +81,7 @@ export function droppedNoticeText(count: number, reason: string): string {
 async function readRef(scope: QueueNoticeScope): Promise<QueueNoticeRef | null> {
   try {
     const raw = await redisService.getConnection().get(noticeKey(scope));
-    return raw ? (JSON.parse(raw) as QueueNoticeRef) : null;
+    return readNote<QueueNoticeRef>(noticeKey(scope), raw);
   } catch (err) {
     log.warn("readRef failed", { conversationId: scope.conversationId, agentSlug: scope.agentSlug, error: errMsg(err) });
     return null;
@@ -87,7 +89,7 @@ async function readRef(scope: QueueNoticeScope): Promise<QueueNoticeRef | null> 
 }
 
 async function writeRef(scope: QueueNoticeScope, ref: QueueNoticeRef): Promise<void> {
-  await redisService.getConnection().set(noticeKey(scope), JSON.stringify(ref), "EX", NOTICE_TTL_SEC).catch((err: unknown) => {
+  await redisService.getConnection().set(noticeKey(scope), signNote(noticeKey(scope), ref), "EX", NOTICE_TTL_SEC).catch((err: unknown) => {
     log.warn("writeRef failed", { conversationId: scope.conversationId, agentSlug: scope.agentSlug, error: errMsg(err) });
   });
 }
@@ -97,30 +99,25 @@ async function dropRef(scope: QueueNoticeScope): Promise<void> {
 }
 
 async function postNotice(target: QueueNoticeTarget, markdownText: string): Promise<string | undefined> {
-  const resp = (await spacesAppFetch(
-    "/chat/postMessage",
-    {
-      channelId: target.channelId,
-      conversationId: target.conversationId,
-      markdownText,
-      userId: target.spacesAppUserId,
-      metadata: { contentFormat: "markdown" },
-    },
-    target.bot,
-  )) as { messageId?: string; data?: { messageId?: string } } | null;
-  return resp?.messageId ?? resp?.data?.messageId;
+  const { messageId } = await postAgentMessage(target.bot, {
+    channelId: target.channelId,
+    conversationId: target.conversationId,
+    markdownText,
+    metadata: { contentFormat: "markdown" },
+  });
+  return messageId;
 }
 
 async function editNotice(ref: QueueNoticeRef, bot: BotRef, markdownText: string): Promise<void> {
-  await spacesAppFetch(
-    "/chat/updateMessage",
-    {
+  await spacesBot(
+    "chat/updateMessage",
+    { body: {
       messageId: ref.messageId,
       channelId: ref.channelId,
       markdownText,
       userId: ref.spacesAppUserId,
       metadata: { contentFormat: "markdown" },
-    },
+    } },
     bot,
   );
 }

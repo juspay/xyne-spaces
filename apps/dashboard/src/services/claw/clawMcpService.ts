@@ -9,26 +9,30 @@ import { clawApiRequest } from './clawRequest';
 import {
   clawConnectionHeaders,
   clawConnectorBox,
+  clawOAuthStartSignature,
+  credentialPlace,
   signedInPasskeyUser,
+  type ConnectorRef,
   type CredentialIntake,
+  type CredentialPlace,
 } from './clawDevice';
 import { currentOAuthReturnTo } from '../../routes/AIScreen/library/shared/pickers/mcp/oauthReturnTo';
 import { appHandback } from './clawOAuthHandback';
 
 /**
- * What a save sends for a connector's typed fields: `{ box }`, encrypted in this browser for the
- * data plane (`intakePath` names the row it is for) and signed by its device; `{}` when nothing was
- * typed. claw-auth never sees the values.
+ * What a save to `place` sends for a connector's typed fields: `{ box }`, encrypted in this browser
+ * for the data plane (`intakePath` must name `place`) and signed by its device, also when there was
+ * nothing to type. claw-auth never sees the values.
  */
 export async function connectorCredentialsBody(
   intakePath: string,
   userId: string,
+  place: CredentialPlace,
   credentials: Record<string, string>,
-): Promise<{ box?: Awaited<ReturnType<typeof clawConnectorBox>> }> {
+): Promise<{ box: Awaited<ReturnType<typeof clawConnectorBox>> }> {
   const typed = Object.fromEntries(Object.entries(credentials).filter(([, v]) => v.trim() !== ''));
-  if (Object.keys(typed).length === 0) return {};
   const intake = await clawApiRequest<CredentialIntake>(intakePath, { userId });
-  return { box: await clawConnectorBox(intake, typed) };
+  return { box: await clawConnectorBox(intake, place, typed) };
 }
 
 /** All registered MCP servers/connectors (the catalog). */
@@ -172,7 +176,7 @@ export async function deleteAgentMcpConnection(
 }
 
 export interface AgentMcpConnectionInput {
-  mcpServerType: string;
+  server: ConnectorRef;
   /** Instance id, `default` for the first; it names the tool prefix at runtime. */
   instanceSlug: string;
   credentials: Record<string, string>;
@@ -182,20 +186,21 @@ export interface AgentMcpConnectionInput {
 
 /** Creates or replaces one agent-pinned instance; the server verifies the credentials first. */
 export async function upsertAgentMcpConnection(
-  slug: string,
+  agent: { id: string; slug: string },
   requesterId: string,
-  { instanceSlug, credentials, ...input }: AgentMcpConnectionInput,
+  { server, instanceSlug, credentials, ...input }: AgentMcpConnectionInput,
 ): Promise<AgentMcpConnectionMeta> {
-  const path = `/agents/${encodeURIComponent(slug)}/mcp/connections`;
-  const query = new URLSearchParams({ mcpServerType: input.mcpServerType, slug: instanceSlug });
+  const path = `/agents/${encodeURIComponent(agent.slug)}/mcp/connections`;
+  const query = new URLSearchParams({ mcpServerType: server.type, slug: instanceSlug });
   const box = await connectorCredentialsBody(
     `${path}/intake?${query.toString()}`,
     requesterId,
+    credentialPlace.agentConnector(agent.id, server, instanceSlug),
     credentials,
   );
   return clawApiRequest<AgentMcpConnectionMeta>(path, {
     method: 'POST',
-    body: JSON.stringify({ ...input, ...box, slug: instanceSlug }),
+    body: JSON.stringify({ ...input, ...box, mcpServerType: server.type, slug: instanceSlug }),
     userId: requesterId,
   });
 }
@@ -225,17 +230,22 @@ export async function checkAgentMcpHealth(
  * Every OAuth connector — google, microsoft and any `oauth: true` type —
  * exposes `/oauth/<type>/authorize` and answers with `{ authUrl }`; the caller
  * redirects the browser there. Mirrors claw's own connect path rather than
- * inventing a second one, so both UIs start the identical flow.
+ * inventing a second one, so both UIs start the identical flow. This browser
+ * signs the start, for the credential claw-auth names (`…/intake`).
  */
 export async function startMcpOAuth(userId: string, serverType: string): Promise<string> {
-  const data = await clawApiRequest<{ authUrl: string }>(
-    `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}/authorize`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ returnTo: currentOAuthReturnTo(), app: await appHandback() }),
-      userId,
-    },
-  );
+  const path = `/users/${encodeURIComponent(userId)}/oauth/${encodeURIComponent(serverType)}`;
+  const intake = await clawApiRequest<CredentialIntake>(`${path}/intake`, { userId });
+  const deviceSignature = await clawOAuthStartSignature(intake, serverType);
+  const data = await clawApiRequest<{ authUrl: string }>(`${path}/authorize`, {
+    method: 'POST',
+    body: JSON.stringify({
+      deviceSignature,
+      returnTo: currentOAuthReturnTo(),
+      app: await appHandback(),
+    }),
+    userId,
+  });
   return data.authUrl;
 }
 
@@ -247,18 +257,19 @@ export async function startMcpOAuth(userId: string, serverType: string): Promise
  */
 export async function createMcpConnection(
   userId: string,
-  mcpServerId: string,
+  server: ConnectorRef,
   credentials: Record<string, string> = {},
 ): Promise<UserConnection> {
   const path = `/users/${encodeURIComponent(userId)}/connections`;
   const box = await connectorCredentialsBody(
-    `${path}/intake?mcpServerId=${encodeURIComponent(mcpServerId)}`,
+    `${path}/intake?mcpServerId=${encodeURIComponent(server.id)}`,
     userId,
+    credentialPlace.userConnector(server),
     credentials,
   );
   const connection = await clawApiRequest<UserConnection>(path, {
     method: 'POST',
-    body: JSON.stringify({ mcpServerId, ...box }),
+    body: JSON.stringify({ mcpServerId: server.id, ...box }),
     userId,
   });
   void syncMcpConnectionTools(userId, {
@@ -398,14 +409,15 @@ export interface McpDefinitionPatch {
 
 /**
  * Submit a definition change. The connector is identified by `type`, matching
- * the server's own upsert-by-type behaviour. For a global connector this
- * creates a pending edit request instead of mutating the row.
+ * the server's own upsert-by-type behaviour. The definition is sent whole:
+ * what `patch` doesn't change goes back as it is.
  */
 export function updateMcpDefinition(
   userId: string,
   server: McpServer,
   patch: McpDefinitionPatch,
 ): Promise<McpServer> {
+  const url = patch.url !== undefined && patch.url !== server.url ? patch.url : undefined;
   return clawApiRequest<McpServer>('/servers', {
     method: 'POST',
     body: JSON.stringify({
@@ -413,7 +425,15 @@ export function updateMcpDefinition(
       transport: server.transport,
       name: patch.name,
       ...(patch.description !== undefined ? { description: patch.description } : {}),
-      ...(patch.url !== undefined ? { url: patch.url } : {}),
+      url: url ?? server.url,
+      ...(server.httpConfigTemplate
+        ? {
+            httpConfigTemplate: {
+              ...server.httpConfigTemplate,
+              ...(url !== undefined ? { url } : {}),
+            },
+          }
+        : {}),
     }),
     userId,
   });

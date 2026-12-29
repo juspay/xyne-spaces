@@ -1,13 +1,14 @@
 /**
  * Generic BullMQ job-queue factory.
  *
- * The eval import/run/judge queues are the same machine with different type
- * params: state in Redis (job.data + updateProgress), a cancel flag the worker
+ * A queue of long jobs a person starts and watches: state in Redis (job.data + updateProgress), a cancel flag the worker
  * polls between work units, and a status snapshot the UI polls. This factory is
  * that machine once; each queue module is a thin typed wrapper around it.
  */
+import { randomUUID } from "node:crypto";
 import { Queue } from "bullmq";
 import { redisService } from "../redis.js";
+import { sealJob, type SealedJob } from "./sealed-job.js";
 
 export interface JobStatus<TProgress> {
   jobId: string;
@@ -29,17 +30,17 @@ export function makeJobQueue<TData, TProgress extends object>(
   opts?: { attempts?: number },
 ): JobQueue<TData, TProgress> {
   const cancelKey = (jobId: string) => `${queueName}:cancel:${jobId}`;
-  let queue: Queue<TData, unknown, string> | undefined;
+  let queue: Queue<SealedJob> | undefined;
 
-  const getQueue = (): Queue<TData, unknown, string> => {
+  const getQueue = (): Queue<SealedJob> => {
     if (!queue) {
-      queue = new Queue<TData, unknown, string>(queueName, {
+      queue = new Queue<SealedJob>(queueName, {
         connection: redisService.getConnection(),
         defaultJobOptions: {
           attempts: opts?.attempts ?? 2,
           backoff: { type: "exponential", delay: 30_000 },
           removeOnComplete: 50,
-          removeOnFail: 50,
+          removeOnFail: { age: 86_400 },
         },
       });
     }
@@ -48,10 +49,9 @@ export function makeJobQueue<TData, TProgress extends object>(
 
   return {
     enqueue: async (data) => {
-      // bullmq's ExtractNameType can't resolve against an unconstrained TData;
-      // the queue is typed Queue<TData, unknown, string>, so this is safe.
-      const job = await getQueue().add(queueName as never, data as never);
-      return job.id!;
+      const id = randomUUID();
+      await getQueue().add(queueName, sealJob(queueName, id, data), { jobId: id });
+      return id;
     },
 
     getStatus: async (jobId) => {

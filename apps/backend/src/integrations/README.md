@@ -331,10 +331,6 @@ The signed string is:
 
 Xyne applies its own headers **last**, so a stored header can never shadow the signature, `X-Source` or the content type. The signing secret itself is never part of the config: it is read from the app server-side at request time.
 
-#### Testing a config
-
-`POST /api/app-management/installed/:installedAppId/fetch-config/test` (the **Test fetch** button) sends one real signed request over a recent 24-hour window and **ingests nothing**. It reports the rendered request, the status, and whether the response can be read through the configured mapping — a `200` in the wrong shape is reported as a failure, since it would fail the same way inside the worker. Pass a `config` in the body to test unsaved form state, and an optional `channelId` to render `{{channel.*}}` and `{{source.id}}` for a real desk.
-
 #### Response
 
 An app returning Xyne's own shape needs no mapping at all:
@@ -368,6 +364,18 @@ These two exist so a **pulled** ticket lands the same way a **pushed** one does 
   **Xyne sends no credentials on that GET.** An app whose files are not public must issue pre-signed or otherwise unguessable URLs. A download that fails is logged and the message is still ingested without it.
 
   `fileUrl` is app-supplied, so it is fetched through the same SSRF guard as the export URL itself (`safeWebhookFetch`): the host is DNS-pinned and refused if it resolves to a private, loopback, link-local or cloud-metadata address, and redirects are **not** followed — a 3xx is a URL the guard has not validated, so the attachment is dropped rather than chased. At most 20 attachments per message and 25MB each are taken; the rest are skipped with a warning, because neither number is bounded by the 32MB page limit.
+
+##### Limits when the call goes through the egress gateway
+
+The fetch URL must be `https` and outside the cluster: `http` URLs and internal service hosts are
+refused. The call goes through the egress gateway, which seals every text of the answer before Xyne
+reads it. Xyne then reads only what has a safe shape:
+
+- A page is at most 16MB (32MB otherwise). Send a smaller page size if needed.
+- `externalId`, `externalThreadId`, the cursor, recipients, attachment URLs and MIME types hold no spaces or line breaks.
+- A sender name is one line of at most 20 characters; a choice / number / date form value is that or holds no spaces.
+  Longer ones are left empty.
+- On an error answer only the status code is shown, not its text.
 
 ##### `externalId` must be unique per app, not per thread
 

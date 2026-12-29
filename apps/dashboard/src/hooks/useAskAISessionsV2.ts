@@ -6,7 +6,7 @@
  * so the sidebar can switch between versions seamlessly.
  */
 
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -21,13 +21,16 @@ import {
   fetchV2ChatProjects,
   fetchV2Conversations,
   moveV2ConversationToProject,
+  openV2Titles,
   reorderV2ChatProjects,
   updateV2ChatProject,
+  withOpenedTitle,
   type AgentConversationCount,
   type ChatProject,
   type ChatProjectInput,
   type V2ConversationPage,
 } from '../services/XyneAI/XyneAISessionsV2Service';
+import { logger, Event as LogEvent } from '../utils/logger';
 import type { ConversationHistory } from '../components/Chat/XyneAISidebar/utils/XyneAITypes';
 
 // ============================================================================
@@ -49,6 +52,21 @@ const v2SessionMessagesKey = (convId: string, agentSlug?: string | null): readon
 
 const NO_AGENTS: AgentConversationCount[] = [];
 const NO_PROJECT_COUNTS: Record<string, number> = {};
+
+/** Changes rows in place in every cached view of the list. */
+function mapSessionRows(
+  queryClient: QueryClient,
+  change: (row: ConversationHistory) => ConversationHistory,
+): void {
+  queryClient.setQueriesData<InfiniteData<V2ConversationPage>>(
+    { queryKey: V2_SESSIONS_KEY },
+    data =>
+      data && {
+        ...data,
+        pages: data.pages.map(page => ({ ...page, conversations: page.conversations.map(change) })),
+      },
+  );
+}
 
 interface V2SessionsListOptions {
   /** Keep only this agent's conversations (server-side). */
@@ -96,6 +114,21 @@ export function useV2SessionsList({
       .flatMap(page => page.conversations)
       .filter(row => !seen.has(row.id) && Boolean(seen.add(row.id)));
   }, [result.data]);
+  // The list shows at once; its sealed titles are filled in, in every cached view, once opened.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    openV2Titles(conversations)
+      .then(opened => {
+        if (opened) mapSessionRows(queryClient, withOpenedTitle);
+      })
+      .catch((err: unknown) => {
+        logger.warn(LogEvent.FRONTEND_ERROR, {
+          type: 'claw_chat_titles',
+          message: '[useAskAISessionsV2] chat titles not opened',
+          context: [String(err)],
+        });
+      });
+  }, [conversations, queryClient]);
   return {
     conversations,
     agents: result.data?.pages[0]?.agents ?? NO_AGENTS,
@@ -177,19 +210,7 @@ export function useV2SessionPatcher() {
       const previous = queryClient.getQueriesData<InfiniteData<V2ConversationPage>>({
         queryKey: V2_SESSIONS_KEY,
       });
-      queryClient.setQueriesData<InfiniteData<V2ConversationPage>>(
-        { queryKey: V2_SESSIONS_KEY },
-        data =>
-          data && {
-            ...data,
-            pages: data.pages.map(page => ({
-              ...page,
-              conversations: page.conversations.map(row =>
-                row.id === rowId ? { ...row, ...patch } : row,
-              ),
-            })),
-          },
-      );
+      mapSessionRows(queryClient, row => (row.id === rowId ? { ...row, ...patch } : row));
       return () => previous.forEach(([key, data]) => queryClient.setQueryData(key, data));
     },
     [queryClient],

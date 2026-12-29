@@ -31,6 +31,7 @@ import { RunListFooter } from "./runs/RunListFooter";
 import { looksLikeSessionId, runOwnerLabel, rangeToIso, type RunRangePreset } from "../lib/runFormat";
 import { runReplayPath } from "../../lib/runReplay";
 import { isCurrentUser } from "../../lib/identity";
+import { runTaskText } from "../../lib/types";
 import {
   listAgents,
   listRunsPaged,
@@ -220,7 +221,7 @@ export function RunsPageV3({ userId }: { userId: string }) {
     if (!q) return page.rows;
     return page.rows.filter((run) => {
       if (run.sessionId.toLowerCase().includes(q)) return true;
-      if (run.task.toLowerCase().includes(q)) return true;
+      if (runTaskText(run.task).toLowerCase().includes(q)) return true;
       return allUsers ? runOwnerLabel(run).toLowerCase().includes(q) : false;
     });
   }, [page.rows, query, allUsers, idSearch]);

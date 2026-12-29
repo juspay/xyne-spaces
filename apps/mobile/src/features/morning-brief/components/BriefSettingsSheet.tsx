@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
 import { Switch } from '@/src/components/ui/switch';
 
+import { SEALED_TEXT_NOTICE } from '@/src/utils/flowAgentUtils';
 import { DAILY_BRIEF_INSTRUCTIONS_LIMIT, type DailyBriefConfig } from '../api/dailyBriefApi';
 
 type BriefSettingsSheetProps = {
@@ -17,7 +18,7 @@ type BriefSettingsSheetProps = {
   /** Persist the patch. `instructionsEnabled` is ALWAYS sent — the API
    *  silently re-enables instructions otherwise. */
   onSave: (
-    patch: { enabled: boolean; instructions: string; instructionsEnabled: boolean },
+    patch: { enabled: boolean; instructions?: string; instructionsEnabled: boolean },
     regenerateAfter: boolean,
   ) => void;
   foregroundColor: string;
@@ -61,7 +62,12 @@ export function BriefSettingsSheet({
   const saveDisabled = saving || overLimit;
 
   const submit = (regenerateAfter: boolean): void => {
-    onSave({ enabled, instructions, instructionsEnabled }, regenerateAfter);
+    // Sealed instructions this app can't show stay as they are unless the user typed new ones.
+    const keepSealed = config?.instructionsSealed && !instructions;
+    onSave(
+      { enabled, ...(keepSealed ? {} : { instructions }), instructionsEnabled },
+      regenerateAfter,
+    );
     onOpenChange(false);
   };
 
@@ -97,7 +103,11 @@ export function BriefSettingsSheet({
               value={instructions}
               onChangeText={setInstructions}
               multiline
-              placeholder='e.g. Lead with anything from #incidents, keep it short…'
+              placeholder={
+                config?.instructionsSealed
+                  ? `${SEALED_TEXT_NOTICE} Typing here replaces them.`
+                  : 'e.g. Lead with anything from #incidents, keep it short…'
+              }
               placeholderTextColor={mutedColor}
               className='min-h-[120px] rounded-xl border p-3 text-[15px]'
               style={{

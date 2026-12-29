@@ -14,7 +14,8 @@ type Principal = import("../../acl/principal.js").Principal;
 const adminRun: Principal = { kind: "run", userId: "admin", ids: ["admin"], orgId: "org", sessionId: "s-ops", agentSlug: "ops" };
 const asAdminRun = <T>(fn: () => Promise<T>) => runAs(adminRun, fn);
 
-const { accumulateInvocations, buildAgentDiagnostics, classify, handleGetAgentDiagnostics } = await import("./agent-diagnostics.js");
+const { accumulateInvocations, buildAgentDiagnostics, handleGetAgentDiagnostics } = await import("./agent-diagnostics.js");
+const { RUN_ERROR_CLASSES, classify, runErrorClass } = await import("../../lib/run-error-class.js");
 type Run = import("./agent-diagnostics.js").DiagRun;
 
 const t0 = new Date("2026-10-14T10:00:00.000Z");
@@ -22,7 +23,7 @@ const run = (over: Partial<Run>): Run => ({
   sessionId: "s", status: "completed", provider: "claude", model: "opus", triggerSource: "spaces", startedAt: t0,
   completedAt: new Date(t0.getTime() + 60_000), totalMs: 60_000, llmTotalMs: 20_000, toolMs: 30_000, llmTurns: 5,
   llmRetries: 0, lastRetryReason: null, error: null, tokensIn: 10_000, tokensOut: 500, tokensCacheRead: 30_000,
-  rating: null, ratingComment: null, toolsUsed: ["a"], parentSessionId: null, ...over,
+  rating: null, toolsUsed: ["a"], parentSessionId: null, ...over,
 });
 
 describe("classify", () => {
@@ -46,8 +47,26 @@ describe("classify", () => {
     ["Verification passed: artifact type x is the PRDs type", "output-recorded-as-error"],
     ["Run cancelled by user", "user-cancel"],
     ["something nobody has seen", "other"],
+    ["SHUTDOWN_DRAIN: pod stopping", "shutdown-drain"],
+    ["run_interrupted: timeout", "run-interrupted"],
+    ["sandbox_unavailable", "sandbox-unavailable"],
+    ["lost: no claw pod held the run and it never reported back", "lost"],
+    ["orphaned run cleaned by /stop", "orphaned"],
+    ["The run could not be started. Please try again.", "not-started"],
+    ["Dispatch did not complete.", "not-started"],
+    ["data plane: ref-unavailable r_1", "context-unavailable"],
+    ["provider error 402: over budget", "model-refused"],
+    ["run conversation held by another user", "conversation-held"],
+    ["session_locked (lock never released)", "session-lock"],
   ])("%s → %s", (text, category) => {
     expect(classify(text).category).toBe(category);
+  });
+
+  it("is closed: every class is in the list, and a stored class keeps its own hint", () => {
+    for (const text of ["session_locked", "provider error 401", "no heartbeat before timeout", "x"]) expect(RUN_ERROR_CLASSES).toContain(runErrorClass(text));
+    const raw = classify("provider error 401");
+    expect(classify(raw.category)).toEqual(raw);
+    expect(classify("other").category).toBe("other");
   });
 });
 
@@ -71,11 +90,11 @@ describe("buildAgentDiagnostics", () => {
       runs: [
         run({ sessionId: "a" }),
         run({ sessionId: "b", totalMs: null, llmTotalMs: null, toolMs: null, completedAt: new Date(t0.getTime() + 600_000), tokensIn: 900_000 }),
-        run({ sessionId: "c", status: "failed", error: "session_locked", completedAt: null }),
-        run({ sessionId: "d", status: "failed", error: "session_locked", completedAt: null }),
+        run({ sessionId: "c", status: "failed", error: "session-lock", completedAt: null }),
+        run({ sessionId: "d", status: "failed", error: "session-lock", completedAt: null }),
         run({ sessionId: "e", status: "running", completedAt: null }),
         run({ sessionId: "f", status: "cancelled", error: "interrupted (orphaned run)", completedAt: null }),
-        run({ sessionId: "g", rating: "down", ratingComment: "wrong repo", llmRetries: 2, lastRetryReason: "429 Rate limit exceeded" }),
+        run({ sessionId: "g", rating: "down", llmRetries: 2, lastRetryReason: "rate-limit" }),
       ],
     }) as Record<string, any>;
     expect(d.runs).toMatchObject({ total: 6, completed: 3, failed: 2, stuckRunning: 1 });
@@ -83,13 +102,12 @@ describe("buildAgentDiagnostics", () => {
     expect(d.latency.maxS).toBe(600);
     expect(d.effort.tokensInP95).toBeGreaterThan(800_000);
     expect(d.effort.llmRetries).toBe(2);
-    expect(d.runErrors[0]).toMatchObject({ message: "session_locked", count: 2, category: "session-lock", exampleSessions: ["c", "d"] });
+    expect(d.runErrors[0]).toMatchObject({ message: "session-lock", count: 2, category: "session-lock", exampleSessions: ["c", "d"] });
     const bb = d.tools.failing[0];
     expect(bb).toMatchObject({ tool: "Bitbucket__get_file_content", calls: 3, errors: 2, errorPct: 66.7 });
     expect(bb.errorKinds.map((k: { category: string }) => k.category).sort()).toEqual(["permissions", "wrong-path"]);
     expect(JSON.stringify(d)).not.toContain("a.hs");
     expect(d.causeTotals[0]).toEqual({ category: "session-lock", count: 2 });
-    expect(d.ratings.comments).toEqual([{ rating: "down", comment: "wrong repo", sessionId: "g" }]);
     expect(d.heaviestContextSessions[0].sessionId).toBe("b");
     expect(d.slowestSessions[0].sessionId).toBe("b");
   });

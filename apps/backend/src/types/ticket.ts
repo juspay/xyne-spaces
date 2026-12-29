@@ -1,6 +1,12 @@
 import { TicketStatusV2, TicketPriority, type EntityLinkOwner } from '@xyne/shared';
 import { type UnreadableString } from '@xyne/spec';
 
+/**
+ * A ticket as the repository creates it: the request, with a description that may be sealed text
+ * stored as it is (a workflow step's description, which the worker never reads).
+ */
+export type CreateTicketData = Omit<CreateTicketRequest, 'description'> & { description: string | UnreadableString };
+
 export interface CreateTicketRequest {
   /** Internal idempotency hook (used by FLOW materialization). */
   id?: string;
@@ -29,7 +35,9 @@ export interface CreateTicketRequest {
   closedAt?: Date;
   closedBy?: string;
   entityLinkContext?: EntityLinkOwner;
+  sourceConversationId?: string; // Conversation whose first message (the sender's own) this ticket is created from
   sourceMessageId?: string; // Source message this ticket was created from (create-from-message flows)
+  excludedChatAttachmentIds?: string[]; // Chat attachments on the source message to leave out of the ticket
   draftAttachmentIds?: string[]; // IDs of draft attachments to transfer to ticket when creating from conversation
   dynamicFields?: Record<string, string>; // Dynamic form field values for the ticket
   workflowType?: string; // Optional workflow type for automation

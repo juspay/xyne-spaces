@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
 const state = vi.hoisted(() => ({
@@ -7,20 +7,30 @@ const state = vi.hoisted(() => ({
   fetchBodies: [] as Array<Record<string, unknown>>,
   persisted: [] as Array<Record<string, unknown>>,
   stickyFolder: null as unknown,
+  /** The chat's messages before the turn. */
+  history: [] as Array<Record<string, unknown>>,
+  /** What each session copy was asked with, and its answer. */
+  copies: [] as Array<Record<string, unknown>>,
+  copyResult: { success: true } as { success: boolean; error?: string },
   messageUpdates: [] as Array<Record<string, unknown>>,
   handoffs: [] as Array<Record<string, unknown>>,
   handoffResult: { handedOff: false, reason: "no_active_run" } as { handedOff: boolean; reason: string },
   /** Args every AgentRun.start received — i.e. the pre-dispatch run rows. */
   runStarts: [] as Array<Record<string, unknown>>,
+  /** The runs closed as failed, with why. */
+  runsFailed: [] as Array<{ sessionId: string; error: string }>,
   /** Who requireAuth signs in as (acl/principal.ts). */
   principal: { kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" } as { kind: "user"; userId: string; ids: string[]; orgId: string },
   /** Conversation owner rows (acl/policies/conversation.ts). */
   conversations: [] as Array<{ id: string; ownerUserId: string; orgId: string; kind?: string }>,
   invocable: true,
+  /** What each run's end told the chat's title (services/chatTitleClient.ts). */
+  titled: [] as Array<Record<string, unknown>>,
   /** Ordered trace of the two events whose ORDER is the whole bug. */
   order: [] as string[],
   config: {
     internalUrl: "http://auth.local",
+    sessionSigningKey: Buffer.from(crypto.getRandomValues(new Uint8Array(32))),
     xyneClawS2sKey: "s2s-secret",
     clawSseTransport: false,
     localHarnessEnabled: true,
@@ -106,10 +116,9 @@ vi.mock("../repositories/index.js", () => ({
       state.messageUpdates.push(data);
       return { id: "assistant-1" };
     }),
-    forConversation: vi.fn(async () => []),
+    forConversation: vi.fn(async () => state.history),
     latestMessageId: vi.fn(async () => null),
     latestLocalFolderContext: vi.fn(async () => state.stickyFolder),
-    partialParts: vi.fn(async () => null),
   },
   agentRunRepository: {
     start: vi.fn(async (args: Record<string, unknown>) => {
@@ -118,6 +127,7 @@ vi.mock("../repositories/index.js", () => ({
       return {};
     }),
     finalize: vi.fn(async () => ({})),
+    failIfRunning: vi.fn(async (sessionId: string, error: string) => state.runsFailed.push({ sessionId, error })),
     findBySessionId: vi.fn(async () => null),
     appendToolInvocation: vi.fn(async () => ({})),
     updateProgress: vi.fn(async () => ({})),
@@ -125,6 +135,8 @@ vi.mock("../repositories/index.js", () => ({
   chatAttachmentRepository: { linkToMessage: vi.fn(async () => ({})) },
   userAgentConfigRepository: { findByUserAndAgent: vi.fn(async () => null) },
 }));
+
+vi.mock("../services/chatTitleClient.js", () => ({ maybeGenerateConversationTitle: vi.fn(async (args: Record<string, unknown>) => void state.titled.push(args)), sealedTurnNamesChat: vi.fn(async () => true) }));
 
 vi.mock("../services/storageService.js", () => ({
   gcsService: { uploadFile: vi.fn(async () => undefined), getFileBuffer: vi.fn(async () => Buffer.alloc(0)) },
@@ -157,27 +169,27 @@ vi.mock("../lib/run-control.js", () => ({
     return { ok: true, sessionId: "server-session" };
   }),
   openRunStream: vi.fn(),
+  cloneSession: vi.fn(async (args: Record<string, unknown>) => (state.copies.push(args), state.copyResult)),
   cancelRun: vi.fn(async () => ({ status: 200, body: { success: true } })),
-}));
-
-vi.mock("./lib/branching.js", () => ({
-  branchPiConversationId: vi.fn((id: string) => id),
-  piSessionStoreKey: vi.fn(() => "pi-key"),
-  resolvePiConversationIdForPath: vi.fn(() => "chat-conv-1"),
-  cloneBranchSession: vi.fn(async () => ({ ok: true })),
 }));
 
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
-      publish: vi.fn(async () => 1),
+      publish: vi.fn(async (channel: string, raw: string) => bus.sent.push({ channel, raw })),
       subscribe: vi.fn(async () => 1),
       on: vi.fn(),
       get: vi.fn(async () => null),
       set: vi.fn(async () => "OK"),
       del: vi.fn(async () => 1),
       expire: vi.fn(async () => 1),
-      duplicate: () => ({ subscribe: vi.fn(async () => 1), on: vi.fn() }),
+      duplicate: () => {
+        const channels: string[] = [];
+        return {
+          subscribe: vi.fn(async (channel: string) => channels.push(channel)),
+          on: vi.fn((event: string, fn: (ch: string, raw: string) => void) => void (event === "message" && (bus.hear = (ch, raw) => { if (channels.includes(ch)) fn(ch, raw); }))),
+        };
+      },
     }),
   },
 }));
@@ -214,6 +226,9 @@ vi.mock("../lib/local-harness.js", () => ({
   })),
   localHarnessProviderLabel: vi.fn((p: string) => (p === "codex-cli" ? "Codex CLI" : p)),
 }));
+
+/** This pod's subscription to the stream events. */
+const bus = vi.hoisted(() => ({ hear: (() => undefined) as (channel: string, raw: string) => void, sent: [] as Array<{ channel: string; raw: string }> }));
 
 interface Capture {
   frames: Array<{ event: string; data: Record<string, unknown> }>;
@@ -278,6 +293,9 @@ describe("run/stream local harness", () => {
     state.dispatchArgs = [];
     state.fetchBodies = [];
     state.stickyFolder = null;
+    state.copies = [];
+    state.history = [];
+    state.copyResult = { success: true };
     state.messageUpdates = [];
     state.handoffs = [];
     state.handoffResult = { handedOff: false, reason: "no_active_run" };
@@ -295,6 +313,15 @@ describe("run/stream local harness", () => {
     }));
   });
 
+  it("tells the chat's title which run ended, however it ended", async () => {
+    const { persistRunStreamResult } = await import("./run-stream.js");
+    const ended = { conversationId: "chat-conv-1", agentSlug: "assistant", userId: "user-1", orgId: "org-1", content: "hi", assistantMessageId: "assistant-1" };
+    state.titled = [];
+    await persistRunStreamResult({ ...ended, sessionId: "s1", status: "completed" });
+    await persistRunStreamResult({ ...ended, sessionId: "s2", status: "cancelled" });
+    expect(state.titled).toEqual([expect.objectContaining({ sessionId: "s1" }), expect.objectContaining({ sessionId: "s2" })]);
+  });
+
   it("leaves the server path untouched when no harness target resolves", async () => {
     const { runStreamRouter } = await import("./run-stream.js");
     const { res, capture } = makeResponse();
@@ -304,6 +331,15 @@ describe("run/stream local harness", () => {
     expect(state.dispatchArgs).toHaveLength(0);
     expect(capture.frames.map((f) => f.event)).toContain("run");
     expect(capture.frames.find((f) => f.event === "run")?.data["sessionId"]).toBe("server-session");
+  });
+
+  it("takes a file with its bytes, and only its name, type and bytes", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const file = { fileName: "shot.png", mimeType: "image/png", data: "AAAA" };
+    const named = { fileName: "b.png", mimeType: "image/png", gcsRef: "run-attachments/c2/b" };
+    handle(runStreamRouter, makeRequest({ ...runBody, attachments: [{ ...file, gcsRef: "run-attachments/c2/a" }, named] }), makeResponse().res);
+    await vi.waitFor(() => expect(state.fetchBodies.length).toBeGreaterThan(0));
+    expect(state.fetchBodies[0]!["attachments"]).toEqual([file]);
   });
 
   describe("a browser's turn", () => {
@@ -333,18 +369,21 @@ describe("run/stream local harness", () => {
       await vi.waitFor(() => expect(state.dispatchArgs).toHaveLength(1));
     });
 
-    it("takes a sealed turn's command from the field beside the box", async () => {
+    it("starts a sealed turn with the command beside the box, and asks for the chat's title unless told not to", async () => {
       const { runFor } = await import("../lib/run-control.js");
       const { runStreamRouter } = await import("./run-stream.js");
       handle(runStreamRouter, signed({ ...sealedBody, command: "/compact" }), makeResponse().res);
       await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
       expect(state.fetchBodies[0]).toMatchObject({ task: "", compactBeforeRun: true });
-      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact" } } });
+      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ browser: { signed: { sealedTask: sealedBody.sealedTask, command: "/compact" } }, makeTitle: true });
+      handle(runStreamRouter, signed({ ...sealedBody, generateTitle: false }), makeResponse().res);
+      await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(2));
+      expect(vi.mocked(runFor).mock.lastCall?.[1]).toMatchObject({ makeTitle: false });
 
       const { res } = makeResponse();
       handle(runStreamRouter, signed({ ...sealedBody, command: "/compact the salary report" }), res);
       await vi.waitFor(() => expect(res.status).toHaveBeenCalledWith(400));
-      expect(state.fetchBodies).toHaveLength(1);
+      expect(state.fetchBodies).toHaveLength(2);
     });
 
     it("runs on the server when sealed, and fails when a local model was picked for it", async () => {
@@ -360,6 +399,38 @@ describe("run/stream local harness", () => {
       expect(state.fetchBodies).toHaveLength(1);
       expect(state.dispatchArgs).toHaveLength(0);
     });
+  });
+
+  it("takes what another pod got for its stream, and nothing that pod did not send", async () => {
+    state.target = { provider: "codex-cli", device: { id: "device-1" } };
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { sealEvent } = await import("../lib/channel-events.js");
+    const channel = "sealed:run-stream:events";
+    const { res, capture } = makeResponse();
+    handle(runStreamRouter, makeRequest(runBody), res);
+    await vi.waitFor(() => expect(state.dispatchArgs).toHaveLength(1));
+    const streamId = capture.frames.find((f) => f.event === "meta")!.data["streamId"];
+    const progress = (toolLabel: string) => ({ kind: "progress", streamId, events: [{ event: "label", data: { toolLabel } }] });
+    bus.hear("run-stream:events", JSON.stringify(progress("plain")));
+    bus.hear(channel, JSON.stringify(progress("plain")));
+    const real = sealEvent(channel, progress("Reading files"));
+    bus.hear(channel, real);
+    bus.hear(channel, real);
+    bus.hear(channel, sealEvent(channel, { kind: "result", streamId, conversationId: "chat-conv-1", content: "The answer", status: "completed" }));
+    await capture.ended;
+    expect(capture.frames.filter((f) => f.event === "label").map((f) => f.data["toolLabel"])).toEqual(["Reading files"]);
+    expect(capture.frames.at(-1)).toMatchObject({ event: "done", data: { status: "completed" } });
+  });
+
+  it("sends on what it got for a stream another pod holds", async () => {
+    const { handleRunStreamProgress } = await import("./run-stream.js");
+    const { eventReader } = await import("../lib/channel-events.js");
+    bus.sent.length = 0;
+    const out = await handleRunStreamProgress("harness-session", "stream-elsewhere", { textDelta: "Hello" });
+    await out.after?.();
+    expect(bus.sent.map(({ channel, raw }) => [channel, eventReader()(channel, raw)])).toEqual([
+      ["sealed:run-stream:events", { kind: "progress", streamId: "stream-elsewhere", events: [{ event: "delta", data: { content: "Hello" } }] }],
+    ]);
   });
 
   it("dispatches to the harness with the forward body as server fallback", async () => {
@@ -525,7 +596,7 @@ describe("run/stream local harness", () => {
     const done = capture.frames.find((f) => f.event === "done")!;
     expect(done.data["status"]).toBe("failed");
     expect(done.data["content"]).toBe(
-      "This conversation is attached to a local folder (app), which needs the Xyne desktop app with a paired Codex or Claude CLI online.",
+      "This conversation is attached to a local folder, which needs the Xyne desktop app with a paired Codex or Claude CLI online.",
     );
     expect(state.messageUpdates.some((u) => u["status"] === "failed")).toBe(true);
   });
@@ -654,6 +725,70 @@ describe("run/stream local harness", () => {
     expect(done.data["status"]).toBe("completed");
     expect(done.data["clawRunOrigin"]).toMatchObject({ kind: "local-harness", label: "Ann's Codex CLI" });
     expect(chatMessageRepository.update).toHaveBeenCalled();
+  });
+});
+
+describe("run/stream answering again from an earlier message", () => {
+  const at = (n: number) => new Date(2026, 0, 1, 0, n);
+  const row = (id: string, role: string, parentId: string | null, n: number) => ({ id, role, parentId, createdAt: at(n), agentSlug: "assistant", content: "" });
+  // u1 → a1, u1 → a2 (a regenerate), a2 → u2 → a3.
+  const history = [row("u1", "user", null, 0), row("a1", "assistant", "u1", 1), row("a2", "assistant", "u1", 2), row("u2", "user", "a2", 3), row("a3", "assistant", "u2", 4)];
+  const turn = { userId: "user-1", agentSlug: "assistant", conversationId: "chat-conv-1", sealedTask: { keyId: "k1", epk: "epk", sealed: "box" } };
+  const again = { ...turn, isRegenerate: true, parentUserMessageId: "u1" };
+  const edit = { ...turn, isEditUserMessage: true, editedUserMessageId: "u2", parentAssistantMessageId: "a2" };
+
+  beforeEach(() => {
+    vi.resetModules();
+    Object.assign(state, { target: null, fetchBodies: [], runStarts: [], runsFailed: [], copies: [], copyResult: { success: true }, messageUpdates: [], history, invocable: true });
+    state.principal = { kind: "user", userId: "user-1", ids: ["user-1"], orgId: "org-1" };
+    state.conversations = [{ id: "chat-conv-1", ownerUserId: "user-1", orgId: "org-1" }];
+  });
+
+  afterEach(() => {
+    state.history = [];
+  });
+
+  async function post(body: Record<string, unknown>) {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res, capture } = makeResponse();
+    const req = makeRequest(body);
+    req.headers["x-claw-device-signature"] = "dev_1.cGF5bG9hZA.c2ln";
+    handle(runStreamRouter, req, res);
+    return { res, capture };
+  }
+
+  it.each([
+    ["a first regenerate", { ...again, parentAssistantMessageId: "a1" }, "chat-conv-1"],
+    ["a regenerate of a regenerate", { ...again, parentAssistantMessageId: "a2" }, "chat-conv-1__branch__a2"],
+    ["an edit in a branch", edit, "chat-conv-1__branch__a2"],
+  ])("%s copies the session with the turn's signature and runs in the new branch", async (_name, body, source) => {
+    await post(body);
+    await vi.waitFor(() => expect(state.fetchBodies).toHaveLength(1));
+    expect(state.copies).toEqual([{
+      agent: { id: "agent-id", orgId: "org-1", slug: "assistant" }, userId: "user-1", conversationId: "chat-conv-1",
+      source, target: "chat-conv-1__branch__msg-1", deviceSignature: "dev_1.cGF5bG9hZA.c2ln",
+    }]);
+    expect(state.fetchBodies[0]).toMatchObject({ conversationId: "chat-conv-1", piSessionConversationId: "chat-conv-1__branch__msg-1" });
+  });
+
+  it("ends the turn as a run refused for want of approval when the copy is, and starts no run", async () => {
+    state.copyResult = { success: false, error: "approval-required" };
+    const { res, capture } = await post(again);
+    await capture.ended;
+    expect(capture.frames).toEqual([{ event: "error", data: { error: "Failed to start agent", errorCode: "approval-required" } }]);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(state.fetchBodies).toEqual([]);
+    expect(state.messageUpdates.at(-1)).toEqual({ content: "Failed to start agent", status: "failed" });
+    expect(state.runsFailed).toEqual([{ sessionId: state.runStarts[0]!["sessionId"], error: "approval-required" }]);
+  });
+
+  it("answers any other failed copy with an error", async () => {
+    state.copyResult = { success: false, error: "clone-session failed" };
+    const { res, capture } = await post(again);
+    await capture.ended;
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(state.fetchBodies).toEqual([]);
+    expect(state.runsFailed).toEqual([{ sessionId: state.runStarts[0]!["sessionId"], error: "clone-session failed" }]);
   });
 });
 

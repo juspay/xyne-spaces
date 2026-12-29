@@ -38,7 +38,7 @@ export interface UserMemoryThreadMessage {
  */
 export interface UserMemoryThreadContext {
   /** The message that spawned this thread (what it replies to), if any. */
-  parent?: { author: string; text: string };
+  parent?: { author: string; authorIsUser: boolean; text: string };
   /** Ordered thread messages (co-participants included, as context). */
   messages: UserMemoryThreadMessage[];
   /** The user's role in this conversation. */
@@ -96,8 +96,27 @@ export interface UserMemoryRecord {
    *  clearly delimited. For conversation: a rendered transcript block — so the
    *  curator works with no prompt change; Phase 2 renders from `thread` directly. */
   text: string;
+  /** Indexes of the lines of `text` (split on "\n") the user wrote, from the
+   *  sender id. A line not listed counts as someone else's. */
+  ownLines?: number[];
   /** Structured thread context for type="conversation" (Context Assembler). */
   thread?: UserMemoryThreadContext;
+}
+
+/** A piece of a record's text (one or more lines) by one author. */
+export interface UserMemoryTextPart {
+  text: string;
+  /** The user wrote it. */
+  own?: boolean;
+}
+
+/** Join the parts into a record's `text`, noting which of its lines are the user's. */
+export function userMemoryText(parts: readonly UserMemoryTextPart[]): { text: string; ownLines: number[] } {
+  const lines = parts.flatMap((p) => p.text.split("\n").map((text) => ({ text, own: p.own === true })));
+  return {
+    text: lines.map((l) => l.text).join("\n"),
+    ownLines: lines.flatMap((l, i) => (l.own ? [i] : [])),
+  };
 }
 
 /**
@@ -128,7 +147,7 @@ export type UserMemoryCandidateVerdict = "new" | "duplicate" | "update" | "noise
 /**
  * One candidate fact about the user that the curator emits. Server attaches
  * `sourceRefs` from the input batch; curator only emits text + subsystem +
- * signalScore + the IDs it grounded on.
+ * signalScore + the numbers of the lines it rests on.
  */
 export interface UserMemoryCandidatePayload {
   /** Written in third person ("the user…") for clarity. */
@@ -137,9 +156,11 @@ export interface UserMemoryCandidatePayload {
   /** 0-1, where 1 = strongly evidenced across multiple records, 0 = single
    *  weak signal. Used to sort the review cluster top-down. */
   signalScore: number;
-  /** Record IDs from the input batch that grounded this candidate. The route
-   *  handler resolves these to {type, id, channelId, ts} for sourceRefs. */
+  /** Record IDs of the lines this candidate cites. claw-auth resolves these
+   *  to {type, id, channelId, ts} for sourceRefs. */
   groundedOnIds: string[];
+  /** At least one cited line is the user's own. Auto-approve needs it. */
+  ownWords: boolean;
   /** Classifier second opinion (claw, jev_memory_candidate_check): how the
    *  candidate relates to the user's stored memories. Absent when not checked. */
   jevVerdict?: UserMemoryCandidateVerdict;
@@ -180,7 +201,7 @@ export interface UserMemoryCuratorEmittedCandidate {
    *  length limit was removed.
    *  bad-subsystem: not one of the nine fixed labels.
    *  low-signal: signalScore < 0.7.
-   *  ungrounded: no groundedOnIds matching an input record.
+   *  ungrounded: cites no line of the prompt.
    *  malformed: not an object / unparseable entry. */
   dropReason?: "empty" | "empty-or-too-long" | "bad-subsystem" | "low-signal" | "ungrounded" | "malformed" | "classifier-duplicate" | "classifier-noise";
   /** Classifier (Jev) second opinion, when it answered: its pick and how sure it was. */

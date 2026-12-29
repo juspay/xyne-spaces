@@ -10,6 +10,7 @@ import { Check, Send, X } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import {
   commentStoreFor,
+  commentText,
   notifyCommentsChanged,
   onCommentsChanged,
   sortComments,
@@ -165,7 +166,9 @@ export function InlineCommentThread({
                 </button>
               ) : null}
             </div>
-            <p className='mt-0.5 whitespace-pre-wrap text-foreground'>{comment.body}</p>
+            <p className='mt-0.5 whitespace-pre-wrap text-foreground'>
+              {commentText(comment.body)}
+            </p>
           </div>
         ))}
       </div>

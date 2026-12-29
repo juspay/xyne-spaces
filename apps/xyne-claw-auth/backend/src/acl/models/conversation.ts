@@ -12,4 +12,6 @@ export const CONVERSATION_MODELS = {
   // A conversation's other participants read its artifacts through a grant
   // (acl/policies/conversation-artifact.ts); only the creator writes.
   ConversationArtifact: { owner: "createdByUserId", org: "orgId" },
+  // Written as the chat's owner; the timer that deletes the keys works for every org.
+  ConversationKeyDeletion: { owner: "userId", org: "orgId", services: { scheduler: "read" } },
 } satisfies ModelRules;

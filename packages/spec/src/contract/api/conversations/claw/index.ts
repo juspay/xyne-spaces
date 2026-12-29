@@ -82,17 +82,6 @@ export const claw = route('/claw', {
     path: '/recent-visited',
     response: z.object({ days: z.number(), channels: z.array(row) }),
   },
-  /** Approve the caller's twin reply draft (optionally edited); claw-auth posts it. */
-  approveReplyDraft: {
-    method: 'POST',
-    path: '/reply-drafts/:draftId/approve',
-    params: z.object({ draftId: z.string().min(1) }),
-    body: z.object({ editedMessage: z.unknown().optional() }),
-    response: z.object({
-      success: z.literal(true),
-      posted: z.object({ channelId: z.string(), conversationId: z.string().optional() }).optional(),
-    }),
-  },
   /** Decline the caller's twin reply draft: 200 `{ success: true }`, or 204 when it is already gone. */
   declineReplyDraft: {
     method: 'POST',

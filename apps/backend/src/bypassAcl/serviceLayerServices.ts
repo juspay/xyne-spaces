@@ -217,6 +217,50 @@ export async function findLiveWorkspaceAccessRowsAcrossWorkspaces(
 }
 
 /**
+ * Of these auth sessions, the active workspace logins in `workspaceId`, by auth session id. Socket
+ * and push delivery run from Redis subscribers and workers with no request context: the read is
+ * scoped to the workspace the notification is for.
+ */
+export async function findWorkspaceLoginsOfSessions(
+  authSessionIds: string[],
+  workspaceId: string,
+): Promise<Array<{ id: string; authSessionId: string }>> {
+  return asService(
+    ['AuthSessionWorkspaceAccess'],
+    'notification delivery: which of these auth sessions have entered the workspace',
+    'notification-delivery',
+    workspaceId,
+    async () =>
+      await db.authSessionWorkspaceAccess.findMany({
+        where: { authSessionId: { in: authSessionIds }, workspaceId, status: AuthSessionStatus.ACTIVE },
+        select: { id: true, authSessionId: true },
+      }),
+  );
+}
+
+/**
+ * Relocated from services/authSessionService.ts's isLiveWorkspaceLogin. The workspace login's row, when it is
+ * active, of `workspaceId`, and on a live session. Asked by the encryption service, so no tenant context is open.
+ */
+export async function findLiveWorkspaceLogin(
+  workspaceAccessId: string,
+  workspaceId: string,
+  liveSession: { status: AuthSessionStatus; refreshTokenExpiry: { gt: Date } },
+): Promise<{ id: string } | null> {
+  return asService(
+    ['AuthSessionWorkspaceAccess', 'AuthSession'],
+    'transit key owner in workspace: whether this workspace login is live',
+    'encryption-service',
+    workspaceId,
+    async () =>
+      await db.authSessionWorkspaceAccess.findFirst({
+        where: { id: workspaceAccessId, workspaceId, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
+        select: { id: true },
+      }),
+  );
+}
+
+/**
  * Relocated from services/bookmarkReminderService.ts's queue worker. The reminder's own
  * workspace, as the user who set it: deliver one user's reminder.
  */

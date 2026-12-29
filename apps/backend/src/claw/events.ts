@@ -15,16 +15,25 @@
  * to, for Claw's data plane (`clawRunAgent`, mintRunAgentToken): typ "claw-run-agent+jwt", claims
  * { iss "xyne-spaces", aud "xyne-claw-data-plane", msg, app, iat, exp (+5 min), jti }. The person's
  * browser signs the message; this names the agent, so claw-auth can't start that run as another.
+ *
+ * A run Spaces starts itself (an automation, a desk report, a draft), with no person in it, carries
+ * Spaces' word for that instead, in the same body field (mintOwnRunToken): typ "claw-own-run+jwt",
+ * claims { iss "xyne-spaces", aud "xyne-claw-data-plane", app, ws, conv?, iat, exp (+1 day), jti }.
+ *
+ * An event that starts a run also carries a bot note (claw/botNote.ts) for the agent's replies.
  */
 
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
+import { UserType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
 import { logger } from '@/utils/logger';
-import type { BaseAppEvent } from '@/apps/types';
+import { AppEventType, type BaseAppEvent } from '@/apps/types';
+import { db } from '@/database/client';
 import { externalBody } from '@/services/encryption/egress';
-import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from './jwt';
+import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, bodyHash, signSpacesJwt } from './jwt';
 import type { AgentInstall } from './agentApps';
+import { BOT_NOTE_LIFETIME_SECONDS, botNoteHeader } from './botNote';
 import { runApprovalFor } from './runApproval';
 
 export const CLAW_EVENT_HEADER = 'x-spaces-event';
@@ -57,9 +66,23 @@ export function mintRunAgentToken(appId: string, messageId: string): string | un
   );
 }
 
-export function bodyHash(body: string): string {
-  return createHash('sha256').update(body, 'utf8').digest('hex');
+const CLAW_OWN_RUN_TYP = 'claw-own-run+jwt';
+
+/**
+ * Spaces' word to Claw's data plane that an event of its own starts one run of the agent installed as
+ * `install` (plane/devices.rs check_own_run). One per run asked for, good as long as its bot note: the run
+ * may wait in claw-auth's queues and be retried. `conversation`, when given, is the one the run starts
+ * in (ownRunConversation.ts). Undefined when Spaces has no signing key.
+ */
+export function mintOwnRunToken(install: Pick<AgentInstall, 'appId' | 'workspaceId'>, conversation?: string): string | undefined {
+  const now = Math.floor(Date.now() / 1000);
+  return signSpacesJwt(
+    { iss: SPACES_ISSUER, aud: DATA_PLANE_AUDIENCE, app: install.appId, ws: install.workspaceId, ...(conversation ? { conv: conversation } : {}), iat: now, exp: now + BOT_NOTE_LIFETIME_SECONDS, jti: randomUUID() },
+    CLAW_OWN_RUN_TYP
+  );
 }
+
+export { bodyHash };
 
 /** Event token for `body`, or undefined when Spaces has no signing key. */
 export function mintEventToken(args: { agent: AgentInstall; senderUserId?: string; eventType: string; body: string }): string | undefined {
@@ -88,6 +111,29 @@ export function agentEventUrl(appId: string): string {
   return `${base}/claw/api/v1/webhook/app/${encodeURIComponent(appId)}`;
 }
 
+/**
+ * The bot note (claw/botNote.ts) of an event that starts a run: a mention of the agent, a DM, or a
+ * mention of a person (the Digital Twin's). `{}` for any other event, which claw-auth only acknowledges,
+ * and for an agent's own message: the run it starts uses the note the agent's run had.
+ */
+async function eventNote(agent: AgentInstall, event: BaseAppEvent): Promise<Record<string, string>> {
+  const payload = event.payload as unknown as Record<string, unknown>;
+  const id = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
+  const place = { kind: 'event' as const, channel: id(payload?.channelId), thread: id(payload?.conversationId), msg: id(payload?.messageId) };
+  const toAgent = event.eventType === AppEventType.APP_MENTION || event.eventType === AppEventType.DM;
+  if (!toAgent && event.eventType !== AppEventType.USER_MENTIONED) return {};
+  const sender = id(payload?.userId);
+  try {
+    if (sender && (await db.user.findFirst({ where: { id: sender, userType: UserType.AGENT }, select: { id: true } }))) return {};
+    // A mention of a person starts a run for each one mentioned, not for the sender: no one person to name.
+    return botNoteHeader(agent, toAgent ? { ...place, person: sender } : place);
+  } catch (error) {
+    // The event is delivered either way.
+    logger.warn('[ClawAgents] no bot note for the event', { appId: agent.appId, error: error instanceof Error ? error.message : String(error) });
+    return {};
+  }
+}
+
 /** Deliver one event to one Claw agent. Returns the HTTP status and parsed body. */
 export async function dispatchAgentEvent(
   agent: AgentInstall,
@@ -96,7 +142,10 @@ export async function dispatchAgentEvent(
   const payload = event.payload as unknown as Record<string, unknown>;
   const senderUserId = typeof payload?.userId === 'string' ? payload.userId : undefined;
   // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.
-  const approval = senderUserId && typeof payload?.messageId === 'string' ? await runApprovalFor(payload.messageId, senderUserId) : undefined;
+  const [approval, note] = await Promise.all([
+    senderUserId && typeof payload?.messageId === 'string' ? runApprovalFor(payload.messageId, senderUserId) : undefined,
+    eventNote(agent, event),
+  ]);
   // Sealed fields (message content, file names) go as the values they hold, as app webhooks send
   // them (apps/core/eventSubscriptionUtils.ts): JSON.stringify throws on an UnreadableString.
   // With it, which agent the message went to: this one (mintRunAgentToken).
@@ -110,7 +159,7 @@ export async function dispatchAgentEvent(
 
   const response = await fetch(agentEventUrl(agent.appId), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Source': 'XyneSpaces' },
+    headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, ...note, 'X-Source': 'XyneSpaces' },
     body,
     redirect: 'manual',
     signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),

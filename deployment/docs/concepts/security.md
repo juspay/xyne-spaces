@@ -125,6 +125,8 @@ The sandbox addon runs code an agent wrote, so each sandbox is fenced in:
   allows `CONNECT` to the hosts in its `squid.allowedHosts` list.
 - **Only the router and claw connect in.** The same policy admits ingress from
   `xyne-sandbox-router` and `xyne-claw` only.
+- **The router takes calls from claw only.** A NetworkPolicy admits `xyne-claw`
+  alone, and each call carries a token claw signs for one port of one sandbox.
 - **No cloud identity.** Sandboxes run as the `xyne-sandbox` ServiceAccount,
   which carries no cloud role and mounts no token.
 - **Our policy, not the controller's.** The `SandboxTemplate` sets

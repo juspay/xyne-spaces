@@ -1,3 +1,5 @@
+import '@/services/redisFactory'
+import { registerQueueMetrics } from '@/services/otel/queueMetrics'
 import { config } from 'dotenv'
 import { config as appConfig } from '@/config/env'
 // Disabled (LLM)
@@ -7,9 +9,12 @@ import { DatabaseClient } from '@/database/client'
 import { CommonDatabaseClient } from '@/database/commonClient'
 import { describeRejection, logger } from '@/utils/logger'
 import { initTextHashKey } from '@/utils/formEntityValueHash'
+import { initBrainNameHashing } from '@/services/brain/brainHash'
 import { vespaWorker } from './workers/vespaWorker'
 import { startIndexingOrchestrator, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
 import { vespaFileWorker } from './workers/vespaFileWorker'
+import { startStoppedBuildSweep } from './services/brain/brainStoppedSweep'
+import { registerBrainCardListener } from './services/brain/brainCard'
 // import {
 //   startDriveImportWorker,
 //   closeDriveImportQueue,
@@ -80,7 +85,9 @@ class WorkerService {
     try {
       // Initialize metrics
       initializeOpenTelemetry();
+      registerQueueMetrics();
       initTextHashKey()
+      initBrainNameHashing()
 
       await DatabaseClient.connect()
       const isCommonDatabaseConnected = await CommonDatabaseClient.connect()
@@ -137,7 +144,10 @@ class WorkerService {
       }
 
       if (vespaFileWorkerEnabled) {
+        // The file worker adds files to brain inboxes: keep each person's brain card in step.
+        registerBrainCardListener()
         await vespaFileWorker.start()
+        startStoppedBuildSweep()
       }
 
       // Google Drive import worker. When disabled, the API process runs imports
@@ -218,13 +228,8 @@ class WorkerService {
       // const { recordingCleanupQueue } = await import('@/queues/recordingCleanupQueue');
       // await recordingCleanupQueue.initialize();
 
-      // Opted-in people's Google Meet transcripts (every minute): from Xyne Automatic, the
-      // Meet bot, when it is configured (MEET_BOT_URL); else from Meet's own transcripts.
-      if (appConfig.meetBot.enabled) {
-        logger.info('Initializing Meet bot queue...');
-        const { meetBotQueue } = await import('@/queues/meetBotQueue');
-        await meetBotQueue.initialize();
-      } else if (appConfig.meetTranscripts.enabled) {
+      // Opted-in people's Google Meet transcripts (every minute), from Meet's own transcripts.
+      if (appConfig.meetTranscripts.enabled) {
         logger.info('Initializing Meet transcript queue...');
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
         await meetTranscriptQueue.initialize();
@@ -559,10 +564,7 @@ class WorkerService {
         await xStreamSupervisor.stop();
       }
 
-      if (appConfig.meetBot.enabled) {
-        const { meetBotQueue } = await import('@/queues/meetBotQueue');
-        await meetBotQueue.close();
-      } else if (appConfig.meetTranscripts.enabled) {
+      if (appConfig.meetTranscripts.enabled) {
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
         await meetTranscriptQueue.close();
       }

@@ -4,36 +4,26 @@
  */
 import { createLogger } from "../logger.js";
 import type { SpacesEvent } from "../lib/spaces-delegation.js";
-import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
-import { agentPrincipal, userPrincipal } from "../acl/identity.js";
+import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
+import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { prisma } from "../db.js";
-import { getSession, setSession, type SessionContext } from "../lib/session-context.js";
+import { contextFromRow, getSession, keepContext, type SessionContext } from "../lib/session-context.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { Request, Response } from "express";
-import { currentPrincipal, principalOf, type Principal } from "../acl/principal.js";
+import { currentPrincipal, principalOf, runAs, type Principal } from "../acl/principal.js";
 import { write as conversationWrite } from "../acl/policies/conversation.js";
 import { settle } from "../acl/guard.js";
 
 const log = createLogger("webhook");
 
 /**
- * Who an automation run acts as: the agent itself for its own run (lib/agent-owned-run.ts), else
- * the person Spaces names (Spaces is trusted for who triggered its automation), mirrored from Spaces
- * on first sight. Null when the payload names neither, or a person Spaces doesn't know.
+ * Who an automation run acts as: the agent itself, whose own run it is (lib/agent-owned-run.ts).
+ * Null when the payload names no session, or the agent has no org.
  */
 export async function automationPrincipal(body: Record<string, unknown>, agentSlug: string, agentOrgId: string | null | undefined): Promise<Principal | null> {
-  const field = (key: string): string => (typeof body[key] === "string" ? (body[key] as string) : "");
-  const sessionId = field("sessionId");
-  if (!sessionId) return null;
-  const workspaceId = field("workspaceId") || undefined;
-  if (body["runAs"] === "agent") return agentOrgId ? agentPrincipal(agentOrgId, agentSlug, sessionId, workspaceId) : null;
-  const spacesUserId = field("userId");
-  if (!spacesUserId) return null;
-  let userId = await resolveClawUserIdForSpacesIdentity(spacesUserId, workspaceId);
-  if (!userId && (await orgIdForSpacesUser(spacesUserId, "scheduled-job", agentOrgId ?? undefined))) {
-    userId = await resolveClawUserIdForSpacesIdentity(spacesUserId, workspaceId);
-  }
-  return userId ? userPrincipal(userId, undefined, [spacesUserId]) : null;
+  const sessionId = typeof body["sessionId"] === "string" ? body["sessionId"] : "";
+  if (!sessionId || !agentOrgId) return null;
+  return agentPrincipal(agentOrgId, agentSlug, sessionId, typeof body["workspaceId"] === "string" ? body["workspaceId"] || undefined : undefined);
 }
 
 /**
@@ -48,39 +38,20 @@ export async function resolveResultContext(sessionId: string): Promise<SessionCo
   if (registered) return registered;
   const p = currentPrincipal();
   if (p?.kind !== "run" || p.sessionId !== sessionId || !p.orgId) return null;
-  const run = await prisma.agentRun.findUnique({
-    where: { sessionId },
-    select: { userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true },
-  });
-  if (!run?.conversationId || run.orgId !== p.orgId || !p.ids.includes(run.userId)) {
+  const ctx = await contextFromRow(sessionId);
+  if (!ctx || ctx.agentOrgId !== p.orgId || !p.ids.includes(ctx.senderId)) {
     log.warn(`[webhook/result] no context for session ${sessionId}: not registered and no run row of the token's run`);
     return null;
   }
-  const agent = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
-    select: { id: true, spacesAppId: true, spacesAppUserId: true },
-  });
-  const ctx: SessionContext = {
-    mentionedUserId: run.userId,
-    senderId: run.userId,
-    targetUserId: run.userId,
-    senderName: "",
-    channelId: run.channelId ?? "",
-    channelName: "",
-    conversationId: run.conversationId,
-    task: run.task,
-    agentSlug: run.agentSlug,
-    agentOrgId: run.orgId,
-    ...(agent ? { agentId: agent.id } : {}),
-    responseMode: "conversation",
-    bot: { clawAgentId: agent?.id ?? "", workspaceId: run.workspaceId },
-    spacesAppId: agent?.spacesAppId ?? "",
-    spacesAppUserId: agent?.spacesAppUserId ?? "",
-    ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}),
-  };
-  // Under its session only: it must not stand in for the conversation's live context.
-  await setSession(sessionId, ctx, { skipConversationIndex: true });
-  return ctx;
+  return keepContext(sessionId, ctx);
+}
+
+/**
+ * An app event's work while its sender isn't known yet: reads the agent's install, to ask Spaces who
+ * they are and to post the setup notice as the agent's bot.
+ */
+export function beforeSender<T>(fn: () => T): T {
+  return runAs(servicePrincipal("run-lookup"), fn);
 }
 
 /** The event's sender as a principal: their canonical Claw user, mirrored from Spaces on first sight. */
@@ -88,7 +59,8 @@ export async function appEventSender(ev: SpacesEvent, agentRow: { id: string; or
   const resolve = () => resolveClawUserIdForSpacesIdentity(ev.spacesUserId, ev.workspaceId).catch(() => undefined);
   let userId = await resolve();
   if (!userId) {
-    await ensureUserExists(ev.spacesUserId, "webhook", agentRow.orgId, { clawAgentId: agentRow.id, workspaceId: ev.workspaceId }).catch(() => {});
+    await beforeSender(() => ensureUserExists(ev.spacesUserId, "webhook", agentRow.orgId, { clawAgentId: agentRow.id, workspaceId: ev.workspaceId }))
+      .catch((err: unknown) => log.warn(`[webhook-acl] could not link the sender of an event app=${ev.appId}: ${err instanceof Error ? err.message : err}`));
     userId = await resolve();
   }
   return userId ? userPrincipal(userId, undefined, [ev.spacesUserId]) : null;

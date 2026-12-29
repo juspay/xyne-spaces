@@ -74,6 +74,13 @@ export class ChannelParticipantsACL extends BaseQueryACL<
     })
     if (!channel) return false
     if (channel.isArchived) return false
+    if (data.userId !== this.ctx.userId) {
+      const target = await this.prisma.user.findFirst({
+        where: { id: data.userId, workspaceId: this.ctx.workspaceId },
+        select: { id: true },
+      })
+      if (!target) return false
+    }
     if (channel.scopeType === 'DM') {
       const existingCount = await this.prisma.channelParticipant.count({
         where: { channelId: data.channelId },

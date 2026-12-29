@@ -20,7 +20,7 @@ fn frames(secret: &str, pcm: &[i16]) -> Vec<Frame> {
 /// Streams `frames` in messages of 10 and returns the utterances' starts and lengths in samples. At
 /// `lost_at` the connection is lost: a new one gets every frame the answers had not let go of.
 fn stream(silero: &mut Silero, frames: &[Frame], mut lost_at: Option<usize>) -> Vec<(u32, usize)> {
-    let connect = || Track::new("room", Arc::new(CallKey::new("k")));
+    let connect = || Track::new("room", Arc::new(CallKey::new("k")), false);
     let (mut track, mut kept, mut sent, mut said) = (connect(), 0, 0, Vec::new());
     while sent < frames.len() {
         if lost_at.take_if(|at| sent >= *at).is_some() {
@@ -33,6 +33,7 @@ fn stream(silero: &mut Silero, frames: &[Frame], mut lost_at: Option<usize>) -> 
         };
         let audio = Audio {
             key: None,
+            stream: false,
             hints: Some(vec!["Asha".into()]),
             frames: frames[sent..next].iter().map(copy).collect(),
             end: next == frames.len(),
@@ -81,4 +82,86 @@ fn a_lost_connection_changes_nothing() {
             );
         }
     }
+}
+
+/// One second of a tone, as packets on the RTP timeline (which wraps around u32::MAX).
+fn tone() -> Vec<Packet> {
+    let pcm: Vec<i16> = (0..RATE)
+        .map(|i| ((i as f32 / 8.0).sin() * 8000.0) as i16)
+        .collect();
+    encoded(&pcm)
+}
+
+fn opened_chunk(c: &Chunk, aad: &str) -> serde_json::Value {
+    serde_json::from_slice(&opened(
+        &GATEWAY,
+        &unb64(&c.sealed).unwrap(),
+        aad.as_bytes(),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn chunks_carry_the_speech_in_order_and_seal_their_place_in_it() {
+    let mut track = Track::new("room", Arc::new(CallKey::new("k")), true);
+    track.hints = vec!["Xyne Spaces".into()];
+    track.packets = tone();
+    let start = shift(track.packets[0].ts, (WARM_UP + RATE / 10) as i64);
+    let (middle, end) = (
+        shift(start, (RATE / 4) as i64),
+        shift(start, (RATE / 2) as i64),
+    );
+
+    let from = track.go_live(start);
+    let first = track.chunk(&GATEWAY, from, middle, false).unwrap();
+    let last = track.chunk(&GATEWAY, middle, end, true).unwrap();
+    assert!(track.live.is_none(), "the stream ends with its last chunk");
+    assert_eq!(
+        (first.stream == last.stream, first.seq, last.seq),
+        (true, 0, 1)
+    );
+    assert_eq!(
+        (first.start, last.start, first.end, last.end),
+        (start, start, false, true)
+    );
+
+    let id = &first.stream;
+    let first = opened_chunk(&first, &format!("stt-stream/v1|room|{id}|0|false"));
+    let last = opened_chunk(&last, &format!("stt-stream/v1|room|{id}|1|true"));
+    assert_eq!(first["hints"][0], "Xyne Spaces");
+    assert!(last.get("hints").is_none(), "hints go once, in chunk 0");
+    for (chunk, samples) in [(&first, RATE / 4), (&last, RATE / 4)] {
+        assert_eq!(
+            unb64(chunk["audio"].as_str().unwrap()).unwrap().len(),
+            samples * 2
+        );
+    }
+}
+
+#[test]
+fn the_last_chunk_also_carries_the_whole_speech_for_deliver() {
+    let mut track = Track::new("room", Arc::new(CallKey::new("k")), true);
+    track.hints = vec!["Xyne Spaces".into()];
+    track.packets = tone();
+    let start = shift(track.packets[0].ts, (WARM_UP + RATE / 10) as i64);
+    let (middle, end) = (
+        shift(start, (RATE / 4) as i64),
+        shift(start, (RATE / 2) as i64),
+    );
+    let from = track.go_live(start);
+    let first = track.chunk(&GATEWAY, from, middle, false).unwrap();
+    let last = track.chunk(&GATEWAY, middle, end, true).unwrap();
+    assert!(first.fallback.is_none());
+    let whole: serde_json::Value = serde_json::from_slice(&opened(
+        &GATEWAY,
+        &unb64(last.fallback.as_ref().unwrap()).unwrap(),
+        b"stt/v1|room",
+    ))
+    .unwrap();
+    assert_eq!(whole["hints"][0], "Xyne Spaces");
+    // A WAV of the speech from its start, not only the last chunk.
+    assert_eq!(
+        unb64(whole["audio"].as_str().unwrap()).unwrap().len(),
+        44 + RATE / 2 * 2
+    );
 }

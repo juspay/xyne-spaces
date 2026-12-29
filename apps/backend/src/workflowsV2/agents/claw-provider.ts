@@ -16,6 +16,7 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { runS2SClawAgent } from '@/services/clawAgentService';
 import { parseAgentAttachments } from '@/automations/services/agent-attachment.service';
+import { workflowAgentRuns } from './agent-runs';
 import { listDispatchableClawAgents, resolveClawRunIdentity } from './identity';
 import type { XyneCtx, XyneResourceAttrs } from '../types';
 
@@ -101,6 +102,14 @@ export class ClawAgentProvider
       + `node=${ctx.runtime.stepName} agent=${stepConfig.agentSlug} session=${sessionId}`,
     );
 
+    const callbackUrl = buildCallbackUrl(
+      await workflowAgentRuns.register(ctx.runtime.executionId, ctx.runtime.stepName),
+      ctx.runtime.executionId,
+      ctx.runtime.stepName,
+      attempt,
+      input.conversation?.turn,
+      { workspaceId, userId: run?.createdBy ?? undefined },
+    );
     const response = await dispatchWithBusyRetry(Boolean(conversationId), () => runS2SClawAgent({
       sessionId,
       ...(conversationId ? { conversationId } : {}),
@@ -113,10 +122,7 @@ export class ClawAgentProvider
       spacesWorkspaceId: identity.spacesWorkspaceId,
       spacesOrgId: identity.spacesOrgId,
       spacesOrgMemberId: identity.spacesOrgMemberId,
-      callbackUrl: buildCallbackUrl(ctx.runtime.executionId, ctx.runtime.stepName, attempt, input.conversation?.turn, {
-        workspaceId,
-        userId: run?.createdBy ?? undefined,
-      }),
+      callbackUrl,
     }));
 
     if (!response.success) {
@@ -155,6 +161,23 @@ function jsonAtEnd(text: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * The callback's envelope with a JSON answer saved as JSON, for a step whose `outputType` is
+ * "json". Saved as one text, the answer would be encrypted whole in the run, and the step could
+ * not read it back as JSON; as an object, each text in it is encrypted on its own and the keys,
+ * numbers and booleans stay as they are, which `collectClawResult` turns back into JSON text.
+ * Any other answer is kept as it came.
+ */
+export function withJsonResult(
+  payload: Record<string, unknown>,
+  stepConfig: unknown,
+): Record<string, unknown> {
+  if (!isRecord(stepConfig) || stepConfig['outputType'] !== 'json') return payload;
+  if (typeof payload['result'] !== 'string') return payload;
+  const json = jsonAtEnd(payload['result']);
+  return json === null ? payload : { ...payload, result: JSON.parse(json) as unknown };
 }
 
 export async function collectClawResult(
@@ -228,7 +251,7 @@ export function readAgentDispatch(data: string | null): AgentDispatchRecord | un
 /**
  * Where claw reports back.
  *
- * Two values, answering two different questions:
+ * Three values, answering three different questions:
  *
  * - `nodePath` is *which gate*. It addresses the step record through its
  *   `(executionId, stepName)` unique key, so the route does one indexed read.
@@ -236,13 +259,15 @@ export function readAgentDispatch(data: string | null): AgentDispatchRecord | un
  *   re-parks the same step at the same node path, so the path alone cannot tell
  *   a current callback from a superseded one — the route compares this against
  *   the attempt stored when the step parked, and drops anything stale.
+ * - `runId` is *which dispatch*: the one-time id recorded for it (agent-runs.ts).
  *
- * Both ride in the query string. A node path is a structural address that can
+ * All ride in the query string. A node path is a structural address that can
  * contain `/`, `:` and `#`, which no router should have to disambiguate from
  * its own path segments. Claw passes the callback URL through verbatim
  * (`fetch(opts.callbackUrl, …)`), so the query string survives.
  */
 export function buildCallbackUrl(
+  runId: string,
   executionId: string,
   nodePath: string,
   attempt: number,
@@ -251,7 +276,7 @@ export function buildCallbackUrl(
 ): string {
   const base = config.xyneClaw.callbackUrl.replace(/\/$/, '');
   return `${base}/api/internal/workflows-v2/claw-callback/${encodeURIComponent(executionId)}`
-    + `?nodePath=${encodeURIComponent(nodePath)}&attempt=${String(attempt)}`
+    + `?runId=${runId}&nodePath=${encodeURIComponent(nodePath)}&attempt=${String(attempt)}`
     + (turn !== undefined ? `&turn=${String(turn)}` : '')
     + (run ? `&workspaceId=${encodeURIComponent(run.workspaceId)}` : '')
     + (run?.userId ? `&userId=${encodeURIComponent(run.userId)}` : '');

@@ -6,8 +6,13 @@ import { assertWorkspaceMatch } from '../core/workspace-match';
 import { zql } from '../../queries';
 
 export class ConversationLabelMappingsACL extends BaseACL<'conversation_label_mappings'> {
-  async canInsert(args: InsertValue<TableSchema<'conversation_label_mappings'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canInsert(args: InsertValue<TableSchema<'conversation_label_mappings'>>, tx: Transaction<Schema>): Promise<void> {
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'conversation_label_mappings');
+    // Queries join the conversation by id with no workspace filter.
+    const conversation = await tx.run(zql.conversations.where('conversationId', args.conversationId).one());
+    if (conversation && conversation.workspaceId !== this.ctx.workspaceId) {
+      throw new MutationACLError('Conversation label mapping insert failed: conversation not found in this workspace', 'conversation_label_mappings');
+    }
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'conversation_label_mappings'>>, tx: Transaction<Schema>): Promise<void> {

@@ -255,10 +255,12 @@ locals {
         }
       }
       redis = {
-        mode = var.redis.mode
-        host = var.redis.host
-        port = var.redis.port
-        tls  = var.redis.tls
+        mode    = var.redis.mode
+        host    = var.redis.host
+        port    = var.redis.port
+        tls     = var.redis.tls
+        iamAuth = var.redis.iam_auth
+        tlsCa   = var.redis.tls_ca
       }
       storage = {
         mode              = var.storage.mode
@@ -277,6 +279,8 @@ locals {
         claw              = var.identities.claw
         clawAuth          = var.identities.claw_auth
         transcription     = var.identities.transcription
+        lighton           = var.identities.lighton
+        clawMcp           = var.identities.claw_mcp
         lbController      = var.identities.lb_controller
         clusterAutoscaler = var.identities.cluster_autoscaler
         externalDns       = var.identities.external_dns

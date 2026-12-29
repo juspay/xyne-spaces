@@ -5,7 +5,7 @@ import { type ExtractorGroups, EXTRACTORS, TAG_FORMAT_REGEX, type DerivedFacts, 
 import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
 import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
-import { extractAllMentions, extractChannelMentionIds, extractMentionUsernames, stripCodeRegions } from './utils/mentionParser.js';
+import { closedSpans, extractAllMentions, extractChannelMentionIds, extractMentionUsernames, stripCodeRegions } from './utils/mentionParser.js';
 import { keptExtensionOf } from './utils/sdlc.js';
 import { extractPrNumbers, extractPrUrls } from './utils/prRefs.js';
 import { parseSlashCommandArtifactMessage } from './utils/slashCommandArtifact.js';
@@ -22,6 +22,9 @@ import { gmailMessageBody, parseGmailMessage, senderAddress } from './utils/gmai
 import { verifyIdToken } from './utils/idToken.js';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
+import { nameDigest, normalizeName, PAGE_ID_RE, pageDigest, SOURCE_ID_RE, taskDigest } from './utils/brain/ids.js';
+import { SLUG_RE } from './utils/brain/page.js';
+import { TASK_ID_RE } from './utils/brain/task.js';
 
 // ─── run / table ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -105,6 +108,9 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams
   duplicateVerdict: g => extractDuplicateVerdict(g.raw),
   messageRef: g => extractMessageRef(g.raw),
   envVarNameDigests: g => extractEnvVarNameDigests(g.raw),
+  nameDigests: g => extractNameDigests(g.raw),
+  brainRefs: g => extractBrainRefs(g.raw),
+  brainTaskDigest: g => extractBrainTaskDigest(g.raw),
   imgCids: g => imgCids(g.raw),
   subjectPriority: g => subjectPriority(g.raw),
   xchatPlaceholder: g => isXChatPlaceholder(g.raw),
@@ -124,6 +130,11 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams
   isoDateTime: g => extractIsoDateTime(g.raw),
   httpEtag: g => extractHttpEtag(g.raw),
   pageToken: g => extractPageToken(g.raw),
+  shortText: g => extractShortText(g.raw),
+  shortName: g => extractShortName(g.raw),
+  token: g => extractToken(g.raw),
+  timestampMs: g => extractTimestampMs(g.raw),
+  shortList: g => extractShortList(g.raw),
   verifiedIdToken: (g, params) => (params.verifiedIdToken ? verifyIdToken(g.raw, params.verifiedIdToken) : null),
 };
 
@@ -226,22 +237,21 @@ export function extractMentions(text: string): ExtractorGroups['mentions'] {
     userIds.add(match[1]);
   }
 
+  const spans = closedSpans(content);
   // User mention spans: data-user-id with data-username (spans missing either are skipped).
-  for (const match of content.matchAll(/<span\b[^>]*\bdata-user-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi)) {
-    const spanTag = match[0];
+  for (const { tag: spanTag } of spans) {
     const userId = spanTag.match(/data-user-id=["']([^"']+)["']/i)?.[1];
     const username = spanTag.match(/data-username=["']([^"']+)["']/i)?.[1];
     if (userId && username) userIds.add(userId);
   }
 
   // <groupid:ID(:alias)> mrkdwn tokens.
-  for (const match of content.matchAll(/<groupid:([\w-]+)(?::([^>]+))?>/g)) {
+  for (const match of content.matchAll(/<groupid:([\w-]+)(?::([^<>]+))?>/g)) {
     groupIds.add(match[1]);
   }
 
   // Group mention spans: data-group-id with data-group-name.
-  for (const match of content.matchAll(/<span\b[^>]*\bdata-group-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi)) {
-    const spanTag = match[0];
+  for (const { tag: spanTag } of spans) {
     const groupId = spanTag.match(/data-group-id=["']([^"']+)["']/i)?.[1];
     const groupName = spanTag.match(/data-group-name=["']([^"']+)["']/i)?.[1];
     if (groupId && groupName) groupIds.add(groupId);
@@ -265,10 +275,13 @@ export function extractMentions(text: string): ExtractorGroups['mentions'] {
 
 /** Same detection as the backend's extractSpecialMentions, without its logging. */
 export function extractSpecialMentionFlags(content: string): { channel: boolean; here: boolean } {
-  let channel =
-    /<span[^>]*class="[^"]*chat-input-special-mention[^"]*"[^>]*data-mention-type="channel"[^>]*>@channel<\/span>/i.test(content);
-  let here =
-    /<span[^>]*class="[^"]*chat-input-special-mention[^"]*"[^>]*data-mention-type="here"[^>]*>@here<\/span>/i.test(content);
+  // A special-mention chip: its tag read on its own, then its text.
+  const chip = (kind: string) =>
+    closedSpans(content).some(
+      ({ tag, text }) => (/\bclass="([^"]*)"/i.exec(tag)?.[1] ?? '').toLowerCase().includes('chat-input-special-mention') && new RegExp(`data-mention-type="${kind}"`, 'i').test(tag) && text.toLowerCase() === `@${kind}`,
+    );
+  let channel = chip('channel');
+  let here = chip('here');
 
   // Plain `@channel`/`@here`, or the FlowJSON broadcast tokens, outside code regions.
   const contentWithoutCode = stripCodeRegions(content);
@@ -554,6 +567,23 @@ export function extractEnvVarNameDigests(text: string): string[] {
   return [...new Set(names)].map(sha256Hex);
 }
 
+/** Keyed digest of each person's name in a text with one name per line, each once (utils/brain/ids.ts nameDigest). */
+export function extractNameDigests(text: string): string[] {
+  return [...new Set(text.split('\n').map(nameDigest).filter(Boolean))];
+}
+
+/** The Brain page each line of a text names: a slug's keyed digest, an id (`p_…`, `t_…`) as it is, '' for anything else. */
+export function extractBrainRefs(text: string): string[] {
+  if (text === '') return [];
+  return text.split('\n').map((line) => (PAGE_ID_RE.test(line) || TASK_ID_RE.test(line) ? line : SLUG_RE.test(line) ? pageDigest(line) : ''));
+}
+
+/** Keyed digest of a new task: the source's id on the first line, the task's text after it. Null for anything else. */
+export function extractBrainTaskDigest(text: string): string | null {
+  const [sourceId = '', ...task] = text.split('\n');
+  return SOURCE_ID_RE.test(sourceId) && normalizeName(task.join(' ')) !== '' ? taskDigest(sourceId, task.join(' ')) : null;
+}
+
 /** `data-flow-appid="…"` of a message's flow card; null when there is none. */
 export function extractFlowAppId(text: string): string | null {
   return /data-flow-appid="([^"]+)"/.exec(text)?.[1] ?? null;
@@ -605,6 +635,49 @@ export function extractTextHashes(json: string): Record<string, string> {
  * Facts read from a remote API's answer (an egress gateway answer): bounded, typed values only,
  * so a contract can never ask for free text back. Anything that is not the expected shape is null.
  */
+
+// By characters, not UTF-16 units, so a name in any script gets the same room.
+const MAX_SHORT_TEXT = 20;
+
+/** The value when it is one short line (a name, an option); null otherwise. */
+export function extractShortText(raw: string): string | null {
+  const value = raw.trim();
+  return value && [...value].length <= MAX_SHORT_TEXT && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? value : null;
+}
+
+/** A person's name, cut to one short line; null when blank. */
+export function extractShortName(raw: string): string | null {
+  const line = raw.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+  return [...line].slice(0, MAX_SHORT_TEXT).join('').trim() || null;
+}
+
+const TOKEN = /^[^\s\p{Cc}]{1,2048}$/u;
+
+/** The value when it holds no space or line break (an id, a cursor, a URL); null otherwise. */
+export function extractToken(raw: string): string | null {
+  return TOKEN.test(raw) ? raw : null;
+}
+
+const MAX_SHORT_LIST = 20;
+
+/** A multi-value field's JSON list of options; null unless every item is short or holds no space. */
+export function extractShortList(raw: string): string[] | null {
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list) || list.length > MAX_SHORT_LIST) return null;
+  const items = list.map(item => (typeof item === 'string' ? (extractShortText(item) ?? extractToken(item)) : null));
+  return items.every((item): item is string => item !== null) ? items : null;
+}
+
+/** The instant a date or date-time text names, in epoch milliseconds; null when it is not one. */
+export function extractTimestampMs(raw: string): number | null {
+  const ms = raw.length <= 64 ? Date.parse(raw) : Number.NaN;
+  return Number.isNaN(ms) ? null : ms;
+}
 
 const EXTERNAL_ID = /^[A-Za-z0-9._:@-]{1,256}$/;
 const MAX_URL_LENGTH = 2048;

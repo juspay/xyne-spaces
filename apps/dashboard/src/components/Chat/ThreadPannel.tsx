@@ -13,6 +13,7 @@ import { Button } from '../ui/Button';
 import { queries } from '../../zero/queries';
 import { mutators } from '../../zero/mutators';
 import { useChannel, useChannelParticipation } from '../../hooks/useChannels';
+import { useChannelHasBoards } from '../../hooks/useChannelBoards';
 import { useIsDmReadOnly } from '../../hooks/useIsDmReadOnly';
 import { useRouteContext } from '../../hooks/useRouteContext';
 import { usePlatform } from '../../hooks/usePlatform';
@@ -392,6 +393,9 @@ export const ThreadMessages = ({
   );
   const [isScheduleCallModalOpen, setIsScheduleCallModalOpen] = useState(false);
   const channel = useChannel(derivedChannelId);
+  const { hasBoards: channelHasBoards } = useChannelHasBoards(
+    channel?.scopeType === ChannelScopeType.DEFAULT ? derivedChannelId : undefined,
+  );
   const { displayName: channelDisplayName } = useChannelDisplayName(channel, currentUser?.id ?? '');
   const isDmThread =
     channel?.scopeType === ChannelScopeType.DM || channel?.scopeType === ChannelScopeType.GROUP_DM;
@@ -740,11 +744,10 @@ export const ThreadMessages = ({
       setActiveTab: (): void => undefined,
       setSkipMarkAsRead: setSkipMarkAsReadThread,
       skipMarkAsReadRef: skipMarkAsReadThreadRef,
-      // Thread bubbles render with context 'thread', where the create-ticket
-      // action is never offered, so this value is not read on this path.
-      channelHasBoards: false,
+      // Read by the thread's first message, which can be turned into a ticket.
+      channelHasBoards,
     }),
-    [setSkipMarkAsReadThread],
+    [setSkipMarkAsReadThread, channelHasBoards],
   );
 
   // Full-page search covering the thread counts as leaving it (markWhenLeft), so replies that

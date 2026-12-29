@@ -1,10 +1,14 @@
 import { prisma } from "../db.js";
+import type { RunAttachment } from "./delivered-files.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
-import { SpacesApiError, spacesAppFetch, spacesAppFetchMultipart } from "./spaces-api.js";
+import { SpacesApiError, botFiles, spacesBot } from "../surfaces/spaces/client.js";
+import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import type { BotRef } from "./spaces-bot.js";
+import { isTextMarker } from "xyne-claw-shared/text-refs";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("scheduled-job-card");
 
@@ -27,7 +31,6 @@ export interface JobCardTarget {
 
 export interface JobCardJob {
   label: string | null;
-  task: string;
   nextRunAt: Date | null;
 }
 
@@ -38,7 +41,7 @@ export interface JobRunSummary {
 }
 
 export type JobRunDelivery =
-  | { kind: "output"; markdownText: string; attachments?: Array<{ fileName: string; mimeType: string; data: string }> }
+  | { kind: "output"; markdownText: string; attachments?: RunAttachment[] }
   | { kind: "failure"; error: string | null | undefined };
 
 interface JobCardRef {
@@ -48,7 +51,7 @@ interface JobCardRef {
   latestOutputMessageId?: string;
 }
 
-const cardKey = (jobId: string): string => `claw:schedjob:card:${jobId}`;
+const cardKey = (jobId: string): string => `sealed:claw:schedjob:card:${jobId}`;
 const lockKey = (jobId: string): string => `claw:schedjob:card-lock:${jobId}`;
 
 const pad = (value: number): string => String(value).padStart(2, "0");
@@ -75,8 +78,15 @@ function oneLine(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-export function jobCardName(job: Pick<JobCardJob, "label" | "task">): string {
-  return oneLine(job.label?.trim() || job.task, 80);
+/** The label as a bot may post it: a sealed label's marker is refused, so the card names the job by a constant. */
+function postableLabel(label: string | null | undefined): string | undefined {
+  const text = label?.trim();
+  return text && !isTextMarker(text) ? text : undefined;
+}
+
+function jobCardName(job: Pick<JobCardJob, "label">): string {
+  const label = postableLabel(job.label);
+  return label ? oneLine(label, 80) : "Scheduled job";
 }
 
 export function jobThreadMessageUrl(channelId: string, conversationId: string, messageId: string): string | null {
@@ -118,8 +128,7 @@ export function jobCardText(input: {
 
 async function readRef(jobId: string): Promise<JobCardRef | null> {
   try {
-    const raw = await redisService.getConnection().get(cardKey(jobId));
-    return raw ? (JSON.parse(raw) as JobCardRef) : null;
+    return readNote<JobCardRef>(cardKey(jobId), await redisService.getConnection().get(cardKey(jobId)));
   } catch (err) {
     log.warn("readRef failed", { jobId, error: errMsg(err) });
     return null;
@@ -127,7 +136,7 @@ async function readRef(jobId: string): Promise<JobCardRef | null> {
 }
 
 async function writeRef(jobId: string, ref: JobCardRef): Promise<void> {
-  await redisService.getConnection().set(cardKey(jobId), JSON.stringify(ref), "EX", CARD_TTL_SEC).catch((err: unknown) => {
+  await redisService.getConnection().set(cardKey(jobId), signNote(cardKey(jobId), ref), "EX", CARD_TTL_SEC).catch((err: unknown) => {
     log.warn("writeRef failed", { jobId, error: errMsg(err) });
   });
 }
@@ -166,31 +175,21 @@ async function loadHistory(jobId: string): Promise<JobRunSummary[]> {
 }
 
 async function postCard(target: JobCardTarget, markdownText: string): Promise<JobCardRef | null> {
-  const resp = (await spacesAppFetch(
-    "/chat/postMessage",
-    {
-      channelId: target.channelId,
-      markdownText,
-      userId: target.spacesAppUserId,
-      workspaceId: target.workspaceId,
-      metadata: { contentFormat: "markdown" },
-    },
-    target.bot,
-  )) as { messageId?: string; conversationId?: string } | null;
-  if (!resp?.messageId || !resp.conversationId) return null;
+  const resp = await postAgentMessage(target.bot, { channelId: target.channelId, markdownText, metadata: { contentFormat: "markdown" } });
+  if (!resp.messageId || !resp.conversationId) return null;
   return { channelId: target.channelId, conversationId: resp.conversationId, messageId: resp.messageId };
 }
 
 async function editCard(target: JobCardTarget, ref: JobCardRef, markdownText: string): Promise<void> {
-  await spacesAppFetch(
-    "/chat/updateMessage",
-    {
+  await spacesBot(
+    "chat/updateMessage",
+    { body: {
       messageId: ref.messageId,
       channelId: ref.channelId,
       markdownText,
       userId: target.spacesAppUserId,
       metadata: { contentFormat: "markdown" },
-    },
+    } },
     target.bot,
   );
 }
@@ -201,32 +200,26 @@ async function postReply(
   delivery: Extract<JobRunDelivery, { kind: "output" }>,
 ): Promise<string | undefined> {
   if (delivery.attachments?.length) {
-    const form = new FormData();
-    for (const att of delivery.attachments) {
-      form.append("files", new Blob([Buffer.from(att.data, "base64")], { type: att.mimeType }), att.fileName);
-    }
-    form.append("channelId", ref.channelId);
-    form.append("conversationId", ref.conversationId);
-    form.append("userId", target.spacesAppUserId);
-    form.append("workspaceId", target.workspaceId);
-    form.append("markdownText", delivery.markdownText);
-    form.append("metadata", JSON.stringify({ contentFormat: "markdown" }));
-    const resp = (await spacesAppFetchMultipart("/files/filesUpload", form, target.bot)) as { messageId?: string } | null;
-    return resp?.messageId;
+    const resp = await spacesBot("files/filesUpload", {
+      body: {
+        channelId: ref.channelId,
+        conversationId: ref.conversationId,
+        userId: target.spacesAppUserId,
+        workspaceId: target.workspaceId,
+        markdownText: delivery.markdownText,
+        metadata: { contentFormat: "markdown" },
+      },
+      files: botFiles(delivery.attachments),
+    }, target.bot);
+    return resp.messageId;
   }
-  const resp = (await spacesAppFetch(
-    "/chat/postMessage",
-    {
-      channelId: ref.channelId,
-      conversationId: ref.conversationId,
-      markdownText: delivery.markdownText,
-      userId: target.spacesAppUserId,
-      workspaceId: target.workspaceId,
-      metadata: { contentFormat: "markdown" },
-    },
-    target.bot,
-  )) as { messageId?: string } | null;
-  return resp?.messageId;
+  const resp = await postAgentMessage(target.bot, {
+    channelId: ref.channelId,
+    conversationId: ref.conversationId,
+    markdownText: delivery.markdownText,
+    metadata: { contentFormat: "markdown" },
+  });
+  return resp.messageId;
 }
 
 const threadGone = (err: unknown): boolean =>

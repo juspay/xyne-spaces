@@ -187,7 +187,7 @@ export function SubagentToolsTab({
     onDraftDirectToolsChange(formatSelection(toggleInSet(directSet, name)));
   };
 
-  /** Non-gateway catalog pairs, for rewriting legacy bare-name entries. */
+  /** Catalog pairs, for rewriting legacy bare-name entries. */
   const mcpPairs = useMemo(
     () =>
       Object.entries(availableTools?.serverTools ?? {}).filter(

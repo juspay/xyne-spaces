@@ -27,6 +27,11 @@ export class SdlcEntityLinksACL extends BaseACL<'sdlc_entity_links'> {
     if (!args.channelId) {
       throw new MutationACLError('SDLC entity links require a hub', 'sdlc_entity_links');
     }
+    // Folder roll-up edges only copy targets of edges already saved, and a client cannot send this
+    // relation. Their item may be deleted since, which must not block moving its folder.
+    if (args.relationType !== SDLC_FOLDER_FLAT_RELATION) {
+      await this.assertTargetInWorkspace(args.targetType, args.targetId, tx);
+    }
     // Repository membership is structure, not content: only the hub endpoints write it.
     if (args.relationType === SDLC_MEMBERSHIP_RELATION) {
       throw new MutationACLError(
@@ -105,6 +110,50 @@ export class SdlcEntityLinksACL extends BaseACL<'sdlc_entity_links'> {
     _tx: Transaction<Schema>,
   ): Promise<void> {
     throw new MutationACLError('SDLC entity links cannot be upserted', 'sdlc_entity_links');
+  }
+
+  // Type and id both come from the client, and readers join by id without looking at the type. So the
+  // id must exist in its own type's table, in this workspace, and an unlisted type is refused.
+  private async assertTargetInWorkspace(targetType: string, targetId: string, tx: Transaction<Schema>): Promise<void> {
+    const workspaceId = this.ctx.workspaceId;
+    let target: unknown;
+    switch (targetType) {
+      case 'CANVAS':
+        target = await tx.run(zql.canvases.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'TICKET':
+        target = await tx.run(zql.tickets.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'CHANNEL':
+        target = await tx.run(zql.channels.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'CONVERSATION':
+        target = await tx.run(zql.conversations.where('conversationId', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'CALL':
+        target = await tx.run(zql.calls.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'FOLDER':
+        target = await tx.run(zql.sdlc_folders.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'TRACK':
+        target = await tx.run(zql.sdlc_tracks.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'LINK':
+        target = await tx.run(zql.links.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'ATTACHMENT':
+        target = await tx.run(zql.message_attachments.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      case 'BOARD':
+        target = await tx.run(zql.boards.where('id', targetId).where('workspaceId', workspaceId).one());
+        break;
+      default:
+        throw new MutationACLError(`SDLC entity link target type ${targetType} is not supported`, 'sdlc_entity_links');
+    }
+    if (!target) {
+      throw new MutationACLError('SDLC entity link target not found in this workspace', 'sdlc_entity_links');
+    }
   }
 
   private async assertHubMemberOrAdmin(channelId: string, tx: Transaction<Schema>): Promise<void> {

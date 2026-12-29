@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
+import { pausedFor } from "../lib/http.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { requireOrgAdmin, getRequesterId, getOrgId } from "../middleware/agent-acl.js";
@@ -160,7 +161,7 @@ router.get("/users", guard({ who: ["user"], check: org.admin }), async (req: Req
   }
 });
 
-router.post("/users/:userId/enable", guard({ who: ["user"], params: { userId: twin.orgUser }, check: org.admin }), async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/enable", guard({ who: ["user"], params: { userId: twin.orgUser }, check: org.admin }), pausedFor("memory-curation-paused", (req) => !!(req.body as { backfill?: unknown } | undefined)?.backfill), async (req: Request<{ userId: string }>, res: Response) => {
   try {
     // The URL parameter may be a canonical Claw id OR a Spaces alias —
     // normalize when resolvable; the service layer rejects unknown ids.
@@ -196,7 +197,7 @@ router.post("/users/:userId/disable", guard({ who: ["user"], params: { userId: t
   }
 });
 
-router.post("/users/:userId/backfill", guard({ who: ["user"], params: { userId: twin.orgUser }, check: org.admin }), async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/backfill", guard({ who: ["user"], params: { userId: twin.orgUser }, check: org.admin }), pausedFor("memory-curation-paused"), async (req: Request<{ userId: string }>, res: Response) => {
   try {
     const userId = await userInOrg(req);
     const backfill = parseBackfill((req.body as { backfill?: unknown } | undefined)?.backfill, true)!;

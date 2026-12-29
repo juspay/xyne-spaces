@@ -1,6 +1,6 @@
 import pLimit from 'p-limit';
-import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { countCanvasVersionsM2, readCanvasVersionMigrationPage } from '@/bypassAcl/canvasMigrationServices';
 import { getCanvasVersionObject, hasCanvasVersionObject, putCanvasVersionObject } from '@/bypassAcl/canvasVersionServices';
 import { config } from '@/config/env';

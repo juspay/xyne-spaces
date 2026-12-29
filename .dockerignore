@@ -21,10 +21,10 @@ build
 .next
 out
 
-# Environment files
-.env.local
-.env.*.local
-.env
+# Environment files, at any depth (apps/backend/.env.local too)
+**/.env.local
+**/.env.*.local
+**/.env
 
 # IDE
 .vscode
@@ -76,6 +76,7 @@ scripts/*
 !scripts/setup-fake-gcs-test.sh
 !scripts/validate-no-acl-bypass.sh
 !scripts/validate-unreadable-boundaries.sh
+!scripts/validate-socket-workspace-gate.sh
 !scripts/validate-mutator-contracts.mjs
 !scripts/validate-api-contracts.mjs
 

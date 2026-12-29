@@ -120,7 +120,7 @@ function WorkspaceAutoOpener({
   const hideLivePreview = agent?.config?.['hideLivePreview'] === true;
   const designRunActive = useMemo(() => {
     const lastUser = [...messages].reverse().find(m => m.type === 'user');
-    return /^\s*\/(design|dashboard)\b/i.test(lastUser?.content ?? '');
+    return /^\s*\/design\b/i.test(lastUser?.content ?? '');
   }, [messages]);
   const draftMessageId = useMemo(() => {
     const last = [...messages].reverse().find(m => m.type === 'bot');

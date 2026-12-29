@@ -375,9 +375,6 @@ class RecordingService {
         // headless call-end auto-generation can honour a 'thinking' default;
         // the server can't read localStorage itself.
         summaryModelPreference: getSummaryModelPreference(),
-        // This recorder joins with the call key, so the backend may make the recording
-        // end-to-end encrypted (older clients without this stay unencrypted).
-        supportsEncryption: true,
         ...(params?.conversationId && { conversationId: params.conversationId }),
         ...(params?.channelId && { channelId: params.channelId }),
       },
@@ -778,7 +775,7 @@ class RecordingService {
   /**
    * Start an in-call recording. Any participant may start; the backend enforces a
    * single ACTIVE recording per call, so a concurrent start returns the existing
-   * recording with `alreadyActive: true` instead of starting a second egress.
+   * recording with `alreadyActive: true` instead of starting a second one.
    */
   async startCallRecording(
     callId: string,

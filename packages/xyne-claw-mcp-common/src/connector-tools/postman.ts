@@ -1,5 +1,6 @@
 import { createLogger } from "xyne-claw-shared";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
+import { errorStart } from "./error-start.js";
 
 const log = createLogger("postman-custom");
 
@@ -85,7 +86,7 @@ export async function handleRunMonitor(
   const bodyText = await res.text().catch(() => "");
   if (!res.ok) {
     log.warn(`[postman] runMonitor ${monitorId} failed (${res.status})`);
-    throw new Error(`Postman runMonitor failed (${res.status}): ${bodyText.slice(0, 400)}`);
+    throw new Error(`Postman runMonitor failed (${res.status}): ${errorStart(bodyText, [apiKey], 400)}`);
   }
 
   let parsed: MonitorRunResponse | undefined;

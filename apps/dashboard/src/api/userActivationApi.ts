@@ -6,6 +6,7 @@ export interface BulkStatusUpdateResponse {
   message: string;
   successful: string[];
   failed: { userId: string; error: string }[];
+  userIdsWithUnrevokedCertificates?: string[];
 }
 
 export const userActivationApi = {

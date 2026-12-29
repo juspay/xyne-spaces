@@ -10,6 +10,7 @@ process.env["CLAW_RUNTIME_PRIVATE_KEY"] = runtimeKey.privateKey.export({ type: "
 process.env["CLAW_ENCRYPTION_URL"] = "http://xyne-claw-encryption:3010";
 
 const { holdRunScopeToken, releaseRunScopeToken } = await import("../src/run-encryption-scope.js");
+const { begunBefore, markRunBegun } = await import("../src/handover.js");
 const { branchSealedSession, openSealedSession, readPreviousAgentReplySealed } = await import("../src/sealed-session.js");
 const { SealedForOtherScopeError } = await import("../src/encryption-client.js");
 
@@ -101,10 +102,12 @@ describe("sealed transcripts", () => {
     holdRunScopeToken("run-2", "user-1", token({ sid: "run-2" }));
     const second = await openSealedSession(dir, dir, true, "run-2");
     expect(texts(second.sessionManager)).toEqual(["What did ACME pay in March?", "ACME paid 4111 dollars.", "And Globex?", "Globex paid 5500 dollars."]);
+    markRunBegun(second.sessionManager, { run: "turn-2", start: "a" });
     second.sessionManager.appendMessage(user("Thanks"));
     await second.transcript.flush();
 
     const third = await openSealedSession(dir, dir, true, "run-2");
+    expect(begunBefore(third.sessionManager.getEntries(), { run: "turn-2", start: "b" })).toBe(true);
     expect(texts(third.sessionManager).at(-1)).toBe("Thanks");
     expect((await readdir(dir)).filter((n) => n.endsWith(".jsonl.enc"))).toHaveLength(1);
   });
@@ -141,18 +144,15 @@ describe("sealed transcripts", () => {
 });
 
 describe("branching sealed transcripts", () => {
-  it.each([
-    ["lastUser", ["What did ACME pay in March?", "ACME paid 4111 dollars.", "And Globex?"]],
-    ["beforeLastUser", ["What did ACME pay in March?", "ACME paid 4111 dollars."]],
-  ] as const)("branches at %s without opening anything", async (mode, expected) => {
+  it("branches before the last user message without opening anything", async () => {
     await conversation();
     const target = join(dir, "branch");
     calls = 0;
-    const branched = await branchSealedSession(dir, target, mode);
+    const branched = await branchSealedSession(dir, target);
     expect(branched).toBeTruthy();
     expect(calls).toBe(0);
     const { sessionManager } = await openSealedSession(target, target, true, "run-1");
-    expect(texts(sessionManager)).toEqual(expected);
+    expect(texts(sessionManager)).toEqual(["What did ACME pay in March?", "ACME paid 4111 dollars."]);
   });
 });
 

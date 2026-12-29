@@ -19,7 +19,6 @@ import {
 import {
   MetricsBadRequestError,
   TOOL_SORT_KEYS,
-  assertExactCitationsAllowed,
   fetchCitations,
   fetchErrorClasses,
   fetchToolRollup,
@@ -49,8 +48,6 @@ const KEY = {
   unusedGrants: "tools/unused-grants",
   llmCalls: "llm-calls",
 } as const;
-
-const EXACT_CITATIONS_TTL_MS = 10 * 60_000;
 
 const DEFAULT_TOOL_PAGE = 50;
 const MAX_TOOL_PAGE = 200;
@@ -122,16 +119,14 @@ metricsToolsRouter.get("/tools/error-classes", guard({ who: ["user"], check: mem
   }
 });
 
-/** GET /tools/citations?exact=1 — `exact=1` adds the conversation-scoped join, refused (400) unless the window is small enough. */
+/** GET /tools/citations — the same-turn funnel from the tool stats rows. */
 metricsToolsRouter.get("/tools/citations", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
   try {
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools/citations");
-    const exact = flag(req.query["exact"]);
-    if (exact) assertExactCitationsAllowed(window);
     const { value, cached } = await cachedMetric(
-      { endpoint: KEY.citations, window, params: { exact } },
-      exact ? EXACT_CITATIONS_TTL_MS : METRIC_TTL.current,
-      () => fetchCitations(window, { exact, rollup: async () => (await rollupBlock(window)).value }),
+      { endpoint: KEY.citations, window, params: {} },
+      METRIC_TTL.current,
+      () => fetchCitations(window, { rollup: async () => (await rollupBlock(window)).value }),
     );
     res.set("Cache-Control", CACHE_CONTROL).json({ window: windowInfo(window, scope, days, agentSlugs, cached), ...value });
   } catch (err) {

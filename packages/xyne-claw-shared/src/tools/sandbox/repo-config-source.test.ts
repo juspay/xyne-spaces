@@ -88,12 +88,12 @@ describe("the profile cache, kept per run", () => {
     calls = 0;
   });
 
-  it("each run loads and keeps its own; one that hasn't loaded sees the built-ins, not another's", async () => {
+  it("each run loads and keeps its own; one that hasn't loaded has none, not another's", async () => {
     install();
     run = "a";
     expect(Object.keys(await getRepoConfigs())).toEqual(["a-profile"]);
     run = "b";
-    expect(getCachedRepoConfigs()).toBe(REPO_CONFIGS);
+    expect(getCachedRepoConfigs()).toEqual({});
     expect(Object.keys(await getRepoConfigs())).toEqual(["b-profile"]);
     run = "a";
     expect(Object.keys(getCachedRepoConfigs())).toEqual(["a-profile"]);
@@ -108,10 +108,12 @@ describe("the profile cache, kept per run", () => {
     expect(calls).toBe(0);
   });
 
-  it("one run's failed fetch leaves another's alone", async () => {
+  it("one run's failed fetch gives it no profiles, also before the next try, and leaves another's alone", async () => {
     install("a");
     run = "a";
-    expect(await getRepoConfigs()).toBe(REPO_CONFIGS);
+    expect(await getRepoConfigs()).toEqual({});
+    expect(await getRepoConfigs()).toEqual({});
+    expect(calls).toBe(1);
     run = "b";
     expect(Object.keys(await getRepoConfigs())).toEqual(["b-profile"]);
   });

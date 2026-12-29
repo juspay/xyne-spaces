@@ -10,7 +10,7 @@ import {
   ShieldCheckIcon,
   TrendDownIcon,
   UserCircleIcon,
-  GitBranchIcon,
+  ClockIcon,
   CheckCircleIcon,
   ArrowRightIcon,
   XIcon,
@@ -26,7 +26,6 @@ export type AttentionActionIntent =
   | { type: "view-runs" }
   | { type: "open-agent-requests"; agentSlug: string }
   | { type: "investigate"; agentSlug: string }
-  | { type: "open-workflow"; workflowId: string }
   | { type: "ack-view"; runId?: string; itemId: string }
   | { type: "ack-dismiss"; itemId: string };
 
@@ -48,7 +47,7 @@ const KIND_ICON = {
   agent_approval: ShieldCheckIcon,
   outlier: TrendDownIcon,
   dt_review: UserCircleIcon,
-  workflow: GitBranchIcon,
+  scheduled_failure: ClockIcon,
   ack: CheckCircleIcon,
 } as const;
 
@@ -57,7 +56,7 @@ const KIND_ICON_TINT: Record<AttentionItem["kind"], string> = {
   agent_approval: "text-xyne-warning-fg",
   outlier: "text-xyne-warning",
   dt_review: "text-xyne-fg-secondary",
-  workflow: "text-xyne-warning",
+  scheduled_failure: "text-xyne-warning",
   ack: "text-xyne-success-fg",
 };
 
@@ -73,7 +72,7 @@ function titleFor(item: AttentionItem): string {
       return `${item.agentName} is performing below normal`;
     case "dt_review":
       return `${item.pendingCount} Digital Twin memor${item.pendingCount === 1 ? "y" : "ies"} to review`;
-    case "workflow":
+    case "scheduled_failure":
       return `${item.failedCount} scheduled run${item.failedCount > 1 ? "s" : ""} failed today`;
     case "ack":
       return item.taskName;
@@ -92,8 +91,8 @@ function subtitleFor(item: AttentionItem): string {
       return `${item.value}% success this month · usually >${item.threshold}%`;
     case "dt_review":
       return "Review and approve candidates in Digital Twin";
-    case "workflow":
-      return "Check workflows for failing steps";
+    case "scheduled_failure":
+      return "See what went wrong in Runs";
     case "ack":
       return item.resultSummary;
   }
@@ -176,11 +175,11 @@ function ActionsFor({
           onClick={() => onAction({ type: "investigate", agentSlug: "dt" })}
         />
       );
-    case "workflow":
+    case "scheduled_failure":
       return (
         <GhostLink
-          label="View workflows"
-          onClick={() => onAction({ type: "open-workflow", workflowId: "" })}
+          label="View runs"
+          onClick={() => onAction({ type: "view-runs" })}
         />
       );
     case "ack":

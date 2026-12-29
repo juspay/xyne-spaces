@@ -1,6 +1,24 @@
 import { connectorCredentialsBody } from './clawMcpService';
-import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
-import { clawAdminPasskeyHeaders } from './clawDevice';
+import {
+  parseTextMarker,
+  textMarker,
+} from '../../../../../packages/xyne-claw-shared/src/text-refs';
+import {
+  CLAW_API_BASE,
+  ClawApiError,
+  clawApiRequest,
+  clawRequest,
+  openClawTexts,
+} from './clawRequest';
+import {
+  clawAdminPasskeyHeaders,
+  clawConnectorAddressPasskeyHeaders,
+  clawTextActivateSignature,
+  credentialPlace,
+  withSealedClawTexts,
+  type ConnectorRef,
+} from './clawDevice';
+import { connectorApprovalTarget } from '../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -14,7 +32,6 @@ import type {
   McpGlobalCredsDetail,
   McpPublishRequest,
   PlatformAdmin,
-  WorkflowGlobalRequest,
 } from './clawAdminTypes';
 
 const scopeQuery = (scope: AdminOrgScope): string => (scope === 'all' ? '?orgScope=all' : '');
@@ -34,9 +51,24 @@ export async function listPendingRequests(
   userId: string,
   scope: AdminOrgScope,
 ): Promise<AgentRequestItem[]> {
-  return clawApiRequest<AgentRequestItem[]>(`/agents/requests/pending${scopeQuery(scope)}`, {
-    userId,
-  });
+  const requests = await clawApiRequest<AgentRequestItem[]>(
+    `/agents/requests/pending${scopeQuery(scope)}`,
+    { userId, openTexts: false },
+  );
+  return openClawTexts(requests.map(withSkillBase));
+}
+
+/** A sealed skill proposal (`⟦text:t@n⟧`, base `v:<m>`) gets its base version's marker, opened with it for the diff. */
+function withSkillBase(request: AgentRequestItem): AgentRequestItem {
+  const proposed = parseTextMarker(request.proposedContent);
+  const base = /^v:(\d+)$/.exec(request.baseContentHash ?? '')?.[1];
+  return request.requestType === 'skill_update' && proposed?.version && base
+    ? {
+        ...request,
+        baseContent: textMarker(proposed.id, Number(base)),
+        proposedTextKey: `${proposed.id}@${proposed.version}`,
+      }
+    : request;
 }
 
 export async function getClawAgentBySlug(
@@ -58,6 +90,37 @@ export async function approveAgentRequest(userId: string, requestId: string): Pr
   });
 }
 
+/**
+ * Approve or reject a skill_update proposal (applied by claw-auth, not just marked). A sealed one
+ * (`proposedTextKey`, `t_…@n`) is signed by this device: the data plane activates or rejects that version.
+ */
+export async function resolveSkillUpdateRequest(
+  userId: string,
+  requestId: string,
+  decision: 'approve' | 'reject',
+  proposedTextKey?: string | null,
+): Promise<void> {
+  const deviceSignature = proposedTextKey
+    ? await clawTextActivateSignature(
+        proposedTextKey,
+        decision === 'approve' ? 'activate' : 'reject',
+      )
+    : undefined;
+  await clawApiRequest<unknown>(
+    `/skills/skill-update-requests/${encodeURIComponent(requestId)}/${decision}`,
+    { userId, method: 'POST', body: JSON.stringify(deviceSignature ? { deviceSignature } : {}) },
+  );
+}
+
+/** The reject body: the reviewer's note sealed here for the request, so claw-auth stores only its marker. */
+export const sealedNote = (
+  requestId: string,
+  note: string | undefined,
+): Promise<{ note?: string }> =>
+  withSealedClawTexts<{ note?: string }>(note ? { note } : {}, {
+    note: ['request-note', { requestId }],
+  });
+
 export async function rejectAgentRequest(
   userId: string,
   requestId: string,
@@ -66,7 +129,7 @@ export async function rejectAgentRequest(
   await clawApiRequest<unknown>(`/agents/requests/${encodeURIComponent(requestId)}/reject`, {
     userId,
     method: 'POST',
-    body: JSON.stringify(note ? { note } : {}),
+    body: JSON.stringify(await sealedNote(requestId, note)),
   });
 }
 
@@ -147,15 +210,29 @@ export async function listMcpPublishRequests(userId: string): Promise<McpPublish
   return clawApiRequest<McpPublishRequest[]>('/servers/publish-requests', { userId });
 }
 
-/** Approves the version reviewed: `definitionUpdatedAt` from that row (a later edit is a conflict). */
+/**
+ * Approves the version reviewed (a later edit is a conflict) and its URL and headers as shown, for
+ * the connector's org, with the admin's passkey (from the click).
+ */
 export async function approveServerPublish(
   userId: string,
-  serverId: string,
-  definitionUpdatedAt: string | undefined,
+  server: McpPublishRequest,
 ): Promise<void> {
+  const target = await connectorApprovalTarget(server.type, server.httpConfigTemplate);
+  if (!target) {
+    throw new Error(
+      "The connector's URL must start with a fixed https host, and its URL and headers must be plain ASCII text",
+    );
+  }
+  const headers = await clawConnectorAddressPasskeyHeaders(server.orgId, target);
   await clawApiRequest<unknown>(
-    `/servers/publish-requests/${encodeURIComponent(serverId)}/approve`,
-    { userId, method: 'POST', body: JSON.stringify({ definitionUpdatedAt }) },
+    `/servers/publish-requests/${encodeURIComponent(server.id)}/approve`,
+    {
+      userId,
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ definitionUpdatedAt: server.definitionUpdatedAt }),
+    },
   );
 }
 
@@ -166,37 +243,6 @@ export async function rejectServerPublish(
 ): Promise<void> {
   await clawApiRequest<unknown>(
     `/servers/publish-requests/${encodeURIComponent(serverId)}/reject`,
-    { userId, method: 'POST', body: JSON.stringify(note ? { note } : {}) },
-  );
-}
-
-export async function listWorkflowGlobalRequests(
-  userId: string,
-  scope: AdminOrgScope,
-): Promise<WorkflowGlobalRequest[]> {
-  return clawApiRequest<WorkflowGlobalRequest[]>(
-    `/chain-workflows/global-requests${scopeQuery(scope)}`,
-    { userId },
-  );
-}
-
-export async function approveWorkflowGlobalRequest(
-  userId: string,
-  requestId: string,
-): Promise<void> {
-  await clawApiRequest<unknown>(
-    `/chain-workflows/global-requests/${encodeURIComponent(requestId)}/approve`,
-    { userId, method: 'POST' },
-  );
-}
-
-export async function rejectWorkflowGlobalRequest(
-  userId: string,
-  requestId: string,
-  note?: string,
-): Promise<void> {
-  await clawApiRequest<unknown>(
-    `/chain-workflows/global-requests/${encodeURIComponent(requestId)}/reject`,
     { userId, method: 'POST', body: JSON.stringify(note ? { note } : {}) },
   );
 }
@@ -233,11 +279,12 @@ export async function getMcpGlobalCredentials(
 
 export async function setMcpGlobalCredentials(
   userId: string,
-  type: string,
+  server: ConnectorRef,
   credentials: Record<string, string>,
 ): Promise<void> {
-  const path = `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`;
-  const box = await connectorCredentialsBody(`${path}/intake`, userId, credentials);
+  const path = `/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
+  const place = credentialPlace.orgConnector(server);
+  const box = await connectorCredentialsBody(`${path}/intake`, userId, place, credentials);
   await clawApiRequest<unknown>(path, { userId, method: 'PUT', body: JSON.stringify(box) });
 }
 

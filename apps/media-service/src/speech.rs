@@ -9,14 +9,15 @@ use anyhow::Result;
 /// The agent's VAD settings (python-agent config/env.py).
 const ACTIVATION: f32 = 0.45;
 const DEACTIVATION: f32 = ACTIVATION - 0.15;
-const MIN_SPEECH: usize = RATE * 15 / 100;
+/// Shorter voiced runs (a breath, a click) are not sent: the recogniser turns them into phantom words.
+const MIN_SPEECH: usize = RATE * 3 / 10;
 const MIN_SILENCE: usize = RATE * 4 / 10;
 /// Speech starts this much before it is noticed.
 const PREFIX: usize = RATE / 2;
 /// Speech without a pause is cut here, so its text is never long in coming.
 const MAX_UTTERANCE: usize = RATE * 30;
 /// Audio decoded again before the part that matters, for the Opus decoder to settle.
-const WARM_UP: usize = RATE * 8 / 100;
+pub const WARM_UP: usize = RATE * 8 / 100;
 
 pub struct State {
     /// Everything before this RTP timestamp has been through the VAD.
@@ -71,6 +72,17 @@ impl State {
             speech: None,
             memory: Memory::default(),
         }
+    }
+
+    /// Everything before this RTP timestamp has been through the VAD.
+    pub fn position(&self) -> u32 {
+        self.position
+    }
+
+    /// Where the speech in progress starts, once it is long enough to be sent.
+    pub fn speaking_since(&self) -> Option<u32> {
+        let speech = self.speech.as_ref()?;
+        (speech.voiced >= MIN_SPEECH).then_some(speech.start)
     }
 
     /// The first packet the next search needs.

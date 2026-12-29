@@ -56,8 +56,8 @@ export interface WidgetBindingInput {
 }
 
 /**
- * Upsert a widget binding keyed on (kind, screenId) — same widget instance ⇒
- * one row, re-written idempotently on every render. Last-writer-wins, which is
+ * Upsert a widget binding keyed on (orgId, kind, screenId) — same widget instance
+ * in an org ⇒ one row, re-written idempotently on every render. Last-writer-wins, which is
  * correct: if the same PR's card is ever re-posted in a different thread, the
  * most recent thread is where a webhook update should land.
  */
@@ -78,31 +78,32 @@ export async function upsertWidgetBinding(input: WidgetBindingInput): Promise<vo
     data: jsonData,
   };
   await prisma.agentWidgetBinding.upsert({
-    where: { kind_screenId: { kind: input.kind, screenId: input.screenId } },
+    where: { orgId_kind_screenId: { orgId: input.orgId, kind: input.kind, screenId: input.screenId } },
     create: { kind: input.kind, screenId: input.screenId, ...common },
     update: common,
   });
 }
 
-/** Look up the most-recent binding for an inbound event correlate. An empty
+/** Look up `orgId`'s most-recent binding for an inbound event correlate. An empty
  *  key is never a valid correlate (and bindings never store ""), so short-
  *  circuit to avoid a spurious match. */
 export async function findWidgetBindingByExternalKey(
+  orgId: string,
   kind: WidgetKind,
   externalKey: string,
 ): Promise<AgentWidgetBinding | null> {
   if (!externalKey) return null;
   return prisma.agentWidgetBinding.findFirst({
-    where: { kind, externalKey },
+    where: { orgId, kind, externalKey },
     orderBy: { updatedAt: "desc" },
   });
 }
 
-/** PR convenience: find the binding for a PR URL (normalizes internally). */
-export async function findPrBindingByUrl(prUrl: string): Promise<AgentWidgetBinding | null> {
+/** PR convenience: find `orgId`'s binding for a PR URL (normalizes internally). */
+export async function findPrBindingByUrl(orgId: string, prUrl: string): Promise<AgentWidgetBinding | null> {
   const key = normalizePrUrl(prUrl);
   if (!key) return null;
-  return findWidgetBindingByExternalKey("pr", key);
+  return findWidgetBindingByExternalKey(orgId, "pr", key);
 }
 
 /** Record the last rendered status (dedup for provider re-delivery) and,
@@ -171,6 +172,8 @@ export interface PlanBindingData {
   title?: string;
   desc?: string;
   document?: string;
+  /** The run that proposed the plan: the texts above are markers of its replies. */
+  runId?: string;
   /** The user the plan was proposed to — the ONLY one who may approve/reject. */
   ownerUserId: string;
 }
@@ -209,6 +212,7 @@ export function readPlanBindingData(row: AgentWidgetBinding): PlanBindingData | 
   if (typeof d["title"] === "string") out.title = d["title"] as string;
   if (typeof d["desc"] === "string") out.desc = d["desc"] as string;
   if (typeof d["document"] === "string") out.document = d["document"] as string;
+  if (typeof d["runId"] === "string") out.runId = d["runId"] as string;
   return out;
 }
 
@@ -245,8 +249,8 @@ export async function findPlanBindingByMessageId(
   messageId: string,
 ): Promise<AgentWidgetBinding | null> {
   if (!messageId) return null;
-  return prisma.agentWidgetBinding.findUnique({
-    where: { kind_screenId: { kind: "plan", screenId: planScreenId(messageId) } },
+  return prisma.agentWidgetBinding.findFirst({
+    where: { kind: "plan", screenId: planScreenId(messageId) },
   });
 }
 

@@ -10,12 +10,14 @@
  * Org resolution: the org that hosts the `ask-ai` agent (there is exactly one
  * in prod). Override with SDLC_ORG_ID when that assumption breaks.
  *
- * Run inside the claw-auth pod (DATABASE_URL comes from the pod env):
- *   npx tsx scripts/provision-sdlc-agent.ts
+ * It is not in the service's image. Run it from a checkout, with the target's settings in .env:
+ *   npx tsx --env-file=.env scripts/provision-sdlc-agent.ts
  */
 import { PrismaClient } from "@prisma/client";
 import { SDLC_AGENT_SLUG } from "xyne-claw-shared";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
+import { TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
+import { agentRepository } from "../src/repositories/index.js";
 
 const prisma = new PrismaClient();
 
@@ -46,12 +48,15 @@ async function main() {
       orgId,
       name: DESIRED.name,
       description: DESIRED.description,
-      systemPrompt: DESIRED.systemPrompt,
+      // The prompt is put at the data plane below (G4); the column holds its marker.
+      systemPrompt: "",
       scope: DESIRED.scope,
       color: DESIRED.color,
       config: DESIRED.config,
     },
   });
+  const put = await storeText({ orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId, agentId: sdlcAgent.id }, { plain: DESIRED.systemPrompt, reason: "seed" });
+  await agentRepository.createAndActivatePromptVersion({ agentId: sdlcAgent.id, put });
   console.log(`[provision-sdlc-agent] Created sdlc-agent id=${sdlcAgent.id} org=${orgId}`);
 
   // Same provider inheritance as seed.ts: clone ask-ai's SHARED credential

@@ -36,21 +36,29 @@ export type ConversationKind = "direct" | "app" | "a2a" | "scheduled" | "automat
 /**
  * The kind an id's form says (acl/policies/conversation.ts; the conversation_owner migrations use
  * the same rule): `chat-` direct, `app_` app, `a2a_` a2a, `scheduled_` scheduled, `automation-`
- * automation, `agent-` agent, a Spaces thread's id thread, anything else other.
+ * automation (`proactivity_` too: an agent's unprompted run), `agent-` agent, a Spaces thread's id thread, anything else other.
  */
 export function conversationKind(id: string): ConversationKind {
   if (id.startsWith("chat-")) return "direct";
   if (id.startsWith("app_")) return "app";
   if (id.startsWith("a2a_")) return "a2a";
   if (id.startsWith("scheduled_")) return "scheduled";
-  if (id.startsWith("automation-")) return "automation";
+  if (id.startsWith("automation-") || id.startsWith("proactivity_")) return "automation";
   if (id.startsWith("agent-")) return "agent";
   return isSpacesThreadId(id) ? "thread" : "other";
 }
 
 /**
+ * The conversation of an agent's drafts for one episode (routes/agent-proactivity.ts). Spaces
+ * computes the same id for its note for the run (apps/backend/src/claw/ownRunConversation.ts).
+ */
+export function proactivityConversationId(episodeId: string, agentSlug: string): string {
+  return `proactivity_${episodeId}_${agentSlug}`;
+}
+
+/**
  * A conversation a person has as a chat: one minted by a chat surface (`chat-<uuid>`) or a Spaces
- * thread. Everything else (daily briefs, WhatsApp, Slack, evals, desk, awakening, apps, a2a,
+ * thread. Everything else (daily briefs, Slack, desk, awakening, apps, a2a,
  * scheduled, automation and agent runs, any id of no known kind) is a run's, so every surface that
  * lists, names or materializes "your chats" leaves it out.
  */

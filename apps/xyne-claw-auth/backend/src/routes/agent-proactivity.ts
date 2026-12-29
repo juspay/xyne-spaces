@@ -2,7 +2,7 @@
  * Routes for agent proactivity: a draft for a channel question nobody tagged the agent in.
  *
  * The Spaces backend decides whether and which agent answers; it asks here for a draft.
- * The run is dispatched as the agent's own bot, read-only, kept to the
+ * The run is the agent's own (lib/agent-owned-run.ts), so its editors can open it; read-only, kept to the
  * room (agent-proactivity/tool-policy.ts). Its result goes through the standard
  * /webhook/result with a resultForwardUrl, as Spaces auto-draft's does: saved, cited and
  * finalized there, then forwarded to the backend instead of posted, because the backend
@@ -12,22 +12,25 @@
 import { randomUUID } from "crypto";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
+import { proactivityConversationId } from "../lib/conversation-kind.js";
+import { asyncHandler } from "../lib/http.js";
 import { requireSpacesService } from "../lib/service-assertion.js";
 import { runFor } from "../lib/run-control.js";
+import { failChatRun } from "../lib/chat-run-record.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { setSession } from "../lib/session-context.js";
-import { fetchConversationHistory, threadAwarenessContext } from "./webhook.js";
-import { ensureUserExists } from "../lib/users-jit.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveAgentIdentity, AgentIdentityError } from "../agent-proactivity/identity.js";
 import { isInternalCallbackOrigin } from "../surfaces/external-api/delivery.js";
 import { PROACTIVE_SKILL } from "../agent-proactivity/skill.js";
 import { PROACTIVITY_TRIGGER, denySpacesWrites } from "../agent-proactivity/tool-policy.js";
 import { isAgentInvocableBy } from "xyne-claw-shared";
+import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
+import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
+import { sealHeld } from "../lib/data-plane.js";
 import { createLogger } from "../logger.js";
 import { runAs } from "../acl/principal.js";
-import { userPrincipal } from "../acl/identity.js";
+import { agentPrincipal } from "../acl/identity.js";
 import { guard } from "../acl/guard.js";
 
 const log = createLogger("agent-proactivity");
@@ -50,6 +53,8 @@ interface DraftBody {
   why?: string;
   /** Where the standard result handler forwards the draft: the backend, internal only. */
   callbackUrl?: string;
+  /** Spaces' note for the run (lib/agent-owned-run.ts). */
+  clawRunAgent?: string;
 }
 
 const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
@@ -57,7 +62,7 @@ const str = (value: unknown) => (typeof value === "string" && value.trim() ? val
 /**
  * POST /proactivity/draft — the Spaces backend asks an agent for a draft.
  */
-agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
+agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as DraftBody;
   const agentSlug = str(body.agentSlug);
   const workspaceId = str(body.workspaceId);
@@ -66,6 +71,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
   const episodeId = str(body.episodeId);
   const task = str(body.task);
   const callbackUrl = str(body.callbackUrl);
+  const spacesAgent = str(body.clawRunAgent) ?? undefined;
   if (!agentSlug || !workspaceId || !channelId || !conversationId || !episodeId || !task || !callbackUrl) {
     res.status(400).json({ success: false, error: "agentSlug, workspaceId, channelId, conversationId, episodeId, task and callbackUrl are required" });
     return;
@@ -98,23 +104,17 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     res.status(409).json({ success: false, error: err instanceof AgentIdentityError ? err.message : "agent identity unavailable" });
     return;
   }
-  if (!(await ensureUserExists(identity.spacesAppUserId, "proactivity", agent.orgId))) {
-    res.status(409).json({ success: false, error: "could not mirror the agent's Spaces user" });
-    return;
-  }
 
   // As a tagged run gets it: the message is the task, the thread is the context. Plus
   // where it is, so the agent can search this channel first, and for a question already
   // answered, that it only adds.
   const senderName = str(body.senderName);
   const channelName = str(body.channelName);
-  const history = await fetchConversationHistory(conversationId, identity.bot, identity.spacesAppUserId);
   const context = [
     `Channel: #${channelName ?? channelId} (id ${channelId})`,
     body.onlyAdd === true
       ? "## Already answered\nSomeone has already answered this in the thread. Reply only with what that answer leaves out, without repeating any of it. If it leaves nothing out, reply with nothing."
       : "",
-    history ? threadAwarenessContext(history) : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -122,7 +122,7 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
   const key = `${episodeId}:${agent.slug}:${randomUUID()}`;
   // Its own claw conversation, so the agent's session store never mixes with the
   // tagged runs in the same thread; the real thread rides in the SessionContext.
-  const runConversationId = `proactivity_${episodeId}_${agent.slug}`;
+  const runConversationId = proactivityConversationId(episodeId, agent.slug);
   const baseConfig = (agent.config ?? {}) as Record<string, unknown>;
   const existingPermissions = (baseConfig["toolPermissions"] as Record<string, string> | undefined) ?? {};
   const agentConfig: Record<string, unknown> = {
@@ -134,20 +134,38 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     // never even offers the write tools.
     toolPermissions: denySpacesWrites(existingPermissions),
   };
-  const { providerConfigs, providerOrder, parent: providerParent } = await resolveAgentProviderConfigs(
-    agent as Parameters<typeof resolveAgentProviderConfigs>[0],
-    { headlessBulk: true },
-  ).catch(() => ({ providerConfigs: {}, providerOrder: [] as string[], parent: undefined as string | undefined }));
+  const principal = agentPrincipal(agent.orgId, agent.slug, undefined, workspaceId);
+  // Held text of the run's conversation: the session and a retry carry its markers.
+  const sealed = await sealHeld(
+    { orgId: agent.orgId, userId: AGENT_RUN_USER, agentId: agent.id, conversationId: runConversationId },
+    [task, context],
+    "held",
+  ).catch((err: unknown) => {
+    log.warn(`[proactivity] could not seal the task agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
+    return null;
+  });
+  if (!sealed) {
+    res.status(503).json({ success: false, error: "could not store the run's text" });
+    return;
+  }
+  const [sealedTask, sealedContext] = sealed;
+  const { providerConfigs, providerOrder, parent: providerParent } = await runAs(principal, () =>
+    resolveAgentProviderConfigs(agent as Parameters<typeof resolveAgentProviderConfigs>[0], { headlessBulk: true }),
+  );
 
-  const dispatched = await runFor({
-    userId: identity.spacesAppUserId,
-    task,
-    context,
+  const sessionId = randomUUID();
+  const dispatched = await runAs(principal, () => runFor({
+    sessionId,
+    userId: AGENT_RUN_USER,
+    task: sealedTask,
+    context: sealedContext,
+    spacesHistory: { conversationId, ...(identity.bot.workspaceId ? { workspaceId: identity.bot.workspaceId } : {}) },
     ...(senderName ? { senderName } : {}),
     ...(channelName ? { channelName } : {}),
     agentSlug: agent.slug,
     orgId: agent.orgId,
     channelId,
+    workspaceId,
     conversationId: runConversationId,
     traceId: runConversationId,
     // No callbackUrl: the standard /webhook/result handles it and forwards it (below).
@@ -162,28 +180,46 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     ...(providerParent ? { provider: providerParent } : {}),
     ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
     ...(providerOrder.length > 1 ? { providerOrder } : {}),
-  }, { userId: identity.spacesAppUserId }).catch((err: unknown) => {
+  }, {
+    userId: AGENT_RUN_USER,
+    spacesAgent,
+    // Its row, before it is dispatched. No row, no run.
+    onTask: async (marker) => {
+      await agentRunRepository.start({
+        sessionId,
+        userId: AGENT_RUN_USER,
+        agentSlug: agent.slug,
+        orgId: agent.orgId,
+        triggerSource: PROACTIVITY_TRIGGER,
+        task: marker,
+        conversationId: runConversationId,
+        channelId,
+        workspaceId,
+      });
+    },
+  })).catch((err: unknown) => {
     log.warn(`[proactivity] dispatch failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
     return null;
   });
   if (!dispatched?.ok) {
+    await runAs(principal, () => failChatRun(sessionId, dispatched?.error ?? "dispatch failed"));
     res.status(502).json({ success: false, error: dispatched?.error ?? `dispatch failed (${dispatched?.status ?? "network"})` });
     return;
   }
-  const sessionId = dispatched.sessionId;
 
   // Before answering: claw lists tools within milliseconds, and the listing reads this.
   await setSession(
     sessionId,
     {
       mentionedUserId: identity.spacesAppUserId,
-      senderId: identity.spacesAppUserId,
+      senderId: AGENT_RUN_USER,
+      ...(spacesAgent ? { spacesAgent } : {}),
       senderName: senderName ?? agent.slug,
       // The room: the call-boundary guard keeps Spaces reads to it and public channels.
       channelId,
       channelName: channelName ?? "",
       conversationId,
-      task,
+      task: dispatched.task,
       agentId: agent.id,
       agentOrgId: agent.orgId,
       agentSlug: agent.slug,
@@ -207,47 +243,44 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
 
   res.json({ success: true, sessionId });
 
-  // The draft's conversation and run are the agent's bot's: written as that user.
-  await runAs(await userPrincipal(identity.spacesAppUserId, agent.orgId), async () => {
+  await runAs(principal, async () => {
     await chatMessageRepository
       .create({
         conversationId: runConversationId,
         agentSlug: agent.slug,
-        userId: identity.spacesAppUserId,
+        userId: AGENT_RUN_USER,
         role: "user",
-        content: task,
+        content: dispatched.task,
         status: "completed",
         orgId: agent.orgId,
       })
       .catch((err: unknown) => log.warn(`[proactivity] user ChatMessage failed: ${err instanceof Error ? err.message : err}`));
-    await agentRunRepository
-      .start({
-        sessionId,
-        userId: identity.spacesAppUserId,
-        agentSlug: agent.slug,
-        orgId: agent.orgId,
-        triggerSource: PROACTIVITY_TRIGGER,
-        task: `answer without a mention (${str(body.why) ?? "open question"})`,
-        conversationId: runConversationId,
-        channelId,
-        workspaceId,
-      })
-      .catch((err: unknown) => log.warn(`[proactivity] AgentRun.start failed: ${err instanceof Error ? err.message : err}`));
   });
   log.info(`[proactivity] dispatched agent=${agent.slug} episode=${episodeId} session=${sessionId}`);
-});
+}));
 
-/** A run's tool calls as the trace shows them: name, arguments, how it went, the result trimmed. */
+/** A stored card's text blocks (its result is the JSON `{ content: [{ text }], details? }`); any other result as it is. */
+function resultText(result: unknown): unknown {
+  if (typeof result !== "string") return result;
+  try {
+    const content = (JSON.parse(result) as { content?: unknown } | null)?.content;
+    return Array.isArray(content) ? content.map((b: { text?: unknown } | null) => (typeof b?.text === "string" ? b.text : "")).join("\n") : result;
+  } catch {
+    return result;
+  }
+}
+
+/** A run's tool calls as the trace shows them: name, arguments, how it went, the result (markers the reader's browser opens). */
 function toolCallsOf(invocations: unknown) {
   if (!Array.isArray(invocations)) return [];
   const clip = (value: unknown) => {
     const text = typeof value === "string" ? value : JSON.stringify(value ?? null);
-    return text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
+    return text.length > 2000 ? `${sliceOutsideMarkers(text, 0, 2000)}…` : text;
   };
   return (invocations as Array<Record<string, unknown>>).map((call) => ({
     toolName: typeof call["toolName"] === "string" ? call["toolName"] : "unknown",
     args: clip(call["args"] ?? call["input"]),
-    result: clip(call["result"]),
+    result: clip(resultText(call["result"])),
     isError: call["isError"] === true,
     durationMs: typeof call["durationMs"] === "number" ? call["durationMs"] : null,
   }));
@@ -263,7 +296,7 @@ agentProactivityRouter.get(
   "/proactivity/episodes/:episodeId/drafts",
   requireSpacesService,
   guard({ who: ["service:xyne-spaces"] }),
-  async (req: Request<{ episodeId: string }>, res: Response) => {
+  asyncHandler(async (req: Request<{ episodeId: string }>, res: Response) => {
     const episodeId = str(req.params.episodeId);
     const channelId = str(req.query["channelId"]);
     if (!episodeId || !channelId) {
@@ -274,12 +307,11 @@ agentProactivityRouter.get(
       where: {
         triggerSource: PROACTIVITY_TRIGGER,
         channelId,
-        conversationId: { startsWith: `proactivity_${episodeId}_` },
+        conversationId: { startsWith: proactivityConversationId(episodeId, "") },
       },
       orderBy: { startedAt: "asc" },
       select: {
         agentSlug: true,
-        userId: true,
         orgId: true,
         conversationId: true,
         status: true,
@@ -292,18 +324,18 @@ agentProactivityRouter.get(
         completedAt: true,
       },
     });
-    // Each draft's prompt is its agent bot's own message: read as that bot.
+    // Each draft's prompt is its agent's own message: read as that agent.
     const prompts: Array<{ conversationId: string; content: string; createdAt: Date }> = [];
-    const bots = new Map<string, { userId: string; orgId: string; conversations: string[] }>();
+    const agents = new Map<string, { agentSlug: string; orgId: string; conversations: string[] }>();
     for (const run of runs) {
-      const key = `${run.orgId}:${run.userId}`;
-      const bot = bots.get(key) ?? { userId: run.userId, orgId: run.orgId, conversations: [] };
-      bot.conversations.push(run.conversationId ?? "");
-      bots.set(key, bot);
+      const key = `${run.orgId}:${run.agentSlug}`;
+      const agent = agents.get(key) ?? { agentSlug: run.agentSlug, orgId: run.orgId, conversations: [] };
+      agent.conversations.push(run.conversationId ?? "");
+      agents.set(key, agent);
     }
-    for (const bot of bots.values()) {
-      prompts.push(...(await runAs(await userPrincipal(bot.userId, bot.orgId), () => prisma.chatMessage.findMany({
-        where: { conversationId: { in: bot.conversations }, role: "user" },
+    for (const agent of agents.values()) {
+      prompts.push(...(await runAs(agentPrincipal(agent.orgId, agent.agentSlug), () => prisma.chatMessage.findMany({
+        where: { conversationId: { in: agent.conversations }, role: "user" },
         select: { conversationId: true, content: true, createdAt: true },
         orderBy: { createdAt: "asc" },
       }))));
@@ -318,11 +350,11 @@ agentProactivityRouter.get(
     };
     res.json({
       success: true,
-      data: runs.map(({ toolInvocations, conversationId, userId: _bot, orgId: _org, ...run }) => ({
+      data: runs.map(({ toolInvocations, orgId: _org, ...run }) => ({
         ...run,
-        task: promptOf(conversationId),
+        task: promptOf(run.conversationId),
         toolCalls: toolCallsOf(toolInvocations),
       })),
     });
-  },
+  }),
 );

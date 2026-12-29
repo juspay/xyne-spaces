@@ -58,6 +58,9 @@ export const EXTRACTORS = [
   'duplicateVerdict',
   'messageRef',
   'envVarNameDigests',
+  'nameDigests',
+  'brainRefs',
+  'brainTaskDigest',
   'imgCids',
   'subjectPriority',
   'xchatPlaceholder',
@@ -80,6 +83,11 @@ export const EXTRACTORS = [
   'gmailMessage',
   'messageRefs',
   'verifiedIdToken',
+  'shortText',
+  'shortName',
+  'token',
+  'timestampMs',
+  'shortList',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -224,6 +232,15 @@ export interface ExtractorOutput {
   messageRef: string | null;
   /** SHA-256 of each environment variable name an env file sets (`NAME=…`, `NAME: …`), each once: for counting them. */
   envVarNameDigests: string[];
+  /**
+   * A digest of each person's name in a text with one name per line (a Brain row's names), in that order, each once;
+   * spellings that differ only in case and punctuation give the same one. Hashed under a key only the transformer has.
+   */
+  nameDigests: string[];
+  /** The Brain page each line of a text names, in order: a slug's digest under that key, an id as it is, '' for anything else. */
+  brainRefs: string[];
+  /** A new Brain task's digest under that key, from its source's id (the first line) and its text. */
+  brainTaskDigest: string | null;
   /** Every `cid:<value>` an `<img>` tag of an email's HTML references (the images of a quoted trail). */
   imgCids: string[];
   /** A ticket's priority from keywords in its email subject (critical/sev0/p0, urgent/high/…). */
@@ -297,6 +314,22 @@ export interface ExtractorOutput {
    * without those params). `name` and `picture` are short profile values a sign-in creates a user with.
    */
   verifiedIdToken: VerifiedIdToken | null;
+  /**
+   * One line of at most 20 characters, trimmed: a person's name or a picked option from another
+   * app's answer. Null for anything longer or with a line break, so a message doesn't come back.
+   */
+  shortText: string | null;
+  /**
+   * The first 20 characters of a person's name, on one line; null when blank. A longer value is cut, so at
+   * most its first 20 characters come back.
+   */
+  shortName: string | null;
+  /** A value without spaces or line breaks, at most 2048: another app's id, cursor or URL; null otherwise. */
+  token: string | null;
+  /** A date or date-time, in any form `Date` parses (at most 64 characters), as epoch milliseconds: never its text. */
+  timestampMs: number | null;
+  /** A JSON list of at most 20 options, each a `shortText` or a `token`; null for anything else. */
+  shortList: string[] | null;
 }
 
 /** fact `gmailMessage`: a Gmail message's shaped values (each null or left out when not shaped). */
@@ -495,6 +528,9 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
   envVarNameDigests: z.array(z.string()).optional(),
+  nameDigests: z.array(z.string()).optional(),
+  brainRefs: z.array(z.string()).optional(),
+  brainTaskDigest: z.string().nullable().optional(),
   imgCids: z.array(z.string()).optional(),
   subjectPriority: z.enum(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']).optional(),
   xchatPlaceholder: z.boolean().optional(),
@@ -532,6 +568,11 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   hrefUrls: z.array(z.string()).optional(),
   isoDateTime: z.string().nullable().optional(),
   httpEtag: z.string().nullable().optional(),
+  shortText: z.string().nullable().optional(),
+  shortName: z.string().nullable().optional(),
+  token: z.string().nullable().optional(),
+  timestampMs: z.number().nullable().optional(),
+  shortList: z.array(z.string()).nullable().optional(),
   pageToken: z.string().nullable().optional(),
   gmailMessage: z
     .object({

@@ -23,14 +23,12 @@ import { FastSubagentsOpsPage } from "./components/FastSubagentsOpsPage";
 import { LoopCommandsPage } from "./components/LoopCommandsPage";
 import { LoopGraphEditor } from "./components/loops/LoopGraphEditor";
 import { SkillsPageV3 } from "./components/SkillsPageV3";
-import { McpGatewayRegistryPageV3 } from "./components/McpGatewayRegistryPageV3";
 import { SettingsPageV3 } from "./components/SettingsPageV3";
 import { AccessRequestsPage } from "./components/AccessRequestsPage";
 import { OrganizationsPageV3 } from "./components/OrganizationsPageV3";
 import { ChatPageV3 } from "./components/ChatPageV3";
 import { HomePageV3 } from "./components/home/HomePageV3";
 import { AgentsDashboardPageV3 } from "./components/AgentsDashboardPageV3";
-import { WorkflowsPageV3 } from "./components/WorkflowsPageV3";
 import { DigitalTwinPageV3 } from "./components/digital-twin/DigitalTwinPageV3";
 import { AdminPageV3 } from "./components/AdminPageV3";
 import { MetricsPageV3 } from "./components/MetricsPageV3";
@@ -118,6 +116,7 @@ export function AppV3() {
                 </svg>
                 Sign in with Google
               </button>
+              {auth.loginError && <p role="alert" className="text-center text-[13px] text-xyne-error">{auth.loginError}</p>}
               </div>
 
             </div>
@@ -198,11 +197,6 @@ export function AppV3() {
                 <SkillsPageV3 isAgentAdmin={isAgentAdmin} />
               </div>
             } />
-            <Route path="/v3/gateway-registry" element={
-              <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <McpGatewayRegistryPageV3 isAgentAdmin={isAgentAdmin} />
-              </div>
-            } />
             <Route path="/v3/settings" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
                 <SettingsPageV3 />
@@ -271,12 +265,9 @@ export function AppV3() {
                 </ChatProvider>
               </div>
             } />
-            <Route path="/v3/workflows" element={
-              <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <WorkflowsPageV3 userId={userId} />
-              </div>
-            } />
+            <Route path="/v3/workflows" element={<Navigate to="/v3/home" replace />} />
             <Route path="/v3/approval" element={<Navigate to="/v3/dashboard" replace />} />
+            <Route path="/v3/gateway-registry" element={<Navigate to="/v3/mcp" replace />} />
 
             <Route
               path="/v3/admin"

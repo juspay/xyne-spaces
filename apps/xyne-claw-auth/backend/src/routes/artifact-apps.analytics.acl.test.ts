@@ -51,7 +51,7 @@ describe("GET /analytics agent runs", () => {
   it("the owner counts every run of their app; another user only their own; an agent admin the org's", async () => {
     const now = new Date();
     // Seed through each person's own scope, as the rows are written in production.
-    await runAs(person("owner"), () => prisma.artifactApp.create({ data: { id: "app-1", workspaceId: "ws-1", ownerUserId: "owner", title: "A", visibility: "WORKSPACE", isArchived: false, createdAt: now, updatedAt: now } as never }));
+    await runAs(person("owner"), () => prisma.artifactApp.create({ data: { id: "app-1", workspaceId: "ws-1", orgId: ORG, ownerUserId: "owner", title: "A", visibility: "WORKSPACE", isArchived: false, createdAt: now, updatedAt: now } as never }));
     for (const [userId, sessionId] of [["owner", "s-o"], ["peer", "s-p1"], ["peer", "s-p2"]] as const) {
       await runAs(person(userId), async () => {
         await prisma.artifactAppAgentRun.create({ data: { appId: "app-1", workspaceId: "ws-1", userId, orgId: ORG, status: "completed", sessionId, createdAt: now } as never });

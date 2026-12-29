@@ -135,6 +135,8 @@ import {
   TicketUserMailboxACL,
   UnscopedACL,
   ClawUserBindingsACL,
+  BrainInboxItemsACL,
+  BrainPagesACL,
 } from './tables'
 import { UserActivityEventsAcl } from './tables/user_activity_acl'
 import {
@@ -550,9 +552,17 @@ export class ACLFactory {
       return new UnscopedACL(ctx, prisma)
     case 'workflowCredential':
       return new BaseQueryACL(ctx, prisma)
+    case 'workflowCredentialAccess':
+      return new BaseQueryACL(ctx, prisma)
+    case 'workflowAttachment':
+      return new BaseQueryACL(ctx, prisma)
+    case 'workflowAttachmentLink':
+      return new BaseQueryACL(ctx, prisma)
     case 'workflowFolder':
       return new BaseQueryACL(ctx, prisma)
     case 'workflowTriggerDraft':
+      return new BaseQueryACL(ctx, prisma)
+    case 'workflowResourcePermission':
       return new BaseQueryACL(ctx, prisma)
     case 'workflowAuditEntry':
       return new BaseQueryACL(ctx, prisma)
@@ -586,6 +596,11 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'deskAutoLabelRuleReference':
       return new BaseQueryACL(ctx, prisma)
+    case 'brainInboxItem':
+      // One person's brain inbox (brain-ingest-flow.md): they see only their own items.
+      return new BrainInboxItemsACL(ctx, prisma)
+    case 'brainPage':
+      return new BrainPagesACL(ctx, prisma)
     case 'connectGroup':
       // Slack Connect reach table — default ACL in Phase 1 (no per-row restriction yet).
       return new BaseQueryACL(ctx, prisma)

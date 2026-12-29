@@ -66,9 +66,8 @@ function selectionFromProps(props: AgentDraftProps): AgentToolboxSelection {
   const stored = props.toolSelection ?? {};
   return {
     subagents: stored.subagents ?? [],
-    direct: stored.direct ?? [],
+    direct: (stored.direct ?? []).filter(key => !key.startsWith('gateway:')),
     custom: stored.custom ?? [],
-    gateway: stored.gateway ?? [],
     callableAgents: stored.callableAgents ?? [],
   };
 }
@@ -78,7 +77,6 @@ function flatten(selection: AgentToolboxSelection): string[] {
     ...selection.subagents,
     ...selection.direct,
     ...selection.custom,
-    ...selection.gateway,
     ...selection.callableAgents,
   ];
 }
@@ -90,7 +88,6 @@ function withoutIds(selection: AgentToolboxSelection, ids: string[]): AgentToolb
     subagents: keep(selection.subagents),
     direct: keep(selection.direct),
     custom: keep(selection.custom),
-    gateway: keep(selection.gateway),
     callableAgents: keep(selection.callableAgents),
   };
 }

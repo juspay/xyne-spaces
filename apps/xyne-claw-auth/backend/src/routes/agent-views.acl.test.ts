@@ -16,9 +16,10 @@ const state = vi.hoisted(() => ({
   posted: [] as unknown[],
   usagePatterns: vi.fn(async () => ({ content: "patterns" })),
   detail: vi.fn(async () => ({ status: { agentId: "ag-1" } })),
+  via: "session",
 }));
 
-vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }), createTraceId: () => "trace" }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 vi.mock("../middleware/agent-acl.js", () => ({
   isAgentAdmin: vi.fn(async (userId: string, orgId: string) => state.agentAdmins.has(`${orgId}|${userId}`)),
@@ -28,7 +29,13 @@ vi.mock("../middleware/agent-acl.js", () => ({
   getAgentEditAccess: vi.fn(async () => null),
   requireRequester: (req: Request) => req.headers["x-user-id"] as string,
 }));
-vi.mock("../middleware/require-auth.js", () => ({ requireAgentRun: (_q: unknown, _s: unknown, next: () => void) => next() }));
+vi.mock("../middleware/require-auth.js", () => ({ requireAgentRun: (_q: unknown, _s: unknown, next: () => void) => next(), verifiedUser: () => ({ via: state.via }) }));
+vi.mock("../lib/reveal-answer.js", () => ({
+  revealForDelivery: async (_sid: string, p: { result: string }) => {
+    if (p.result.includes("r_gone")) throw new Error("plane down");
+    return { ...p, result: p.result.replace("⟦ref:r_out⟧", "Shipped on Friday") };
+  },
+}));
 vi.mock("../lib/users-jit.js", () => ({ userIdAliasesFor: vi.fn(async (id: string) => [id]) }));
 vi.mock("../lib/conversation-access.js", () => ({ baseConversationId: (id: string) => id, checkConversationAccess: vi.fn(async () => "unknown") }));
 // Spaces answers /api/channels/claw to the delivering agent's bot only (acl/policies/spaces-target.ts).
@@ -42,13 +49,15 @@ vi.mock("xyne-claw-shared/mcp/spaces-api/channels", () => ({
   }),
 }));
 vi.mock("../surfaces/spaces/user-auth.js", () => ({
+  requestSpacesAccess: () => ({}),
   clawAgentIdForSlug: async (slug: string | undefined, orgId: string | undefined) =>
     (state.tables["Agent"] ?? []).find((a) => a["slug"] === slug && a["orgId"] === orgId)?.["id"] ?? null,
   resolveSpacesAccess: async (_userId: string, _ws: unknown, access: { clawAgentId?: string | null }) =>
     access.clawAgentId ? { agentToken: `bot-of-${access.clawAgentId}` } : null,
 }));
-vi.mock("../lib/spaces-api.js", () => ({
-  spacesAppFetch: vi.fn(async (_path: string, body: unknown) => { state.posted.push(body); return { conversationId: "c2", messageId: "m2" }; }),
+vi.mock("../surfaces/spaces/client.js", () => ({
+  spacesBot: vi.fn(async (_route: string, input: { body: unknown }) => { state.posted.push(input.body); return { conversationId: "c2", messageId: "m2" }; }),
+  spacesAppFetch: vi.fn(async () => ({})),
   spacesAppFetchGet: vi.fn(async () => ({ items: [{ id: "chan-bot", name: "bot-only", scopeType: "DEFAULT" }] })),
 }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => ({ botUserId: "bot" })) }));
@@ -65,7 +74,8 @@ vi.mock("../lib/session-export.js", () => ({
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
     listByUser: vi.fn(async (ids: string[]) => (state.tables["AgentRun"] ?? []).filter((r) => ids.includes(r["userId"]))),
-    findBySessionId: vi.fn(async () => null),
+    findBySessionId: vi.fn(async (sid: string) => (state.tables["AgentRun"] ?? []).find((r) => r["sessionId"] === sid) ?? null),
+    withOpenScope: async (rows: unknown[]) => rows,
   },
   agentRepository: {
     findBySlugWithRelations: vi.fn(async (slug: string, orgId: string) =>
@@ -213,15 +223,23 @@ describe("GET /runs/session/export (runs.ts:417)", () => {
   });
 });
 
-describe("POST /runs/:sessionId/share (runs.ts:550)", () => {
-  it("posts only into a channel the owner is in, and only their own run", async () => {
-    const session = { cookie: "spaces=1", "x-spaces-user-id": "spaces-a" };
-    expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-x" }, session)).status).toBe(404);
-    expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-a" })).status).toBe(404);
-    expect((await call(runsRouter, B, "POST", "/sess-a/share", { channelId: "chan-a" }, session)).status).toBe(404);
-    expect(state.posted).toEqual([]);
-    expect((await call(runsRouter, A, "POST", "/sess-a/share", { channelId: "chan-a" }, session)).status).toBe(200);
-    expect(state.posted).toHaveLength(1);
+describe("GET /runs/:sessionId (runs.ts:488)", () => {
+  it("reveals the answer only for Spaces, by its delegation token, and never the task", async () => {
+    Object.assign(state.tables["AgentRun"]![0]!, { task: "⟦ref:r_task⟧", result: "⟦ref:r_out⟧" });
+    state.via = "delegation";
+    expect((await call(runsRouter, A, "GET", "/sess-a")).body["data"]).toMatchObject({ task: "⟦ref:r_task⟧", result: "Shipped on Friday" });
+    state.via = "session";
+    expect((await call(runsRouter, A, "GET", "/sess-a")).body["data"]).toMatchObject({ result: "⟦ref:r_out⟧" });
+    expect(state.tables["AgentRun"]![0]!["result"]).toBe("⟦ref:r_out⟧");
+  });
+
+  it("answers Spaces 503, not the marker, when the reveal fails", async () => {
+    Object.assign(state.tables["AgentRun"]![0]!, { result: "⟦ref:r_gone⟧" });
+    state.via = "delegation";
+    const res = await call(runsRouter, A, "GET", "/sess-a");
+    state.via = "session";
+    expect(res.status).toBe(503);
+    expect(JSON.stringify(res.body)).not.toContain("r_gone");
   });
 });
 
@@ -249,6 +267,7 @@ describe("agent index (agent-index.ts:60, 75, 118, 396)", () => {
 describe("GET /spaces/channels (spaces.ts:81)", () => {
   it("lends no private agent's bot to another member", async () => {
     expect((await call(spacesRouter, B, "GET", "/channels?agentSlug=helper")).status).toBe(404);
-    expect((await call(spacesRouter, A, "GET", "/channels?agentSlug=helper")).status).toBe(200);
+    // Without a Claw session of their own there is no list to show, their own agent or not.
+    expect((await call(spacesRouter, A, "GET", "/channels?agentSlug=helper")).status).toBe(412);
   });
 });

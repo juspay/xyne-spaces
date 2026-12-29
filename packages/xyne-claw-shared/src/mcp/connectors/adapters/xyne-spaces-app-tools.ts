@@ -8,7 +8,8 @@ import type { StdioMcpAdapter } from "../types.js";
  * Auto-connected for every user via autoConfigureSpaces in users.ts — the app token is
  * sourced from the default agent's spacesAppToken and stored per-user at connect time.
  *
- * No user approval needed — the bot acts autonomously.
+ * No user approval needed for `readTools`: the bot acts autonomously in Spaces. A pull request is
+ * opened outside Spaces, so it is not listed there and needs approval.
  */
 export const xyneSpacesAppToolsAdapter: StdioMcpAdapter = {
   transport: "stdio",
@@ -58,7 +59,6 @@ export const xyneSpacesAppToolsAdapter: StdioMcpAdapter = {
     "spaces-sdlc-create-artifact-type",
     "spaces-sdlc-write-artifact",
     "spaces-sdlc-archive-artifact",
-    "spaces-sdlc-create-pull-request",
     "spaces-sdlc-list-entity-links",
     "spaces-sdlc-list-artifact-versions",
     "spaces-automations-list",

@@ -1,6 +1,9 @@
-import { Prisma } from "@prisma/client";
-import { prisma } from "../src/db.js";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { parseToolsConfig, SUBAGENT_DEFINITIONS } from "xyne-claw-shared";
+
+// Works across orgs, for no one person: a plain client, as the other scripts use.
+const prisma = new PrismaClient();
 
 const AGENT_INCLUDE = {
   tools: { include: { tool: { select: { slug: true } } } },
@@ -251,10 +254,13 @@ async function main(): Promise<void> {
   try {
     if (args.mode === "export") {
       const bundle = await exportBundle(args.slug!, args.fromOrg!);
+      // Stored texts (G4) live at the data plane: another environment can't open their markers.
+      if (hasAnyMarker(bundle)) throw new Error("The agent holds stored texts (⟦text:…⟧ markers); porting them is not supported.");
       process.stdout.write(JSON.stringify(bundle, null, 2));
       return;
     }
     const bundle = JSON.parse(await readStdin()) as Bundle;
+    if (hasAnyMarker(bundle)) throw new Error("The bundle holds stored texts (⟦text:…⟧ markers); porting them is not supported.");
     await importBundle(bundle, args.toOrg!, args.owner, args.dryRun, args.force);
   } finally {
     await prisma.$disconnect();

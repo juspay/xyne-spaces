@@ -52,7 +52,6 @@ export const SPILL_MAX_LINE_CHARS = Number(process.env["XYNE_CLAW_SPILL_MAX_LINE
 
 /** Strip NUL + other C0 control chars (keep tab, newline, carriage-return). */
 export function stripControlChars(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
 }
 
@@ -264,7 +263,7 @@ export async function promoteIfOversized(
  * whole result saved by name (for saved_result_read / saved_result_grep) and a preview. With
  * sift asked, the relevant items and the saved whole.
  */
-export async function dataPlaneResultText(outputBaseDir: string, category: string, toolName: string, result: ToolCallResult): Promise<string> {
+export async function dataPlaneResultText(outputBaseDir: string, category: string, toolName: string, result: Pick<ToolCallResult, "inline" | "spilled" | "sift" | "chars">): Promise<string> {
   const run = requireRun();
   const safeCategory = safeName(category);
   const safeTool = safeName(toolName);

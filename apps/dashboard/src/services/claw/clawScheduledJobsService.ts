@@ -1,4 +1,5 @@
-import { clawRequest } from './clawRequest';
+import { withSealedClawTexts } from './clawDevice';
+import { clawRequest, openClawRuns } from './clawRequest';
 
 export interface ScheduledJob {
   readonly id: string;
@@ -75,7 +76,16 @@ export async function updateScheduledJob(
 ): Promise<ScheduledJob> {
   const body = await clawRequest<SuccessEnvelope<ScheduledJob>>(
     `/api/v1/scheduled-jobs/${encodeURIComponent(id)}`,
-    { method: 'PATCH', body: JSON.stringify(patch) },
+    {
+      method: 'PATCH',
+      body: JSON.stringify(
+        await withSealedClawTexts(patch, {
+          task: ['schedule-task', { scheduledJobId: id }],
+          context: ['schedule-context', { scheduledJobId: id }],
+          label: ['schedule-label', { scheduledJobId: id }],
+        }),
+      ),
+    },
   );
   return body.data;
 }
@@ -107,5 +117,5 @@ export async function listScheduledJobRuns(agentSlug: string): Promise<Scheduled
   const body = await clawRequest<SuccessEnvelope<ScheduledJobRun[]>>(
     `/api/v1/scheduled-jobs/runs?agentSlug=${encodeURIComponent(agentSlug)}`,
   );
-  return body.data;
+  return openClawRuns(body.data.map(run => ({ agentSlug, ...run })));
 }

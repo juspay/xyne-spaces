@@ -1,7 +1,8 @@
 /**
  * The one place claw-auth metrics run raw SQL. Their aggregates (percentile_cont,
  * FILTER, day bins, jsonb expansion) have no query-builder form; every query is
- * read-only and scoped by windowPredicate or statsWindowPredicate in metrics-core.
+ * read-only and carries its own scope: the metrics' window filters (metrics-core), or llm-usage's
+ * filterSql. Only the files eslint.config.mjs lists may call it (acl/no-raw-sql).
  */
 
 import { Prisma } from "@prisma/client";

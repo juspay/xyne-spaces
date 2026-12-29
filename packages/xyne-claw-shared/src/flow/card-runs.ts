@@ -8,7 +8,7 @@
 /**
  * Whether clicking `actionId` on a card whose `data.actionType` is `actionType` starts a run: a
  * write approved and continued, questions answered, a plan approved, a proposed agent run, a
- * /goal started. Declines, dismissals and plain approvals run nothing.
+ * /goal started, a brain build. Declines, dismissals and plain approvals run nothing.
  */
 export function cardClickStartsRun(actionType: unknown, actionId: string): boolean {
   switch (actionType) {
@@ -22,6 +22,8 @@ export function cardClickStartsRun(actionType: unknown, actionId: string): boole
       return actionId === "agent-call-run";
     case "start-goal":
       return actionId === "start-goal";
+    case "brain-build":
+      return actionId === "brain-build-run";
     default:
       return false;
   }

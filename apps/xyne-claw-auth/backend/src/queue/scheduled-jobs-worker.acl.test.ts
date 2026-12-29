@@ -40,8 +40,6 @@ vi.mock("../lib/agent-run-queue.js", () => ({
   WRITE_AUTOMATION_MAX_CONCURRENT: 1,
   isWriteAutomationAgent: () => false,
 }));
-vi.mock("../surfaces/messaging/const.js", () => ({ WHATSAPP_REPLY_MODE: "whatsapp" }));
-vi.mock("../surfaces/messaging/dispatch.js", () => ({ notificationSurfaceInstructions: () => "" }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => null) }));
 vi.mock("../lib/start-run.js", () => ({ JOB_APPROVAL_ENDED: "job_approval_ended" }));
 vi.mock("../lib/run-control.js", () => ({

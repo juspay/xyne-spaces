@@ -45,8 +45,6 @@ export const SDLC_TOOL_CAPABILITIES: readonly SdlcToolCapability[] = [
   { name: SDLC_TOOL_NAMES.listEntityLinks, transport: "direct", group: "sdlc", mutation: "read" },
 ] as const;
 
-export const SDLC_WRITES_WITHOUT_APPROVAL: readonly string[] = [SDLC_TOOL_NAMES.createPullRequest];
-
 export const SDLC_GENERIC_SANDBOX_TOOLS = [
   "sandbox-list-profiles",
   "sandbox-create",
@@ -109,7 +107,10 @@ export interface SdlcAgentToolProfile {
   agentToolAllows: string[];
 }
 
-/** Writes ask on a watched run and are allowed on automation/workflow runs, where nobody can approve. */
+/**
+ * Writes ask on a watched run. "allow" on automation/workflow runs, where nobody can approve, holds
+ * only on the bot's server (xyne-spaces-app-tools): on the person's, claw-auth always asks for them.
+ */
 export function sdlcToolPermissions(
   direct: readonly string[],
   interactive: boolean,
@@ -121,8 +122,7 @@ export function sdlcToolPermissions(
   }
   for (const tool of SDLC_TOOL_CAPABILITIES) {
     if (tool.transport === "direct") {
-      const gated = tool.mutation === "write" && !SDLC_WRITES_WITHOUT_APPROVAL.includes(tool.name);
-      toolPermissions[`xyne-spaces__${tool.name}`] = gated ? write : "allow";
+      toolPermissions[`xyne-spaces__${tool.name}`] = tool.mutation === "write" ? write : "allow";
     }
   }
   return toolPermissions;

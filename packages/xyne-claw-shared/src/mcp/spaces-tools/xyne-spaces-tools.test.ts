@@ -12,18 +12,22 @@ const mocks = vi.hoisted(() => ({
   spacesFetch: vi.fn(),
   recordedHostOp: vi.fn((_op: string, run: () => Promise<unknown>) => run()),
   spacesNow: vi.fn(() => 1_000_000_000_000),
-  canvas: vi.fn(),
   search: vi.fn(),
   memorySearch: vi.fn(),
   appFetch: vi.fn(),
   ingestAttachments: vi.fn(),
 }));
 
-vi.mock("../xyne-spaces-client.js", () => mocks);
-vi.mock("../spaces-api/messages.js", () => ({ getClawAttachment: mocks.getClawAttachment }));
+vi.mock("../xyne-spaces-client.js", async (original) => ({
+  ...mocks,
+  SpacesApiError: (await original<typeof import("../xyne-spaces-client.js")>()).SpacesApiError,
+}));
+vi.mock("../spaces-api/messages.js", async (original) => ({
+  ...(await original<typeof import("../spaces-api/messages.js")>()),
+  getClawAttachment: mocks.getClawAttachment,
+}));
 const { setMcpServersHost } = await import("./host.js");
 setMcpServersHost({
-  canvas: mocks.canvas,
   ingestAttachments: mocks.ingestAttachments,
 });
 
@@ -61,155 +65,66 @@ describe("spaces-fetch-attachment", () => {
     global.fetch = vi.fn();
   });
 
-  it("converts a large PDF to markdown instead of returning base64 through MCP", async () => {
+  const fetchAttachment = async () => {
+    const result = await (await fetchAttachmentTool()).handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
+    return { result, text: result.content[0]?.text ?? "" };
+  };
+
+  it("downloads from the Claw route and extracts a readable file to markdown", async () => {
     mockMeta();
-    mocks.spacesFetch.mockResolvedValueOnce({
-      url: "https://storage.local/signed-report-url",
-      filename: "Lotuspay Webappsec final report.pdf",
-      mimeType: "application/pdf",
-      size: 11 * 1024 * 1024,
-      expiresInMinutes: 10,
-    });
-    mocks.ingestAttachments.mockResolvedValueOnce({
-      success: true,
-      files: [{
-        path: "Lotuspay Webappsec final report.pdf.md",
-        content: "# Extracted report\n\nFindings summary",
-      }],
-    });
-
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toContain("extracted it to markdown");
-    expect(text).toContain("Findings summary");
-    expect(text).not.toContain("[SPACES_ATTACHMENT:");
-    expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
-    expect(mocks.spacesFetch).toHaveBeenCalledWith("/api/attachments/att-1/signed-url");
-    expect(mocks.recordedHostOp).toHaveBeenCalledWith("attachments-ingest", expect.any(Function));
-    expect(mocks.ingestAttachments).toHaveBeenCalledWith([{
-      fileName: "Lotuspay Webappsec final report.pdf",
-      mimeType: "application/pdf",
-      url: "https://storage.local/signed-report-url",
-      size: 11 * 1024 * 1024,
-    }]);
-  });
-
-  it("falls back to /download when the signed-url route is unavailable, ingesting via base64 data", async () => {
-    // The prod bug: /signed-url is not deployed, so it 404s. The tool must not
-    // give up — it fetches the bytes via the authenticated /download route and
-    // hands claw base64 `data` instead of a `url`.
-    mockMeta();
-    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
-    mocks.spacesFetchBuffer.mockResolvedValueOnce({
-      buffer: Buffer.from("%PDF-1.7 fake bytes"),
-      contentType: "application/pdf",
-    });
+    const buffer = Buffer.from("%PDF-1.7 fake bytes");
+    mocks.spacesFetchBuffer.mockResolvedValueOnce({ buffer, contentType: "application/octet-stream" });
     mocks.ingestAttachments.mockResolvedValueOnce({ success: true, files: [{ path: "report.md", content: "Findings summary" }] });
 
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
+    const { result, text } = await fetchAttachment();
     expect(result.isError).toBeUndefined();
-    expect(text).toContain("via a direct download");
     expect(text).toContain("Findings summary");
-    expect(mocks.spacesFetchBuffer).toHaveBeenCalledWith("/api/attachments/att-1/download");
-    // claw receives base64 `data`, never a `url`, on the fallback path.
-    const ingested = mocks.ingestAttachments.mock.calls[0]![0][0];
-    expect(ingested.data).toBe(Buffer.from("%PDF-1.7 fake bytes").toString("base64"));
-    expect(ingested.url).toBeUndefined();
+    expect(text).not.toContain("[SPACES_ATTACHMENT:");
+    expect(mocks.spacesFetchBuffer.mock.calls[0]?.[0]).toBe("/api/attachments/claw/att-1/download");
+    expect(mocks.spacesFetch).not.toHaveBeenCalled();
+    expect(mocks.ingestAttachments).toHaveBeenCalledWith([
+      { fileName: "Lotuspay Webappsec final report.pdf", mimeType: "application/pdf", data: buffer.toString("base64"), size: buffer.length },
+    ]);
   });
 
-  it("returns unsupported-but-small file bytes inline via the /download fallback without a second fetch", async () => {
-    mockMeta({ originalFilename: "capture.bin", mimetype: "application/octet-stream", size: 1024 });
-    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
-    mocks.spacesFetchBuffer.mockResolvedValueOnce({
-      buffer: Buffer.from("raw-bytes"),
-      contentType: "application/octet-stream",
-    });
+  it("returns a small unsupported file inline, and refuses a large one", async () => {
+    mockMeta({ originalFilename: "capture.bin", mimetype: "application/octet-stream", size: 9 });
+    mocks.spacesFetchBuffer.mockResolvedValueOnce({ buffer: Buffer.from("raw-bytes"), contentType: "application/octet-stream" });
+    expect((await fetchAttachment()).text).toBe(`[SPACES_ATTACHMENT:capture.bin:application/octet-stream]\n${Buffer.from("raw-bytes").toString("base64")}`);
 
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toContain("[SPACES_ATTACHMENT:capture.bin:application/octet-stream]");
-    expect(text).toContain(Buffer.from("raw-bytes").toString("base64"));
-    // The bytes were already pulled for the fallback — do not fetch them again.
-    expect(mocks.spacesFetchBuffer).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns an honest not-found/no-access error when BOTH signed-url and /download fail", async () => {
-    // /download runs the real attachment ACL, so a failure here is genuine —
-    // the message must not claim a storage outage or suggest re-uploading.
-    mockMeta();
-    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
-    mocks.spacesFetchBuffer.mockRejectedValueOnce(new Error("Spaces API 403: Forbidden"));
-
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
+    mockMeta({ originalFilename: "capture.bin", mimetype: "application/octet-stream", size: 6 * 1024 * 1024 });
+    mocks.spacesFetchBuffer.mockResolvedValueOnce({ buffer: Buffer.alloc(6 * 1024 * 1024), contentType: "application/octet-stream" });
+    const { result, text } = await fetchAttachment();
     expect(result.isError).toBe(true);
-    expect(text).toContain("neither the signed-url nor the direct-download route returned it");
-    expect(text).toContain("does not have access");
-    expect(text).not.toMatch(/storage backend|re-upload/i);
-    expect(mocks.ingestAttachments).not.toHaveBeenCalled();
-  });
-
-  it("does not attempt the /download fallback for a file over the fallback size limit", async () => {
-    mockMeta({ originalFilename: "huge.pdf", mimetype: "application/pdf", size: 80 * 1024 * 1024 });
-    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
-
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBe(true);
-    expect(text).toContain("direct-download limit");
-    expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
-  });
-
-  it("returns an actionable oversize error for unsupported large files", async () => {
-    mockMeta({
-      originalFilename: "packet-capture.bin",
-      mimetype: "application/octet-stream",
-      size: 8 * 1024 * 1024,
-    });
-    mocks.spacesFetch.mockResolvedValueOnce({
-      url: "https://storage.local/signed-bin-url",
-      filename: "packet-capture.bin",
-      mimeType: "application/octet-stream",
-      size: 8 * 1024 * 1024,
-      expiresInMinutes: 10,
-    });
-
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBe(true);
-    expect(text).toContain("too large for the raw inline fallback");
     expect(text).toContain("Limit: 5.00 MB (5242880 bytes)");
-    expect(text).toContain("text/PDF/DOCX/XLSX/PPTX/HTML/ZIP");
-    expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
     expect(mocks.ingestAttachments).not.toHaveBeenCalled();
+  });
+
+  it("says why a download failed, and never starts one over the limit", async () => {
+    mockMeta();
+    mocks.spacesFetchBuffer.mockRejectedValueOnce(new Error("Spaces API 500: Failed to download attachment"));
+    const failed = await fetchAttachment();
+    expect(failed.result.isError).toBe(true);
+    expect(failed.text).toContain("Spaces API 500: Failed to download attachment");
+
+    mocks.spacesFetchBuffer.mockClear();
+    mockMeta({ size: 80 * 1024 * 1024 });
+    expect((await fetchAttachment()).text).toContain("download limit");
+    expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
   });
 });
 
 describe("spaces-sdlc-write-artifact", () => {
   const ctx = { userId: "u1", authMode: "user" as const };
   const tool = async () => (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-sdlc-write-artifact")!;
+  const call = (n: number) => [mocks.spacesFetch.mock.calls[n]![0], JSON.parse(mocks.spacesFetch.mock.calls[n]![1].body)];
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.canvas.mockResolvedValue({ id: "c1", title: "PRD", url: "/c1" });
+    mocks.spacesFetch.mockReset().mockResolvedValue({ id: "c1", title: "PRD", url: "/c1" });
   });
 
-  it("creates with the title only and seals the content through claw-auth", async () => {
+  it("creates with the title only and writes the content through the canvas route", async () => {
     mocks.spacesFetch.mockResolvedValueOnce({ artifact: { canvasId: "c1" } });
     const result = await (await tool()).handler(
       { action: "create", channelId: "ch", artifactTypeId: "f", trackId: "t", title: "PRD", markdown: "# PRD\n\nsecret" },
@@ -217,15 +132,115 @@ describe("spaces-sdlc-write-artifact", () => {
     );
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(mocks.spacesFetch.mock.calls[0]![1].body).markdown).toBe("# PRD\n");
-    expect(mocks.canvas.mock.calls).toEqual([
-      ["edit", { canvasId: "c1", userId: "u1", markdown: "# PRD\n\nsecret", sdlc: { artifact: true } }],
-    ]);
+    expect(call(1)).toEqual(["/api/canvas/claw/c1/write", { markdown: "# PRD\n\nsecret", sdlc: { artifact: true } }]);
   });
 
-  it("updates wiki content through claw-auth, never the backend", async () => {
+  const wikiPage = { action: "create", kind: "WIKI", channelId: "ch", repoId: "r", folderPath: "a", title: "T", markdown: "# T\n\nsecret" };
+
+  it("creates a Wiki page with the title only and writes its content through the canvas route", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce({ page: { canvasId: "c9" } });
+    const result = await (await tool()).handler(wikiPage, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(call(0)).toEqual([
+      "/api/sdlc/claw/wiki-pages",
+      { channelId: "ch", repoId: "r", page: { action: "create", folderPath: "a", title: "T", markdown: "# T\n" } },
+    ]);
+    expect(call(1)).toEqual(["/api/canvas/claw/c9/write", { markdown: "# T\n\nsecret", sdlc: { wiki: { channelId: "ch", repoId: "r" } } }]);
+  });
+
+  it("names the Wiki page it created when writing the content fails", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce({ page: { canvasId: "c9" } }).mockRejectedValueOnce(new Error("nope"));
+    const result = await (await tool()).handler(wikiPage, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/c9 was created.*Retry with action update/);
+  });
+
+  it("updates wiki content through the canvas route", async () => {
     await (await tool()).handler({ action: "update", kind: "WIKI", channelId: "ch", repoId: "r", canvasId: "c1", markdown: "secret" }, ctx);
-    expect(mocks.spacesFetch).not.toHaveBeenCalled();
-    expect(mocks.canvas.mock.calls[0]![1]).toEqual({ canvasId: "c1", userId: "u1", markdown: "secret", sdlc: { wiki: { channelId: "ch", repoId: "r" } } });
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
+    expect(call(0)).toEqual(["/api/canvas/claw/c1/write", { markdown: "secret", sdlc: { wiki: { channelId: "ch", repoId: "r" } } }]);
+  });
+
+  it("changes one section, and reads again when the canvas changed meanwhile", async () => {
+    const { SpacesApiError } = await import("../xyne-spaces-client.js");
+    const doc = (rev: number, a: string) => ({ id: "c1", title: "PRD", url: "/c1", markdown: `# A\n\n${a}\n\n# B\n\nold`, rev });
+    mocks.spacesFetch
+      .mockResolvedValueOnce(doc(3, "one"))
+      .mockRejectedValueOnce(new SpacesApiError(409, 'Spaces API 409: {"code":"CANVAS_REV_CONFLICT"}'))
+      .mockResolvedValueOnce(doc(4, "two"));
+    const result = await (await tool()).handler({ action: "replace_section", canvasId: "c1", heading: "B", markdown: "# B\n\nnew" }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(mocks.spacesFetch.mock.calls[2]![0]).toBe("/api/canvas/claw/c1/content?try=2");
+    expect(call(3)).toEqual(["/api/canvas/claw/c1/write", { markdown: "# A\n\ntwo\n\n# B\n\nnew\n", baseRev: 4, sdlc: { artifact: true } }]);
+  });
+
+  it("sends the text plain only when the canvas has no key", async () => {
+    const { SpacesApiError } = await import("../xyne-spaces-client.js");
+    mocks.spacesFetch.mockRejectedValueOnce(new SpacesApiError(409, 'Spaces API 409: {"code":"CANVAS_NOT_KEYED"}'));
+    const result = await (await tool()).handler({ action: "update", canvasId: "c1", markdown: "text" }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect([call(0)[1], call(1)[1]]).toEqual([
+      { markdown: "text", sdlc: { artifact: true } },
+      { plainMarkdown: "text", sdlc: { artifact: true } },
+    ]);
+  });
+});
+
+describe("SDLC artifact, Wiki and pull request tools", () => {
+  const ctx = { userId: "u1", authMode: "user" as const };
+  // What the run's SDLC context binds on every tool.
+  const bound = { workspaceId: "w1", actorUserId: "u1" };
+  const run = async (name: string, args: Record<string, unknown>) =>
+    (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === name)!.handler({ ...bound, ...args }, ctx);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.spacesFetch.mockReset().mockResolvedValue({ success: true, pullRequest: { url: "https://git.test/pr/7", number: 7 } });
+  });
+
+  const pr = { repoId: "r", title: "T", body: "B", head: "h", base: "main", draft: false };
+  it.each([
+    ["spaces-sdlc-list-artifacts", { channelId: "ch", trackId: "t" }, "/artifacts/list", { channelId: "ch", trackId: "t" }],
+    ["spaces-sdlc-list-artifacts", { kind: "WIKI", channelId: "ch", repoId: "r" }, "/wiki-pages/list", { channelId: "ch", repoId: "r" }],
+    ["spaces-sdlc-read-artifact", { canvasId: "c1", versionId: "v1" }, "/artifacts/read", { canvasId: "c1", versionId: "v1" }],
+    ["spaces-sdlc-list-artifact-versions", { canvasId: "c1", limit: 5 }, "/artifacts/versions/list", { canvasId: "c1", limit: 5 }],
+    [
+      "spaces-sdlc-write-artifact",
+      { action: "move", kind: "WIKI", channelId: "ch", canvasId: "c1", folderPath: "a/b" },
+      "/wiki-pages",
+      { channelId: "ch", page: { action: "move", canvasId: "c1", folderPath: "a/b" } },
+    ],
+    ["spaces-sdlc-archive-artifact", { canvasId: "c1", action: "archive" }, "/artifacts/archive", { canvasId: "c1", archived: true }],
+    ["spaces-sdlc-write-artifact", { action: "move", canvasId: "c1", artifactTypeId: "f" }, "/artifacts/move", { canvasId: "c1", folderId: "f" }],
+    ["spaces-sdlc-create-pull-request", pr, "/pull-requests", pr],
+  ])("%s %j calls %s and names no user in the body", async (name, args, path, body) => {
+    const result = await run(name, args);
+    expect(result.isError).toBeFalsy();
+    if (path === "/pull-requests") expect(result.content[0]!.text).toContain("https://git.test/pr/7");
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mocks.spacesFetch.mock.calls[0]!;
+    expect(url).toBe(`/api/sdlc/claw${path}`);
+    expect(Object.keys(init).sort()).toEqual(["body", "method"]);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual(body);
+  });
+
+  it("reads an encrypted artifact's current text through the canvas route", async () => {
+    mocks.spacesFetch
+      .mockResolvedValueOnce({ success: true, artifact: { canvasId: "c1" }, markdown: null })
+      .mockResolvedValueOnce({ id: "c1", title: "PRD", url: "/c1", markdown: "# PRD", rev: 1 });
+    const result = await run("spaces-sdlc-read-artifact", { canvasId: "c1" });
+    expect(mocks.spacesFetch.mock.calls[1]![0]).toBe("/api/canvas/claw/c1/content");
+    expect(JSON.parse(result.content[0]!.text!).markdown).toBe("# PRD");
+  });
+
+  it("reads an encrypted artifact version's text through the canvas route", async () => {
+    mocks.spacesFetch
+      .mockResolvedValueOnce({ success: true, artifact: { canvasId: "c1" }, version: { versionId: "v1", markdown: null } })
+      .mockResolvedValueOnce({ id: "c1", title: "PRD", url: "/c1", markdown: "# PRD", rev: 1 });
+    const result = await run("spaces-sdlc-read-artifact", { canvasId: "c1", versionId: "v1" });
+    expect(mocks.spacesFetch.mock.calls[1]![0]).toBe("/api/canvas/claw/c1/content?versionId=v1");
+    expect(JSON.parse(result.content[0]!.text!).version.markdown).toBe("# PRD");
   });
 });
 
@@ -253,7 +268,7 @@ describe("write tool facts and the call clock", () => {
     ],
   ])("%s returns only non-sealed facts", async (name, args, answer, facts) => {
     mocks.spacesFetch.mockResolvedValueOnce(answer);
-    mocks.canvas.mockResolvedValueOnce({});
+    if (name === "spaces-create-canvas") mocks.spacesFetch.mockResolvedValueOnce({});
     const result = await (await tool(name)).handler(args, ctx);
     expect(result._meta?.["facts"]).toEqual(facts);
   });
@@ -263,6 +278,27 @@ describe("write tool facts and the call clock", () => {
     await (await tool("spaces-automation-runs")).handler({ automationId: "a1", sinceHours: 1 }, ctx);
     expect(mocks.spacesFetch.mock.calls[0]![0]).toContain(`from=${1_000_000_000_000 - 3_600_000}`);
   });
+});
+
+describe("spaces-emails", () => {
+  it("leaves out the quoted mail and the tags", async () => {
+    const mail = async (body: string) => {
+      mocks.spacesFetch.mockImplementation(async (path: string) =>
+        path.startsWith("/api/email/claw/") ? { emails: [{ id: "m1", type: "DEFAULT", subject: "s", from: "a@x.io", to: ["b@x.io"], createdAt: "2026-12-01T00:00:00Z", body }] } : {});
+      const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-emails")!;
+      const text = (await tool.handler({ conversationId: "c1" }, { userId: "u1", authMode: "user" })).content[0]?.text ?? "";
+      return /Body: (.*)/.exec(text)?.[1];
+    };
+    expect(await mail(`<p>new <b>text</b></p><div class="gmail_quote">old</div>`)).toBe("new text");
+    expect(await mail(`new<div data-class=x class="gmail_quote">old</div>`)).toBe("new");
+    expect(await mail(`new<blockquote class='a gmail_attr'>old</blockquote>`)).toBe("new");
+    expect(await mail(`new<div class="other">kept</div>`)).toBe("new kept");
+    const start = performance.now();
+    await mail(`<div ${"class=".repeat(100_000)}`);
+    await mail("<div".repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(3000);
+    mocks.spacesFetch.mockReset();
+  }, 60_000);
 });
 
 describe("Claw Vespa tools", () => {
@@ -340,13 +376,19 @@ describe("Claw Vespa tools", () => {
     mocks.spacesFetch.mockReset();
     mocks.spacesFetch.mockImplementation(async (path: string) =>
       path.includes("activity-profile")
-        ? { success: true, profile: { name: "ENC:v1|k|c2Vj", email: "ada@x.io", channelWeights: { "channel:c1": 0.5 }, userWeights: {}, channelTimestamps: { "channel:c1": 1_700_000_000_000 }, userTimestamps: {} } }
-        : {},
+        ? { success: true, profile: { name: "ENC:v1|k|c2Vj", email: "ada@x.io", channelWeights: { "channel:c1": 0.5, "channel:c2": 0.4 }, userWeights: { "user:u7": 1 }, channelTimestamps: { "channel:c1": 1_700_000_000_000 }, userTimestamps: {} } }
+        : path.includes("/channels/claw/info")
+          ? { channels: [{ id: "c1", name: "general", scopeType: "DEFAULT", type: "DEFAULT", visibility: "PUBLIC" }] }
+          : {},
     );
     const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-user-activity-context")!;
     const text = (await tool.handler({ userId: "u9" }, ctx)).content.map((c: { text?: string }) => c.text ?? "").join("\n");
     expect(text).toContain("<ada@x.io>");
+    expect(text).toContain("#general");
     expect(text).toContain("channelId: c1");
+    // what could not be looked up is left out
+    expect(text).not.toContain("c2");
+    expect(text).not.toContain("u7");
     expect(text).not.toContain("ENC:");
     mocks.spacesFetch.mockReset();
   });

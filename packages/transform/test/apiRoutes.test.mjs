@@ -193,7 +193,8 @@ test('compose botMessageContent (apps style): mentions applied, then Block Kit t
     attachments: JSON.stringify([{ text: 'cc <@U1>' }]),
     mentions: { users: { U1: { id: 'u_1', name: 'Ada' } }, groups: {}, channels: {} },
   });
-  assert.match(html, /^hi <span data-mention data-mention-type="user" data-user-id="u_1" data-username="Ada">@Ada<\/span> <strong class="slack_bold">bold<\/strong>/);
+  // The finished HTML is sanitized, which writes the empty attribute as data-mention="".
+  assert.match(html, /^hi <span data-mention="" data-mention-type="user" data-user-id="u_1" data-username="Ada">@Ada<\/span> <strong class="slack_bold">bold<\/strong>/);
   // In the attachment the span uses single quotes (stringified JSON), then is rendered.
   assert.ok(html.includes("data-user-id='u_1'") || html.includes('data-user-id="u_1"'));
   await assert.rejects(() => runComposeTemplate('botMessageContent', { text: 'x' }), 'missing inputs are refused');
@@ -461,8 +462,29 @@ test('/apps is the bot API only; the dashboard side is /app-management', () => {
 
 test('SDLC: no route hands a git login or repository access to a sandbox', () => {
   // a sandbox's git goes through git-gateway; the credential envelope and repository-access routes are gone
-  assert.deepEqual(Object.keys(api.internal.sdlc.vcs).sort(), ['pullRequests']);
-  assert.deepEqual(routeContracts(api.internal.sdlc).filter((c) => /credential|repository-access/i.test(c.path)).map((c) => c.key), []);
+  assert.deepEqual(Object.keys(api.internal.sdlc), ['agent']);
+  assert.deepEqual([...routeContracts(api.internal.sdlc), ...routeContracts(api.sdlc.claw)].filter((c) => /credential|repository-access/i.test(c.path)).map((c) => c.key), []);
+});
+
+test('SDLC: the Claw routes for artifacts, Wiki pages and pull requests act as the caller, not as a user in the body', () => {
+  const { listArtifacts, readArtifact, listArtifactVersions, listWikiPages, writeWikiPage, createPullRequest } = api.sdlc.claw;
+  for (const c of [listArtifacts, readArtifact, listArtifactVersions, listWikiPages, writeWikiPage, createPullRequest]) {
+    assert.equal(auth.of(c), 'session', c.key);
+    assert.deepEqual(Object.keys(c.body.shape).filter((field) => /actor|user|workspace/i.test(field)), [], c.key);
+  }
+  const other = { userId: 'u2', actorUserId: 'u2', workspaceId: 'w2' };
+  for (const [c, body] of [
+    [listArtifacts, { channelId: 'ch' }],
+    [readArtifact, { canvasId: 'c1' }],
+    [listWikiPages, { channelId: 'ch' }],
+    [writeWikiPage, { channelId: 'ch', page: { action: 'move', canvasId: 'c1', folderPath: 'a' } }],
+  ]) {
+    assert.deepEqual(c.body.parse({ ...body, ...other }), body, c.key);
+  }
+  assert.deepEqual(listArtifactVersions.body.parse({ canvasId: 'c1', ...other }), { canvasId: 'c1', limit: 10 });
+  assert.equal(listArtifactVersions.body.safeParse({ canvasId: 'c1', limit: 26 }).success, false);
+  const pr = { repoId: 'r', title: 'T', head: 'h', base: 'main' };
+  assert.deepEqual(createPullRequest.body.parse({ ...pr, ...other }), { ...pr, body: '', draft: true });
 });
 
 test('compose appFlowMessage: a sealed flow card checked, completed and built; flowErrors says why one is not valid', async () => {

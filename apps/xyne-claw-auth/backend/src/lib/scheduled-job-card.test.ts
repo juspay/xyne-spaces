@@ -28,18 +28,26 @@ const spacesAppFetch = vi.fn(async (path: string, body: Record<string, unknown>)
   }
   return {};
 });
-const spacesAppFetchMultipart = vi.fn(async (_path: string, _form: FormData): Promise<unknown> => ({ messageId: "file-reply" }));
+const uploads: Array<Record<string, unknown>> = [];
 
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => redis } }));
 vi.mock("../db.js", () => ({ prisma: { scheduledJobRun: { findMany } } }));
-vi.mock("../config.js", () => ({ CONFIG: { spacesAppUrl: "https://spaces.example.com/" } }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), spacesAppUrl: "https://spaces.example.com/" } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
-vi.mock("./spaces-api.js", () => ({ SpacesApiError: FakeSpacesApiError, spacesAppFetch, spacesAppFetchMultipart }));
+vi.mock("../surfaces/spaces/client.js", () => ({
+  SpacesApiError: FakeSpacesApiError,
+  botFiles: (atts: unknown[]) => atts,
+  spacesBot: async (route: string, input: { body: Record<string, unknown> }) => {
+    if (route !== "files/filesUpload") return spacesAppFetch(`/${route}`, input.body);
+    uploads.push(input.body);
+    return { messageId: "file-reply" };
+  },
+}));
 
 const { deliverToJobThread, formatCardTime, jobCardText, jobThreadMessageUrl } = await import("./scheduled-job-card.js");
 
 const target = { jobId: "job-1", channelId: "ch-1", workspaceId: "ws-1", spacesAppUserId: "bot-1", bot: { clawAgentId: "agent-1", workspaceId: "ws-1" } };
-const job = { label: "Pokémon of the day", task: "Post a Pokémon", nextRunAt: new Date("2026-10-24T09:00:00Z") };
+const job = { label: "Pokémon of the day", nextRunAt: new Date("2026-10-24T09:00:00Z") };
 
 const calls = (path: string): Array<Record<string, unknown>> =>
   spacesAppFetch.mock.calls.filter(([p]) => p === path).map(([, body]) => body);
@@ -120,6 +128,13 @@ describe("scheduled job card", () => {
     expect(last).toContain("messageId=reply-4");
   });
 
+  it("names a job with a sealed label by a constant: a bot post carrying a marker is refused", async () => {
+    await deliverToJobThread(target, { ...job, label: "⟦text:t_000000000000000000000001⟧" }, { kind: "output", markdownText: "Run 1" });
+    const card = String(calls("/chat/postMessage")[0]!["markdownText"]);
+    expect(card).toContain("**🗓 Scheduled job** · scheduled job");
+    expect(JSON.stringify([...calls("/chat/postMessage"), ...calls("/chat/updateMessage")])).not.toContain("⟦");
+  });
+
   it("edits the card on a failure instead of posting into the channel", async () => {
     addRun("completed", "2026-10-22T09:00:00Z");
     await deliverToJobThread(target, job, { kind: "output", markdownText: "Run 1" });
@@ -161,9 +176,7 @@ describe("scheduled job card", () => {
       markdownText: "Chart",
       attachments: [{ fileName: "a.png", mimeType: "image/png", data: Buffer.from("x").toString("base64") }],
     });
-    const form = spacesAppFetchMultipart.mock.calls[0]![1];
-    expect(form.get("conversationId")).toBe("thread-1");
-    expect(form.get("channelId")).toBe("ch-1");
+    expect(uploads[0]).toMatchObject({ conversationId: "thread-1", channelId: "ch-1" });
     expect(String(calls("/chat/updateMessage")[0]!["markdownText"])).toContain("messageId=file-reply");
   });
 

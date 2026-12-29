@@ -67,7 +67,7 @@ import { RecordingOverlay } from '../components/Recording/RecordingOverlay/Recor
 import { RecordingCameraBubble } from '../components/Recording/RecordingCameraBubble/RecordingCameraBubble';
 import { ScreenPickerHost } from '../components/ScreenPicker/ScreenPickerHost';
 import { useRecordingVersion } from '../hooks/useRecordingVersion';
-import { useWorkspacePageTools } from '../components/AIScreen/Workspace';
+import { PageActionApproval, useWorkspacePageTools } from '../components/AIScreen/Workspace';
 import { stopRecordingForTeardown } from '../hooks/useRecordingStore';
 import { isElectronApp, isSdlcWindow } from '../utils/electronApp';
 import { confirmInterrupt, isInterruptible } from '../components/InterruptGuard/InterruptGuard';
@@ -139,6 +139,7 @@ import { useScreenRecorder } from '../hooks/useScreenRecorder';
 import type { ScreenSource } from '../types/electron';
 import { EncryptionBootstrapProvider } from '../providers/EncryptionBootstrapProvider';
 import { EncryptionInit } from '../components/EncryptionInit';
+import { APPROVE_DEVICE_PATH } from '../services/claw/clawDevice';
 
 const HomeScreen = lazy(() => import('./HomeScreen'));
 const NotionMigration = lazy(() => import('../pages/NotionMigration'));
@@ -147,6 +148,7 @@ const TermsOfServiceScreen = lazy(() => import('./TermsOfServiceScreen/TermsOfSe
 const PrivacyPolicyScreen = lazy(() => import('./PrivacyPolicyScreen/PrivacyPolicyScreen'));
 const WorkspaceSelectionScreen = lazy(() => import('./WorkspaceSelectionScreen'));
 const SdkSsoAuthorizeScreen = lazy(() => import('./SdkSsoAuthorizeScreen'));
+const ApproveDeviceScreen = lazy(() => import('./ApproveDeviceScreen'));
 const QuestionnaireScreen = lazy(() => import('./QuestionnaireScreen/QuestionnaireScreen'));
 const IntentPlaygroundScreen = lazy(() => import('./IntentPlaygroundScreen'));
 const ChatScreen = lazy(() => import('./ChatScreen/ChatScreen'));
@@ -236,6 +238,7 @@ const UserGroupSidePanel = lazy(
 );
 const TicketReportsScreen = lazy(() => import('./TicketReportsScreen/TicketReportsScreen'));
 const LaunchScreen = lazy(() => import('./LaunchScreen/LaunchScreen'));
+const ConnectFinishScreen = lazy(() => import('./ConnectFinishScreen/ConnectFinishScreen'));
 const AssignmentConfigWrapper = lazy(() =>
   import('../components/UserGroup/AssignmentConfigScreen').then(m => ({
     default: m.AssignmentConfigWrapper,
@@ -872,6 +875,7 @@ const AppRoot = (): ReactElement => {
 
   return (
     <InstrumentationProvider value={dashboardInstrumentation}>
+      <PageActionApproval />
       <EncryptionBootstrapProvider>
         <EncryptionInit />
         <ZeroProvider>
@@ -2241,12 +2245,20 @@ export const router = createBrowserRouter([
         element: <SdkSsoAuthorizeScreen />,
       },
       {
+        path: APPROVE_DEVICE_PATH,
+        element: <ApproveDeviceScreen />,
+      },
+      {
         path: '/workspaces',
         element: <WorkspaceSelectionScreen />,
       },
       {
         path: '/no-access',
         element: <NoOrganizationAccessScreen />,
+      },
+      {
+        path: '/connect-finish',
+        element: <ConnectFinishScreen />,
       },
       {
         path: '/launch',

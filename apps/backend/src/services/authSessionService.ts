@@ -3,7 +3,7 @@ import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { findLiveWorkspaceAccessRowsAcrossWorkspaces } from '@/bypassAcl/serviceLayerServices';
+import { findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin, findWorkspaceLoginsOfSessions } from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -26,6 +26,21 @@ const logger = baseLogger.child({ module: 'AuthSessionService' });
  * logout carries the sid and stays verifiable until it expires.
  */
 const REVOKED_SESSION_KEY_PREFIX = 'auth:revoked-sid:';
+/** Tries of the logout revoke, and the wait before each retry (ms). */
+const LOGOUT_REVOKE_ATTEMPTS = 3;
+const LOGOUT_REVOKE_BACKOFF_MS = 200;
+
+/** `run`, tried again after a short wait when it throws; the last error is thrown. */
+async function withRetries<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= LOGOUT_REVOKE_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, LOGOUT_REVOKE_BACKOFF_MS * attempt));
+    }
+  }
+}
 
 /** Persistent per-client device key header (replaces x-client-session-id). */
 export const DEVICE_KEY_HEADER = 'x-device-id';
@@ -343,10 +358,7 @@ export class AuthSessionService {
   async workspaceLogins(authSessionIds: string[], workspaceId: string): Promise<Map<string, string>> {
     const ids = [...new Set(authSessionIds)];
     if (ids.length === 0) return new Map();
-    const rows = await db.authSessionWorkspaceAccess.findMany({
-      where: { authSessionId: { in: ids }, workspaceId, status: AuthSessionStatus.ACTIVE },
-      select: { id: true, authSessionId: true },
-    });
+    const rows = await findWorkspaceLoginsOfSessions(ids, workspaceId);
     return new Map(rows.map(row => [row.authSessionId, row.id]));
   }
 
@@ -355,16 +367,8 @@ export class AuthSessionService {
    * of that workspace, on an auth session that is active and not expired.
    */
   async isLiveWorkspaceLogin(workspaceAccessId: string, workspaceId: string): Promise<boolean> {
-    const access = await db.authSessionWorkspaceAccess.findFirst({
-      where: {
-        id: workspaceAccessId,
-        workspaceId,
-        status: AuthSessionStatus.ACTIVE,
-        authSession: { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } },
-      },
-      select: { id: true },
-    });
-    return access !== null;
+    const liveSession = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } };
+    return (await findLiveWorkspaceLogin(workspaceAccessId, workspaceId, liveSession)) !== null;
   }
 
   /**
@@ -464,21 +468,27 @@ export class AuthSessionService {
   /**
    * Logout: revoke this device's active auth session (matched by the JWT's sid and/or
    * orgMemberId + device key; `xs` itself is not sent here) with their workspace access rows,
-   * and clear the xs cookie. Never throws — logout must complete regardless.
+   * and clear the xs cookie. Never throws. False when the session row could not be revoked
+   * (after LOGOUT_REVOKE_ATTEMPTS tries): its refresh token still works, so the caller must not
+   * report the logout as done.
    */
-  async revokeOnLogout(req: CookieRequest, res: CookieWriter, identity: { orgMemberId?: string; sessionId?: string }): Promise<void> {
+  async revokeOnLogout(req: CookieRequest, res: CookieWriter, identity: { orgMemberId?: string; sessionId?: string }): Promise<boolean> {
     const presented = getPresentedRefreshToken(req);
     const deviceKey = getDeviceKey(req);
     const revokedIds: string[] = [];
     const revokedAccessIds: string[] = [];
+    let ended = false;
     try {
-      const revoked = await revokeActiveAuthSessionsTx({
-        id: identity.sessionId,
-        refreshToken: typeof presented === 'string' && presented ? hashToken(presented) : undefined,
-        orgMemberId: identity.orgMemberId,
-        deviceKey,
-        activeStatus: AuthSessionStatus.ACTIVE,
-      });
+      const revoked = await withRetries(() =>
+        revokeActiveAuthSessionsTx({
+          id: identity.sessionId,
+          refreshToken: typeof presented === 'string' && presented ? hashToken(presented) : undefined,
+          orgMemberId: identity.orgMemberId,
+          deviceKey,
+          activeStatus: AuthSessionStatus.ACTIVE,
+        }),
+      );
+      ended = true;
       revokedIds.push(...revoked.sessionIds);
       revokedAccessIds.push(...revoked.workspaceAccessIds);
       logger.info('[AUTH-SESSION] Revoked auth session(s) on logout', {
@@ -495,12 +505,16 @@ export class AuthSessionService {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    // A row still active is left as it is: its access token, unmarked, lets the sign-out the caller is asked to
+    // retry name it by its sid and end it.
+    if (!ended) return false;
     if (identity.sessionId && !revokedIds.includes(identity.sessionId)) {
       revokedIds.push(identity.sessionId);
     }
     await this.markSessionsRevoked(revokedIds);
     await this.deleteTransitKeys({ sessionIds: revokedIds, workspaceAccessIds: revokedAccessIds });
     this.clearAuthSessionCookie(req, res);
+    return true;
   }
 
   /**
@@ -522,7 +536,23 @@ export class AuthSessionService {
   /** Deny access JWTs carrying these sids until the longest-lived one has expired. Never throws. */
   private async markSessionsRevoked(sessionIds: string[]): Promise<void> {
     await Promise.all(sessionIds.map(sessionId => this.markSessionRevoked(sessionId)));
+    this.closeAppSockets(sessionIds);
     this.closeCanvasSockets(sessionIds);
+  }
+
+  /**
+   * Open app sockets also outlive the JWT check: every pod closes its sockets of these sessions.
+   * Called after the revoked keys are set, so a socket reconnecting meanwhile is refused at the
+   * handshake. Never throws.
+   */
+  private closeAppSockets(sessionIds: string[]): void {
+    if (sessionIds.length === 0) return;
+    redisService.publishAuthSessionsRevoked(sessionIds).catch(error => {
+      logger.error('[AUTH-SESSION] Failed to publish revoked sessions to websocket pods', {
+        sessionIds,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   /** Open canvas sockets outlive the JWT check, so y-sweet closes those of these sessions. Never throws. */

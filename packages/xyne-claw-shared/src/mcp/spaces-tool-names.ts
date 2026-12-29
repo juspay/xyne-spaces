@@ -19,6 +19,38 @@ export const SPACES_BRAIN_TOOL_NAMES: readonly string[] = [
   "spaces-brain-folders",
 ];
 
+/** The second brain's build tools, listed after the brain tools when BRAIN_WRITE is on. */
+export const SPACES_BRAIN_BUILD_TOOL_NAMES: readonly string[] = [
+  "spaces-brain-start-build",
+  "spaces-brain-add-call",
+  "spaces-brain-write-page",
+  "spaces-brain-check-pages",
+  "spaces-brain-item-done",
+  "spaces-brain-note-person",
+  "spaces-brain-write-person",
+  "spaces-brain-find-task",
+  "spaces-brain-note-task",
+  "spaces-brain-finish-build",
+];
+
+/**
+ * Saving what an Ask AI chat taught into the person's brain, listed after the build tools when BRAIN_WRITE is on.
+ * Any agent may offer it: it writes only the caller's own brain, and each call asks for approval.
+ */
+export const SPACES_BRAIN_CHAT_TOOL_NAMES: readonly string[] = ["spaces-brain-add-chat-note"];
+
+/**
+ * The one agent whose runs may use the brain's build tools: the Brain agent (`brain-builder`). They
+ * write the person's brain without an approval card, so no other agent gets them (the runtime drops
+ * them from every other agent's tools, claw-auth refuses the call), whatever its tool config says.
+ */
+export const BRAIN_BUILD_AGENT_SLUG = "brain-builder";
+
+/** Whether `name` is one of the brain's build tools, bare or as a server-prefixed MCP name ("<server>__<tool>"). */
+export function isBrainBuildTool(name: string): boolean {
+  return SPACES_BRAIN_BUILD_TOOL_NAMES.some((tool) => name === tool || name.endsWith(`__${tool}`));
+}
+
 /** Tools listed in every deployment. */
 export const SPACES_BASE_TOOL_NAMES: readonly string[] = [
   "spaces-whoami",
@@ -83,10 +115,28 @@ export const SPACES_BASE_TOOL_NAMES: readonly string[] = [
   "spaces-automation-webhook",
   "spaces-automation-webhook-issue",
   "spaces-automation-agents",
+  "spaces-workflows-list",
+  "spaces-workflow-get",
+  "spaces-workflow-schema",
+  "spaces-workflow-folders",
+  "spaces-workflow-save",
+  "spaces-flow-edit",
+  "spaces-workflow-run",
+  "spaces-flow-converse",
+  "spaces-workflow-runs",
+  "spaces-workflow-analytics",
+  "spaces-workflow-credential-create",
 ];
 
 /** The tool names the Spaces MCP server lists under this process's env. */
-export function spacesMcpToolNames(brainSearch: boolean = SERVER_ENV.brainSearch): string[] {
+export function spacesMcpToolNames(brainSearch: boolean = SERVER_ENV.brainSearch, brainWrite: boolean = SERVER_ENV.brainWrite): string[] {
   const [first, ...rest] = SPACES_BASE_TOOL_NAMES;
-  return [...(first ? [first] : []), ...SPACES_DIRECT_VESPA_TOOL_NAMES, ...(brainSearch ? SPACES_BRAIN_TOOL_NAMES : []), ...rest];
+  return [
+    ...(first ? [first] : []),
+    ...SPACES_DIRECT_VESPA_TOOL_NAMES,
+    ...(brainSearch ? SPACES_BRAIN_TOOL_NAMES : []),
+    ...(brainSearch && brainWrite ? SPACES_BRAIN_BUILD_TOOL_NAMES : []),
+    ...(brainSearch && brainWrite ? SPACES_BRAIN_CHAT_TOOL_NAMES : []),
+    ...rest,
+  ];
 }

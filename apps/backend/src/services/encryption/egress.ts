@@ -1,3 +1,4 @@
+import { Readable } from 'stream';
 /**
  * The way a sealed value (UnreadableString) leaves the backend for another service: an AI model, a
  * mail / calendar / chat provider, an app's webhook. Callers build the request with the boxes in
@@ -15,9 +16,12 @@
  * so text mixing plain parts and boxes is a UnreadableText list, kept apart until here (see chatMessages).
  */
 import { UnreadableString, openForEgress } from '@xyne/spec';
+import { assertHostIsExternal } from '@/utils/ssrfGuard';
 import { config } from '@/config/env';
+import { isKmsEnabled } from '@/config/kmsSecrets';
+import { livekitDirect, livekitOrigin, type LivekitPair } from '@/services/encryption/livekitDirect';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { SealEventTarget } from '@/services/encryption/types';
+import type { LivekitOperation, SealEventInput, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
@@ -209,6 +213,177 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
   }
 }
 
+/**
+ * A LiveKit operation, done with our LiveKit API key pair (or `pair`: the webhooks' own). An `api` call's answer comes back as
+ * sendExternal's; any other's is a LivekitAnswer.
+ *
+ * - Gateway on: the encryption service opens the pair, which this process holds only as ciphertext, and
+ *   the transformer signs with it. An `api` call comes back sealed and the gateway sends it, as any request; a token or a
+ *   webhook check is the encryption service's own answer and never reaches the gateway.
+ * - Gateway off and encryption off (local, the public build): done here, with the plain pair.
+ * - Gateway off but encryption on, or the pair is KMS ciphertext: it fails. It never falls back to
+ *   signing here.
+ */
+export async function sendLivekit(
+  operation: LivekitOperation,
+  { body, workspaceId, timeoutMs, pair = config.livekit }: { body?: unknown; workspaceId?: string; timeoutMs: number; pair?: LivekitPair },
+): Promise<ExternalResponse> {
+  const name = operation.type === 'api' ? `livekit.${operation.service}.${operation.method}` : `livekit.${operation.type}`;
+  const viaGateway = isEgressGatewayOn();
+  let ok = false;
+  try {
+    if (!pair.apiKey || !pair.apiSecret) throw new Error('LiveKit needs LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
+    if (!viaGateway && config.enc.enableDbEncryption) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when encryption is on');
+    // Under KMS the pair is left as ciphertext (kmsSecrets.ts), so signing with it would only get 401s.
+    if (!viaGateway && isKmsEnabled()) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when SECRETS_KMS_KEY_NAME is set: the key pair is KMS ciphertext');
+    const signal = AbortSignal.timeout(timeoutMs);
+    if (!viaGateway) {
+      const answer = await livekitDirect(operation, externalBody(body ?? {}), signal, pair);
+      ok = answer.status < 400;
+      return { ...answer, viaGateway: false };
+    }
+    const event: SealEventInput = {
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      target: { type: 'livekit', url: livekitOrigin(), apiKey: pair.apiKey, apiSecret: pair.apiSecret, operation },
+      body: externalBody(body ?? {}),
+      ...(workspaceId ? { workspaceId } : {}),
+    };
+    if (operation.type !== 'api') {
+      const answer = await getEncryptionProvider().answerLivekit(event);
+      ok = true;
+      return { status: 200, body: answer, viaGateway: false };
+    }
+    const { sealed } = await getEncryptionProvider().sealEvent(event);
+    const response = await deliver(sealed, name, 'livekit', signal);
+    ok = response.status < 400;
+    return response;
+  } finally {
+    recordApiEgress({ operation: name, via: viaGateway ? 'gateway' : 'direct', status: ok ? 'ok' : 'error' });
+  }
+}
+
+/** What `/deliver` answers: the target's status, body and headers, as the gateway reports them. */
+export type GatewayDelivery = { status?: unknown; body?: unknown; headers?: unknown };
+
+/**
+ * `body` sealed for the egress gateway with `target` (the encryption service's seal-event) and
+ * delivered through it: the target's answer as the gateway reports it, every header kept (for a
+ * caller that stores them sealed). Throws EgressGatewayRefusal when the gateway refuses.
+ */
+export async function deliverThroughGateway(input: { operation: string; target: SealEventTarget; body: string; workspaceId?: string; signal: AbortSignal }): Promise<GatewayDelivery> {
+  const { sealed } = await getEncryptionProvider().sealEvent({
+    proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+    body: input.body,
+    ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    target: input.target,
+  });
+  return deliverSealed(sealed, input.operation, input.target.type, input.signal);
+}
+
+const SLACK_UPLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Sends one file to the address Slack gave for it, through the egress gateway: `file` is encrypted for the gateway,
+ * which opens it chunk by chunk as it sends, and `size` is the file's own. The seal is for Slack's upload host only.
+ */
+export async function uploadSlackFile({ url, file, size, workspaceId }: { url: string; file: Readable; size: number; workspaceId: string }): Promise<void> {
+  const operation = 'slack.files.upload';
+  let ok = false;
+  try {
+    const { sealed } = await getEncryptionProvider().sealEvent({
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      body: '{}',
+      workspaceId,
+      target: { type: 'slack-file', url },
+    });
+    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'x-egress-seal': sealed, 'x-file-size': String(size) },
+      body: file,
+      duplex: 'half',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(SLACK_UPLOAD_TIMEOUT_MS),
+    } as unknown as RequestInit);
+    const text = await response.text().catch(() => '');
+    if (!response.ok) throw new EgressGatewayRefusal(operation, 'slack-file', response.status, text.slice(0, 200));
+    const { status } = JSON.parse(text) as { status?: number };
+    if (status !== 200) throw new Error(`Slack upload failed: ${status}`);
+    ok = true;
+  } finally {
+    file.destroy();
+    recordApiEgress({ operation, via: 'gateway', status: ok ? 'ok' : 'error' });
+  }
+}
+
+/**
+ * The file at `url`, downloaded by the egress gateway and streamed back encrypted for storage as it arrives: the
+ * backend never reads it. Throws unless the target answered 200.
+ */
+export async function downloadFileThroughGateway({ url, workspaceId, timeoutMs, operation }: { url: string; workspaceId: string; timeoutMs: number; operation: string }): Promise<Readable> {
+  // The blocked-site list applies as it does to a direct download.
+  await assertHostIsExternal(new URL(url).hostname);
+  let ok = false;
+  try {
+    const { sealed } = await getEncryptionProvider().sealEvent({
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      body: '{}',
+      workspaceId,
+      target: { type: 'request', url, method: 'GET', headers: {}, replyFile: { whole: true }, timeoutSecs: Math.ceil(timeoutMs / 1000) },
+    });
+    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+      method: 'POST',
+      headers: { 'x-egress-seal': sealed },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      throw new EgressGatewayRefusal(operation, 'request', response.status, text.slice(0, 200));
+    }
+    const status = response.headers.get('x-target-status');
+    if (status !== '200' || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error(`HTTP ${status}`);
+    }
+    ok = true;
+    return Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]);
+  } finally {
+    recordApiEgress({ operation, via: 'gateway', status: ok ? 'ok' : 'error' });
+  }
+}
+
+/** Hands a seal to the gateway: the target's answer, with only its safe headers. */
+async function deliver(sealed: string, operation: string, target: string, signal: AbortSignal): Promise<ExternalResponse> {
+  const delivered = await deliverSealed(sealed, operation, target, signal);
+  const headers = safeHeaders((name) => {
+    const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
+    return typeof value === 'string' ? value : null;
+  });
+  return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
+}
+
+/** Hands a seal to the gateway: what it reports of the target's answer. Throws EgressGatewayRefusal when it refuses. */
+async function deliverSealed(sealed: string, operation: string, target: string, signal: AbortSignal): Promise<GatewayDelivery> {
+  const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sealed }),
+    redirect: 'manual',
+    signal,
+  });
+  const text = await response.text().catch(() => '');
+  if (!response.ok) {
+    // The proxy's own errors are short reasons, never request text.
+    logger.warn('[egress] gateway refused the request', { operation, target, status: response.status });
+    throw new EgressGatewayRefusal(operation, target, response.status, text.slice(0, 200));
+  }
+  try {
+    return JSON.parse(text) as GatewayDelivery;
+  } catch {
+    throw new Error(`egress gateway answered ${response.status} with something that is not JSON`);
+  }
+}
+
 async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
   const json = JSON.stringify(withStoredValues(request.body));
   // A raw body goes direct as its text; through the gateway as one JSON string, opened there.
@@ -232,27 +407,13 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
       target,
     });
-    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sealed }),
-      redirect: 'manual',
-      signal: timeout,
-    });
-    const text = await response.text().catch(() => '');
-    if (!response.ok) {
-      // The proxy's own errors are short reasons, never request text.
-      logger.warn('[egress] gateway refused the request', { operation: request.operation, target: target.type, status: response.status });
-      throw new EgressGatewayRefusal(request.operation, target.type, response.status, text.slice(0, 200));
-    }
-    const delivered = JSON.parse(text) as { status?: unknown; body?: unknown; headers?: unknown };
-    const headers = safeHeaders((name) => {
-      const value = (delivered.headers as Record<string, unknown> | undefined)?.[name];
-      return typeof value === 'string' ? value : null;
-    });
-    return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true, ...(headers ? { headers } : {}) };
+    return deliver(sealed, request.operation, target.type, timeout);
   }
 
+  // With encryption on, a request out of the cluster goes only through the gateway, as sendLivekit does.
+  if (!request.inCluster && config.enc.enableDbEncryption) {
+    throw new Error(`${request.operation} needs TRANSIT_PROXY_EGRESS_URL when encryption is on`);
+  }
   const method = request.direct.method ?? 'POST';
   // GET and HEAD carry no body (fetch refuses one), as the egress proxy sends none for GET.
   const hasBody = method !== 'GET' && method !== 'HEAD';

@@ -12,15 +12,17 @@
  * clone asks (encryption-client.ts forkRefs).
  */
 
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { chunkPath, resealChunks } from "./encryption-client.js";
+import { createLogger } from "./logger.js";
 import { readSealedLines, recordPath, SEALED_SESSION_EXT, writeSealedLines } from "./sealed-session.js";
 
+const log = createLogger("sealed-transfer");
 const MAX_WALK_ENTRIES = 20_000;
 
 /** Every sealed transcript under a session dir, at any depth (subagents too). */
-export async function findSealedSessionFiles(dir: string): Promise<string[]> {
+async function findSealedSessionFiles(dir: string): Promise<string[]> {
   const out: string[] = [];
   let seen = 0;
   const walk = async (d: string, depth: number): Promise<void> => {
@@ -50,9 +52,23 @@ async function resealTranscript(path: string, transferToken: string, deviceSigna
   await writeSealedLines(path, lines.map((l, i) => ({ meta: l.meta, sealed: moved.slice(at, (at += entries[i]!.chunks.length)).join(" ") })));
 }
 
-/** Re-seal every sealed transcript under `dir` (a copy of a forked session) for the target conversation. */
+/**
+ * Re-seal every sealed transcript under `dir` (a copy of a forked session) for the target conversation.
+ * A subagent's that can't be is left out, and a follow-up to it starts anew: another person's run may
+ * have sealed it, in a thread they share. Without the session's own there is no fork.
+ */
 export async function resealSessionDir(dir: string, transferToken: string, deviceSignature: string): Promise<number> {
   const files = await findSealedSessionFiles(dir);
-  for (const file of files) await resealTranscript(file, transferToken, deviceSignature);
-  return files.length;
+  let moved = 0;
+  for (const file of files) {
+    try {
+      await resealTranscript(file, transferToken, deviceSignature);
+      moved++;
+    } catch (err) {
+      if (dirname(file) === dir) throw err;
+      log.warn(`a subagent's transcript could not be re-sealed and is left out of the fork: ${err instanceof Error ? err.message : String(err)}`);
+      await rm(file, { force: true });
+    }
+  }
+  return moved;
 }

@@ -78,7 +78,7 @@ interface State {
   name: string; description: string; color: string; slug: string; slugManual: boolean; repoUrl: string;
   systemPrompt: string; aiIntent: string; generating: boolean;
   availableTools: AvailableTools | null; toolsLoading: boolean;
-  subagents: string[]; direct: string[]; custom: string[]; gateway: string[];
+  subagents: string[]; direct: string[]; custom: string[];
   availableSkills: Skill[]; skillsLoading: boolean; selectedSkillIds: string[];
   /** No explicit scope choice — an empty selectedKbResources means the agent
    *  matches the running user's own spaces access; a non-empty one scopes it
@@ -95,7 +95,7 @@ const INIT: State = {
   name: "", description: "", color: COLORS[0]!, slug: "", slugManual: false, repoUrl: "",
   systemPrompt: "", aiIntent: "", generating: false,
   availableTools: null, toolsLoading: false,
-  subagents: [], direct: [], custom: [], gateway: [],
+  subagents: [], direct: [], custom: [],
   availableSkills: [], skillsLoading: false, selectedSkillIds: [],
   selectedKbResources: [],
   researchAgentProducts: [], researchAgentRepositories: [],
@@ -219,7 +219,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
         kbScope: isUserScopedKb ? "USER" : "COLLECTIONS",
         ...(isUserScopedKb ? {} : { knowledgeBase: w.selectedKbResources }),
       });
-      const hasTools = w.subagents.length || w.direct.length || w.custom.length || w.gateway.length;
+      const hasTools = w.subagents.length || w.direct.length || w.custom.length;
       const hasSkills = w.selectedSkillIds.length > 0;
       const trimmedRepoUrl = w.repoUrl.trim();
       const hasRepoUrl = trimmedRepoUrl.length > 0;
@@ -227,7 +227,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
       if (hasTools || hasSkills || hasResearchAgentConfig || hasRepoUrl) {
         const { updateAgent } = await import("../../../lib/api");
         const config: Record<string, unknown> = {};
-        if (hasTools) config["tools"] = { subagents: w.subagents, direct: w.direct, custom: w.custom, gateway: w.gateway };
+        if (hasTools) config["tools"] = { subagents: w.subagents, direct: w.direct, custom: w.custom };
         if (hasResearchAgentConfig) {
           config["product_id"] = w.researchAgentProductId || null;
           config["repository_id"] = w.researchAgentRepositoryId || null;
@@ -429,13 +429,12 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
             variant="large"
             availableTools={w.availableTools}
             loading={w.toolsLoading}
-            value={{ subagents: w.subagents, direct: w.direct, custom: w.custom, gateway: w.gateway }}
+            value={{ subagents: w.subagents, direct: w.direct, custom: w.custom }}
             onChange={(next) => setW((p) => ({
               ...p,
               subagents: next.subagents,
               direct: next.direct,
               custom: next.custom,
-              gateway: next.gateway ?? [],
             }))}
             autoSuggest
             suggestContext={{ systemPrompt: w.systemPrompt, description: w.description }}

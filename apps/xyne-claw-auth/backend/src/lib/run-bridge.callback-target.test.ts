@@ -21,7 +21,7 @@ vi.mock("./service-assertion.js", () => ({
 vi.mock("node:dns/promises", () => ({
   lookup: async () => [{ address: "93.184.216.34", family: 4 }],
 }));
-vi.mock("./reveal-answer.js", () => ({ finishAnswer: async (_sid: unknown, body: unknown) => body, revealProgressPost: async () => {} }));
+vi.mock("./reveal-answer.js", () => ({ storedAnswer: async (_sid: unknown, body: unknown) => body, revealForDelivery: async (_sid: unknown, body: unknown) => body }));
 // claw-auth's own result function (routes/webhook.ts handleRunResult), as the run calls it.
 const { results } = vi.hoisted(() => ({ results: [] as unknown[] }));
 vi.mock("../routes/webhook.js", () => ({ handleRunResult: vi.fn(async (body: unknown) => { results.push(body); }) }));

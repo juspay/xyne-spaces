@@ -9,10 +9,11 @@ import {
 } from '@/src/utils/dashboardWebViewCookiePolicy';
 
 describe('dashboard WebView cookie policy', () => {
-  it('copies the refresh cookie, workspace JWTs and the last-workspace pointer only', () => {
+  it('copies the refresh cookie, workspace and Claw tokens and the last-workspace pointer only', () => {
     const selected = selectDashboardSessionCookies({
       xs: { value: 'refresh', path: '/api/auth/refresh-session', httpOnly: true },
       xyne_ws_ws1_token: { value: 'jwt-1', path: '/' },
+      xyne_claw_ws1_token: { value: 'claw-1', path: '/claw/api' },
       xyne_last_workspace: { value: 'ws1' },
       xyne_pending_auth: { value: 'must-not-copy' },
       google_access_token: { value: 'must-not-copy' },
@@ -21,7 +22,7 @@ describe('dashboard WebView cookie policy', () => {
 
     assert.deepEqual(
       selected.map(cookie => cookie['name']),
-      ['xs', 'xyne_last_workspace', 'xyne_ws_ws1_token'],
+      ['xs', 'xyne_claw_ws1_token', 'xyne_last_workspace', 'xyne_ws_ws1_token'],
     );
     assert.deepEqual(selected[0], {
       value: 'refresh',

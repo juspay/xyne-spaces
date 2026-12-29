@@ -25,8 +25,11 @@ COPY patches ./patches
 COPY packages/shared/package.json           packages/shared/
 COPY packages/spec/package.json        packages/spec/
 COPY packages/transform/package.json        packages/transform/
+COPY packages/crypto/package.json           packages/crypto/
 COPY packages/storage/package.json          packages/storage/
 COPY packages/cache/package.json            packages/cache/
+COPY packages/brain-core/package.json       packages/brain-core/
+COPY packages/redis-iam/package.json        packages/redis-iam/
 COPY packages/litellm-client/package.json   packages/litellm-client/
 COPY packages/orchestrator/package.json     packages/orchestrator/
 COPY packages/file-extract/package.json     packages/file-extract/
@@ -42,13 +45,15 @@ RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts --filter xyne-s
 
 # Linux-native canvas binary; optional, tolerated if unavailable for the arch.
 RUN pnpm --filter xyne-spaces-backend add -O @napi-rs/canvas-linux-arm64-gnu || true
-RUN npm install -g @xyne/xyne-cli@latest || echo "xyne-cli installation failed, continuing..."
 
 COPY packages/shared        packages/shared
 COPY packages/spec     packages/spec
 COPY packages/transform     packages/transform
+COPY packages/crypto        packages/crypto
 COPY packages/storage       packages/storage
 COPY packages/cache         packages/cache
+COPY packages/brain-core    packages/brain-core
+COPY packages/redis-iam     packages/redis-iam
 COPY packages/litellm-client packages/litellm-client
 COPY packages/orchestrator  packages/orchestrator
 COPY packages/file-extract  packages/file-extract
@@ -56,7 +61,7 @@ COPY apps/backend           apps/backend
 COPY scripts                scripts
 
 # backend consumes both from their built dist/
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/storage --filter @xyne/cache --filter @xyne/brain-core --filter @xyne/redis-iam --filter @xyne/litellm-client --filter @xyne/orchestrator --filter @xyne/file-extract run build
 
 # Cache-busting argument to ensure db:generate always runs
 ARG CACHEBUST=1

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { closeLostRuns, getAgentRunDetail, type AgentRunDetail, type RunSource } from "../../../lib/api";
-import { RUN_TEXT_HIDDEN, runTaskText } from "../../../lib/types";
+import { RUN_TEXT_HIDDEN, runErrorText, runTaskText } from "../../../lib/types";
 import { ToolInvocationList } from "../../../components/ToolInvocationList";
 import { Dialog } from "../ui/Dialog";
 import { useSnackbar } from "../ui/Snackbar";
+import { SealedText } from "../DevicesCard";
 
 const POLL_MS = 4000;
 
@@ -198,7 +199,7 @@ export function RunDetailDialog({
               <Field label="Tokens" value={run.tokensIn || run.tokensOut ? `${run.tokensIn ?? 0} in · ${run.tokensOut ?? 0} out` : "—"} />
               <Field
                 label="Retries"
-                value={run.llmRetries ? `${run.llmRetries}${run.lastRetryReason ? ` · ${run.lastRetryReason.slice(0, 60)}` : ""}` : "0"}
+                value={run.llmRetries ? `${run.llmRetries}${run.lastRetryReason ? ` · ${runErrorText(run.lastRetryReason)}` : ""}` : "0"}
               />
               {run.conversationId && <Field label="Conversation" value={run.conversationId} mono />}
               {run.channelId && <Field label="Channel" value={run.channelId} mono />}
@@ -234,8 +235,22 @@ export function RunDetailDialog({
               </div>
             )}
 
-            {run.error && <Block title="Error" tone="error">{run.error}</Block>}
-            {run.result && <Block title="Result">{run.result}</Block>}
+            {run.error && (
+              <Block title="Error" tone="error">
+                {runErrorText(run.error)}
+                {run.metadata?.errorDetail && (
+                  <div className="mt-1.5">
+                    <SealedText value={run.metadata.errorDetail}>{run.metadata.errorDetail}</SealedText>
+                  </div>
+                )}
+              </Block>
+            )}
+            {run.metadata?.retryDetail && (
+              <Block title="Last retry">
+                <SealedText value={run.metadata.retryDetail}>{run.metadata.retryDetail}</SealedText>
+              </Block>
+            )}
+            {run.result && <Block title="Result"><SealedText value={run.result}>{run.result}</SealedText></Block>}
           </>
         )}
       </div>

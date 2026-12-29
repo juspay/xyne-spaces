@@ -48,6 +48,11 @@ const MUTATION_TOOLS = [
   "spaces-create-canvas",
   "spaces-edit-canvas",
   "spaces-upload-to-kb",
+  "spaces-workflow-save",
+  "spaces-flow-edit",
+  "spaces-workflow-run",
+  "spaces-flow-converse",
+  "spaces-workflow-credential-create",
 ];
 
 /**

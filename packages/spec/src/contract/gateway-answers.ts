@@ -84,12 +84,12 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { externalId: { externalId: derive.externalId } },
     }),
   },
-  /** A Slack Web API answer (`{ ok, error }`): `ok` is a boolean, read as it is; the error code is a fact. */
+  /** A Slack Web API answer (`{ ok, error, ts }`): `ok` is a boolean, read as it is; the error code and a posted message's `ts` are facts. */
   slackApiResult: {
     path: '/internal/gateway-answers/slack-api-result',
     contract: defineRequestContract({
-      schema: z.object({ error: unreadableString().optional() }),
-      sourceToDerived: { error: { externalId: derive.externalId } },
+      schema: z.object({ error: unreadableString().optional(), ts: unreadableString().optional() }),
+      sourceToDerived: { error: { externalId: derive.externalId }, ts: { externalId: derive.externalId } },
     }),
   },
   /** Gmail `messages.send` (`{ id, threadId }`). */
@@ -180,6 +180,50 @@ export const GATEWAY_ANSWERS = {
     contract: defineRequestContract({
       schema: z.object({ text: unreadableString() }),
       sourceToDerived: { text: { gmailMessage: derive.gmailMessage } },
+    }),
+  },
+  /**
+   * A page of an app's history export (App Desk), laid out by the backend from the app's still
+   * sealed answer by the install's field mapping. Subject, body, file names and form values stay
+   * sealed; the rest comes back only as shaped facts.
+   */
+  appDeskExportPage: {
+    path: '/internal/gateway-answers/app-desk-export-page',
+    contract: defineRequestContract({
+      schema: z.object({
+        nextCursor: unreadableString().optional(),
+        messages: z.array(
+          z.object({
+            externalId: unreadableString().optional(),
+            externalThreadId: unreadableString().optional(),
+            sentAt: unreadableString().optional(),
+            subject: unreadableString().optional(),
+            body: unreadableString().optional(),
+            senderEmail: unreadableString().optional(),
+            senderName: unreadableString().optional(),
+            recipients: z.array(unreadableString()).optional(),
+            attachments: z.array(z.object({ fileName: unreadableString().optional(), fileUrl: unreadableString().optional(), mimeType: unreadableString().optional() })).optional(),
+            // `value` for a choice, number, date or user field; `text` (only its hash is asked) for any other.
+            fields: z.array(z.object({ value: unreadableString().optional(), text: unreadableString().optional() })).optional(),
+          }),
+        ),
+      }),
+      sourceToDerived: {
+        nextCursor: { token: derive.token, textIsEmpty: derive.textIsEmpty },
+        'messages[].externalId': { token: derive.token },
+        'messages[].externalThreadId': { token: derive.token },
+        'messages[].sentAt': { timestampMs: derive.timestampMs },
+        'messages[].subject': { textIsEmpty: derive.textIsEmpty, subjectPriority: derive.subjectPriority },
+        'messages[].body': { textIsEmpty: derive.textIsEmpty, meetLinks: derive.meetLinks },
+        'messages[].senderEmail': { emailAddress: derive.emailAddress },
+        'messages[].senderName': { shortName: derive.shortName },
+        'messages[].recipients[]': { token: derive.token },
+        'messages[].attachments[].fileName': { fileExtension: derive.fileExtension },
+        'messages[].attachments[].fileUrl': { token: derive.token },
+        'messages[].attachments[].mimeType': { token: derive.token },
+        'messages[].fields[].value': { shortText: derive.shortText, token: derive.token, textHash: derive.textHash },
+        'messages[].fields[].text': { textHash: derive.textHash },
+      },
     }),
   },
   /** A Google API error answer: its status and reasons (rateLimitExceeded, …), for retries; the message is dropped. */
@@ -303,14 +347,6 @@ export const GATEWAY_ANSWERS = {
     contract: defineRequestContract({
       schema: z.object({ object: z.object({ sha: unreadableString().optional() }).optional() }),
       sourceToDerived: { 'object.sha': { externalId: derive.externalId } },
-    }),
-  },
-  /** `GET /repos/{owner}/{repo}/commits/{sha}/statuses` (a list, sent as `{ statuses }`): each context's hash. */
-  githubCommitStatuses: {
-    path: '/internal/gateway-answers/github-commit-statuses',
-    contract: defineRequestContract({
-      schema: z.object({ statuses: z.array(z.object({ context: unreadableString().optional() })) }),
-      sourceToDerived: { 'statuses[].context': { textHash: derive.textHash } },
     }),
   },
   // ── Bitbucket Server REST (SDLC, PR analytics, release repo test): names and ids as facts; numbers and booleans as they are ──
@@ -778,7 +814,7 @@ export const GATEWAY_ANSWERS = {
     path: '/internal/gateway-answers/livekit-room-metadata',
     contract: defineRequestContract({
       schema: z.object({ rooms: z.array(z.object({ name: unreadableString().optional(), metadata: unreadableString().optional() })).optional() }),
-      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId } },
+      sourceToDerived: { 'rooms[].name': { externalId: derive.externalId }, 'rooms[].metadata': {} },
     }),
   },
   /** RoomService ListParticipants: identity (user, agent or bot id), kind, and each track's sid, source and mute (a boolean). */
@@ -844,22 +880,6 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
-  /** Egress StartRoomCompositeEgress: the egress id and status. */
-  livekitEgress: {
-    path: '/internal/gateway-answers/livekit-egress',
-    contract: defineRequestContract({
-      schema: z.object({ egressId: unreadableString().optional(), status: unreadableString().optional() }),
-      sourceToDerived: { egressId: { externalId: derive.externalId }, status: { externalId: derive.externalId } },
-    }),
-  },
-  /** Egress ListEgress: each egress's id and status. */
-  livekitEgressList: {
-    path: '/internal/gateway-answers/livekit-egress-list',
-    contract: defineRequestContract({
-      schema: z.object({ items: z.array(z.object({ egressId: unreadableString().optional(), status: unreadableString().optional() })).optional() }),
-      sourceToDerived: { 'items[].egressId': { externalId: derive.externalId }, 'items[].status': { externalId: derive.externalId } },
-    }),
-  },
   /** A Twirp error answer: its code (not_found, …), for isLiveKitNotFoundError. The message is dropped. */
   livekitError: {
     path: '/internal/gateway-answers/livekit-error',
@@ -867,6 +887,16 @@ export const GATEWAY_ANSWERS = {
       schema: z.object({ code: unreadableString().optional() }),
       sourceToDerived: { code: { externalId: derive.externalId } },
     }),
+  },
+  /**
+   * A workflow step's outside call (the workflow worker's API adapter): every string of the
+   * answer, wherever it sat, as numbered fields ("0", "1", ...: the lane opens no string inside
+   * an array). Each becomes workspace ciphertext and goes back to its place in the step's
+   * output, which the run stores; no facts.
+   */
+  workflowHttpReply: {
+    path: '/internal/gateway-answers/workflow-http-reply',
+    contract: defineRequestContract({ schema: z.object({}).catchall(unreadableString()), sourceToDerived: {} }),
   },
 } as const;
 

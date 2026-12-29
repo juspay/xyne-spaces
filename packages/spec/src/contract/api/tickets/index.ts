@@ -40,7 +40,7 @@ export const tickets = route('/tickets', {
     path: '/:ticketId',
     params: z.object({ ticketId: z.string().min(1) }),
     body: ticketUpdateBody,
-    sourceToDerived: { description: {} },
+    sourceToDerived: { description: {}, textFields: {} },
     response: z.object({ success: z.literal(true), updated: z.array(z.string()) }),
   },
   emails,

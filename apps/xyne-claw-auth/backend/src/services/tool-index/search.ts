@@ -1,5 +1,6 @@
 import { parseToolsConfig, riskAtOrBelow, SUBAGENT_DEFINITIONS, type RecalledMemory, type TagGroup } from "xyne-claw-shared";
 import { prisma } from "../../db.js";
+import { visibleToolsWhere } from "../../lib/connector-visibility.js";
 import { ensureToolIndexBank, memory, memoryEnabled } from "./bank.js";
 import { classifyToolRisk } from "xyne-claw-shared";
 import { extractParams, integrationOf, readToolTag } from "./render.js";
@@ -33,8 +34,11 @@ export interface SearchToolsOpts {
   /** Drops disabled tools by default — a disabled tool can't be called. */
   includeDisabled?: boolean;
   limit?: number;
-  /** Counts how many of this org's agents already hold each match. */
-  orgId?: string;
+  /**
+   * Whose search it is: only tools this org can see are found (the catalog is every org's), and each
+   * match counts how many of its agents hold it. null: no org, so built-in connectors' tools only.
+   */
+  orgId: string | null;
 }
 
 /**
@@ -77,35 +81,34 @@ export function rankBySlug(results: RecalledMemory[]): Array<{ slug: string; sco
 }
 
 /**
+ * The first `limit` ranked tools `orgId` can see.
  * Reads tool rows from Postgres rather than the bank — params are structure,
  * and reconstructing them by parsing the rendered document would be a
- * second, lossier source of truth.
+ * second, lossier source of truth. A tool whose row is gone since the bank was last synced is dropped.
  */
-async function enrich(ranked: Array<{ slug: string; score: number }>, orgId?: string): Promise<ToolMatch[]> {
-  const slugs = ranked.map((r) => r.slug);
-  const rows = await prisma.tool.findMany({
-    where: { slug: { in: slugs } },
+async function enrich(ranked: Array<{ slug: string; score: number }>, orgId: string | null, limit: number): Promise<ToolMatch[]> {
+  const found = await prisma.tool.findMany({
+    where: { slug: { in: ranked.map((r) => r.slug) }, ...(await visibleToolsWhere(orgId)) },
     select: { slug: true, name: true, description: true, source: true, inputSchema: true },
   });
-  const bySlug = new Map(rows.map((r) => [r.slug, r]));
-  const grants = orgId ? await grantCounts(rows, orgId) : new Map<string, number>();
-
-  return ranked.flatMap(({ slug, score }) => {
+  const bySlug = new Map(found.map((r) => [r.slug, r]));
+  const page = ranked.flatMap(({ slug, score }) => {
     const row = bySlug.get(slug);
-    // Row deleted since the bank was last synced — drop rather than offer a dead tool.
-    if (!row) return [];
-    return [{
-      slug: row.slug,
-      name: row.name,
-      integration: integrationOf(row.source),
-      source: row.source,
-      description: row.description,
-      risk: classifyToolRisk(row.name),
-      params: extractParams(row.inputSchema),
-      score,
-      ...(orgId ? { grantedToAgents: grants.get(slug) ?? 0 } : {}),
-    }];
-  });
+    return row ? [{ row, score }] : [];
+  }).slice(0, limit);
+  const grants = orgId ? await grantCounts(page.map(({ row }) => row), orgId) : new Map<string, number>();
+
+  return page.map(({ row, score }) => ({
+    slug: row.slug,
+    name: row.name,
+    integration: integrationOf(row.source),
+    source: row.source,
+    description: row.description,
+    risk: classifyToolRisk(row.name),
+    params: extractParams(row.inputSchema),
+    score,
+    ...(orgId ? { grantedToAgents: grants.get(row.slug) ?? 0 } : {}),
+  }));
 }
 
 /**
@@ -168,7 +171,7 @@ async function grantCounts(
 
 /** Semantic search over the catalog. Empty when no memory backend is configured
  *  — callers fall back to a plain listing rather than failing the request. */
-export async function searchTools(need: string, opts: SearchToolsOpts = {}): Promise<ToolMatch[]> {
+export async function searchTools(need: string, opts: SearchToolsOpts): Promise<ToolMatch[]> {
   if (!memoryEnabled()) return [];
   const bankId = await ensureToolIndexBank();
 
@@ -179,7 +182,7 @@ export async function searchTools(need: string, opts: SearchToolsOpts = {}): Pro
   });
 
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
-  return enrich(rankBySlug(results).slice(0, limit), opts.orgId);
+  return enrich(rankBySlug(results), opts.orgId, limit);
 }
 
 /** Words too generic to rank a tool by — they match most of the catalog. */
@@ -201,7 +204,7 @@ export function keywordQueryWords(need: string): string[] {
   ];
 }
 
-export async function keywordSearchTools(need: string, opts: SearchToolsOpts = {}): Promise<ToolMatch[]> {
+export async function keywordSearchTools(need: string, opts: SearchToolsOpts): Promise<ToolMatch[]> {
   const words = keywordQueryWords(need);
   if (words.length === 0) return [];
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
@@ -209,6 +212,7 @@ export async function keywordSearchTools(need: string, opts: SearchToolsOpts = {
   // Every row, not listTools' capped page — ranking has to see the whole catalog.
   const rows = await prisma.tool.findMany({
     where: {
+      ...(await visibleToolsWhere(opts.orgId)),
       ...(opts.includeDisabled ? {} : { enabled: true }),
       ...(opts.integrations?.length
         ? { OR: opts.integrations.flatMap((i) => [{ source: i }, { source: `custom:${i}` }, { source: `mcp:${i}` }]) }
@@ -227,7 +231,7 @@ export async function keywordSearchTools(need: string, opts: SearchToolsOpts = {
     .sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug))
     .slice(0, limit)
     .map(({ slug, score }) => ({ slug, score }));
-  return enrich(ranked, opts.orgId);
+  return enrich(ranked, opts.orgId, limit);
 }
 
 /**
@@ -237,7 +241,7 @@ export async function keywordSearchTools(need: string, opts: SearchToolsOpts = {
  */
 export async function searchToolsWithFallback(
   need: string,
-  opts: SearchToolsOpts = {},
+  opts: SearchToolsOpts,
 ): Promise<{ matches: ToolMatch[]; ranking: "semantic" | "keyword" }> {
   if (memoryEnabled()) {
     try {
@@ -254,12 +258,13 @@ export async function searchToolsWithFallback(
  * Reads Postgres, not the bank — listing has no relevance to rank by, and this
  * keeps it working when the memory backend is down.
  */
-export async function listTools(opts: SearchToolsOpts = {}): Promise<ToolMatch[]> {
+export async function listTools(opts: SearchToolsOpts): Promise<ToolMatch[]> {
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
   const allowedRisk = opts.maxRisk ? new Set(riskAtOrBelow(opts.maxRisk)) : null;
 
   const rows = await prisma.tool.findMany({
     where: {
+      ...(await visibleToolsWhere(opts.orgId)),
       ...(opts.includeDisabled ? {} : { enabled: true }),
       ...(opts.integrations?.length
         ? { OR: opts.integrations.flatMap((i) => [{ source: i }, { source: `custom:${i}` }, { source: `mcp:${i}` }]) }

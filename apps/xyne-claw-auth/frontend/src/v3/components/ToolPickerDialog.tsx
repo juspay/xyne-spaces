@@ -9,7 +9,6 @@ export interface AgentToolSelection {
   subagents: string[];
   direct: string[];
   custom: string[];
-  gateway: string[];
   callableAgents: string[];
   /**
    * Lets the agent reach tools nobody granted it (`config.tools.openPalette`).

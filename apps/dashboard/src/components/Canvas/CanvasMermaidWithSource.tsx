@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import mermaid from 'mermaid';
+import { mermaidFrame } from '../Markdown/MermaidBlock/mermaidFrame';
 import { useCallback, useEffect, useRef, useState, type ReactElement, type Ref } from 'react';
 import { MermaidBlock } from '../Markdown/MermaidBlock';
 import { isValidMermaidSyntax } from '../Markdown/MermaidBlock/MermaidBlock.utils';
@@ -32,13 +32,14 @@ function useMermaidRenders(source: string): MermaidStatus {
     let cancelled = false;
     void (async () => {
       try {
-        await mermaid.parse(source);
+        await (await mermaidFrame()).mermaid.parse(source);
         if (!cancelled) setStatus({ renders: true, error: null });
       } catch (cause) {
         if (!cancelled) {
           setStatus({
             renders: false,
-            error: cause instanceof Error ? cause.message : String(cause),
+            // An error from the drawing frame is not an instance of this page's Error.
+            error: (cause as Error | null)?.message ?? String(cause),
           });
         }
       }

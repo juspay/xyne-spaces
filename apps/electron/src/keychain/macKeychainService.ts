@@ -25,10 +25,11 @@ const unlinkAsync = promisify(fs.unlink);
 const SECURITY = '/usr/bin/security';
 const OPENSSL = '/usr/bin/openssl';
 
-// `security` reports a missing keychain item with a "not be found" message on stderr.
+// `security` reports a missing keychain item on stderr: "... could not be found", or for a delete by hash
+// "Unable to delete certificate matching ...".
 // Single source of truth so the delete-identity paths classify it identically.
 function isNotFoundError(e: any): boolean {
-    return Boolean(e?.stderr?.includes("not be found"));
+    return /not be found|Unable to delete certificate matching/.test(e?.stderr ?? '');
 }
 
 class MacKeychainService implements IKeychain {

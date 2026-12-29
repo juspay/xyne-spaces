@@ -4,6 +4,11 @@ import { orgMemberNotificationEvent, type EventPayload } from '@xyne/spec';
 import { createRedisClient, getBaseRedisOptions, connectWithRetryForever } from './redisFactory';
 import { eventForWire, eventFromWire } from '@/framework/unreadableEvent';
 
+/** Revoked auth session ids, one entry per revocation; every pod reads it to close their sockets. */
+const AUTH_SESSIONS_REVOKED_STREAM = 'auth:revoked-sessions';
+// Approximate trim: a pod only needs the entries since its last read.
+const AUTH_SESSIONS_REVOKED_STREAM_MAXLEN = 10_000;
+
 export interface ChatMessage {
   messageId: string;
   conversationId: string;
@@ -33,6 +38,8 @@ export type OrgMemberEvent = EventPayload<typeof orgMemberNotificationEvent>;
 
 export interface PresenceEvent {
   userId: string;
+  /** The user's workspace; the event is only delivered to sockets of this workspace. */
+  workspaceId: string;
   status: 'ONLINE' | 'AWAY' | 'OFFLINE';
 }
 
@@ -78,12 +85,12 @@ export interface SdlcResourceChangedEvent {
   kind: string;
 }
 
-export type AgentDispatchRole = 'transcription' | 'voice-agent' | 'media';
-
 class RedisService {
   private redis: Redis | null = null;
   private publisher: Redis | null = null;
   private subscriber: Redis | null = null;
+  // Blocking XREAD on the revoked-sessions stream; created by consumeAuthSessionsRevoked.
+  private revocationReader: Redis | null = null;
 
   // Track active subscriptions to prevent duplicate handlers
   private activeSubscriptions = new Set<string>();
@@ -134,8 +141,73 @@ class RedisService {
     });
   }
 
+  /**
+   * Record that these auth sessions were revoked, for every backend pod to close their open
+   * sockets. A stream rather than pub/sub: a pod whose reader was reconnecting resumes from the
+   * last entry it read instead of losing the ones in between.
+   */
+  async publishAuthSessionsRevoked(sessionIds: string[]): Promise<void> {
+    if (!this.redis) throw new Error('Redis not initialized');
+    if (sessionIds.length === 0) return;
+    await this.redis.xadd(
+      AUTH_SESSIONS_REVOKED_STREAM,
+      'MAXLEN',
+      '~',
+      String(AUTH_SESSIONS_REVOKED_STREAM_MAXLEN),
+      '*',
+      'sids',
+      JSON.stringify(sessionIds),
+    );
+  }
+
+  /**
+   * Read every revoked-sessions entry on its own connection (XREAD blocks it) and hand the sids
+   * to `callback`. No consumer group: each pod reads every entry, since each holds its own
+   * sockets. Starts after the newest entry; older revocations are refused at the handshake.
+   */
+  async consumeAuthSessionsRevoked(callback: (sessionIds: string[]) => void): Promise<void> {
+    if (this.revocationReader) return;
+    const reader = createRedisClient('auth-revocations');
+    this.revocationReader = reader;
+    await connectWithRetryForever(reader, 'auth-revocations');
+
+    let lastId: string | null = null;
+    while (this.revocationReader === reader) {
+      try {
+        if (lastId === null) {
+          const [newest] = await reader.xrevrange(AUTH_SESSIONS_REVOKED_STREAM, '+', '-', 'COUNT', 1);
+          lastId = newest?.[0] ?? '0-0';
+        }
+        const result: [stream: string, entries: [id: string, fields: string[]][]][] | null = await reader.xread('COUNT', 100, 'BLOCK', 10_000, 'STREAMS', AUTH_SESSIONS_REVOKED_STREAM, lastId);
+        for (const [, entries] of result ?? []) {
+          for (const [id, fields] of entries) {
+            lastId = id;
+            const raw = fields[fields.indexOf('sids') + 1];
+            try {
+              const sessionIds: unknown = JSON.parse(raw ?? '[]');
+              if (Array.isArray(sessionIds)) callback(sessionIds.filter((sid): sid is string => typeof sid === 'string'));
+            } catch {
+              logger.warn(`[redis:auth-revocations] Skipping malformed entry ${id}`);
+            }
+          }
+        }
+      } catch (error) {
+        if (this.revocationReader !== reader) break;
+        logger.error('[redis:auth-revocations] Read failed; retrying', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+    }
+  }
+
   async disconnect(): Promise<void> {
     try {
+      if (this.revocationReader) {
+        const reader = this.revocationReader;
+        this.revocationReader = null;
+        reader.disconnect();
+      }
       if (this.redis) await this.redis.disconnect();
       if (this.publisher) await this.publisher.disconnect();
       if (this.subscriber) await this.subscriber.disconnect();
@@ -269,22 +341,10 @@ class RedisService {
     return this.redis.get(`ozonetel:call-ticket:${workspaceId}:${callId}`);
   }
 
-  /**
-   * Every agent dispatch the backend creates, so /session only answers for real ones. `role` is
-   * whose key a service-issued call key is encrypted to: the transcription agent's, the voice
-   * agent's (Xyne Colleague), or the media service's (xyne-transcriber, which gets no key of its own).
-   * Written before the dispatch itself and kept longer, so a dispatch is never read without it.
-   */
-  async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number, role: AgentDispatchRole = 'transcription'): Promise<void> {
+  /** Every agent dispatch the backend creates, so /session only answers for real ones. */
+  async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number): Promise<void> {
     if (!this.redis) throw new Error('Redis not initialized');
-    if (role !== 'transcription') await this.redis.set(`agent-dispatch-role:${dispatchId}`, role, 'EX', ttlSeconds + 60);
     await this.redis.set(`agent-dispatch:${dispatchId}`, roomName, 'EX', ttlSeconds);
-  }
-
-  async agentDispatchRole(dispatchId: string): Promise<AgentDispatchRole> {
-    if (!this.redis) throw new Error('Redis not initialized');
-    const role = await this.redis.get(`agent-dispatch-role:${dispatchId}`);
-    return role === 'voice-agent' || role === 'media' ? role : 'transcription';
   }
 
   /**
@@ -611,6 +671,31 @@ class RedisService {
   private readonly LABEL_UNREAD_COUNTS_CHANNEL = 'global:label-unread-counts';
 
   private readonly SDLC_RESOURCE_CHANGED_CHANNEL = 'global:sdlc-resource-changed';
+
+  private readonly USER_DISCONNECT_CHANNEL = 'global:user-disconnect';
+
+  /**
+   * Ask every pod to close the sockets of users who were deactivated or removed. Socket rooms are
+   * per pod (no shared adapter), so each pod hears this and disconnects its own sockets; the
+   * reconnect then fails the handshake's leftAt/status check.
+   */
+  async broadcastUserDisconnect(userIds: string[]): Promise<void> {
+    if (!this.publisher) throw new Error('Redis publisher not initialized');
+    if (userIds.length === 0) return;
+    await this.publisher.publish(this.USER_DISCONNECT_CHANNEL, JSON.stringify({ userIds }));
+  }
+
+  async subscribeToUserDisconnect(callback: (event: { userIds: string[] }) => void): Promise<void> {
+    if (!this.subscriber) throw new Error('Redis subscriber not initialized');
+    const channel = this.USER_DISCONNECT_CHANNEL;
+    if (!this.subscriptionCallbacks.has(channel)) this.subscriptionCallbacks.set(channel, []);
+    this.subscriptionCallbacks.get(channel)!.push(callback);
+    this.setupGlobalMessageHandler();
+    if (!this.activeSubscriptions.has(channel)) {
+      await this.subscriber.subscribe(channel);
+      this.activeSubscriptions.add(channel);
+    }
+  }
 
   /** Room membership is per pod, like label-unread counts, so every pod hears it and emits locally. */
   async broadcastSdlcResourceChanged(event: SdlcResourceChangedEvent): Promise<void> {

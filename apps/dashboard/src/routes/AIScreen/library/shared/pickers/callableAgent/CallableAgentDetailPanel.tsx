@@ -59,9 +59,8 @@ function readSelection(config: Record<string, unknown> | undefined): Required<To
       : [];
   return {
     subagents: read('subagents'),
-    direct: read('direct'),
+    direct: read('direct').filter(key => !key.startsWith('gateway:')),
     custom: read('custom'),
-    gateway: read('gateway'),
   };
 }
 

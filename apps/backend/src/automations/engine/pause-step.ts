@@ -22,16 +22,22 @@ export interface PauseBranchSegment {
 export class PauseStep extends Error {
   readonly externalRef: string | undefined;
   readonly statePatch: Record<string, unknown> | undefined;
+  /**
+   * Starts what the step waits for. The executor runs it once the step is saved as waiting, so an
+   * answer always finds a waiting step. If it throws, the step and the run fail.
+   */
+  readonly start: (() => Promise<unknown>) | undefined;
   readonly branchPath: PauseBranchSegment[] = [];
 
   constructor(
     reason: string,
-    options?: { externalRef?: string; statePatch?: Record<string, unknown> },
+    options?: { externalRef?: string; statePatch?: Record<string, unknown>; start?: () => Promise<unknown> },
   ) {
     super(`Step paused: ${reason}`);
     this.name = 'PauseStep';
     this.externalRef = options?.externalRef;
     this.statePatch = options?.statePatch;
+    this.start = options?.start;
   }
 
   static is(err: unknown): err is PauseStep {

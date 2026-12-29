@@ -356,7 +356,7 @@ xyne-spaces/
 │   ├── public-web/         Public marketing site
 │   ├── site/               Documentation site
 │   ├── xyne-claw/          Agent runtime — the sandbox
-│   └── xyne-claw-auth/     Identity, credential store, MCP gateway
+│   └── xyne-claw-auth/     Identity, credential store, MCP connectors
 ├── packages/
 │   ├── shared/             Zero schema, query ACLs, shared types
 │   ├── framework/          Agentic framework library
@@ -406,7 +406,6 @@ service. Start at [deployment/README.md](deployment/README.md), then follow the
 | [AI providers](docs/setup/ai-providers.md) | Configuring model access |
 | [Troubleshooting](docs/setup/troubleshooting.md) | When setup goes wrong |
 | [API reference](API_DOCUMENTATION.md) | REST API documentation |
-| [MCP Gateway integration](apps/xyne-claw-auth/docs/mcp-gateway-integration.md) | Claw Auth MCP gateway integration guide |
 
 ---
 

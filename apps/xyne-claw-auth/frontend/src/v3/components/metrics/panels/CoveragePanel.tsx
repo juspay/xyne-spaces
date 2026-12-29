@@ -44,13 +44,11 @@ const GRANT_KIND: Record<string, string> = {
   subagents: "subagent",
   direct: "direct",
   custom: "custom tool",
-  gateway: "gateway",
 };
 
 const KIND_GROUP: Record<string, string> = {
   subagents: "Subagents",
   custom: "Custom tools",
-  gateway: "Gateways",
 };
 
 export function CoveragePanel({ scope }: PanelProps): ReactElement {

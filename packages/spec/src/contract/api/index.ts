@@ -19,6 +19,7 @@ import { channels } from './channels/index.js';
 import { conversations } from './conversations/index.js';
 import { dailyBrief } from './daily-brief/index.js';
 import { health } from './health/index.js';
+import { connectApprovals } from './connect-approvals/index.js';
 import { lotusConfig } from './lotus-config/index.js';
 import { activity } from './activity/index.js';
 import { bots } from './bots/index.js';
@@ -88,8 +89,6 @@ import { internal } from './internal/index.js';
 import { webhooks } from './webhooks/index.js';
 import { livekit } from './livekit/index.js';
 import { automationWebhooks } from './automation-webhooks/index.js';
-import { sam } from './sam/index.js';
-import { recordingTemplate } from './recording-template/index.js';
 import { joinRequests } from './join-requests/index.js';
 import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
@@ -120,6 +119,7 @@ export const api = route('', {
   conversations,
   dailyBrief,
   health,
+  connectApprovals,
   lotusConfig,
   activity,
   bots,
@@ -189,8 +189,6 @@ export const api = route('', {
   webhooks,
   livekit,
   automationWebhooks,
-  sam,
-  recordingTemplate,
   joinRequests,
   community,
   ysweet,
@@ -280,6 +278,7 @@ export const auth = defineAuth(api, {
     agentCancel: 'session',
   },
   dailyBrief: 'session',
+  connectApprovals: 'session',
   health: {
     details: 'session',
     health: 'public',
@@ -413,7 +412,6 @@ export const auth = defineAuth(api, {
       connectWorkspace: 'session',
       connectWorkspaceInit: 'session',
       seedSyncCursors: 'session',
-      migrateToSharedSub: 'session',
     },
     microsoft: {
       callback: 'public',
@@ -547,6 +545,7 @@ export const auth = defineAuth(api, {
     items: 'session',
     search: 'session',
     upload: 'session',
+    uploadToBrain: 'session',
     uploadDriveLink: 'session',
     driveImportStatus: 'session',
   },
@@ -609,7 +608,7 @@ export const auth = defineAuth(api, {
     update: 'session',
     delete: 'session',
   },
-  vespaSearch: { claw: 'app', search: 'session', intent: 'session', schema: 'session' },
+  vespaSearch: { claw: 'app', brainLink: 'session', search: 'session', intent: 'session', schema: 'session' },
   sdlc: 'session',
   canvas: {
     claw: 'app',
@@ -639,13 +638,6 @@ export const auth = defineAuth(api, {
   automationWebhooks: {
     trigger: 'public',
   },
-  sam: 'sam-service',
-  // Egress's LiveKit recorder token, checked by the controller.
-  recordingTemplate: {
-    egressCallKey: 'public',
-    egressStorageKey: 'public',
-    recorderEnded: 'public',
-  },
   // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
   joinRequests: {
     list: 'session',
@@ -669,12 +661,16 @@ export const auth = defineAuth(api, {
   // @xyne/workflow-sdk's routes: the dashboard's session, except the providers' webhooks (no login;
   // the package checks each webhook's own signature over the raw body).
   workflowsV2: {
+    // Claw's tools: its user door, or a Claw agent's own token (the controllers' access check refuses any other app).
+    claw: 'app',
     workflows: 'session',
     executions: 'session',
     analytics: 'session',
     schema: 'session',
     credentials: 'session',
+    maintenance: 'session',
     webhooks: { handshake: 'public', receive: 'public' },
+    sharing: 'session',
   },
   clawAgents: {
     appToken: 'claw-service',
@@ -682,10 +678,13 @@ export const auth = defineAuth(api, {
     user: 'claw-service',
     groups: 'claw-service',
     passkeyVouch: 'session',
-    clawUserBinding: 'session',
+    webOrigin: 'session',
+    clawUserBinding: 'claw-session',
+    botNote: 'claw-session',
+    shareCollections: 'claw-session',
   },
   internal: {
-    // Each controller's access check is the login: INTERNAL_S2S_KEY (s2sKey) or claw-auth's service assertion (clawService).
+    // Each controller's access check is the login: claw-auth's service assertion (clawService).
     sdlc: {
       agent: {
         repositoryContext: 'public',
@@ -693,32 +692,16 @@ export const auth = defineAuth(api, {
         hubSkill: 'public',
         registered: 'public',
       },
-      artifactVersions: {
-        currentList: 'public',
-        currentRead: 'public',
-        list: 'public',
-      },
-      vcs: {
-        pullRequests: 'public',
-      },
-      wiki: {
-        pagesList: 'public',
-        pagesWrite: 'public',
-      },
     },
-    // claw-auth's service assertion: the controllers' access check (clawService).
-    canvas: { read: 'public', update: 'public', content: 'public', write: 'public' },
     transitProxy: {
       verifyToken: 'app',
       // Checks the proxy header itself; infra lets only the proxies reach it.
       clientManifest: 'public',
     },
-    // The controllers' access checks: claw-auth's service assertion (clawService), or ENC_S2S_KEY for
-    // the transit key routes.
-    postAsUser: 'public',
-    reactAsUser: 'public',
-    getOrCreateDm: 'public',
+    // The controllers' access checks: claw-auth's service assertion (clawService), or the encryption
+    // service's (encryptionService) for the transit key routes.
     twinReplyDraft: 'public',
+    clawCanvasKey: 'public',
     conversationAccess: 'public',
     autodraftCallback: 'public',
     deskReportCallback: 'public',
@@ -726,8 +709,28 @@ export const auth = defineAuth(api, {
     automationClawCallback: 'public',
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
+    brainBuildEnded: 'public',
+    brainRetryGivenUp: 'public',
     clawUserProfile: 'public',
     deadTransitKeyOwners: 'public',
     transitKeyOwnerInWorkspace: 'public',
   },
 });
+
+/**
+ * The `session` routes claw-auth may also call for a signed-in user, with its service assertion
+ * and that user's Claw session token (the backend's claw/sessionToken.ts). A route not here
+ * refuses the token.
+ */
+export const clawSessionRoutes = [
+  api.auth.me,
+  api.collections.accessible,
+  api.sdlc.listRepositoryContexts,
+  api.sdlc.channelContext,
+  api.sdlc.repositoryContext,
+  api.appManagement.create,
+  api.appManagement.permissions.list,
+  api.appManagement.permissions.set,
+  api.appManagement.install,
+  api.appManagement.uploadPicture,
+] as const;

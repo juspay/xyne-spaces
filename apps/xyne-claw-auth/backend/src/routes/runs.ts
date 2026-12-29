@@ -6,36 +6,26 @@ import { getRequesterId, getOrgId, getAgentEditAccess, isAgentAdmin, requireRequ
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
-import { requireAgentRun } from "../middleware/require-auth.js";
+import { requireAgentRun, verifiedUser } from "../middleware/require-auth.js";
+import { revealForDelivery } from "../lib/reveal-answer.js";
+import { citationTokensOf } from "../lib/data-plane.js";
 import { renderClaudeCodeJsonl, renderMarkdown, renderClaudeProjectZip, type SessionExportRun } from "../lib/session-export.js";
 import { prisma } from "../db.js";
-import { spacesAppFetch } from "../lib/spaces-api.js";
-import { getDmChannelForUserAndAgent } from "../lib/spaces-db.js";
-import { gcsService } from "../services/storageService.js";
 import { withoutRunText } from "../lib/metric-sessions.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
-import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { guard } from "../acl/guard.js";
 import { addGrant, principalOf, type Principal } from "../acl/principal.js";
 import { edit, exportOf, see } from "../acl/policies/agent.js";
 import { agentView, orgView, own } from "../acl/policies/agent-run.js";
 import { read } from "../acl/policies/conversation.js";
-import { channel } from "../acl/policies/spaces-target.js";
 const log = createLogger("runs");
+const SEALED_IN_CLAW = "[sealed: open in Claw]";
 
 const router = Router();
 /** Routes a running agent calls for its user; mounted under /internal/runs. */
 const internalRouter = Router();
-
-function truncateForShare(value: string, maxChars: number, note: string): string {
-  return value.length <= maxChars ? value : `${value.slice(0, maxChars)}\n\n_${note}_`;
-}
-
-function quoteMarkdown(value: string): string {
-  return value.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
-}
 
 /**
  * Run text is the run's own person's: other users' rows in a listing keep metadata only. An
@@ -80,7 +70,7 @@ router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res:
       ...(conversationId ? { conversationId } : {}),
       limit,
     });
-    ok(res, ownTextOnly(allRuns, aliases).map(withChatLink));
+    ok(res, (await agentRunRepository.withOpenScope(ownTextOnly(allRuns, aliases))).map(withChatLink));
     return;
   }
 
@@ -92,7 +82,7 @@ router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res:
     ...(agentSlug ? { agentSlug } : {}),
     limit,
   });
-  ok(res, runs.map(withChatLink));
+  ok(res, (await agentRunRepository.withOpenScope(runs)).map(withChatLink));
 }));
 
 // GET /runs/light — minimal-payload variant for the v3 home page.
@@ -130,47 +120,6 @@ router.get("/light", guard({ who: ["user"] }), asyncHandler(async (req: Request,
   ok(res, runs.map(withChatLink));
 }));
 
-// GET /runs/search — content search over the requester's OWN runs.
-//
-// Case-insensitive substring match on the task text ("find the session where
-// I asked the architect to create memory" → one call instead of paging
-// /runs/light and grepping spill files). Scoped hard to the authenticated
-// user — searching other users' runs is deliberately not offered here.
-//
-// Query params:
-//   - q: required search text (min 2 chars)
-//   - agentSlug: optional agent filter
-//   - limit: 1-50, defaults 20
-//
-// Each row is the light projection plus a `snippet`: ±120 chars of task text
-// around the first match, so the client can show WHY it matched without
-// shipping multi-KB task bodies.
-//
-// Must be declared BEFORE /:sessionId so the literal path takes precedence.
-router.get("/search", guard({ who: ["user"] }), asyncHandler(async (req: Request, res: Response) => {
-  requireRequester(req);
-  const q = typeof req.query["q"] === "string" ? req.query["q"].trim() : "";
-  if (q.length < 2) throw badRequest("q (min 2 chars) is required");
-  const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"] : undefined;
-  const limit = typeof req.query["limit"] === "string"
-    ? Math.min(Math.max(parseInt(req.query["limit"], 10) || 20, 1), 50)
-    : 20;
-  const rows = await agentRunRepository.searchByUser(getRequesterAliases(req), q, {
-    ...(agentSlug ? { agentSlug } : {}),
-    limit,
-  });
-  const data = rows.map(({ task, ...rest }) => {
-    const at = task.toLowerCase().indexOf(q.toLowerCase());
-    const start = Math.max(0, at - 120);
-    const end = Math.min(task.length, at + q.length + 120);
-    return {
-      ...rest,
-      snippet: `${start > 0 ? "…" : ""}${task.slice(start, end)}${end < task.length ? "…" : ""}`,
-    };
-  });
-  ok(res, data);
-}));
-
 const RUN_PAGED_DAY_MS = 24 * 60 * 60 * 1000;
 const RUN_PAGED_STATUSES = ["running", "completed", "failed", "cancelled"];
 
@@ -206,8 +155,8 @@ function parseRunWindowParam(raw: unknown, fallbackMs: number, name: string): Da
 //
 // One endpoint, two surfaces: the agent Activity tab (scope=all + agentSlug)
 // and the admin cross-agent Runs page (scope=all, no agentSlug), plus any
-// user's own history (scope=own, the default). Purely ADDITIVE — GET /runs,
-// /runs/light and /runs/search keep their existing shapes, so ChatPageV3's
+// user's own history (scope=own, the default). Purely ADDITIVE — GET /runs
+// and /runs/light keep their existing shapes, so ChatPageV3's
 // listRuns is unaffected.
 //
 // Response is FLAT: ok(res, rows, extra) puts `total`/`limit`/`offset` as
@@ -279,7 +228,7 @@ router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request,
 
   // R1 (scope=own) needs nothing further — the repository hard-scopes the
   // where clause to requesterId and adds no orgId predicate, matching
-  // listByUser / listByUserLight / searchByUser.
+  // listByUser / listByUserLight.
   let orgId: string | undefined;
   // Hoisted out of the R2 branch because listPagedFacets needs it: only an
   // admin's grant spans every agent, so only an admin may have `agentSlug`
@@ -349,7 +298,7 @@ router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request,
     agentRunRepository.listPaged(filter, { limit, offset }),
     wantFacets ? agentRunRepository.listPagedFacets(filter) : Promise.resolve(null),
   ]);
-  ok(res, ownTextOnly(page.rows, filter.requesterIds).map(withChatLink), { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
+  ok(res, (await agentRunRepository.withOpenScope(ownTextOnly(page.rows, filter.requesterIds))).map(withChatLink), { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
 }));
 
 // GET /internal/runs/by-agent/:slug — cross-user run history for one agent.
@@ -487,33 +436,19 @@ router.get("/session/export", guard({ who: ["user"], query: { conversationId: re
         res.status(404).json({ success: false, error: "Agent not found" });
         return;
       }
+      // Prompt and skill bodies are sealed (G4): claw-auth can't put them in a zip.
       const skills = (agentRow.skills ?? []).map((as) => ({
         slug: as.skill.slug,
         name: as.skill.name,
         description: as.skill.description ?? "",
-        content: as.skill.content ?? "",
-        // Ship the skill's bundled files (scripts/, assets, …) too. Without
-        // this the SKILL.md loaded but its `scripts/` folder was silently
-        // dropped on the top-level /run path — only the subagent/callable
-        // resolvers included files — so a skill that shells out to its own
-        // scripts appeared "loaded" but its scripts never materialized in the
-        // session. Mirrors subagent-resolver.ts.
-        ...((as.skill.files?.length ?? 0) > 0
-          ? {
-              files: as.skill.files.map((f) => ({
-                relativePath: f.relativePath,
-                content: f.content,
-                contentType: f.contentType ?? undefined,
-              })),
-            }
-          : {}),
+        content: SEALED_IN_CLAW,
       }));
       const zipBuffer = await renderClaudeProjectZip({
         agent: {
           slug: agentRow.slug,
           name: agentRow.name,
           description: agentRow.description ?? "",
-          systemPrompt: agentRow.systemPrompt ?? "",
+          systemPrompt: SEALED_IN_CLAW,
         },
         skills,
         runs: exportRuns,
@@ -554,145 +489,21 @@ router.get("/:sessionId", guard({ who: ["user"], params: { sessionId: own } }), 
       res.status(403).json({ success: false, error: "Forbidden" });
       return;
     }
-    res.json({ success: true, data: withChatLink(run) });
-  } catch (err) {
-    log.error("[runs] get error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
-  }
-});
-
-// POST /runs/:sessionId/share — promote an offline CLI session into Spaces.
-router.post("/:sessionId/share", guard({ who: ["user"], params: { sessionId: own }, body: { channelId: channel } }), async (req: Request<{ sessionId: string }>, res: Response) => {
-  const { sessionId } = req.params;
-  try {
-    const requesterId = getRequesterId(req);
-    if (!requesterId) {
-      res.status(401).json({ success: false, error: "Unauthorized" });
-      return;
-    }
-
-    const run = await prisma.agentRun.findUnique({ where: { sessionId } });
-    if (!run) {
-      res.status(404).json({ success: false, error: "Run not found" });
-      return;
-    }
-    if (!matchesAuthenticatedUserId(req, run.userId)) {
-      res.status(403).json({ success: false, error: "Forbidden" });
-      return;
-    }
-
-    const body = (req.body ?? {}) as { channelId?: unknown; deliverTo?: unknown };
-    const channelId = typeof body.channelId === "string" && body.channelId.trim()
-      ? body.channelId.trim()
-      : undefined;
-    const deliverTo = body.deliverTo;
-    if (!channelId && deliverTo !== "dm") {
-      res.status(400).json({ success: false, error: "channelId or deliverTo='dm' is required" });
-      return;
-    }
-    if (deliverTo !== undefined && deliverTo !== "dm") {
-      res.status(400).json({ success: false, error: "deliverTo must be 'dm'" });
-      return;
-    }
-
-    const agent = await prisma.agent.findUnique({
-      where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
-      select: {
-        id: true,
-        name: true,
-        spacesAppId: true,
-      },
-    });
-    // The run carries no Spaces workspace: post in the agent's only workspace.
-    const bot: BotRef | null = agent ? { clawAgentId: agent.id, workspaceId: null } : null;
-    const botAuth = bot ? await getAgentBotAuth(bot.clawAgentId, bot.workspaceId) : null;
-    if (!agent || !bot || !botAuth || !agent.spacesAppId) {
-      res.status(409).json({
-        success: false,
-        error: `Agent "${run.agentSlug}" is not added to a single Xyne Spaces workspace`,
-      });
-      return;
-    }
-
-    let targetChannelId = channelId;
-    if (!targetChannelId && deliverTo === "dm") {
-      targetChannelId = await getDmChannelForUserAndAgent(requesterId, agent.id) ?? undefined;
-      if (!targetChannelId) {
-        res.status(409).json({
-          success: false,
-          error: `Could not resolve an existing Xyne Spaces DM with agent "${run.agentSlug}"`,
-        });
+    const data = (await agentRunRepository.withOpenScope([run])).map(withChatLink)[0]!;
+    // Spaces (by its delegation token) can't open markers: its answer is revealed in memory.
+    if (verifiedUser(req)?.via === "delegation" && data.result) {
+      try {
+        data.result = (await revealForDelivery(run.sessionId, { result: data.result, citationTokens: citationTokensOf(run.metadata) })).result;
+      } catch (err) {
+        // Not the marker: Spaces would take it as the answer. A 503 has it poll again.
+        log.warn(`[runs] answer reveal failed for sessionId=${run.sessionId}:`, errMsg(err));
+        res.status(503).json({ success: false, error: "try again" });
         return;
       }
     }
-
-    const result = truncateForShare(run.result ?? "(Session completed with no result.)", 4_000, "Result truncated for sharing");
-    const originalTask = truncateForShare(run.task, 500, "Original task truncated");
-    const markdownText = [
-      `Continuing a session started offline with ${agent.name}`,
-      result,
-      quoteMarkdown(`Original task\n${originalTask}`),
-    ].join("\n\n");
-
-    const postResult = (await spacesAppFetch("/chat/postMessage", {
-      channelId: targetChannelId,
-      markdownText,
-      userId: botAuth.botUserId,
-      metadata: { contentFormat: "markdown" },
-    }, bot)) as { conversationId?: string; messageId?: string };
-    const newConversationId = postResult.conversationId;
-    const messageId = postResult.messageId;
-    if (!newConversationId || !messageId) {
-      throw new Error("Spaces postMessage response did not include conversationId and messageId");
-    }
-
-    let continuity = false;
-    if (!run.conversationId) {
-      log.warn(`[runs/share] no source conversation sessionId=${sessionId} agent=${run.agentSlug}`);
-    } else {
-      const sourcePrefix = `claw-sessions/${run.conversationId}_${run.agentSlug}/`;
-      const destinationPrefix = `claw-sessions/${newConversationId}_${run.agentSlug}/`;
-      try {
-        const sourceObjects = (await gcsService.listFiles(sourcePrefix)).filter((name) => {
-          const relativePath = name.slice(sourcePrefix.length);
-          return relativePath.length > 0 && !relativePath.startsWith("debug/");
-        });
-        if (sourceObjects.length === 0) {
-          log.warn(`[runs/share] session archive missing sessionId=${sessionId} source=${sourcePrefix}`);
-        } else {
-          for (const sourceObject of sourceObjects) {
-            const relativePath = sourceObject.slice(sourcePrefix.length);
-            const content = await gcsService.getFileBuffer(sourceObject);
-            const metadata = await gcsService.getMetadata(sourceObject);
-            await gcsService.uploadFile(
-              content,
-              `${destinationPrefix}${relativePath}`,
-              metadata.contentType ?? "application/octet-stream",
-            );
-          }
-          continuity = true;
-        }
-      } catch (err) {
-        log.warn(
-          `[runs/share] continuity copy failed sessionId=${sessionId} agent=${run.agentSlug}: ${errMsg(err)}`,
-        );
-      }
-    }
-
-    log.info(
-      `[runs/share] shared sessionId=${sessionId} agent=${run.agentSlug} target=${deliverTo === "dm" && !channelId ? "dm:" : "channel:"}${targetChannelId} by-user=${requesterId} continuity=${continuity}`,
-    );
-    res.json({
-      success: true,
-      data: {
-        channelId: targetChannelId,
-        conversationId: newConversationId,
-        messageId,
-        continuity,
-      },
-    });
+    res.json({ success: true, data });
   } catch (err) {
-    log.error(`[runs/share] error sessionId=${sessionId}:`, err);
+    log.error("[runs] get error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
 });

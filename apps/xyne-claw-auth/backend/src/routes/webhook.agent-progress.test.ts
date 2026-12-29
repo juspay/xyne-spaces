@@ -102,17 +102,6 @@ describe("notice copy", () => {
    */
   const PICTOGRAPHIC = /["`]\s*[\u{1F300}-\u{1FAFF}]/u;
 
-  /**
-   * Emoji as DATA, not as voice. These do not write emoji INTO a sentence —
-   * the emoji IS the payload (the reaction the bot adds to a message, or a
-   * rendering of the reactions users left), so stripping them would delete a
-   * feature rather than tidy a string.
-   */
-  const EMOJI_IS_DATA = [
-    "surfaces/messaging/ack.ts",        // the ack reaction chosen per message
-    "surfaces/messaging/const.ts",      // the default ack reaction
-  ];
-
   /** The same emoji written as an escape — `"\u{1F6D1} Stopped"` — renders
    *  identically, so the guard has to read both spellings. */
   const ESCAPED = /["`]\s*\\u\{1F[0-9A-Fa-f]{3}\}/;
@@ -120,7 +109,6 @@ describe("notice copy", () => {
   it("opens no thread message with a decorative emoji", () => {
     const offenders = walk(SRC)
       .map((file) => file.slice(SRC.length + 1))
-      .filter((rel) => !EMOJI_IS_DATA.includes(rel))
       .filter((rel) => {
         const body = readFileSync(join(SRC, rel), "utf8");
         return PICTOGRAPHIC.test(body) || ESCAPED.test(body);

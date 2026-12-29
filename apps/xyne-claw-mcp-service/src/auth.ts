@@ -2,10 +2,11 @@
  * Verifies the `x-service-assertion` header: ES256, typ xyne-service+jwt, an
  * issuer from the configured callers, audience xyne-claw-mcp, a lifetime of at
  * most 120 s, the request's method and path, the sha256 of the body (`bh`), and
- * a jti not seen before by this process.
+ * a jti not used before (shared-state.ts).
  */
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { bodyHash, MCP_SERVICE_NAME } from "xyne-claw-shared/mcp/protocol";
+import { memoryClaimOnce, type ClaimOnce } from "./shared-state.js";
 
 export const SERVICE_ASSERTION_HEADER = "x-service-assertion";
 const SERVICE_ASSERTION_TYP = "xyne-service+jwt";
@@ -32,7 +33,9 @@ export type AssertionError =
   | "lifetime-too-long"
   | "not-bound-to-request"
   | "body-mismatch"
-  | "replay";
+  | "replay"
+  /** It can't be told whether the assertion was used: not the caller's fault, ask again. */
+  | "unavailable";
 
 /** `{"<kid>": "<SPKI PEM>"}` → P-256 public keys. Bad entries are dropped. */
 export function parsePublicKeys(raw: string | undefined): Map<string, KeyObject> {
@@ -79,10 +82,19 @@ export function callerKeysFromEnv(env: NodeJS.ProcessEnv = process.env): Map<str
   return out;
 }
 
-export class AssertionVerifier {
-  private readonly seen = new Map<string, number>();
+/** An assertion whose signature and claims hold, before its body was read. */
+export interface CheckedAssertion {
+  caller: string;
+  bodyHash: unknown;
+  jti: string;
+  exp: number;
+}
 
-  constructor(private readonly callers: Map<string, Map<string, KeyObject>>) {}
+export class AssertionVerifier {
+  constructor(
+    private readonly callers: Map<string, Map<string, KeyObject>>,
+    private readonly claimOnce: ClaimOnce = memoryClaimOnce(),
+  ) {}
 
   get configured(): boolean {
     return this.callers.size > 0;
@@ -92,11 +104,8 @@ export class AssertionVerifier {
     return [...this.callers.keys()];
   }
 
-  verify(
-    raw: unknown,
-    req: { method: string; path: string; body: Buffer | string },
-    now = Math.floor(Date.now() / 1000),
-  ): { caller: string } | AssertionError {
+  /** All that can be checked before the body is read. */
+  check(raw: unknown, req: { method: string; path: string }, now = Math.floor(Date.now() / 1000)): CheckedAssertion | AssertionError {
     if (typeof raw !== "string" || !raw.trim()) return "missing";
     const parts = raw.trim().split(".");
     if (parts.length !== 3 || !parts[2]) return "malformed";
@@ -126,21 +135,17 @@ export class AssertionVerifier {
     if (payload["htm"] !== req.method.toUpperCase() || payload["htu"] !== req.path.split("?")[0]) {
       return "not-bound-to-request";
     }
-    if (payload["bh"] !== bodyHash(req.body)) return "body-mismatch";
     const jti = payload["jti"];
     if (typeof jti !== "string" || !jti) return "malformed";
-    if (!this.claim(jti)) return "replay";
-    return { caller: iss };
+    return { caller: iss, bodyHash: payload["bh"], jti, exp };
   }
 
-  private claim(jti: string): boolean {
-    const nowMs = Date.now();
-    if (this.seen.size > 10_000) {
-      for (const [id, expiresAt] of this.seen) if (expiresAt <= nowMs) this.seen.delete(id);
-    }
-    const expiresAt = this.seen.get(jti);
-    if (expiresAt && expiresAt > nowMs) return false;
-    this.seen.set(jti, nowMs + JTI_TTL_MS);
-    return true;
+  /** Takes a checked assertion for its body, once. Null when it is taken. */
+  async take(assertion: CheckedAssertion, body: Buffer, now = Math.floor(Date.now() / 1000)): Promise<AssertionError | null> {
+    // Again: the body may have taken a while, and a used id is remembered only so long.
+    if (assertion.exp < now - CLOCK_SKEW_SECONDS) return "expired";
+    if (assertion.bodyHash !== bodyHash(body)) return "body-mismatch";
+    const claim = await this.claimOnce(assertion.jti, JTI_TTL_MS);
+    return claim === "fresh" ? null : claim;
   }
 }

@@ -8,7 +8,9 @@ import type {
   ProactivityDecisionView,
   XorCallView,
 } from '../../api/proactivityApi';
+import { hasAnyMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
 import { cn } from '../../utils/classNames';
+import { ClawSealedText } from '../../components/ClawDeviceApproval/ClawDeviceApproval';
 import {
   OUTCOMES as OUTCOME_WORDS,
   questionLabel,
@@ -833,7 +835,7 @@ const ToolCall = ({ tool }: { tool: ToolCallView }): ReactElement => {
           {toolName(tool.toolName)}
         </span>
         <span className='min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground'>
-          {argsLine(tool.args)}
+          {hasAnyMarker(tool.args) ? '' : argsLine(tool.args)}
         </span>
         <span className='shrink-0 text-[11px] tabular-nums text-muted-foreground/70'>
           {tool.isError ? 'failed' : tool.durationMs !== null ? seconds(tool.durationMs) : ''}
@@ -841,8 +843,10 @@ const ToolCall = ({ tool }: { tool: ToolCallView }): ReactElement => {
       </button>
       {open ? (
         <div className='space-y-1.5 px-3 pb-3'>
-          <Mono>{tool.args}</Mono>
-          <Mono>{tool.result}</Mono>
+          <ClawSealedText value={[tool.args, tool.result]}>
+            <Mono>{tool.args}</Mono>
+            <Mono>{tool.result}</Mono>
+          </ClawSealedText>
         </div>
       ) : null}
     </li>
@@ -878,9 +882,11 @@ const RunStep = ({
         <div>
           <p className='mb-1 text-xs font-medium text-muted-foreground'>What it wrote</p>
           {draft ? (
-            <p className='max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/50 px-3 py-2.5 text-[13px] text-foreground'>
-              {draft}
-            </p>
+            <ClawSealedText value={draft}>
+              <p className='max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/50 px-3 py-2.5 text-[13px] text-foreground'>
+                {draft}
+              </p>
+            </ClawSealedText>
           ) : run.result?.trim() ? (
             // Nothing readable, but something came back: show exactly what.
             <Mono>{run.result}</Mono>
@@ -900,7 +906,9 @@ const RunStep = ({
         </div>
       ) : null}
       <Reveal label={`prompt${run.model ? ` · ${run.model}` : ''}`}>
-        <Mono>{run.task}</Mono>
+        <ClawSealedText value={run.task}>
+          <Mono>{run.task}</Mono>
+        </ClawSealedText>
       </Reveal>
     </Step>
   );
@@ -953,7 +961,7 @@ const Outcome = ({ decision }: { decision: TraceDecision }): ReactElement | null
               : 'border border-dashed border-border text-muted-foreground',
           )}
         >
-          {reply}
+          <ClawSealedText value={reply}>{reply}</ClawSealedText>
         </div>
       ) : null}
     </li>

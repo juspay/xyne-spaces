@@ -7,8 +7,6 @@ const mocks = vi.hoisted(() => ({
   chatCreate: vi.fn(),
   handleRunCompletion: vi.fn(),
   deleteSession: vi.fn(),
-  spacesAppFetch: vi.fn(),
-  spacesAppFetchMultipart: vi.fn(),
   recordPending: vi.fn(),
   logInfo: vi.fn(),
   logWarn: vi.fn(),
@@ -22,11 +20,12 @@ vi.mock("../repositories/index.js", () => ({
 }));
 vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: mocks.handleRunCompletion }));
 vi.mock("../lib/session-context.js", () => ({ deleteSession: mocks.deleteSession }));
-vi.mock("../surfaces/spaces/client.js", () => ({
-  spacesAppFetch: mocks.spacesAppFetch,
-  spacesAppFetchMultipart: mocks.spacesAppFetchMultipart,
-}));
+vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "test" }) }));
 vi.mock("./twinResponseFeedback.js", () => ({ recordTwinApprovalPending: mocks.recordPending }));
+vi.mock("../lib/data-plane.js", () => ({
+  heldOwnerOfRun: async (row: { orgId: string; userId: string; conversationId: string }) => row,
+  sealHeld: async (_owner: unknown, texts: string[], reason: string) => texts.map((t) => (t ? `sealed:${reason}(${t})` : t)),
+}));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({
     info: mocks.logInfo,
@@ -38,7 +37,7 @@ vi.mock("../logger.js", () => ({
 
 import type { SessionContext } from "../lib/session-context.js";
 import {
-  handleTwinApprovalResult,
+  handleTwinApprovalResult as handleTwinResult,
   mergeInvocationsForCitations,
   twinOutcomeText,
   withTwinSuffix,
@@ -57,6 +56,9 @@ vi.mock("../lib/safe-fetch.js", async (importOriginal) => {
 });
 
 const DRAFT_URL_SUFFIX = "/api/internal/twin-reply-draft";
+/** A result whose stored and delivered copies are the same body. */
+const handleTwinApprovalResult = (ctx: SessionContext, payload: Parameters<typeof handleTwinResult>[1], sessionId: string) =>
+  handleTwinResult(ctx, payload, payload, sessionId);
 
 function makeCtx(over: Partial<SessionContext> = {}): SessionContext {
   return {
@@ -194,10 +196,6 @@ describe("handleTwinApprovalResult", () => {
     mocks.handleRunCompletion.mockResolvedValue(undefined);
     mocks.deleteSession.mockResolvedValue(undefined);
     mocks.recordPending.mockResolvedValue(undefined);
-    mocks.spacesAppFetch.mockImplementation(async (path: string) =>
-      path === "/channel/openDm" ? { channelId: "dm-1" } : { messageId: "posted-1" },
-    );
-    mocks.spacesAppFetchMultipart.mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -209,10 +207,9 @@ describe("handleTwinApprovalResult", () => {
       await handleTwinApprovalResult(makeCtx(), {}, "sess-1");
 
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(mocks.spacesAppFetch).not.toHaveBeenCalled();
       expect(mocks.recordPending).not.toHaveBeenCalled();
       expect(mocks.chatCreate).toHaveBeenCalledWith(
-        expect.objectContaining({ content: "_Stayed silent — not confident enough to reply._" }),
+        expect.objectContaining({ content: "sealed:held(_Stayed silent — not confident enough to reply._)" }),
       );
       expect(mocks.logInfo).toHaveBeenCalledWith(
         "[webhook/result] Digital Twin stayed silent — no twin_deliver delivery (fail-closed), session sess-1",
@@ -226,7 +223,7 @@ describe("handleTwinApprovalResult", () => {
 
       expect(fetchMock).not.toHaveBeenCalled();
       expect(mocks.chatCreate).toHaveBeenCalledWith(
-        expect.objectContaining({ content: "_Stayed silent — not confident enough to reply._" }),
+        expect.objectContaining({ content: "sealed:held(_Stayed silent — not confident enough to reply._)" }),
       );
       expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
     });
@@ -235,9 +232,8 @@ describe("handleTwinApprovalResult", () => {
       await handleTwinApprovalResult(makeCtx(), { twinDelivery: { action: "ignore" } }, "sess-1");
 
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(mocks.spacesAppFetch).not.toHaveBeenCalled();
       expect(mocks.recordPending).not.toHaveBeenCalled();
-      expect(mocks.chatCreate).toHaveBeenCalledWith(expect.objectContaining({ content: "_Chose not to reply to this._" }));
+      expect(mocks.chatCreate).toHaveBeenCalledWith(expect.objectContaining({ content: "sealed:held(_Chose not to reply to this._)" }));
       expect(mocks.logInfo).toHaveBeenCalledWith(
         "[webhook/result] Digital Twin chose to ignore — dropping, no DM/post, session sess-1",
       );
@@ -284,13 +280,13 @@ describe("handleTwinApprovalResult", () => {
         userId: "owner-1",
         orgId: "org-1",
         role: "assistant",
-        content: "on it",
+        content: "sealed:held(on it)",
         status: "completed",
         reasoning: "because",
       });
       expect(mocks.finalize).toHaveBeenCalledWith("sess-1", {
         status: "completed",
-        result: "on it",
+        result: "sealed:held(on it)",
         error: null,
         chatMessageId: "chat-msg-1",
         provider: "litellm",
@@ -303,6 +299,19 @@ describe("handleTwinApprovalResult", () => {
         fastMode: false,
       });
       expect(mocks.handleRunCompletion).toHaveBeenCalledWith("sess-1", "completed");
+    });
+
+    it("stores the run as it came and drafts from the delivered copy", async () => {
+      fetchMock.mockResolvedValue(okResponse());
+      const sealed = [{ toolCallId: "t1", citations: { sealedJson: "⟦ref:r_1⟧" } }];
+      await handleTwinResult(
+        makeCtx(),
+        { twinDelivery: { action: "reply", message: "on it" }, reasoning: "⟦ref:r_2⟧", toolInvocations: sealed },
+        { twinDelivery: { action: "reply", message: "on it" }, reasoning: "⟦ref:r_2⟧", toolInvocations: [{ toolCallId: "t1", citations: [] }] },
+        "sess-1",
+      );
+      expect(mocks.finalize).toHaveBeenCalledWith("sess-1", expect.objectContaining({ toolInvocations: sealed, reasoning: "⟦ref:r_2⟧" }));
+      expect(JSON.parse((fetchMock.mock.calls[0]?.[1] as { body: string }).body).message).toBe("on it");
     });
 
     it("omits the optional finalize fields the payload did not carry", async () => {
@@ -371,6 +380,13 @@ describe("handleTwinApprovalResult", () => {
   });
 
   describe("in-thread reply draft", () => {
+    it("names no sender when the context came from the run's row, which doesn't know who asked", async () => {
+      fetchMock.mockResolvedValue(okResponse());
+      await handleTwinApprovalResult(makeCtx({ fromRow: true, senderId: "owner-1" }), { twinDelivery: { action: "reply", message: "on it" } }, "sess-1");
+      const [, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+      expect(JSON.parse(init.body)).not.toHaveProperty("senderId");
+    });
+
     it("posts the draft to Spaces S2S, records the pending row and deletes the session", async () => {
       fetchMock.mockResolvedValue(okResponse());
 
@@ -403,7 +419,6 @@ describe("handleTwinApprovalResult", () => {
         spacesAppId: "app-1",
         sessionId: "sess-1",
       });
-      expect(mocks.spacesAppFetch).not.toHaveBeenCalled();
       expect(mocks.recordPending).toHaveBeenCalledTimes(1);
       expect(mocks.recordPending).toHaveBeenCalledWith({
         userId: "owner-1",
@@ -412,6 +427,7 @@ describe("handleTwinApprovalResult", () => {
         channelName: "general",
         sourceMessageId: "msg-1",
         incomingTask: "what is the ETA?",
+        agentSlug: "digital-twin",
         delivery: { action: "reply", message: "on it", reasoning: "because" },
       });
       expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
@@ -487,55 +503,7 @@ describe("handleTwinApprovalResult", () => {
       });
     });
 
-    it.each([401, 404])("falls back to the legacy approval DM when the draft endpoint answers %i", async (status) => {
-      fetchMock.mockResolvedValue(failResponse(status, "nope"));
-
-      await handleTwinApprovalResult(makeCtx(), { twinDelivery: { action: "reply", message: "on it" } }, "sess-1");
-
-      expect(mocks.logWarn).toHaveBeenCalledWith(
-        `[webhook/result] Twin reply-draft endpoint unavailable (${status}) — falling back to approval DM, session sess-1`,
-      );
-      expect(mocks.spacesAppFetch).toHaveBeenCalledWith(
-        "/channel/openDm",
-        { targetUserId: "owner-1", workspaceId: "ws-1" },
-        "app-token",
-      );
-      expect(mocks.spacesAppFetch).toHaveBeenCalledWith(
-        "/chat/postMessage",
-        expect.objectContaining({ channelId: "dm-1", userId: "app-user-1", flow: expect.anything() }),
-        "app-token",
-      );
-      expect(mocks.spacesAppFetchMultipart).not.toHaveBeenCalled();
-      expect(mocks.recordPending).toHaveBeenCalledTimes(1);
-      expect(mocks.logInfo).toHaveBeenCalledWith(
-        "[webhook/result] Digital Twin: sent approve/decline DM to owner-1 (asked by sender-1)",
-      );
-      expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
-      expect(mocks.deleteSession).toHaveBeenCalledWith("sess-1");
-    });
-
-    it("uploads callback attachments with the legacy DM card", async () => {
-      fetchMock.mockResolvedValue(failResponse(404));
-      const attachments = [{ fileName: "a.txt", mimeType: "text/plain", data: Buffer.from("hi").toString("base64") }];
-
-      await handleTwinApprovalResult(
-        makeCtx(),
-        { twinDelivery: { action: "reply", message: "on it" }, attachments },
-        "sess-1",
-      );
-
-      expect(mocks.spacesAppFetch).toHaveBeenCalledTimes(1); // openDm only
-      expect(mocks.spacesAppFetchMultipart).toHaveBeenCalledTimes(1);
-      const [path, form, token] = mocks.spacesAppFetchMultipart.mock.calls[0] as [string, FormData, string];
-      expect(path).toBe("/files/filesUpload");
-      expect(token).toBe("app-token");
-      expect(form.get("channelId")).toBe("dm-1");
-      expect(form.get("userId")).toBe("app-user-1");
-      expect(form.getAll("files")).toHaveLength(1);
-      expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
-    });
-
-    it("stays silent on any other draft failure: no DM, no pending row, session deleted once", async () => {
+    it("stays silent on a draft failure: no pending row, session deleted once", async () => {
       fetchMock.mockResolvedValue(failResponse(500, "boom"));
 
       await handleTwinApprovalResult(makeCtx(), { twinDelivery: { action: "reply", message: "on it" } }, "sess-1");
@@ -543,8 +511,6 @@ describe("handleTwinApprovalResult", () => {
       expect(mocks.logError).toHaveBeenCalledWith(
         "[webhook/result] Twin reply-draft create failed: 500 boom — staying silent, session sess-1",
       );
-      expect(mocks.spacesAppFetch).not.toHaveBeenCalled();
-      expect(mocks.spacesAppFetchMultipart).not.toHaveBeenCalled();
       expect(mocks.recordPending).not.toHaveBeenCalled();
       expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
       expect(mocks.deleteSession).toHaveBeenCalledWith("sess-1");
@@ -558,7 +524,6 @@ describe("handleTwinApprovalResult", () => {
       expect(mocks.logError).toHaveBeenCalledWith(
         "[webhook/result] Twin reply-draft create error: network down — staying silent, session sess-1",
       );
-      expect(mocks.spacesAppFetch).not.toHaveBeenCalled();
       expect(mocks.recordPending).not.toHaveBeenCalled();
       expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
     });

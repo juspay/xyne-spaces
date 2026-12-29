@@ -87,7 +87,7 @@ export interface DispatchRequest {
   spaces?: SpacesCall;
 }
 
-/** Where claw-auth serves the Spaces tools' host operations (`/canvas/read`, `/canvas/edit`, `/attachments/ingest`). */
+/** Where claw-auth serves the Spaces tools' host operations (`/attachments/ingest`). */
 export const SPACES_HOST_RELAY_PATH = "/claw/api/v1/internal/spaces-tools";
 /** Header carrying the host token claw-auth minted into the dispatch (`credentials.inline.hostToken`). */
 export const SPACES_HOST_TOKEN_HEADER = "x-claw-spaces-host-token";
@@ -96,7 +96,7 @@ export const SPACES_FACT_KEYS = ["id", "xyneId", "url", "kind", "count"] as cons
 export const SPACES_FACT_MAX_CHARS = 512;
 export type SpacesFacts = Partial<Record<(typeof SPACES_FACT_KEYS)[number], string>>;
 
-export const SPACES_HOST_OPS = ["canvas-read", "canvas-edit", "attachments-ingest"] as const;
+export const SPACES_HOST_OPS = ["attachments-ingest"] as const;
 export type SpacesHostOp = (typeof SPACES_HOST_OPS)[number];
 
 /**
@@ -145,8 +145,28 @@ export interface SpacesCall {
    * until it is recorded. Only when the dispatch carries a Claw user token.
    */
   sealed: Record<string, SpacesSealed>;
+  /** Encrypted downloads the data plane opened, by `download GET <url>`; sent again every round, never recorded. */
+  files?: Record<string, SpacesOpenedFile>;
   record: SpacesCallRecord;
 }
+
+export interface SpacesOpenedFile {
+  contentType: string;
+  /** Base64 plaintext. */
+  data: string;
+}
+
+/** A downloaded file container (`XEF1`) for the data plane to open. */
+export interface SpacesFileNeed {
+  /** `download GET <url>` */
+  id: string;
+  contentType: string;
+  /** Base64. */
+  container: string;
+}
+
+/** The most file bytes one Spaces call can have opened: base64, they still fit the MCP service's body limit beside the record. */
+export const SPACES_MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 /** A Claw user call as the data plane sealed it. */
 export interface SpacesSealed {
@@ -174,6 +194,7 @@ export interface SpacesNeeds {
   open: string[];
   seal: SpacesSealNeed[];
   door: boolean;
+  files?: SpacesFileNeed[];
   /** Only the entries added this round. */
   record: SpacesCallRecord;
 }
@@ -206,7 +227,7 @@ export interface ToolDescriptor {
   inputSchema: Record<string, unknown>;
 }
 
-export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-error" | "bad-request" | "unauthorized";
+export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-error" | "bad-request" | "unauthorized" | "unavailable";
 
 export type ServiceResponse<T> =
   | { ok: true; result: T }

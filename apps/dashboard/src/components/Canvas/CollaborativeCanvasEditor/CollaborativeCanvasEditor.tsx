@@ -47,7 +47,7 @@ import { useUserGroups } from '../../../hooks/useUserGroup';
 import { logger, Event } from '../../../utils/logger';
 import { useZero } from '../../../hooks/useZero';
 import type { ReadonlyJSONValue } from '@rocicorp/zero';
-import type { CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import { queries } from '../../../zero/queries';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useCanvasConnectId } from '../../../hooks/useCanvasConnectId';
@@ -418,7 +418,6 @@ export const CollaborativeCanvasEditor = forwardRef<
             mentionType: params.type,
             mentionId: params.id,
             blockId: params.blockId,
-            canvasTitle: title,
             slackUrl,
           })
           .catch(error => {
@@ -952,7 +951,6 @@ export const CollaborativeCanvasEditor = forwardRef<
             {isCommentsOpen && (
               <CanvasCommentsPanel
                 canvasId={canvasId}
-                canvasTitle={title}
                 channelId={channelId}
                 activeBlockId={activeCommentBlockId}
                 activeThreadId={activeCommentThreadId}
@@ -971,7 +969,6 @@ export const CollaborativeCanvasEditor = forwardRef<
           {inlineCommentThread && (
             <CanvasInlineCommentThread
               canvasId={canvasId}
-              canvasTitle={title}
               channelId={channelId}
               {...(inlineCommentThread.mode === 'thread' && {
                 thread: inlineCommentThread.thread,

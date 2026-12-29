@@ -9,6 +9,7 @@ import type { AutomationContext } from '../types/context';
 import { PauseStep } from '../engine/pause-step';
 import { automationContextStorage } from '../engine/automation-context-storage';
 import { OutputSchemaSchema, assertMatchesSchema } from '../engine/declared-schema';
+import { registerAgentRun } from '../services/agent-run-store';
 import { clawClient } from '../services/claw-client';
 import { parseAgentAttachments } from '../services/agent-attachment.service';
 import { config } from '@/config/env';
@@ -69,7 +70,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     const stepName = store.stepName ?? `step_${Math.max(0, Object.keys(context.steps).length - 1)}`;
 
     const sessionId = `${store.runId}:${stepName}`;
-    const callbackUrl = buildCallbackUrl(store.runId, stepName);
+    const callbackUrl = await buildCallbackUrl(store.runId, stepName);
 
     const agentSlug = cfg.agentSlug as string;
     // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
@@ -83,23 +84,25 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       `[RUN_AGENT] firing — executionId=${store.runId} stepName=${stepName} agentSlug=${agentSlug} sessionId=${sessionId} as the agent`,
     );
 
-    try {
-      await clawClient.runAgentForAutomation({
-        sessionId,
-        agentSlug,
-        workspaceId,
-        task: prompt,
-        callbackUrl,
-        ...(visibleContext ? visibleContext : {}),
-      });
-    } catch (err) {
-      logger.error(
-        `[RUN_AGENT] claw rejected the run — executionId=${store.runId} stepName=${stepName}:`,
-        err,
-      );
-      throw err;
-    }
-    throw new PauseStep(`waiting on claw agent ${agentSlug}`, { externalRef: sessionId });
+    const start = async (): Promise<void> => {
+      try {
+        await clawClient.runAgentForAutomation({
+          sessionId,
+          agentSlug,
+          workspaceId,
+          task: prompt,
+          callbackUrl,
+          ...(visibleContext ? visibleContext : {}),
+        });
+      } catch (err) {
+        logger.error(
+          `[RUN_AGENT] claw rejected the run — executionId=${store.runId} stepName=${stepName}:`,
+          err,
+        );
+        throw err;
+      }
+    };
+    throw new PauseStep(`waiting on claw agent ${agentSlug}`, { externalRef: sessionId, start });
   }
 
   async onResume(
@@ -181,30 +184,33 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       buildRetryPrompt(originalPrompt, validationError, cfg.outputSchema ?? {}),
       { workspaceId },
     );
-    const callbackUrl = buildCallbackUrl(store.runId, stepName);
+    const callbackUrl = await buildCallbackUrl(store.runId, stepName);
     const visibleContext = resolveVisibleConversationContext(context);
 
     logger.info(
       `[RUN_AGENT] retry ${nextRetry}/${maxRetries} firing — executionId=${store.runId} step=${stepName} sessionId=${retrySessionId}`,
     );
 
-    try {
-      await clawClient.runAgentForAutomation({
-        sessionId: retrySessionId,
-        agentSlug,
-        workspaceId,
-        task: retryPrompt,
-        callbackUrl,
-        ...(visibleContext ? visibleContext : {}),
-      });
-    } catch (err) {
-      throw new Error(
-        `[RUN_AGENT] retry runAgent failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    const start = async (): Promise<void> => {
+      try {
+        await clawClient.runAgentForAutomation({
+          sessionId: retrySessionId,
+          agentSlug,
+          workspaceId,
+          task: retryPrompt,
+          callbackUrl,
+          ...(visibleContext ? visibleContext : {}),
+        });
+      } catch (err) {
+        throw new Error(
+          `[RUN_AGENT] retry runAgent failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    };
 
     throw new PauseStep(`retrying claw agent ${agentSlug} (${nextRetry}/${maxRetries})`, {
       externalRef: retrySessionId,
+      start,
       statePatch: {
         agentRetryCount: nextRetry,
         lastValidationError: validationError,
@@ -236,8 +242,9 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
-function buildCallbackUrl(executionId: string, stepName: string): string {
-  return `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}/api/internal/automations/claw-callback/${encodeURIComponent(executionId)}/${encodeURIComponent(stepName)}`;
+/** Where claw sends this dispatch's result: a new URL each time, good for one result. */
+async function buildCallbackUrl(executionId: string, stepName: string): Promise<string> {
+  return `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}${await registerAgentRun(executionId, stepName)}`;
 }
 
 function deriveStepNameFromCtx(context: AutomationContext): string | null {

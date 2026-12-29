@@ -4,8 +4,7 @@
  *
  *  - handleTwinApprovalResult — outcome chat row, AgentRun finalize + run-recovery
  *    settle, then the ignore / silent / draft dispatch.
- *  - sendTwinReplyDraft       — owner-only in-thread reply draft (Spaces S2S), with
- *    a legacy approve/decline DM fallback (sendDigitalTwinApprovalDm).
+ *  - sendTwinReplyDraft       — owner-only in-thread reply draft (Spaces S2S).
  *  - withTwinSuffix           — the owner's signature/disclaimer, also used by the
  *    conversation-mode reply path in routes/webhook.ts.
  *
@@ -16,17 +15,17 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
 import { buildThreadCitationMeta } from "../lib/citations.js";
+import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
 import { reasoningWithCheck } from "../lib/twin-self-check.js";
-import { spacesInternalPost } from "../lib/twin-approval-delivery.js";
+import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 import { deleteSession, type SessionContext } from "../lib/session-context.js";
 import { createLogger } from "../logger.js";
 import { handleRunCompletion } from "../queue/run-recovery-worker.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields, type FinalizeRunInput } from "../repositories/agentRunRepository.js";
-import { spacesAppFetch, spacesAppFetchMultipart } from "../surfaces/spaces/client.js";
 import { recordTwinApprovalPending } from "./twinResponseFeedback.js";
-import { buildTwinApprovalFlow, isTwinDelivery, withSpacesAppId, type TwinDelivery } from "xyne-claw-shared";
-import { sealCard } from "../lib/card-signing.js";
+import { isTwinDelivery, type TwinDelivery } from "xyne-claw-shared";
 
 const clog = createLogger("webhook");
 
@@ -42,7 +41,6 @@ export interface TwinRunResult {
   tokenUsage?: FinalizeRunInput["tokenUsage"];
   latency?: FinalizeRunInput["latency"];
   fastMode?: boolean;
-  attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
 }
 
 /** Union invocation lists (payload + persisted run) deduped by toolCallId,
@@ -99,6 +97,7 @@ function recordPending(ctx: SessionContext, delivery: TwinDelivery): void {
     channelName: ctx.channelName,
     ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
     incomingTask: ctx.task,
+    ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
     delivery,
   });
 }
@@ -115,77 +114,8 @@ export function twinOutcomeText(delivery: TwinDelivery | undefined): string {
 }
 
 /**
- * LEGACY delivery path (pre-XYNE-17815): post the Twin's proposal as an
- * approve/decline card in a DM with the owner — with attachments when present.
- * Kept ONLY as the fallback for Spaces backends that don't yet serve
- * /api/internal/twin-reply-draft — see sendTwinReplyDraft. Delete once every
- * environment runs the in-thread draft. Nothing is posted to the originating
- * thread; deletes the session on completion.
- * The signature suffix is already applied by the caller, so the original
- * inline suffix block was removed on restore (it would double-append).
- */
-async function sendDigitalTwinApprovalDm(
-  ctx: SessionContext,
-  delivery: TwinDelivery,
-  attachments: Array<{ fileName: string; mimeType: string; data: string }> | undefined,
-  sessionId: string,
-): Promise<void> {
-  const token = ctx.bot;
-
-  // workspaceId required by prod openDm schema. Empty fallback only to satisfy
-  // types — the earlier USER_MENTIONED gate already rejected runs where we
-  // couldn't resolve the workspaceId, so this should always have a real value.
-  const dmResult = (await spacesAppFetch("/channel/openDm", {
-    targetUserId: ctx.mentionedUserId,
-    workspaceId: ctx.workspaceId ?? "",
-  }, token)) as { channelId: string };
-
-  // Signed over its delivery fields: the approve click posts exactly where this card says (flow-action.ts).
-  const twinFlow = sealCard(withSpacesAppId(buildTwinApprovalFlow({
-    delivery: delivery,
-    ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
-    targetChannelId: ctx.channelId,
-    targetConversationId: ctx.conversationId,
-    mentionedUserId: ctx.mentionedUserId,
-    workspaceId: ctx.workspaceId ?? "",
-    senderId: ctx.senderId,
-    senderName: ctx.senderName,
-    channelName: ctx.channelName,
-    task: ctx.task,
-    ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
-    dmChannelId: dmResult.channelId,
-    spacesBaseUrl: CONFIG.spacesAppUrl,
-  }), ctx.spacesAppId));
-
-  if (attachments?.length) {
-    const form = new FormData();
-    for (const att of attachments) {
-      const buffer = Buffer.from(att.data, "base64");
-      const blob = new Blob([buffer], { type: att.mimeType });
-      form.append("files", blob, att.fileName);
-    }
-    form.append("channelId", dmResult.channelId);
-    form.append("userId", ctx.spacesAppUserId);
-    form.append("flow", JSON.stringify(twinFlow));
-
-    await spacesAppFetchMultipart("/files/filesUpload", form, token);
-  } else {
-    await spacesAppFetch("/chat/postMessage", {
-      channelId: dmResult.channelId,
-      flow: twinFlow,
-      userId: ctx.spacesAppUserId,
-    }, token);
-  }
-
-  recordPending(ctx, delivery);
-
-  clog.info(`[webhook/result] Digital Twin: sent approve/decline DM to ${ctx.mentionedUserId} (asked by ${ctx.senderId})`);
-  await deleteSession(sessionId);
-}
-
-/**
- * Deliver the Twin's structured proposal as an OWNER-ONLY in-thread reply draft
- * (replaces the old approval DM card). Bakes citation metadata from the Twin's
+ * Deliver the Twin's structured proposal as an OWNER-ONLY in-thread reply draft.
+ * Bakes citation metadata from the Twin's
  * private `reasoning` (its `[clf-…#n]` tokens reference the Spaces tools it
  * searched) so the "Why?" panel can render clickable source chips, then creates
  * the draft in Spaces (Redis, owner-partitioned) via S2S. Fail-CLOSED: any
@@ -197,8 +127,6 @@ async function sendTwinReplyDraft(
   delivery: TwinDelivery,
   toolInvocations: unknown,
   sessionId: string,
-  /** Callback attachments — only used by the legacy approval-DM fallback. */
-  attachments?: Array<{ fileName: string; mimeType: string; data: string }> | undefined,
 ): Promise<void> {
   // Apply the user's configured Twin signature/disclaimer to the REPLY body (not
   // to a react-only delivery). Deterministic server-side append.
@@ -252,7 +180,8 @@ async function sendTwinReplyDraft(
     ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
     mentionedUserId: ctx.mentionedUserId,
     workspaceId: ctx.workspaceId ?? "",
-    ...(ctx.senderId ? { senderId: ctx.senderId } : {}),
+    // One built from the run's row doesn't know who asked.
+    ...(ctx.senderId && !ctx.fromRow ? { senderId: ctx.senderId } : {}),
     ...(ctx.senderName ? { senderName: ctx.senderName } : {}),
     ...(ctx.channelName ? { channelName: ctx.channelName } : {}),
     ...(ctx.task ? { incomingTask: ctx.task } : {}),
@@ -261,25 +190,17 @@ async function sendTwinReplyDraft(
     sessionId,
   };
 
-  // Create the owner-only in-thread draft in Spaces. When the Spaces backend
-  // doesn't serve /api/internal/twin-reply-draft yet (route added in
-  // XYNE-17815; caller shipped 2026-07-23, route reached main 2026-08-05), the
-  // request falls through to the user-auth middleware and comes back 401/404.
-  // That skew silently killed EVERY twin reply for ~2 weeks because this path
-  // was fail-closed with no alternative. Fall back to the pre-XYNE-17815
-  // approval DM card instead: the twin keeps working on old backends, and the
-  // moment the route deploys we're back on the in-thread draft with no change.
+  // Create the owner-only in-thread draft in Spaces. A failure posts nothing.
   try {
-    const resp = await spacesInternalPost("/api/internal/twin-reply-draft", draft);
+    const url = `${CONFIG.spacesInternalUrl}/api/internal/twin-reply-draft`;
+    const resp = await internalFetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url) },
+      body: JSON.stringify(draft),
+      signal: AbortSignal.timeout(30_000),
+    });
     if (!resp.ok) {
       const text = await resp.text().catch(() => "");
-      // 401/404 == endpoint not deployed (or not reachable as S2S) → legacy DM.
-      // Any other status is a genuine draft-create failure: stay fail-closed.
-      if (resp.status === 401 || resp.status === 404) {
-        clog.warn(`[webhook/result] Twin reply-draft endpoint unavailable (${resp.status}) — falling back to approval DM, session ${sessionId}`);
-        await sendDigitalTwinApprovalDm(ctx, effectiveDelivery, attachments, sessionId);
-        return;
-      }
       clog.error(`[webhook/result] Twin reply-draft create failed: ${resp.status} ${text.slice(0, 200)} — staying silent, session ${sessionId}`);
       await deleteSession(sessionId);
       return;
@@ -297,12 +218,14 @@ async function sendTwinReplyDraft(
 }
 
 /**
- * Handle a COMPLETED approval-mode (Digital Twin) run's /result callback.
+ * Handle a COMPLETED approval-mode (Digital Twin) run's /result callback: `stored` is the body as
+ * it is stored (markers, sealed tool cards), `payload` the copy delivered to Spaces.
  * The caller returns right after this, so its `finally` (queue drain / slot
  * release) still runs.
  */
 export async function handleTwinApprovalResult(
   ctx: SessionContext,
+  stored: TwinRunResult,
   payload: TwinRunResult,
   sessionId: string,
 ): Promise<void> {
@@ -325,19 +248,21 @@ export async function handleTwinApprovalResult(
   // /messages ACL groups it with the mention; created BEFORE finalize so the
   // run links to it via chatMessageId.
   const delivery = isTwinDelivery(payload.twinDelivery) ? payload.twinDelivery : undefined;
-  const outcomeText = twinOutcomeText(delivery);
   let twinAssistantMsgId: string | undefined;
+  // The model's draft, held for the twin's owner: the outcome row and the run's result store it sealed.
+  let sealedResult: string | null = null;
   if (ctx.conversationId && ctx.agentSlug && ctx.agentOrgId && ctx.mentionedUserId) {
     try {
+      const row = { conversationId: ctx.conversationId, agentSlug: ctx.agentSlug, userId: ctx.mentionedUserId, orgId: ctx.agentOrgId };
+      const draft = typeof delivery?.message === "string" ? delivery.message : "";
+      const [outcomeText, sealedDraft] = await sealHeld(await heldOwnerOfRun(row), [twinOutcomeText(delivery), draft], "held");
+      sealedResult = sealedDraft || null;
       const outcomeMsg = await chatMessageRepository.create({
-        conversationId: ctx.conversationId,
-        agentSlug: ctx.agentSlug,
-        userId: ctx.mentionedUserId,
-        orgId: ctx.agentOrgId,
+        ...row,
         role: "assistant",
-        content: outcomeText,
+        content: outcomeText!,
         status: "completed",
-        ...(payload.reasoning ? { reasoning: payload.reasoning } : {}),
+        ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
       });
       twinAssistantMsgId = outcomeMsg.id;
     } catch (e) {
@@ -346,18 +271,17 @@ export async function handleTwinApprovalResult(
   }
 
   if (sessionId) {
-    const deliveredText = typeof delivery?.message === "string" ? delivery.message : null;
     agentRunRepository.finalize(sessionId, {
       status: "completed",
-      result: deliveredText,
+      result: sealedResult,
       error: null,
       ...(twinAssistantMsgId ? { chatMessageId: twinAssistantMsgId } : {}),
-      ...(payload.provider !== undefined ? { provider: payload.provider } : {}),
-      ...(payload.model !== undefined ? { model: payload.model } : {}),
-      ...(payload.reasoning ? { reasoning: payload.reasoning } : {}),
-      toolsUsed: payload.toolsUsed ?? [],
-      ...clawMetricsFields(payload),
-      ...(payload.fastMode !== undefined ? { fastMode: payload.fastMode === true } : {}),
+      ...(stored.provider !== undefined ? { provider: stored.provider } : {}),
+      ...(stored.model !== undefined ? { model: stored.model } : {}),
+      ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
+      toolsUsed: stored.toolsUsed ?? [],
+      ...clawMetricsFields(stored),
+      ...(stored.fastMode !== undefined ? { fastMode: stored.fastMode === true } : {}),
     }).catch(() => {});
     await handleRunCompletion(sessionId, "completed").catch((err) => {
       clog.warn(`[webhook/result] Twin: failed to settle run recovery for ${sessionId}:`, err instanceof Error ? err.message : err);
@@ -366,8 +290,8 @@ export async function handleTwinApprovalResult(
 
   // action="ignore" is a CONFIDENT decision to post nothing. It is a valid
   // delivery (isTwinDelivery returns true), so this MUST be checked BEFORE the
-  // draft dispatch — otherwise it would wrongly open an approval DM. Drop it and
-  // end the session; no DM, no post, no pending feedback row.
+  // draft dispatch — otherwise it would wrongly create a draft. Drop it and
+  // end the session; no draft, no post, no pending feedback row.
   if (!delivery) {
     clog.info(`[webhook/result] Digital Twin stayed silent — no twin_deliver delivery (fail-closed), session ${sessionId}`);
     await deleteSession(sessionId);
@@ -375,6 +299,6 @@ export async function handleTwinApprovalResult(
     clog.info(`[webhook/result] Digital Twin chose to ignore — dropping, no DM/post, session ${sessionId}`);
     await deleteSession(sessionId);
   } else {
-    await sendTwinReplyDraft(ctx, delivery, payload.toolInvocations, sessionId, payload.attachments);
+    await sendTwinReplyDraft(ctx, delivery, payload.toolInvocations, sessionId);
   }
 }

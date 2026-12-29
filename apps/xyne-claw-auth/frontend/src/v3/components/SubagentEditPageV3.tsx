@@ -537,6 +537,7 @@ export function SubagentEditPageV3({
 
           {activeTab === "mcp" && (
             <SubagentMcpTabV3
+              subagentId={subagent.id}
               subagentName={subagent.name}
               userId={userId}
               canEdit={canEdit}

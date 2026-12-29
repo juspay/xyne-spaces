@@ -27,6 +27,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { safeFetch } from "xyne-claw-shared/mcp/safe-fetch";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { hideValues } from "../hide-values.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -41,6 +42,7 @@ const RETRY_429_MAX = 1;
 const RETRY_429_BASE_DELAY_MS = 2_000;
 
 const RAPIDAPI_KEY = process.env["RAPIDAPI_KEY"];
+const hide = hideValues({ key: RAPIDAPI_KEY });
 
 function logErr(msg: string): void {
   // stdout is the MCP transport; logs MUST go to stderr.
@@ -107,7 +109,7 @@ async function rapidFetch(
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(`RapidAPI ${res.status} ${res.statusText}: ${text.slice(0, 300)}`);
+      throw new Error(`RapidAPI ${res.status} ${res.statusText}: ${hide(text).slice(0, 300)}`);
     }
 
     // RapidAPI sometimes returns 200 with HTML (captcha / CDN error page).
@@ -117,7 +119,7 @@ async function rapidFetch(
       return JSON.parse(text);
     } catch {
       throw new Error(
-        `RapidAPI ${res.status} returned non-JSON (first 200 chars): ${text.slice(0, 200)}`,
+        `RapidAPI ${res.status} returned non-JSON (first 200 chars): ${hide(text).slice(0, 200)}`,
       );
     }
   }

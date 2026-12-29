@@ -1,6 +1,5 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { hasResourceAdminAccess } from '../admin-access'
 import { getGuestAccessibleFormIds, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
 
@@ -28,9 +27,6 @@ export class FormFieldsACL extends BaseQueryACL<
   }
 
   async canCreate(data: Prisma.FormFieldsUncheckedCreateInput): Promise<boolean> {
-    if (await hasResourceAdminAccess(this.prisma, this.ctx.userId, 'FORMS')) {
-      return true
-    }
     const form = await this.prisma.form.findFirst({
       where: { id: data.formId, workspaceId: this.ctx.workspaceId },
       select: { id: true },
