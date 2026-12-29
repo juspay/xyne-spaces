@@ -1,5 +1,4 @@
 import { db as prisma } from '@/database/client';
-import { authSessionService } from '@/services/authSessionService';
 import { asSystem } from './base';
 
 /**
@@ -28,15 +27,6 @@ export function getSdkSsoSessionByTokenData(storedRefreshToken: string): Promise
         where: { refreshToken: storedRefreshToken },
         select: { id: true, orgMemberId: true, status: true, refreshTokenExpiry: true },
       }),
-  );
-}
-
-/** `/refresh`: the workspace the refresh token's session last used, across its workspaces. */
-export function getSdkSsoLastWorkspaceAccessData(authSessionId: string): Promise<{ id: string; workspaceId: string } | null> {
-  return asSystem(
-    ['AuthSessionWorkspaceAccess'],
-    "SDK SSO refresh: the refresh token's session's most recently used workspace, before any workspace is known",
-    async () => await authSessionService.lastWorkspaceAccess(authSessionId),
   );
 }
 

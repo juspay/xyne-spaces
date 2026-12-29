@@ -26,8 +26,8 @@
  * session is an `auth_sessions` row.
  */
 
+import { getLastWorkspaceAccessForRefreshData } from '@/bypassAcl/appCoreServices';
 import {
-  getSdkSsoLastWorkspaceAccessData,
   getSdkSsoRefreshUserData,
   getSdkSsoSessionByTokenData,
   getSdkSsoSignedInUserData,
@@ -504,7 +504,7 @@ class SdkSsoService {
     if (session.status !== AuthSessionStatus.ACTIVE || session.refreshTokenExpiry <= new Date()) {
       return { status: 'invalid' };
     }
-    const access = await getSdkSsoLastWorkspaceAccessData(session.id);
+    const access = await getLastWorkspaceAccessForRefreshData(session.id);
     const user = access ? await getSdkSsoRefreshUserData(session.orgMemberId, access.workspaceId) : null;
     if (
       !access ||
