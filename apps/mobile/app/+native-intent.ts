@@ -26,12 +26,16 @@ const RECORDING_ACTION_PARAM = /[?&]action=(?:start|stop)\b/;
 // opens a link carried in a `__expo_url` query parameter.
 const CALL_SCREEN_LINK = /native-call|(?:^|[^\w-])call[/\\]/;
 
-function opensCallScreen(systemPath: string): boolean {
+// The assistant screen. Its parameters pick a chat and the label shown for it, and only the app
+// itself sets them, so a link opens the plain screen.
+const ASSISTANT_SCREEN_LINK = /(?:^|[^\w-])xyne-ai(?![\w-])/;
+
+function linkMatches(systemPath: string, pattern: RegExp): boolean {
   const decoded = systemPath.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
     String.fromCharCode(parseInt(hex, 16)),
   );
   // URL parsing drops tabs and line breaks, so drop them before matching too.
-  return CALL_SCREEN_LINK.test(decoded.replace(/[\t\n\r]/g, ''));
+  return pattern.test(decoded.replace(/[\t\n\r]/g, ''));
 }
 
 type CommunityIntentModule = typeof import('@/src/services/communityIntent');
@@ -103,8 +107,12 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     return '';
   }
 
-  if (opensCallScreen(path)) {
+  if (linkMatches(path, CALL_SCREEN_LINK)) {
     return '';
+  }
+
+  if (linkMatches(path, ASSISTANT_SCREEN_LINK)) {
+    return '/xyne-ai';
   }
 
   return path;
