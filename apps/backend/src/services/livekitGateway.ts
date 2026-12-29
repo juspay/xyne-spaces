@@ -4,6 +4,7 @@ import { jsonMergeTemplate, type FieldFacts, type GatewayAnswerName } from '@xyn
 import { config } from '@/config/env';
 import { sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
 import { answerFact, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import type { LivekitPair } from '@/services/encryption/livekitDirect';
 import type { LivekitOperation } from '@/services/encryption/types';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
@@ -28,8 +29,8 @@ type Raw = Record<string, unknown>;
 const SIGNING_TIMEOUT_MS = 5_000;
 const WEBHOOK_ATTEMPTS = 3;
 
-async function livekitAnswer(operation: LivekitOperation): Promise<Raw> {
-  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS });
+async function livekitAnswer(operation: LivekitOperation, pair?: LivekitPair): Promise<Raw> {
+  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS, pair });
   return rawOf(answer.body);
 }
 
@@ -41,17 +42,36 @@ export async function gatewayToken(operation: Extract<LivekitOperation, { type: 
 }
 
 /**
+ * The pairs a webhook may be signed with: the webhooks' own when there is one, then the main pair. Both, so
+ * either can be changed without losing an event.
+ */
+function webhookPairs(): LivekitPair[] {
+  const { apiKey, apiSecret, webhookApiKey, webhookApiSecret } = config.livekit;
+  const main = { apiKey, apiSecret };
+  return webhookApiKey && webhookApiSecret ? [{ apiKey: webhookApiKey, apiSecret: webhookApiSecret }, main] : [main];
+}
+
+/**
  * Whether LiveKit signed this webhook: the encryption service checks the token, and the body must have
  * the hash LiveKit signed in it. Throws when it can't be asked, after a few tries: the event is then
  * neither valid nor forged.
  */
 export async function gatewayVerifiesWebhook(body: Buffer, token: string): Promise<boolean> {
+  for (const pair of webhookPairs()) {
+    const signed = await signedBodyHash(token, pair);
+    if (signed !== null) return signed === createHash('sha256').update(body).digest('base64');
+  }
+  return false;
+}
+
+/** The body hash LiveKit signed in this webhook token with `pair`; null when it was not signed with it. */
+async function signedBodyHash(token: string, pair: LivekitPair): Promise<string | null> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const { signedBodySha256 } = await livekitAnswer({ type: 'verify-webhook', token });
-      if (signedBodySha256 === null) return false;
+      const { signedBodySha256 } = await livekitAnswer({ type: 'verify-webhook', token }, pair);
+      if (signedBodySha256 === null) return null;
       if (typeof signedBodySha256 !== 'string' || !signedBodySha256) throw new Error('No webhook check in the answer');
-      return signedBodySha256 === createHash('sha256').update(body).digest('base64');
+      return signedBodySha256;
     } catch (error) {
       if (attempt === WEBHOOK_ATTEMPTS) throw error;
       await new Promise((resolve) => setTimeout(resolve, attempt * 200));

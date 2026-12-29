@@ -39,7 +39,7 @@ import type { HubspotWebhookEvent } from '@/apps/controllers/hubspotWebhookParse
 import { CacheManager } from '@/utils/cacheManager';
 import type { WebhookContext } from '@/apps/controllers/incomingWebhookController';
 import { db } from '@/database/client';
-import { asService, rawQuery } from './base';
+import { asService } from './base';
 import type { BoardMetadata } from '@xyne/shared';
 import { ticketService } from '@/services/ticketService';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
@@ -77,23 +77,6 @@ function encodeFlowContent(flow: FlowDefinition): string | null {
   return `<div data-flow-json="${escapedJSON}">${encodeHtmlAttr(flowFallbackLabel(result.data))}</div>`;
 }
 
-/**
- * Relocated from apps/core/appUtils' installApp. Sets the per-app signing secret only if none is
- * stored yet, so concurrent first-installs cannot overwrite each other's secret: the first writer
- * wins. Returns only the affected count (1 = this call set it, 0 = already set); the caller reads
- * the stored secret back with a plain query. Raw because the plain update would go through the
- * Apps mutate ACL (own org or creator), which refuses installs from another org.
- */
-export async function claimAppSigningSecret(appId: string, fresh: string): Promise<0 | 1> {
-  const updated = await rawQuery(
-    ['Apps'],
-    'app install: set the per-app signing secret only if unset, so concurrent first-installs cannot generate competing secrets; returns 0/1 only',
-    () => db.$executeRaw`
-        UPDATE apps SET "signingSecret" = ${fresh}
-        WHERE id = ${appId} AND "signingSecret" IS NULL`,
-  );
-  return updated > 0 ? 1 : 0;
-}
 
 /**
  * Relocated from apps/middelware/channelValidation.ts's resolveBotDmChannelId. Opening a bot's

@@ -145,8 +145,28 @@ export interface SpacesCall {
    * until it is recorded. Only when the dispatch carries a Claw user token.
    */
   sealed: Record<string, SpacesSealed>;
+  /** Encrypted downloads the data plane opened, by `download GET <url>`; sent again every round, never recorded. */
+  files?: Record<string, SpacesOpenedFile>;
   record: SpacesCallRecord;
 }
+
+export interface SpacesOpenedFile {
+  contentType: string;
+  /** Base64 plaintext. */
+  data: string;
+}
+
+/** A downloaded file container (`XEF1`) for the data plane to open. */
+export interface SpacesFileNeed {
+  /** `download GET <url>` */
+  id: string;
+  contentType: string;
+  /** Base64. */
+  container: string;
+}
+
+/** The most file bytes one Spaces call can have opened: base64, they still fit the MCP service's body limit beside the record. */
+export const SPACES_MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 /** A Claw user call as the data plane sealed it. */
 export interface SpacesSealed {
@@ -174,6 +194,7 @@ export interface SpacesNeeds {
   open: string[];
   seal: SpacesSealNeed[];
   door: boolean;
+  files?: SpacesFileNeed[];
   /** Only the entries added this round. */
   record: SpacesCallRecord;
 }

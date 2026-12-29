@@ -67,7 +67,9 @@ export class BotCommandParser {
 
       // Get bot from registry
       const botEntry = botRegistry.getBot(command.botName);
-      if (!botEntry) {
+      // External sources are listed only to give their names in the UI, in one registry for every
+      // workspace. They answer as unknown, so a command can't tell whether another workspace's exists.
+      if (!botEntry || botEntry.metadata.category === 'external') {
         logger.info('❌ [BOT-PARSER] Bot not found in registry:', command.botName);
         logger.info('📋 [BOT-PARSER] Available bots:', botRegistry.getAllBots().map(b => b.metadata.name));
         return { error: `Bot '${command.botName}' not found` };

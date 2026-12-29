@@ -247,21 +247,6 @@ export interface BitbucketConfig {
   repositorySlug?: string;
 }
 
-export interface RepositoryConfig {
-  projectKey: string;
-  repositorySlug: string;
-  name?: string;
-  displayName?: string;
-}
-
-export interface MultiBitbucketConfig {
-  repositories: RepositoryConfig[];
-  username: string;
-  password: string;
-  baseUrl: string;
-  token?: string;
-}
-
 // Error Types
 export interface BitbucketError {
   errors: Array<{

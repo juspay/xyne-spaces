@@ -130,6 +130,11 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams
   isoDateTime: g => extractIsoDateTime(g.raw),
   httpEtag: g => extractHttpEtag(g.raw),
   pageToken: g => extractPageToken(g.raw),
+  shortText: g => extractShortText(g.raw),
+  shortName: g => extractShortName(g.raw),
+  token: g => extractToken(g.raw),
+  timestampMs: g => extractTimestampMs(g.raw),
+  shortList: g => extractShortList(g.raw),
   verifiedIdToken: (g, params) => (params.verifiedIdToken ? verifyIdToken(g.raw, params.verifiedIdToken) : null),
 };
 
@@ -630,6 +635,49 @@ export function extractTextHashes(json: string): Record<string, string> {
  * Facts read from a remote API's answer (an egress gateway answer): bounded, typed values only,
  * so a contract can never ask for free text back. Anything that is not the expected shape is null.
  */
+
+// By characters, not UTF-16 units, so a name in any script gets the same room.
+const MAX_SHORT_TEXT = 20;
+
+/** The value when it is one short line (a name, an option); null otherwise. */
+export function extractShortText(raw: string): string | null {
+  const value = raw.trim();
+  return value && [...value].length <= MAX_SHORT_TEXT && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? value : null;
+}
+
+/** A person's name, cut to one short line; null when blank. */
+export function extractShortName(raw: string): string | null {
+  const line = raw.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+  return [...line].slice(0, MAX_SHORT_TEXT).join('').trim() || null;
+}
+
+const TOKEN = /^[^\s\p{Cc}]{1,2048}$/u;
+
+/** The value when it holds no space or line break (an id, a cursor, a URL); null otherwise. */
+export function extractToken(raw: string): string | null {
+  return TOKEN.test(raw) ? raw : null;
+}
+
+const MAX_SHORT_LIST = 20;
+
+/** A multi-value field's JSON list of options; null unless every item is short or holds no space. */
+export function extractShortList(raw: string): string[] | null {
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list) || list.length > MAX_SHORT_LIST) return null;
+  const items = list.map(item => (typeof item === 'string' ? (extractShortText(item) ?? extractToken(item)) : null));
+  return items.every((item): item is string => item !== null) ? items : null;
+}
+
+/** The instant a date or date-time text names, in epoch milliseconds; null when it is not one. */
+export function extractTimestampMs(raw: string): number | null {
+  const ms = raw.length <= 64 ? Date.parse(raw) : Number.NaN;
+  return Number.isNaN(ms) ? null : ms;
+}
 
 const EXTERNAL_ID = /^[A-Za-z0-9._:@-]{1,256}$/;
 const MAX_URL_LENGTH = 2048;

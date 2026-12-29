@@ -1693,6 +1693,7 @@ export const roomMachine = setup({
       room: () => null,
       token: () => null,
       serverUrl: () => null,
+      encryption: () => null,
       participants: () => [],
       connectionState: () => ConnectionState.Disconnected,
       error: () => null,
@@ -3231,6 +3232,6 @@ export const joinCallSwitchingIfNeeded = (
 };
 
 // Expose roomActor on window for debugging in development
-if (typeof window !== 'undefined') {
+if (import.meta.env.DEV && typeof window !== 'undefined') {
   (window as unknown as { roomActor: typeof roomActor }).roomActor = roomActor;
 }

@@ -17,7 +17,19 @@ export const callInitiateBody = z.object({
   sdlcLink: z.unknown().optional(),
   summaryModelPreference: z.unknown().optional(),
   recordingType: z.unknown().optional(),
-  supportsEncryption: z.unknown().optional(),
+});
+
+/** A raw uncompressed P-256 point: 65 bytes starting with 0x04, in canonical base64. */
+export const p256PublicKey = z.string().regex(/^B[A-P][A-Za-z0-9+/]{85}=$/);
+
+/**
+ * A guest's call key on a call keyed by the encryption service, locked by the admitting member's
+ * browser to the guest's public key (P-256 ECDH -> HKDF-SHA256 -> AES-256-GCM, room name as AAD). All base64.
+ */
+export const guestCallKeyBox = z.object({
+  ephemeralPublicKey: p256PublicKey,
+  nonce: z.string().regex(/^[A-Za-z0-9+/]{16}$/),
+  ciphertext: z.string().min(1).max(512),
 });
 
 /** POST /calls/join: the call's external id. */

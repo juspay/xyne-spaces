@@ -7,7 +7,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { utf8ToBytes } from '@noble/hashes/utils';
 import type { LivekitKeyPair, LivekitTokenOperation } from '@xyne/spec';
 
-/** The longest a join token may last, in seconds: the Meet bot's hour is the longest asked for. */
+/** The longest a join token may last, in seconds. */
 const MAX_JOIN_TTL = 60 * 60;
 /** To open the call agent's connection; it asks for a new one each time. */
 const AGENT_TTL = 5 * 60;

@@ -4,6 +4,7 @@ import { X, Send, User } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '../../../utils/classNames';
+import { untrustedMarkdownComponents } from '../../../utils/markdownComponents';
 
 import { useCallChat } from '../hooks/useCallChat';
 import type { ChatMessage } from '../hooks/useCallChat';
@@ -107,7 +108,9 @@ function MessageItem({ msg, showHeader }: { msg: ChatMessage; showHeader: boolea
           </div>
         )}
         <div className='text-sm text-foreground prose prose-sm dark:prose-invert max-w-none wrap-break-word [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_p]:my-0.5 [&_pre]:my-1 [&_ul]:my-0.5 [&_ol]:my-0.5 [&_code]:px-1 [&_code]:py-0.5 [&_code]:rounded [&_code]:bg-muted [&_code]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre]:bg-muted [&_pre]:rounded-md [&_pre]:p-3 [&_blockquote]:border-l-2 [&_blockquote]:border-muted-foreground/30 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground'>
-          <Markdown remarkPlugins={[remarkGfm]}>{msg.message}</Markdown>
+          <Markdown remarkPlugins={[remarkGfm]} components={untrustedMarkdownComponents}>
+            {msg.message}
+          </Markdown>
         </div>
       </div>
     </div>

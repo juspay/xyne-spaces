@@ -8,11 +8,18 @@
  * goes out through the gateway (adapters/api.ts), where the encryption service opens the header.
  * Nothing is opened here.
  *
- *   - bearer, endpoint & key: the step writes `Bearer <ciphertext>`; the adapter joins it into
- *     one sealed header value.
+ * A secret a request sends (every shape but `secret`) is sealed with the hosts it may go to
+ * (`allowedHosts`, set by whoever can manage the credential; an endpoint & key credential's own
+ * endpoint always among them). The hosts are inside the ciphertext, so nobody holding it can change
+ * them, and the encryption service opens it only for a request's header to one of them (seal-event):
+ * whoever edits a workflow, or reruns it with other settings, cannot send it anywhere else. No hosts:
+ * it goes nowhere.
+ *
+ *   - bearer, endpoint & key: the step writes `Bearer <ciphertext>`; the adapter sends it as parts.
  *   - custom header: the value is the ciphertext, sent as it is.
- *   - basic: `Basic base64(username:password)` cannot be built from ciphertext, so the encryption
- *     service builds it (sealedBasicAuth) and the step gets it as one sealed Authorization header.
+ *   - basic: the step writes `Basic base64(username:<ciphertext>)`; the adapter sends the username
+ *     and the sealed password, and the encryption service builds the header.
+ *   - OAuth 2.0 client credentials: its client secret is sealed the same way (no step sends it yet).
  *
  *   - secret (a webhook's signing secret): a trigger checks an inbound request's signature with
  *     it. The encryption service computes the signature (compose `hmacSha256Hex`) and compares
@@ -20,18 +27,14 @@
  *
  * A row written before this (the old single-key form, not JSON) is still read the old way.
  */
-import {
-  UnreadableString,
-  WORKFLOW_EXPRESSION_VALUE_MARKS,
-  hmacSha256HexTemplate,
-  workflowExpressionTemplate,
-} from '@xyne/spec';
+import { UnreadableString, hmacSha256HexTemplate } from '@xyne/spec';
 import {
   CREDENTIAL_AUTH_REGISTRY,
   type AuthSpecificValues,
   type CredentialAuthType,
   type ResolvedCredential,
 } from '@xyne/workflow-sdk';
+import { getEncryptionProvider } from '@/services/encryption/provider';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { composeSafe, matchTextSafe } from '@/services/encryption/unreadableBuilder';
 import { logger } from '@/utils/logger';
@@ -54,18 +57,81 @@ function secretFields(authType: string): string[] {
     .map(({ key }) => key);
 }
 
-/** A credential's validated values as the `data` column holds them. */
+export class CredentialHostsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CredentialHostsError';
+  }
+}
+
+/** The most hosts one credential may name (the encryption service's limit). */
+export const MAX_CREDENTIAL_HOSTS = 20;
+const HOST_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
+
+/**
+ * `raw` as the hosts a credential may be sent to, as stored: lowercased, without repeats, in
+ * order. Each a DNS name (no scheme, port, path or address), or `*.` and a name of at least two
+ * labels for any subdomain of it. The encryption service checks them the same way.
+ */
+export function credentialHosts(raw: readonly string[]): string[] {
+  if (raw.length > MAX_CREDENTIAL_HOSTS)
+    throw new CredentialHostsError(`a credential names at most ${MAX_CREDENTIAL_HOSTS} hosts`);
+  const out: string[] = [];
+  for (const entry of raw) {
+    const host = entry.trim().toLowerCase();
+    const wildcard = host.startsWith('*.');
+    const labels = (wildcard ? host.slice(2) : host).split('.');
+    const valid =
+      host.length > 0 &&
+      host.length <= 255 &&
+      labels.every((label) => HOST_LABEL.test(label)) &&
+      !/^\d+$/.test(labels[labels.length - 1]) &&
+      (!wildcard || labels.length >= 2);
+    if (!valid)
+      throw new CredentialHostsError(
+        `"${entry}" is not a host a credential can name (a name such as api.example.com, or *.example.com)`
+      );
+    if (!out.includes(host)) out.push(host);
+  }
+  return out;
+}
+
+/** Whether a request sends this shape's secret: every shape but a webhook's signing secret, which only checks inbound requests. */
+const sentByRequests = (authType: string): boolean => authType !== 'secret';
+
+/** The hosts a credential's secret is sealed with: its allowed hosts, and an endpoint & key credential's own endpoint. */
+function sealedHosts(
+  authType: string,
+  values: Record<string, unknown>,
+  allowedHosts: readonly string[]
+): string[] {
+  const hosts = [...allowedHosts];
+  if (authType === 'endpoint_key' && typeof values.endpoint === 'string') {
+    try {
+      hosts.push(new URL(values.endpoint).hostname);
+    } catch {
+      // Not a URL: the credential's schema has checked it already; no host to add.
+    }
+  }
+  return credentialHosts(hosts);
+}
+
+/**
+ * A credential's validated values as the `data` column holds them. A secret a request sends is
+ * sealed with `allowedHosts` (see above); one sealed before is sealed again with them, so a change
+ * of hosts goes through here too.
+ */
 export async function credentialDataToStore(
   authType: CredentialAuthType,
   values: AuthSpecificValues,
-  workspaceId: string
+  workspaceId: string,
+  allowedHosts: readonly string[] = []
 ): Promise<string> {
   const fields = runDataEncrypted() ? secretFields(authType) : [];
   if (fields.length === 0) return encrypt(JSON.stringify(values));
   const record = { ...(values as Record<string, unknown>) };
-  const toSeal = fields.filter(
-    (field) => typeof record[field] === 'string' && !isStorageCiphertext(record[field])
-  );
+  const present = fields.filter((field) => typeof record[field] === 'string');
+  const toSeal = present.filter((field) => !isStorageCiphertext(record[field]));
   const sealed = await encryptWorkspaceTexts(
     toSeal.map((field) => record[field] as string),
     workspaceId
@@ -75,90 +141,24 @@ export async function credentialDataToStore(
   toSeal.forEach((field, index) => {
     record[field] = sealed[index];
   });
+  if (sentByRequests(authType) && present.length > 0) {
+    const bound = await getEncryptionProvider().sealWorkflowCredential({
+      entityId: workspaceId,
+      hosts: sealedHosts(authType, record, allowedHosts),
+      values: present.map((field) => record[field] as string),
+    });
+    if (!bound.values.every(isStorageCiphertext))
+      throw new SealedCredentialError('the encryption service did not seal the credential');
+    present.forEach((field, index) => {
+      record[field] = bound.values[index];
+    });
+  }
   return JSON.stringify(record);
 }
 
 /** The values a stored `data` column holds: secret fields as ciphertext, or all readable for a row in the old form. */
 export function storedCredentialValues(data: string): unknown {
   return JSON.parse(data.trimStart().startsWith('{') ? data : decrypt(data));
-}
-
-/** `Basic base64(username:password)` as one sealed value, built by the encryption service from the sealed password. */
-async function sealedBasicAuth(
-  username: string,
-  password: string,
-  workspaceId: string
-): Promise<string> {
-  const { open, close } = WORKFLOW_EXPRESSION_VALUE_MARKS;
-  const result = await composeSafe(
-    {
-      template: workflowExpressionTemplate,
-      inputs: {
-        expression: '"Basic " & $base64encode(u & ":" & p)',
-        input: JSON.stringify({ u: username, p: `${open}p${close}` }),
-        values: [{ name: 'p', value: UnreadableString.make(password) }],
-      },
-    },
-    { workspaceId }
-  );
-  const stored = result.unchanged ? null : storedOf(result.value);
-  if (stored === null)
-    throw new SealedCredentialError(
-      'the encryption service built no Authorization header for the credential'
-    );
-  return stored;
-}
-
-/** A credential as a step can apply it: a basic one with a sealed password becomes its sealed Authorization header. */
-async function applicable(
-  credential: ResolvedCredential,
-  workspaceId: string | undefined
-): Promise<ResolvedCredential> {
-  if (credential.authType !== 'basic' || !isStorageCiphertext(credential.values.password))
-    return credential;
-  if (!workspaceId)
-    throw new SealedCredentialError(
-      `credential "${credential.name}" needs the workflow's workspace`
-    );
-  const value = await sealedBasicAuth(
-    credential.values.username,
-    credential.values.password,
-    workspaceId
-  );
-  return {
-    name: credential.name,
-    credType: credential.credType,
-    status: credential.status,
-    authType: 'custom_header',
-    values: { name: 'authorization', value },
-  };
-}
-
-type CredentialStep = { execute?: unknown; credentialSlots?: readonly unknown[] };
-type CredentialStepContext = {
-  credentials?: Readonly<Record<string, ResolvedCredential>>;
-  runtime?: { attributes?: unknown };
-};
-
-/**
- * Every step that takes a credential gets it in a form it can apply without reading it. The
- * step's `execute` is wrapped once at start-up, as the steps' outputs are (storedRunJson.ts).
- */
-export function prepareSealedCredentials(steps: ReadonlyArray<object>): void {
-  for (const step of steps as ReadonlyArray<CredentialStep>) {
-    const original = step.execute;
-    if (!step.credentialSlots?.length || typeof original !== 'function') continue;
-    step.execute = async function (this: unknown, ...args: unknown[]): Promise<unknown> {
-      const ctx = args[args.length - 1] as CredentialStepContext | undefined;
-      const entries = Object.entries(ctx?.credentials ?? {});
-      if (!ctx || entries.length === 0) return original.apply(this, args);
-      const workspaceId = attrsOf(ctx.runtime?.attributes)?.workspaceId;
-      const credentials: Record<string, ResolvedCredential> = {};
-      for (const [slot, credential] of entries)
-        credentials[slot] = await applicable(credential, workspaceId);
-      return original.apply(this, [...args.slice(0, -1), { ...ctx, credentials }]);
-    };
-  }
 }
 
 /** The signature headers checked for a sealed signing secret: `sha256=<hex>` over the exact body (GitHub, Bitbucket, WebSub). */

@@ -5,11 +5,16 @@ import DOMPurify from 'isomorphic-dompurify';
 import { MAX_SCANNED_TEXT, removeElements, replaceTags } from './htmlScan.js';
 
 /** Leading `Re:` / `Fwd:` / `Fw:` (repeated, any case), as emailService's SUBJECT_PREFIX_REGEX. */
-export const SUBJECT_PREFIX_REGEX = /^(\s*(re|fwd|fw)\s*:\s*)+/i;
+export const SUBJECT_PREFIX_REGEX = /^\s*(?:(?:re|fwd|fw)\s*:\s*)+/i;
 
 /** A subject without its reply / forward prefixes, trimmed. */
 export function stripReplyPrefix(subject: string): string {
   return subject.replace(SUBJECT_PREFIX_REGEX, '').trim();
+}
+
+/** A new ticket's title for an email subject. */
+export function emailTicketTitle(subject: string): string {
+  return subject.replace(SUBJECT_PREFIX_REGEX, '').trim() || subject;
 }
 
 /** A ticket's priority from keywords in its email subject (emailService.derivePriorityFromSubject). */

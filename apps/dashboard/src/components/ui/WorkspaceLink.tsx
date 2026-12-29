@@ -6,6 +6,7 @@ const WORKSPACE_EXEMPT_PREFIXES = [
   '/auth',
   '/invite',
   '/launch',
+  '/connect-finish',
   '/newWindow',
   '/redirected',
   '/call/',

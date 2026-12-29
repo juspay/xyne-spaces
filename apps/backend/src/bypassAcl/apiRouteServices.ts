@@ -73,6 +73,7 @@ import { emailFetchQueue } from '@/queues/emailFetchQueue';
 import { logger } from '@/utils/logger';
 import { fieldNames } from '@/utils/redact';
 import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
+import { holdForStarter } from '@/services/connectApproval';
 import { appendQueryToReturnPath, buildReturnPathOrSupportPath, buildSupportPath, postOAuthRedirect } from '@/integrations/routes/urlHelpers';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
@@ -478,6 +479,8 @@ export async function handleDriveGoogleOAuthCallbackInStateWorkspace(
 ) {
   const stateParam = input.query.state ?? '';
   const peeked = stateParam ? await driveOAuthStateService.peek(stateParam) : null;
+  const held = await holdForStarter(input, '/drive/oauth/google/callback', { userId: peeked?.ownerUserId, workspaceId: peeked?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'User'],
     'drive oauth callback: store the Drive credentials, in the workspace that started it',
@@ -567,6 +570,8 @@ export async function handleSlackUserOAuthCallbackInStateWorkspace(
   } catch {
     state = null;
   }
+  const held = await holdForStarter(input, '/integrations/slack-user/callback', { userId: state?.userId, workspaceId: state?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'UserExternalToken', 'User'],
     'slack user oauth callback: connect the Slack user, in the workspace that started it',
@@ -744,6 +749,8 @@ export async function handleMicrosoftDeskOAuthCallbackInPendingWorkspace(
     (pendingFields?.channelId
       ? await resolveWorkspaceIdFromModel(db, 'channel', { id: pendingFields.channelId }).catch(() => null)
       : null);
+  const held = await holdForStarter(input, '/integrations/microsoft/callback', { userId: pendingFields?.userId, workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'UserExternalToken', 'Channel', 'ChannelParticipant', 'User'],
     'microsoft integration oauth callback: connect the mailbox, in the workspace that started it',
@@ -1190,6 +1197,8 @@ export async function handleFacebookOAuthCallbackInStateWorkspace(
 ) {
   const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
   const state = stateKey ? await facebookOAuthStateService.peek(stateKey) : null;
+  const held = await holdForStarter(input, '/integrations/social-media/facebook/oauth/callback', { userId: state?.userId, workspaceId: state?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'Channel', 'ChannelParticipant'],
     'facebook oauth callback: connect the page, in the workspace that started it',
@@ -1451,6 +1460,8 @@ export async function handleInstagramOAuthCallbackInStateWorkspace(
 ) {
   const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
   const state = stateKey ? await instagramOAuthStateService.peek(stateKey) : null;
+  const held = await holdForStarter(input, '/integrations/social-media/instagram/oauth/callback', { userId: state?.userId, workspaceId: state?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'Channel', 'ChannelParticipant'],
     'instagram oauth callback: connect the account, in the workspace that started it',
@@ -1800,6 +1811,8 @@ export async function handleXOAuthCallbackInStateWorkspace(
 ) {
   const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
   const state = stateKey ? await xOAuthStateService.peek(stateKey) : null;
+  const held = await holdForStarter(input, '/integrations/social-media/x/oauth/callback', { userId: state?.userId, workspaceId: state?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'Channel', 'ChannelParticipant', 'User'],
     'x oauth callback: connect the account, in the workspace that started it',
@@ -2123,7 +2136,7 @@ export async function validateYSweetAccessForNamedUser(body: unknown): Promise<{
 // ---------------------------------------------------------------------------
 
 /** The tables a workflow webhook's trigger reads and writes (the workflow and its runs). */
-const WORKFLOW_WEBHOOK_TABLES: TableName[] = ['Workflow', 'WorkflowExecution', 'WorkflowExecutionState', 'WorkflowMapping'];
+const WORKFLOW_WEBHOOK_TABLES: TableName[] = ['Workflow', 'WorkflowExecution', 'WorkflowExecutionState', 'WorkflowMapping', 'WorkflowAttachment', 'WorkflowAttachmentLink'];
 
 export type WorkflowWebhookRouteKey = 'GET /webhooks/:workflowId' | 'POST /webhooks/:workflowId';
 

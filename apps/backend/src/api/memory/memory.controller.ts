@@ -139,7 +139,7 @@ export const memoryDeleteSessions = controller(api.memory.deleteSessions, { chec
     if (!userId) throw new ContractError(401, { success: false, error: 'Unauthorized' });
 
     logger.info(`[DocumentController] deleteBySessionIds count=${sessionIds.length}`);
-    await Promise.all(sessionIds.map((sessionId) => vespaKnowledgeIngestionService.deleteSession(sessionId, userId)));
+    await Promise.all(sessionIds.map((sessionId) => vespaKnowledgeIngestionService.deleteSession(sessionId, { id: userId, workspaceId: user.workspaceId })));
 
     reply.status(204);
     return null;
@@ -168,7 +168,7 @@ export const memoryCleanupAll = controller(api.memory.vespaMemory, { checks: mem
       const docs = result.documents;
       if (docs.length === 0) break;
 
-      await Promise.all(docs.map((doc) => deleteMemory(doc.docId)));
+      await Promise.all(docs.map((doc) => deleteMemory(doc.docId, user.workspaceId)));
       totalDeleted += docs.length;
       logger.info(`[DocumentController] cleanupAllVespaMemory deleted batch=${docs.length} total=${totalDeleted}`);
 
@@ -227,7 +227,7 @@ export const memoryDelete = controller(api.memory.delete, async ({ params, user 
       throw new ContractError(403, { success: false, error: 'Forbidden' });
     }
 
-    await deleteMemory(docId);
+    await deleteMemory(docId, user.workspaceId);
     reply.status(204);
     return null;
   } catch (error) {

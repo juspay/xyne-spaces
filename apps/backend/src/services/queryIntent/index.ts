@@ -2,7 +2,7 @@ import type { JsonValue } from '@openfeature/server-sdk';
 import { superpositionDefault } from '@/config/env';
 import { superpositionClient, type SuperpositionContext } from '@/services/superpositionClient';
 import { askDecisionNouls } from '@/services/decision/ask';
-import { isDecisionEngineConfigured } from '@/services/decision/targets';
+import { isPrivateDecisionEngineConfigured } from '@/services/decision/targets';
 import type { YesNoQuestion } from '@/services/decision/types';
 
 /** How the cmd+K palette should treat a query. */
@@ -105,7 +105,7 @@ export const classifyQueryIntent = async (
   query: string,
   ctx: QueryIntentContext
 ): Promise<QueryIntent | null> => {
-  if (!isDecisionEngineConfigured() || isClearlyLexical(query)) return null;
+  if (!isPrivateDecisionEngineConfigured() || isClearlyLexical(query)) return null;
   const config = await getIntentConfig(ctx);
   if (!config.enabled) return null;
 

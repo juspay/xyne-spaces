@@ -2,7 +2,6 @@ import type { NextFunction, Request, Response } from 'express';
 import { api } from '@xyne/spec';
 import { ContractError, controller, file } from '@/framework/api';
 import { errorHandler } from '@/middleware/errorHandler';
-import { officeConversionLimiter } from '@/middleware/rateLimiters';
 import { officeConversionUpload } from '@/middleware/upload';
 import { convertToPdf, OfficeConversionError } from '@/services/officeConversionService';
 import { logger } from '@/utils/logger';
@@ -33,7 +32,7 @@ const fileUpload = (req: Request, res: Response, next: NextFunction): void => {
  */
 export const convertOfficeToPdf = controller(
   api.officeConversion.pdf,
-  { rateLimit: officeConversionLimiter, upload: fileUpload },
+  { rateLimit: 'officeConversion', upload: fileUpload },
   async ({ files }, reply) => {
     const upload = files?.[0];
     if (!upload) {
