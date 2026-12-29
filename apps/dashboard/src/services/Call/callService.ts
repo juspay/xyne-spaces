@@ -78,7 +78,6 @@ export interface ScheduleCallRequest {
     bodyHtml: string;
     /** Override the call title on the rendered invitation (date/time are not overridable). */
     title?: string;
-    orgName?: string;
     /** IANA timezone used to format start/end times in the email body. */
     timezone?: string;
   };

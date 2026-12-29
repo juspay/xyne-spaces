@@ -402,7 +402,6 @@ export class LiveKitWebhookController {
 
     logger.info(`[LiveKit Webhook] Participant joined: ${participant?.identity} in room ${roomName}`, {
       sid: participant?.sid,
-      name: participant?.name,
     });
 
     // Skip agent participants — but record that this call's dispatched agent actually
@@ -557,7 +556,6 @@ export class LiveKitWebhookController {
 
     logger.info(`[LiveKit Webhook] Participant left: ${participant?.identity} from call ${callId}`, {
       sid: participant?.sid,
-      name: participant?.name,
     });
 
     // Skip agent participants early — but trigger recovery: the agent leaving mid-call

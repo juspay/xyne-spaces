@@ -28,7 +28,6 @@ export interface CallInvitationParams {
   invitation: {
     bodyHtml: string;
     title?: string;
-    orgName?: string;
     timezone?: string;
   };
 }
@@ -65,7 +64,6 @@ async function buildInvitationPayload(params: CallInvitationParams) {
     timezone,
     organizerName,
     organizerEmail,
-    ...(params.invitation.orgName && { orgName: params.invitation.orgName }),
     joinUrl,
     userBodyHtml,
   };

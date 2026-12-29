@@ -479,7 +479,7 @@ async function muteParticipantMicrophones(roomName: string, identities: string[]
 export const muteAllParticipants = controller(api.calls.call.muteAll, async ({ params, user }) => {
   const { callId } = params;
   const userId = user!.id;
-  logger.info(`[CallController] mute-all request received | callId=${callId}, requestingUserId=${userId}, requestingUserName=${user?.name}, requestingUserEmail=${user?.email}`);
+  logger.info(`[CallController] mute-all request received | callId=${callId}, requestingUserId=${userId}`);
   try {
     const call = await repositories.calls.findByExternalId(callId);
     if (!call) {
@@ -522,7 +522,7 @@ export const muteParticipant = controller(
     const { callId } = params;
     const { participantUserId } = body;
     const userId = user!.id;
-    logger.info(`[CallController] mute-participant request received | callId=${callId}, targetUserId=${participantUserId}, requestingUserId=${userId}, requestingUserName=${user?.name}, requestingUserEmail=${user?.email}`);
+    logger.info(`[CallController] mute-participant request received | callId=${callId}, targetUserId=${participantUserId}, requestingUserId=${userId}`);
     try {
       const call = await repositories.calls.findByExternalId(callId);
       if (!call) {

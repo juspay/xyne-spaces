@@ -76,7 +76,7 @@ export class ScheduleCallController {
           }
         } catch (error) {
           logger.error(
-            `[${context}] Failed to send external call invitation in background | callExternalId=${invitationParams.externalId} invitees=${invitationParams.externalInvitees.join(', ')} error=${error instanceof Error ? error.message : String(error)}`,
+            `[${context}] Failed to send external call invitation in background | callExternalId=${invitationParams.externalId} inviteeCount=${invitationParams.externalInvitees.length} error=${error instanceof Error ? error.message : String(error)}`,
           );
         }
       })();
@@ -432,7 +432,7 @@ export class ScheduleCallController {
           });
         } else {
           logger.warn(
-            `[createRecurringSeries] Skipping external invite email because no upcoming instance was found | seriesId=${seriesId} invitees=${normalizedExternalInvitees.join(', ')}`,
+            `[createRecurringSeries] Skipping external invite email because no upcoming instance was found | seriesId=${seriesId} inviteeCount=${normalizedExternalInvitees.length}`,
           );
         }
       }
@@ -808,7 +808,7 @@ export class ScheduleCallController {
         const currentExternalInvitees = previousExternalInvitees;
         newlyAddedExternalInvitees = findNewEmails(normalizedExternalInvitees, currentExternalInvitees);
         logger.info(
-          `[updateScheduledCall] external invitee delta | added=${JSON.stringify(newlyAddedExternalInvitees)} total=${JSON.stringify(normalizedExternalInvitees)}`,
+          `[updateScheduledCall] external invitee delta | added=${newlyAddedExternalInvitees.length} total=${normalizedExternalInvitees.length}`,
         );
       }
 
@@ -872,7 +872,7 @@ export class ScheduleCallController {
           });
         } else {
           logger.warn(
-            `[updateScheduledCall] Skipping external invite email for newly added invitees because call time is missing | callId=${call.externalId} invitees=${newlyAddedExternalInvitees.join(', ')}`,
+            `[updateScheduledCall] Skipping external invite email for newly added invitees because call time is missing | callId=${call.externalId} inviteeCount=${newlyAddedExternalInvitees.length}`,
           );
         }
       }
@@ -1089,7 +1089,7 @@ export class ScheduleCallController {
         const currentExternalInvitees = previousExternalInvitees;
         newlyAddedExternalInvitees = findNewEmails(normalizedExternalInvitees, currentExternalInvitees);
         logger.info(
-          `[updateRecurringSeries] external invitee delta | added=${JSON.stringify(newlyAddedExternalInvitees)} total=${JSON.stringify(normalizedExternalInvitees)}`,
+          `[updateRecurringSeries] external invitee delta | added=${newlyAddedExternalInvitees.length} total=${normalizedExternalInvitees.length}`,
         );
       }
 
@@ -1355,7 +1355,7 @@ export class ScheduleCallController {
           });
         } else {
           logger.warn(
-            `[updateRecurringSeries] Skipping external invite email because no upcoming instance was found | seriesId=${seriesId} invitees=${newlyAddedExternalInvitees.join(', ')}`,
+            `[updateRecurringSeries] Skipping external invite email because no upcoming instance was found | seriesId=${seriesId} inviteeCount=${newlyAddedExternalInvitees.length}`,
           );
         }
       }

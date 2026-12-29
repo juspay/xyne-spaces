@@ -18,7 +18,6 @@ export const callInvitation = z.object({
   // Date/time values are NOT accepted — they come from the scheduler —
   // but the timezone used to FORMAT them is the organizer's local zone.
   title: z.string().min(1).max(200).optional(),
-  orgName: z.string().max(200).optional(),
   /** IANA timezone (e.g. "Asia/Kolkata") used to display the time in the email. */
   timezone: z.string().min(1).max(64).optional(),
 });
