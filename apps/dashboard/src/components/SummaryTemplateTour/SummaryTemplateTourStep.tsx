@@ -128,7 +128,7 @@ export const SummaryTemplateTourStep = ({
           <Button
             type='button'
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={summaryTemplateTour.skip}
             className='-ml-2 text-muted-foreground'
             data-track-category='SummaryTemplateTour'
@@ -142,7 +142,7 @@ export const SummaryTemplateTourStep = ({
               <Button
                 type='button'
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={summaryTemplateTour.back}
                 data-track-category='SummaryTemplateTour'
                 data-track-name='Back'
@@ -153,7 +153,7 @@ export const SummaryTemplateTourStep = ({
             )}
             <Button
               type='button'
-              size='sm'
+              size='default'
               onClick={onNext ?? summaryTemplateTour.next}
               data-track-category='SummaryTemplateTour'
               data-track-name={isLast ? 'Done' : 'Next'}

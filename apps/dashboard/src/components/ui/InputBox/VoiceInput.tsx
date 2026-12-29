@@ -25,6 +25,7 @@ import { ShortcutHint } from '../ShortcutHint';
 import type { MentionResult } from '@xyne/shared';
 import { useUtterance } from '../../../services/VoiceInput/useUtterance';
 import { useStopWhenCovered } from '../../../hooks/usePageCoverage';
+import { Button } from '@/components/ui/Button';
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -541,25 +542,23 @@ export const VoiceInput = forwardRef<VoiceInputHandle, VoiceInputProps>(
         }
         side='top'
       >
-        <button
+        <Button
+          variant={isVoiceRecording ? 'destructive' : 'ghost'}
+          size='icon-sm'
           type='button'
           onClick={handleVoiceToggle}
-          className={`p-1.5 rounded transition-colors duration-200 ease-in-out ${
-            isVoiceRecording
-              ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
-              : 'hover:bg-accent text-muted-foreground'
-          }`}
+          className='duration-200 ease-in-out disabled:pointer-events-auto disabled:cursor-not-allowed'
           aria-label={isVoiceRecording ? 'Stop voice input' : 'Start voice input'}
           disabled={disabled || isSending || isVoiceTranscribing}
           data-track-category='CHAT_INPUT'
           data-track-name={isVoiceRecording ? 'STOP_VOICE_INPUT' : 'START_VOICE_INPUT'}
         >
           {isVoiceTranscribing ? (
-            <Loader2 className='h-4 w-4 animate-spin' />
+            <Loader2 className='size-4 h-4 w-4 animate-spin' />
           ) : (
-            <MicOn className='h-4 w-4' />
+            <MicOn className='size-4 h-4 w-4' />
           )}
-        </button>
+        </Button>
       </Tooltip>
     );
   },

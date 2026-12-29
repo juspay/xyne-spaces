@@ -157,7 +157,7 @@ export function DiagnosePanel({ phase }: { phase: VoicePhase }): ReactElement {
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             disabled={debug.events.length === 0}
             onClick={() => copy(formatVoiceDebug(debug), 'Log')}
             data-track-category='XyneAI'
@@ -168,7 +168,7 @@ export function DiagnosePanel({ phase }: { phase: VoicePhase }): ReactElement {
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             disabled={debug.events.length === 0}
             onClick={() => copy(JSON.stringify(debug, null, 2), 'JSON')}
             data-track-category='XyneAI'
@@ -179,7 +179,7 @@ export function DiagnosePanel({ phase }: { phase: VoicePhase }): ReactElement {
           <Button
             type='button'
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={voiceDebug.clear}
             data-track-category='XyneAI'
             data-track-name='VOICE_DEBUG_CLEAR'

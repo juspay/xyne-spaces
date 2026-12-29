@@ -98,8 +98,8 @@ export const ProjectCard = ({
             </code>
             <Button
               variant='ghost'
-              size='iconSm'
-              className='h-5 w-5 p-0 text-muted-foreground hover:text-foreground'
+              size='icon-xs'
+              className='w-5 p-0 text-muted-foreground hover:text-foreground'
               onClick={handleCopyId}
               data-track-category='Projects'
               data-track-name='COPY_PROJECT_ID'
@@ -115,6 +115,7 @@ export const ProjectCard = ({
           <div className='flex gap-2'>
             {onEdit && (
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={handleEditClick}
                 data-track-category='Projects'
@@ -129,6 +130,7 @@ export const ProjectCard = ({
             )}
             {onConfigureRelease && (
               <Button
+                size='lg'
                 variant='secondary'
                 onClick={e => {
                   e.stopPropagation();

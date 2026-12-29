@@ -29,10 +29,10 @@ export const ThreadRecordingButton = ({
     <Tooltip content={hasActiveRecording ? 'Recording already in progress' : 'Take notes'}>
       <Button
         variant='ghost'
-        size='sm'
+        size='icon-sm'
         onClick={onStartRecording}
         disabled={hasActiveRecording}
-        className='h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground'
+        className='rounded-lg text-muted-foreground hover:text-foreground'
         aria-label='Record this thread'
         data-testid={testId}
         {...(trackCategory && { 'data-track-category': trackCategory })}

@@ -113,8 +113,8 @@ export const RecordingBubble: React.FC<RecordingBubbleProps> = ({ message, callI
             <Button
               type='button'
               variant='ghost'
-              size='icon'
-              className='size-6 rounded-full text-muted-foreground hover:text-foreground'
+              size='icon-xs'
+              className='rounded-full text-muted-foreground hover:text-foreground'
               onClick={() =>
                 sendRecordingEvent({ type: isPaused ? 'resumeRecording' : 'pauseRecording' })
               }
@@ -133,8 +133,8 @@ export const RecordingBubble: React.FC<RecordingBubbleProps> = ({ message, callI
             <Button
               type='button'
               variant='destructive'
-              size='icon'
-              className='size-6 rounded-full'
+              size='icon-xs'
+              className='rounded-full'
               onClick={stopRecording}
               aria-label='End recording'
               data-track-category='RECORDING'
@@ -151,7 +151,7 @@ export const RecordingBubble: React.FC<RecordingBubbleProps> = ({ message, callI
           variant='default'
           size='sm'
           onClick={goToRecording}
-          className='h-7 gap-0.5 rounded-full pl-3 pr-2 text-xs font-semibold bg-card hover:bg-border text-foreground'
+          className='gap-0.5 rounded-full pl-3 pr-2 text-xs font-semibold bg-card hover:bg-border text-foreground'
           data-track-category='RECORDING'
           data-track-name='OPEN_LIVE_RECORDING_FROM_THREAD'
         >

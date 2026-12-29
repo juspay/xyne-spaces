@@ -24,6 +24,7 @@ packages:
   - packages/crypto
   - packages/storage
   - packages/icons
+  - packages/xyne-ui
   - packages/framework
   - packages/kata-sdk
   - packages/litellm-client

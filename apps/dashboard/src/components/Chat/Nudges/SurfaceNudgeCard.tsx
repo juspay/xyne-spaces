@@ -279,13 +279,13 @@ export const SurfaceNudgeCard: React.FC<SurfaceNudgeCardProps> = ({
         <div className='mt-3 flex items-center justify-end gap-3'>
           {isActionable && (
             <Button
-              size='sm'
+              size='default'
               variant='outline'
               disabled={isActing}
               onClick={handleOpenRelatedTicket}
               data-track-category='NUDGES'
               data-track-name='OPEN_NUDGE_TICKET'
-              className='h-8 rounded-lg border-border px-3 text-sm text-foreground'
+              className='rounded-lg border-border px-3 text-sm text-foreground'
             >
               Open ticket
             </Button>
@@ -298,13 +298,13 @@ export const SurfaceNudgeCard: React.FC<SurfaceNudgeCardProps> = ({
         <div className='mt-3 flex items-center justify-end gap-3'>
           {isActionable && (
             <Button
-              size='sm'
+              size='default'
               variant='outline'
               disabled={isActing}
               onClick={handleOpenRelatedMessage}
               data-track-category='NUDGES'
               data-track-name='OPEN_NUDGE_MESSAGE'
-              className='h-8 rounded-lg border-border px-3 text-sm text-foreground'
+              className='rounded-lg border-border px-3 text-sm text-foreground'
             >
               View message
             </Button>
@@ -317,13 +317,13 @@ export const SurfaceNudgeCard: React.FC<SurfaceNudgeCardProps> = ({
         <div className='mt-3 flex items-center justify-end gap-3'>
           {isActionable && (
             <Button
-              size='sm'
+              size='default'
               variant='outline'
               disabled={isActing}
               onClick={() => setIsScheduleCallModalOpen(true)}
               data-track-category='NUDGES'
               data-track-name='OPEN_NUDGE_SCHEDULE_CALL'
-              className='h-8 rounded-lg border-border px-3 text-sm text-foreground'
+              className='rounded-lg border-border px-3 text-sm text-foreground'
             >
               <PhoneDefault className='mr-1 h-3.5 w-3.5' />
               Schedule Xyne Call
@@ -341,7 +341,7 @@ export const SurfaceNudgeCard: React.FC<SurfaceNudgeCardProps> = ({
       {!isScheduleCall && canDismiss && (
         <div className='mt-3 flex items-center justify-end'>
           <Button
-            size='sm'
+            size='default'
             variant='ghost'
             disabled={isActing}
             onClick={handleDismiss}

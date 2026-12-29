@@ -95,13 +95,15 @@ function PinButton(props: { pinned: boolean; label: string; onToggle: () => void
 function Help({ about, children }: { about: string; children: ReactNode }): ReactElement {
   return (
     <Tooltip side='right' className='max-w-xs p-3 text-xs font-normal' content={children}>
-      <button
+      <Button
+        variant='ghost'
+        size='icon-xs'
         type='button'
         aria-label={`About ${about}`}
-        className='grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+        className='grid shrink-0 place-items-center rounded-full'
       >
         <HelpCircle className='size-3.5' aria-hidden />
-      </button>
+      </Button>
     </Tooltip>
   );
 }
@@ -340,7 +342,7 @@ export function SdlcKnowledgeSection(props: {
       <DropdownMenuTrigger asChild>
         <Button
           type='button'
-          size='sm'
+          size='default'
           data-track-category='SdlcHub'
           data-track-name='HubKnowledgeAddOpened'
         >
@@ -587,16 +589,18 @@ export function SdlcKnowledgeSection(props: {
           {((skill && personal) || canUnlink) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-sm'
                   type='button'
                   aria-label={`More for ${skill?.name || skill?.slug || 'removed skill'}`}
                   onClick={event => event.stopPropagation()}
                   data-track-category='SdlcHub'
                   data-track-name='HubKnowledgeSkillMenuOpened'
-                  className='grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+                  className='grid shrink-0 place-items-center'
                 >
                   <Ellipsis size={16} />
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align='end'
@@ -741,7 +745,7 @@ export function SdlcKnowledgeSection(props: {
                 (isHubAdmin ? (
                   <Button
                     type='button'
-                    size='sm'
+                    size='default'
                     variant='outline'
                     onClick={props.onNewFile}
                     data-track-category='SdlcHub'
@@ -753,7 +757,7 @@ export function SdlcKnowledgeSection(props: {
                 ) : (
                   <Button
                     type='button'
-                    size='sm'
+                    size='default'
                     variant='outline'
                     onClick={() => setPickerOpen(true)}
                     data-track-category='SdlcHub'
@@ -871,6 +875,7 @@ export function SdlcKnowledgeSection(props: {
               )}
               <div className='mt-6 flex justify-end gap-2'>
                 <Button
+                  size='lg'
                   type='button'
                   variant='outline'
                   onClick={closeAiDialog}
@@ -880,6 +885,7 @@ export function SdlcKnowledgeSection(props: {
                   Cancel
                 </Button>
                 <Button
+                  size='lg'
                   type='submit'
                   data-track-category='SdlcHub'
                   data-track-name='HubKnowledgeCreateWithAi'
@@ -908,6 +914,7 @@ export function SdlcKnowledgeSection(props: {
             </p>
             <div className='mt-6 flex justify-end gap-2'>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={() => setShareSkill(null)}
@@ -917,6 +924,7 @@ export function SdlcKnowledgeSection(props: {
                 Cancel
               </Button>
               <Button
+                size='lg'
                 type='button'
                 onClick={() => {
                   if (shareSkill) void requestGlobal(shareSkill);
@@ -952,17 +960,19 @@ export function SdlcKnowledgeSection(props: {
                     : 'Your own skills. Only a hub admin can link a skill for everyone.'}
                 </p>
               </div>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 type='button'
                 aria-label='Close'
                 title='Close'
                 onClick={() => setPickerOpen(false)}
                 data-track-category='SdlcHub'
                 data-track-name='HubKnowledgeSkillPickerClosed'
-                className='grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+                className='grid shrink-0 place-items-center'
               >
-                <X size={15} />
-              </button>
+                <X className='size-[15px]' size={15} />
+              </Button>
             </div>
             <div className='relative'>
               <Search
@@ -1014,7 +1024,7 @@ export function SdlcKnowledgeSection(props: {
                     ) : (
                       <Button
                         type='button'
-                        size='sm'
+                        size='default'
                         variant='outline'
                         aria-label={`Link ${name}`}
                         onClick={() => linkSkill(skill.id, name)}

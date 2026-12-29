@@ -178,7 +178,7 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
         </div>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => void loadGuests()}
           data-track-category='workspace-management'
           data-track-name='RELOAD_GUEST_USERS'
@@ -285,12 +285,12 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
                       </div>
                       <Button
                         aria-label={`Revoke access for ${guest.name}`}
-                        variant='ghost'
-                        size='sm'
+                        variant='destructive'
+                        size='default'
                         onClick={() => setRevokeTarget({ guest, access })}
                         data-track-category='workspace-management'
                         data-track-name='OPEN_REVOKE_GUEST_CONFIRM'
-                        className='text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0'
+                        className='shrink-0'
                       >
                         <Trash2 className='w-4 h-4' />
                       </Button>
@@ -327,6 +327,7 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
 
           <div className='flex gap-3 justify-end pt-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => setRevokeTarget(null)}
               data-track-category='workspace-management'
@@ -336,6 +337,7 @@ export const GuestUsersTab = ({ isActive = false }: GuestUsersTabProps): ReactEl
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => void confirmRevoke()}
               data-track-category='workspace-management'

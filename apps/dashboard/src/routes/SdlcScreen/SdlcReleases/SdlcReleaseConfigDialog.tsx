@@ -167,6 +167,7 @@ function RepoList({
         <span className='text-[12.5px] text-muted-foreground'>
           Missing one?{' '}
           <Button
+            size='lg'
             variant='link'
             onClick={onConnectRepository}
             className='h-auto p-0 text-[12.5px] font-medium'
@@ -180,6 +181,7 @@ function RepoList({
       <DialogFooter>
         <span className='flex-1' />
         <Button
+          size='lg'
           variant='outline'
           onClick={onClose}
           data-track-category={TRACK_CATEGORY}
@@ -281,7 +283,7 @@ function RepoForm({
         <Tooltip content='All repositories'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             aria-label='All repositories'
             onClick={onBack}
             className='-mr-1 self-center'
@@ -339,6 +341,7 @@ function RepoForm({
           {hint}
         </span>
         <Button
+          size='lg'
           variant='outline'
           onClick={onCancel}
           data-track-category={TRACK_CATEGORY}
@@ -347,6 +350,7 @@ function RepoForm({
           Cancel
         </Button>
         <Button
+          size='lg'
           onClick={onSave}
           disabled={!canSave}
           data-track-category={TRACK_CATEGORY}
@@ -476,7 +480,7 @@ function DialogHeader({
       {children}
       <Button
         variant='ghost'
-        size='iconSm'
+        size='icon'
         aria-label='Close'
         onClick={onClose}
         className='text-muted-foreground'

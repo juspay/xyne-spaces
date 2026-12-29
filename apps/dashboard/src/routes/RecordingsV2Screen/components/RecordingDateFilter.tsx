@@ -23,9 +23,10 @@ export function RecordingDateFilter({ value, onChange }: RecordingDateFilterProp
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          size='lg'
           type='button'
           variant='outline'
-          className='h-9 gap-1 rounded-xl border-border px-3 font-medium shadow-none'
+          className='gap-1 rounded-xl border-border px-3 font-medium shadow-none'
           data-track-category='RecordingsV2'
           data-track-name='open_date_filter'
         >

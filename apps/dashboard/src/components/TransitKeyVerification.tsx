@@ -155,6 +155,7 @@ export function TransitKeyVerification(): ReactElement | null {
 
         {closed ? (
           <Button
+            size='lg'
             onClick={() => reset()}
             className='w-full max-w-xs'
             trackId='transit_key_new_code'
@@ -191,6 +192,7 @@ export function TransitKeyVerification(): ReactElement | null {
               data-track-name='CodeInput'
             />
             <Button
+              size='lg'
               type='submit'
               loading={submitting}
               trackId='transit_key_verify'

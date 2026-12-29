@@ -166,16 +166,17 @@ export const ArtifactAppHost = ({
   }
 
   const backButton = onBack ? (
-    <button
+    <Button
+      variant='ghost'
+      size='icon-xs'
       type='button'
       onClick={onBack}
-      className='rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground'
       aria-label='Back to apps'
       data-track-category='AskAI'
       data-track-name='ArtifactAppBack'
     >
-      <ArrowLeft className='h-4 w-4' />
-    </button>
+      <ArrowLeft className='size-4 h-4 w-4' />
+    </Button>
   ) : null;
 
   if (isError || !app) {
@@ -188,6 +189,7 @@ export const ArtifactAppHost = ({
             It may have been removed, made private, or the connection dropped.
           </p>
           <Button
+            size='lg'
             variant='secondary'
             onClick={() => void refetch()}
             data-track-category='AskAI'
@@ -220,6 +222,7 @@ export const ArtifactAppHost = ({
 
       {app.isOwner && shown && (
         <Button
+          size='lg'
           variant={isPublished ? 'secondary' : 'default'}
           disabled={busy}
           onClick={() => {
@@ -264,7 +267,9 @@ export const ArtifactAppHost = ({
                     <pre className='min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[12px] leading-5 text-zinc-100'>
                       {command}
                     </pre>
-                    <button
+                    <Button
+                      size='default'
+                      variant='ghost'
                       type='button'
                       onClick={() => {
                         copyTextToClipboard(command)
@@ -272,16 +277,12 @@ export const ArtifactAppHost = ({
                           .catch(() => toast.error('Could not copy the command'));
                       }}
                       aria-label='Copy command'
-                      className='shrink-0 rounded-md p-1.5 text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white'
+                      className='shrink-0'
                       data-track-category='AskAI'
                       data-track-name='ArtifactAppEmptyCopyCommand'
                     >
-                      {copied ? (
-                        <Check className='h-3.5 w-3.5' />
-                      ) : (
-                        <Copy className='h-3.5 w-3.5' />
-                      )}
-                    </button>
+                      {copied ? <Check className='size-3.5' /> : <Copy className='size-3.5' />}
+                    </Button>
                   </div>
                 </div>
                 <div className='flex flex-col gap-2'>
@@ -293,6 +294,7 @@ export const ArtifactAppHost = ({
                   </pre>
                 </div>
                 <Button
+                  size='lg'
                   variant='secondary'
                   className='self-start'
                   onClick={() => void refetch()}
@@ -322,6 +324,7 @@ export const ArtifactAppHost = ({
             Hub.
           </p>
           <Button
+            size='lg'
             variant='secondary'
             onClick={() => void navigate(libraryAppPath(app.id))}
             data-track-category='AskAI'

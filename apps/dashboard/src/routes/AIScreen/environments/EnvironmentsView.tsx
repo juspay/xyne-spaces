@@ -143,15 +143,17 @@ function ClampText({
         {text}
       </span>
       {(overflows || expanded) && (
-        <button
+        <Button
+          variant='link'
+          size='inline'
           type='button'
           onClick={() => setExpanded(value => !value)}
-          className='mt-0.5 text-xs font-medium text-primary hover:underline'
+          className='text-xs mt-0.5'
           data-track-category='Environments'
           data-track-name={trackName}
         >
           {expanded ? 'Show less' : 'Show more'}
-        </button>
+        </Button>
       )}
     </span>
   );
@@ -329,7 +331,7 @@ function RawConfig({ config }: { config: ProfileConfig }): ReactElement {
   return (
     <div className='relative'>
       <Button
-        variant='ghost'
+        variant='outline'
         size='sm'
         className='absolute right-3 top-3 text-zinc-300 hover:bg-white/10 hover:text-white'
         onClick={() => {
@@ -427,7 +429,7 @@ function SandboxPanel({
           {profile.canEdit && (
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={onEdit}
               data-track-category='Environments'
               data-track-name='Edit sandbox profile'
@@ -436,7 +438,7 @@ function SandboxPanel({
               Edit
             </Button>
           )}
-          <Button variant='ghost' size='sm' aria-label='Close' onClick={onClose}>
+          <Button variant='ghost' size='default' aria-label='Close' onClick={onClose}>
             <X className='size-4' />
           </Button>
         </div>
@@ -596,7 +598,7 @@ function RepoGroup({
         {onAddProfile && (
           <Button
             variant='ghost'
-            size='sm'
+            size='default'
             onClick={onAddProfile}
             data-track-category='Environments'
             data-track-name='Add sandbox profile'
@@ -905,8 +907,8 @@ export function EnvironmentsView({
                   <span className='h-6 w-px bg-border' aria-hidden />
                   {addRepository ? (
                     <Button
+                      size='xl'
                       onClick={addRepository}
-                      className='h-10'
                       data-track-category='Environments'
                       data-track-name='Add repository'
                     >
@@ -917,7 +919,7 @@ export function EnvironmentsView({
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
-                          className='h-10'
+                          size='xl'
                           data-track-category='Environments'
                           data-track-name='Add repository: pick hub'
                         >
@@ -965,7 +967,7 @@ export function EnvironmentsView({
                       </p>
                       <Button
                         variant='outline'
-                        size='sm'
+                        size='default'
                         className='mt-4'
                         onClick={() =>
                           void navigate(`${workspaceId ? `/${workspaceId}` : ''}/sdlc`)

@@ -3,6 +3,7 @@ import { ChevronDown, PlusDefault, ShieldCheck, UserThree } from '@xyne/icons';
 import type { Role } from '@xyne/shared';
 import { cn } from '../../utils/classNames';
 import { usePlatform } from '../../hooks/usePlatform';
+import { Button } from '@/components/ui/Button';
 
 interface RolesSidebarProps {
   roles: Role[];
@@ -36,16 +37,18 @@ const RolesSidebar = ({
           <h2 className='text-base font-semibold leading-normal text-sidebar-accent-foreground'>
             Roles
           </h2>
-          <button
+          <Button
+            variant='outline'
+            size='icon-sm'
             type='button'
             onClick={onCreate}
             aria-label='Create role'
-            className='size-7 flex items-center justify-center rounded-[10px] border border-transparent text-sidebar-foreground transition-colors hover:text-sidebar-accent-foreground hover:bg-sidebar-accent hover:border-sidebar-border'
+            className='flex items-center justify-center'
             data-track-category='ROLES'
             data-track-name='OpenCreateRole'
           >
             <PlusDefault size={16} />
-          </button>
+          </Button>
         </div>
 
         <div className='flex-1 min-h-0 overflow-y-auto no-scrollbar px-0.5 pt-1'>
@@ -96,15 +99,17 @@ const RolesSidebar = ({
           })}
 
           {roles.length > 0 && hasMore && (
-            <button
+            <Button
+              size='lg'
+              variant='outline'
               type='button'
               onClick={onLoadMore}
               data-track-category='ROLES'
               data-track-name='LoadMoreRoles'
-              className='flex items-center justify-center gap-2 h-9 w-full rounded-[10px] px-3 text-xs font-medium border border-transparent text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:border-sidebar-border hover:text-sidebar-accent-foreground'
+              className='text-xs flex items-center justify-center gap-2 w-full'
             >
-              <ChevronDown size={12} /> Load more
-            </button>
+              <ChevronDown className='size-3' size={12} /> Load more
+            </Button>
           )}
         </div>
       </div>

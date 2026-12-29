@@ -117,6 +117,7 @@ export const McpConnectDialog = ({
       footer={
         <>
           <Button
+            size='lg'
             variant='ghost'
             onClick={(): void => onOpenChange(false)}
             data-track-category='Claw MCP'
@@ -125,6 +126,7 @@ export const McpConnectDialog = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={(): void => void handleSubmit()}
             disabled={submitting || fieldsLoading || missingRequired}
             data-track-category='Claw MCP'
@@ -150,7 +152,7 @@ export const McpConnectDialog = ({
       {fields.length > 0 && (
         <Button
           variant='link'
-          size='sm'
+          size='default'
           className='h-auto self-start px-0 py-0'
           onClick={handleAskHowToConfigure}
           data-testid='mcp-connect-ask-ai'

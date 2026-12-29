@@ -33,7 +33,7 @@ const ToolbarButton = ({
   <Tooltip content={label} side='bottom'>
     <Button
       variant='ghost'
-      size='sm'
+      size='default'
       aria-label={label}
       onClick={onClick}
       data-track-category='ARTIFACT_PANEL'

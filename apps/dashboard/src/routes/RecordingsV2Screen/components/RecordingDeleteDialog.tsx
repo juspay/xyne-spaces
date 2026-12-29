@@ -36,16 +36,18 @@ export const RecordingDeleteDialog = ({
         <span className='min-w-0 flex-1 truncate text-sm font-semibold text-foreground'>
           Delete recording
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='icon-xs'
           type='button'
           onClick={() => onOpenChange(false)}
           aria-label='Close'
-          className='flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+          className='flex shrink-0 items-center justify-center'
           data-track-category='RecordingsV2'
           data-track-name='close_delete_recording_dialog'
         >
-          <MultipleCrossCancelDefault size={14} />
-        </button>
+          <MultipleCrossCancelDefault className='size-3.5' size={14} />
+        </Button>
       </div>
 
       <div className='flex flex-col gap-3 p-4'>
@@ -68,7 +70,7 @@ export const RecordingDeleteDialog = ({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => onOpenChange(false)}
           data-track-category='RecordingsV2'
           data-track-name='cancel_delete_recording'
@@ -78,7 +80,7 @@ export const RecordingDeleteDialog = ({
         <Button
           type='button'
           variant='destructive'
-          size='sm'
+          size='default'
           onClick={onConfirm}
           data-track-category='RecordingsV2'
           data-track-name='confirm_delete_recording'

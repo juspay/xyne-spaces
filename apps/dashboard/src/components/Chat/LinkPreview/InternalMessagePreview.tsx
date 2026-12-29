@@ -22,6 +22,7 @@ import {
   useRecordingShareMessage,
   type ResolvedRecordingShareMessage,
 } from '../../ui/MessageBubble/recordingShareMessage';
+import { Button } from '@/components/ui/Button';
 interface InternalMessagePreviewProps {
   metadata: InternalMessageLinkMetadata;
   onClose?: () => void;
@@ -45,9 +46,11 @@ const PreviewCloseButton: React.FC<{ onClose?: () => void }> = ({ onClose }) => 
   if (!onClose) return null;
 
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='icon-xs'
       type='button'
-      className='rounded-full p-0.5 opacity-0 transition-opacity hover:bg-secondary focus:outline-hidden focus-visible:opacity-100 group-hover:opacity-100'
+      className='rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100'
       onClick={e => {
         e.stopPropagation();
         onClose();
@@ -56,8 +59,8 @@ const PreviewCloseButton: React.FC<{ onClose?: () => void }> = ({ onClose }) => 
       data-track-category='MESSAGE'
       data-track-name='CLOSE_INTERNAL_LINK_PREVIEW'
     >
-      <X size={12} className='text-muted-foreground' />
-    </button>
+      <X size={12} className='text-muted-foreground size-3' />
+    </Button>
   );
 };
 

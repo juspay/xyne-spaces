@@ -409,7 +409,7 @@ const PriceDialog = ({
               <Button
                 type='button'
                 variant='outline'
-                size='sm'
+                size='default'
                 onClick={() =>
                   set({
                     slabs: [...form.slabs, { key: Date.now(), over: '', rates: { ...form.rates } }],
@@ -449,7 +449,7 @@ const PriceDialog = ({
                   <Button
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     aria-label='Remove slab'
                     title='Remove slab'
                     onClick={() => set({ slabs: form.slabs.filter(x => x.key !== sl.key) })}
@@ -496,7 +496,7 @@ const PriceDialog = ({
             <Button
               type='button'
               variant='outline'
-              size='sm'
+              size='default'
               onClick={close}
               disabled={save.isPending}
               data-track-category={TRACK}
@@ -506,7 +506,7 @@ const PriceDialog = ({
             </Button>
             <Button
               type='submit'
-              size='sm'
+              size='default'
               loading={save.isPending}
               data-track-category={TRACK}
               data-track-name='price-save'
@@ -641,7 +641,7 @@ const ControlPanelSettingsScreen = (): ReactElement => {
                 <div className='flex justify-end gap-1'>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     aria-label={`Edit price for ${r.model}`}
                     onClick={() => openFor(r, r)}
                     data-track-category={TRACK}
@@ -651,7 +651,7 @@ const ControlPanelSettingsScreen = (): ReactElement => {
                   </Button>
                   <Button
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     aria-label={`Delete price for ${r.model}`}
                     onClick={() => setToDelete(r)}
                     data-track-category={TRACK}
@@ -717,7 +717,7 @@ const ControlPanelSettingsScreen = (): ReactElement => {
               <div className='flex justify-end'>
                 <Button
                   variant='outline'
-                  size='sm'
+                  size='default'
                   onClick={() => openFor(r)}
                   data-track-category={TRACK}
                   data-track-name='price-set-unpriced'
@@ -743,7 +743,7 @@ const ControlPanelSettingsScreen = (): ReactElement => {
         leading={
           <Button
             variant='outline'
-            size='icon'
+            size='icon-lg'
             aria-label='Back to the control panel'
             title='Back to the control panel'
             onClick={back}
@@ -788,7 +788,7 @@ const ControlPanelSettingsScreen = (): ReactElement => {
             action={
               canEdit ? (
                 <Button
-                  size='sm'
+                  size='default'
                   onClick={() =>
                     setForm({
                       provider: '',

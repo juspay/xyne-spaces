@@ -260,6 +260,7 @@ export const InvitationPreviewStep: React.FC<InvitationPreviewStepProps> = ({
       {/* ── Footer ──────────────────────────────────────────────────────── */}
       <div className='flex justify-between items-center border-t p-3 shrink-0'>
         <Button
+          size='lg'
           variant='ghost'
           onClick={onBack}
           data-track-category='CALLS'
@@ -274,6 +275,7 @@ export const InvitationPreviewStep: React.FC<InvitationPreviewStepProps> = ({
             {recipients.length === 1 ? '' : 's'} as a reply.
           </p>
           <Button
+            size='lg'
             onClick={onSend}
             data-track-category='CALLS'
             data-track-name='SEND_CALL_INVITATION'

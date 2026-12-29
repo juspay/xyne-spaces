@@ -723,7 +723,7 @@ const ControlPanelSessionScreen = (): ReactElement => {
         leading={
           <Button
             variant='outline'
-            size='icon'
+            size='icon-lg'
             aria-label='Back to sessions'
             title='Back to sessions'
             onClick={back}

@@ -2,6 +2,7 @@ import { ReactElement, useMemo } from 'react';
 import { format } from 'date-fns';
 import { DayPicker } from 'react-day-picker';
 import { ChevronBigLeft, ChevronBigRight } from '@xyne/icons';
+import { Button } from '@/components/ui/Button';
 const BUCKET_FORMAT = 'yyyy-MM-dd';
 
 function parseBucket(date: string): Date | null {
@@ -46,17 +47,19 @@ export function CalendarView({
 
   return (
     <div className='flex flex-col gap-2'>
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={onBack}
         aria-label='Back to recent briefs'
         data-track-category='DailyBrief'
         data-track-name='daily-brief-calendar-back'
-        className='self-start flex items-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground pl-0.5 pr-1 py-0.5'
+        className='pl-0.5 pr-1 py-0.5 self-start flex items-center'
       >
-        <ChevronBigLeft size={14} variant='Solid' />
+        <ChevronBigLeft className='size-3.5' size={14} variant='Solid' />
         <span className='text-xs font-medium tracking-[-0.1px] text-foreground'>List View</span>
-      </button>
+      </Button>
       {availableDates.length === 0 ? (
         <div className='px-2.5 py-2 text-[13px] text-muted-foreground'>No briefs yet.</div>
       ) : (

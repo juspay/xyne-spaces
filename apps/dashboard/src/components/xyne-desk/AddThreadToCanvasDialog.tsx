@@ -176,16 +176,18 @@ export const AddThreadToCanvasDialog = ({
                   className='flex items-center gap-1 bg-muted/60 border border-border rounded-full pl-3 pr-1 py-0.5 max-w-[220px]'
                 >
                   <span className='text-xs text-foreground truncate'>{label}</span>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='icon-xs'
                     type='button'
                     onClick={() => removeLabel(label)}
-                    className='p-0.5 rounded-full text-muted-foreground hover:text-destructive transition-colors shrink-0'
+                    className='rounded-full shrink-0'
                     aria-label={`Remove label ${label}`}
                     data-track-category='Support'
                     data-track-name='AddThreadToCanvasRemoveLabel'
                   >
-                    <X size={12} />
-                  </button>
+                    <X className='size-3' size={12} />
+                  </Button>
                 </span>
               ))}
             </div>
@@ -239,6 +241,7 @@ export const AddThreadToCanvasDialog = ({
 
         <div className='flex justify-end gap-3'>
           <Button
+            size='lg'
             variant='outline'
             onClick={() => onOpenChange(false)}
             data-track-category='Support'
@@ -247,8 +250,8 @@ export const AddThreadToCanvasDialog = ({
             Cancel
           </Button>
           <Button
+            size='lg'
             variant='default'
-            className='bg-primary hover:bg-primary/90 text-white'
             onClick={() => void handleSubmit()}
             disabled={isSubmitting}
             loading={isSubmitting}

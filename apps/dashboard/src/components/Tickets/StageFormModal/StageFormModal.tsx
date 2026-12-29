@@ -247,16 +247,18 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                 <span className='font-medium text-blue-600'>{targetStage.name}</span>
               </span>
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='icon-xs'
               type='button'
               onClick={onClose}
-              className='rounded-full p-1 transition-colors hover:bg-muted'
+              className='rounded-full'
               aria-label='Close'
               data-track-category='Tickets'
               data-track-name='CloseStageFormModal'
             >
-              <X className='h-4 w-4 text-muted-foreground' />
-            </button>
+              <X className='size-4 h-4 w-4 text-muted-foreground' />
+            </Button>
           </div>
 
           {hasApprovers && (
@@ -338,6 +340,7 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
             {showReviewButtons ? (
               <>
                 <Button
+                  size='lg'
                   variant='secondary'
                   onClick={() => {
                     void handleReviewerDecision(TicketStageRequestStatus.REJECTED);
@@ -349,6 +352,7 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                   {isSubmitting ? 'Rejecting...' : 'Reject'}
                 </Button>
                 <Button
+                  size='lg'
                   onClick={() => {
                     void handleReviewerDecision(TicketStageRequestStatus.APPROVED);
                   }}
@@ -360,7 +364,9 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                 </Button>
               </>
             ) : hasApprovers && isApproved ? (
-              <Button disabled>Form approved</Button>
+              <Button size='lg' disabled>
+                Form approved
+              </Button>
             ) : (
               <Tooltip
                 content={
@@ -370,6 +376,7 @@ export const StageFormModal: React.FC<StageFormModalProps> = ({
                 }
               >
                 <Button
+                  size='lg'
                   onClick={() => {
                     void handleSubmitterSubmit();
                   }}

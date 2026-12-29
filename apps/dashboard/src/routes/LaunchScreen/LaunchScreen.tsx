@@ -1,6 +1,7 @@
 import { ReactElement, useEffect, useState, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { DEEP_LINK_PROTOCOL } from '../../config';
+import { Button } from '@/components/ui/Button';
 
 const LaunchScreen = (): ReactElement => {
   const [searchParams] = useSearchParams();
@@ -109,16 +110,17 @@ const LaunchScreen = (): ReactElement => {
           {targetPath && (
             <span className='text-slate-600 text-sm'>
               or{' '}
-              <button
+              <Button
+                size='lg'
+                variant='link'
                 onClick={() => {
                   void navigate(targetPath, { replace: true });
                 }}
-                className='text-blue-600 hover:underline bg-transparent border-none cursor-pointer p-0'
                 data-track-category='NAVIGATION'
                 data-track-name='ContinueInBrowser'
               >
                 continue in browser
-              </button>
+              </Button>
             </span>
           )}
         </div>

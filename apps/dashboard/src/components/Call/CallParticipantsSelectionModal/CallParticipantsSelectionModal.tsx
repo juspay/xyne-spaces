@@ -231,8 +231,8 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
           <Button
             aria-label='Close participants dialog'
             variant='outline'
-            size='icon'
-            className='size-7 rounded-lg'
+            size='icon-sm'
+            className='rounded-lg'
             onClick={handleClose}
             data-track-category='CALL_PARTICIPANTS_SELECTION_MODAL'
             data-track-name='CLOSE_PARTICIPANTS_MODAL'
@@ -247,7 +247,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
               {selectedUsers.length > 0 && (
                 <Button
                   variant='ghost'
-                  size='sm'
+                  size='default'
                   className='h-auto p-0 text-[13px] text-muted-foreground hover:text-foreground'
                   onClick={() => {
                     hasUserModifiedRef.current = true;
@@ -282,7 +282,9 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
                     <span className='text-sm font-medium text-foreground whitespace-nowrap'>
                       {getUserDisplayName(user)}
                     </span>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='icon'
                       type='button'
                       aria-label={`Remove ${getUserDisplayName(user)}`}
                       onClick={() => {
@@ -292,7 +294,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
                           selectedParticipants.filter(p => p !== valueToRemove),
                         );
                       }}
-                      className='text-muted-foreground hover:text-muted-foreground shrink-0'
+                      className='shrink-0'
                       data-track-category='CALL_PARTICIPANTS_SELECTION_MODAL'
                       data-track-name='RemoveCallParticipant'
                       data-track-metadata={JSON.stringify({
@@ -302,7 +304,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
                       })}
                     >
                       <X className='size-4' strokeWidth={2.5} />
-                    </button>
+                    </Button>
                   </div>
                 ))}
               </div>
@@ -327,7 +329,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
           <div className='flex items-center justify-between shrink-0'>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               className='rounded-lg text-[13px]'
               onClick={handleClose}
               data-track-category='CALL_PARTICIPANTS_SELECTION_MODAL'
@@ -336,7 +338,7 @@ export const InstantCallModal: React.FC<InstantCallModalProps> = ({
               Cancel
             </Button>
             <Button
-              size='sm'
+              size='default'
               onClick={handleSubmit}
               data-track-category='CALL_PARTICIPANTS_SELECTION_MODAL'
               data-track-name='CONFIRM_PARTICIPANTS_SELECTION'

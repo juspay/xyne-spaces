@@ -291,7 +291,9 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
           {activeAttachments.length > 1 && (
             <>
               <span className='text-muted-foreground'>|</span>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => {
                   activeAttachments.forEach(attachment => {
@@ -300,10 +302,10 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
                 }}
                 data-track-category='MESSAGE'
                 data-track-name='DOWNLOAD_ALL_ATTACHMENTS'
-                className='flex items-center gap-2 text-muted-foreground hover:text-foreground'
+                className='gap-2'
               >
                 <span>Download all</span>
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -1154,7 +1156,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   {getUserDisplayName(sender) || 'AI Assistant'}
                 </h3>
               ) : isPrivateSystemNotice ? (
-                <div className=''>
+                <div>
                   <h3 className='text-sm font-medium text-foreground'>System</h3>
                   {isMentionUserAddition && (
                     <div className='gap-2 mt-1'>
@@ -1174,6 +1176,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 isMobile ? (
                   <span className='flex items-center gap-1'>
                     <Button
+                      size='lg'
                       variant='ghost'
                       onClick={() => handleUserClick(sender.id)}
                       data-track-category='MESSAGE'
@@ -1197,6 +1200,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <UserHoverWrapper userId={sender.id} preserveThreadRoute={context === 'thread'}>
                       <div className='flex items-center gap-1.5'>
                         <Button
+                          size='lg'
                           variant='ghost'
                           onClick={() => handleUserClick(sender.id)}
                           data-track-category='MESSAGE'
@@ -1524,17 +1528,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                         )
                       )}
                       {forwardedMessageData.originalSenderId ? (
-                        <button
+                        <Button
+                          variant='link'
+                          size='inline'
                           type='button'
                           onClick={() => handleUserClick(forwardedMessageData.originalSenderId)}
                           data-track-category='MESSAGE'
                           data-track-name='OPEN_ORIGINAL_SENDER_PROFILE'
-                          className='text-xs font-medium text-foreground hover:underline cursor-pointer bg-transparent border-0 p-0'
+                          className='text-xs text-foreground'
                         >
                           {getUserDisplayName(originalSender) ||
                             forwardedMessageData.originalSenderName ||
                             'Unknown User'}
-                        </button>
+                        </Button>
                       ) : (
                         <span className='text-xs font-medium text-foreground'>
                           {forwardedMessageData.originalSenderName || 'Unknown User'}
@@ -2036,9 +2042,12 @@ export const ReactionView = ({
         ) : (
           <Popover.Root open={emojiPickerOpen} onOpenChange={setEmojiPickerOpen} modal={true}>
             <Popover.Trigger asChild>
-              <button
+              <Button
+                variant='secondary'
+                size='icon-xs'
                 type='button'
-                className='inline-flex items-center justify-center w-6 h-6 rounded-full text-muted-foreground bg-muted hover:bg-accent cursor-pointer transition duration-150'
+                aria-label='Add reaction'
+                className='duration-150 rounded-full p-0'
                 onClick={e => e.stopPropagation()}
                 data-track-category='MESSAGE'
                 data-track-name='OPEN_EMOJI_PICKER'
@@ -2048,7 +2057,7 @@ export const ReactionView = ({
                 })}
               >
                 <span className='text-sm font-medium'>+</span>
-              </button>
+              </Button>
             </Popover.Trigger>
             <Popover.Portal>
               <>

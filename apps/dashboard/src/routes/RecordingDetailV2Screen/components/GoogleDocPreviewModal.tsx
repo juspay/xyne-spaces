@@ -180,17 +180,19 @@ export function GoogleDocPreviewModal({
             Review the {entityLabel} summary before creating the document.
           </p>
         </div>
-        <button
+        <Button
+          variant='ghost'
+          size='icon'
           type='button'
           onClick={onClose}
           disabled={isExporting || isConnecting}
-          className='inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50'
+          className='inline-flex shrink-0 items-center justify-center'
           aria-label='Close Google Docs preview'
           data-track-category={trackCategory}
           data-track-name='close_google_doc_preview'
         >
           <X className='size-[15px]' aria-hidden='true' />
-        </button>
+        </Button>
       </header>
 
       <div className='min-h-0 flex-1 overflow-y-auto px-5 py-[18px]'>
@@ -217,17 +219,19 @@ export function GoogleDocPreviewModal({
                   : 'Already exported to Google Docs'}
               </p>
             </div>
-            <button
+            <Button
+              variant='outline'
+              size='icon'
               type='button'
               onClick={() => void copyDocLink(latestDoc.url)}
               title='Copy link'
               aria-label='Copy document link'
-              className='inline-flex size-[30px] shrink-0 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:border-muted-foreground/60 hover:text-foreground'
+              className='inline-flex shrink-0 items-center justify-center'
               data-track-category={trackCategory}
               data-track-name='copy_recording_google_doc_link'
             >
               <LinkIcon className='size-[15px]' aria-hidden='true' />
-            </button>
+            </Button>
             <a
               href={latestDoc.url}
               target='_blank'
@@ -323,6 +327,8 @@ export function GoogleDocPreviewModal({
               <span>{context?.unavailableReason ?? connectPrompt(entityLabel)}</span>
             </p>
             <Button
+              size='lg'
+              variant='secondary'
               className='bg-foreground text-background hover:bg-foreground/90'
               onClick={() => void connectGoogleDoc()}
               disabled={isConnecting}
@@ -341,6 +347,7 @@ export function GoogleDocPreviewModal({
                 : null}
             </p>
             <Button
+              size='lg'
               variant='outline'
               onClick={onClose}
               data-track-category={trackCategory}
@@ -350,6 +357,7 @@ export function GoogleDocPreviewModal({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant={latestDoc ? 'outline' : 'default'}
               // The design's create action is the inverted (foreground) button, not the
               // red primary — `default` only carries the size/shape here.

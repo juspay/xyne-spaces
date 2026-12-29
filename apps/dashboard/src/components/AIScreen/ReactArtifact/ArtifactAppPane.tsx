@@ -33,6 +33,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../../ui/dropdown-menu';
+import { Button } from '@/components/ui/Button';
 
 interface ArtifactAppPaneProps {
   mode: AppCreationMode;
@@ -116,7 +117,9 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
                   // Restore MOVES HEAD on the server; selecting the row only
                   // previews. Two verbs, one row — hence the nested control and
                   // the stopPropagation, so restoring never reads as "view".
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     disabled={restoring}
                     onClick={e => {
@@ -124,14 +127,14 @@ export const ArtifactAppPane = ({ mode }: ArtifactAppPaneProps): ReactElement | 
                       e.stopPropagation();
                       restoreVersion(v.id);
                     }}
-                    className='flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50'
+                    className='px-1.5 py-0.5 text-[11px] flex shrink-0 items-center gap-1'
                     title={`Make version ${v.versionNumber} current — the agent's next update builds on it`}
                     data-track-category='AskAI'
                     data-track-name='ArtifactAppRestoreVersion'
                   >
-                    <RotateLeft size={12} aria-hidden='true' />
+                    <RotateLeft className='size-3' size={12} aria-hidden='true' />
                     Restore
-                  </button>
+                  </Button>
                 )}
               </span>
             </DropdownMenuItem>

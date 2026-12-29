@@ -55,6 +55,7 @@ const NotFoundScreen = ({ fallbackPath }: NotFoundScreenProps = {}): ReactElemen
           </h1>
 
           <Button
+            size='lg'
             variant='outline'
             onClick={handleGoBack}
             className='h-auto gap-1.5 rounded-lg border-[0.5px] bg-foreground/6 px-[15.5px] py-[8.5px] text-base'

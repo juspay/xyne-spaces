@@ -11,6 +11,7 @@ import {
   type FilterFieldDef,
 } from './filterChips';
 import type { TicketsHeaderProps } from './TicketsHeader.types';
+import { Button } from '@/components/ui/Button';
 
 type TicketFilterChipsProps = Pick<
   TicketsHeaderProps,
@@ -144,16 +145,18 @@ export const TicketFilterChips = ({
         onOpenChange={setAddOpen}
       />
       {hasChips && (
-        <button
+        <Button
+          className='px-1 text-[12px] font-medium text-muted-foreground/80 hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={onClearFilters}
-          className='px-1 text-[12px] font-medium text-muted-foreground/80 hover:text-foreground'
           data-track-category='Tickets'
           data-track-name='ClearAllFiltersDropdown'
           data-testid='clear-filters-btn'
         >
           Clear
-        </button>
+        </Button>
       )}
     </>
   );

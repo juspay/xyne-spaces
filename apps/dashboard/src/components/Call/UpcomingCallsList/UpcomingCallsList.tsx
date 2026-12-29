@@ -80,8 +80,8 @@ export function UpcomingCallsList({
             </div>
 
             <Button
-              variant='outline'
-              size='sm'
+              variant={isActive ? 'default' : 'outline'}
+              size='default'
               onClick={() => onJoinCall(call)}
               data-track-category='CALLS'
               data-track-name='JOIN_UPCOMING_CALL'
@@ -91,12 +91,7 @@ export function UpcomingCallsList({
                 callStatus: call.status,
               })}
               tabIndex={0}
-              className={cn(
-                'w-full justify-center sm:w-auto sm:shrink-0 transition-opacity duration-150',
-                isActive
-                  ? 'border-status-success text-status-success hover:bg-accent opacity-100'
-                  : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
-              )}
+              className='w-full justify-center sm:w-auto sm:shrink-0'
             >
               Join Call
             </Button>

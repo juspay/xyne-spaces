@@ -172,7 +172,7 @@ const CreateRoleDialog = ({
         <div className='flex justify-end gap-2 mt-5'>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => onOpenChange(false)}
             data-track-category='ROLES'
             data-track-name='CANCEL_CREATE_ROLE'
@@ -181,7 +181,7 @@ const CreateRoleDialog = ({
             Cancel
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={() => void handleCreate()}
             data-track-category='ROLES'
             data-track-name='CREATE_ROLE'
@@ -235,12 +235,12 @@ const MemberRow = ({
       </div>
       <Button
         size='sm'
-        variant='ghost'
+        variant='destructive'
         onClick={() => void onRemove(mapping.id, userId)}
         data-track-category='ROLES'
         data-track-name='REMOVE_ROLE_MEMBER'
         disabled={removing}
-        className='opacity-0 group-hover:opacity-100 transition-opacity h-7 px-2 text-muted-foreground hover:text-destructive'
+        className='opacity-0 group-hover:opacity-100 transition-opacity px-2'
       >
         <X size={14} /> Remove
       </Button>
@@ -415,7 +415,7 @@ const AddMembersDialog = ({
         <div className='flex justify-end gap-2 mt-5'>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => onOpenChange(false)}
             data-track-category='ROLES'
             data-track-name='CANCEL_ADD_MEMBERS'
@@ -424,7 +424,7 @@ const AddMembersDialog = ({
             Cancel
           </Button>
           <Button
-            size='sm'
+            size='default'
             onClick={() => void handleAdd()}
             data-track-category='ROLES'
             data-track-name='ADD_ROLE_MEMBERS'
@@ -652,7 +652,7 @@ export const RoleManagementScreen = (): ReactElement => {
                   Choose one from the list to view its members, or create a new one.
                 </p>
                 <Button
-                  size='sm'
+                  size='default'
                   className='mt-4'
                   onClick={() => setShowCreate(true)}
                   data-track-category='ROLES'
@@ -689,7 +689,7 @@ export const RoleManagementScreen = (): ReactElement => {
                       <Users size={24} className='text-muted-foreground/30 mb-2' />
                       <p className='text-sm text-muted-foreground'>No members in this role yet.</p>
                       <Button
-                        size='sm'
+                        size='default'
                         variant='outline'
                         onClick={() => setShowAddMembers(true)}
                         data-track-category='ROLES'

@@ -239,6 +239,7 @@ const DigitalTwinSettingsTab = (): ReactElement => {
           )}
           <div>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => setConfirmDelete(true)}
               disabled={deleting || rangeInvalid}
@@ -277,7 +278,7 @@ const DigitalTwinSettingsTab = (): ReactElement => {
 
       <div className='flex items-center justify-end gap-3 pt-1'>
         {!dirty && <span className='text-xs text-muted-foreground'>No unsaved changes</span>}
-        <Button onClick={save} loading={updateMutation.isPending} disabled={!dirty}>
+        <Button size='lg' onClick={save} loading={updateMutation.isPending} disabled={!dirty}>
           Save changes
         </Button>
       </div>

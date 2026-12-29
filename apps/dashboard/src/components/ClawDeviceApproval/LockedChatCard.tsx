@@ -45,7 +45,7 @@ function LockedChatCard(): ReactElement {
       </p>
       {approved ? (
         <Button
-          size='sm'
+          size='default'
           className='mt-5'
           onClick={() => void reloadPage()}
           data-track-category='ask-ai'

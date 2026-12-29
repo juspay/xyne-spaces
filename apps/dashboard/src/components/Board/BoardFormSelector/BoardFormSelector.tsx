@@ -80,7 +80,7 @@ export const BoardFormSelector = ({
         <div className='flex gap-2'>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={() => setShowCreateModal(true)}
             disabled={disabled}
             data-track-category='Board'

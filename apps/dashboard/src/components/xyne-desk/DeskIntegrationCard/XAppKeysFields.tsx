@@ -4,6 +4,7 @@ import { Check, Copy } from 'lucide-react';
 import Input from '../../ui/Input';
 import { useCopyButton } from '../../../hooks/useCopyButton';
 import { getXCallbackUrl, type XAppKeys } from '../../../services/clients/socialMediaDeskApi';
+import { Button } from '@/components/ui/Button';
 
 export const EMPTY_X_APP_KEYS: XAppKeys = {
   clientId: '',
@@ -94,17 +95,23 @@ export const XAppKeysFields: React.FC<XAppKeysFieldsProps> = ({
           <code className='min-w-0 flex-1 truncate text-xs text-foreground'>
             {callbackUrl ?? (isError ? 'Could not load the callback URL' : 'Loading…')}
           </code>
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={() => callbackUrl && copy(callbackUrl)}
             disabled={!callbackUrl}
             aria-label='Copy callback URL'
-            className='shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50'
+            className='shrink-0'
             data-track-category={trackCategory}
             data-track-name='copy-x-callback-url'
           >
-            {copied ? <Check size={14} /> : <Copy size={14} />}
-          </button>
+            {copied ? (
+              <Check className='size-3.5' size={14} />
+            ) : (
+              <Copy className='size-3.5' size={14} />
+            )}
+          </Button>
         </div>
       </div>
 

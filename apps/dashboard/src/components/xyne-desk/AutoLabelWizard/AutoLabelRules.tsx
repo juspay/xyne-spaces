@@ -164,7 +164,7 @@ export function MyAutoLabelRules({
         <Button
           type='button'
           variant='outline'
-          size='sm'
+          size='default'
           onClick={onRetry}
           data-track-category='xyne-desk'
           data-track-name='auto-label-rules-retry'
@@ -246,9 +246,10 @@ export function MyAutoLabelRules({
                   side='top'
                 >
                   <Button
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     disabled={!isActive || isBackfilling}
                     onClick={() => backfillMutation.mutate(item)}
                     data-track-category='xyne-desk'
@@ -269,9 +270,10 @@ export function MyAutoLabelRules({
                 </Tooltip>
                 <Tooltip content={isActive ? 'Disable rule' : 'Activate rule'} side='top'>
                   <Button
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     type='button'
                     variant='ghost'
-                    size='iconSm'
+                    size='icon'
                     disabled={statusMutation.isPending}
                     onClick={() =>
                       statusMutation.mutate({
@@ -292,10 +294,10 @@ export function MyAutoLabelRules({
                 </Tooltip>
                 <Tooltip content='Archive rule' side='top'>
                   <Button
+                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                     type='button'
                     variant='ghost'
-                    size='iconSm'
-                    className='text-muted-foreground hover:text-destructive'
+                    size='icon'
                     disabled={archiveMutation.isPending}
                     onClick={() => archiveMutation.mutate(item)}
                     data-track-category='xyne-desk'
@@ -319,7 +321,7 @@ export function MyAutoLabelRules({
           <Button
             type='button'
             variant='outline'
-            size='sm'
+            size='default'
             disabled={isFetchingMore}
             onClick={onLoadMore}
             data-track-category='xyne-desk'

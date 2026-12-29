@@ -264,6 +264,7 @@ export const StageFormConflictDialog: React.FC<StageFormConflictDialogProps> = (
 
         <div className='mt-6 flex items-center justify-end gap-3 border-t border-border pt-4'>
           <Button
+            size='lg'
             variant='outline'
             onClick={onCancel}
             disabled={isConfirming}
@@ -273,6 +274,7 @@ export const StageFormConflictDialog: React.FC<StageFormConflictDialogProps> = (
             Cancel
           </Button>
           <Button
+            size='lg'
             onClick={onConfirm}
             disabled={isConfirming}
             data-track-category='Tickets'

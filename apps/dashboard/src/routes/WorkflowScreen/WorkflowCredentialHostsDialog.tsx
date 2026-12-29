@@ -141,6 +141,7 @@ const WorkflowCredentialHostsDialog = ({
                 className='h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-hidden focus:border-ring'
               />
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={add}
@@ -192,6 +193,7 @@ const WorkflowCredentialHostsDialog = ({
           {canChange ? (
             <div className='flex justify-end gap-2'>
               <Button
+                size='lg'
                 type='button'
                 variant='outline'
                 onClick={onClose}
@@ -201,6 +203,7 @@ const WorkflowCredentialHostsDialog = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 type='button'
                 onClick={() => save.mutate(hosts)}
                 disabled={!changed || save.isPending}

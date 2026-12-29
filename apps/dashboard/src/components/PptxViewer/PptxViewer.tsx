@@ -3,6 +3,7 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { Download, X, Presentation } from 'lucide-react';
 import { PptSlideViewer } from '../PptSlideViewer';
 import type { PptSlide } from '../PptSlideViewer';
+import { Button } from '@/components/ui/Button';
 
 export interface PptxViewerProps {
   attachmentId: string;
@@ -124,24 +125,28 @@ export const PptxViewer: React.FC<PptxViewerProps> = ({
             </span>
           </div>
           <div className='flex items-center gap-2 ml-2 shrink-0'>
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={enterPresent}
-              className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors'
+              className='text-xs flex items-center gap-1'
               data-track-category='XyneAI'
               data-track-name='PPTX_PREVIEW'
             >
               Preview
-            </button>
+            </Button>
             <div className='w-px h-3 bg-border' />
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               onClick={() => void handleDownload()}
-              className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors'
+              className='text-xs flex items-center gap-1'
               data-track-category='XyneAI'
               data-track-name='PPTX_DOWNLOAD'
             >
-              <Download size={12} />
+              <Download className='size-3' size={12} />
               Download
-            </button>
+            </Button>
           </div>
         </div>
 

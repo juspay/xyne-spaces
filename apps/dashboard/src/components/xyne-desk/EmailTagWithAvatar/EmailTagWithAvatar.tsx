@@ -4,6 +4,7 @@ import Avatar from '../../ui/Avatar/Avatar';
 import Tooltip from '../../ui/Tooltip';
 import { useUsers } from '../../../hooks/useUsers';
 import { parseFromField } from '../EmailComposer/helpers';
+import { Button } from '@/components/ui/Button';
 
 interface EmailTagWithAvatarProps {
   email: string;
@@ -62,19 +63,20 @@ export const EmailTagWithAvatar = ({
         )}
         <span className='text-sm text-foreground font-medium'>{displayName}</span>
         {!disabled && (
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             onClick={e => {
               e.stopPropagation();
               onRemove();
             }}
-            className='hover:bg-muted rounded p-0.5 transition-colors'
             aria-label={`Remove ${email}`}
             data-track-category='EMAIL'
             data-track-name='RemoveEmailTag'
             data-track-metadata={JSON.stringify({ email })}
           >
-            <X size={14} className='text-muted-foreground' />
-          </button>
+            <X size={14} className='text-muted-foreground size-3.5' />
+          </Button>
         )}
       </div>
     </Tooltip>

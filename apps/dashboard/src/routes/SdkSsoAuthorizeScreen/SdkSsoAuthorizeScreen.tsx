@@ -224,6 +224,7 @@ export default function SdkSsoAuthorizeScreen(): ReactElement {
 
             <div className='flex gap-3 w-full'>
               <Button
+                size='lg'
                 variant='outline'
                 className='flex-1'
                 onClick={() => void handleDecision(false)}
@@ -232,6 +233,7 @@ export default function SdkSsoAuthorizeScreen(): ReactElement {
                 Deny
               </Button>
               <Button
+                size='lg'
                 className='flex-1'
                 onClick={() => void handleDecision(true)}
                 disabled={isSubmitting || !codeConfirmed}

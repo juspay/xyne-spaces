@@ -56,6 +56,7 @@ import type {
   DebugEventRecord,
   FollowUpDiagnostic,
 } from '../utils/XyneAITypes';
+import { Button } from '@/components/ui/Button';
 
 /** Inlined from claw's `toolFormat`: deep-parse JSON-in-strings and unwrap MCP
  *  `[{type:"text",text}]` content blocks so the tree viewer expands nested
@@ -349,21 +350,23 @@ function CopyJsonButton({ value }: { value: unknown }) {
   };
 
   return (
-    <button
+    <Button
+      variant='ghost'
+      size='xs'
       type='button'
       data-track-category='XyneAI'
       data-track-name='DEBUG_JSON_COPY'
       onClick={() => void copy()}
-      className='flex items-center gap-1 rounded px-1.5 py-1 text-[10px] text-xyne-fg-muted hover:bg-black/5 dark:hover:bg-white/10 hover:text-xyne-fg-primary'
+      className='text-[10px] flex items-center gap-1'
       title='Copy'
     >
       {copied ? (
-        <Check size={12} className='text-emerald-600 dark:text-emerald-400' />
+        <Check size={12} className='text-emerald-600 dark:text-emerald-400 size-3' />
       ) : (
-        <Copy size={12} />
+        <Copy className='size-3' size={12} />
       )}
       {copied ? 'Copied' : 'Copy'}
-    </button>
+    </Button>
   );
 }
 
@@ -417,17 +420,18 @@ function JsonViewerModal({
           </span>
           <span className='text-[10px] text-xyne-fg-muted'>{jsonTypeLabel(value)}</span>
           <CopyJsonButton value={value} />
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             data-track-category='XyneAI'
             data-track-name='DEBUG_JSON_MODAL_CLOSE'
             onClick={onClose}
-            className='rounded p-1 text-xyne-fg-muted hover:bg-black/5 dark:hover:bg-white/10 hover:text-xyne-fg-primary'
             title='Close'
             aria-label='Close'
           >
-            <X size={15} />
-          </button>
+            <X className='size-[15px]' size={15} />
+          </Button>
         </div>
         <div className='min-h-0 flex-1 overflow-auto p-3'>
           <JsonNode value={value} depth={0} defaultExpandedDepth={999} />
@@ -464,17 +468,18 @@ function JsonViewer({
           </span>
           <span className='text-[9px] text-xyne-fg-muted'>{jsonTypeLabel(parsedValue)}</span>
           <CopyJsonButton value={parsedValue} />
-          <button
+          <Button
+            variant='ghost'
+            size='icon-xs'
             type='button'
             data-track-category='XyneAI'
             data-track-name='DEBUG_JSON_EXPAND'
             onClick={() => setExpanded(true)}
-            className='rounded p-1 text-xyne-fg-muted hover:bg-black/5 dark:hover:bg-white/10 hover:text-xyne-fg-primary'
             title='Open expanded JSON viewer'
             aria-label='Open expanded JSON viewer'
           >
-            <Maximize2 size={12} />
-          </button>
+            <Maximize2 className='size-3' size={12} />
+          </Button>
         </div>
         <div className={`p-2 ${scroll ? 'max-h-64 overflow-auto' : ''}`}>
           <JsonNode value={parsedValue} depth={0} defaultExpandedDepth={defaultExpandedDepth} />
@@ -551,17 +556,18 @@ function ToolResultView({ value }: { value: unknown }) {
           </div>
           <CopyJsonButton value={isString ? rawText : parsed} />
           {activeView !== 'markdown' && (
-            <button
+            <Button
+              variant='ghost'
+              size='icon-xs'
               type='button'
               data-track-category='XyneAI'
               data-track-name='DEBUG_TOOL_RESULT_EXPAND'
               onClick={() => setExpanded(true)}
-              className='rounded p-1 text-xyne-fg-muted hover:bg-black/5 dark:hover:bg-white/10 hover:text-xyne-fg-primary'
               title='Open expanded viewer'
               aria-label='Open expanded viewer'
             >
-              <Maximize2 size={12} />
-            </button>
+              <Maximize2 className='size-3' size={12} />
+            </Button>
           )}
         </div>
         <div className='max-h-72 overflow-auto p-2'>
@@ -1196,7 +1202,10 @@ function DebugTimelineSection({
                 <ListTree size={11} className='shrink-0 self-center text-xyne-fg-tertiary' />
                 <span className='text-[12px] font-semibold text-xyne-fg-secondary'>Timeline</span>
                 <div className='ml-auto flex items-baseline gap-2'>
-                  <button
+                  <Button
+                    className='text-[11px]'
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     data-track-category='XyneAI'
                     data-track-name='DEBUG_TIMELINE_EXPAND_ALL'
@@ -1206,12 +1215,14 @@ function DebugTimelineSection({
                       e.stopPropagation();
                       setAllCards(true);
                     }}
-                    className='text-[11px] text-xyne-fg-muted transition-colors hover:text-xyne-fg-secondary'
                   >
                     Expand all
-                  </button>
+                  </Button>
                   <span className='text-[11px] text-xyne-fg-muted'>·</span>
-                  <button
+                  <Button
+                    className='text-[11px]'
+                    variant='ghost'
+                    size='inline'
                     type='button'
                     data-track-category='XyneAI'
                     data-track-name='DEBUG_TIMELINE_COLLAPSE_ALL'
@@ -1220,10 +1231,9 @@ function DebugTimelineSection({
                       e.stopPropagation();
                       setAllCards(false);
                     }}
-                    className='text-[11px] text-xyne-fg-muted transition-colors hover:text-xyne-fg-secondary'
                   >
                     Collapse all
-                  </button>
+                  </Button>
                   <span className='text-[11px] text-xyne-fg-muted'>
                     {visibleEvents.length} event{visibleEvents.length === 1 ? '' : 's'}
                   </span>
@@ -2945,7 +2955,9 @@ export function AskAIDebugPanel({
             {conversationId ? `· ${conversationId}` : ''}
           </p>
         </div>
-        <button
+        <Button
+          variant='outline'
+          size='xs'
           type='button'
           data-track-category='XyneAI'
           data-track-name='DEBUG_PANEL_REFRESH'
@@ -2954,21 +2966,23 @@ export function AskAIDebugPanel({
             setRefreshVersion(version => version + 1);
           }}
           disabled={!conversationId || loading}
-          className='inline-flex items-center gap-1 rounded-md border border-xyne-border-subtle bg-xyne-surface-subtle px-2 py-1 text-[10px] font-medium text-xyne-fg-secondary transition hover:border-xyne-border hover:bg-xyne-surface disabled:cursor-not-allowed disabled:opacity-50'
+          className="px-2 text-[10px] font-medium inline-flex items-center gap-1 border-xyne-border-subtle bg-xyne-surface-subtle text-xyne-fg-secondary dark:border-xyne-border-subtle dark:hover:border-xyne-border hover:border-xyne-border hover:bg-xyne-surface hover:text-xyne-fg-secondary dark:bg-xyne-surface-subtle dark:hover:bg-xyne-surface [&_svg:not([class*='size-'])]:size-auto"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           Refresh
-        </button>
-        <button
+        </Button>
+        <Button
+          variant='outline'
+          size='icon-sm'
           type='button'
           data-track-category='XyneAI'
           data-track-name='DEBUG_PANEL_CLOSE'
           onClick={onClose}
-          className='flex h-7 w-7 items-center justify-center rounded-md border border-xyne-border-subtle bg-xyne-surface-subtle text-xyne-fg-secondary transition hover:border-xyne-border hover:bg-xyne-surface hover:text-xyne-fg-primary'
+          className='flex items-center justify-center border-xyne-border-subtle bg-xyne-surface-subtle text-xyne-fg-secondary dark:border-xyne-border-subtle dark:hover:border-xyne-border hover:border-xyne-border hover:bg-xyne-surface hover:text-xyne-fg-secondary dark:bg-xyne-surface-subtle dark:hover:bg-xyne-surface'
           aria-label='Close debugger'
         >
           <X size={16} />
-        </button>
+        </Button>
       </div>
       {streamStatus && (
         <StreamRateStatus

@@ -13,6 +13,7 @@ import {
   isSubagentCall,
   Reveal,
 } from './activityShared';
+import { Button } from '@/components/ui/Button';
 
 export interface InvocationTree {
   roots: ToolInvocation[];
@@ -323,15 +324,17 @@ export function InvocationItem({
           {subCalls.length > 0 && (
             <div className='ml-0.5 border-l border-border/60 pl-1.5'>
               {hiddenCalls > 0 && (
-                <button
+                <Button
+                  className='px-2 py-0.5 text-xs'
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={() => setShowAllCalls(true)}
-                  className='rounded-md px-2 py-0.5 text-xs leading-5 text-muted-foreground/60 transition-colors hover:text-foreground'
                   data-track-category='XyneAI'
                   data-track-name='show-all-subagent-calls'
                 >
                   Show {hiddenCalls} earlier {hiddenCalls === 1 ? 'call' : 'calls'}
-                </button>
+                </Button>
               )}
               <ul>
                 {subCalls.slice(hiddenCalls).map((child, i) => (

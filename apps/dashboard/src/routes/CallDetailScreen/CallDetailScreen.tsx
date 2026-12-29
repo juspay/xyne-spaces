@@ -569,14 +569,16 @@ export default function CallDetailScreen(): ReactElement {
           <div className='mx-auto w-full max-w-[884px] px-4 pt-6 pb-24'>
             {/* Breadcrumb + Ask AI */}
             <div className='flex items-center gap-[7px] mb-[18px]'>
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 onClick={() => void navigate('..')}
                 data-track-category='CallDetail'
                 data-track-name='breadcrumb-calls'
-                className='text-[13px] text-muted-foreground hover:text-foreground transition-colors shrink-0'
+                className='text-[13px] shrink-0'
               >
                 Calls Home
-              </button>
+              </Button>
               <span className='text-[13px] text-muted-foreground/60 shrink-0'>/</span>
               <Tooltip content={title} delayDuration={500}>
                 <span className='min-w-0 truncate text-[13px] font-medium text-foreground/85'>
@@ -586,11 +588,14 @@ export default function CallDetailScreen(): ReactElement {
               <div className='flex-1' />
               {!isAIOpen && !isMobile && (
                 <Tooltip content='Ask AI' delayDuration={300}>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='icon'
+                    aria-label='Ask AI'
                     onClick={openAI}
                     data-track-category='CallDetail'
                     data-track-name='open-ask-ai'
-                    className='size-8 shrink-0 flex items-center justify-center rounded-lg transition-colors hover:bg-accent'
+                    className='shrink-0 flex items-center justify-center'
                   >
                     <img
                       alt='Ask AI'
@@ -598,7 +603,7 @@ export default function CallDetailScreen(): ReactElement {
                       height='18'
                       src='/svgs/icons/ai-bot-gradient-star.svg'
                     />
-                  </button>
+                  </Button>
                 </Tooltip>
               )}
             </div>
@@ -626,15 +631,17 @@ export default function CallDetailScreen(): ReactElement {
                   delayDuration={300}
                 >
                   <span className='inline-flex min-w-0 max-w-full'>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       onClick={handleGotoCallMessage}
                       disabled={!isChannelMember}
                       data-track-category='CallDetail'
                       data-track-name='goto-call-message'
-                      className='truncate underline decoration-muted-foreground/40 underline-offset-2 transition-colors hover:text-foreground hover:decoration-muted-foreground disabled:pointer-events-none disabled:no-underline disabled:opacity-60'
+                      className='truncate disabled:pointer-events-auto disabled:cursor-not-allowed'
                     >
                       {postedInLabel}
-                    </button>
+                    </Button>
                   </span>
                 </Tooltip>
               )}
@@ -673,7 +680,9 @@ export default function CallDetailScreen(): ReactElement {
             {/* Tabs + primary action */}
             <div className='mt-3.5 flex items-center gap-2.5 border-b border-border pb-3'>
               {canScrollLeft && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-xs'
                   aria-label='Scroll tabs left'
                   onClick={() => {
                     tabScrollRef.current?.scrollBy({ left: -120, behavior: 'smooth' });
@@ -681,10 +690,10 @@ export default function CallDetailScreen(): ReactElement {
                   }}
                   data-track-category='CallDetail'
                   data-track-name='tabs-scroll-left'
-                  className='shrink-0 size-5 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors'
+                  className='shrink-0 flex items-center justify-center'
                 >
                   <ChevronLeft className='size-3.5' />
-                </button>
+                </Button>
               )}
               <div
                 ref={tabScrollRef}
@@ -721,7 +730,9 @@ export default function CallDetailScreen(): ReactElement {
                 ))}
               </div>
               {canScrollRight && (
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-xs'
                   aria-label='Scroll tabs right'
                   onClick={() => {
                     tabScrollRef.current?.scrollBy({ left: 120, behavior: 'smooth' });
@@ -729,10 +740,10 @@ export default function CallDetailScreen(): ReactElement {
                   }}
                   data-track-category='CallDetail'
                   data-track-name='tabs-scroll-right'
-                  className='shrink-0 size-5 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors'
+                  className='shrink-0 flex items-center justify-center'
                 >
                   <ChevronRight className='size-3.5' />
-                </button>
+                </Button>
               )}
               {/* Disabled (LLM) */}
               {/*

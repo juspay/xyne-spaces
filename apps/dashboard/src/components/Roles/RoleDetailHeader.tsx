@@ -84,7 +84,7 @@ const RoleDetailHeader = ({
         />
         <div className='flex shrink-0 items-center gap-1.5'>
           <Button
-            size='sm'
+            size='default'
             onClick={onSaveEdit}
             data-track-category='ROLES'
             data-track-name='SAVE_ROLE_EDIT'
@@ -94,7 +94,7 @@ const RoleDetailHeader = ({
             <Check size={14} /> Save
           </Button>
           <Button
-            size='sm'
+            size='default'
             variant='outline'
             onClick={onCancelEdit}
             data-track-category='ROLES'
@@ -147,7 +147,7 @@ const RoleDetailHeader = ({
       <div className='flex shrink-0 items-center gap-1.5'>
         <Tooltip content='Rename or describe this role'>
           <Button
-            size='iconSm'
+            size='icon'
             variant='ghost'
             onClick={onStartEdit}
             aria-label='Edit role'
@@ -159,7 +159,7 @@ const RoleDetailHeader = ({
           </Button>
         </Tooltip>
         <Button
-          size='sm'
+          size='default'
           onClick={onAddUsers}
           data-track-category='ROLES'
           data-track-name='OpenAddMembers'

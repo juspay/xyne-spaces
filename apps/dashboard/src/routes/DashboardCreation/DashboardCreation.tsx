@@ -92,6 +92,7 @@ export const DashboardCreation: React.FC = () => {
               />
             </div>
             <Button
+              size='lg'
               onClick={() => void handleCreateDashboard()}
               disabled={!formData.name.trim()}
               className='w-full'
@@ -145,29 +146,32 @@ export const DashboardCreation: React.FC = () => {
                     >
                       <h3 className='text-md font-medium text-foreground'>{dashboard.name}</h3>
                     </button>
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='icon-xs'
                       aria-label={`Delete ${dashboard.name}`}
                       onClick={() => void handleDeleteDashboard(dashboard.id)}
-                      className='p-1 text-muted-foreground hover:text-red-500'
                       data-track-category='Dashboards'
                       data-track-name='DeleteDashboard'
                       data-track-metadata={JSON.stringify({ dashboardId: dashboard.id })}
                     >
-                      <Trash2 className='w-4 h-4' />
-                    </button>
+                      <Trash2 className='size-4 w-4 h-4' />
+                    </Button>
                   </div>
                   <p className='text-sm text-muted-foreground mb-3'>
                     {dashboard.description || 'No description'}
                   </p>
-                  <button
+                  <Button
+                    variant='link'
+                    size='inline'
+                    className='border-0 text-sm'
                     onClick={() => handleSelectDashboard(dashboard)}
-                    className='text-sm text-blue-600 hover:text-blue-800'
                     data-track-category='Dashboards'
                     data-track-name='OpenDashboard'
                     data-track-metadata={JSON.stringify({ dashboardId: dashboard.id })}
                   >
                     Open Dashboard →
-                  </button>
+                  </Button>
                 </div>
               ))}
             </div>

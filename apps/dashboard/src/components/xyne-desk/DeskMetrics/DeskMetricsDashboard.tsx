@@ -95,6 +95,7 @@ import { getStageStatusMeta } from '../../../utils/board/stageStatusIcon';
 import { useAggregateDeskMetrics } from '../../../hooks/useDeskMetrics';
 import { showDownloadCompleteToast } from '../../../utils/downloadToast';
 import { CHART_COLORS as VIZ_CHART_COLORS } from '../../QueryVisualizations/constants';
+import { Button } from '@/components/ui/Button';
 
 export interface DeskMetricsSelectableDesk {
   id: string;
@@ -697,47 +698,50 @@ const MetricsAgentTable = ({
       <div className='flex items-center justify-between border-b border-desk-border px-4 py-3 dark:border-border'>
         <span className='text-sm font-medium text-foreground'>Agents ({agents.length})</span>
         <div className='flex items-center gap-2'>
-          <button
+          <Button
+            variant='outline'
+            size='xs'
             type='button'
             onClick={onDownload}
-            className={cn(
-              'flex items-center gap-1 rounded-[8px] border border-desk-border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground dark:border-border',
-              !canDownload && 'hidden',
-            )}
+            className={cn('text-xs', !canDownload && 'hidden')}
             data-track-category='DeskMetrics'
             data-track-name='DownloadAgentCsv'
             data-track-metadata={trackMetadata}
           >
-            <Download size={12} />
+            <Download className='size-3' size={12} />
             CSV
-          </button>
+          </Button>
           {totalPages > 1 && (
             <div className='flex items-center gap-1 text-xs text-muted-foreground'>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-xs'
                 type='button'
                 aria-label='Previous page'
                 onClick={() => setPage(p => Math.max(0, p - 1))}
                 disabled={safePage === 0}
-                className='flex h-6 w-6 items-center justify-center rounded hover:bg-accent disabled:opacity-40'
+                className='flex items-center justify-center'
                 data-track-category='DeskMetrics'
                 data-track-name='AgentTablePrev'
               >
-                <ChevronLeft size={14} />
-              </button>
+                <ChevronLeft className='size-3.5' size={14} />
+              </Button>
               <span>
                 {safePage + 1} / {totalPages}
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-xs'
                 type='button'
                 aria-label='Next page'
                 onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
                 disabled={safePage === totalPages - 1}
-                className='flex h-6 w-6 items-center justify-center rounded hover:bg-accent disabled:opacity-40'
+                className='flex items-center justify-center'
                 data-track-category='DeskMetrics'
                 data-track-name='AgentTableNext'
               >
-                <ChevronRight size={14} />
-              </button>
+                <ChevronRight className='size-3.5' size={14} />
+              </Button>
             </div>
           )}
         </div>
@@ -797,17 +801,19 @@ const MetricsAgentTable = ({
                         {agentDisplayName(row).slice(0, 2)}
                       </span>
                       {row.assigneeId ? (
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='inline'
                           type='button'
                           onClick={() => onAgentClick(row.assigneeId)}
                           data-track-category='DeskMetrics'
                           data-track-name='OpenAgentOverview'
                           data-track-metadata={JSON.stringify({ assigneeId: row.assigneeId })}
-                          className='max-w-[180px] truncate text-left hover:text-desk-accent hover:underline'
+                          className='justify-start max-w-[180px] truncate text-left'
                           title={agentDisplayName(row)}
                         >
                           {agentDisplayName(row)}
-                        </button>
+                        </Button>
                       ) : (
                         <span className='max-w-[180px] truncate' title={agentDisplayName(row)}>
                           {agentDisplayName(row)}
@@ -920,47 +926,50 @@ const MetricsTicketTable = ({
       <div className='flex items-center justify-between border-b border-desk-border px-4 py-3 dark:border-border'>
         <span className='text-sm font-medium text-foreground'>Tickets ({tickets.length})</span>
         <div className='flex items-center gap-2'>
-          <button
+          <Button
+            variant='outline'
+            size='xs'
             type='button'
             onClick={onDownload}
-            className={cn(
-              'flex items-center gap-1 rounded-[8px] border border-desk-border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground dark:border-border',
-              !canSee('csvDownload') && 'hidden',
-            )}
+            className={cn('text-xs', !canSee('csvDownload') && 'hidden')}
             data-track-category='DeskMetrics'
             data-track-name='DownloadCsv'
             data-track-metadata={trackMetadata}
           >
-            <Download size={12} />
+            <Download className='size-3' size={12} />
             CSV
-          </button>
+          </Button>
           {totalPages > 1 && (
             <div className='flex items-center gap-1 text-xs text-muted-foreground'>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-xs'
                 type='button'
                 aria-label='Previous page'
                 onClick={() => setPage(p => Math.max(0, p - 1))}
                 disabled={page === 0}
-                className='flex h-6 w-6 items-center justify-center rounded hover:bg-accent disabled:opacity-40'
+                className='flex items-center justify-center'
                 data-track-category='DeskMetrics'
                 data-track-name='TicketTablePrev'
               >
-                <ChevronLeft size={14} />
-              </button>
+                <ChevronLeft className='size-3.5' size={14} />
+              </Button>
               <span>
                 {page + 1} / {totalPages}
               </span>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-xs'
                 type='button'
                 aria-label='Next page'
                 onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
                 disabled={page === totalPages - 1}
-                className='flex h-6 w-6 items-center justify-center rounded hover:bg-accent disabled:opacity-40'
+                className='flex items-center justify-center'
                 data-track-category='DeskMetrics'
                 data-track-name='TicketTableNext'
               >
-                <ChevronRight size={14} />
-              </button>
+                <ChevronRight className='size-3.5' size={14} />
+              </Button>
             </div>
           )}
         </div>
@@ -1078,7 +1087,9 @@ const MetricsTicketTable = ({
               >
                 <td className='whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground'>
                   {row.xyneId ? (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={() => onTicketClick(row)}
                       data-track-category='DeskMetrics'
@@ -1088,17 +1099,19 @@ const MetricsTicketTable = ({
                         channelId: row.channelId,
                         xyneId: row.xyneId,
                       })}
-                      className='text-left hover:text-desk-accent hover:underline'
+                      className='justify-start text-left'
                     >
                       {row.xyneId}
-                    </button>
+                    </Button>
                   ) : (
                     row.ticketId.slice(0, 8)
                   )}
                 </td>
                 <td className='px-4 py-2 text-foreground'>
                   {row.xyneId ? (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={() => onTicketClick(row)}
                       data-track-category='DeskMetrics'
@@ -1108,26 +1121,28 @@ const MetricsTicketTable = ({
                         channelId: row.channelId,
                         xyneId: row.xyneId,
                       })}
-                      className='max-w-[200px] truncate text-left hover:text-desk-accent hover:underline'
+                      className='justify-start max-w-[200px] truncate text-left'
                     >
                       {row.title ?? '—'}
-                    </button>
+                    </Button>
                   ) : (
                     <div className='max-w-[200px] truncate'>{row.title ?? '—'}</div>
                   )}
                 </td>
                 <td className='px-4 py-2 text-xs text-muted-foreground'>
                   {row.assigneeId ? (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='inline'
                       type='button'
                       onClick={() => onAssigneeClick(row.assigneeId!)}
                       data-track-category='DeskMetrics'
                       data-track-name='FilterByTicketAssignee'
                       data-track-metadata={JSON.stringify({ assigneeId: row.assigneeId })}
-                      className='max-w-[140px] truncate text-left hover:text-desk-accent hover:underline'
+                      className='justify-start max-w-[140px] truncate text-left'
                     >
                       {row.assigneeName ?? 'Unassigned'}
-                    </button>
+                    </Button>
                   ) : (
                     <div className='max-w-[140px] truncate'>Unassigned</div>
                   )}
@@ -1325,7 +1340,9 @@ const FixedTrendCard = ({
   <div className='flex flex-col rounded-[12px] border border-desk-border bg-background p-4 dark:border-border'>
     <div className='mb-3 flex items-center justify-between gap-3'>
       <div className='text-sm font-medium text-foreground'>{title}</div>
-      <button
+      <Button
+        variant='ghost'
+        size='icon-sm'
         type='button'
         onClick={onExpand}
         title='Expand'
@@ -1333,10 +1350,10 @@ const FixedTrendCard = ({
         data-track-category='DeskMetrics'
         data-track-name='ExpandChart'
         data-track-metadata={trackMetadata}
-        className='flex h-7 w-7 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-accent hover:text-foreground'
+        className='flex items-center justify-center'
       >
-        <Maximize2 size={13} />
-      </button>
+        <Maximize2 className='size-[13px]' size={13} />
+      </Button>
     </div>
     {chart.rows.length === 0 ? (
       <div className='flex h-[220px] items-center justify-center text-xs text-muted-foreground'>
@@ -2060,16 +2077,18 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
       )}
     >
       <div className='relative h-full w-full'>
-        <button
+        <Button
+          variant='outline'
+          size='icon'
           type='button'
           onClick={onClose}
-          className='absolute right-6 top-4 z-20 flex h-8 w-8 items-center justify-center rounded-[10px] border border-desk-border bg-background text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground dark:border-border'
+          className='absolute right-6 top-4 z-20 flex items-center justify-center'
           aria-label='Close desk metrics'
           data-track-category='DeskMetrics'
           data-track-name='CloseButton'
         >
           <X size={16} />
-        </button>
+        </Button>
         <div className='isolate flex h-full w-full flex-col overflow-hidden rounded-l-[16px] border border-desk-border bg-popover shadow-2xl dark:border-border'>
           {/* Header */}
           <div className='grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 border-b border-desk-border px-6 pt-4 dark:border-border'>
@@ -2142,20 +2161,22 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                     sideOffset={6}
                     className='p-0'
                     trigger={
-                      <button
+                      <Button
+                        variant='outline'
+                        size='default'
                         type='button'
-                        className='flex h-[32px] w-[150px] max-w-[150px] items-center gap-1.5 rounded-[8px] border border-desk-border bg-background px-3 text-sm text-foreground shadow-none hover:bg-accent dark:border-border'
+                        className='justify-start flex w-[150px] max-w-[150px] items-center gap-1.5 shadow-none'
                         data-track-category='DeskMetrics'
                         data-track-name='DeskSelector'
                       >
-                        <Layers size={14} className='shrink-0 text-muted-foreground' />
+                        <Layers size={14} className='shrink-0 text-muted-foreground size-3.5' />
                         <span className='flex-1 truncate text-left text-sm'>
                           {isMultiDesk ? `${selectedDeskIds.length} desks` : '1 desk'}
                         </span>
                         {comparedChannelIds.length > 0 ? (
                           <X
                             size={12}
-                            className='shrink-0 text-muted-foreground hover:text-foreground'
+                            className='shrink-0 text-muted-foreground hover:text-foreground size-3'
                             onClick={e => {
                               e.stopPropagation();
                               setComparedChannelIds([]);
@@ -2163,9 +2184,12 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                             }}
                           />
                         ) : (
-                          <ChevronDown size={12} className='shrink-0 text-muted-foreground' />
+                          <ChevronDown
+                            size={12}
+                            className='shrink-0 text-muted-foreground size-3'
+                          />
                         )}
-                      </button>
+                      </Button>
                     }
                   >
                     <div className='w-[260px]'>
@@ -2264,16 +2288,15 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                   collisionPadding={12}
                   className='border-0 bg-transparent p-0 shadow-none'
                   trigger={
-                    <button
+                    <Button
+                      variant='outline'
+                      size='default'
                       type='button'
-                      className={cn(
-                        'flex h-[32px] min-w-[140px] items-center gap-1.5 rounded-[8px] border border-desk-border bg-background px-3 text-sm text-foreground shadow-none hover:bg-accent dark:border-border',
-                        isGuest && 'hidden',
-                      )}
+                      className={cn('justify-start', 'min-w-[140px]', isGuest && 'hidden')}
                       data-track-category='DeskMetrics'
                       data-track-name='AssigneeFilter'
                     >
-                      <UserCircle2 size={14} className='shrink-0 text-muted-foreground' />
+                      <UserCircle2 size={14} className='shrink-0 text-muted-foreground size-3.5' />
                       <span className='font-medium'>Assignee</span>
                       {selectedAssigneeIds.length > 0 && (
                         <span className='ml-1 rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'>
@@ -2283,11 +2306,12 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                       <ChevronDown
                         size={12}
                         className={cn(
+                          'size-3',
                           'ml-auto shrink-0 text-muted-foreground transition-transform',
                           assigneePopoverOpen && 'rotate-180',
                         )}
                       />
-                    </button>
+                    </Button>
                   }
                 >
                   <UserSubmenu
@@ -2324,22 +2348,21 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                       }
                     }}
                     trigger={
-                      <button
+                      <Button
+                        variant='outline'
+                        size='default'
                         type='button'
-                        className={cn(
-                          'flex h-[32px] items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 text-sm text-foreground shadow-xs hover:bg-muted',
-                          !canSee('moreFilters') && 'hidden',
-                        )}
+                        className={cn(!canSee('moreFilters') && 'hidden')}
                         data-track-category='DeskMetrics'
                         data-track-name='OpenCustomFieldFilters'
                         data-track-metadata={metricsClickMetadata}
                       >
-                        <ListFilter size={13} className='shrink-0' />
+                        <ListFilter size={13} className='shrink-0 size-[13px]' />
                         <span className='font-medium'>More Filters</span>
                         {hasMoreFiltersActive && (
-                          <span className='h-1.5 w-1.5 rounded-full bg-blue-500' />
+                          <span className='size-1.5 h-1.5 w-1.5 rounded-full bg-blue-500' />
                         )}
-                      </button>
+                      </Button>
                     }
                   >
                     <>
@@ -2795,7 +2818,9 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                   </Popover>
 
                   {hasAnyFiltersActive && (
-                    <button
+                    <Button
+                      variant='outline'
+                      size='default'
                       type='button'
                       onClick={() => {
                         setSelectedAssigneeIds([]);
@@ -2807,13 +2832,13 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                         setSelectedAiCategories([]);
                         clearAllCustomFieldFilters();
                       }}
-                      className='flex h-[32px] items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 text-sm text-foreground shadow-xs hover:bg-muted'
+                      className='flex items-center gap-1.5'
                       data-track-category='DeskMetrics'
                       data-track-name='ClearDeskMetricsFilters'
                     >
-                      <X size={14} />
+                      <X className='size-3.5' size={14} />
                       <span>Clear Filters</span>
-                    </button>
+                    </Button>
                   )}
                 </>
 
@@ -2826,21 +2851,19 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                   }}
                 />
 
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-sm'
                   type='button'
                   onClick={() => void refetch()}
                   disabled={isFetching}
-                  className={cn(
-                    'rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-                    isFetching && 'cursor-not-allowed opacity-60',
-                  )}
                   title='Refresh metrics'
                   aria-label='Refresh metrics'
                   data-track-category='DeskMetrics'
                   data-track-name='Refresh'
                 >
                   <RefreshCw size={16} className={cn(isFetching && 'animate-spin')} />
-                </button>
+                </Button>
 
                 {!isGuest && (
                   <div title='Also include tickets created before this range whose stage or status changed in it (e.g. started, paused, resolved, closed)'>
@@ -2907,15 +2930,17 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                 <p className='text-xs text-muted-foreground'>
                   Metrics may not be enabled for this desk, or something went wrong.
                 </p>
-                <button
+                <Button
+                  size='lg'
+                  variant='default'
                   type='button'
                   onClick={() => void refetch()}
-                  className='mt-2 rounded-[10px] border border-desk-accent bg-desk-accent px-3 py-1.5 text-sm font-medium text-white shadow-xs hover:opacity-90'
+                  className='mt-2'
                   data-track-category='DeskMetrics'
                   data-track-name='Retry'
                 >
                   Retry
-                </button>
+                </Button>
               </div>
             ) : !data ? null : activeTab === 'desks' ? (
               <div className='overflow-x-auto rounded-[12px] border border-desk-border dark:border-border'>
@@ -3200,7 +3225,9 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                               ))}
                             </SelectContent>
                           </Select>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-sm'
                             type='button'
                             onClick={() => setExpandedChart(chartView)}
                             title='Expand'
@@ -3208,10 +3235,10 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                             data-track-category='DeskMetrics'
                             data-track-name='ExpandChart'
                             data-track-metadata={metricsClickMetadata}
-                            className='flex h-7 w-7 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-accent hover:text-foreground'
+                            className='flex items-center justify-center'
                           >
-                            <Maximize2 size={13} />
-                          </button>
+                            <Maximize2 className='size-[13px]' size={13} />
+                          </Button>
                         </div>
                       </div>
 
@@ -3443,16 +3470,18 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                   isBreakdownView &&
                   `Tickets by ${chartViewLabel(chartView)}`}
               </h2>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 type='button'
                 aria-label='Close expanded chart'
                 onClick={() => setExpandedChart(null)}
                 data-track-category='DeskMetrics'
                 data-track-name='CloseExpandedChart'
-                className='flex h-7 w-7 items-center justify-center rounded-[8px] text-muted-foreground hover:bg-accent hover:text-foreground'
+                className='flex items-center justify-center'
               >
                 <X size={16} />
-              </button>
+              </Button>
             </div>
             <div className='min-h-0 flex-1'>
               {expandedIsDropdownChart &&

@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronRight } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 
 interface CrumbsV2Props {
   currentCollectionId: string | null;
@@ -41,15 +42,17 @@ export const CrumbsV2: React.FC<CrumbsV2Props> = ({
       aria-label='Knowledge path'
       className='flex min-w-0 items-center gap-1 text-[13px] text-muted-foreground'
     >
-      <button
+      <Button
+        variant='ghost'
+        size='inline'
         type='button'
         onClick={onGoToCollections}
-        className='inline-flex items-center rounded-md px-1.5 py-0.5 transition hover:bg-secondary hover:text-foreground'
+        className='px-1.5 py-0.5 inline-flex items-center'
         data-track-category='knowledge-base'
         data-track-name='breadcrumb-root'
       >
         Knowledge
-      </button>
+      </Button>
       <Sep />
       {atCollectionRoot ? (
         <span
@@ -60,16 +63,18 @@ export const CrumbsV2: React.FC<CrumbsV2Props> = ({
           {collectionName}
         </span>
       ) : (
-        <button
+        <Button
+          variant='ghost'
+          size='inline'
           type='button'
           onClick={() => onGoToParent(null)}
-          className='max-w-[20ch] truncate rounded-md px-1.5 py-0.5 transition hover:bg-secondary hover:text-foreground'
+          className='px-1.5 py-0.5 max-w-[20ch] truncate'
           title={collectionName}
           data-track-category='knowledge-base'
           data-track-name='breadcrumb-collection'
         >
           {collectionName}
-        </button>
+        </Button>
       )}
       {chain.map((seg, i) => {
         const isLast = i === chain.length - 1;
@@ -85,16 +90,18 @@ export const CrumbsV2: React.FC<CrumbsV2Props> = ({
                 {seg.name}
               </span>
             ) : (
-              <button
+              <Button
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => onGoToParent(seg.id)}
-                className='max-w-[20ch] truncate rounded-md px-1.5 py-0.5 transition hover:bg-secondary hover:text-foreground'
+                className='px-1.5 py-0.5 max-w-[20ch] truncate'
                 title={seg.name}
                 data-track-category='knowledge-base'
                 data-track-name='breadcrumb-folder'
               >
                 {seg.name}
-              </button>
+              </Button>
             )}
           </span>
         );

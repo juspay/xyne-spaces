@@ -90,12 +90,12 @@ const DigitalTwinHotTab = (): ReactElement => {
                       <Button
                         type='button'
                         variant='ghost'
-                        size='icon'
+                        size='icon-lg'
                         onClick={() => setPendingDelete(m.hindsightMemoryId)}
                         aria-label='Delete memory'
                         data-track-category='Claw Agents'
                         data-track-name='Digital Twin delete hot memory'
-                        className='shrink-0 text-muted-foreground hover:text-destructive focus-visible:bg-muted focus-visible:ring-0'
+                        className='shrink-0 focus-visible:ring-0'
                       >
                         <DeleteDustbin01 className='size-4' aria-hidden />
                       </Button>

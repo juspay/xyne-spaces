@@ -146,7 +146,7 @@ export const AddDmForm: React.FC<AddDmFormProps> = ({ onSubmit, loading, onCance
           {onCancel && (
             <Button
               variant='ghost'
-              size='default'
+              size='lg'
               type='button'
               onClick={e => {
                 e.preventDefault();
@@ -164,8 +164,7 @@ export const AddDmForm: React.FC<AddDmFormProps> = ({ onSubmit, loading, onCance
               <Button
                 type='submit'
                 variant='default'
-                size='default'
-                className='bg-action-primary text-action-primary-foreground'
+                size='lg'
                 loading={loading || false}
                 disabled={selectedUsers.length === 0 || !canSubmit}
                 data-testid='start-dm-btn'

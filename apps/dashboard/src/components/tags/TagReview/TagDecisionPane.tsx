@@ -159,7 +159,7 @@ export const TagDecisionPane = ({
               : 'Added with the standard set'}
           </div>
         </div>
-        <Button variant='ghost' size='iconSm' onClick={onClose} aria-label='Close'>
+        <Button variant='ghost' size='icon' onClick={onClose} aria-label='Close'>
           <X className='size-4' />
         </Button>
       </div>
@@ -199,7 +199,7 @@ export const TagDecisionPane = ({
             </div>
             <Button
               variant='outline'
-              size='sm'
+              size='default'
               onClick={onReconsider}
               loading={isDeciding}
               className='self-start'
@@ -320,18 +320,18 @@ export const TagDecisionPane = ({
         <div className='shrink-0 border-t border-border px-5 py-3'>
           {blocker && <p className='mb-2 text-[11px] text-muted-foreground'>{blocker}</p>}
           <div className='flex items-center gap-2'>
-            <Button size='sm' disabled={!canSave} loading={isDeciding} onClick={save}>
+            <Button size='default' disabled={!canSave} loading={isDeciding} onClick={save}>
               <Check className='size-3.5' />
               {isProposal ? 'Approve' : 'Save changes'}
             </Button>
             {isProposal ? (
-              <Button variant='outline' size='sm' loading={isDeciding} onClick={onReject}>
+              <Button variant='outline' size='default' loading={isDeciding} onClick={onReject}>
                 Turn down
               </Button>
             ) : (
               <Button
                 variant='ghost'
-                size='sm'
+                size='default'
                 onClick={onRemove}
                 loading={isDeciding}
                 className='text-muted-foreground'

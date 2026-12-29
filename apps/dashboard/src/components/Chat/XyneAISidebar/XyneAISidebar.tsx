@@ -129,6 +129,7 @@ import {
   getChannelIdFromStreamThreadId,
   newStreamSlotKey,
 } from '../../../utils/xyneAIStreamThreadId';
+import { Button } from '@/components/ui/Button';
 
 /** A request Buddy passed on waits this long at most for what answers it to show. */
 const BUDDY_HANDOFF_MAX_MS = 15_000;
@@ -2657,7 +2658,9 @@ const XyneAISidebar = ({
             {hasBackgroundStreamingElsewhere && !hideBackgroundStreamNotice ? (
               <div className='shrink-0 border-b border-border bg-muted/35 px-3 py-2 text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1'>
                 <span>Another chat is still generating.</span>
-                <button
+                <Button
+                  variant='link'
+                  size='inline'
                   type='button'
                   onClick={() => {
                     const s = xyneAIStreamManager.findLatestSidebarStream();
@@ -2672,14 +2675,15 @@ const XyneAISidebar = ({
                     }
                     xyneAIActor.send({ type: 'SET_FOCUS_SESSION', sessionId: sid });
                   }}
-                  className='font-medium text-primary hover:underline'
                   data-track-category='AskAI'
                   data-track-name='GoToRespondingChat'
                 >
                   Go to responding chat
-                </button>
+                </Button>
                 <span className='text-muted-foreground/50'>·</span>
-                <button
+                <Button
+                  variant='destructive'
+                  size='inline'
                   type='button'
                   onClick={() => {
                     const keep = [conversationId, streamThreadKey].filter(
@@ -2688,12 +2692,11 @@ const XyneAISidebar = ({
                     xyneAIStreamManager.abortAllExcept(keep);
                     setStreamingSessionIds(xyneAIStreamManager.getStreamingSessionIds());
                   }}
-                  className='font-medium text-destructive hover:underline'
                   data-track-category='AskAI'
                   data-track-name='AbortOtherChats'
                 >
                   Abort others
-                </button>
+                </Button>
               </div>
             ) : null}
 
@@ -2971,14 +2974,16 @@ const XyneAISidebar = ({
 
             {aiOnboarding.isActive && onboardingAnsweredCount >= 3 && (
               <div className='px-3 py-2'>
-                <button
+                <Button
+                  size='xl'
+                  variant='default'
                   onClick={completeOnboarding}
-                  className='w-full rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90'
+                  className='w-full'
                   data-track-category='AIOnboarding'
                   data-track-name='DoneExploring'
                 >
                   Done exploring — open my workspace
-                </button>
+                </Button>
               </div>
             )}
 

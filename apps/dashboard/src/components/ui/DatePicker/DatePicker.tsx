@@ -397,16 +397,18 @@ export const DatePicker: React.FC<DatePickerProps> = ({
             {selectedDate ? (displayLabel ?? formatDate(selectedDate)) : placeholder}
           </span>
           {showClearButton && selectedDate && (
-            <button
+            <Button
+              variant='ghost'
+              size='icon-xs'
               type='button'
               aria-label='Clear selected date'
               onClick={handleClear}
-              className='ml-1 shrink-0 hover:bg-muted rounded p-0.5 transition-colors'
+              className='ml-1 shrink-0'
               data-track-category='Tickets'
               data-track-name='ClearSelectedDate'
             >
-              <X className='w-3 h-3 text-muted-foreground' />
-            </button>
+              <X className='text-muted-foreground size-3' />
+            </Button>
           )}
         </div>
       </Popover.Trigger>
@@ -470,17 +472,20 @@ export const DatePicker: React.FC<DatePickerProps> = ({
           {/* Footer with action buttons */}
           <div className='border-t border-border flex items-center justify-end gap-3 p-3 h-14 '>
             <Button
+              size='default'
               variant='outline'
               onClick={handleCancel}
-              className='h-8 px-3 text-sm text-muted-foreground font-semibold rounded-lg border border-border hover:bg-muted transition-colors'
+              className='px-3 text-sm text-muted-foreground font-semibold rounded-lg border border-border hover:bg-muted transition-colors'
               data-track-category='Tickets'
               data-track-name='CancelDatePicker'
             >
               Cancel
             </Button>
             <Button
+              size='default'
+              variant='default'
               onClick={handleApply}
-              className='h-8 px-3 text-sm font-semibold rounded-lg transition-colors bg-primary hover:bg-primary/90 text-white'
+              className='px-3 text-sm font-semibold rounded-lg transition-colors'
               data-track-category='Tickets'
               data-track-name='ApplyDatePicker'
             >

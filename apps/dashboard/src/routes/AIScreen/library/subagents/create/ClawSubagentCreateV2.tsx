@@ -104,16 +104,18 @@ const SubagentTemplates = ({ libraryPath }: { libraryPath: string }): ReactEleme
         ))}
       </div>
       {templates.length > TEMPLATE_PREVIEW && !showAll && (
-        <button
+        <Button
+          variant='ghost'
+          size='sm'
           type='button'
           onClick={() => setShowAll(true)}
           data-track-category='Claw Agents'
           data-track-name='Create subagent v2: see all templates'
-          className='flex h-7 items-center gap-1 self-start rounded-md px-2 text-sm leading-5 text-muted-foreground hover:bg-muted'
+          className='flex items-center gap-1 self-start'
         >
           See all ({templates.length})
           <ChevronDown className='size-3.5' aria-hidden />
-        </button>
+        </Button>
       )}
       {picked && (
         <div className='flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-3'>
@@ -134,6 +136,7 @@ const SubagentTemplates = ({ libraryPath }: { libraryPath: string }): ReactEleme
               className='h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm leading-5 text-foreground focus:outline-hidden focus:ring-1 focus:ring-ring'
             />
             <Button
+              size='lg'
               variant='ghost'
               onClick={() => setPicked(null)}
               disabled={cloning}
@@ -143,6 +146,7 @@ const SubagentTemplates = ({ libraryPath }: { libraryPath: string }): ReactEleme
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={() => void clone()}
               loading={cloning}
               disabled={Boolean(nameError)}
@@ -339,6 +343,7 @@ const ClawSubagentCreateV2 = ({ subagent }: ClawSubagentCreateV2Props = {}): Rea
 
         <div className='flex w-full items-center justify-end gap-3'>
           <Button
+            size='lg'
             variant='ghost'
             onClick={() =>
               void navigate(
@@ -354,6 +359,8 @@ const ClawSubagentCreateV2 = ({ subagent }: ClawSubagentCreateV2Props = {}): Rea
             Cancel
           </Button>
           <Button
+            size='lg'
+            variant='secondary'
             onClick={() =>
               isEdit ? void saveMutation.save(state, catalog ?? null) : void handleCreate()
             }

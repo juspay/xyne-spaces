@@ -130,7 +130,7 @@ export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactE
         </div>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => void loadRequests()}
           data-track-category='Organisations'
           data-track-name='RELOAD_JOIN_REQUESTS'
@@ -190,21 +190,20 @@ export const JoinRequestsSection = ({ orgId }: JoinRequestsSectionProps): ReactE
                     />
                     <div className='flex justify-end gap-2'>
                       <Button
-                        variant='outline'
-                        size='sm'
+                        variant='destructive'
+                        size='default'
                         disabled={isReviewing || !hasReviewNote}
                         onClick={() =>
                           void reviewRequest(request, WorkspaceJoinRequestAction.REJECT)
                         }
                         data-track-category='Organisations'
                         data-track-name='REJECT_JOIN_REQUEST'
-                        className='text-destructive hover:bg-destructive/10 hover:text-destructive'
                       >
                         <UserX className='h-4 w-4' />
                         Reject
                       </Button>
                       <Button
-                        size='sm'
+                        size='default'
                         loading={isReviewing}
                         onClick={() =>
                           void reviewRequest(request, WorkspaceJoinRequestAction.APPROVE)

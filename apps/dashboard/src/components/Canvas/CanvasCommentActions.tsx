@@ -26,9 +26,9 @@ export function CanvasCommentActions({
       <DropdownMenuTrigger asChild>
         <Button
           variant='ghost'
-          size='iconSm'
+          size='icon-xs'
           disabled={disabled}
-          className={cn('size-6 shrink-0 text-muted-foreground', className)}
+          className={cn('shrink-0 text-muted-foreground', className)}
           aria-label='Comment actions'
           title='Comment actions'
           data-track-category='CANVAS'

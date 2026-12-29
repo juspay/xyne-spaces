@@ -92,7 +92,7 @@ export const DeskAppsMenu = ({
             <Tooltip content='Desk apps' side='bottom'>
               <Button
                 variant='outline'
-                size='sm'
+                size='default'
                 className='rounded-[10px] border-border hover:bg-muted text-muted-foreground'
                 aria-label='Desk apps'
                 data-track-category={TRACK}

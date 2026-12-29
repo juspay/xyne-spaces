@@ -787,23 +787,25 @@ function ArrayField({
                   siblingValues={NO_SIBLINGS}
                 />
               </div>
-              <button
+              <Button
+                variant='ghost'
+                size='icon'
                 type='button'
                 onClick={() => handleRemove(index)}
                 aria-label='Remove entry'
                 data-track-category='automation-builder'
                 data-track-name='schema-form-array-remove'
-                className='mt-1 flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-red-600 hover:bg-red-500/10'
+                className='mt-1 flex items-center justify-center'
               >
                 <Trash2 className='size-4' />
-              </button>
+              </Button>
             </div>
           ))}
         </div>
       )}
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         onClick={handleAdd}
         data-track-category='automation-builder'
         data-track-name='ADD_SCHEMA_FIELD'
@@ -890,7 +892,7 @@ function RecordField({
       <Button
         type='button'
         variant='outline'
-        size='sm'
+        size='default'
         onClick={handleAdd}
         data-track-category='automation-builder'
         data-track-name='ADD_SCHEMA_FIELD'
@@ -946,16 +948,18 @@ function RecordRow({
           displayLabel=' '
         />
       </div>
-      <button
+      <Button
+        variant='ghost'
+        size='icon-lg'
         type='button'
         onClick={onDelete}
         aria-label='Remove row'
         data-track-category='automation-builder'
         data-track-name='schema-form-record-remove-row'
-        className='flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/40 hover:text-foreground'
+        className='flex items-center justify-center'
       >
         <Trash2 className='size-4' />
-      </button>
+      </Button>
     </div>
   );
 }

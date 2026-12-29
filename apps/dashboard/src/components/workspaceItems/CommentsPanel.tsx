@@ -11,6 +11,7 @@ import {
   type ItemComment,
 } from './itemComments';
 import type { WorkspaceItem } from './itemDescriptor';
+import { Button } from '@/components/ui/Button';
 
 const MAX_QUOTE_PREVIEW = 120;
 
@@ -129,17 +130,19 @@ export function CommentsPanel({
                 {comment.byAgent ? 'Xyne' : comment.author.name || 'Someone'}
               </span>
               {store.resolve ? (
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-xs'
                   type='button'
                   onClick={() => toggle(comment)}
                   aria-label={comment.resolved ? 'Reopen' : 'Resolve'}
                   title={comment.resolved ? 'Reopen' : 'Resolve'}
-                  className='ml-auto grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
+                  className='ml-auto grid place-items-center'
                   data-track-category='Workspace'
                   data-track-name='comment-resolve'
                 >
-                  <Check className='h-3.5 w-3.5' />
-                </button>
+                  <Check className='size-3.5' />
+                </Button>
               ) : null}
             </div>
 
@@ -186,7 +189,9 @@ export function CommentsPanel({
           />
           <div className='mt-1.5 flex items-center justify-end gap-1.5'>
             {sink && draftAnchor?.quote ? (
-              <button
+              <Button
+                variant='outline'
+                size='default'
                 type='button'
                 onClick={() => {
                   sink.send({
@@ -200,25 +205,27 @@ export function CommentsPanel({
                   setDraft('');
                 }}
                 title='Send this passage to the Xyne chat'
-                className='flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-secondary/60'
+                className='text-[11px] flex items-center gap-1'
                 data-track-category='Workspace'
                 data-track-name='comment-ask-xyne'
               >
-                <Sparkles className='h-3 w-3' aria-hidden='true' />
+                <Sparkles className='size-3' aria-hidden='true' />
                 Ask Xyne
-              </button>
+              </Button>
             ) : null}
-            <button
+            <Button
+              variant='default'
+              size='xs'
               type='button'
               onClick={submit}
               disabled={!draft.trim() || busy}
-              className='flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground disabled:opacity-40'
+              className='text-[11px] flex items-center gap-1'
               data-track-category='Workspace'
               data-track-name='comment-add'
             >
-              <Send className='h-3 w-3' aria-hidden='true' />
+              <Send className='size-3' aria-hidden='true' />
               Comment
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

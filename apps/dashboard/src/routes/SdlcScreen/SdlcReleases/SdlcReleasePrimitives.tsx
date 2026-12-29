@@ -157,7 +157,7 @@ export function MenuItem({
   return (
     <Button
       variant='ghost'
-      size='sm'
+      size='default'
       onClick={onClick}
       className={cn('w-full justify-start font-normal', active && 'bg-muted font-medium')}
       data-track-category={TRACK_CATEGORY}

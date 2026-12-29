@@ -632,7 +632,9 @@ const EmailAttachmentsRow = ({
         }
 
         return (
-          <button
+          <Button
+            variant='secondary'
+            size='default'
             key={att.id}
             type='button'
             onClick={() => {
@@ -647,14 +649,14 @@ const EmailAttachmentsRow = ({
             data-track-category='Support'
             data-track-name='DownloadEmailAttachment'
             data-track-metadata={attachmentTrackMetadata(att, trackContext)}
-            className='flex items-center gap-2 px-3 py-2 bg-muted hover:bg-border rounded-lg text-xs text-foreground transition-colors min-w-0 max-w-[260px]'
+            className='justify-start text-xs flex items-center gap-2 min-w-0 max-w-[260px]'
           >
-            <Paperclip size={14} className='text-muted-foreground shrink-0' />
+            <Paperclip size={14} className='text-muted-foreground shrink-0 size-3.5' />
             <span className='flex flex-col min-w-0 text-left'>
               <span className='truncate font-medium'>{att.originalFilename}</span>
               {sizeLabel && <span className='text-[10px] text-muted-foreground'>{sizeLabel}</span>}
             </span>
-          </button>
+          </Button>
         );
       })}
     </div>
@@ -3392,36 +3394,39 @@ const SupportScreen = (): ReactElement => {
                       Desks
                     </h2>
                     <div className='flex items-center gap-1'>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='icon-xs'
                         onClick={() => setShowCreateChannelModal(true)}
-                        className='p-1 rounded-md text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                         aria-label='Create channel'
                         title='Create channel'
                         data-track-category='Support'
                         data-track-name='CreateChannelOpen'
                       >
                         <Plus className='size-4' />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='icon'
                         onClick={() => setShowDeskIntegrationsModal(true)}
-                        className='p-2 hover:bg-muted rounded-md transition-colors'
                         aria-label='Desk Integrations'
                         title='Desk Integrations'
                         data-track-category='Support'
                         data-track-name='OpenDeskIntegrations'
                       >
                         <Plug className='size-4 text-muted-foreground' />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant='ghost'
+                        size='icon-xs'
                         onClick={() => setIsSidebarOpen(false)}
-                        className='p-1 rounded-md text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                         aria-label='Collapse sidebar'
                         title='Collapse sidebar'
                         data-track-category='Support'
                         data-track-name='CollapseChannelsSidebar'
                       >
                         <ChevronLeft className='size-4' />
-                      </button>
+                      </Button>
                     </div>
                   </div>
                   {/* Tickets shortcut — jumps to the Projects/Tickets board.
@@ -3515,16 +3520,18 @@ const SupportScreen = (): ReactElement => {
                   <div className='flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4 min-w-0'>
                     <div className='flex items-center gap-2 text-foreground min-w-0 flex-1'>
                       {!isSidebarOpen && (
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='icon-sm'
                           onClick={() => setIsSidebarOpen(true)}
-                          className='p-1.5 rounded hover:bg-muted text-muted-foreground transition-colors mr-1'
+                          className='mr-1'
                           title='Open Channels'
                           aria-label='Open Channels'
                           data-track-category='Support'
                           data-track-name='OpenChannelsSidebar'
                         >
                           <ChevronRight size={16} />
-                        </button>
+                        </Button>
                       )}
                       {selectedChannelId &&
                         selectedChannelId !== ALL_CHANNELS_ID &&
@@ -3532,13 +3539,13 @@ const SupportScreen = (): ReactElement => {
                           <Tooltip content={isSelectedChannelStarred ? 'Unstar' : 'Star'}>
                             <Button
                               variant='ghost'
-                              size='sm'
+                              size='icon-sm'
                               onClick={e => {
                                 e.preventDefault();
                                 e.stopPropagation();
                                 handleToggleSelectedChannelStar();
                               }}
-                              className='h-7 w-7 rounded-lg shrink-0 text-muted-foreground hover:text-foreground'
+                              className='rounded-lg shrink-0 text-muted-foreground hover:text-foreground'
                               aria-label={isSelectedChannelStarred ? 'Unstar desk' : 'Star desk'}
                               data-track-category='Support'
                               data-track-name='ToggleStarChannel'
@@ -3557,12 +3564,14 @@ const SupportScreen = (): ReactElement => {
                         )}
                       {selectedChannelId && selectedChannelId !== ALL_CHANNELS_ID ? (
                         <Tooltip content='Get channel details' side='bottom' delayDuration={500}>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='default'
                             onClick={() => {
                               setInfoDefaultTab('about');
                               setIsInfoOpen(true);
                             }}
-                            className='text-base font-semibold tracking-[-0.32px] flex items-center gap-2 min-w-0 px-1.5 py-0.5 rounded-md hover:bg-muted transition-colors duration-100'
+                            className='duration-100 h-auto justify-start font-semibold text-base tracking-[-0.32px] flex items-center gap-2 min-w-0 px-1.5 py-0.5'
                             data-track-category='Support'
                             data-track-name='OpenChannelInfo'
                           >
@@ -3574,7 +3583,7 @@ const SupportScreen = (): ReactElement => {
                               )}
                             </span>
                             <span className='truncate'>{selectedChannelName}</span>
-                          </button>
+                          </Button>
                         </Tooltip>
                       ) : (
                         <span className='flex items-center gap-2 min-w-0 px-1.5 py-0.5'>
@@ -3606,7 +3615,7 @@ const SupportScreen = (): ReactElement => {
                         selectedChannelFull && (
                           <Button
                             variant='outline'
-                            size='sm'
+                            size='default'
                             className='rounded-[10px] border-border hover:bg-muted text-muted-foreground'
                             onClick={() => {
                               setInfoDefaultTab('members');
@@ -3634,13 +3643,12 @@ const SupportScreen = (): ReactElement => {
                             <DropdownMenuTrigger asChild>
                               <span>
                                 <Tooltip content={dlMemberSyncTooltip} side='bottom'>
-                                  <button
+                                  <Button
+                                    variant='ghost'
+                                    size='icon-sm'
                                     aria-label={dlMemberSyncTooltip}
                                     disabled={isRefetching}
-                                    className={cn(
-                                      'p-1.5 rounded transition-colors text-muted-foreground hover:text-foreground hover:bg-muted',
-                                      isRefetching && 'opacity-60 cursor-not-allowed',
-                                    )}
+                                    className='disabled:pointer-events-auto disabled:cursor-not-allowed'
                                     data-track-category='Support'
                                     data-track-name='SyncDropdown'
                                   >
@@ -3650,7 +3658,7 @@ const SupportScreen = (): ReactElement => {
                                         (isRefetching || isDlMemberSyncing) && 'animate-spin',
                                       )}
                                     />
-                                  </button>
+                                  </Button>
                                 </Tooltip>
                               </span>
                             </DropdownMenuTrigger>
@@ -3742,13 +3750,11 @@ const SupportScreen = (): ReactElement => {
                               setShowRefetchDialog(true);
                             }}
                           >
-                            <button
+                            <Button
+                              variant='ghost'
+                              size='icon-sm'
                               disabled={isRefetching || isFetchSourcesLoading}
                               aria-label='Fetch data'
-                              className={cn(
-                                'p-1.5 rounded transition-colors text-muted-foreground hover:text-foreground hover:bg-muted',
-                                isRefetching && 'opacity-60 cursor-not-allowed',
-                              )}
                               data-track-category='Support'
                               data-track-name='RefetchExternalSource'
                               data-track-metadata={JSON.stringify({
@@ -3756,7 +3762,7 @@ const SupportScreen = (): ReactElement => {
                               })}
                             >
                               <RefreshCw size={16} className={cn(isRefetching && 'animate-spin')} />
-                            </button>
+                            </Button>
                           </FetchSourcePicker>
                         ) : (
                           <Tooltip
@@ -3775,7 +3781,9 @@ const SupportScreen = (): ReactElement => {
                             }
                             side='bottom'
                           >
-                            <button
+                            <Button
+                              variant='ghost'
+                              size='icon-sm'
                               aria-label={
                                 isRefetching
                                   ? 'Fetching latest…'
@@ -3804,21 +3812,19 @@ const SupportScreen = (): ReactElement => {
                                 setShowRefetchDialog(true);
                               }}
                               disabled={isRefetching || isFetchSourcesLoading}
-                              className={cn(
-                                'p-1.5 rounded transition-colors text-muted-foreground hover:text-foreground hover:bg-muted',
-                                isRefetching && 'opacity-60 cursor-not-allowed',
-                              )}
                               data-track-category='Support'
                               data-track-name='RefetchExternalSource'
                               data-track-metadata={JSON.stringify({ channelId: refetchChannelId })}
                             >
                               <RefreshCw size={16} className={cn(isRefetching && 'animate-spin')} />
-                            </button>
+                            </Button>
                           </Tooltip>
                         ))}
                       {isSelectedChannelJoined && selectedChannelId !== ALL_CHANNELS_ID && (
                         <Tooltip content='Ask AI' side='bottom'>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-sm'
                             aria-label='Ask AI'
                             onClick={() => {
                               if (!selectedChannelId) return;
@@ -3828,13 +3834,12 @@ const SupportScreen = (): ReactElement => {
                                 trackSource: 'support_screen',
                               });
                             }}
-                            className='p-1.5 rounded transition-colors text-muted-foreground hover:text-foreground hover:bg-accent'
                             data-track-category='Support'
                             data-track-name='OPEN_XYNE_AI'
                             data-track-metadata={JSON.stringify({ channelId: selectedChannelId })}
                           >
                             <XyneAIStar />
-                          </button>
+                          </Button>
                         </Tooltip>
                       )}
                       {insightsSections.length > 0 && (
@@ -3930,7 +3935,7 @@ const SupportScreen = (): ReactElement => {
                             <div ref={columnsWideTwinRef} className='flex items-center'>
                               <Button
                                 variant='outline'
-                                size='sm'
+                                size='default'
                                 className='rounded-[10px] border-border text-muted-foreground'
                               >
                                 <div className='flex items-center gap-1.5'>
@@ -3943,7 +3948,7 @@ const SupportScreen = (): ReactElement => {
                               <Button
                                 aria-label='Columns'
                                 variant='outline'
-                                size='sm'
+                                size='default'
                                 className='rounded-[10px] border-border text-muted-foreground'
                               >
                                 <div className='flex items-center gap-1.5'>
@@ -3961,19 +3966,19 @@ const SupportScreen = (): ReactElement => {
                           )}
                           <Button
                             variant='outline'
-                            size='sm'
+                            size='default'
                             className='rounded-[10px] border-border text-muted-foreground'
                           >
                             <div className='flex items-center gap-1.5'>
                               <ListFilter className='w-3 h-3 font-medium' />
                               <span className='font-medium'>More Filters</span>
-                              <span className='w-1.5 h-1.5 rounded-full' />
+                              <span className='size-1.5 w-1.5 h-1.5 rounded-full' />
                             </div>
                           </Button>
                           {hasAnyFilterActive && (
                             <Button
                               variant='outline'
-                              size='sm'
+                              size='default'
                               className='rounded-[10px] border-border text-muted-foreground'
                             >
                               <div className='flex items-center gap-1.5'>
@@ -3988,10 +3993,11 @@ const SupportScreen = (): ReactElement => {
                     <div className='flex items-center gap-2 min-w-0 flex-1 overflow-hidden'>
                       {selectedChannelId && selectedChannelId !== ALL_CHANNELS_ID && (
                         <Tooltip content='Search emails' side='bottom'>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-sm'
                             aria-label='Search emails'
                             onClick={() => invokeShortcut('mod+f')}
-                            className='p-1.5 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors'
                             data-track-category='Support'
                             data-track-name='OpenDeskSearch'
                             data-track-metadata={JSON.stringify({
@@ -4000,7 +4006,7 @@ const SupportScreen = (): ReactElement => {
                             })}
                           >
                             <Search size={16} />
-                          </button>
+                          </Button>
                         </Tooltip>
                       )}
                       {isSelectedChannelJoined && (
@@ -4092,7 +4098,7 @@ const SupportScreen = (): ReactElement => {
                             <Popover.Trigger asChild>
                               <Button
                                 variant='outline'
-                                size='sm'
+                                size='default'
                                 className={cn(
                                   hasMoreFiltersActive ? 'border-border' : '',
                                   'rounded-[10px] border-border hover:bg-muted text-muted-foreground',
@@ -4110,7 +4116,7 @@ const SupportScreen = (): ReactElement => {
                                       </span>
                                     )
                                   ) : hasMoreFiltersActive ? (
-                                    <span className='w-1.5 h-1.5 rounded-full bg-blue-500' />
+                                    <span className='size-1.5 w-1.5 h-1.5 rounded-full bg-blue-500' />
                                   ) : null}
                                 </div>
                               </Button>
@@ -4302,7 +4308,7 @@ const SupportScreen = (): ReactElement => {
                           {(isDeskViewDirty || (!activeTicketViewId && hasAnyFilterActive)) && (
                             <Button
                               variant='outline'
-                              size='sm'
+                              size='default'
                               className='rounded-[10px] border-border hover:bg-muted text-muted-foreground'
                               onClick={() => {
                                 const activeView = deskSavedViews.find(
@@ -4335,7 +4341,7 @@ const SupportScreen = (): ReactElement => {
                           <Popover.Trigger asChild>
                             <Button
                               variant='outline'
-                              size='sm'
+                              size='default'
                               className='rounded-[10px] border-border hover:bg-muted text-muted-foreground'
                               title={isColumnsLabelled ? undefined : 'Columns'}
                               aria-label='Columns'
@@ -4563,8 +4569,8 @@ const SupportScreen = (): ReactElement => {
                             <Tooltip content='Compose new email' side='bottom'>
                               <Button
                                 variant='default'
-                                size='sm'
-                                className='rounded-[10px] bg-primary hover:bg-primary/90 text-white'
+                                size='default'
+                                className='rounded-[10px]'
                                 onClick={() => openNewCompose(selectedChannelId)}
                                 data-track-category='Support'
                                 data-track-name='OpenComposeEmail'
@@ -4580,7 +4586,7 @@ const SupportScreen = (): ReactElement => {
                         {ticketId && (
                           <Button
                             aria-label='Close ticket panel'
-                            size='sm'
+                            size='default'
                             variant='ghost'
                             onClick={() => {
                               const back = selectedChannelId
@@ -4611,9 +4617,8 @@ const SupportScreen = (): ReactElement => {
                   <div className='flex items-center gap-2'>
                     <Button
                       type='button'
-                      size='sm'
+                      size='default'
                       variant='default'
-                      className='bg-primary hover:bg-primary/90 text-white'
                       onClick={handleMarkSelectedAsRead}
                       data-track-category='Support'
                       data-track-name='MarkSelectedTicketsAsRead'
@@ -4627,7 +4632,7 @@ const SupportScreen = (): ReactElement => {
                     </Button>
                     <Button
                       type='button'
-                      size='sm'
+                      size='default'
                       variant='outline'
                       onClick={handleMarkSelectedAsUnread}
                       data-track-category='Support'
@@ -4643,7 +4648,7 @@ const SupportScreen = (): ReactElement => {
                     {selectedTicketIds.size >= 2 && (
                       <Button
                         type='button'
-                        size='sm'
+                        size='default'
                         variant='outline'
                         onClick={() => setShowMergeDialog(true)}
                         data-track-category='Support'
@@ -4659,7 +4664,7 @@ const SupportScreen = (): ReactElement => {
                     )}
                     <Button
                       type='button'
-                      size='sm'
+                      size='default'
                       variant='ghost'
                       onClick={clearTicketSelection}
                       data-track-category='Support'
@@ -4800,27 +4805,31 @@ const SupportScreen = (): ReactElement => {
                                     key={draft.id}
                                     className='flex items-center gap-1 bg-muted/60 border border-border rounded-full pl-3 pr-1 py-0.5 max-w-[280px] group'
                                   >
-                                    <button
+                                    <Button
+                                      variant='ghost'
+                                      size='inline'
                                       type='button'
                                       onClick={() => reopenDraft(draft.id)}
-                                      className='text-xs text-foreground truncate hover:text-primary transition-colors'
+                                      className='text-xs truncate'
                                       title={`Reopen draft: ${label}`}
                                       data-track-category='Support'
                                       data-track-name='ReopenDraft'
                                     >
                                       {label}
-                                    </button>
-                                    <button
+                                    </Button>
+                                    <Button
+                                      variant='ghost'
+                                      size='icon-xs'
                                       type='button'
                                       onClick={() => discardDraft(draft.id)}
-                                      className='p-0.5 rounded-full text-muted-foreground hover:text-destructive transition-colors shrink-0'
+                                      className='rounded-full shrink-0'
                                       title='Discard draft'
                                       aria-label='Discard draft'
                                       data-track-category='Support'
                                       data-track-name='DiscardDraft'
                                     >
-                                      <X size={12} />
-                                    </button>
+                                      <X className='size-3' size={12} />
+                                    </Button>
                                   </div>
                                 );
                               })}
@@ -5010,17 +5019,18 @@ const SupportScreen = (): ReactElement => {
                 <Plug className='size-5 text-muted-foreground' />
                 <h2 className='text-lg font-semibold text-foreground'>Desk Integrations</h2>
               </div>
-              <button
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 type='button'
                 onClick={() => setShowDeskIntegrationsModal(false)}
-                className='rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
                 aria-label='Close Desk Integrations'
                 title='Close'
                 data-track-category='Support'
                 data-track-name='CloseDeskIntegrations'
               >
                 <X className='size-4' />
-              </button>
+              </Button>
             </div>
             <p className='mt-1 text-sm text-muted-foreground'>
               Manage workspace connections used by Email and Call Desks
@@ -6116,10 +6126,12 @@ export const SupportTicketDetail = ({
                 {/* Hidden in the search-results pane (showAdjacentNav=false): it hosts the ticket
                     with its own close header and has no ticket list to return to. */}
                 {showAdjacentNav && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='icon-sm'
                     type='button'
                     onClick={() => void navigate(-1)}
-                    className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0'
+                    className='shrink-0'
                     aria-label='Back to ticket list'
                     data-track-category='Support'
                     data-track-name='BackToList'
@@ -6128,8 +6140,8 @@ export const SupportTicketDetail = ({
                       host,
                     })}
                   >
-                    <ArrowLeft size={18} />
-                  </button>
+                    <ArrowLeft className='size-4.5' size={18} />
+                  </Button>
                 )}
                 {/* The open thread panel already carries the ticket ID. */}
                 {!isRightPanelOpen && (
@@ -6171,11 +6183,12 @@ export const SupportTicketDetail = ({
                           </span>
                         }
                       >
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='icon-xs'
                           type='button'
                           aria-label='Previous ticket'
                           onClick={() => void navigateAdjacent('backward')}
-                          className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
                           data-track-category='Support'
                           data-track-name='PrevTicket'
                           data-track-metadata={JSON.stringify({
@@ -6184,7 +6197,7 @@ export const SupportTicketDetail = ({
                           })}
                         >
                           <ChevronUp size={16} />
-                        </button>
+                        </Button>
                       </Tooltip>
                       <Tooltip
                         side='bottom'
@@ -6198,11 +6211,12 @@ export const SupportTicketDetail = ({
                           </span>
                         }
                       >
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='icon-xs'
                           type='button'
                           aria-label='Next ticket'
                           onClick={() => void navigateAdjacent('forward')}
-                          className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
                           data-track-category='Support'
                           data-track-name='NextTicket'
                           data-track-metadata={JSON.stringify({
@@ -6211,7 +6225,7 @@ export const SupportTicketDetail = ({
                           })}
                         >
                           <ChevronDown size={16} />
-                        </button>
+                        </Button>
                       </Tooltip>
                     </div>
                   )}
@@ -6236,16 +6250,18 @@ export const SupportTicketDetail = ({
 
                   {!isRightPanelOpen && (
                     <Tooltip content='Open thread' side='bottom'>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='icon-xs'
                         type='button'
                         onClick={() => setIsRightPanelOpen(true)}
-                        className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0'
+                        className='shrink-0'
                         aria-label='Open thread'
                         data-track-category='Support'
                         data-track-name='OpenThreadPanel'
                       >
-                        <PanelRight size={18} />
-                      </button>
+                        <PanelRight className='size-4.5' size={18} />
+                      </Button>
                     </Tooltip>
                   )}
 
@@ -6258,15 +6274,17 @@ export const SupportTicketDetail = ({
                     }}
                   >
                     <DropdownMenuTrigger asChild>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='icon-sm'
                         type='button'
-                        className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0'
+                        className='shrink-0'
                         aria-label='More actions'
                         data-track-category='Support'
                         data-track-name='MoreMenu'
                       >
-                        <MoreHorizontal size={18} />
-                      </button>
+                        <MoreHorizontal className='size-4.5' size={18} />
+                      </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align='end' className={labelPickerOpen ? 'w-64' : 'w-56'}>
                       {conversationId && channelId && (
@@ -6287,16 +6305,17 @@ export const SupportTicketDetail = ({
                             <div className='py-1'>
                               <div className='flex items-center justify-between px-3 py-1 text-xs font-medium text-foreground border-b border-border mb-1'>
                                 <span>Labels</span>
-                                <button
+                                <Button
+                                  variant='ghost'
+                                  size='icon'
                                   type='button'
                                   aria-label='Close label picker'
                                   onClick={() => setLabelPickerOpen(false)}
-                                  className='text-muted-foreground hover:text-foreground transition-colors'
                                   data-track-category='Support'
                                   data-track-name='CloseLabelPicker'
                                 >
-                                  <X size={12} />
-                                </button>
+                                  <X className='size-3' size={12} />
+                                </Button>
                               </div>
                               <ConversationLabels
                                 conversationId={conversationId}
@@ -6628,30 +6647,32 @@ export const SupportTicketDetail = ({
                                 emailSummaryState === 'error' ? 'Retry' : 'Regenerate summary'
                               }
                             >
-                              <button
+                              <Button
+                                variant='ghost'
+                                size='icon-xs'
                                 type='button'
                                 aria-label={
                                   emailSummaryState === 'error' ? 'Retry' : 'Regenerate summary'
                                 }
                                 onClick={() => void fetchEmailSummary(true)}
-                                className='p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
                                 data-track-category='Support'
                                 data-track-name='RegenerateEmailSummary'
                               >
-                                <RefreshCw size={13} />
-                              </button>
+                                <RefreshCw className='size-[13px]' size={13} />
+                              </Button>
                             </Tooltip>
                           )}
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-xs'
                             type='button'
                             aria-label='Dismiss summary'
                             onClick={() => setShowEmailSummary(false)}
-                            className='p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors'
                             data-track-category='Support'
                             data-track-name='DismissEmailSummary'
                           >
-                            <X size={14} />
-                          </button>
+                            <X className='size-3.5' size={14} />
+                          </Button>
                         </div>
                       </div>
 
@@ -6767,7 +6788,9 @@ export const SupportTicketDetail = ({
                 )}
               {emails.length > 0 && (
                 <Tooltip content='Summarize thread' side='left'>
-                  <button
+                  <Button
+                    variant='default'
+                    size='icon-xl'
                     type='button'
                     aria-label='Summarize thread'
                     onClick={() => {
@@ -6778,7 +6801,7 @@ export const SupportTicketDetail = ({
                         setShowEmailSummary(prev => !prev);
                       }
                     }}
-                    className='absolute right-6 z-10 flex size-11 items-center justify-center rounded-full bg-desk-accent text-white shadow-lg transition-transform hover:scale-105 hover:bg-desk-accent-hover active:scale-95'
+                    className='transition-transform absolute right-6 z-10 flex items-center justify-center rounded-full shadow-lg'
                     style={{ bottom: composerOverlayHeight + 12 }}
                     data-track-category='Support'
                     data-track-name='SummarizeEmailThread'
@@ -6789,26 +6812,29 @@ export const SupportTicketDetail = ({
                     <Sparkles
                       size={20}
                       className={cn(
+                        'size-5',
                         'relative',
                         emailSummaryState !== 'loading' && 'animate-pulse [animation-duration:3s]',
                       )}
                     />
-                  </button>
+                  </Button>
                 </Tooltip>
               )}
               {(emails.length > 0 || !!conversationId) && (
                 <Tooltip content='Add to canvas' side='left'>
-                  <button
+                  <Button
+                    variant='outline'
+                    size='icon-xl'
                     type='button'
                     aria-label='Add to canvas'
                     onClick={() => setShowAddToCanvasDialog(true)}
-                    className='absolute right-20 z-10 flex size-11 items-center justify-center rounded-full border border-border bg-background text-foreground shadow-lg transition-transform hover:scale-105 active:scale-95'
+                    className='transition-transform absolute right-20 z-10 flex items-center justify-center rounded-full shadow-lg'
                     style={{ bottom: composerOverlayHeight + 12 }}
                     data-track-category='Support'
                     data-track-name='AddThreadToCanvas'
                   >
-                    <File02Plus size={20} />
-                  </button>
+                    <File02Plus className='size-5' size={20} />
+                  </Button>
                 </Tooltip>
               )}
               {channel?.type !== ChannelType.CHANNELS && emails && emails.length > 0 && (
@@ -7091,6 +7117,7 @@ export const SupportTicketDetail = ({
 
                       <div className='flex justify-end gap-3'>
                         <Button
+                          size='lg'
                           variant='secondary'
                           onClick={() => setShowArchiveConfirmDialog(false)}
                           data-track-category='Support'
@@ -7099,12 +7126,13 @@ export const SupportTicketDetail = ({
                           Cancel
                         </Button>
                         <Button
+                          size='lg'
+                          variant='destructive'
                           onClick={() => handleArchiveTicket()}
                           data-track-category='Support'
                           data-track-name='CONFIRM_ARCHIVE_TICKET'
                           disabled={!ticket || !!ticket.isArchived || isArchivingTicket}
                           loading={isArchivingTicket}
-                          className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
                         >
                           {ticket?.isArchived ? 'Already Archived' : 'Archive Ticket'}
                         </Button>

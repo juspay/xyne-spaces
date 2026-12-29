@@ -1,6 +1,7 @@
 import { type ReactElement, useRef, useState, useEffect, useCallback } from 'react';
 import { cn } from '../../../../utils/classNames';
 import type { RecapCard } from '../../../RecapPanel/RecapPanel.types';
+import { Button } from '@/components/ui/Button';
 
 interface RecapCardsListProps {
   cards: RecapCard[];
@@ -58,16 +59,18 @@ export function RecapCardsList({
                 </p>
               )}
             </div>
-            <button
+            <Button
+              variant='ghost'
+              size='inline'
               type='button'
               onClick={() => onView?.(card)}
-              className='shrink-0 text-xs text-muted-foreground/60 hover:text-primary transition-colors mt-0.5'
+              className='text-xs shrink-0 mt-0.5'
               data-track-category='AILanding'
               data-track-name='ViewRecapChannel'
               data-track-metadata={JSON.stringify({ channelId: card.channelId })}
             >
               View
-            </button>
+            </Button>
           </div>
         ))}
       </div>

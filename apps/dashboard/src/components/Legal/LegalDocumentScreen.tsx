@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowUp } from 'lucide-react';
 import { ThemeProvider } from '@juspay/blend-design-system';
 import { cn } from '../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 /* ------------------------------------------------------------------ */
 /* Content model — shared by legal document screens (Terms, Privacy).  */
@@ -290,16 +291,18 @@ export const LegalDocumentScreen = ({
                 >
                   {siblingLink.label}
                 </Link>
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={scrollToTop}
-                  className='flex cursor-pointer items-center gap-1.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground'
+                  className='text-[13px] flex items-center gap-1.5'
                   data-track-category='Legal'
                   data-track-name='LegalDocumentBackToTop'
                 >
                   Back to top
-                  <ArrowUp className='h-3.5 w-3.5' />
-                </button>
+                  <ArrowUp className='size-3.5' />
+                </Button>
               </div>
             </div>
           </footer>

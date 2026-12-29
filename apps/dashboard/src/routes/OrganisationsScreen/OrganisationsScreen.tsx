@@ -304,6 +304,7 @@ const OrgMembersSection = ({
           )}
           {canManage && (
             <Button
+              size='lg'
               variant='outline'
               className='ml-auto gap-2 shrink-0'
               onClick={() => setShowAddDialog(true)}
@@ -368,6 +369,7 @@ const OrgMembersSection = ({
             </div>
             <div className='flex gap-3 justify-end pt-2'>
               <Button
+                size='lg'
                 variant='outline'
                 onClick={() => setShowAddDialog(false)}
                 data-track-category='Organisations'
@@ -376,6 +378,7 @@ const OrgMembersSection = ({
                 Done
               </Button>
               <Button
+                size='lg'
                 onClick={() => void handleAdd()}
                 disabled={isAdding || !emailInput.trim()}
                 className='gap-2'
@@ -443,12 +446,12 @@ const OrgMembersSection = ({
                     <DropdownMenuTrigger asChild>
                       <Button
                         variant='ghost'
-                        size='sm'
+                        size='icon'
                         aria-label={`More actions for ${member.email}`}
                         disabled={
                           updatingRoleId === member.memberId || removingId === member.memberId
                         }
-                        className='h-8 w-8 p-0 shrink-0'
+                        className='p-0 shrink-0'
                         data-track-category='Organisations'
                         data-track-name='OpenOrgMemberRoleMenu'
                       >
@@ -515,11 +518,11 @@ const OrgMembersSection = ({
           <div className='flex items-center gap-2'>
             <Button
               variant='ghost'
-              size='sm'
+              size='icon'
               onClick={() => setMemberPage(Math.max(1, safeMemberPage - 1))}
               disabled={safeMemberPage === 1}
               aria-label='Previous page'
-              className='h-8 w-8 p-0'
+              className='p-0'
               data-track-category='Organisations'
               data-track-name='OrgMembersPrevPage'
             >
@@ -530,11 +533,11 @@ const OrgMembersSection = ({
             </span>
             <Button
               variant='ghost'
-              size='sm'
+              size='icon'
               onClick={() => setMemberPage(Math.min(memberPageCount, safeMemberPage + 1))}
               disabled={safeMemberPage === memberPageCount}
               aria-label='Next page'
-              className='h-8 w-8 p-0'
+              className='p-0'
               data-track-category='Organisations'
               data-track-name='OrgMembersNextPage'
             >
@@ -562,6 +565,7 @@ const OrgMembersSection = ({
           </p>
           <div className='flex gap-3 justify-end pt-2'>
             <Button
+              size='lg'
               variant='outline'
               onClick={() => setMemberToRemove(null)}
               data-track-category='Organisations'
@@ -570,6 +574,7 @@ const OrgMembersSection = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => {
                 if (memberToRemove)
@@ -685,6 +690,7 @@ export const OrganisationsScreen = (): ReactElement => {
                 </div>
                 <div className='flex items-center gap-2 shrink-0'>
                   <Button
+                    size='lg'
                     onClick={() => void handleProvisionEncryption()}
                     disabled={isProvisioningEncryption}
                     variant='outline'

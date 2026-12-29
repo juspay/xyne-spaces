@@ -970,11 +970,10 @@ export const FilterRuleBuilder: React.FC<FilterRuleBuilderProps> = ({
         <Button
           aria-label='Remove filter condition'
           variant='ghost'
-          size='iconSm'
+          size='icon'
           onClick={() => removeCondition(condition.id)}
           data-track-category='QueryBuilder'
           data-track-name='REMOVE_FILTER_CONDITION'
-          className='text-red-600 hover:bg-red-50'
         >
           <X className='w-4 h-4' />
         </Button>
@@ -1022,7 +1021,7 @@ export const FilterRuleBuilder: React.FC<FilterRuleBuilderProps> = ({
       {/* Add condition button */}
       <Button
         variant='outline'
-        size='sm'
+        size='default'
         onClick={addCondition}
         data-track-category='QueryBuilder'
         data-track-name='ADD_FILTER_CONDITION'

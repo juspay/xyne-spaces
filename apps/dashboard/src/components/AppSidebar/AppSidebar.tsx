@@ -85,6 +85,7 @@ import {
   CallsRailHoverCard,
   useRailActiveCalls,
 } from '../Call/CallsRailHoverCard/CallsRailHoverCard';
+import { Button } from '@/components/ui/Button';
 
 const mobileNavigationItems = [
   {
@@ -1116,34 +1117,38 @@ const SidebarSupportMenu = ({
       <p className='px-2.5 pt-1 pb-1.5 text-sm font-semibold text-popover-foreground'>Support</p>
       <ul className='flex flex-col'>
         <li>
-          <button
+          <Button
+            size='lg'
+            variant='ghost'
             type='button'
             onClick={onReportIssue}
             data-testid='support-report-issue'
             data-track-category='App_Sidebar'
             data-track-name='Sidebar_Support_ReportIssue'
-            className='flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground'
+            className='justify-start flex w-full items-center gap-3'
           >
             <span className='flex size-5 shrink-0 items-center justify-center'>
               <AlertCircle size={16} />
             </span>
             <span className='flex-1 truncate text-left'>Report issue</span>
-          </button>
+          </Button>
         </li>
         <li>
-          <button
+          <Button
+            size='lg'
+            variant='ghost'
             type='button'
             onClick={onViewMyTickets}
             data-testid='support-view-my-tickets'
             data-track-category='App_Sidebar'
             data-track-name='Sidebar_Support_ViewMyTickets'
-            className='flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground'
+            className='justify-start flex w-full items-center gap-3'
           >
             <span className='flex size-5 shrink-0 items-center justify-center'>
               <TicketToken size={16} />
             </span>
             <span className='flex-1 truncate text-left'>View my tickets</span>
-          </button>
+          </Button>
         </li>
       </ul>
     </div>

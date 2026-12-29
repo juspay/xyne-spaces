@@ -439,6 +439,7 @@ export const ReleaseMappingForm = ({
           </div>
 
           <Button
+            size='lg'
             type='button'
             className='gap-1'
             onClick={() => void handleAddMapping()}
@@ -517,9 +518,8 @@ export const ReleaseMappingForm = ({
                         </div>
                         <Button
                           type='button'
-                          size='iconSm'
+                          size='icon'
                           variant='ghost'
-                          className='text-destructive hover:text-destructive hover:bg-destructive/10'
                           onClick={() => void handleDeleteMapping(attribution.id)}
                           data-track-category='RCA'
                           data-track-name='DELETE_RELEASE_MAPPING'
@@ -540,6 +540,7 @@ export const ReleaseMappingForm = ({
           {/* Footer */}
           <div className='sticky bottom-0 -mx-8 -mb-8 p-4 bg-background/95 backdrop-blur-sm border-t border-border flex justify-end'>
             <Button
+              size='lg'
               type='button'
               onClick={handleContinue}
               data-track-category='RCA'

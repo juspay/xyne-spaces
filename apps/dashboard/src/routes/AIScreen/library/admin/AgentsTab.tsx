@@ -312,7 +312,7 @@ export function AgentsTab({
       <Button
         type='button'
         variant='ghost'
-        size={options.showLabel ? 'sm' : 'icon'}
+        size={options.showLabel ? 'default' : 'icon-lg'}
         disabled={options.disabled ?? busy}
         onClick={onClick}
         aria-label={label}
@@ -347,7 +347,7 @@ export function AgentsTab({
           <Button
             type='button'
             variant='ghost'
-            size='sm'
+            size='default'
             disabled={busy}
             data-track-category='Claw Admin'
             data-track-name='Add surface'

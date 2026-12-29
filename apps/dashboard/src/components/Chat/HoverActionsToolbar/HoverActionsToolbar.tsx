@@ -515,11 +515,12 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
       key={`emoji-picker-${messageId}`}
       trigger={
         <Button
+          size={compact ? 'sm' : 'icon-sm'}
           variant='ghost'
           className={
             compact
-              ? 'h-7 gap-1.5 rounded-md px-2 text-[12px] font-medium text-muted-foreground hover:text-foreground'
-              : 'size-7 text-muted-foreground'
+              ? 'gap-1.5 rounded-md px-2 text-[12px] font-medium text-muted-foreground hover:text-foreground'
+              : 'text-muted-foreground'
           }
           title='Add reaction'
           data-testid='hover-action-add-reaction'
@@ -603,11 +604,12 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
         <DropdownMenu open={isDropdownOpen} onOpenChange={handleDropdownOpenChange}>
           <DropdownMenuTrigger asChild>
             <Button
+              size='icon-sm'
               variant='ghost'
               className={
                 compact
-                  ? 'size-7 rounded-md text-muted-foreground hover:text-foreground'
-                  : 'size-7 text-muted-foreground data-drop-target:scale-110 data-drop-target:bg-accent data-drop-target:text-foreground'
+                  ? 'rounded-md text-muted-foreground hover:text-foreground'
+                  : 'text-muted-foreground data-drop-target:scale-110 data-drop-target:bg-accent data-drop-target:text-foreground'
               }
               title='More actions'
               aria-label='More actions'

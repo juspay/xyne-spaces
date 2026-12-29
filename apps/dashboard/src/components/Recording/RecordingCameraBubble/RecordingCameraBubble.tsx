@@ -9,6 +9,7 @@ import { Maximize2, Minimize2 } from 'lucide-react';
 import { useRecordingStore } from '../../../hooks/useRecordingStore';
 import { useDraggableOverlay } from '../../../hooks/useDraggableOverlay';
 import { cn } from '../../../utils/classNames';
+import { Button } from '@/components/ui/Button';
 
 const TILE_SIZE_PX = 200;
 const TILE_CLASS = 'touch-none rounded-2xl shadow-2xl ring-1 ring-foreground/10';
@@ -109,24 +110,30 @@ export function RecordingCameraBubble(): ReactElement | null {
         </div>
       )}
 
-      <button
+      <Button
+        variant='outline'
+        size={isMaximized ? 'icon-xl' : 'icon-sm'}
         type='button'
         onMouseDown={event => event.stopPropagation()}
         onTouchStart={event => event.stopPropagation()}
         onClick={() => setIsMaximized(maximized => !maximized)}
         className={cn(
-          'absolute flex items-center justify-center rounded-lg bg-black/60 text-white backdrop-blur-xs transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/70',
+          'absolute border-transparent bg-black/60 text-white backdrop-blur-xs hover:bg-black/80 hover:text-white focus-visible:opacity-100 dark:border-transparent dark:bg-black/60 dark:hover:bg-black/80',
           isMaximized
-            ? 'right-4 top-4 size-10'
-            : 'right-2 top-2 size-7 min-[700px]:opacity-0 min-[700px]:group-hover:opacity-100',
+            ? 'right-4 top-4'
+            : 'right-2 top-2 min-[700px]:opacity-0 min-[700px]:group-hover:opacity-100',
         )}
         aria-label={isMaximized ? 'Exit full screen camera preview' : 'Full screen camera preview'}
         title={isMaximized ? 'Exit full screen (Esc)' : 'Full screen'}
         data-track-category={TRACK_CATEGORY}
         data-track-name={isMaximized ? 'minimize_camera_bubble' : 'maximize_camera_bubble'}
       >
-        {isMaximized ? <Minimize2 size={18} /> : <Maximize2 size={14} />}
-      </button>
+        {isMaximized ? (
+          <Minimize2 className='size-4.5' size={18} />
+        ) : (
+          <Maximize2 className='size-3.5' size={14} />
+        )}
+      </Button>
     </div>
   );
 }

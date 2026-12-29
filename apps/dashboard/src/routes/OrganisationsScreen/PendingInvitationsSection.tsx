@@ -112,7 +112,7 @@ export const PendingInvitationsSection = ({
         </div>
         <Button
           variant='outline'
-          size='sm'
+          size='default'
           onClick={() => void loadInvitations()}
           data-track-category='Organisations'
           data-track-name='RELOAD_PENDING_INVITATIONS'
@@ -173,7 +173,7 @@ export const PendingInvitationsSection = ({
                     )}
                     {isEmailFailed ? (
                       <Button
-                        size='sm'
+                        size='default'
                         loading={isReviewing}
                         onClick={() => void reviewInvitation(invitation, 'approve')}
                         data-track-category='Organisations'
@@ -185,19 +185,18 @@ export const PendingInvitationsSection = ({
                     ) : (
                       <>
                         <Button
-                          variant='outline'
-                          size='sm'
+                          variant='destructive'
+                          size='default'
                           disabled={isReviewing}
                           onClick={() => void reviewInvitation(invitation, 'reject')}
                           data-track-category='Organisations'
                           data-track-name='REJECT_PENDING_INVITATION'
-                          className='text-destructive hover:bg-destructive/10 hover:text-destructive'
                         >
                           <UserX className='h-4 w-4' />
                           Reject
                         </Button>
                         <Button
-                          size='sm'
+                          size='default'
                           loading={isReviewing}
                           onClick={() => void reviewInvitation(invitation, 'approve')}
                           data-track-category='Organisations'

@@ -64,7 +64,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
         </div>
         {!!data?.passkeys.length && (
           <Button
-            size='sm'
+            size='default'
             variant='outline'
             disabled={asking}
             onClick={() => void revokeAndReport({ all: true }, 'Signed out everywhere')}
@@ -163,7 +163,7 @@ export function ClawDevices({ className }: ClawDevicesProps): ReactElement {
                 : 'Add a backup on another device, so losing this one doesn’t lock you out.'}
             </p>
             <Button
-              size='sm'
+              size='default'
               variant='outline'
               disabled={asking}
               onClick={() => void changeAndReport('add', 'Passkey added')}
@@ -212,7 +212,7 @@ const Row = ({
     </div>
     {onRevoke && (
       <Button
-        size='sm'
+        size='default'
         variant='ghost'
         disabled={disabled}
         onClick={onRevoke}

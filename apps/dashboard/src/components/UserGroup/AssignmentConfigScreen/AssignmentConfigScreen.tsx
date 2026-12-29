@@ -1232,7 +1232,7 @@ export const AssignmentConfigScreen = ({
         <div className='flex w-full items-center gap-5 px-6 pt-5'>
           <Button
             variant='ghost'
-            size='iconSm'
+            size='icon'
             className='shrink-0 text-muted-foreground hover:text-foreground'
             onClick={() => void navigate('/organisations/user-groups')}
             aria-label='Back to user groups'
@@ -1251,6 +1251,7 @@ export const AssignmentConfigScreen = ({
             </p>
           </div>
           <Button
+            size='lg'
             className='h-auto shrink-0 rounded-lg p-2 text-sm'
             onClick={() => void handleSave()}
             disabled={!hasChanges || isSaving || !isPercentageValid || !isShareSettingsValid}
@@ -1358,6 +1359,7 @@ export const AssignmentConfigScreen = ({
                     </div>
 
                     <Button
+                      size='lg'
                       variant='outline'
                       onClick={() => setIsRotationModalOpen(true)}
                       data-track-category='UserGroups'
@@ -1755,6 +1757,7 @@ export const AssignmentConfigScreen = ({
                       />
                     </div>
                     <Button
+                      size='lg'
                       variant='outline'
                       onClick={handleApplyNotifyRoles}
                       disabled={selectedNotifyRoleIds.length === 0}
@@ -1960,6 +1963,7 @@ export const AssignmentConfigScreen = ({
 
           <div className='mt-6 flex justify-end gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={cancelReassignPrompt}
               data-track-category='UserGroups'
@@ -1968,6 +1972,7 @@ export const AssignmentConfigScreen = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               onClick={confirmReassignPrompt}
               data-track-category='UserGroups'
               data-track-name='ConfirmReassignOnDeactivate'
@@ -1996,6 +2001,7 @@ export const AssignmentConfigScreen = ({
 
           <div className='flex justify-end gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => {
                 setShowShareWindowChangeDialog(false);
@@ -2007,6 +2013,7 @@ export const AssignmentConfigScreen = ({
               Keep current start
             </Button>
             <Button
+              size='lg'
               onClick={() => {
                 setShowShareWindowChangeDialog(false);
                 void performSave(true);
@@ -2035,6 +2042,7 @@ export const AssignmentConfigScreen = ({
 
           <div className='flex justify-end gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => setShowDisableRotationWarning(false)}
               data-track-category='UserGroups'
@@ -2043,6 +2051,7 @@ export const AssignmentConfigScreen = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => {
                 setShowDisableRotationWarning(false);

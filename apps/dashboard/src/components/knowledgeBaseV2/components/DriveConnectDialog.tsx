@@ -40,6 +40,7 @@ export const DriveConnectDialog = (): ReactElement => {
         </div>
         <div className='flex items-center justify-end gap-2'>
           <Button
+            size='lg'
             type='button'
             variant='ghost'
             onClick={close}
@@ -49,6 +50,7 @@ export const DriveConnectDialog = (): ReactElement => {
             Cancel
           </Button>
           <Button
+            size='lg'
             type='button'
             onClick={handleConnect}
             disabled={!pending}

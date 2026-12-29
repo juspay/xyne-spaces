@@ -22,6 +22,7 @@ import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { cn } from '../../../utils/classNames';
 import Avatar from '../../ui/Avatar/Avatar';
 import { Tooltip } from '../../ui/Tooltip';
+import { Button } from '@/components/ui/Button';
 
 interface ShareViewPopoverProps {
   viewId: string;
@@ -203,19 +204,18 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
     >
       <Tooltip content='Share this view' side='bottom'>
         <PopoverPrimitive.Trigger asChild>
-          <button
+          <Button
+            variant='ghost'
+            size='icon'
             type='button'
             aria-label='Share view'
             title='Share this view'
-            className={cn(
-              'flex size-[30px] shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-muted hover:text-foreground',
-              open ? 'bg-muted text-foreground' : 'text-foreground/80',
-            )}
+            className='shrink-0'
             data-track-category='Projects'
             data-track-name='ShareView'
           >
             <Share className='size-[17px]' />
-          </button>
+          </Button>
         </PopoverPrimitive.Trigger>
       </Tooltip>
       <PopoverPrimitive.Portal>
@@ -237,16 +237,18 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
               data-track-name='SearchShareViewUsers'
             />
             {query && (
-              <button
+              <Button
+                className='text-[13px]'
+                variant='ghost'
+                size='inline'
                 type='button'
                 onClick={() => setQuery('')}
-                className='text-[13px] leading-none text-muted-foreground/60 hover:text-foreground'
                 aria-label='Clear search'
                 data-track-category='Projects'
                 data-track-name='ClearShareViewSearch'
               >
                 ×
-              </button>
+              </Button>
             )}
           </div>
 
@@ -263,12 +265,14 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
                   const celebrate = already && justShared.includes(key);
                   const subLabel = candidate.type === 'CHANNEL' ? 'Channel' : candidate.sub;
                   return (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='lg'
                       key={key}
                       type='button'
                       disabled={already || pendingId === key}
                       onClick={() => void grant(candidate)}
-                      className='flex min-h-[38px] items-center gap-[9px] rounded-lg px-[7px] py-1 text-left transition-colors hover:bg-muted disabled:cursor-default'
+                      className='h-auto min-h-9 justify-start flex items-center gap-[9px] text-left'
                       data-track-category='Projects'
                       data-track-name='ShareViewWithEntity'
                     >
@@ -346,7 +350,7 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
                           Shared
                         </span>
                       </span>
-                    </button>
+                    </Button>
                   );
                 })
               )}
@@ -399,18 +403,20 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
                               </span>
                             )}
                           </span>
-                          <button
+                          <Button
+                            variant='ghost'
+                            size='icon-xs'
                             type='button'
                             title='Remove access'
                             aria-label='Remove access'
                             disabled={pendingId === candidateKey(row.entityType, row.entityId)}
                             onClick={() => void revoke(row)}
-                            className='flex size-[22px] shrink-0 items-center justify-center rounded-md text-muted-foreground/50 hover:bg-foreground/10 hover:text-foreground'
+                            className='flex shrink-0 items-center justify-center'
                             data-track-category='Projects'
                             data-track-name='RevokeViewAccess'
                           >
                             <Cross className='size-3' />
-                          </button>
+                          </Button>
                         </div>
                       </motion.div>
                     );

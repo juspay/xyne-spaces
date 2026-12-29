@@ -1089,13 +1089,15 @@ export const ThreadMessages = ({
   const showBreadcrumb = (isFocusedThread || showChannelLink) && !isStandaloneWindow() && !!channel;
   const focusedChannelBreadcrumb = showBreadcrumb ? (
     <Tooltip content={`Open ${isDmThread || isPrivateChannel ? '' : '#'}${channelDisplayName}`}>
-      <button
+      <Button
+        variant='ghost'
+        size='default'
         type='button'
         onClick={onChannelLinkClick ?? handleOpenInChannel}
         aria-label={`Open ${channelDisplayName}`}
         data-track-category='THREAD_PANEL'
         data-track-name='OPEN_IN_CHANNEL_FROM_FOCUS'
-        className='group/chan flex shrink-0 items-center gap-1 max-w-[180px] rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+        className='justify-start group/chan flex shrink-0 items-center gap-1 max-w-[180px]'
         style={APP_NO_DRAG_STYLE}
       >
         {!isDmThread &&
@@ -1113,7 +1115,7 @@ export const ThreadMessages = ({
         <span className='truncate text-sm font-medium group-hover/chan:underline'>
           {channelDisplayName}
         </span>
-      </button>
+      </Button>
     </Tooltip>
   ) : null;
 
@@ -1380,7 +1382,7 @@ export const ThreadMessages = ({
             <Tooltip content='Ask AI Conversation'>
               <Button
                 aria-label='Ask AI Conversation'
-                size='sm'
+                size='icon-sm'
                 variant='ghost'
                 onClick={() => {
                   if (onAskAI) {
@@ -1396,7 +1398,7 @@ export const ThreadMessages = ({
                 }}
                 data-track-category='THREAD_PANEL'
                 data-track-name='OPEN_XYNE_AI_FROM_THREAD'
-                className='h-7 w-7 rounded-lg'
+                className='rounded-lg'
               >
                 <XyneAIStar />
               </Button>
@@ -1435,17 +1437,16 @@ export const ThreadMessages = ({
           {/* Overflow menu */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
-                className={cn(
-                  'flex items-center justify-center rounded-lg size-7 hover:bg-accent transition-colors shrink-0',
-                  actionIconClass,
-                )}
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                className='shrink-0'
                 title='More'
                 aria-label='More'
                 data-testid='thread-more-options-button'
               >
                 <ThreeDotsMenuVertical size={16} />
-              </button>
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align='end'
@@ -1539,8 +1540,8 @@ export const ThreadMessages = ({
         <ShortcutTooltip label='Close' shortcut='global.toggleRightSidebar'>
           <Button
             variant='ghost'
-            size='sm'
-            className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+            size='icon-sm'
+            className={cn('rounded-lg', actionIconClass)}
             onClick={resolvedOnClose ?? handleCloseTicketDetailsThread}
             aria-label='Close thread panel'
             data-track-category='THREAD_PANEL'
@@ -1610,16 +1611,18 @@ export const ThreadMessages = ({
           <div className='flex justify-between items-center w-full pl-2 pr-3 pt-3 gap-4'>
             <div className='flex gap-2 items-center min-w-0 flex-1'>
               <Tooltip content='Copy ticket ID'>
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   onClick={handleCopyTicketId}
                   aria-label={`Copy ticket ID ${ticket.xyneId}`}
                   data-track-category='THREAD_PANEL'
                   data-track-name='COPY_TICKET_ID'
-                  className='text-xs font-medium text-muted-foreground bg-muted hover:bg-muted/70 px-2 py-0.5 rounded shrink-0 cursor-pointer select-text transition-colors'
+                  className='border-0 dark:hover:bg-muted/70 hover:text-muted-foreground text-xs font-medium text-muted-foreground bg-muted hover:bg-muted/70 px-2 py-0.5 rounded shrink-0 cursor-pointer select-text transition-colors'
                 >
                   {ticket.xyneId}
-                </button>
+                </Button>
               </Tooltip>
               <h3 className='text-[17px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis min-w-0 text-foreground'>
                 {ticket.title}
@@ -1632,7 +1635,7 @@ export const ThreadMessages = ({
                 <Tooltip content='Ask AI Conversation'>
                   <Button
                     aria-label='Ask AI Conversation'
-                    size='sm'
+                    size='icon-sm'
                     variant='ghost'
                     onClick={() => {
                       if (onAskAI) {
@@ -1648,7 +1651,7 @@ export const ThreadMessages = ({
                     }}
                     data-track-category='THREAD_PANEL'
                     data-track-name='OPEN_XYNE_AI_FROM_THREAD'
-                    className='h-7 w-7 rounded-lg'
+                    className='rounded-lg'
                   >
                     <XyneAIStar />
                   </Button>
@@ -1678,17 +1681,16 @@ export const ThreadMessages = ({
               {/* Overflow menu */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button
-                    className={cn(
-                      'flex items-center justify-center rounded-lg size-7 hover:bg-accent transition-colors shrink-0',
-                      actionIconClass,
-                    )}
+                  <Button
+                    variant='ghost'
+                    size='icon-sm'
+                    className='shrink-0'
                     title='More'
                     aria-label='More'
                     data-testid='thread-more-options-button'
                   >
                     <ThreeDotsMenuVertical size={16} />
-                  </button>
+                  </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align='end'
@@ -1800,9 +1802,9 @@ export const ThreadMessages = ({
                     onClick={resolvedOnClose ?? handleCloseTicketDetailsThread}
                     data-track-category='THREAD_PANEL'
                     data-track-name='CLOSE_TICKET_DETAILS_THREAD'
-                    className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+                    className={cn('rounded-lg', actionIconClass)}
                     variant='ghost'
-                    size='sm'
+                    size='icon-sm'
                     aria-label='Close Thread Panel'
                   >
                     <MultipleCrossCancelDefault size={16} />
@@ -1875,7 +1877,7 @@ export const ThreadMessages = ({
                     (resolvedOnClose ? (
                       <Button
                         variant='ghost'
-                        size='sm'
+                        size='default'
                         onClick={resolvedOnClose}
                         data-track-category='THREAD_PANEL'
                         data-track-name='CLOSE_THREAD_PANEL'
@@ -1884,16 +1886,18 @@ export const ThreadMessages = ({
                         <X size={20} />
                       </Button>
                     ) : (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='icon-xs'
                         onClick={handleCloseTicketDetailsThread}
-                        className='p-1 rounded-md text-muted-foreground hover:text-muted-foreground hover:bg-accent transition-colors duration-200'
+                        className='duration-200'
                         aria-label='Close thread panel'
                         data-track-category='THREAD_PANEL'
                         data-track-name='CLOSE_THREAD_PANEL'
                         data-track-metadata={JSON.stringify({ conversationId })}
                       >
-                        <X size={20} />
-                      </button>
+                        <X className='size-5' size={20} />
+                      </Button>
                     ))}
                 </div>
               </div>
@@ -2047,8 +2051,8 @@ export const ThreadMessages = ({
                     <Tooltip content='Back to channel'>
                       <Button
                         variant='ghost'
-                        size='sm'
-                        className={cn('h-7 w-7 rounded-lg shrink-0', actionIconClass)}
+                        size='icon-sm'
+                        className={cn('rounded-lg shrink-0', actionIconClass)}
                         style={APP_NO_DRAG_STYLE}
                         onClick={() => void navigate(`/newWindow/chat/dir/${derivedChannelId}`)}
                         data-track-category='THREAD_PANEL'

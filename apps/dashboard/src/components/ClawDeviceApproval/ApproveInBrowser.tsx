@@ -89,7 +89,7 @@ export function ApproveInBrowser({
       {unfinished?.canRetry !== false && (
         <div>
           <Button
-            size='sm'
+            size='default'
             disabled={step === 'busy' || waitingForCode}
             onClick={() => void start()}
             data-track-category='ask-ai'
@@ -127,7 +127,7 @@ export function ApproveInBrowser({
             </p>
             <div className='flex flex-wrap items-center justify-end gap-2'>
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 className='mr-auto'
                 onClick={cancel}
@@ -137,7 +137,7 @@ export function ApproveInBrowser({
                 Cancel
               </Button>
               <Button
-                size='sm'
+                size='default'
                 variant='ghost'
                 onClick={() => copy(approval.link)}
                 data-track-category='ask-ai'
@@ -146,7 +146,7 @@ export function ApproveInBrowser({
                 {copied ? 'Copied' : 'Copy link'}
               </Button>
               <Button
-                size='sm'
+                size='default'
                 variant='outline'
                 onClick={() => openPage(approval.link)}
                 data-track-category='ask-ai'

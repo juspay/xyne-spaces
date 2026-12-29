@@ -319,6 +319,7 @@ export const UserGroupForm = ({
       {/* Footer Actions */}
       <div className='border-t border-border p-6 flex gap-2 justify-end bg-background'>
         <Button
+          size='lg'
           variant='outline'
           onClick={onCancel}
           disabled={isLoading}
@@ -329,6 +330,7 @@ export const UserGroupForm = ({
           Cancel
         </Button>
         <Button
+          size='lg'
           variant='default'
           type='submit'
           disabled={isLoading}

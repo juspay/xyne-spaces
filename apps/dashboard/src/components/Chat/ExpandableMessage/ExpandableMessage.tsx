@@ -6,6 +6,7 @@ import {
   EXPANDABLE_MESSAGE_MAX_HEIGHT,
 } from './ExpandableMessageContext';
 import { MaximizeTwoArrow } from '@xyne/icons';
+import { Button } from '@/components/ui/Button';
 
 interface ExpandableMessageProps {
   message?: string;
@@ -113,17 +114,19 @@ export const ExpandableMessage: React.FC<ExpandableMessageProps> = ({
                 }
           }
         >
-          <button
+          <Button
+            variant='ghost'
+            size='inline'
             type='button'
             onClick={toggleExpanded}
-            className='expand-toggle-pill pointer-events-auto flex items-center gap-1 rounded-full bg-background px-2.5 py-1.5 text-[13px] leading-none text-foreground transition-colors hover:bg-muted cursor-pointer'
+            className='border-0 dark:hover:bg-muted hover:text-foreground expand-toggle-pill pointer-events-auto flex items-center gap-1 rounded-full bg-background px-2.5 py-1.5 text-[13px] leading-none text-foreground transition-colors hover:bg-muted cursor-pointer'
             data-track-category='ChatMessage'
             data-track-name='TOGGLE_EXPAND_MESSAGE'
             data-track-metadata={JSON.stringify({ isExpanded, message: message?.length ?? 0 })}
           >
             <MaximizeTwoArrow size={16} className={isExpanded ? 'rotate-180' : undefined} />
             <span>{isExpanded ? 'Show less' : 'Show more'}</span>
-          </button>
+          </Button>
         </div>
       )}
     </div>

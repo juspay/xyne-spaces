@@ -91,16 +91,17 @@ export function FlowStepConfigPanel({
         <span className='text-[11px] font-semibold text-foreground uppercase tracking-wide truncate'>
           {configNode.title || 'Step'}
         </span>
-        <button
+        <Button
+          variant='ghost'
+          size='icon-sm'
           type='button'
           aria-label='Close gate settings'
           onClick={onClose}
           data-track-category='flow_plan_editor'
           data-track-name='close_gate_config'
-          className='p-1.5 rounded-md hover:bg-muted text-muted-foreground transition-colors'
         >
-          <X size={13} />
-        </button>
+          <X className='size-[13px]' size={13} />
+        </Button>
       </div>
       <div className='flex flex-col gap-4 px-4 py-4'>
         <div>
@@ -208,28 +209,30 @@ export function FlowStepConfigPanel({
                   </p>
                 </div>
                 <div className='flex items-center gap-1'>
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='icon-xs'
                     type='button'
                     title='Edit form'
                     aria-label='Edit form'
                     onClick={() => void handleOpenAttachedForm()}
                     data-track-category='flow_plan_editor'
                     data-track-name='edit_gate_form'
-                    className='p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors'
                   >
-                    <Settings2 size={12} />
-                  </button>
-                  <button
+                    <Settings2 className='size-3' size={12} />
+                  </Button>
+                  <Button
+                    variant='ghost'
+                    size='icon-xs'
                     type='button'
                     title='Detach form'
                     aria-label='Detach form'
                     onClick={() => setDraftFormGate({ type: 'form', formId: '' })}
                     data-track-category='flow_plan_editor'
                     data-track-name='remove_gate_form'
-                    className='p-1 rounded hover:bg-red-50 text-muted-foreground hover:text-red-500 transition-colors'
                   >
-                    <X size={11} />
-                  </button>
+                    <X className='size-[11px]' size={11} />
+                  </Button>
                 </div>
               </div>
               {attachedFieldRows === undefined ? (
@@ -280,7 +283,7 @@ export function FlowStepConfigPanel({
       <div className='sticky bottom-0 mt-auto flex gap-2 border-t border-border bg-background px-4 py-3'>
         <Button
           variant='secondary'
-          size='sm'
+          size='default'
           className='flex-1'
           onClick={onClose}
           data-track-category='flow_plan_editor'
@@ -289,8 +292,9 @@ export function FlowStepConfigPanel({
           Cancel
         </Button>
         <Button
-          size='sm'
-          className='flex-1 bg-[#6276BE] hover:bg-[#5060A0] text-white'
+          variant='default'
+          size='default'
+          className='flex-1'
           disabled={!canSavePanel}
           onClick={handleSavePanel}
           data-track-category='flow_plan_editor'

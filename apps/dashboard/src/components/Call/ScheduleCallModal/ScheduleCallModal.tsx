@@ -1071,10 +1071,10 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
           </h2>
           <Button
             variant='ghost'
-            size='icon'
+            size='icon-sm'
             type='button'
             aria-label='Close'
-            className='size-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring'
+            className='rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring'
             onClick={handleClose}
             data-track-category='CALLS'
             data-track-name='CLOSE_SCHEDULE_CALL_MODAL'
@@ -1269,10 +1269,11 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
+                    size='default'
                     type='button'
                     data-track-category='CALLS'
                     data-track-name='OPEN_QUICK_START_MENU'
-                    className='h-8 py-1 px-3 flex gap-2 rounded-lg bg-transparent hover:bg-secondary/80 border border-border text-foreground'
+                    className='py-1 px-3 flex gap-2 rounded-lg bg-transparent hover:bg-secondary/80 border border-border text-foreground'
                   >
                     <span className='text-[13px] font-normal leading-5'>
                       Start in {quickStartMinutes} min
@@ -1314,12 +1315,13 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                   >
                     <DropdownMenuTrigger asChild>
                       <Button
+                        size='default'
                         id='call-recurrence-trigger'
                         type='button'
                         data-track-category='CALLS'
                         data-track-name='OPEN_RECURRENCE_MENU'
                         className={cn(
-                          'h-8 py-1 px-3 flex gap-2 rounded-lg bg-transparent hover:bg-secondary/80 border text-foreground',
+                          'py-1 px-3 flex gap-2 rounded-lg bg-transparent hover:bg-secondary/80 border text-foreground',
                           submitAttempted &&
                             isRecurring &&
                             recurrenceFrequency === 'WEEK' &&
@@ -1775,6 +1777,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                               {/* Action buttons */}
                               <div className='flex items-center justify-between gap-2 w-full py-1.5'>
                                 <Button
+                                  size='default'
                                   variant='outline'
                                   onClick={() => {
                                     setShowCustomPanel(false);
@@ -1794,11 +1797,12 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                                   }}
                                   data-track-category='CALLS'
                                   data-track-name='CANCEL_CUSTOM_RECURRENCE'
-                                  className='rounded-lg text-sm leading-5 bg-transparent h-8 gap-2.5'
+                                  className='rounded-lg text-sm leading-5 bg-transparent gap-2.5'
                                 >
                                   Cancel
                                 </Button>
                                 <Button
+                                  size='default'
                                   onClick={() => {
                                     // Validate weekly recurrence has at least one day selected
                                     if (
@@ -1816,7 +1820,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                                   }}
                                   data-track-category='CALLS'
                                   data-track-name='APPLY_CUSTOM_RECURRENCE'
-                                  className='rounded-lg text-sm leading-5 bg-primary h-8 gap-2.5'
+                                  className='rounded-lg text-sm leading-5 bg-primary gap-2.5'
                                 >
                                   Done
                                 </Button>
@@ -1954,13 +1958,15 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                       sideOffset={6}
                       className='max-w-60'
                     >
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='inline'
                         type='button'
                         aria-label='About call updates'
-                        className='text-muted-foreground hover:text-foreground transition-colors'
+                        className='border-0 rounded-none text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
                       >
                         <Info className='size-3.5' strokeWidth={2} />
-                      </button>
+                      </Button>
                     </Tooltip>
                   </div>
                   {postCallUpdates && (
@@ -1972,7 +1978,9 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                             <span className='flex-1 truncate text-foreground'>
                               {selectedChannelItem.label}
                             </span>
-                            <button
+                            <Button
+                              variant='ghost'
+                              size='icon-xs'
                               type='button'
                               onClick={() => {
                                 setUpdateChannelId(null);
@@ -1980,13 +1988,13 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                                 setChannelPickerOpen(true);
                                 requestAnimationFrame(() => channelInputRef.current?.focus());
                               }}
-                              className='ml-0.5 shrink-0 rounded p-0.5 text-foreground hover:bg-muted'
+                              className='ml-0.5 shrink-0'
                               aria-label={`Remove ${selectedChannelItem.label}`}
                               data-track-category='CALLS'
                               data-track-name='remove-post-call-channel'
                             >
                               <X className='size-3' />
-                            </button>
+                            </Button>
                           </div>
                         )}
                         <div className='min-w-0 flex-1'>
@@ -2038,13 +2046,15 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                 sideOffset={6}
                 className='max-w-60'
               >
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   aria-label='About ringing participants when the call starts'
-                  className='text-muted-foreground hover:text-foreground transition-colors'
+                  className='border-0 rounded-none text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
                 >
                   <Info className='size-3.5' strokeWidth={2} />
-                </button>
+                </Button>
               </Tooltip>
             </div>
           )}
@@ -2064,13 +2074,15 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                 sideOffset={6}
                 className='max-w-60'
               >
-                <button
+                <Button
+                  variant='ghost'
+                  size='inline'
                   type='button'
                   aria-label='About emailing call details to participants'
-                  className='text-muted-foreground hover:text-foreground transition-colors'
+                  className='border-0 rounded-none text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent'
                 >
                   <Info className='size-3.5' strokeWidth={2} />
-                </button>
+                </Button>
               </Tooltip>
             </div>
           )}
@@ -2121,8 +2133,8 @@ const SubmitFooter: React.FC<{
     <div className='flex items-center justify-between gap-3 pb-5'>
       <Button
         variant='outline'
-        size='sm'
-        className='rounded-lg text-[13px] px-4 h-9 shrink-0'
+        size='lg'
+        className='rounded-lg text-[13px] px-4 shrink-0'
         onClick={onCancel}
         data-track-category='CALLS'
         data-track-name='CANCEL_SCHEDULE_CALL'
@@ -2140,13 +2152,13 @@ const SubmitFooter: React.FC<{
         )}
         {/* Stays enabled with gaps: clicking surfaces inline errors and focuses the first. */}
         <Button
-          size='sm'
+          size='lg'
           type='submit'
           disabled={isSubmitting}
           data-track-category='CALLS'
           data-track-name='SUBMIT_SCHEDULE_CALL'
           data-track-metadata={serialisedTrackMetadata}
-          className='rounded-lg text-[13px] px-4 h-9 shrink-0 text-primary-foreground bg-primary hover:bg-primary hover:opacity-80 disabled:opacity-50 disabled:cursor-not-allowed'
+          className='rounded-lg text-[13px] px-4 shrink-0 text-primary-foreground bg-primary hover:bg-primary hover:opacity-80 disabled:opacity-50 disabled:cursor-not-allowed'
         >
           {label}
         </Button>

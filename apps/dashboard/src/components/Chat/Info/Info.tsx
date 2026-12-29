@@ -330,16 +330,18 @@ const Info = ({
             </div>
           </div>
         </div>
-        <button
+        <Button
+          variant='outline'
+          size='icon-sm'
           aria-label='Close channel info'
           onClick={onClose}
-          className='w-7 h-7 flex items-center justify-center border border-border rounded-[8px] cursor-pointer'
+          className='flex items-center justify-center'
           data-track-category='CHAT_INFO'
           data-track-name='CLOSE_INFO'
           data-track-metadata={JSON.stringify({ channelId: channel.id })}
         >
           <LucideX className='text-muted-foreground' size={16} />
-        </button>
+        </Button>
       </div>
 
       {/* HeaderLinkItems */}
@@ -1050,6 +1052,7 @@ const ChannelMembers = ({
           </p>
           <div className='flex justify-end gap-3'>
             <Button
+              size='lg'
               variant='secondary'
               onClick={() => setRemoveDialogOpen(false)}
               data-track-category='CHAT_INFO'
@@ -1059,6 +1062,7 @@ const ChannelMembers = ({
               Cancel
             </Button>
             <Button
+              size='lg'
               variant='destructive'
               onClick={() => userToRemove && handleRemoveParticipant(userToRemove.id)}
               data-testid='confirm-remove-member'

@@ -67,7 +67,7 @@ export default function CallsAdminScreen(): ReactElement {
             <Button
               type='button'
               variant='ghost'
-              size='iconSm'
+              size='icon'
               onClick={() => void navigate('/calls')}
               aria-label='Back to calls'
               data-track-category={CALLS_ADMIN_TRACK}

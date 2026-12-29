@@ -80,9 +80,8 @@ export const SortableOptionRow = ({
           onClick={onRemove}
           disabled={disabled}
           variant='ghost'
-          size='iconSm'
+          size='icon'
           aria-label={`Remove ${value || 'option'}`}
-          className='text-muted-foreground hover:text-red-500'
           data-track-category={trackingCategory}
           data-track-name='delete_form_field_option'
         >

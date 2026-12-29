@@ -11,6 +11,7 @@ import { SkillContextTabV2 } from './context/SkillContextTabV2';
 import { SkillOverviewTabV2 } from './overview/SkillOverviewTabV2';
 import { resolveSkillTab, SKILL_DETAIL_TABS, type SkillDetailTabId } from './skillDetailTabs';
 import { useSkillDetailActions } from './useSkillDetailActions';
+import { Button } from '@/components/ui/Button';
 
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -56,14 +57,16 @@ const ClawSkillDetailV2 = (props: {
       <div className='mx-auto flex w-full max-w-[800px] flex-col gap-6 px-6 pb-6'>
         <div className='bg-background sticky top-0 z-10 flex flex-col gap-6 pb-3 pt-6'>
           <div className='flex w-full items-center justify-between gap-4'>
-            <button
+            <Button
+              variant='ghost'
+              size='sm'
               type='button'
               onClick={() =>
                 hub ? hub.onClose() : void navigate(`${actions.libraryPath}?tab=skills`)
               }
               data-track-category='Claw Agents'
               data-track-name='Skill detail v2: back'
-              className='flex h-7 shrink-0 items-center rounded-[10px] pr-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+              className='flex shrink-0 items-center pl-0 pr-2 gap-0 text-muted-foreground hover:text-foreground'
             >
               <span className='flex h-7 w-[22px] shrink-0 items-center justify-center'>
                 <ChevronBigLeft className='size-4' aria-hidden />
@@ -71,7 +74,7 @@ const ClawSkillDetailV2 = (props: {
               <span className='text-base font-semibold leading-6 tracking-[-0.32px] text-foreground'>
                 Skills
               </span>
-            </button>
+            </Button>
 
             {skill && actions.canEdit && (
               <button

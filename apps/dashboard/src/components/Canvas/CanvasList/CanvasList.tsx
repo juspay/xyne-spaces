@@ -92,6 +92,7 @@ import {
   DraggableChannelCanvas,
 } from '../ChannelCanvasList/ChannelCanvasMoveDnd';
 import { isElectronApp, toStandalonePath } from '../../../utils/electronApp';
+import { Button } from '@/components/ui/Button';
 
 type FilterTab = 'all' | 'created_by_me' | 'shared';
 type CanvasCreatorFilter = 'me' | 'others';
@@ -825,9 +826,11 @@ const ChannelScopeFolderGroupSection: React.FC<{
               </span>
             </button>
             {onCreateCanvasInFolder && (
-              <button
+              <Button
+                variant='ghost'
+                size='icon-xs'
                 type='button'
-                className='flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-foreground'
+                className='flex shrink-0 items-center justify-center'
                 onClick={() => void onCreateCanvasInFolder(folder)}
                 aria-label={`Create canvas in ${folder.name}`}
                 title='Create canvas in folder'
@@ -835,7 +838,7 @@ const ChannelScopeFolderGroupSection: React.FC<{
                 data-track-name='CREATE_CANVAS_IN_FOLDER'
               >
                 <Plus className='size-4' />
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -2048,9 +2051,11 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
               onOpenChange={open => setOpenCanvasMenuId(open ? canvas.id : null)}
             >
               <DropdownMenuTrigger asChild>
-                <button
+                <Button
+                  variant='ghost'
+                  size='icon-xs'
                   onClick={e => e.stopPropagation()}
-                  className='flex size-6 items-center justify-center rounded-md hover:bg-sidebar hover:text-sidebar-accent-foreground'
+                  className='flex items-center justify-center'
                   data-track-category='CANVAS'
                   data-track-name='Open_Canvas_Menu'
                   data-track-metadata={JSON.stringify({ canvasId: canvas.id })}
@@ -2058,7 +2063,7 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
                   data-track-label='Canvas actions'
                 >
                   <MoreVertical className='size-3.5' strokeWidth={2.5} />
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align='end'
@@ -2262,9 +2267,11 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
             />
             <DropdownMenu modal={false} open={scopeMenuOpen} onOpenChange={setScopeMenuOpen}>
               <DropdownMenuTrigger asChild>
-                <button
+                <Button
+                  variant='ghost'
+                  size='xs'
                   type='button'
-                  className='absolute right-1 top-1/2 inline-flex h-6 -translate-y-1/2 items-center gap-0.5 rounded-md border-l border-sidebar-border-muted px-1.5 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                  className='text-inherit dark:hover:bg-sidebar-accent absolute right-1 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 rounded-md border-l border-sidebar-border-muted px-1.5 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
                   aria-label='Canvas search scope'
                   data-testid='canvas-search-scope-trigger'
                   data-track-category='CANVAS'
@@ -2279,7 +2286,7 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
                     className={cn('size-3 transition-transform', scopeMenuOpen && 'rotate-180')}
                     strokeWidth={2.4}
                   />
-                </button>
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align='end'
@@ -2289,9 +2296,11 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
                 {scopeMenuView === 'channels' ? (
                   <div className='flex max-h-[318px] flex-col'>
                     <div className='mb-1 flex h-8 items-center gap-1 px-1 text-[11px] font-semibold uppercase tracking-[0.14em]'>
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='icon-xs'
                         type='button'
-                        className='flex size-6 items-center justify-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                        className='flex items-center justify-center'
                         onClick={event => {
                           event.preventDefault();
                           event.stopPropagation();
@@ -2302,7 +2311,7 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
                         data-track-name='BACK_TO_CANVAS_SEARCH_SCOPES'
                       >
                         <ChevronLeft className='size-3.5' strokeWidth={2.2} />
-                      </button>
+                      </Button>
                       Via channel
                     </div>
                     <div className='relative mb-1'>
@@ -2665,28 +2674,32 @@ const CanvasListComponent: React.FC<CanvasListProps> = ({
             <div key={canvas.id}>{renderCanvasItem(canvas)}</div>
           ))}
           {hiddenStarredCount > 0 && (
-            <button
+            <Button
+              variant='ghost'
+              size='default'
               type='button'
               onClick={() => setIsStarredSectionExpanded(true)}
-              className='flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+              className='justify-start text-[12px] flex w-full items-center gap-2'
               data-track-category='CANVAS'
               data-track-name='SHOW_MORE_STARRED_CANVASES'
             >
               <ChevronDown className='size-3.5 shrink-0' strokeWidth={2.2} />
               See {hiddenStarredCount} more
-            </button>
+            </Button>
           )}
           {isStarredSectionExpanded && starredCanvases.length > STARRED_SECTION_PAGE_SIZE && (
-            <button
+            <Button
+              variant='ghost'
+              size='default'
               type='button'
               onClick={() => setIsStarredSectionExpanded(false)}
-              className='flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+              className='justify-start text-[12px] flex w-full items-center gap-2'
               data-track-category='CANVAS'
               data-track-name='SHOW_LESS_STARRED_CANVASES'
             >
               <ChevronRight className='size-3.5 shrink-0 -rotate-90' strokeWidth={2.2} />
               Show less
-            </button>
+            </Button>
           )}
         </div>
       )}

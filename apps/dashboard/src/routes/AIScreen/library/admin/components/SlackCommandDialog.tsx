@@ -68,7 +68,7 @@ export function SlackCommandDialog({
         <div className='flex justify-end'>
           <Button
             type='button'
-            size='sm'
+            size='default'
             disabled={registering || busy || !commandName.trim()}
             onClick={() => onRegisterCommand(commandName.trim())}
             data-track-category='Claw Admin'
@@ -91,7 +91,7 @@ export function SlackCommandDialog({
         <div className='flex justify-end'>
           <Button
             type='button'
-            size='sm'
+            size='default'
             variant='secondary'
             disabled={registering || busy}
             onClick={onCreateApp}

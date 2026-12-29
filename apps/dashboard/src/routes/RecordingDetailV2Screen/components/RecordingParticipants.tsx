@@ -74,7 +74,7 @@ export function RecordingParticipants({
       type='button'
       variant='outline'
       size='sm'
-      className='h-7 gap-1.5 rounded-lg px-2 text-xs font-normal active:scale-[0.96]'
+      className='gap-1.5 rounded-lg px-2 text-xs font-normal active:scale-[0.96]'
       aria-label={`Participants, ${total} added`}
       data-track-category='RecordingDetailV2'
       data-track-name='open_recording_participants'
@@ -219,7 +219,7 @@ export function RecordingParticipants({
                           size='sm'
                           disabled={busy}
                           onClick={() => shareWith(user.id)}
-                          className='h-7 gap-1 px-2 text-[11px] font-normal text-muted-foreground hover:text-foreground active:scale-[0.96]'
+                          className='gap-1 px-2 text-[11px] font-normal text-muted-foreground hover:text-foreground active:scale-[0.96]'
                           data-track-category='RecordingDetailV2'
                           data-track-name='share_with_recording_participant'
                         >
@@ -230,7 +230,7 @@ export function RecordingParticipants({
                       <Button
                         type='button'
                         variant='ghost'
-                        size='iconSm'
+                        size='icon'
                         disabled={busy}
                         aria-label={`Remove ${getUserDisplayName(user)}`}
                         onClick={() => changeParticipant('remove', user.id)}

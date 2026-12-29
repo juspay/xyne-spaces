@@ -8,6 +8,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import { Check, Hash, Lock, Plus, Search } from 'lucide-react';
 import type { SdlcHubOption } from './SdlcHubSidebar';
+import { Button } from '@/components/ui/Button';
 
 const ITEM_CLASS =
   'flex h-10 cursor-pointer select-none items-center gap-3 rounded-lg px-3 text-foreground aria-selected:bg-accent';
@@ -58,7 +59,9 @@ export function SdlcHubSwitcher(props: {
                 data-track-category='SdlcHub'
                 data-track-name='HubSwitcherSearched'
               />
-              <button
+              <Button
+                variant='ghost'
+                size='icon-sm'
                 type='button'
                 onClick={() => {
                   props.onOpenChange(false);
@@ -66,13 +69,13 @@ export function SdlcHubSwitcher(props: {
                 }}
                 title='New hub'
                 aria-label='New hub'
-                className='flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-hidden focus-visible:ring-1 focus-visible:ring-ring'
+                className='flex shrink-0 items-center justify-center'
                 data-track-category='SdlcHub'
                 data-track-name='NewHubOpened'
                 data-track-metadata={JSON.stringify({ place: 'hub-switcher' })}
               >
                 <Plus className='size-4' />
-              </button>
+              </Button>
               <Key>esc</Key>
             </div>
             {/* One fixed height: more hubs scroll here, and searching never resizes the dialog. */}

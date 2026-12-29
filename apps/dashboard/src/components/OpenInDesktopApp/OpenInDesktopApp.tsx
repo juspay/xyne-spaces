@@ -96,10 +96,10 @@ export function OpenInDesktopApp(): ReactElement | null {
       </p>
 
       <div className='flex flex-col gap-2'>
-        <Button size='lg' className='w-full' onClick={primary.onClick}>
+        <Button size='xl' className='w-full' onClick={primary.onClick}>
           {primary.label}
         </Button>
-        <Button size='lg' variant='outline' className='w-full' onClick={secondary.onClick}>
+        <Button size='xl' variant='outline' className='w-full' onClick={secondary.onClick}>
           {secondary.label}
         </Button>
       </div>

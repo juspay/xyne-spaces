@@ -63,16 +63,18 @@ const MultiSelectDropdown = ({
 
   return (
     <div ref={dropdownRef} className='relative'>
-      <button
+      <Button
+        variant='secondary'
+        size='default'
         onClick={() => setIsOpen(!isOpen)}
-        className='text-[11px] border border-border rounded-md p-1.5 bg-muted/20 flex items-center gap-1 min-w-[100px]'
+        className='justify-start text-[11px] flex items-center gap-1 min-w-[100px]'
         data-track-category='UserGroups'
         data-track-name='ToggleUserSets'
         data-track-metadata={JSON.stringify({ userId })}
       >
         <span className='flex-1 text-left'>{displayText}</span>
-        <ChevronDown className='w-3 h-3' />
-      </button>
+        <ChevronDown className='size-3' />
+      </Button>
 
       {isOpen && (
         <div className='absolute right-0 top-full mt-1 w-32 bg-background border border-border rounded-md shadow-lg z-10 py-1'>
@@ -237,7 +239,7 @@ export const OnCallRotationModal = ({
           <div className='flex items-center gap-2'>
             <Button
               variant='secondary'
-              size='sm'
+              size='default'
               onClick={onClose}
               data-track-category='UserGroups'
               data-track-name='CANCEL_ON_CALL_ROTATION'
@@ -246,12 +248,11 @@ export const OnCallRotationModal = ({
             </Button>
             <Button
               variant='default'
-              size='sm'
+              size='default'
               onClick={handleDone}
               data-track-category='UserGroups'
               data-track-name='SAVE_ON_CALL_ROTATION'
               disabled={hasEmptySet}
-              className='bg-[#6276BE] hover:bg-[#5060A0]'
             >
               Done
             </Button>
@@ -262,7 +263,7 @@ export const OnCallRotationModal = ({
         <div className='px-6 py-4 bg-muted/30 border-b border-border flex items-end justify-end'>
           <Button
             variant='outline'
-            size='sm'
+            size='default'
             onClick={handleCreateSet}
             data-track-category='UserGroups'
             data-track-name='CREATE_ON_CALL_SET'
@@ -293,17 +294,18 @@ export const OnCallRotationModal = ({
                 </div>
                 <div className='flex items-center gap-2'>
                   {set.users.length === 0 && maxSetNumber > 1 && (
-                    <button
+                    <Button
+                      variant='ghost'
+                      size='icon-sm'
                       onClick={() => handleDeleteSet(set.setNumber)}
-                      className='p-1.5 text-muted-foreground hover:text-red-500 hover:bg-red-50 rounded transition-colors'
                       title='Delete empty set'
                       aria-label='Delete empty set'
                       data-track-category='UserGroups'
                       data-track-name='DeleteEmptySet'
                       data-track-metadata={JSON.stringify({ setNumber: set.setNumber })}
                     >
-                      <Trash2 className='w-4 h-4' />
-                    </button>
+                      <Trash2 className='size-4 w-4 h-4' />
+                    </Button>
                   )}
                   {set.isActive && (
                     <div className='flex items-center gap-1.5 px-2 py-1 bg-[#6276BE] text-white rounded text-[10px] font-bold'>

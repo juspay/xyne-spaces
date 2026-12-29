@@ -1,16 +1,21 @@
 import * as React from 'react';
-import { Slot } from '@radix-ui/react-slot';
-import { cva, type VariantProps } from 'class-variance-authority';
-import { cn } from '../../../utils/classNames';
 import { Loader2 } from 'lucide-react';
+import { Button as XButton, buttonVariants as xButtonVariants } from '@xyne/ui/components/button';
 import { type EventProperties } from '../../../services/Analytics/posthogService';
 
 /**
- * Convert tracking metadata into PostHog-native capture attributes. Any element
- * attribute prefixed `data-ph-capture-attribute-*` is automatically attached to
- * the autocaptured click event by PostHog, so we surface the button's purpose
- * without emitting a separate custom event.
+ * Dashboard Button: logic only. The look (variants, sizes, corners, colours) is the `@xyne/ui` Button's,
+ * and a look change is made there. This file keeps the dashboard's own API on top of it:
+ *
+ * - the package's size names, passed straight through (`xs` 24px, `sm` 28px, `default` 32px, `lg` 36px, `xl` 40px,
+ *   the `icon-*` squares and `inline`)
+ * - `loading` and `trackAction` (a pending spinner that blocks double submits)
+ * - `trackId` / `trackProps` as PostHog capture attributes
+ * - the icon-only accessible-name typing
+ * - `asChild`, as the package's `render`
  */
+
+/** Convert tracking metadata into PostHog-native capture attributes. */
 function buildCaptureAttributes(
   trackId: string | undefined,
   trackProps: EventProperties | undefined,
@@ -30,44 +35,11 @@ function buildCaptureAttributes(
   return attrs;
 }
 
-const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*="size-"])]:size-4 shrink-0 [&_svg]:shrink-0 outline-hidden focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] cursor-pointer disabled:cursor-not-allowed',
-  {
-    variants: {
-      variant: {
-        default: 'bg-primary text-primary-foreground hover:bg-primary/90',
-        destructive:
-          'bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60',
-        outline:
-          'border bg-background text-foreground hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50',
-        secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-        ghost:
-          'text-foreground hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50',
-        link: 'text-primary underline-offset-4 hover:underline',
-      },
-      size: {
-        default: 'h-9 px-4 py-2 has-[>svg]:px-3',
-        sm: 'h-8 rounded-md gap-1.5 px-3 has-[>svg]:px-2.5',
-        lg: 'h-10 rounded-md px-6 has-[>svg]:px-4',
-        icon: 'size-9',
-        iconSm: 'size-8',
-        iconLg: 'size-10',
-        // For buttons that carry their own height/padding/alignment via
-        // `className` (e.g. small inline text buttons). Injects no `h-*` and
-        // undoes the base `justify-center` so a swapped-in `<button>` keeps its
-        // original sizing instead of inheriting the 36px default.
-        inline: 'h-auto justify-start',
-      },
-    },
-    defaultVariants: {
-      variant: 'default',
-      size: 'default',
-    },
-  },
-);
-
-type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>['size']>;
-type IconButtonSize = 'icon' | 'iconSm' | 'iconLg';
+type ButtonVariant = 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
+type PackageSize = NonNullable<Parameters<typeof xButtonVariants>[0]>['size'];
+/** The package's own size names, with no mapping. */
+type ButtonSize = NonNullable<PackageSize>;
+type IconButtonSize = Extract<ButtonSize, `icon${string}`>;
 
 /** Icon-sized buttons have no visible text, so they must carry a name (an `asChild` button is exempt). */
 type AccessibleName =
@@ -81,6 +53,7 @@ type ButtonSizing =
   | ({ asChild?: false; size: ButtonSize } & AccessibleName);
 
 interface ButtonExtraProps {
+  variant?: ButtonVariant | null;
   loading?: boolean;
   /**
    * Stable id describing this button's PURPOSE (e.g. `send_message`,
@@ -106,10 +79,27 @@ interface ButtonExtraProps {
   trackProps?: EventProperties;
 }
 
-type ButtonProps = React.ComponentProps<'button'> &
-  Omit<VariantProps<typeof buttonVariants>, 'size'> &
-  ButtonSizing &
-  ButtonExtraProps;
+type ButtonProps = React.ComponentProps<'button'> & ButtonSizing & ButtonExtraProps;
+
+/**
+ * For the few places that give a non-button element (a link, a label) the look of a button.
+ * Takes the package's size names, like `Button`.
+ */
+function buttonVariants({
+  variant,
+  size,
+  className,
+}: {
+  variant?: ButtonVariant | null;
+  size?: ButtonSize | null;
+  className?: string;
+} = {}): string {
+  return xButtonVariants({
+    variant,
+    size,
+    className,
+  });
+}
 
 function Button({
   className,
@@ -120,12 +110,12 @@ function Button({
   disabled,
   children,
   onClick,
+  type,
   trackId,
   trackAction,
   trackProps,
   ...props
 }: ButtonProps): React.JSX.Element {
-  const Comp = asChild ? Slot : 'button';
   const [pending, setPending] = React.useState(false);
   const isDisabled = disabled || loading || pending;
 
@@ -133,7 +123,7 @@ function Button({
   // miss every render anyway — just build the attributes directly.
   const captureAttributes = buildCaptureAttributes(trackId, trackProps);
 
-  const isIconSize = size === 'icon' || size === 'iconSm' || size === 'iconLg';
+  const isIconSize = typeof size === 'string' && size.startsWith('icon');
   const titleName = isIconSize && !props['aria-labelledby'] ? props.title : undefined;
 
   const handleClick = React.useCallback(
@@ -161,19 +151,34 @@ function Button({
     [onClick, trackAction],
   );
 
+  const classes = className;
+
+  // `asChild`: the one child element becomes the button (the package's `render`).
+  const asChildElement = asChild && React.isValidElement(children) ? children : null;
+
   return (
-    <Comp
-      data-slot='button'
-      className={cn(buttonVariants({ variant, size, className }))}
+    <XButton
+      variant={variant ?? undefined}
+      size={size}
+      className={classes}
       disabled={isDisabled}
-      onClick={handleClick}
+      onClick={handleClick as React.MouseEventHandler<HTMLElement>}
+      // A native `<button>` with no `type` submits its form. Base UI would make it `type="button"`, so
+      // keep the browser's default to leave existing forms working.
+      type={asChildElement ? type : (type ?? 'submit')}
+      nativeButton={asChildElement ? false : undefined}
+      render={asChildElement ?? undefined}
       aria-label={titleName}
       {...captureAttributes}
       {...props}
     >
-      {(loading || pending) && <Loader2 className='size-4 animate-spin' />}
-      {children}
-    </Comp>
+      {asChildElement ? undefined : (
+        <>
+          {(loading || pending) && <Loader2 className='size-4 animate-spin' />}
+          {children}
+        </>
+      )}
+    </XButton>
   );
 }
 

@@ -45,7 +45,7 @@ export function PageActionApproval(): ReactElement | null {
       <div className='mt-3 flex justify-end gap-2'>
         <Button
           variant='ghost'
-          size='sm'
+          size='default'
           onClick={event => answer(event, false)}
           data-track-category='AskAI'
           data-track-name='page-action-decline'
@@ -53,7 +53,7 @@ export function PageActionApproval(): ReactElement | null {
           Don&apos;t allow
         </Button>
         <Button
-          size='sm'
+          size='default'
           onClick={event => answer(event, true)}
           data-track-category='AskAI'
           data-track-name='page-action-allow'

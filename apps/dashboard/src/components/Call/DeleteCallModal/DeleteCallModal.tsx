@@ -48,15 +48,17 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
             </div>
             <h2 className='text-[15px] font-semibold text-foreground'>Delete Call?</h2>
           </div>
-          <button
+          <Button
+            variant='outline'
+            size='icon-sm'
             aria-label='Close delete call dialog'
             onClick={onClose}
             data-track-category='CALLS'
             data-track-name='close-delete-modal'
-            className='w-7 h-7 rounded-lg border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors'
+            className='flex items-center justify-center'
           >
             <X className='size-3.5 text-primary' />
-          </button>
+          </Button>
         </div>
 
         <div className='h-px bg-border' />
@@ -95,8 +97,9 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
           {/* Buttons */}
           <div className='flex items-center justify-between pt-1'>
             <Button
+              size='lg'
               variant='outline'
-              className='h-9 rounded-[8px] px-5 py-2.5 gap-2'
+              className='rounded-[8px] px-5 py-2.5 gap-2'
               onClick={onClose}
               data-track-category='CALLS'
               data-track-name='CANCEL_DELETE_CALL'
@@ -104,7 +107,9 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
               Cancel
             </Button>
             <Button
-              className='h-9 rounded-[8px] px-5 py-2.5 gap-2 bg-destructive hover:bg-destructive/90 text-destructive-foreground border-0'
+              size='lg'
+              variant='destructive'
+              className='rounded-[8px] px-5 py-2.5 gap-2 border-0'
               onClick={handleConfirm}
               data-track-category='CALLS'
               data-track-name='CONFIRM_DELETE_CALL'

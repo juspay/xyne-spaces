@@ -28,6 +28,7 @@ import { useQuery } from '@tanstack/react-query';
 import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { readCanvasBlocks } from '../../../utils/canvasVersioning';
 import { openCanvasInArtifactPanel } from '../../ArtifactPanel/artifactPanelStore';
+import { Button } from '@/components/ui/Button';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -155,17 +156,19 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
     return (
       <div className='relative flex items-center gap-3 p-3 bg-card rounded-2xl border border-border w-full max-w-[460px]'>
         {onClose && (
-          <button
+          <Button
+            variant='secondary'
+            size='icon-xs'
             type='button'
-            className='absolute top-2 right-2 z-10 p-1 rounded-full bg-muted/80 hover:bg-muted transition-colors duration-150 focus:outline-hidden'
+            className='duration-150 absolute top-2 right-2 z-10 rounded-full'
             onClick={handleClose}
             aria-label='Close preview'
             data-track-category='CANVAS'
             data-track-name='Close_Canvas_Preview'
             data-track-metadata={JSON.stringify({ canvasId })}
           >
-            <X size={12} className='text-muted-foreground' />
-          </button>
+            <X size={12} className='text-muted-foreground size-3' />
+          </Button>
         )}
         <div className='shrink-0 p-2 bg-muted rounded-md text-muted-foreground'>
           <FileText size={20} />
@@ -197,17 +200,19 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
         data-track-metadata={JSON.stringify({ canvasId: canvas.id })}
       >
         {onClose && (
-          <button
+          <Button
+            variant='secondary'
+            size='icon-xs'
             type='button'
-            className='absolute top-2 right-2 z-10 p-1 rounded-full bg-muted/80 hover:bg-muted focus:outline-hidden focus:ring-2 focus:ring-border'
+            className='absolute top-2 right-2 z-10 rounded-full'
             onClick={handleClose}
             aria-label='Close preview'
             data-track-category='CANVAS'
             data-track-name='Close_Canvas_Preview'
             data-track-metadata={JSON.stringify({ canvasId })}
           >
-            <X size={14} className='text-muted-foreground' />
-          </button>
+            <X size={14} className='text-muted-foreground size-3.5' />
+          </Button>
         )}
         <div className='shrink-0 p-2 bg-status-success rounded-lg text-white'>
           <FileText size={18} />
@@ -252,17 +257,19 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       tabIndex={0}
     >
       {onClose && (
-        <button
+        <Button
+          variant='secondary'
+          size='icon-xs'
           type='button'
-          className='absolute top-2 right-2 z-10 p-1 rounded-full bg-muted/80 hover:bg-muted focus:outline-hidden focus:ring-2 focus:ring-border'
+          className='absolute top-2 right-2 z-10 rounded-full'
           onClick={handleClose}
           aria-label='Close preview'
           data-track-category='CANVAS'
           data-track-name='Close_Canvas_Preview'
           data-track-metadata={JSON.stringify({ canvasId })}
         >
-          <X size={14} className='text-muted-foreground' />
-        </button>
+          <X size={14} className='text-muted-foreground size-3.5' />
+        </Button>
       )}
 
       {/* Header Section */}

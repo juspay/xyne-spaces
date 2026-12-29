@@ -68,7 +68,7 @@ function ApproveHere({
       {(!failure || failure.canRetry) && (
         <div>
           <Button
-            size='sm'
+            size='default'
             disabled={busy}
             onClick={() => void approve()}
             data-track-category='ask-ai'

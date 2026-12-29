@@ -262,6 +262,7 @@ export const DlMemberSyncDialog: React.FC<DlMemberSyncDialogProps> = ({
 
             <div className='flex justify-end gap-2 pt-1'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => handleOpenChange(false)}
@@ -271,6 +272,7 @@ export const DlMemberSyncDialog: React.FC<DlMemberSyncDialogProps> = ({
                 Cancel
               </Button>
               <Button
+                size='lg'
                 type='button'
                 disabled={!isRangeReady}
                 onClick={() => setStep('provider')}
@@ -292,8 +294,9 @@ export const DlMemberSyncDialog: React.FC<DlMemberSyncDialogProps> = ({
               <div className='flex flex-col gap-2'>
                 {providers?.microsoft && (
                   <Button
+                    size='xl'
                     variant='outline'
-                    className='justify-start gap-3 h-12 text-left'
+                    className='justify-start gap-3 text-left'
                     onClick={() => {
                       void handleProviderSelect('microsoft');
                     }}
@@ -312,8 +315,9 @@ export const DlMemberSyncDialog: React.FC<DlMemberSyncDialogProps> = ({
                 )}
                 {providers?.google && (
                   <Button
+                    size='xl'
                     variant='outline'
-                    className='justify-start gap-3 h-12 text-left'
+                    className='justify-start gap-3 text-left'
                     onClick={() => {
                       void handleProviderSelect('google');
                     }}
@@ -340,6 +344,7 @@ export const DlMemberSyncDialog: React.FC<DlMemberSyncDialogProps> = ({
 
             <div className='flex justify-end gap-2 pt-1'>
               <Button
+                size='lg'
                 variant='outline'
                 type='button'
                 onClick={() => setStep('range')}

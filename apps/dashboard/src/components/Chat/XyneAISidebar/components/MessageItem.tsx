@@ -104,6 +104,7 @@ import { Link2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AskAiRatingButtons } from '../../../AIScreen/AskAiRatingButtons';
 import { isOwnImageSrc, RemoteImageLink } from '../../../Markdown/AnswerImage';
+import { Button } from '@/components/ui/Button';
 
 const Highchart = lazy(() => import('../../../../components/Charts/TimeSeriesChart'));
 const HighBarChart1D = lazy(() => import('../../../../components/Charts/BarChart1D'));
@@ -379,20 +380,22 @@ const ImageWithDownload = ({
   return (
     <div className='relative inline-block max-w-full group'>
       <img src={src} alt={alt} className={className || 'max-w-full h-auto'} loading='lazy' />
-      <button
+      <Button
+        size='lg'
+        variant='outline'
         onClick={handleDownload}
-        className='absolute top-2 right-2 p-1.5 rounded-md bg-background/90 backdrop-blur-xs border border-border shadow-xs opacity-0 group-hover:opacity-100 transition-all duration-200 hover:bg-background z-10'
+        className='duration-200 absolute top-2 right-2 opacity-0 group-hover:opacity-100 z-10'
         title='Download image'
         aria-label='Download image'
         data-track-category='XyneAI'
         data-track-name='download-image'
       >
         {downloaded ? (
-          <Check size={14} className='text-green-600' />
+          <Check size={14} className='text-green-600 size-3.5' />
         ) : (
-          <Download size={14} className='text-muted-foreground' />
+          <Download size={14} className='text-muted-foreground size-3.5' />
         )}
-      </button>
+      </Button>
     </div>
   );
 };
@@ -850,21 +853,23 @@ const AttachmentImagePreview = ({
     <div className='relative group/image overflow-hidden border border-border bg-card max-w-[300px]'>
       <img src={imageUrl} alt={displayName} className='w-full h-auto' loading='lazy' />
       {/* Download button overlay */}
-      <button
+      <Button
+        size='lg'
+        variant='outline'
         onClick={onDownload}
         disabled={isDownloading}
-        className='absolute top-2 right-2 p-1.5 rounded-md bg-background/90 backdrop-blur-xs border border-border shadow-xs opacity-0 group-hover/image:opacity-100 transition-all duration-200 hover:bg-background disabled:opacity-50'
+        className='absolute top-2 right-2 opacity-0 group-hover/image:opacity-100 transition-all duration-200'
         title='Download image'
         aria-label='Download image'
         data-track-category='XyneAI'
         data-track-name='download-image'
       >
         {isDownloading ? (
-          <Loader2 size={14} className='animate-spin text-muted-foreground' />
+          <Loader2 size={14} className='animate-spin text-muted-foreground size-3.5' />
         ) : (
-          <Download size={14} className='text-muted-foreground' />
+          <Download size={14} className='text-muted-foreground size-3.5' />
         )}
-      </button>
+      </Button>
     </div>
   );
 };
@@ -1105,17 +1110,19 @@ const SelectionContextPreview = ({
   return (
     <div className='relative'>
       {card}
-      <button
+      <Button
+        variant='ghost'
+        size='icon-xs'
         type='button'
         onClick={onRemove}
-        className='absolute right-1 top-1 rounded p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground'
+        className='absolute right-1 top-1'
         title='Remove this context'
         aria-label='Remove this context'
         data-track-category='XyneAI'
         data-track-name='EDIT_REMOVE_SELECTION_CONTEXT'
       >
-        <X size={12} />
-      </button>
+        <X className='size-3' size={12} />
+      </Button>
     </div>
   );
 };
@@ -1131,29 +1138,31 @@ const BranchNavigator = ({
   onNavigate: (direction: 'prev' | 'next') => void;
 }): ReactElement => (
   <div className='flex items-center gap-0.5 text-xs text-muted-foreground'>
-    <button
+    <Button
+      variant='ghost'
+      size='icon-xs'
       type='button'
       aria-label='Previous version'
       onClick={() => onNavigate('prev')}
-      className='p-0.5 hover:bg-muted rounded transition-colors'
       data-track-category='XyneAI'
       data-track-name='BRANCH_NAVIGATE_PREV'
     >
-      <ChevronLeft size={14} />
-    </button>
+      <ChevronLeft className='size-3.5' size={14} />
+    </Button>
     <span className='min-w-8 text-center tabular-nums'>
       {index + 1}/{total}
     </span>
-    <button
+    <Button
+      variant='ghost'
+      size='icon-xs'
       type='button'
       aria-label='Next version'
       onClick={() => onNavigate('next')}
-      className='p-0.5 hover:bg-muted rounded transition-colors'
       data-track-category='XyneAI'
       data-track-name='BRANCH_NAVIGATE_NEXT'
     >
-      <ChevronRight size={14} />
-    </button>
+      <ChevronRight className='size-3.5' size={14} />
+    </Button>
   </div>
 );
 
@@ -1379,19 +1388,21 @@ export const MessageItem = React.memo(
                     {editAttachments.map((attachment, index) => (
                       <div className='relative' key={`${attachment.filename}-${index}`}>
                         <AttachmentPreview attachment={attachment} />
-                        <button
+                        <Button
+                          variant='ghost'
+                          size='icon-xs'
                           type='button'
                           onClick={() =>
                             setEditAttachments(previous => previous.filter((_, at) => at !== index))
                           }
-                          className='absolute right-1 top-1 rounded p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground'
+                          className='absolute right-1 top-1'
                           title='Remove this attachment'
                           aria-label='Remove this attachment'
                           data-track-category='XyneAI'
                           data-track-name='EDIT_REMOVE_ATTACHMENT'
                         >
-                          <X size={12} />
-                        </button>
+                          <X className='size-3' size={12} />
+                        </Button>
                       </div>
                     ))}
                   </div>
@@ -1614,16 +1625,18 @@ export const MessageItem = React.memo(
                 <div className='mt-3 flex items-center justify-between gap-2'>
                   <div className='flex items-center gap-2 text-muted-foreground'>
                     {onDebug && (
-                      <button
+                      <Button
+                        variant='ghost'
+                        size='inline'
                         type='button'
                         onClick={onDebug}
-                        className='inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors hover:bg-muted hover:text-foreground'
+                        className='px-1.5 py-0.5 text-[11px] inline-flex items-center gap-1'
                         title='Debug this response'
                         data-track-category='XyneAI'
                         data-track-name='DEBUG_RESPONSE'
                       >
-                        <Bug size={12} /> Debug
-                      </button>
+                        <Bug className='size-3' size={12} /> Debug
+                      </Button>
                     )}
                     {complete && (workedFor || stamp) && (
                       <span className='text-[10px] tabular-nums text-muted-foreground/60'>
@@ -1679,9 +1692,10 @@ export const MessageItem = React.memo(
             <div className='flex items-center justify-end gap-1'>
               <div className='flex items-center gap-1 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100'>
                 {Boolean(message.content || message.streamingContent) && (
-                  <button
+                  <Button
+                    size='default'
+                    variant='ghost'
                     onClick={handleCopy}
-                    className='rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
                     title={copied ? 'Copied!' : 'Copy'}
                     aria-label={copied ? 'Copied!' : 'Copy'}
                     data-track-category='XyneAI'
@@ -1693,10 +1707,12 @@ export const MessageItem = React.memo(
                     ) : (
                       <Copy className='size-3.5' aria-hidden strokeWidth={1.75} />
                     )}
-                  </button>
+                  </Button>
                 )}
                 {(onEditSubmit || onEditMobile) && (
-                  <button
+                  <Button
+                    variant='ghost'
+                    size='icon-sm'
                     onClick={() => {
                       if (onEditMobile) {
                         onEditMobile();
@@ -1704,14 +1720,13 @@ export const MessageItem = React.memo(
                         startEditing();
                       }
                     }}
-                    className='rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
                     title='Edit message'
                     aria-label='Edit message'
                     data-track-category='XyneAI'
                     data-track-name='EDIT_MESSAGE'
                   >
                     <Pencil className='size-3.5' aria-hidden strokeWidth={1.75} />
-                  </button>
+                  </Button>
                 )}
               </div>
               {(() => {
@@ -2508,14 +2523,16 @@ const SummarizerContent = ({
                         !message.isStreaming && (
                           <>
                             {' '}
-                            <button
+                            <Button
+                              variant='secondary'
+                              size='xs'
                               type='button'
                               onClick={(): void => {
                                 if (keyPoint.citation) {
                                   onSummarizerCitationClick(keyPoint.citation);
                                 }
                               }}
-                              className="inline-flex h-[17px] px-1 justify-center items-center rounded-[3px] bg-muted text-muted-foreground font-['Inter'] text-[10px] font-normal leading-[18px] hover:bg-accent transition-colors cursor-pointer align-middle"
+                              className='text-[10px] inline-flex justify-center items-center'
                               title={`Jump to ${keyPoint.citation.entityType || 'message'} ${keyPoint.citation.messageIndex}`}
                               data-track-category='XyneAI'
                               data-track-name='SUMMARIZER_CITATION_CLICK'
@@ -2526,7 +2543,7 @@ const SummarizerContent = ({
                               })}
                             >
                               {displayLabels[index]}
-                            </button>
+                            </Button>
                           </>
                         )}
                     </span>
@@ -2633,7 +2650,9 @@ const GeniusKeyPoints = ({
                 {point}
               </ReactMarkdown>
               {hasValidCitation && messageNumber && !message.isStreaming && (
-                <button
+                <Button
+                  variant='secondary'
+                  size='xs'
                   type='button'
                   onClick={(): void =>
                     onCitationClick(
@@ -2643,7 +2662,7 @@ const GeniusKeyPoints = ({
                       message.channelIdMapping,
                     )
                   }
-                  className="ml-1 inline-flex h-[17px] px-1 justify-center items-center rounded-[3px] bg-muted text-muted-foreground font-['Inter'] text-[10px] font-normal leading-[18px] hover:bg-accent transition-colors cursor-pointer align-middle"
+                  className='text-[10px] ml-1 inline-flex justify-center items-center'
                   title={`Jump to message ${keypointNum}`}
                   data-track-category='XyneAI'
                   data-track-name='KEY_POINT_CITATION_CLICK'
@@ -2654,7 +2673,7 @@ const GeniusKeyPoints = ({
                   })}
                 >
                   {keypointNum}
-                </button>
+                </Button>
               )}
             </span>
           </li>
@@ -2776,9 +2795,10 @@ const MessageActions = ({
   <div className='flex justify-between items-center gap-3'>
     <div className='flex items-center gap-1'>
       {/* Copy Button */}
-      <button
+      <Button
+        size='default'
+        variant='ghost'
         onClick={onCopy}
-        className='rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
         title={copied ? 'Copied!' : 'Copy'}
         data-track-category='XyneAI'
         data-track-name='COPY_MESSAGE'
@@ -2789,14 +2809,15 @@ const MessageActions = ({
         ) : (
           <Copy className='size-3.5' aria-hidden strokeWidth={1.75} />
         )}
-      </button>
+      </Button>
 
       {/* Regenerate Button - only on the latest bot message */}
       {onRegenerate && (
-        <button
+        <Button
+          variant='ghost'
+          size='icon-sm'
           onClick={onRegenerate}
           data-ph-capture-attribute-track-id='regenerate_message'
-          className='rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
           title='Regenerate response'
           aria-label='Regenerate response'
           data-track-category='XyneAI'
@@ -2804,7 +2825,7 @@ const MessageActions = ({
           data-track-metadata={JSON.stringify({ ...trackContext, messageId: message.id })}
         >
           <RefreshCw className='size-3.5' aria-hidden strokeWidth={1.75} />
-        </button>
+        </Button>
       )}
 
       {isV2 ? (
