@@ -129,8 +129,9 @@ messaging().setBackgroundMessageHandler(async remoteMessage => {
   let deliveryFields = null;
 
   try {
-    const { getNotificationDeliveryFields } =
-      await import('./src/observability/logging/notification/notificationDelivery');
+    const { getNotificationDeliveryFields } = await import(
+      './src/observability/logging/notification/notificationDelivery'
+    );
     deliveryFields = getNotificationDeliveryFields(remoteMessage, 'background');
 
     const { notificationService } = await import('./src/notifications/NotificationService');
@@ -139,10 +140,12 @@ messaging().setBackgroundMessageHandler(async remoteMessage => {
     console.warn('[NotifV3][Inbound] background handler error:', e);
     reportBackgroundError(e, 'fcm_background_message');
     try {
-      const { emitNotificationHandlerFailed } =
-        await import('./src/observability/logging/notification/emitNotificationDelivery');
-      const { getNotificationDeliveryFields } =
-        await import('./src/observability/logging/notification/notificationDelivery');
+      const { emitNotificationHandlerFailed } = await import(
+        './src/observability/logging/notification/emitNotificationDelivery'
+      );
+      const { getNotificationDeliveryFields } = await import(
+        './src/observability/logging/notification/notificationDelivery'
+      );
       emitNotificationHandlerFailed({
         ...(deliveryFields ?? getNotificationDeliveryFields(remoteMessage, 'background')),
         error: e,
@@ -152,8 +155,9 @@ messaging().setBackgroundMessageHandler(async remoteMessage => {
     }
   } finally {
     try {
-      const { flushNotificationDeliveryObservability } =
-        await import('./src/observability/logging/notification/emitNotificationDelivery');
+      const { flushNotificationDeliveryObservability } = await import(
+        './src/observability/logging/notification/emitNotificationDelivery'
+      );
       await flushNotificationDeliveryObservability();
     } catch {
       // Headless teardown must still resolve.

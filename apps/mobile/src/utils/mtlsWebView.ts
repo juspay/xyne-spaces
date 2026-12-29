@@ -4,8 +4,7 @@ interface MtlsWebViewModuleInterface {
   enableMtls(): Promise<boolean>;
   disableMtls(): Promise<boolean>;
   isMtlsEnabled(): Promise<boolean>;
-  /** Missing in app builds older than this update. */
-  clearWebsiteData?(): Promise<void>;
+  clearWebsiteData(): Promise<void>;
 }
 
 const LINKING_ERROR =
@@ -78,7 +77,7 @@ export async function isMtlsEnabled(): Promise<boolean> {
 
 /** Deletes what the dashboard's pages saved on the phone, except cookies. For sign-out. */
 export async function clearWebsiteData(): Promise<void> {
-  await MtlsWebViewModule.clearWebsiteData?.();
+  await MtlsWebViewModule.clearWebsiteData();
 }
 
 /** In-flight or completed enable; avoids duplicate native work when multiple WebViews mount. */
