@@ -1,5 +1,5 @@
 import { GCSService } from './gcsService.js';
-import type { StorageService, UploadOptions, UploadResult, UploadToPathOptions, UploadV2Options, DeleteResult, FileMetadata, ListedFile, ObjectInfo, ObjectKeyOptions, ObjectRead, ReadStreamOptions } from './types.js';
+import type { StorageService, UploadOptions, UploadResult, UploadToPathOptions, UploadV2Options, DeleteResult, FileMetadata, ListedFile, ObjectInfo, ObjectKeyOptions, ObjectRead, ReadBufferOptions, ReadStreamOptions } from './types.js';
 
 export class GCSAdapter implements StorageService {
   constructor(private gcs: GCSService) {}
@@ -51,7 +51,7 @@ export class GCSAdapter implements StorageService {
     return this.gcs.getFileMetadata(filename);
   }
 
-  async getFileBuffer(path: string, maxRetries?: number, options?: ObjectKeyOptions): Promise<Buffer> {
+  async getFileBuffer(path: string, maxRetries?: number, options?: ReadBufferOptions): Promise<Buffer> {
     return this.gcs.getFileBuffer(path, maxRetries, options);
   }
 

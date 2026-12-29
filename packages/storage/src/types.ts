@@ -48,6 +48,33 @@ export interface ObjectKeyOptions {
   encryptionKey?: Buffer;
 }
 
+/** The most `getFileBuffer` holds in memory when the caller names no `maxBytes`. */
+export const DEFAULT_MAX_BUFFER_BYTES = 100 * 1024 * 1024;
+
+/** A whole-object read (`getFileBuffer`): refused before download when the object is over `maxBytes`. */
+export interface ReadBufferOptions extends ObjectKeyOptions {
+  /** Default DEFAULT_MAX_BUFFER_BYTES. A larger object is an ObjectTooLargeError; stream it instead. */
+  maxBytes?: number;
+}
+
+/** A whole-object read of an object over its limit. Never retried. */
+export class ObjectTooLargeError extends Error {
+  constructor(
+    readonly path: string,
+    readonly size: number,
+    readonly maxBytes: number,
+  ) {
+    super(`Object is too large to read into memory: ${size} bytes, limit ${maxBytes} bytes`);
+    this.name = 'ObjectTooLargeError';
+  }
+}
+
+/** Throws ObjectTooLargeError when `size` is known and over the read's limit. */
+export function assertBufferable(path: string, size: number | undefined, options?: ReadBufferOptions): void {
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_BUFFER_BYTES;
+  if (size !== undefined && Number.isFinite(size) && size > maxBytes) throw new ObjectTooLargeError(path, size, maxBytes);
+}
+
 export interface UploadOptions {
   filename: string;
   contentType: string;
@@ -139,7 +166,7 @@ export interface StorageService {
   generateSignedUrl(filename: string, expirationHours?: number): Promise<string>;
   fileExists(filename: string): Promise<boolean>;
   getFileMetadata(filename: string): Promise<FileMetadata>;
-  getFileBuffer(path: string, maxRetries?: number, options?: ObjectKeyOptions): Promise<Buffer>;
+  getFileBuffer(path: string, maxRetries?: number, options?: ReadBufferOptions): Promise<Buffer>;
   downloadFile(remotePath: string, localPath: string, options?: ObjectKeyOptions): Promise<void>;
   createReadStream(path: string, options?: ReadStreamOptions): Promise<NodeJS.ReadableStream>;
   headObject(path: string): Promise<ObjectInfo | null>;

@@ -7,6 +7,7 @@ import { openedClawDoor } from '@/middleware/encryptedRoute';
 import { authSessionService } from '@/services/authSessionService';
 import { clawUserTokenClaims } from '@/services/clawUserToken';
 import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
+import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 
 /**
@@ -31,6 +32,9 @@ export const CLAW_USER_PREFIX = '/internal/claw/user';
 
 /** How far ahead of this server's clock an envelope's `iat` may be (clock drift). */
 const FUTURE_SKEW_MS = 5_000;
+
+/** How much longer than a door can pass the age check its use is remembered. */
+const DOOR_USE_MARGIN_SECONDS = 10;
 
 const CLAW_PATH = /^\/([^/]+)\/claw(\/.*)?$/;
 
@@ -63,7 +67,8 @@ export function clawCallDigest(method: string, path: string, body: Buffer | unde
  * 1. the door: one transform-request that opens it and transforms the body (`transform`). Needs
  *    client and DB encryption on: nothing else opens a door.
  * 2. the login: refuses a door older than CLAW_USER_REQUEST_MAX_AGE_SECONDS or whose digest is not
- *    this call's (`rawBody`: the JSON body's bytes as received), verifies its token, and loads the
+ *    this call's (`rawBody`: the JSON body's bytes as received), verifies its token, accepts the
+ *    door once (its use is recorded in Redis; refused if Redis is down), and loads the
  *    token's user with the session login's checks. The answer is encrypted for the Claw lane
  *    (`req.proxyClient`), as the route's encryption steps do for the proxy.
  */
@@ -90,6 +95,22 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
       // Claw's: the door opened with its pinned key; the token inside is checked here (signature, audience, issuer).
       const claims = clawUserTokenClaims(opened.jwt);
       if (!claims) return refuse(res, 'token claims invalid', req);
+      // Single use: the same door sent again is refused. If Redis can't answer we refuse rather than accept a possible replay.
+      const doorUse = createHash('sha256').update(`${opened.jwt}\n${opened.iat}\n${opened.digest}`).digest('base64url');
+      let fresh: boolean;
+      try {
+        fresh = await redisService.set(
+          `claw-user-door:${doorUse}`,
+          '1',
+          config.clawUser.requestMaxAgeSeconds + Math.ceil(FUTURE_SKEW_MS / 1000) + DOOR_USE_MARGIN_SECONDS,
+          true,
+        );
+      } catch (error) {
+        logger.error('[claw-user] replay check unavailable', { error: error instanceof Error ? error.message : String(error) });
+        res.status(503).json({ error: 'Service unavailable' });
+        return;
+      }
+      if (!fresh) return refuse(res, 'door replayed', req);
       // The session login's checks (middleware/auth.ts), scoped to the token's workspace like its lookup.
       const [user, orgMember] = await loadTokenUserAndOrgMemberData(claims.sub, claims.workspaceId, claims.memberId);
       if (!user || !orgMember || user.workspaceId !== claims.workspaceId || user.orgMemberId !== claims.memberId) {

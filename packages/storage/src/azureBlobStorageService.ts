@@ -12,6 +12,7 @@ import { PassThrough, Readable } from 'stream';
 
 import { logger } from './logger.js';
 import { generateFilePath } from './pathUtils.js';
+import { assertBufferable, ObjectTooLargeError } from './types.js';
 import type {
   AzureStorageConfig,
   DeleteResult,
@@ -19,6 +20,7 @@ import type {
   ListedFile,
   ObjectInfo,
   ObjectRead,
+  ReadBufferOptions,
   StorageService,
   UploadOptions,
   UploadResult,
@@ -257,7 +259,7 @@ export class AzureBlobStorageService implements StorageService {
     };
   }
 
-  async getFileBuffer(path: string, maxRetries: number = 3): Promise<Buffer> {
+  async getFileBuffer(path: string, maxRetries: number = 3, options?: ReadBufferOptions): Promise<Buffer> {
     const initialDelay = 1000;
     let lastError: Error | undefined;
 
@@ -265,10 +267,15 @@ export class AzureBlobStorageService implements StorageService {
       try {
         if (!path) throw new Error('Path is required for file content retrieval');
 
-        const buffer = await this.container.getBlobClient(path).downloadToBuffer();
+        const blob = this.container.getBlobClient(path);
+        // Refuse an object over the limit before it is held in memory
+        assertBufferable(path, (await blob.getProperties()).contentLength, options);
+        const buffer = await blob.downloadToBuffer();
         if (attempt > 1) logger.info(`Successfully fetched file from Azure Blob after ${attempt} attempts: ${logSafe(path)}`);
         return buffer;
       } catch (error) {
+        // Too large now is too large on the next attempt
+        if (error instanceof ObjectTooLargeError) throw error;
         lastError = error instanceof Error ? error : new Error('Unknown error');
         if (attempt === maxRetries) break;
 

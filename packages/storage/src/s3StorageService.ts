@@ -18,7 +18,8 @@ import { Readable } from 'stream';
 
 import { logger } from './logger.js';
 import { generateFilePath } from './pathUtils.js';
-import type { StorageService, S3StorageConfig, UploadOptions, UploadResult, DeleteResult, FileMetadata, ObjectInfo, ObjectRead } from './types.js';
+import { assertBufferable, ObjectTooLargeError } from './types.js';
+import type { StorageService, S3StorageConfig, UploadOptions, UploadResult, DeleteResult, FileMetadata, ObjectInfo, ObjectRead, ReadBufferOptions } from './types.js';
 
 export class S3StorageService implements StorageService {
   private client: S3Client;
@@ -255,7 +256,7 @@ export class S3StorageService implements StorageService {
     };
   }
 
-  async getFileBuffer(path: string, maxRetries: number = 3): Promise<Buffer> {
+  async getFileBuffer(path: string, maxRetries: number = 3, options?: ReadBufferOptions): Promise<Buffer> {
     const initialDelay = 1000;
     let lastError: Error | undefined;
 
@@ -264,14 +265,27 @@ export class S3StorageService implements StorageService {
         if (!path) throw new Error('Path is required for file content retrieval');
 
         const resp = await this.client.send(new GetObjectCommand({ Bucket: this.bucketName, Key: path }));
+        const body = resp.Body as Readable;
         const chunks: Buffer[] = [];
-        for await (const chunk of resp.Body as AsyncIterable<Uint8Array>) {
-          chunks.push(Buffer.from(chunk));
+        let received = 0;
+        try {
+          // Refused before the body is read; counted as well, for an answer without a length.
+          assertBufferable(path, resp.ContentLength, options);
+          for await (const chunk of body as AsyncIterable<Uint8Array>) {
+            received += chunk.length;
+            assertBufferable(path, received, options);
+            chunks.push(Buffer.from(chunk));
+          }
+        } catch (error) {
+          if (error instanceof ObjectTooLargeError) body.destroy?.();
+          throw error;
         }
 
         if (attempt > 1) logger.info(`Successfully fetched file from S3 after ${attempt} attempts: ${path}`);
         return Buffer.concat(chunks);
       } catch (error) {
+        // Too large now is too large on the next attempt
+        if (error instanceof ObjectTooLargeError) throw error;
         lastError = error instanceof Error ? error : new Error('Unknown error');
         if (attempt === maxRetries) break;
 
