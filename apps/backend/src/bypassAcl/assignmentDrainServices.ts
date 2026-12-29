@@ -15,7 +15,7 @@ import {
 export function drainGroupInWorkspace(
   userGroupId: string,
   workspaceId: string,
-  opts: { maxClaims?: number; budgetMs?: number },
+  opts: { maxClaims?: number; budgetMs?: number; onlyTicketId?: string },
 ): Promise<DrainResult> {
   return inWorkspace(
     ['UserGroup', 'Ticket', 'TicketActivity', 'Message', 'SubTicket', 'UserWorkloadMapping', 'Activity'],
