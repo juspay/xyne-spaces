@@ -118,6 +118,7 @@ class WebSocketService {
    */
   private static readonly TICKET_COUNTS_ROOM_PATTERN =
     /^ticket-counts:(project|board|user|group):[^:]+$/;
+  private static readonly LABEL_UNREAD_COUNTS_ROOM_PATTERN = /^label-unread-counts:channel:[^:]+$/;
 
   private io: SocketIOServer | null = null;
   // Every send to a client goes through the gate, which checks the socket is authenticated in
@@ -2105,7 +2106,8 @@ class WebSocketService {
   }
 
   private handleTicketCountsUnsubscription(socket: AuthenticatedSocket, room: string): void {
-    if (!room) return;
+    // As on subscribe: only rooms of this kind, never an arbitrary room string.
+    if (!room || !WebSocketService.TICKET_COUNTS_ROOM_PATTERN.test(room)) return;
 
     socket.leave(room);
 
@@ -2220,7 +2222,7 @@ class WebSocketService {
     }
 
     // Only allow well-formed label-unread-counts rooms — never an arbitrary room string.
-    if (!/^label-unread-counts:channel:[^:]+$/.test(room)) {
+    if (!WebSocketService.LABEL_UNREAD_COUNTS_ROOM_PATTERN.test(room)) {
       logger.warn(`[LABEL-UNREAD-COUNTS] Rejected malformed room "${room}" from user ${socket.userId}`);
       return;
     }
@@ -2264,7 +2266,8 @@ class WebSocketService {
   }
 
   private handleLabelUnreadCountsUnsubscription(socket: AuthenticatedSocket, room: string): void {
-    if (!room) return;
+    // As on subscribe: only rooms of this kind, never an arbitrary room string.
+    if (!room || !WebSocketService.LABEL_UNREAD_COUNTS_ROOM_PATTERN.test(room)) return;
 
     socket.leave(room);
 
