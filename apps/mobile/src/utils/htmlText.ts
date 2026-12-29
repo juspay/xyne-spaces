@@ -64,7 +64,7 @@ export function capHtmlRuns(html: string): string {
 
 const MAX_BROKEN_TAGS = 20;
 const MAX_QUOTES_IN_TAG = 100;
-const MAX_TAG_DEPTH = 300;
+export const MAX_TAG_DEPTH = 300;
 /** Characters the converters may read again. */
 const MAX_COST = 10_000_000;
 const ATTRIBUTE_LENGTH = 20;

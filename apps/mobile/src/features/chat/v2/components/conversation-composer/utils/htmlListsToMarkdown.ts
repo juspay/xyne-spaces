@@ -1,3 +1,5 @@
+import { MAX_TAG_DEPTH } from '@/src/utils/htmlText';
+
 type HtmlTextNode = {
   kind: 'text';
   value: string;
@@ -143,7 +145,8 @@ const parseHtmlFragment = (html: string): HtmlNode[] => {
     };
     stack[stack.length - 1]!.children.push(element);
 
-    if (!isVoid) stack.push(element);
+    // Deeper content stays in the last element, or reading the tree would overflow the stack.
+    if (!isVoid && stack.length <= MAX_TAG_DEPTH) stack.push(element);
     cursor = tagEnd + 1;
   }
 
