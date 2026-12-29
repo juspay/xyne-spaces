@@ -101,18 +101,40 @@ function joinClaims({ room, identity, name, metadata, ttlSecs, canPublishSources
   };
 }
 
+/** Every voice agent's identity (packages/shared `isVoiceAgentIdentity`). */
+const VOICE_AGENT_PREFIX = 'agent-voice-';
+
+/** Other spellings LiveKit reads for a data message's destinations: refused, as only `destinationIdentities` is checked. */
+const OTHER_DESTINATIONS = ['destination_identities', 'destinationSids', 'destination_sids'];
+
 /** The permission LiveKit asks for this method: the methods the backend uses and no other. */
 function apiGrant(name: string, body: string): Record<string, unknown> {
   if (name === 'RoomService/CreateRoom' || name === 'RoomService/DeleteRoom') return { roomCreate: true };
   if (name === 'RoomService/ListRooms') return { roomList: true };
-  if (!ROOM_METHODS.has(name)) throw new Error('Not a LiveKit method the backend calls');
-  let room: unknown;
+  const sendData = name === 'RoomService/SendData';
+  if (!sendData && !ROOM_METHODS.has(name)) throw new Error('Not a LiveKit method the backend calls');
+  let request: Record<string, unknown> | null;
   try {
-    room = (JSON.parse(body) as { room?: unknown } | null)?.room;
+    request = JSON.parse(body) as Record<string, unknown> | null;
   } catch {
     // Its message could quote the body.
     throw new Error('The LiveKit request is not JSON');
   }
+  const room = request?.room;
   if (typeof room !== 'string' || !room) throw new Error('The LiveKit request names no room');
+  if (sendData) toVoiceAgentsOnly(request ?? {});
   return { roomAdmin: true, room };
+}
+
+/**
+ * A data message from the server goes only to the voice agents it names (Xyne Colleague's control,
+ * `POST /calls/:callId/colleague-control`), never to people or the whole room: the server holds no
+ * call key, so what it sends is not end-to-end encrypted.
+ */
+function toVoiceAgentsOnly(request: Record<string, unknown>): void {
+  const to = request.destinationIdentities;
+  const named = Array.isArray(to) && to.length > 0 && to.every((id) => typeof id === 'string' && id.startsWith(VOICE_AGENT_PREFIX) && id.length > VOICE_AGENT_PREFIX.length);
+  if (!named || OTHER_DESTINATIONS.some((field) => field in request)) {
+    throw new Error('A data message goes only to the voice agents its destinationIdentities name');
+  }
 }

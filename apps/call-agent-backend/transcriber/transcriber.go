@@ -26,9 +26,9 @@ type Transcriber struct {
 
 func New(c Config) *Transcriber {
 	return &Transcriber{bucket: c.Bucket, streaming: c.STTStreaming, services: newServices(
-		service{url: c.BackendURL + "/internal/transcription-agent", header: "x-api-key", secret: c.BackendKey},
-		service{url: c.MediaURL, header: "Authorization", secret: "Bearer " + c.MediaToken},
-		service{url: c.GatewayURL},
-		service{url: c.EncryptionURL + "/internal/encryption/transcription"},
+		service{URL: c.BackendURL + "/internal/transcription-agent", Header: "x-api-key", Secret: c.BackendKey},
+		service{URL: c.MediaURL, Header: "Authorization", Secret: "Bearer " + c.MediaToken},
+		service{URL: c.GatewayURL},
+		service{URL: c.EncryptionURL + "/internal/encryption/transcription"},
 	)}
 }

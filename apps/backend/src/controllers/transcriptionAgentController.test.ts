@@ -1,6 +1,7 @@
 const findByExternalId = jest.fn();
 const claimAgentDispatch = jest.fn();
 const openTranscriptionSession = jest.fn();
+const openColleagueSession = jest.fn();
 const isServiceKeyedForJoin = jest.fn();
 const mockConfig = { jwt: { secret: 'test-secret-that-is-long-enough-for-hs256' }, internal: { transcriptSealingEnabled: false, transitProxyEgressKeyVersion: 3 } };
 const updateCall = jest.fn();
@@ -24,7 +25,8 @@ jest.mock('@/services/callEncryptionService', () => ({
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn(), findCallInItsWorkspace: jest.fn() }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
 jest.mock('@/config/env', () => ({ config: mockConfig }));
-jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ openTranscriptionSession }) }));
+jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ openTranscriptionSession, openColleagueSession }) }));
+jest.mock('@/services/xyneColleagueVoice', () => ({ colleagueVoicePrompt: async () => 'Be brief.' }));
 // @xyne/shared ships ESM that jest's transform ignores — stub the enums used.
 jest.mock('@xyne/shared', () => ({
   CallStatus: { PENDING: 'PENDING', SCHEDULED: 'SCHEDULED', ACTIVE: 'ACTIVE', IN_PROGRESS: 'IN_PROGRESS', ENDED: 'ENDED' },
@@ -44,7 +46,7 @@ const ask = { publicKey: 'pk', dispatchId: 'd-1' };
 beforeEach(() => {
   jest.clearAllMocks();
   findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
-  claimAgentDispatch.mockResolvedValue('claimed_by_caller');
+  claimAgentDispatch.mockResolvedValue({ claim: 'claimed_by_caller', role: 'transcription' });
   mockConfig.internal.transcriptSealingEnabled = true;
 });
 
@@ -68,7 +70,7 @@ describe('POST /transcription-agent/:callId/session', () => {
 
   it('opens nothing for a dispatch the caller did not claim, or that was never made for this call', async () => {
     for (const claim of ['claimed', 'unknown']) {
-      claimAgentDispatch.mockResolvedValue(claim);
+      claimAgentDispatch.mockResolvedValue({ claim, role: claim === 'claimed' ? 'transcription' : undefined });
       const res = await session(ask);
       expect(res.status).toBe(403);
       expect(res.body).not.toHaveProperty('sessionToken');
@@ -88,6 +90,52 @@ describe('POST /transcription-agent/:callId/session', () => {
   it('can be retried while the encryption service is down', async () => {
     openTranscriptionSession.mockRejectedValue(new Error('down'));
     expect((await session(ask)).status).toBe(503);
+  });
+});
+
+describe('POST /transcription-agent/:callId/session for the keyless Xyne Colleague', () => {
+  const sealed = { callKeyForMedia: 'ENC:v1|tk-4|m', colleagueGrant: '4.g', gatewayTicket: '4.t', mediaVoiceKey: '4.k' };
+  const colleague = ask;
+  beforeEach(() => {
+    claimAgentDispatch.mockResolvedValue({ claim: 'claimed_by_caller', role: 'colleague' });
+    isServiceKeyedForJoin.mockResolvedValue(true);
+    openColleagueSession.mockResolvedValue(sealed);
+  });
+
+  it('relays what the other services open, with no key of its own and no session token', async () => {
+    const res = await session(colleague);
+    // No token: the transcriber's routes would take it, and the colleague calls none of them.
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, ...sealed } });
+    expect(internalApi.transcriptionAgent.session.response.parse(res.body)).toEqual(res.body);
+    // The answer is one kind or the other, whole.
+    const { response } = internalApi.transcriptionAgent.session;
+    expect(response.safeParse({ ...res.body, mediaKey: 'm' }).success).toBe(false);
+    expect(response.safeParse({ success: true, encrypted: true, sessionToken: 't', sttTarget: 's', grant: 'g' }).success).toBe(false);
+    expect(openColleagueSession).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      callId: 'room-1',
+      prompt: 'Be brief.',
+      proxyClient: { role: 'egress', version: 3 },
+    });
+    expect(openTranscriptionSession).not.toHaveBeenCalled();
+  });
+
+  it('is decided by the dispatch, never by the caller', async () => {
+    claimAgentDispatch.mockResolvedValue({ claim: 'claimed_by_caller', role: 'transcription' });
+    openTranscriptionSession.mockResolvedValue({ mediaKey: 'm', sttTarget: 's', grant: 'g' });
+    await session(colleague);
+    expect(openColleagueSession).not.toHaveBeenCalled();
+  });
+
+  it('needs a call the encryption service keys', async () => {
+    isServiceKeyedForJoin.mockResolvedValue(false);
+    expect((await session(colleague)).status).toBe(409);
+    expect(openColleagueSession).not.toHaveBeenCalled();
+  });
+
+  it('can be retried while the encryption service is down', async () => {
+    openColleagueSession.mockRejectedValue(new Error('down'));
+    expect((await session(colleague)).status).toBe(503);
   });
 });
 

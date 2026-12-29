@@ -53,13 +53,27 @@ describe('livekitToken', () => {
   });
 
   it('refuses any other method, a room method without a room, and an unknown operation', async () => {
-    for (const [service, method] of [['RoomService', 'SendData'], ['Egress', 'StartRoomCompositeEgress'], ['RoomService', '../ListRooms'], ['AgentDispatchService', 'ListRooms']]) {
+    for (const [service, method] of [['Egress', 'StartRoomCompositeEgress'], ['RoomService', '../ListRooms'], ['AgentDispatchService', 'ListRooms']]) {
       await assert.rejects(claims(api(service, method), '{"room":"r"}'), /Not a LiveKit method/);
     }
     for (const body of [undefined, '{}', '{"room":""}', '{"room":1}', 'null']) await assert.rejects(claims(api('RoomService', 'RemoveParticipant'), body), /names no room/);
     // The message never quotes the body.
     await assert.rejects(claims(api('RoomService', 'RemoveParticipant'), 'secret text'), e => /not JSON/.test(e.message) && !e.message.includes('secret'));
     await assert.rejects(claims({ type: 'verify-webhook', token: 't' }));
+  });
+
+  it('lets the server send a data message to the voice agents it names only', async () => {
+    const send = api('RoomService', 'SendData');
+    const to = (destinations, extra = {}) => JSON.stringify({ room: 'r', data: 'e30=', kind: 'RELIABLE', ...(destinations && { destinationIdentities: destinations }), ...extra });
+    assert.deepEqual(await claims(send, to(['agent-voice-xyne-colleague-AJ_1'])), {
+      claims: { video: { roomAdmin: true, room: 'r' } }, ttlSecs: 60, path: '/twirp/livekit.RoomService/SendData',
+    });
+    // The whole room, a person, a bare prefix, or destinations named another way.
+    for (const body of [to(undefined), to([]), to(['u1']), to(['agent-voice-x', 'u1']), to(['agent-voice-']), to([1]),
+      to(['agent-voice-x'], { destinationSids: ['PA_1'] }), to(['agent-voice-x'], { destination_identities: ['u1'] }), to(['agent-voice-x'], { destination_sids: ['PA_1'] })]) {
+      await assert.rejects(claims(send, body), /voice agents/, body);
+    }
+    await assert.rejects(claims(send, JSON.stringify({ destinationIdentities: ['agent-voice-x'] })), /names no room/);
   });
 
   it('never signs with an empty secret', async () => {

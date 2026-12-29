@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/juspay/xyne-spaces/apps/call-agent-backend/agent"
 )
 
 // How long the gateway may take over one message, and to finish once a speech has ended.
@@ -201,14 +201,8 @@ func (c *call) readSTT(conn *websocket.Conn, speaker speakerRef, s *speechStream
 
 func (s *services) dialSTT(ctx context.Context) (conn *websocket.Conn, err error) {
 	const path = "/stt/stream"
-	err = retry(ctx, func() error {
-		dial, cancel := context.WithTimeout(ctx, sttWriteTimeout)
-		defer cancel()
-		var resp *http.Response
-		conn, resp, err = websocket.DefaultDialer.DialContext(dial, "ws"+strings.TrimPrefix(s.gateway.url, "http")+path, nil)
-		if errors.Is(err, websocket.ErrBadHandshake) {
-			return statusError{path, resp.StatusCode}
-		}
+	err = agent.Retry(ctx, func() (err error) {
+		conn, err = agent.Dial(ctx, s.gateway, path, sttWriteTimeout)
 		return err
 	})
 	return conn, err

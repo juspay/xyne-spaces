@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/juspay/xyne-spaces/apps/call-agent-backend/agent"
 	"github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
 	"github.com/pion/webrtc/v4"
@@ -156,7 +157,7 @@ func (c *call) finish(over bool, cancel func()) error {
 	c.mu.Unlock()
 	c.working.Wait()
 	err := c.transcript.save(c.ctx)
-	for ; over && err != nil && sleep(c.ctx, saveEvery); err = c.transcript.save(c.ctx) {
+	for ; over && err != nil && agent.Sleep(c.ctx, saveEvery); err = c.transcript.save(c.ctx) {
 		slog.Error("transcript_save_failed", "call_id", c.id, "error", err)
 	}
 	slog.Info("call_finished", "call_id", c.id, "over", over, "error", err)
@@ -230,16 +231,9 @@ func (c *call) announce() {
 	c.publish(p)
 }
 
-type rawPacket struct{ *livekit.DataPacket }
-
-func (p rawPacket) ToProto() *livekit.DataPacket { return p.DataPacket }
-
 // publish sends a packet the encryption service made to everyone in the room, as it is.
 func (c *call) publish(p packet) {
-	data := &livekit.DataPacket{Value: &livekit.DataPacket_EncryptedPacket{EncryptedPacket: &livekit.EncryptedPacket{
-		EncryptionType: livekit.Encryption_GCM, Iv: p.IV, EncryptedValue: p.Value,
-	}}}
-	if err := c.room.LocalParticipant.PublishDataPacket(rawPacket{data}, lksdk.WithDataPublishReliable(true)); err != nil {
+	if err := agent.Publish(c.room, p); err != nil {
 		slog.Warn("publish_failed", "call_id", c.id, "error", err)
 	}
 }

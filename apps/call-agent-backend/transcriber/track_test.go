@@ -109,7 +109,7 @@ func media(t *testing.T, answers ...*heard) (service, *[]audio) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	return service{url: server.URL, header: "Authorization", secret: "Bearer t"}, got
+	return service{URL: server.URL, Header: "Authorization", Secret: "Bearer t"}, got
 }
 
 func TestALostStreamLosesNothing(t *testing.T) {
@@ -117,7 +117,7 @@ func TestALostStreamLosesNothing(t *testing.T) {
 	tr := testTrack(newServices(service{}, s, service{}, service{}))
 	tr.call.session.MediaKey = "key"
 	ctx, settled := context.Background(), 100*time.Millisecond
-	reachable := tr.call.services.media.url
+	reachable := tr.call.services.media.URL
 	send := func(ok bool) {
 		t.Helper()
 		if err := tr.send(ctx, false); (err == nil) != ok {
@@ -125,9 +125,9 @@ func TestALostStreamLosesNothing(t *testing.T) {
 		}
 	}
 	tr.hear(settled, 0, 1, 2)
-	tr.call.services.media.url = "http://127.0.0.1:1"
+	tr.call.services.media.URL = "http://127.0.0.1:1"
 	send(false)
-	tr.call.services.media.url = reachable
+	tr.call.services.media.URL = reachable
 	send(true)
 	tr.hear(settled, 3)
 	send(false)

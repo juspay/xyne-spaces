@@ -330,8 +330,18 @@ describe('with no gateway and encryption off', () => {
   });
 
   it('refuses a method the gateway does not call', async () => {
-    await expect(rooms().sendData('room-1', new Uint8Array(), 0)).rejects.toThrow(/Not a LiveKit method/);
+    await expect(rooms().updateSubscriptions('room-1', 'u1', ['TR_1'], true)).rejects.toThrow(/Not a LiveKit method/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends a data message only to the voice agents it names', async () => {
+    await expect(rooms().sendData('room-1', new Uint8Array(), 0)).rejects.toThrow(/voice agents/);
+    await expect(rooms().sendData('room-1', new Uint8Array(), 0, { destinationIdentities: ['user-1'] })).rejects.toThrow(/voice agents/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockImplementation(async () => new Response('{}'));
+    await rooms().sendData('room-1', new Uint8Array(), 0, { destinationIdentities: ['agent-voice-xyne-colleague-AJ_1'] });
+    expect(fetchMock.mock.calls[0][0]).toBe('http://livekit:7880/twirp/livekit.RoomService/SendData');
+    expect((await claimsOf(bearer())).video).toEqual({ roomAdmin: true, room: 'room-1' });
   });
 
   it('accepts only a webhook LiveKit signed over this body', async () => {

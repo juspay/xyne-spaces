@@ -947,10 +947,15 @@ export const roomMachine = setup({
                 : null);
             if (voiceAgent && isVoiceAgentIdentity(voiceAgent)) {
               if (data.type === 'ai_controller_changed' && _participant?.identity === voiceAgent) {
-                const controller =
-                  data.controller && data.controllerName
-                    ? { id: data.controller, name: data.controllerName }
-                    : null;
+                // The controller's name from this room, never the packet: the agent names no one,
+                // and someone not in the room is not shown as in control.
+                const inRoom =
+                  typeof data.controller === 'string'
+                    ? room.getParticipantByIdentity(data.controller)
+                    : undefined;
+                const controller = inRoom
+                  ? { id: inRoom.identity, name: inRoom.name || inRoom.identity }
+                  : null;
                 sendBack({ type: 'VOICE_AGENT_CONTROLLER', agent: voiceAgent, controller });
               } else if (
                 data.type === 'colleague_status' &&
@@ -2779,7 +2784,7 @@ export const roomMachine = setup({
         // Sends Xyne AI's control messages, naming the voice agent they're for.
         VOICE_AGENT_COMMAND: {
           actions: [
-            ({ context, event }): void => {
+            ({ context, event, self }): void => {
               const me = context.room?.localParticipant;
               if (!me) return;
               const request = context.voiceAgents[event.agent]?.request;
@@ -2814,6 +2819,38 @@ export const roomMachine = setup({
                   reliable: true,
                 },
               );
+              // The data message is end-to-end encrypted: the other browsers read it (a request,
+              // its answer), a keyless agent can't. The backend sends the agent its control.
+              // The room's name is the call's external id: set by starting a call and by joining one
+              // (callId is only set by joining).
+              const callId = context.externalId ?? context.callId;
+              if (!callId || event.command === 'deny') return;
+              const { agent, command } = event;
+              callService
+                .sendColleagueControl(callId, {
+                  agent,
+                  command,
+                  ...(command === 'approve' && request && { newControllerId: request.requesterId }),
+                })
+                .catch((error: unknown) => {
+                  logger.error(Event.LIVEKIT_ROOM_EVENT, {
+                    eventName: 'colleague_control_failed',
+                    command,
+                    error: error instanceof Error ? error.message : String(error),
+                  });
+                  // The colleague didn't get it: say so, and keep the request to approve again.
+                  toast.error(
+                    {
+                      talk: 'Could not hand Xyne Colleague control',
+                      stop: 'Could not stop Xyne Colleague: it may still be listening',
+                      ask: 'Could not ask for control of Xyne Colleague',
+                      approve: 'Could not hand over control of Xyne Colleague',
+                    }[command],
+                  );
+                  if (command === 'approve' && request) {
+                    self.send({ type: 'VOICE_AGENT_REQUEST', agent, request });
+                  }
+                });
             },
             assign({
               voiceAgents: ({ context, event }) => {

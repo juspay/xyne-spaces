@@ -22,7 +22,7 @@ func fake(t *testing.T, answer func(path string, body map[string]any) any) servi
 		}
 	}))
 	t.Cleanup(server.Close)
-	return service{url: server.URL}
+	return service{URL: server.URL}
 }
 
 func TestOnlyWhatMayPassLaterIsRetried(t *testing.T) {
@@ -57,7 +57,7 @@ func TestTranscriptReadyCarriesTheCallsSession(t *testing.T) {
 		_, _ = w.Write([]byte("{}"))
 	}))
 	defer server.Close()
-	s := newServices(service{url: server.URL}, service{}, service{}, service{})
+	s := newServices(service{URL: server.URL}, service{}, service{}, service{})
 	if err := s.transcriptReady(context.Background(), "room-1", "token-1", map[string]any{}); err != nil || got != "token-1" {
 		t.Fatalf("x-agent-session = %q, %v", got, err)
 	}
