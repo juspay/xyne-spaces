@@ -4,7 +4,8 @@ const FENCE_OPEN_LINE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})[^\n]*$/;
 const FENCE_CLOSE_LINE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/;
 const MARKDOWN_LIST_ITEM_PATTERN = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/;
 const BARE_URL_AT_START = /^https?:\/\/[^\s<>()]+/;
-const TRAILING_URL_PUNCTUATION = /[.,!?;:]+$/;
+// The lookbehind starts each run once; without it a long run is read again from every mark.
+const TRAILING_URL_PUNCTUATION = /(?<![.,!?;:])[.,!?;:]+$/;
 const NATIVE_CODE_BLOCK_END_GUARD = '\n\u200B';
 const CHAT_ARCHIVE_URL_WITH_SUFFIX_PATTERN =
   /^(https?:\/\/[^/\s<>()]+\/archives\/[A-Z0-9]+\/p\d{16})([A-Z][^\s<>()]*)$/;
@@ -106,7 +107,7 @@ const linkBareUrlsInInlineMarkdown = (text: string): string => {
       }
     }
 
-    if (char === 'h') {
+    if (text.startsWith('http', cursor)) {
       const match = BARE_URL_AT_START.exec(text.slice(cursor));
       if (match) {
         const raw = match[0];
