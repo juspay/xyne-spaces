@@ -81,7 +81,7 @@ export const DownloadButton = memo<DownloadButtonProps>(
         onClick={e => void handleDownload(e)}
         disabled={isDownloading}
         data-ph-capture-attribute-track-id='download_attachment'
-        className={`duration-200 ${VARIANT_STYLES[variant]}`}
+        className={cn('duration-200', VARIANT_STYLES[variant], showLabel && 'w-full justify-start')}
         title={buttonLabel}
         aria-label={buttonLabel}
         aria-busy={isDownloading}
