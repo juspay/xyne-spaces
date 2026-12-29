@@ -1017,7 +1017,7 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
 
 /** The logins of other Xyne services: they hold no transit key, so their encrypted fields arrive as plaintext. */
 function serviceLogin(auth: MountAuth): boolean {
-  return auth === 's2s' || auth === 'transcription-agent' || auth === 'internal-service' || auth === 'sam-service'
+  return auth === 's2s' || auth === 'transcription-agent' || auth === 'mtls-service' || auth === 'sam-service'
     || auth === 'ysweet-token' || auth === 'claw-service' || auth === 'claw-session';
 }
 
