@@ -5,12 +5,11 @@
  */
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { isGithubInsightsTool } from "xyne-claw-shared/mcp/connector-tools/github-insights";
-import { isGrafanaFamilyType, type ConnectorToolResult } from "xyne-claw-shared/mcp/connector-tools/index";
+import type { ConnectorToolResult } from "xyne-claw-shared/mcp/connector-tools/index";
 import { handleGetPrComments, handleGetPrTemplate, handleListPullRequests, handleUploadPrScreenshot } from "./bitbucket.js";
 import { handleUploadPrAttachment } from "./github.js";
 import { handleGithubInsightsTool } from "./github-insights.js";
 import { handleGrafanaListMetrics, handleGrafanaQueryDatabase, handleGrafanaQueryLogs, handleGrafanaQueryMetrics } from "./grafana.js";
-import { handleRunMonitor } from "./postman.js";
 import { handleSlackFindChannel } from "./slack-tools.js";
 
 /** Run one of these tools against the connection's credentials; `hide` takes their values out of an error that comes back as text. */
@@ -31,18 +30,14 @@ export async function runConnectorTool(
   // insights the upstream github server doesn't have. All against the PAT.
   if (serverType === "github" && tool === "upload-pr-attachment") return handleUploadPrAttachment(credentials, params);
   if (serverType === "github" && isGithubInsightsTool(tool)) return handleGithubInsightsTool(tool, credentials, params);
-  // Postman: an on-demand monitor run against the Postman API.
-  if (serverType === "postman" && tool === "runMonitor") return { content: await handleRunMonitor(credentials, params) };
   // Slack: private-aware, paginated channel resolver (name → ID).
   if (serverType === "slack" && tool === "slack_find_channel") return { content: await handleSlackFindChannel(credentials, params) };
-  if (isGrafanaFamilyType(serverType) && tool.startsWith("grafana-")) return runGrafanaTool(tool, credentials, params, hide);
+  if (serverType === "grafana" && tool.startsWith("grafana-")) return runGrafanaTool(tool, credentials, params, hide);
   throw new Error(`Unknown connector tool ${serverType}/${tool}`);
 }
 
 /**
- * Grafana tools for any grafana-family connector. The static connector stores
- * {url, token}; others may name the base URL and service-account token
- * differently, so common aliases are mapped. A failed query comes back as text
+ * Grafana tools. The connector stores {url, token}; common aliases of both are mapped. A failed query comes back as text
  * ("Error: …", without the credentials' values) for the model, not as a failed call.
  */
 async function runGrafanaTool(tool: string, credentials: Record<string, unknown>, params: Record<string, unknown>, hide: (text: string) => string): Promise<ConnectorToolResult> {

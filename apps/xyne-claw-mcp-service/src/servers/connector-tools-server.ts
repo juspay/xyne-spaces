@@ -2,12 +2,12 @@
 /**
  * Claw's own tools for a connector (listings in xyne-claw-shared/mcp/connector-tools,
  * handlers in xyne-claw-mcp-common/connector-tools): the
- * Bitbucket PR helpers, GitHub uploads and insights, Grafana queries, Postman
- * monitor runs and Slack channel lookup. One process per connection, started
+ * Bitbucket PR helpers, GitHub uploads and insights, Grafana queries
+ * and Slack channel lookup. One process per connection, started
  * with that connection's credentials, like the connector's upstream server.
  *
  * Env:
- *   CONNECTOR_TYPE         the connector type (bitbucket, github, grafana[-…], postman, slack)
+ *   CONNECTOR_TYPE         the connector type (bitbucket, github, grafana, slack)
  *   CONNECTOR_CREDENTIALS  the connection's credentials, JSON
  */
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";

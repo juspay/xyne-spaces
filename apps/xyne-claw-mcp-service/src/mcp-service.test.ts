@@ -460,6 +460,9 @@ describe("xyne-claw-mcp service", () => {
     // A tool of another connector isn't served for this one.
     const wrong = await mcpExecutor().callTool({ ...tools, tool: "slack_find_channel" }).catch((e: unknown) => e);
     expect(wrong).toMatchObject({ code: "tool-error", message: "Unknown tool: slack_find_channel" });
+    // Nor Grafana's for an org's own connector, whatever its name.
+    const own = { ...tools, session: { ...tools.session, key: "u13:grafana-prod::tools", serverType: "grafana-prod" }, connector: { ...tools.connector, serverType: "grafana-prod" }, tool: "grafana-query-logs" };
+    expect(await mcpExecutor().callTool(own).catch((e: unknown) => e)).toMatchObject({ code: "tool-error", message: "Unknown tool: grafana-query-logs" });
   }, 30_000);
 
   it("reports a failed server start as a service error", async () => {
