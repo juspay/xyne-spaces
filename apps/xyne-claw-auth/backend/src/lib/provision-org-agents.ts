@@ -4,7 +4,6 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { getDefaultOrgId } from "./users-jit.js";
-import { workspaceOrgId } from "./workspace-org.js";
 import { TEXT_AGENT, copyStoredText, isPersonsText, storeText, type PutTextResult } from "./data-plane.js";
 import { agentRepository } from "../repositories/index.js";
 
@@ -123,7 +122,7 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
  * The brain-builder ("Brain") agent, from its definition in code (xyne-claw-shared/brain-builder):
  * created in `orgId` when missing, and its prompt, tools and wording kept in step with the code. The
  * model settings an admin chose for it stay. Its prompt is stored at the data plane, as every agent's:
- * the row holds only the marker.
+ * the row holds only the marker. `prisma/seed.ts --brain-only` runs it for every org.
  * Like the other built-in agents it posts in a workspace only once a workspace admin adds it to
  * Spaces there (agents.ts register-in-spaces).
  */
@@ -197,24 +196,6 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
 async function putBrainPrompt(orgId: string, agentId: string, prompt: string): Promise<void> {
   const put: PutTextResult = await storeText({ orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId, agentId }, { plain: prompt, reason: "provision" }, { ifChanged: true });
   if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId, put });
-}
-
-const brainAgentReady = new Map<string, Promise<void>>();
-
-/**
- * The Brain agent in the org of Spaces workspace `workspaceId`: created, or brought up to date with the
- * code, once per org while this process runs. A failure is thrown and tried again on the next call.
- */
-export async function ensureBrainAgentForWorkspace(workspaceId: string): Promise<void> {
-  const orgId = await workspaceOrgId(workspaceId);
-  if (!orgId) return;
-  let ready = brainAgentReady.get(orgId);
-  if (!ready) {
-    ready = ensureBrainBuilderAgent(orgId);
-    brainAgentReady.set(orgId, ready);
-    ready.catch(() => brainAgentReady.delete(orgId));
-  }
-  await ready;
 }
 
 /** The Brain agent's config with the model settings of `sent`: all an agent admin may change of it. */

@@ -14,7 +14,6 @@ import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 import { signedBody } from "../lib/service-assertion.js";
 import { BrainCardBusyError, brainCardEnabled, upsertBrainCard } from "../lib/brain-card.js";
-import { ensureBrainAgentForWorkspace } from "../lib/provision-org-agents.js";
 
 const log = createLogger("brain-card-internal");
 
@@ -65,10 +64,6 @@ brainCardInternalRouter.post("/", guard({ who: ["service:xyne-spaces"] }), async
     return;
   }
   try {
-    // Nothing else creates the agent: Spaces no longer calls spaces-sync. An admin still adds it to the workspace.
-    await ensureBrainAgentForWorkspace(body.data.workspaceId).catch((err) =>
-      log.error(`[brain-card-internal] could not create the Brain agent workspace=${body.data.workspaceId}: ${errMsg(err)}`),
-    );
     const result = await upsertBrainCard(body.data);
     if (result.status === "no-agent") {
       // The Brain agent isn't added to this workspace: nothing to post with.

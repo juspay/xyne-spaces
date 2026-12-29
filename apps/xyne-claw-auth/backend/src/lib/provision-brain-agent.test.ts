@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ agent: null as null | Record<string, unknown>, writes: 0, failNext: false, attached: { skills: 0, tools: 0, shares: 0, collections: 0, mcpConnections: 0 } as Record<string, number> }));
+const db = vi.hoisted(() => ({ agent: null as null | Record<string, unknown>, writes: 0, attached: { skills: 0, tools: 0, shares: 0, collections: 0, mcpConnections: 0 } as Record<string, number> }));
 const plane = vi.hoisted(() => ({ text: "", version: 0, active: 0, refuse: "" }));
 vi.mock("../config.js", () => ({ CONFIG: { brainIngestEnabled: true } }));
 vi.mock("../db.js", () => ({
@@ -8,10 +8,6 @@ vi.mock("../db.js", () => ({
     agent: {
       findUnique: async () => db.agent && { id: "agent-1", ownerUserId: null, ...db.agent, _count: db.attached },
       create: async ({ data }: { data: Record<string, unknown> }) => {
-        if (db.failNext) {
-          db.failNext = false;
-          throw new Error("database is down");
-        }
         // The real client refuses a prompt that isn't a marker (db.ts guardSealedColumns).
         if (data["systemPrompt"] !== "") throw new Error("Agent.systemPrompt holds only markers");
         db.writes++;
@@ -47,10 +43,9 @@ vi.mock("../repositories/index.js", () => ({
   agentRepository: { createAndActivatePromptVersion: async ({ put }: { put: { version: number } }) => void (plane.active = put.version) },
 }));
 vi.mock("./users-jit.js", () => ({ getDefaultOrgId: async () => null }));
-vi.mock("./workspace-org.js", () => ({ workspaceOrgId: async (id: string) => (id === "ws-unknown" ? null : `org-of-${id}`) }));
 
 import { brainBuilderAgentDefinition } from "xyne-claw-shared/brain-builder";
-import { ensureBrainAgentForWorkspace, ensureBrainBuilderAgent } from "./provision-org-agents.js";
+import { ensureBrainBuilderAgent } from "./provision-org-agents.js";
 
 const config = () => db.agent!["config"] as Record<string, unknown>;
 const code = brainBuilderAgentDefinition();
@@ -94,6 +89,13 @@ describe("the Brain agent is kept in step with the code, but not its model setti
     expect(db.agent).toMatchObject({ enabled: false });
   });
 
+  it("leaves no agent behind when its prompt could not be stored", async () => {
+    db.agent = null;
+    plane.refuse = "data plane is down";
+    await expect(ensureBrainBuilderAgent("org-1")).rejects.toThrow("data plane is down");
+    expect(db.agent).toBeNull();
+  });
+
   it("keeps every setting the Provider card saves", async () => {
     const chosen = { providerAlwaysOn: false, providerFallbackToSpaces: false, automationProvider: "platform", fastModeProfile: { providers: "custom", providerOrder: ["claude"] } };
     db.agent!["config"] = { ...config(), ...chosen };
@@ -112,41 +114,5 @@ describe("the Brain agent is kept in step with the code, but not its model setti
     db.agent!["config"] = { ...config(), tools: { subagents: ["coder"], direct: ["spaces-send-message"], custom: ["x"] }, surfaceDefaults: true, extra: 1 };
     await ensureBrainBuilderAgent("org-1");
     expect(config()).toEqual({ ...code.config });
-  });
-});
-
-describe("the Brain agent is created from a workspace's card request", () => {
-  beforeEach(() => {
-    Object.assign(db, { agent: null, writes: 0, failNext: false });
-    Object.assign(plane, { text: "", version: 0, active: 0, refuse: "" });
-  });
-
-  it("creates it in the workspace's org, once for requests at the same time and after", async () => {
-    await Promise.all([ensureBrainAgentForWorkspace("ws-1"), ensureBrainAgentForWorkspace("ws-1")]);
-    await ensureBrainAgentForWorkspace("ws-1");
-    expect(db.agent).toMatchObject({ orgId: "org-of-ws-1", slug: "brain-builder", name: code.name });
-    expect(plane).toMatchObject({ text: code.systemPrompt, active: 1 });
-    expect(db.writes).toBe(1);
-  });
-
-  it("tries again after a failure", async () => {
-    db.failNext = true;
-    await expect(ensureBrainAgentForWorkspace("ws-2")).rejects.toThrow("database is down");
-    await ensureBrainAgentForWorkspace("ws-2");
-    expect(db.agent).toMatchObject({ orgId: "org-of-ws-2" });
-  });
-
-  it("leaves no agent behind when its prompt could not be stored", async () => {
-    plane.refuse = "data plane is down";
-    await expect(ensureBrainAgentForWorkspace("ws-3")).rejects.toThrow("data plane is down");
-    expect(db.agent).toBeNull();
-    plane.refuse = "";
-    await ensureBrainAgentForWorkspace("ws-3");
-    expect(plane.text).toBe(code.systemPrompt);
-  });
-
-  it("does nothing for a workspace without an org", async () => {
-    await ensureBrainAgentForWorkspace("ws-unknown");
-    expect(db.writes).toBe(0);
   });
 });
