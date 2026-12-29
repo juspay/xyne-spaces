@@ -18,7 +18,7 @@ function escapeMarkdownLinkLabel(s: string): string {
   return s.replace(/[\\\]]/g, '\\$&').replace(/`/g, '');
 }
 
-function withMentionPrefix(label: string, prefix: '@' | '#'): string {
+export function withMentionPrefix(label: string, prefix: '@' | '#'): string {
   const trimmed = label.trim();
   if (!trimmed) return prefix;
   return trimmed.startsWith(prefix) ? trimmed : `${prefix}${trimmed}`;
@@ -34,6 +34,25 @@ function pickLongerName(attrName: string, innerName: string): string {
 
 export function formatMentionMarkdownLink(label: string, url: string): string {
   return `[${escapeMarkdownLinkLabel(label)}](${url})`;
+}
+
+/** An escaped character, or a mention link: `[label](xyne://…)`. */
+const MENTION_LINK_OR_ESCAPE =
+  /\\[\s\S]|\[((?:\\[\s\S]|[^[\]\\])*)\]\(\s*<?(xyne:\/\/[^)\s>]*)[^)]*\)/g;
+
+export function replaceMentionLinks(
+  markdown: string,
+  replace: (link: string, label: string, url: string) => string,
+): string {
+  // No link can end after the last ")"; searching there is slow for a run of "[a](".
+  const end = markdown.lastIndexOf(')') + 1;
+  return (
+    markdown
+      .slice(0, end)
+      .replace(MENTION_LINK_OR_ESCAPE, (match, label: string, url: string | undefined) =>
+        url ? replace(match, label, url) : match,
+      ) + markdown.slice(end)
+  );
 }
 
 /** Next token is a xyne mention / broadcast markdown link. */

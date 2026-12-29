@@ -22,6 +22,7 @@ import {
 import {
   htmlToMD,
   getParentMessagePreviewMarkdown,
+  mentionedDirectoryNames,
   stripMarkdownForPreview,
 } from '@/src/features/chat/v2/components/conversation-composer/utils/htmlToMD';
 import {
@@ -219,6 +220,8 @@ export const computeConversationPaintSignature = (
     hashString(conversation.replies_md),
     hashString(conversation.parent_message_md),
     linkPreviewMdHash,
+    hashString(mentionedDirectoryNames(conversation.initial_message_md)),
+    hashString(mentionedDirectoryNames(conversation.parent_message_md)),
     getAttachmentSignature(conversation),
   ].join('~');
 };

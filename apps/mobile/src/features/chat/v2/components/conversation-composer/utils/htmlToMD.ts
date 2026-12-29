@@ -10,8 +10,11 @@ import {
   ensureSpacesBetweenMentionLinks,
   formatMentionMarkdownLink,
   groupMentionLabelFromSpan,
+  replaceMentionLinks,
   userMentionLabelFromSpan,
+  withMentionPrefix,
 } from '@/src/utils/mentionHtmlToMarkdown';
+import { stateMachineActor, type User } from '@/src/machines/stateMachine';
 import { flowDefinitionToMarkdown, parseFlowJsonParts } from '@/src/utils/flowJsonMarkdown';
 import { buildMarkdownCodeBlock } from '@/src/utils/markdownCodeFence';
 import {
@@ -403,7 +406,44 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
   return { markdown: md.trim(), hasSelfMention };
 };
 
-export const htmlToMD = (html: string): string => htmlToMDInternal(html).markdown;
+let directoryUsers: readonly User[] = [];
+let directoryNames = new Map<string, string>();
+
+/** The person's name in the loaded user directory. */
+const directoryUserName = (encodedId: string): string | undefined => {
+  const { users } = stateMachineActor.getSnapshot().context;
+  if (users !== directoryUsers) {
+    directoryUsers = users;
+    directoryNames = new Map(users.map(user => [user.id, user.displayName || user.name]));
+  }
+  try {
+    return directoryNames.get(decodeURIComponent(encodedId));
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Labels each user mention with that person's own name: the label in the message is whatever the
+ * sender typed. A person who isn't in the directory keeps the typed label.
+ */
+export const labelUserMentionsFromDirectory = (markdown: string): string =>
+  replaceMentionLinks(markdown, (link, _label, url) => {
+    const name =
+      url.startsWith(MENTION_USER_SCHEME) &&
+      directoryUserName(url.slice(MENTION_USER_SCHEME.length));
+    return name ? formatMentionMarkdownLink(withMentionPrefix(name, '@'), url) : link;
+  });
+
+/** The directory names of the people a stored message mentions, to notice when one changes. */
+export const mentionedDirectoryNames = (content: string | null | undefined): string =>
+  Array.from(
+    (content ?? '').matchAll(/(?:data-user-id=\\?["']|xyne:\/\/user\/)([^"'\\)\s>]*)/g),
+    match => directoryUserName(match[1] ?? '') ?? '',
+  ).join('|');
+
+export const htmlToMD = (html: string): string =>
+  labelUserMentionsFromDirectory(htmlToMDInternal(html).markdown);
 
 /** Markdown for the compact replied-to-thread preview, including custom emoji placeholders. */
 export const getParentMessagePreviewMarkdown = (parent: ParentMessageSummary | null): string => {
