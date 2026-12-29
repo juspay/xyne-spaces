@@ -300,7 +300,7 @@ interface ThreadTxResult {
   insertedEmailIds: string[];
 }
 
-export const SUBJECT_PREFIX_REGEX = /^(\s*(re|fwd|fw)\s*:\s*)+/i;
+export const SUBJECT_PREFIX_REGEX = /^\s*(?:(?:re|fwd|fw)\s*:\s*)+/i;
 
 export function derivePriorityFromSubject(subject: string): TicketPriority {
   const normalizedSubject = (subject || '').replace(SUBJECT_PREFIX_REGEX, '').toLowerCase();
