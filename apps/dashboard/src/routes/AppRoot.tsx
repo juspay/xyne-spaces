@@ -238,6 +238,7 @@ const UserGroupSidePanel = lazy(
 );
 const TicketReportsScreen = lazy(() => import('./TicketReportsScreen/TicketReportsScreen'));
 const LaunchScreen = lazy(() => import('./LaunchScreen/LaunchScreen'));
+const ConnectFinishScreen = lazy(() => import('./ConnectFinishScreen/ConnectFinishScreen'));
 const AssignmentConfigWrapper = lazy(() =>
   import('../components/UserGroup/AssignmentConfigScreen').then(m => ({
     default: m.AssignmentConfigWrapper,
@@ -2254,6 +2255,10 @@ export const router = createBrowserRouter([
       {
         path: '/no-access',
         element: <NoOrganizationAccessScreen />,
+      },
+      {
+        path: '/connect-finish',
+        element: <ConnectFinishScreen />,
       },
       {
         path: '/launch',

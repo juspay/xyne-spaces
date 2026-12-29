@@ -336,7 +336,8 @@ export const linkPreviewTemplate = declareComposeTemplate({
 /** The text under one key of a sealed JSON object of texts; '' when the key is absent. */
 export const jsonTextTemplate = declareComposeTemplate({
   name: 'jsonText',
-  inputs: z.object({ json: unreadableString(), key: z.string() }),
+  // `any`: a number, boolean or list comes as its JSON text, and text that is not JSON gives ''.
+  inputs: z.object({ json: unreadableString(), key: z.string(), any: z.boolean().optional() }),
 });
 
 /**
@@ -905,6 +906,12 @@ export const replyJsonTextTemplate = declareComposeTemplate({
   }),
 });
 
+/** An email subject's ticket title: the subject without reply / forward prefixes, else the subject. */
+export const emailTicketTitleTemplate = declareComposeTemplate({
+  name: 'emailTicketTitle',
+  inputs: z.object({ subject: unreadableString() }),
+});
+
 /**
  * One text of a desk mailbox's Gmail message (users.messages.get, format `full`, as JSON), for the
  * sealed columns it goes to: `subject` (emails.subject), `ticketTitle` (the subject without reply /
@@ -1027,6 +1034,15 @@ export const hmacSha256HexTemplate = declareComposeTemplate({
   inputs: z.object({ key: unreadableString(), messageBase64: z.string() }),
 });
 
+/**
+ * A desk reply's editor HTML as Slack mrkdwn (utils/slack/htmlToMrkdwn.ts), sent as the message's
+ * `text` through the egress gateway, never stored. Empty when the HTML holds no text.
+ */
+export const slackMrkdwnTemplate = declareComposeTemplate({
+  name: 'slackMrkdwn',
+  inputs: z.object({ html: unreadableString() }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   linkPreview: linkPreviewTemplate,
@@ -1064,6 +1080,7 @@ export const COMPOSE_TEMPLATES = {
   keywordMatches: keywordMatchesTemplate,
   textContains: textContainsTemplate,
   replyQuote: replyQuoteTemplate,
+  slackMrkdwn: slackMrkdwnTemplate,
   telephonyCallBody: telephonyCallBodyTemplate,
   telephonyCallSummary: telephonyCallSummaryTemplate,
   deskEmailTagContext: deskEmailTagContextTemplate,
@@ -1085,6 +1102,7 @@ export const COMPOSE_TEMPLATES = {
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
+  emailTicketTitle: emailTicketTitleTemplate,
   gmailMessageText: gmailMessageTextTemplate,
   jsonMerge: jsonMergeTemplate,
   livekitToken: livekitTokenTemplate,

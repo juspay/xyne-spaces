@@ -1309,7 +1309,7 @@ export class TicketController {
       }
       formFields = rawFormFields as Record<string, unknown>;
     }
-    const hasFormFields = !!formFields && Object.keys(formFields).length > 0;
+    const hasFormFields = (!!formFields && Object.keys(formFields).length > 0) || body.textFields !== undefined;
 
     const hasScalarUpdate =
       !!assigneeId || !!stage || !!groupId || !!title || !!description ||
@@ -1348,7 +1348,7 @@ export class TicketController {
         ticket.boardId,
         fieldWorkspaceId,
         formFields,
-        { requireAllRequiredFields: false },
+        { requireAllRequiredFields: false, textFields: body.textFields },
       );
       if (partialResult.validationErrors.length > 0) {
         return { status: 400, body: {

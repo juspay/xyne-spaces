@@ -84,7 +84,17 @@ export async function checkChannelAccess(
     return { ok: false, status: 403, error: 'Forbidden', message: 'Bot does not have channel access' };
   }
 
+  // Only the channel was checked: a conversation named beside it must be one of that channel's.
+  if (conversationId && (channelId || channelName) && !(await isConversationInChannel(conversationId, resolvedChannelId))) {
+    return { ok: false, status: 404, error: 'Not Found', message: 'Conversation not found' };
+  }
+
   return { ok: true, channelId: resolvedChannelId };
+}
+
+export async function isConversationInChannel(conversationId: string, channelId: string): Promise<boolean> {
+  const conversation = await repositories.conversations.findById(conversationId);
+  return conversation?.channelId === channelId;
 }
 
 /**

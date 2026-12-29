@@ -19,6 +19,7 @@ import { channels } from './channels/index.js';
 import { conversations } from './conversations/index.js';
 import { dailyBrief } from './daily-brief/index.js';
 import { health } from './health/index.js';
+import { connectApprovals } from './connect-approvals/index.js';
 import { lotusConfig } from './lotus-config/index.js';
 import { activity } from './activity/index.js';
 import { bots } from './bots/index.js';
@@ -117,6 +118,7 @@ export const api = route('', {
   conversations,
   dailyBrief,
   health,
+  connectApprovals,
   lotusConfig,
   activity,
   bots,
@@ -274,6 +276,7 @@ export const auth = defineAuth(api, {
     agentCancel: 'session',
   },
   dailyBrief: 'session',
+  connectApprovals: 'session',
   health: {
     details: 'session',
     health: 'public',
@@ -407,7 +410,6 @@ export const auth = defineAuth(api, {
       connectWorkspace: 'session',
       connectWorkspaceInit: 'session',
       seedSyncCursors: 'session',
-      migrateToSharedSub: 'session',
     },
     microsoft: {
       callback: 'public',

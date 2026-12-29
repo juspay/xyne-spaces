@@ -284,7 +284,6 @@ export async function getCalendarCredentialsBySourceId(
         logger.info(`${tokenLogTag(provider)} Refreshing access token`, {
           sourceId: source.id,
           userId: resolvedUserId,
-          email: source.displayName,
         });
         let refreshed: { accessToken: CalendarToken; accessTokenExpiry: Date | undefined };
         if (provider === AuthProvider.GOOGLE) {
@@ -305,7 +304,6 @@ export async function getCalendarCredentialsBySourceId(
         logger.info(`${tokenLogTag(provider)} Access token refreshed`, {
           sourceId: source.id,
           userId: resolvedUserId,
-          email: source.displayName,
           accessTokenExpiry: refreshed.accessTokenExpiry,
         });
       }

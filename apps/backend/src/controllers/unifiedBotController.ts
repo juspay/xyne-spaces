@@ -36,6 +36,7 @@ export const chatWithBot = controller(
   async (input) => {
     const { botId } = input.params;
     const { message } = input.body;
+    const facts = input.derived?.fields.message;
     const user = input.user;
 
     if (!user?.id) {
@@ -43,6 +44,10 @@ export const chatWithBot = controller(
         success: false,
         error: 'Authentication required',
       });
+    }
+
+    if (facts?.textIsEmpty) {
+      throw new ContractError(400, { success: false, error: 'Message is required' });
     }
 
     let channelId: string;
@@ -71,6 +76,7 @@ export const chatWithBot = controller(
         senderId: user.id,
         content: message,
         msgType: MessageType.USER,
+        contentLength: facts?.textLength,
       });
 
       // Update conversation with the actual initial message ID
@@ -159,73 +165,6 @@ export const chatWithBot = controller(
     });
   },
 );
-
-/**
- * Execute/trigger a bot (async queue-based execution)
- * POST /api/bots/:botId/execute
- */
-export const executeBot = controller(api.bots.execute, async (input) => {
-  try {
-    const { botId } = input.params;
-    const channelId = input.body?.channelId;
-    const conversationId = input.body?.conversationId;
-    const parameters = input.body?.parameters as Record<string, any> | undefined;
-    const user = input.user;
-
-    if (!user?.id) {
-      throw new ContractError(401, {
-        success: false,
-        error: 'Authentication required',
-      });
-    }
-
-    if (!channelId || !conversationId) {
-      throw new ContractError(400, {
-        success: false,
-        error: 'channelId and conversationId are required',
-      });
-    }
-
-    // Create a trigger message
-    const triggerMessage = await messageRepository.create({
-      conversationId: conversationId as string,
-      senderId: user.id,
-      content: parameters?.message || `@${botId}`,
-      msgType: MessageType.USER,
-    });
-
-    // Execute via orchestrator
-    const result = await executionOrchestrator.execute({
-      botId,
-      message: parameters?.message || '',
-      channelId: channelId as string,
-      conversationId: conversationId as string,
-      userMessageId: triggerMessage.messageId,
-      userId: user.id,
-      userEmail: user.email,
-      userName: user.name,
-      parameters,
-    });
-
-    return {
-      success: true as const,
-      data: {
-        executionId: triggerMessage.messageId,
-        botId,
-        channelId,
-        conversationId: conversationId as string,
-        status: result.isStreaming ? ('streaming' as const) : ('queued' as const),
-      },
-    };
-  } catch (error) {
-    if (error instanceof ContractError) throw error;
-    logger.error('[UnifiedBotController] Error executing bot:', error);
-    throw new ContractError(500, {
-      success: false,
-      error: 'Failed to execute bot',
-    });
-  }
-});
 
 /**
  * Format BotEvent for SSE response

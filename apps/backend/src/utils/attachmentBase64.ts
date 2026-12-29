@@ -228,7 +228,7 @@ export async function convertToBase64(
             };
         }
 
-        logger.info(`[AttachmentBase64] Fetching ${attachment.id} from GCS: ${filePath} (${(fileSize / 1024 / 1024).toFixed(2)}MB)`);
+        logger.info(`[AttachmentBase64] Fetching ${attachment.id} from GCS (${(fileSize / 1024 / 1024).toFixed(2)}MB)`);
 
         // Fetch file from GCS
         const buffer = await gcs.getFileBuffer(filePath);

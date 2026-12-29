@@ -86,34 +86,6 @@ export interface FetchConfigResponse {
   error?: string;
 }
 
-/** What the app was actually sent, echoed back so a failure can be diagnosed. */
-export interface FetchConfigTestRequestPreview {
-  url: string;
-  method: AppFetchMethod;
-  body: string | null;
-}
-
-export type FetchConfigTestResult =
-  | {
-      ok: true;
-      status: number;
-      durationMs: number;
-      messageCount: number;
-      hasNextCursor: boolean;
-      sampleMessage: unknown;
-      sent: FetchConfigTestRequestPreview;
-    }
-  | {
-      ok: false;
-      /** Where it broke: could not connect, a non-2xx, or a 2xx that broke the contract. */
-      stage: 'transport' | 'response' | 'contract';
-      status?: number;
-      durationMs?: number;
-      error: string;
-      responsePreview?: string;
-      sent: FetchConfigTestRequestPreview;
-    };
-
 export interface AttachedResource {
   id: string;
   name: string;
@@ -576,23 +548,6 @@ export class AppsService {
   /** Clear the config, disabling history pulls for this install. */
   async deleteFetchConfig(installedAppId: string): Promise<void> {
     await apiInstance.delete(`/app-management/installed/${installedAppId}/fetch-config`);
-  }
-
-  /**
-   * Send one real signed request for a single message and report what came back,
-   * ingesting nothing. Pass `config` to test unsaved form state; omit it to test
-   * what is stored. A failed test resolves — it does not throw — so the caller
-   * renders the diagnosis rather than a generic error.
-   */
-  async testFetchConfig(
-    installedAppId: string,
-    options?: { config?: AppFetchConfig; channelId?: string },
-  ): Promise<FetchConfigTestResult> {
-    const response = await apiInstance.post<FetchConfigTestResult>(
-      `/app-management/installed/${installedAppId}/fetch-config/test`,
-      options ?? {},
-    );
-    return response.data;
   }
 
   /** Read the INSTALL's scoped permissions (installed_app_permissions) with statuses. */

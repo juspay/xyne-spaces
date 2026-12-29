@@ -92,7 +92,7 @@ export const agentProgress = controller(
     checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) },
     parent: { kind: 'conversation', from: 'body.conversationId' },
   },
-  async ({ body, user }) => chat.publishAgentProgress({ body, userId: user!.id }),
+  async ({ body, user }) => chat.publishAgentProgress({ body, userId: user!.id, workspaceId: user!.workspaceId! }),
 );
 
 // ─── Reads of stored messages (bot token) ──────────────────────────────────────

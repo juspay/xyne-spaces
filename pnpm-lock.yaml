@@ -464,9 +464,6 @@ importers:
       node-fetch:
         specifier: 2.7.0
         version: 2.7.0
-      node-html-markdown:
-        specifier: 2.0.0
-        version: 2.0.0
       node-html-parser:
         specifier: 6.1.13
         version: 6.1.13
@@ -1485,7 +1482,7 @@ importers:
         version: 17.4.3
       eslint-plugin-import:
         specifier: 2.32.0
-        version: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5(jiti@2.7.0))
+        version: 2.32.0(@typescript-eslint/parser@8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.5(jiti@2.7.0))
       eslint-plugin-react-hooks:
         specifier: 4.6.2
         version: 4.6.2(eslint@9.39.5(jiti@2.7.0))
@@ -1532,8 +1529,8 @@ importers:
         specifier: 24.13.3
         version: 24.13.3
       '@xyne/spaces-sdk':
-        specifier: 0.3.3
-        version: 0.3.3
+        specifier: 0.4.0
+        version: 0.4.0
       electron-log:
         specifier: 5.4.4
         version: 5.4.4
@@ -2451,6 +2448,9 @@ importers:
       jsonata:
         specifier: 2.3.3
         version: 2.3.3
+      node-html-markdown:
+        specifier: 2.0.0
+        version: 2.0.0
       node-html-parser:
         specifier: 6.1.13
         version: 6.1.13
@@ -10565,8 +10565,8 @@ packages:
     peerDependencies:
       '@xyne/workflow-sdk': 3.2.39
 
-  '@xyne/spaces-sdk@0.3.3':
-    resolution: {integrity: sha512-KEWLUu5QW84RJxH6SwOdmgNpAHKbAW7XfEFUuWMVK7q8MMyTm1svLRhUyXhhVkJ28nyBhqjaOw4obia9PRtZrg==}
+  '@xyne/spaces-sdk@0.4.0':
+    resolution: {integrity: sha512-F/C48YNiqK0ZSRuni5KiI3oDnuvAkk/VFra+NF3VQNCqknQrY/SfN/PGy4nfymLz+tAsQwBYwpS3zOI8/FykeA==}
     engines: {node: '>=18.0.0'}
 
   '@xyne/vespa-ts@1.6.0':
@@ -30803,7 +30803,7 @@ snapshots:
       '@xyne/workflow-sdk': 4.0.12(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
       zod: 4.6.6
 
-  '@xyne/spaces-sdk@0.3.3': {}
+  '@xyne/spaces-sdk@0.4.0': {}
 
   '@xyne/vespa-ts@1.6.0(typescript@5.9.3)':
     dependencies:
@@ -33660,6 +33660,16 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  eslint-module-utils@2.14.0(@typescript-eslint/parser@8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint@9.39.5(jiti@2.7.0)):
+    dependencies:
+      debug: 3.2.7
+    optionalDependencies:
+      '@typescript-eslint/parser': 8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
+      eslint: 9.39.5(jiti@2.7.0)
+      eslint-import-resolver-node: 0.3.10
+    transitivePeerDependencies:
+      - supports-color
+
   eslint-module-utils@2.14.0(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0)):
     dependencies:
       debug: 3.2.7
@@ -33694,6 +33704,35 @@ snapshots:
       tsconfig-paths: 3.15.0
     optionalDependencies:
       '@typescript-eslint/parser': 7.18.0(eslint@8.57.1)(typescript@5.9.3)
+    transitivePeerDependencies:
+      - eslint-import-resolver-typescript
+      - eslint-import-resolver-webpack
+      - supports-color
+
+  eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.5(jiti@2.7.0)):
+    dependencies:
+      '@rtsao/scc': 1.1.0
+      array-includes: 3.1.9
+      array.prototype.findlastindex: 1.2.6
+      array.prototype.flat: 1.3.3
+      array.prototype.flatmap: 1.3.3
+      debug: 3.2.7
+      doctrine: 2.1.0
+      eslint: 9.39.5(jiti@2.7.0)
+      eslint-import-resolver-node: 0.3.10
+      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint@9.39.5(jiti@2.7.0))
+      hasown: 2.0.4
+      is-core-module: 2.16.2
+      is-glob: 4.0.3
+      minimatch: 3.1.5
+      object.fromentries: 2.0.8
+      object.groupby: 1.0.3
+      object.values: 1.2.1
+      semver: 6.3.1
+      string.prototype.trimend: 1.0.10
+      tsconfig-paths: 3.15.0
+    optionalDependencies:
+      '@typescript-eslint/parser': 8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
     transitivePeerDependencies:
       - eslint-import-resolver-typescript
       - eslint-import-resolver-webpack

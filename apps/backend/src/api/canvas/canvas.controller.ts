@@ -581,7 +581,6 @@ const CanvasMentionSchema = z.object({
   mentionId: z.string().min(1),
   blockId: z.string().min(1),
   commentThreadId: z.string().optional(),
-  canvasTitle: z.string().optional(),
   mentionContext: z.enum(['canvas', 'comment']).optional(),
   slackUrl: z.string().url().optional().or(z.literal('')),
 });
@@ -589,7 +588,8 @@ const CanvasMentionSchema = z.object({
 /**
  * POST /canvas/:canvasId/mentions
  * Event-based: notify users when a user/group is selected from the @ mention menu.
- * Body: { mentionType: 'user' | 'group', mentionId: string, blockId: string, canvasTitle: string }
+ * Body: { mentionType: 'user' | 'group', mentionId: string, blockId: string }
+ * The canvas title is an UnreadableString, so it is not taken: the notifications say "a canvas".
  *
  * One API call per mention selection. No counting/deduplication - react to events.
  */
@@ -606,7 +606,7 @@ export async function notifyCanvasMention(user: AuthenticatedUser | undefined, p
       });
     }
 
-    const { mentionType, mentionId, blockId, commentThreadId, canvasTitle, mentionContext, slackUrl } = validatedBody.data;
+    const { mentionType, mentionId, blockId, commentThreadId, mentionContext, slackUrl } = validatedBody.data;
     const userId = user?.id;
 
     if (!userId) {
@@ -733,7 +733,6 @@ export async function notifyCanvasMention(user: AuthenticatedUser | undefined, p
       const { deliveredUserIds } = await notificationService.createCanvasMentionNotifications(
         usersWithAccessIds,
         canvasId,
-        canvasTitle ?? 'Canvas',
         userId,
         senderName,
         user?.workspaceId ?? '',
@@ -750,7 +749,7 @@ export async function notifyCanvasMention(user: AuthenticatedUser | undefined, p
     }
 
     // Step 3: Send Slack notifications only to users who didn't receive app notification
-    await slackService.sendCanvasMentionNotifications(slackRecipientEmails, senderName, canvasTitle ?? 'Canvas', slackUrl!);
+    await slackService.sendCanvasMentionNotifications(slackRecipientEmails, senderName, slackUrl!);
 
     return {
       success: true as const,
@@ -999,7 +998,6 @@ export async function uploadCanvasFile(
     const parsedHeight = height ? parseInt(height, 10) : undefined;
 
     logger.info(`[CANVAS-UPLOAD] Uploading file for canvas ${canvasId}:`, {
-      fileName: file.originalname,
       fileSize: file.size,
       mimeType: file.mimetype,
       userId,
@@ -1012,7 +1010,7 @@ export async function uploadCanvasFile(
     if (!uploadResults || uploadResults.length === 0) {
       logger.error(
         '[CANVAS-UPLOAD] The file upload service did not return a valid result for file:',
-        { fileName: file.originalname }
+        { fileSize: file.size, mimeType: file.mimetype }
       );
       await cleanupProxiedFile(file, { logPrefix: 'CANVAS-UPLOAD' });
       throw new ContractError(500, { error: 'Failed to process the uploaded file.' });
@@ -1053,7 +1051,6 @@ export async function uploadCanvasFile(
 
     logger.info(`[CANVAS-UPLOAD] File uploaded successfully:`, {
       attachmentId: attachment.id,
-      fileName: attachment.originalFilename,
       canvasId,
     });
 

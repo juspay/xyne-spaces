@@ -51,30 +51,3 @@ export const seedSyncCursors = controller(
     }
   },
 );
-
-/**
- * POST /integrations/google/admin/migrate-to-shared-sub
- * One-shot migration: create shared subscription if missing, then delete every
- * legacy per-source `gmail-google-<src>-push`. Idempotent. Use `?dryRun=true`
- * (or `{ "dryRun": true }` in body) to preview before destroying anything.
- *
- * Auth: requires a logged-in user. Wrap with an admin role check if your
- * platform has one — this is a destructive operation.
- */
-export const migrateToSharedSub = controller(api.integrations.google.migrateToSharedSub, async ({ query, body, user }) => {
-  try {
-    const dryRun = query.dryRun === 'true' || body.dryRun === true;
-    const report = await GoogleService.migrateToSharedSubscription({ dryRun });
-    logger.info(`${TAG} migration finished`, {
-      dryRun: report.dryRun,
-      shared: report.sharedSubscriptionName,
-      created: report.sharedSubscriptionCreated,
-      deletedCount: report.oldSubscriptionsDeleted.length,
-      skippedCount: report.oldSubscriptionsSkipped.length,
-      requestedBy: user?.id,
-    });
-    return { success: true as const, ...report };
-  } catch (error) {
-    throw adminFailure(error, `${TAG} migration failed`);
-  }
-});

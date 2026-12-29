@@ -238,7 +238,7 @@ export class AuthMiddleware {
       }
 
       if (user.leftAt || user.status === UserStatus.INACTIVE) {
-        logger.warn(`${logPrefix} User removed from or deactivated in workspace: ${user.email}`, {
+        logger.warn(`${logPrefix} User removed from or deactivated in workspace`, {
           userId: user.id,
           leftAt: user.leftAt,
           status: user.status,
@@ -248,7 +248,7 @@ export class AuthMiddleware {
       }
 
       if (orgMember.leftAt) {
-        logger.warn(`${logPrefix} User removed from organization: ${user.email}`, {
+        logger.warn(`${logPrefix} User removed from organization`, {
           userId: user.id,
           orgMemberLeftAt: orgMember.leftAt,
         });
@@ -315,9 +315,9 @@ export class AuthMiddleware {
 
       this.setCohortCookie(req, res, user.id);
 
-      const context: LogContext = { ...loggerContext.getStore(), emailId: user.email };
+      const context: LogContext = { ...loggerContext.getStore() };
       loggerContext.run(context, () => {
-        logger.info(`${logPrefix} Authenticated user: ${user.email} (${user.id})`, { tokenPreview });
+        logger.info(`${logPrefix} Authenticated user: ${user.id}`, { tokenPreview });
         next();
       });
     } catch (error) {

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { api } from '@xyne/spec';
 import { controller, file, stream, type Reply } from '@/framework/api';
 import { logger } from '@/utils/logger';
@@ -132,7 +133,7 @@ async function processMicrosoftNotification(notification: MicrosoftNotification)
     // Checked for every notification, lifecycle ones included; one without a stored value is refused.
     if (!creds?.clientState || creds.clientState !== clientState) {
       logger.error(`${MICROSOFT_TAG} ClientState mismatch`, {
-        subscriptionId,
+        subscriptionIdHash: createHash('sha256').update(subscriptionId).digest('hex').slice(0, 12),
         lifecycleEvent,
         hasStored: Boolean(creds?.clientState),
         hasReceived: Boolean(clientState),

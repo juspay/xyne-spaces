@@ -221,13 +221,24 @@ export type LivekitOperation =
   /** Answers `{ signedBodySha256 }`: the SHA-256 (base64) of the body LiveKit signed this webhook token for; null when LiveKit did not sign it. */
   | { type: 'verify-webhook'; token: string };
 
+/** What to do with an app's signing secret (see services/encryption/appSecret.ts). */
+export type AppSecretOperation =
+  | { operation: 'sign-webhook' }
+  | { operation: 'sign-request'; method: string; host: string; pathWithQuery: string; installedAppId: string; channelId: string; bodyHash: string }
+  | { operation: 'sign-token'; appId: string; userId: string }
+  | { operation: 'verify-token'; token: string };
+
+export type AppSecretAnswer = { signature?: string; timestamp?: number; token?: string; payload?: unknown };
+
 /** What a LiveKit operation other than `api` answers. */
 export type LivekitAnswer = { token?: string; signedBodySha256?: string | null };
 
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
-  | { type: 'webhook'; url: string; signingSecret: string }
+  | { type: 'webhook'; url: string; signingSecret: string; secretWorkspaceId?: string }
+  /** Work with an app's sealed signing secret, answered by the encryption service (answerAppSecret); nothing is sent. */
+  | ({ type: 'app-secret'; secret: string; secretWorkspaceId: string } & AppSecretOperation)
   /**
    * Every AI (LLM) call: `baseUrl` + `path` with `apiKey` as the bearer token when given (an org's
    * own LiteLLM credential; for now the backend sends them, later the encryption service holds
@@ -237,6 +248,8 @@ export type SealEventTarget =
   | { type: 'ai-call'; path: string; baseUrl?: string; apiKey?: string; timeoutSecs?: number }
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
+  /** Slack's upload address for one file: the egress proxy sends it the file streamed beside the seal (uploadSlackFile). */
+  | { type: 'slack-file'; url: string }
   /**
    * LiveKit work with our LiveKit API key pair, given as KMS ciphertext (base64) that only the encryption
    * service opens. The transformer signs with it (livekitToken, livekitWebhook); the pair is in no seal. An `api`
@@ -267,6 +280,8 @@ export type SealEventTarget =
       replyAsText?: boolean;
       /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
       rawBody?: boolean;
+      /** A GET whose answer comes back only as a file for storage: Gmail's attachment field, or the whole download. */
+      replyFile?: { field: string } | { whole: true };
     }
   /** Graph sendMail / Gmail upload send with the user's token; `body` is the provider message (MIME for Gmail). */
   | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string };
@@ -761,6 +776,8 @@ export interface EncryptionProvider {
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
   /** A `livekit` target's token or webhook check: answered by the encryption service, nothing is sealed or sent. */
   answerLivekit(input: SealEventInput): Promise<LivekitAnswer>;
+  /** A seal-event `app-secret` target's answer. */
+  answerAppSecret(input: SealEventInput): Promise<AppSecretAnswer>;
   /**
    * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to

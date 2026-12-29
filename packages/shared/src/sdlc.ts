@@ -1,7 +1,7 @@
 // Contract parts: @xyne/spec (contract/types); plaintext-format parts: @xyne/transform (utils/sdlc). Re-exported here so existing imports keep working; the rest is client code.
 export * from '@xyne/spec/contract/types';
 export * from '@xyne/transform/utils/sdlc';
-import { SDLC_CONTENT_RELATION_TYPES, SandboxProfileConfig, addSdlcChannelRepositoriesSchema, attachSdlcRepositorySchema, checkSdlcRepositoryAccessSchema, createSdlcChannelSchema, createSdlcLinkSchema, createSdlcTrackSchema, createSdlcVcsCredentialSchema, entityLinkContextSchema, listSdlcEntityLinksSchema, resolveSdlcRepositoryLinkSchema, sdlcBitbucketTokenSchema, sdlcEntityTypeSchema, sdlcGithubTokenSchema, sdlcHubPinSchema, sdlcVcsProviderSchema, setSdlcArtifactArchivedSchema, updateSdlcVcsCredentialSchema, createSdlcClawWikiPageSchema, sdlcRepoIdsSchema, createSdlcClawArtifactSchema, createSdlcClawDocumentSchema, updateSdlcClawArtifactSchema, editSdlcClawArtifactSectionSchema, moveSdlcClawArtifactSchema, createSdlcClawTrackFolderSchema, archiveSdlcClawArtifactSchema, createSdlcClawLinkSchema, createSdlcArtifactTypeSchema, sdlcWikiPageActionSchema, writeSdlcWikiPageSchema, createSdlcPullRequestSchema } from '@xyne/spec/contract/types';
+import { SDLC_CONTENT_RELATION_TYPES, SandboxProfileConfig, addSdlcChannelRepositoriesSchema, attachSdlcRepositorySchema, checkSdlcRepositoryAccessSchema, createSdlcChannelSchema, createSdlcLinkSchema, createSdlcTrackSchema, createSdlcVcsCredentialSchema, entityLinkContextSchema, listSdlcEntityLinksSchema, resolveSdlcRepositoryLinkSchema, sdlcEntityTypeSchema, sdlcHubPinSchema, sdlcVcsProviderSchema, setSdlcArtifactArchivedSchema, updateSdlcVcsCredentialSchema, createSdlcClawWikiPageSchema, sdlcRepoIdsSchema, createSdlcClawArtifactSchema, createSdlcClawDocumentSchema, updateSdlcClawArtifactSchema, editSdlcClawArtifactSectionSchema, moveSdlcClawArtifactSchema, createSdlcClawTrackFolderSchema, archiveSdlcClawArtifactSchema, createSdlcClawLinkSchema, createSdlcArtifactTypeSchema, sdlcWikiPageActionSchema, writeSdlcWikiPageSchema, createSdlcPullRequestSchema } from '@xyne/spec/contract/types';
 import { keptExtensionOf } from '@xyne/transform/utils/sdlc';
 import { z } from 'zod';
 
@@ -361,10 +361,6 @@ export type ResolveSdlcRepositoryLinkInput = z.infer<
 >;
 
 export type SdlcVcsProvider = z.infer<typeof sdlcVcsProviderSchema>;
-
-export function sdlcTokenSchemaFor(provider: SdlcVcsProvider) {
-  return provider === "GITHUB" ? sdlcGithubTokenSchema : sdlcBitbucketTokenSchema;
-}
 
 export type CreateSdlcVcsCredentialInput = z.infer<
   typeof createSdlcVcsCredentialSchema

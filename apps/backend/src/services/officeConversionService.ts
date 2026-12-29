@@ -115,7 +115,15 @@ interface StrippedReference {
     part: string
     relationshipId: string
     type: string
-    target: string
+    host: string
+}
+
+function targetHost(target: string): string {
+    try {
+        return new URL(target).hostname
+    } catch {
+        return ""
+    }
 }
 
 async function stripExternalReferences(
@@ -160,7 +168,7 @@ async function stripExternalReferences(
                     part: entry.name,
                     relationshipId: rel["@_Id"] ?? "",
                     type: (rel["@_Type"] ?? "").split("/").pop() ?? rel["@_Type"] ?? "",
-                    target: rel["@_Target"] ?? "",
+                    host: targetHost(rel["@_Target"] ?? ""),
                 })
                 rel["@_Target"] = ""
                 delete rel["@_TargetMode"]
@@ -177,12 +185,11 @@ async function stripExternalReferences(
     if (!changed) return buffer
 
     // Compliance/audit trail — every uploaded document that shipped an
-    // external reference, with enough detail (which part, what kind, what it
-    // pointed at) to answer "did we ever process a file that tried to reach
-    // <url>" after the fact, not just "sanitization ran."
+    // external reference, with enough detail (which part, what kind, which
+    // host it pointed at) to answer "did we ever process a file that tried to
+    // reach <host>" after the fact, not just "sanitization ran."
     logger.warn("[OfficeConversion] Stripped external references before conversion", {
         contentHash,
-        originalFilename,
         strippedCount: stripped.length,
         stripped,
     })

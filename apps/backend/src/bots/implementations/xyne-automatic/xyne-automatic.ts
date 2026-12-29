@@ -8,11 +8,11 @@ import { z } from 'zod';
 import { Bot, UnifiedBaseBot } from '@/bots/unified/index.js';
 import type { BotExecutionContext, InternalBotDefinition, BotEvent } from '@/bots/unified/types/index.js';
 
-type XyneAutomaticInput = { message: string };
+type XyneAutomaticInput = { message?: string };
 type XyneAutomaticOutput = { response: string };
 
 const XyneAutomaticInputSchema = z.object({
-  message: z.string(),
+  message: z.string().optional(),
 });
 
 const XyneAutomaticOutputSchema: z.ZodType<XyneAutomaticOutput> = z.object({

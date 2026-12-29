@@ -475,17 +475,11 @@ const envSchema = Joi.object({
   // Per-query ACL coverage metric db_query_total{site, category} (database/tenant/queryMetrics.ts). Off by default: it reads the call site of every query.
   ENABLE_ACL_QUERY_METRICS: Joi.boolean().default(false),
   SCM_WEBHOOK_SECRET: Joi.string().default(''),
-  BITBUCKET_AUTH: Joi.string().allow('').default(''),
   BITBUCKET_SSH_BASE_URL: Joi.string().allow('').default(''),
   BITBOT_BASE_URL: Joi.string().allow('').default(''),
   // Bitbucket Configuration
   BITBUCKET_BASE_URL: Joi.string().allow('').default(''),
-  BITBUCKET_USERNAME: Joi.string().allow('').default(''),
-  BITBUCKET_PASSWORD: Joi.string().allow('').default(''),
-  BITBUCKET_TOKEN: Joi.string().allow('').default(''),
   JENKINS_WEBHOOK_SECRET: Joi.string().allow('').default(''),
-  GITHUB_TOKEN: Joi.string().allow('').default(''),
-  GITHUB_API_URL: Joi.string().uri().default('https://api.github.com'),
   //Presence Queue Configuration
   PRESENCE_CLEANUP_INTERVAL_MS: Joi.number().default(600000),
   PRESENCE_OFFLINE_GRACE_PERIOD_MS: Joi.number().default(300000),
@@ -675,6 +669,9 @@ const envSchema = Joi.object({
   // object, never plaintext. Needs the agent's pinned transit key (`transcription` row of service_keys).
   // Off (default): the agent writes the plaintext .jsonl as before.
   TRANSCRIPT_SEALING_ENABLED: Joi.boolean().default(false),
+  // When TRANSCRIPT_SEALING_ENABLED was switched on (ISO date). With sealing on, a call's readable .jsonl
+  // transcript is refused unless the call started before this date. Empty (default): every readable one is refused.
+  TRANSCRIPT_SEALING_SINCE: Joi.string().isoDate().allow('').default(''),
   // Egress transit proxy for app event webhooks. Set: external deliveries are sealed by the
   // encryption service and posted by the proxy, never by the backend. Empty = direct (default).
   TRANSIT_PROXY_EGRESS_URL: Joi.string().uri().allow('').default(''),
@@ -1395,17 +1392,11 @@ export const config = {
   mettleToken: envVars.METTLE_TOKEN,
   bitbucket: {
     webhookSecret: envVars.SCM_WEBHOOK_SECRET,
-    apiToken: envVars.BITBUCKET_AUTH,
-    apiUsername: envVars.BITBUCKET_USERNAME,
     sshBaseUrl: envVars.BITBUCKET_SSH_BASE_URL,
     baseUrl: envVars.BITBUCKET_BASE_URL,
-    password: envVars.BITBUCKET_PASSWORD,
-    token: envVars.BITBUCKET_TOKEN,
   },
   github: {
     webhookSecret: envVars.SCM_WEBHOOK_SECRET,
-    token: envVars.GITHUB_TOKEN,
-    apiUrl: envVars.GITHUB_API_URL,
   },
   workingHours: {
     start: envVars.WORKING_HOUR_START,
@@ -1632,6 +1623,7 @@ export const config = {
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
+    transcriptSealingSince: envVars.TRANSCRIPT_SEALING_SINCE ? new Date(envVars.TRANSCRIPT_SEALING_SINCE as string) : null,
     transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
     transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,

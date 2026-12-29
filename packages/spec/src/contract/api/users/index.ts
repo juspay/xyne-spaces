@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { derive } from '../../../core/extractors.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CalendarVisibility } from '../../enums.js';
@@ -65,10 +66,29 @@ export const users = route('/users', {
     path: '/me/dms',
     body: z.object({
       participantIds: z.unknown().optional(),
-      message: z.unknown().optional(),
-      forwardedMessage: z.unknown().optional(),
+      message: unreadableString().optional(),
+      forwardedMessage: z.object({ originalMessageId: z.unknown().optional(), optionalMessage: unreadableString().optional() }).optional(),
       silent: z.unknown().optional(),
     }),
+    sourceToDerived: {
+      message: {
+        textIsEmpty: derive.textIsEmpty,
+        textLength: derive.textLength,
+        userIds: derive.userIds,
+        groupIds: derive.groupIds,
+        handles: derive.handles,
+        mentionsChannel: derive.mentionsChannel,
+        mentionsHere: derive.mentionsHere,
+      },
+      'forwardedMessage.optionalMessage': {
+        textIsEmpty: derive.textIsEmpty,
+        userIds: derive.userIds,
+        groupIds: derive.groupIds,
+        handles: derive.handles,
+        mentionsChannel: derive.mentionsChannel,
+        mentionsHere: derive.mentionsHere,
+      },
+    },
     // The first message's text is sealed (sendInitialMessage / sendForwardedMessage hand it back as is).
     response: z
       .object({

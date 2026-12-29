@@ -1,6 +1,7 @@
 import { DatabaseClient, db } from '@/database/client';
 import { typingService } from '@/services/typingService';
 import { redisService } from '@/services/redisService';
+import { agentProgressKey } from '@/services/agentProgressService';
 import { MessageType, UserType } from '@xyne/shared';
 import { proactivityTextTemplate } from '@xyne/spec';
 import { derive, type UnreadableString } from '@xyne/spec';
@@ -169,7 +170,7 @@ export async function buildSnapshot(input: SnapshotInput): Promise<Snapshot> {
   const beforeRows = input.inConversation ? await threadBefore(conversations, since, input) : [];
   const [typing, agentEngaged] = await Promise.all([
     Promise.all(conversations.map((id) => typingService.getTypingUsersInConversation(id))),
-    agentEngagedIn(conversations, new Set(input.draftingAgentUserIds ?? [])),
+    agentEngagedIn(input.workspaceId, conversations, new Set(input.draftingAgentUserIds ?? [])),
   ]);
 
   return {
@@ -190,10 +191,10 @@ export async function buildSnapshot(input: SnapshotInput): Promise<Snapshot> {
  * Whether an agent is already on these threads: one is showing its working pill, has
  * replied, or was tagged in them.
  */
-async function agentEngagedIn(conversationIds: string[], drafting: Set<string>): Promise<boolean> {
+async function agentEngagedIn(workspaceId: string, conversationIds: string[], drafting: Set<string>): Promise<boolean> {
   const working = await Promise.all(
     conversationIds.map((id) =>
-      redisService.getAllHashFields(`agent_progress:conversation:${id}`).catch(() => ({}))
+      redisService.getAllHashFields(agentProgressKey(workspaceId, id)).catch(() => ({}))
     )
   );
   if (

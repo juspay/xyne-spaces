@@ -192,7 +192,7 @@ export async function storeMsCalEventsAsCallsForUser(
       await storeMsCalEventAsCall(event, userId, userEmail);
     } catch (err) {
       logger.error(
-        `${TAG} Failed to store event "${event.subject}" for ${userEmail}:`,
+        `${TAG} Failed to store event ${event.id} for ${userEmail}:`,
         err instanceof Error ? err.message : err
       );
     }

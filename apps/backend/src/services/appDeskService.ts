@@ -11,7 +11,6 @@ import { ConversationRepository } from '@/database/repositories/conversationRepo
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
-import { decrypt } from '@/services/encryptionService';
 import { syncTicketEmailCount } from '@/database/syncTicketEmailCount';
 import { resolveAppDeskInstalledAppId, scopeExternalMessageIdToSource } from '@/integrations/core/deskSources';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
@@ -66,7 +65,7 @@ export class AppDeskService {
     }
     const installedApp = await this.prisma.installedApps.findUnique({
       where: { id: installedAppId },
-      select: { webhookUrl: true, app: { select: { signingSecret: true } }, user: { select: { workspaceId: true } } },
+      select: { webhookUrl: true, app: { select: { signingSecret: true, workspaceId: true } }, user: { select: { workspaceId: true } } },
     });
     if (!installedApp) {
       throw new Error(`The app backing this desk no longer exists (install ${installedAppId})`);
@@ -84,7 +83,7 @@ export class AppDeskService {
         'This desk delivers replies to the app webhook, but the app has no webhook URL configured. Add one, or turn off "Send replies to app webhook" in Desk Settings.',
       );
     }
-    const signingSecret = installedApp.app?.signingSecret ?? null;
+    const app = installedApp.app;
 
     const replier = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -145,17 +144,16 @@ export class AppDeskService {
       threadId,
       externalId: externalMessageId,
       installedAppId,
-      webhookUrl: installedApp?.webhookUrl ?? null,
+      hasWebhook: Boolean(installedApp?.webhookUrl),
       outboundConfigured,
       webhookConfigured,
       ticketId: ticket?.id,
       replierUserId: userId,
-      replierName,
       attachmentCount: attachments.length,
     });
 
     const ack = outboundConfigured
-      ? await sendWebhookNotification(installedApp.webhookUrl!, event, decrypt(signingSecret!))
+      ? await sendWebhookNotification(installedApp.webhookUrl!, event, app!)
       : null;
 
     // The app's id for the message, as a fact: its ack comes back encrypted through the gateway.

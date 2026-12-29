@@ -402,10 +402,14 @@ const electronAPI = {
   exportCanvasPdf: (fileName: string, html: string) =>
     ipcRenderer.invoke('canvas:export-pdf', { fileName, html }),
 
-  // Spaces MCP: sign in and out (kept in the OS credential store), and its status.
-  // Main process only answers the main window; the session never comes back here.
+  // Spaces MCP: sign in and out (kept in the OS credential store), verify its key with the
+  // emailed code, and its status. Main process only answers the main window; the session
+  // never comes back here.
   getSpacesMcpStatus: () => ipcRenderer.invoke('spaces-mcp:status'),
   signInSpacesMcp: () => ipcRenderer.invoke('spaces-mcp:sign-in'),
+  verifySpacesMcpKey: () => ipcRenderer.invoke('spaces-mcp:verify'),
+  submitSpacesMcpCode: (code: string) => ipcRenderer.invoke('spaces-mcp:submit-code', code),
+  resendSpacesMcpCode: () => ipcRenderer.invoke('spaces-mcp:resend-code'),
   signOutSpacesMcp: () => ipcRenderer.invoke('spaces-mcp:sign-out'),
 
   getErrorReportNativeLogs: () => ipcRenderer.invoke('error-report:get-native-logs'),

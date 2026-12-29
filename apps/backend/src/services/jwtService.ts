@@ -96,7 +96,7 @@ export class JwtService {
         iss: this.issuer,
       });
 
-      logger.info(`JWT token generated for user: ${payload.email}`);
+      logger.info(`JWT token generated for user: ${payload.sub} (member: ${payload.memberId})`);
       return token;
     } catch (error) {
       logger.error('Error generating JWT token:', error);

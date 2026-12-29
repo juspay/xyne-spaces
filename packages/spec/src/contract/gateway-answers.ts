@@ -84,12 +84,12 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { externalId: { externalId: derive.externalId } },
     }),
   },
-  /** A Slack Web API answer (`{ ok, error }`): `ok` is a boolean, read as it is; the error code is a fact. */
+  /** A Slack Web API answer (`{ ok, error, ts }`): `ok` is a boolean, read as it is; the error code and a posted message's `ts` are facts. */
   slackApiResult: {
     path: '/internal/gateway-answers/slack-api-result',
     contract: defineRequestContract({
-      schema: z.object({ error: unreadableString().optional() }),
-      sourceToDerived: { error: { externalId: derive.externalId } },
+      schema: z.object({ error: unreadableString().optional(), ts: unreadableString().optional() }),
+      sourceToDerived: { error: { externalId: derive.externalId }, ts: { externalId: derive.externalId } },
     }),
   },
   /** Gmail `messages.send` (`{ id, threadId }`). */
@@ -180,6 +180,50 @@ export const GATEWAY_ANSWERS = {
     contract: defineRequestContract({
       schema: z.object({ text: unreadableString() }),
       sourceToDerived: { text: { gmailMessage: derive.gmailMessage } },
+    }),
+  },
+  /**
+   * A page of an app's history export (App Desk), laid out by the backend from the app's still
+   * sealed answer by the install's field mapping. Subject, body, file names and form values stay
+   * sealed; the rest comes back only as shaped facts.
+   */
+  appDeskExportPage: {
+    path: '/internal/gateway-answers/app-desk-export-page',
+    contract: defineRequestContract({
+      schema: z.object({
+        nextCursor: unreadableString().optional(),
+        messages: z.array(
+          z.object({
+            externalId: unreadableString().optional(),
+            externalThreadId: unreadableString().optional(),
+            sentAt: unreadableString().optional(),
+            subject: unreadableString().optional(),
+            body: unreadableString().optional(),
+            senderEmail: unreadableString().optional(),
+            senderName: unreadableString().optional(),
+            recipients: z.array(unreadableString()).optional(),
+            attachments: z.array(z.object({ fileName: unreadableString().optional(), fileUrl: unreadableString().optional(), mimeType: unreadableString().optional() })).optional(),
+            // `value` for a choice, number, date or user field; `text` (only its hash is asked) for any other.
+            fields: z.array(z.object({ value: unreadableString().optional(), text: unreadableString().optional() })).optional(),
+          }),
+        ),
+      }),
+      sourceToDerived: {
+        nextCursor: { token: derive.token, textIsEmpty: derive.textIsEmpty },
+        'messages[].externalId': { token: derive.token },
+        'messages[].externalThreadId': { token: derive.token },
+        'messages[].sentAt': { timestampMs: derive.timestampMs },
+        'messages[].subject': { textIsEmpty: derive.textIsEmpty, subjectPriority: derive.subjectPriority },
+        'messages[].body': { textIsEmpty: derive.textIsEmpty, meetLinks: derive.meetLinks },
+        'messages[].senderEmail': { emailAddress: derive.emailAddress },
+        'messages[].senderName': { shortName: derive.shortName },
+        'messages[].recipients[]': { token: derive.token },
+        'messages[].attachments[].fileName': { fileExtension: derive.fileExtension },
+        'messages[].attachments[].fileUrl': { token: derive.token },
+        'messages[].attachments[].mimeType': { token: derive.token },
+        'messages[].fields[].value': { shortText: derive.shortText, token: derive.token, textHash: derive.textHash },
+        'messages[].fields[].text': { textHash: derive.textHash },
+      },
     }),
   },
   /** A Google API error answer: its status and reasons (rateLimitExceeded, …), for retries; the message is dropped. */
@@ -303,14 +347,6 @@ export const GATEWAY_ANSWERS = {
     contract: defineRequestContract({
       schema: z.object({ object: z.object({ sha: unreadableString().optional() }).optional() }),
       sourceToDerived: { 'object.sha': { externalId: derive.externalId } },
-    }),
-  },
-  /** `GET /repos/{owner}/{repo}/commits/{sha}/statuses` (a list, sent as `{ statuses }`): each context's hash. */
-  githubCommitStatuses: {
-    path: '/internal/gateway-answers/github-commit-statuses',
-    contract: defineRequestContract({
-      schema: z.object({ statuses: z.array(z.object({ context: unreadableString().optional() })) }),
-      sourceToDerived: { 'statuses[].context': { textHash: derive.textHash } },
     }),
   },
   // ── Bitbucket Server REST (SDLC, PR analytics, release repo test): names and ids as facts; numbers and booleans as they are ──
