@@ -9,9 +9,12 @@ import { apiInstance } from '../../services/clients/apiClient';
 // Where a credential's secret may be sent (/workflows-v2/sharing/credentials/:id/hosts, backend
 // api/workflows-v2/sharing.controller.ts). A workflow's request to any other host is refused by the
 // encryption service, which holds the list sealed with the secret. Reading needs the credential to
-// be visible; changing needs credential:manage, and the dialog is read-only without it.
+// be visible; changing needs credential:manage, and the dialog is read-only without it. Removing
+// hosts keeps the stored secret; adding one asks for the secret again (`secretFields`): a stored
+// secret is never sent to a host it was not saved with.
 
-type Hosts = { hosts: string[]; canChange: boolean };
+type SecretField = { key: string; label: string };
+type Hosts = { hosts: string[]; canChange: boolean; secretFields: SecretField[] };
 
 /** The most hosts a credential may name (the server's limit). */
 const MAX_HOSTS = 20;
@@ -52,13 +55,24 @@ const WorkflowCredentialHostsDialog = ({
   const [hosts, setHosts] = useState<string[]>([]);
   const [typed, setTyped] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
   useEffect(() => {
     if (stored.data) setHosts(stored.data.hosts);
   }, [stored.data]);
 
+  const secretFields = stored.data?.secretFields ?? [];
+  const added = hosts.filter(host => !(stored.data?.hosts ?? []).includes(host));
+  const needsSecret = added.length > 0 && secretFields.length > 0;
+  const secretsEntered = secretFields.every(({ key }) => (secrets[key] ?? '').trim() !== '');
+
   const save = useMutation({
     mutationFn: async (next: string[]): Promise<string[]> =>
-      (await apiInstance.put<{ hosts: string[] }>(path, { hosts: next })).data.hosts,
+      (
+        await apiInstance.put<{ hosts: string[] }>(path, {
+          hosts: next,
+          ...(needsSecret ? { secrets } : {}),
+        })
+      ).data.hosts,
     onSuccess: saved => {
       queryClient.setQueryData<Hosts>(queryKey, previous =>
         previous ? { ...previous, hosts: saved } : previous,
@@ -187,6 +201,34 @@ const WorkflowCredentialHostsDialog = ({
             </ul>
           )}
 
+          {canChange && needsSecret ? (
+            <div className='flex flex-col gap-2 rounded-lg border border-border p-3'>
+              <p className='text-xs text-muted-foreground'>
+                Adding a host needs the secret again. The saved secret is only ever sent to the
+                hosts it was saved with.
+              </p>
+              {secretFields.map(field => (
+                <label key={field.key} className='flex flex-col gap-1 text-sm'>
+                  <span className='font-medium text-foreground'>{field.label}</span>
+                  <input
+                    type='password'
+                    autoComplete='new-password'
+                    value={secrets[field.key] ?? ''}
+                    maxLength={10_000}
+                    onChange={event => {
+                      const value = event.target.value;
+                      setSecrets(current => ({ ...current, [field.key]: value }));
+                      setError(null);
+                    }}
+                    data-track-category='Workflows'
+                    data-track-name='WORKFLOW_CREDENTIAL_HOSTS_SECRET'
+                    className='h-9 min-w-0 rounded-lg border border-border bg-background px-3 text-sm outline-hidden focus:border-ring'
+                  />
+                </label>
+              ))}
+            </div>
+          ) : null}
+
           {error ? <p className='text-sm text-destructive'>{error}</p> : null}
 
           {canChange ? (
@@ -203,7 +245,7 @@ const WorkflowCredentialHostsDialog = ({
               <Button
                 type='button'
                 onClick={() => save.mutate(hosts)}
-                disabled={!changed || save.isPending}
+                disabled={!changed || save.isPending || (needsSecret && !secretsEntered)}
                 data-track-category='Workflows'
                 data-track-name='WORKFLOW_CREDENTIAL_HOSTS_SAVE'
               >

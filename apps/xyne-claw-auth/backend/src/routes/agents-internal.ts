@@ -10,13 +10,14 @@
  * agents would read as "not an agent" and be stamped APP permanently.
  *
  * GET /installed below is the agent list for Spaces callers acting in a workspace with no person.
+ * GET /run-tools is what one of those agents can use, for a workflow step's allowed-tools picker.
  *
  * Mounted under requireSpacesService — the caller is the Spaces backend,
  * proven by its signed service assertion.
  */
 
 import { Router, type Request, type Response } from "express";
-import { isAgentInvocableBy } from "xyne-claw-shared";
+import { isAgentInvocableBy, resolveAgentToolsConfig } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { agentRepository } from "../repositories/index.js";
 import { createLogger } from "../logger.js";
@@ -116,6 +117,77 @@ agentsInternalRouter.get(
       });
     } catch (err) {
       log.error(`[agents-internal] installed lookup failed workspaceId=${workspaceId}:`, err);
+      res.status(500).json({ success: false, error: "Agent lookup failed" });
+    }
+  },
+);
+
+/**
+ * What a run of one installed agent may be limited to: its tools selection as a run enforces it
+ * (`tools`; null for an orchestrator with nothing selected, which gets everything and so has no
+ * list to pick from), its skills and its knowledge. A Spaces workflow step offers these in its
+ * allowed-tools picker and sends the ids it picked with each run (`allowedTools`, routes/webhook.ts),
+ * so they are the ids the run narrows by.
+ *   GET /internal/agents/run-tools?workspaceId=…&spacesOrgId=…&workspaceStatus=…&slug=…
+ *     → { success, data: { tools: { subagents, direct, custom, callableAgents } | null,
+ *                          skills: [{ slug, name }], kbScope, collections: [collectionId] } }
+ *     an agent not added to the workspace → 404
+ */
+agentsInternalRouter.get(
+  "/run-tools",
+  guard({ who: ["service:xyne-spaces"], query: { workspaceId: spacesWorkspace }, required: ["workspaceId", "slug"] }),
+  async (req: Request, res: Response) => {
+    const workspaceId = String(req.query["workspaceId"]);
+    const slug = String(req.query["slug"]);
+    const mapping = checked<WorkspaceOrg>(req, "workspaceId");
+    if (mapping.kind !== "active") {
+      res.status(404).json({ success: false, error: mapping.kind === "unmapped" ? WORKSPACE_UNMAPPED : "workspace_inactive" });
+      return;
+    }
+    try {
+      const agent = await prisma.agent.findUnique({
+        where: { orgId_slug: { orgId: mapping.orgId, slug } },
+        select: {
+          id: true,
+          config: true,
+          delegationTier: true,
+          kbScope: true,
+        },
+      });
+      const installed = agent
+        ? await prisma.agentSpacesInstall.findFirst({ where: { workspaceId, agentId: agent.id }, select: { agentId: true } })
+        : null;
+      if (!agent || !installed) {
+        res.status(404).json({ success: false, error: "agent not added to this workspace" });
+        return;
+      }
+      const [agentSkills, grants] = await Promise.all([
+        prisma.agentSkill.findMany({ where: { agentId: agent.id }, select: { skillId: true } }),
+        prisma.agentCollection.findMany({ where: { agentId: agent.id }, select: { collectionId: true } }),
+      ]);
+      const skills = agentSkills.length === 0
+        ? []
+        : await prisma.skill.findMany({ where: { id: { in: agentSkills.map((row) => row.skillId) } }, select: { slug: true, name: true } });
+      const granted = resolveAgentToolsConfig(agent.config as Record<string, unknown> | null, agent.delegationTier);
+      const callable = (granted as { callableAgents?: unknown } | undefined)?.callableAgents;
+      res.json({
+        success: true,
+        data: {
+          tools: granted
+            ? {
+                subagents: granted.subagents ?? [],
+                direct: granted.direct ?? [],
+                custom: granted.custom ?? [],
+                callableAgents: Array.isArray(callable) ? callable.filter((id): id is string => typeof id === "string") : [],
+              }
+            : null,
+          skills: skills.map((skill) => ({ slug: skill.slug, name: skill.name })),
+          kbScope: agent.kbScope === "USER" ? "USER" : "COLLECTIONS",
+          collections: [...new Set(grants.map((grant) => grant.collectionId))],
+        },
+      });
+    } catch (err) {
+      log.error(`[agents-internal] run-tools lookup failed workspaceId=${workspaceId} slug=${slug}:`, err);
       res.status(500).json({ success: false, error: "Agent lookup failed" });
     }
   },
