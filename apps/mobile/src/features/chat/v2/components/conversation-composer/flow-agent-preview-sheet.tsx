@@ -522,6 +522,7 @@ const FlowAgentPreviewSheetComponent = ({
                   variant={normalizeButtonVariant(button.variant)}
                   loading={isSubmitting}
                   disabled={isSubmitting}
+                  readOnly={!onAction}
                   onPress={() => {
                     void (async (): Promise<void> => {
                       const succeeded = await onAction?.(button);

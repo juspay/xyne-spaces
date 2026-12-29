@@ -408,8 +408,10 @@ export const createAgentCardViewModel = (
   component: FlowComponentLike,
   flow: FlowDefinitionLike,
   normalizeText: (text: string) => string,
-  _options: {
+  options: {
     currentUserId?: string;
+    /** False on a member's look-alike: it must not ask for edits or to connect an account. */
+    canPressButtons?: boolean;
   } = {},
 ): AgentCardViewModel | null => {
   if (component.type !== 'agent') return null;
@@ -462,6 +464,7 @@ export const createAgentCardViewModel = (
         .map(provider => ({ connected: provider['connected'] === true }))
     : [];
   const componentId = optionalString(component.id) || 'agent';
+  const canPressButtons = options.canPressButtons ?? true;
 
   return {
     title: DEFAULT_TITLE,
@@ -491,7 +494,7 @@ export const createAgentCardViewModel = (
     details,
     providers,
     componentId,
-    canEditDraft: phase === 'pending' && props?.['toolSelection'] !== undefined,
+    canEditDraft: canPressButtons && phase === 'pending' && props?.['toolSelection'] !== undefined,
     initialToolSelection: parseToolSelection(props?.['toolSelection']),
     initialModelId: modelId ?? '',
     initialProviderOrder: providerOrder,
@@ -503,19 +506,20 @@ export const createAgentCardViewModel = (
       knowledge?.['scope'] === 'USER' ? "Each user's own access" : 'The collections below',
     memoryEnabled: memory?.['enabled'] === true,
     memoryRequiresApproval: memory?.['requiresApproval'] === true,
-    connectLinks: Array.isArray(agent['connectLinks'])
-      ? agent['connectLinks']
-          .filter(isRecord)
-          .map(link => {
-            const serverType = getStringProp(link, 'serverType');
-            const displayName = getStringProp(link, 'displayName') || serverType;
-            const authUrl = getStringProp(link, 'authUrl');
-            return serverType && /^https:/i.test(authUrl) && isSafeExternalWebViewUrl(authUrl)
-              ? { serverType, displayName, authUrl }
-              : null;
-          })
-          .filter((link): link is AgentConnectLink => link !== null)
-      : [],
+    connectLinks:
+      canPressButtons && Array.isArray(agent['connectLinks'])
+        ? agent['connectLinks']
+            .filter(isRecord)
+            .map(link => {
+              const serverType = getStringProp(link, 'serverType');
+              const displayName = getStringProp(link, 'displayName') || serverType;
+              const authUrl = getStringProp(link, 'authUrl');
+              return serverType && /^https:/i.test(authUrl) && isSafeExternalWebViewUrl(authUrl)
+                ? { serverType, displayName, authUrl }
+                : null;
+            })
+            .filter((link): link is AgentConnectLink => link !== null)
+        : [],
     ...(systemPrompt ? { systemPrompt: sealedOr(normalizeText(systemPrompt)) } : {}),
     ...(modelId ? { modelId } : {}),
   };

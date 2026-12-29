@@ -54,6 +54,7 @@ import {
   isFlowNetworkAction,
   listFlowActionButtons,
   parseFlowAction,
+  type FlowActionButton,
 } from '@/src/utils/flowAction';
 import { createWriteApprovalViewModel, isWriteApprovalFlow } from '@/src/utils/flowApprovalUtils';
 import {
@@ -652,7 +653,7 @@ const FlowJsonMessageBodyComponent = ({
         component,
         activeFlow,
         text => normalizeFlowTextToMarkdown(text, normalizationOptions),
-        { ...(currentUserId ? { currentUserId } : {}) },
+        { ...(currentUserId ? { currentUserId } : {}), canPressButtons },
       );
       if (!viewModel) return null;
 
@@ -672,7 +673,9 @@ const FlowJsonMessageBodyComponent = ({
             containerStyle={inheritedContainerStyle}
             buttons={implicitButtons}
             isSubmitting={isSubmitting}
-            onAction={button => executeAction(button.action)}
+            {...(canPressButtons
+              ? { onAction: (button: FlowActionButton) => executeAction(button.action) }
+              : {})}
             updateFieldValue={updateFieldValue}
             renderMarkdown={renderMarkdown}
             renderNestedMarkdown={renderNestedMarkdown}
