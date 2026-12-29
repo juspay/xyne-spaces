@@ -22,6 +22,8 @@ import * as Network from 'expo-network';
 import axios from 'axios';
 import { redactLogFields, redactLogString } from '@/src/observability/logging/redactLogFields';
 import { canIncludeEmailInRemoteLogs } from '@/src/observability/logging/remote/canIncludeEmailInRemoteLogs';
+import { RemoteLogDeliveryError } from '@/src/observability/logging/remote/RemoteLogDeliveryError';
+import { isPermanentRefusal } from '@/src/observability/logging/remote/retry/RemoteLogRetryPolicy';
 import type { NormalizedLogFields } from '@/src/observability/logging/types';
 import { currentAppState } from '@/src/utils/currentAppState';
 
@@ -770,7 +772,8 @@ class LoggerService {
     const flushPromise = this.sendLogsWithRetry(logsToPush)
       .then(() => true)
       .catch(error => {
-        console.error('[LotusLogger] Failed to push logs after all retries:', error);
+        console.error('[LotusLogger] Failed to push logs:', error);
+        if (isPermanentRefusal(error)) return false;
         this.logs.unshift(...logsToPush);
         if (this.logs.length > this.MAX_QUEUE_SIZE) {
           this.logs = this.logs.slice(-this.MAX_QUEUE_SIZE);
@@ -798,6 +801,7 @@ class LoggerService {
         return;
       } catch (error) {
         lastError = error;
+        if (isPermanentRefusal(error)) break;
         console.error(`[LotusLogger] Attempt ${attempt + 1} failed:`, error);
 
         if (attempt < this.maxRetries) {
@@ -830,10 +834,8 @@ class LoggerService {
       });
     } catch (error) {
       if (axios.isAxiosError(error)) {
-        const status = error.response?.status ?? 'unknown';
-        const body = error.response?.data;
-        const bodyText = typeof body === 'string' ? body : JSON.stringify(body ?? {});
-        throw new Error(`HTTP ${status}: ${bodyText}`);
+        if (error.response) throw new RemoteLogDeliveryError(error.response.status);
+        throw new Error(error.message);
       }
       throw error;
     }

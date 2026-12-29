@@ -52,6 +52,17 @@ export function isRetryableRemoteLogError(error: unknown): boolean {
   return false;
 }
 
+/** The server will never take this batch. A 401 is left out: signing in again can fix it. */
+export function isPermanentRefusal(error: unknown): boolean {
+  return (
+    error instanceof RemoteLogDeliveryError &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500 &&
+    error.statusCode !== 401 &&
+    !isRetryableRemoteLogError(error)
+  );
+}
+
 export function calculateRetryDelayMs(
   failedAttemptNumber: number,
   policy: RemoteLogRetryPolicy,
