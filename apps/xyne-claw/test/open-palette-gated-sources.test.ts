@@ -128,7 +128,8 @@ describe("read-only runs", () => {
 
   it.each([
     ["a scheduled run", { scheduled: true, artifactApp: false }, ["schedule-task"]],
-    ["an artifact app's run", { scheduled: false, artifactApp: true }, ["create-app", "publish-app", "read-app-file", "schedule-task"]],
+    // Disabled (Artifact apps): create-app, publish-app and read-app-file are not registered.
+    ["an artifact app's run", { scheduled: false, artifactApp: true }, ["schedule-task"]],
     ["any other run", { scheduled: false, artifactApp: false }, []],
   ])("%s starts nothing of its own kind", (_what, startedBy, gone) => {
     const all = load("all");

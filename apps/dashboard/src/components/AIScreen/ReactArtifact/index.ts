@@ -1,4 +1,6 @@
-export { ReactArtifactView } from './ReactArtifactView';
+// Disabled (Artifact apps)
+// export { ReactArtifactView } from './ReactArtifactView';
+export { ReactArtifactView } from './ReactArtifactDisabled';
 export { ReactArtifactDialog } from './ReactArtifactDialog';
 export { MessageReactArtifacts } from './MessageReactArtifacts';
 export { ArtifactRestoreNotice } from './ArtifactRestoreNotice';

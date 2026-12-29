@@ -152,9 +152,10 @@ register(researchAgent.reviewPullRequest);
 // other format these single-purpose tools never handled. The definitions stay
 // in the tree because agent-chat.ts still parses the SLIDE_JSON markers on
 // historical messages; only the registration is gone.
-register(reactArtifact.createReactArtifactTool);
-register(reactArtifact.readArtifactAppFileTool);
-register(reactArtifact.publishArtifactAppTool);
+// Disabled (Artifact apps): no agent builds, reads or publishes an app.
+// register(reactArtifact.createReactArtifactTool);
+// register(reactArtifact.readArtifactAppFileTool);
+// register(reactArtifact.publishArtifactAppTool);
 
 // Register create-html-report tool — renders a markdown report into a
 // standalone HTML file and attaches it, leaving a short summary inline in
