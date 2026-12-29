@@ -94,7 +94,6 @@ describe('queue registry', () => {
 
   it('names each per-row job by its row', () => {
     const expected: Array<[string, Record<string, unknown>, Parent]> = [
-      ['meet-bot-call', { action: 'auto-join', callId: 'room-1', workspaceId: 'ws1' }, { kind: 'call', id: 'room-1' }],
       ['meet-transcript-call', { action: 'save', callId: 'room-2', workspaceId: 'ws1' }, { kind: 'call', id: 'room-2' }],
       ['personalization-sync-user', { userId: 'u1', workspaceId: 'ws1' }, { kind: 'user', id: 'u1' }],
       ['gmail-poll-mailbox', { sourceId: 's1', workspaceId: 'ws1' }, { kind: 'source', id: 's1' }],

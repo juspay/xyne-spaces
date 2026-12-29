@@ -124,6 +124,27 @@ test("a page has nothing from outside the brain: no image, HTML or link out; cod
     assert.equal(page(body).filter((e) => /images|HTML|pages of the brain only/.test(e)).length > 0, true, body);
   }
   assert.deepEqual(page("Runs `<img src=x>` and `[a](https://b)` at 3 < 4\n```html\n<img src=x>\n```\nEnd"), []);
+  assert.deepEqual(page("```mermaid\nflowchart TD\n  A[Search] --> B[Vespa]\n```\nEnd"), []);
+  // Not code to a Markdown viewer, though it has backticks around it.
+  const image = "![x](https://evil.example)";
+  for (const body of ["\\` " + image + " \\`", "` " + image + " ``", "a `\n` " + image + " `", "```\n```js\n```\n" + image + "\n", "- a\n  ```\n" + image + "\n", "[a](\nhttps://evil.example)", "```mermaid\nflowchart TD\n  A@{ img: \"https://evil.example/a.png\" }\n```\n", "See [it]\n\n- [it]: https://evil.example\n", "<img\nsrc=x>"]) {
+    assert.notDeepEqual(page(body), [], body);
+  }
+});
+
+test("the header, link titles, tasks and generated sections have nothing from outside either", () => {
+  const image = "![x](https://evil.example)";
+  const page = (header, body = "") => parsePage("thing/vespa.md", `---\nslug: vespa\ntype: thing\nkind: tool\n${header}\n---\nText[^1]${body}\n\n[^1]: ${S1} · 2026-12-07\n`).errors;
+  const line = "Vespa is the search engine behind Spaces search and the index here";
+  assert.deepEqual(page(`title: Vespa\noneLiner: ${line}\naliases: [the engine]`), []);
+  for (const header of [`title: Vespa ${image}\noneLiner: ${line}`, `title: Vespa\noneLiner: ${line} ${image}`, `title: Vespa\noneLiner: ${line}\naliases: ["${image}"]`]) {
+    assert.match(page(header).join(), /no images/, header);
+  }
+  assert.match(page(`title: Vespa\noneLiner: ${line}`, " in [it][1]\n\n[1]: [[vespa|<b>x</b>]]").join(), /no HTML/);
+  assert.match(page(`title: Vespa\noneLiner: ${line}`, `\n\n<!-- generated: do not edit -->\n${image}\n<!-- /generated -->`).join(), /generated sections/);
+  const change = { op: "create", task: "Fix it", state: "requested", sourceId: S1, date: "2026-09-02", note: "asked" };
+  assert.throws(() => applyTaskChange("t_0123456789ab", null, { ...change, task: `Fix ${image}` }), /no images/);
+  assert.throws(() => applyTaskChange("t_0123456789ab", null, { ...change, note: "see [this](https://evil.example)" }), /pages of the brain only/);
 });
 
 test("only real days are dates", () => {

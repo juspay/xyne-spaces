@@ -1,8 +1,10 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { CallRingNotification, MeetingStatus, RecordingType, RingStatus } from '../../../enums.js';
+import { guestCallKeyBox, p256PublicKey } from '../credentials.js';
 import { recordingEmailContext, recordingSendEmail, recordingSharing } from '../recordings/index.js';
 import { callChatMessage } from '../chat/index.js';
+import { callExternalInvitees, callTargetUserIds } from '../schedule/index.js';
 
 // ── One call's actions (/calls/:callId/...) ──
 // The downloads (files) and the whiteboard (an upload) are in ../index.ts.
@@ -30,10 +32,10 @@ export const call = route('', {
           .refine((val) => val > Date.now(), 'startsAt must be in the future')
           .optional(),
         endsAt: z.number().optional(),
-        targetUserIds: z.array(z.string()).optional(),
+        targetUserIds: callTargetUserIds.optional(),
         channelId: z.string().optional(),
         callUpdatesChannel: z.string().optional(),
-        externalInvitees: z.array(z.string().email()).optional(),
+        externalInvitees: callExternalInvitees.optional(),
         notifyParticipantsByEmail: z.boolean().optional(),
         // null clears the pinned template (back to LLM selection).
         summaryTemplateId: z.string().trim().min(1).nullable().optional(),
@@ -284,6 +286,14 @@ export const call = route('', {
     path: '/:callId/remove-participant',
     params: callParams,
     body: z.object({ participantUserId: z.string().min(1) }),
+    response: done,
+  },
+  /** Whoever admits a lobby guest stores the call key locked to `guestPublicKey` (409 if the guest's key has changed). */
+  guestKeyBox: {
+    method: 'POST',
+    path: '/:callId/guest-key-box',
+    params: callParams,
+    body: z.object({ participantId: z.string().min(1), guestPublicKey: p256PublicKey, keyBox: guestCallKeyBox }),
     response: done,
   },
 });

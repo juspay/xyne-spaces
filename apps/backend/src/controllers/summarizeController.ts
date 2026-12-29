@@ -20,6 +20,10 @@ import type { Attachment } from '@/agents/llmClient';
 
 const EMAIL_SUMMARY_CACHE_TTL = 7 * 24 * 60 * 60; // 7 days in seconds
 const EMAIL_SUMMARY_CACHE_PREFIX = 'email-summary';
+/** The attachments of one email thread summary, in total, are read up to this size, newest email first. */
+const EMAIL_SUMMARY_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** convertToBase64 reads no file larger than this, so such a file takes nothing from the total. */
+const EMAIL_SUMMARY_MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /**
  * Controller for summarization using JAF agent
@@ -238,6 +242,18 @@ export class SummarizeController {
         attachmentsByEmailId.set(att.entityId, list);
       }
 
+      // The files the LLM reads. The rest are only listed in their email's text by type and size.
+      const readAttachmentIds = new Set<string>();
+      let attachmentBytes = 0;
+      for (const email of [...emails].reverse()) {
+        for (const att of attachmentsByEmailId.get(email.id) ?? []) {
+          if (att.size > EMAIL_SUMMARY_MAX_FILE_BYTES) continue;
+          if (attachmentBytes + att.size > EMAIL_SUMMARY_MAX_ATTACHMENT_BYTES) continue;
+          attachmentBytes += att.size;
+          readAttachmentIds.add(att.id);
+        }
+      }
+
       // Convert emails to ThreadMessage format; each email returns its own JAF attachments so
       // there is no shared mutable state across concurrent promises.
       const emailResults = await Promise.all(emails.map(async (email) => {
@@ -255,6 +271,8 @@ export class SummarizeController {
             const sizeStr = a.size >= 1024 * 1024
               ? `${(a.size / (1024 * 1024)).toFixed(1)} MB`
               : `${(a.size / 1024).toFixed(1)} KB`;
+
+            if (!readAttachmentIds.has(a.id)) return `  - attachment (${a.mimetype}, ${sizeStr})`;
 
             try {
               const base64Result = await convertToBase64(a);

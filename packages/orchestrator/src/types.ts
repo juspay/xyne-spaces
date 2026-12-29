@@ -52,6 +52,8 @@ export interface WriteItem {
   fields?: DocFields;
   /** update only: create the document if it is missing. */
   create?: boolean;
+  /** delete of a Brain document: whose it is. */
+  ownerId?: string;
   /** The scope token of the work that sent the item, passed on with every call the item's write makes. */
   scope?: string;
 }

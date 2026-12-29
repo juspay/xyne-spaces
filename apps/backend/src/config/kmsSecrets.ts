@@ -41,7 +41,8 @@ export const KMS_ENCRYPTED_KEYS = [
   'LITELLM_API_KEY',
   'LIVEKIT_API_KEY',
   'LIVEKIT_API_SECRET',
-  'MEET_BOT_API_KEY',
+  'LIVEKIT_WEBHOOK_API_KEY',
+  'LIVEKIT_WEBHOOK_API_SECRET',
   'META_APP_SECRET',
   'META_IG_APP_SECRET',
   'META_WEBHOOK_VERIFY_TOKEN',
@@ -79,7 +80,12 @@ export const KMS_ENCRYPTED_KEYS = [
  * Ciphertext this service only passes on: a key it may not use opens them, inside the encryption
  * service. Mounted beside the others, so left as they are here.
  */
-const PASSED_ON_SEALED: readonly string[] = ['LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'];
+const PASSED_ON_SEALED: readonly string[] = [
+  'LIVEKIT_API_KEY',
+  'LIVEKIT_API_SECRET',
+  'LIVEKIT_WEBHOOK_API_KEY',
+  'LIVEKIT_WEBHOOK_API_SECRET',
+];
 
 let decrypted: Record<string, string> | null = null;
 

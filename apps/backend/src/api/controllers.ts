@@ -40,7 +40,7 @@ export { clawListBoards } from '@/api/boards/claw/claw.controller';
 export { getBot, listBots } from '@/api/bots/bots.controller';
 export { cacConfig } from '@/api/cac-config/cac-config.controller';
 export { googleCallback, init, microsoftCallback } from '@/api/calendar/oauth/oauth.controller';
-export { calendarProvider, meetBot, meetTranscripts, sendMeetBot, sendMeetBotToLink, setMeetTranscripts, stopMeetBot, syncGoogle, syncMicrosoft } from '@/api/calendar/sync/sync.controller';
+export { calendarProvider, meetTranscripts, setMeetTranscripts, syncGoogle, syncMicrosoft } from '@/api/calendar/sync/sync.controller';
 export { disconnect, watchGoogle, watchMicrosoft, watchStatus } from '@/api/calendar/watch/watch.controller';
 
 export { canLinkBoards, channelMembers, checkDuplicate, connectedEmail, emailAlias, memberCounts, publishTargets, searchForMentions, shareAgentStatus, vespaParticipants } from '@/api/channels/channels.controller';
@@ -104,7 +104,7 @@ export { ttsSynthesize, ttsVoices } from '@/api/tts/tts.controller';
 export { listChannelAgents } from '@/api/xyne-ai/xyne-ai.controller';
 export { getFallbackConfig, setFallbackConfig, zeroPush, zeroPushFallback, zeroQuery, zeroQueryFallback } from '@/api/zero/zero.controller';
 export { attachmentController } from '@/controllers/attachmentController';
-export { clawAttachment, clawAttachments } from '@/api/attachments/claw/claw.controller';
+export { clawAttachment, clawAttachments, clawDownloadAttachment } from '@/api/attachments/claw/claw.controller';
 export { callAdminController } from '@/controllers/callAdminController';
 export { callBackgroundImage, uploadCallBackground } from '@/controllers/callBackgroundController';
 export { callController } from '@/controllers/callController';
@@ -155,7 +155,7 @@ export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.co
 export { clawChannelInfo, clawListChannels } from '@/api/channels/claw/claw.controller';
 export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket, clawListTickets, clawTicketRefs, clawGetTicket } from '@/api/tickets/claw/claw.controller';
 export { ticketCreate, ticketUpdate } from '@/api/tickets/tickets.controller';
-export { clawActivityProfile, clawAreaSearch, clawBrainBuildClaim, clawBrainBuildFinish, clawBrainBuildItem, clawBrainCallSource, clawBrainFileRead, clawBrainFolders, clawBrainPage, clawBrainPagesCheck, clawBrainPageVersions, clawBrainPageWrite, clawBrainSearch, clawBrainSource, clawBrainTaskId, clawBrainTaskSearch, clawBrainTaskVersions, clawBrainTaskWrite, clawBrainTitles, clawCorpusScan, clawEvidencePack, clawKbChunks, clawKbDocSearch, clawKbSearch, clawQueryIntent, clawSearch, clawVespaSchema, vespaBrainLink } from '@/api/vespa-search/claw/claw.controller';
+export { clawActivityProfile, clawAreaSearch, clawBrainBuildClaim, clawBrainBuildFinish, clawBrainBuildItem, clawBrainCallSource, clawBrainChatSource, clawBrainFileRead, clawBrainFolders, clawBrainPage, clawBrainPagesCheck, clawBrainPageVersions, clawBrainPageWrite, clawBrainSearch, clawBrainSource, clawBrainTaskId, clawBrainTaskSearch, clawBrainTaskVersions, clawBrainTaskWrite, clawBrainTitles, clawCorpusScan, clawEvidencePack, clawKbChunks, clawKbDocSearch, clawKbSearch, clawQueryIntent, clawSearch, clawVespaSchema, vespaBrainLink } from '@/api/vespa-search/claw/claw.controller';
 export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionItem } from '@/api/collections/claw/claw.controller';
 export {
   clawAgentCancel,
@@ -235,7 +235,7 @@ export { callChatMessages, callChatParticipants, sendCallChatMessage } from '@/a
 export { otherUserCallParticipants, otherUserScheduledCalls } from '@/api/calls/user/user.controller';
 export { declineCall, deleteCallRecording, endCallForAll, getCallChatHistory, getCallParticipants, getOrCreateNotesCanvas, hideCall, inviteUsers, listCallRecordings, muteAllParticipants, muteParticipant, processTranscript, renameCallRecording, sealedTranscript, startCallRecording, stopCallRecording, translateTranscript, updateCallLabels, updateMeetingStatus, updateRingStatus } from '@/api/calls/call/call.controller';
 export { cancelScheduledCall, updateScheduledCall } from '@/api/calls/call/scheduled.controller';
-export { removeCallParticipant, setHostControls, setTranscriptDisposition, setTranscriptionState } from '@/api/calls/call/host-controls.controller';
+export { removeCallParticipant, setGuestKeyBox, setHostControls, setTranscriptDisposition, setTranscriptionState } from '@/api/calls/call/host-controls.controller';
 export { meetCallback } from '@/api/meet/meet.controller';
 export { addCanvasLabels, canvasLabels, canvasLabelSuggestions, canvasMentions, createCanvas, removeCanvasLabels, uploadCanvasAttachment, saveCanvasVersionRoute, canvasVersionContent } from '@/api/canvas/canvas.controller';
 export { canvasMarkdownRead, canvasMarkdownUpdate } from '@/controllers/canvasController';
@@ -260,8 +260,9 @@ export { listFormFieldValues } from '@/api/form-field-values/form-field-values.c
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';
 export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
-export { multiPullRequestController } from '@/controllers/multiPullRequestController';
-export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentWebOrigin, clawAgentPersonBotNote, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
+// Disabled (unused route)
+// export { multiPullRequestController } from '@/controllers/multiPullRequestController';
+export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentWebOrigin, clawAgentPersonBotNote, clawAgentShareCollections, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
 export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
 export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';
 export { activateWorkflow, approveWorkflow, createTriggerDraft, createWorkflow, createWorkflowFolder, deactivateWorkflow, deleteTriggerDraft, deleteWorkflow, deleteWorkflowFolder, getWorkflow, getWorkflowFolder, listMyTriggerDrafts, listPendingWorkflows, listTriggerDrafts, listWorkflowFolders, listWorkflows, moveWorkflowsBatch, rejectWorkflow, runTriggerDraft, triggerWorkflowManually, updateTriggerDraft, updateWorkflow, updateWorkflowFolder, validateWorkflow, workflowCapabilities, workflowCounts, workflowLastRuns } from '@/api/workflows-v2/workflows.controller';

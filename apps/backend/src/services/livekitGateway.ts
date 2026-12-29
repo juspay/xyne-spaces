@@ -4,6 +4,7 @@ import { jsonMergeTemplate, type FieldFacts, type GatewayAnswerName } from '@xyn
 import { config } from '@/config/env';
 import { livekitRoomOf, sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
 import { answerFact, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import type { LivekitPair } from '@/services/encryption/livekitDirect';
 import type { LivekitOperation } from '@/services/encryption/types';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { runWithScopeParent } from '@/services/scopeContext';
@@ -29,19 +30,26 @@ type Raw = Record<string, unknown>;
 const SIGNING_TIMEOUT_MS = 5_000;
 const WEBHOOK_ATTEMPTS = 3;
 
-async function livekitAnswer(operation: LivekitOperation, workspaceId?: string): Promise<Raw> {
-  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS, ...(workspaceId ? { workspaceId } : {}) });
+async function livekitAnswer(operation: LivekitOperation, { pair, workspaceId }: { pair?: LivekitPair; workspaceId?: string } = {}): Promise<Raw> {
+  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS, pair, ...(workspaceId ? { workspaceId } : {}) });
   return rawOf(answer.body);
 }
 
-/**
- * A signed LiveKit token; its permissions are livekitToken's (@xyne/transform), not the caller's. `workspaceId`:
- * the call's workspace, for a caller with no request or workspace context (the meet bot's callbacks).
- */
-export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>, workspaceId?: string): Promise<string> {
-  const { token } = await livekitAnswer(operation, workspaceId);
+/** A signed LiveKit token; its permissions are livekitToken's (@xyne/transform), not the caller's. */
+export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
+  const { token } = await livekitAnswer(operation);
   if (typeof token !== 'string' || !token) throw new Error(`No ${operation.type} in the answer`);
   return token;
+}
+
+/**
+ * The pairs a webhook may be signed with: the webhooks' own when there is one, then the main pair. Both, so
+ * either can be changed without losing an event.
+ */
+function webhookPairs(): LivekitPair[] {
+  const { apiKey, apiSecret, webhookApiKey, webhookApiSecret } = config.livekit;
+  const main = { apiKey, apiSecret };
+  return webhookApiKey && webhookApiSecret ? [{ apiKey: webhookApiKey, apiSecret: webhookApiSecret }, main] : [main];
 }
 
 /**
@@ -51,13 +59,22 @@ export async function gatewayToken(operation: Extract<LivekitOperation, { type: 
  * is asked for that call.
  */
 export async function gatewayVerifiesWebhook(body: Buffer, token: string, call: { room: string; workspaceId: string }): Promise<boolean> {
+  for (const pair of webhookPairs()) {
+    const signed = await signedBodyHash(token, pair, call);
+    if (signed !== null) return signed === createHash('sha256').update(body).digest('base64');
+  }
+  return false;
+}
+
+/** The body hash LiveKit signed in this webhook token with `pair`; null when it was not signed with it. */
+async function signedBodyHash(token: string, pair: LivekitPair, call: { room: string; workspaceId: string }): Promise<string | null> {
   for (let attempt = 1; ; attempt++) {
     try {
       const { signedBodySha256 } = await runWithScopeParent({ kind: 'call', id: call.room }, () =>
-        livekitAnswer({ type: 'verify-webhook', token }, call.workspaceId));
-      if (signedBodySha256 === null) return false;
+        livekitAnswer({ type: 'verify-webhook', token }, { pair, workspaceId: call.workspaceId }));
+      if (signedBodySha256 === null) return null;
       if (typeof signedBodySha256 !== 'string' || !signedBodySha256) throw new Error('No webhook check in the answer');
-      return signedBodySha256 === createHash('sha256').update(body).digest('base64');
+      return signedBodySha256;
     } catch (error) {
       if (attempt === WEBHOOK_ATTEMPTS) throw error;
       await new Promise((resolve) => setTimeout(resolve, attempt * 200));

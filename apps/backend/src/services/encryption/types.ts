@@ -406,7 +406,7 @@ export type TransitCaller = {
    * vespaGateway.twins for the twins it seals back), or the workflow worker (its sealed writes
    * only: `transformRequest` with the workflow.seal rule). Its pinned key is used instead of a login's.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway' | 'workflow'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'claw' | 'vespa-gateway' | 'workflow'; version: number };
   /**
    * The answer is for another login than the request's user, e.g. a websocket push to one socket's
    * login: it goes in the scope token signed for the call (`wsa`), never in the body.

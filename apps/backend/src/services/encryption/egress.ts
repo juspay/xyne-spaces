@@ -17,7 +17,7 @@
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { isKmsEnabled } from '@/config/kmsSecrets';
-import { livekitDirect, livekitOrigin } from '@/services/encryption/livekitDirect';
+import { livekitDirect, livekitOrigin, type LivekitPair } from '@/services/encryption/livekitDirect';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import { runWithScopeParent } from '@/services/scopeContext';
 import type { LivekitOperation, SealEventInput, SealEventTarget } from '@/services/encryption/types';
@@ -213,7 +213,7 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
 }
 
 /**
- * A LiveKit operation, done with our LiveKit API key pair. An `api` call's answer comes back as
+ * A LiveKit operation, done with our LiveKit API key pair (or `pair`: the webhooks' own). An `api` call's answer comes back as
  * sendExternal's; any other's is a LivekitAnswer.
  *
  * - Gateway on: the encryption service opens the pair, which this process holds only as ciphertext, and
@@ -225,25 +225,25 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
  */
 export async function sendLivekit(
   operation: LivekitOperation,
-  { body, workspaceId, timeoutMs }: { body?: unknown; workspaceId?: string; timeoutMs: number },
+  { body, workspaceId, timeoutMs, pair = config.livekit }: { body?: unknown; workspaceId?: string; timeoutMs: number; pair?: LivekitPair },
 ): Promise<ExternalResponse> {
   const name = operation.type === 'api' ? `livekit.${operation.service}.${operation.method}` : `livekit.${operation.type}`;
   const viaGateway = isEgressGatewayOn();
   let ok = false;
   try {
-    if (!config.livekit.apiKey || !config.livekit.apiSecret) throw new Error('LiveKit needs LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
+    if (!pair.apiKey || !pair.apiSecret) throw new Error('LiveKit needs LIVEKIT_API_KEY and LIVEKIT_API_SECRET');
     if (!viaGateway && config.enc.enableDbEncryption) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when encryption is on');
     // Under KMS the pair is left as ciphertext (kmsSecrets.ts), so signing with it would only get 401s.
     if (!viaGateway && isKmsEnabled()) throw new Error('LiveKit needs TRANSIT_PROXY_EGRESS_URL when SECRETS_KMS_KEY_NAME is set: the key pair is KMS ciphertext');
     const signal = AbortSignal.timeout(timeoutMs);
     if (!viaGateway) {
-      const answer = await livekitDirect(operation, externalBody(body ?? {}), signal);
+      const answer = await livekitDirect(operation, externalBody(body ?? {}), signal, pair);
       ok = answer.status < 400;
       return { ...answer, viaGateway: false };
     }
     const event: SealEventInput = {
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
-      target: { type: 'livekit', url: livekitOrigin(), apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, operation },
+      target: { type: 'livekit', url: livekitOrigin(), apiKey: pair.apiKey, apiSecret: pair.apiSecret, operation },
       body: externalBody(body ?? {}),
       ...(workspaceId ? { workspaceId } : {}),
     };

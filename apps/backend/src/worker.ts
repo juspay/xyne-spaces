@@ -205,13 +205,8 @@ class WorkerService {
       // const { scheduledMessageQueue } = await import('@/queues/scheduledMessageQueue');
       // await scheduledMessageQueue.initialize();
 
-      // Opted-in people's Google Meet transcripts: from Xyne Automatic, the Meet bot, when it
-      // is configured (MEET_BOT_URL); else from Meet's own transcripts. Per-call jobs run here.
-      if (appConfig.meetBot.enabled) {
-        logger.info('Starting Meet bot call worker...');
-        const { meetBotQueue } = await import('@/queues/meetBotQueue');
-        meetBotQueue.startProcessing();
-      } else if (appConfig.meetTranscripts.enabled) {
+      // Opted-in people's Google Meet transcripts, from Meet's own transcripts. Per-call jobs run here.
+      if (appConfig.meetTranscripts.enabled) {
         logger.info('Starting Meet transcript call worker...');
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
         meetTranscriptQueue.startProcessing();
@@ -491,10 +486,7 @@ class WorkerService {
 
       await gmailPollWorker.shutdown();
 
-      if (appConfig.meetBot.enabled) {
-        const { meetBotQueue } = await import('@/queues/meetBotQueue');
-        await meetBotQueue.close();
-      } else if (appConfig.meetTranscripts.enabled) {
+      if (appConfig.meetTranscripts.enabled) {
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
         await meetTranscriptQueue.close();
       }

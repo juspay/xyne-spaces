@@ -13,14 +13,20 @@ export interface LivekitDirectAnswer {
   body: unknown;
 }
 
+/** A LiveKit API key pair, as this process holds it: plain, or KMS ciphertext. */
+export interface LivekitPair {
+  apiKey: string;
+  apiSecret: string;
+}
+
 /** Where LiveKit's API is: ws:// and wss:// are its signalling URLs, the API is at the same host over http(s). */
 export function livekitOrigin(): string {
   return config.livekit.url.replace(/^ws/, 'http').replace(/\/+$/, '');
 }
 
 /** Does the operation; `body` is an `api` call's JSON. */
-export async function livekitDirect(operation: LivekitOperation, body: string, signal: AbortSignal): Promise<LivekitDirectAnswer> {
-  const pair = { apiKey: config.livekit.apiKey, apiSecret: config.livekit.apiSecret, now: Math.floor(Date.now() / 1000) };
+export async function livekitDirect(operation: LivekitOperation, body: string, signal: AbortSignal, { apiKey, apiSecret }: LivekitPair): Promise<LivekitDirectAnswer> {
+  const pair = { apiKey, apiSecret, now: Math.floor(Date.now() / 1000) };
   if (operation.type === 'verify-webhook') return { status: 200, body: { signedBodySha256: livekitWebhook(operation.token, pair) } satisfies LivekitAnswer };
   const { token, path } = livekitToken(operation, body, pair);
   return path === undefined ? { status: 200, body: { token } satisfies LivekitAnswer } : callApi(path, token, body, signal);

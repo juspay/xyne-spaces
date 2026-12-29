@@ -25,7 +25,6 @@ import {
 } from '@/services/googleCalendarApi';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { classifyAndTagThread } from '@/services/messageClassification';
-import { meetBotService, type MeetBotJob } from '@/services/meetBotService';
 import { personalizationSyncWorker } from '@/workers/personalizationSyncWorker';
 import {
   fetchAllMicrosoftEventsForBaseline,
@@ -822,20 +821,6 @@ export function syncPersonalizationOfUserInWorkspace(userId: string, workspaceId
     'personalization-sync',
     workspaceId,
     async () => await personalizationSyncWorker.syncUser(userId),
-  );
-}
-
-/**
- * Moved from queues/meetBotQueue.ts. One job of the meet bot's pass (auto-join a meet, finish a
- * lost or closed carrier), in the workspace of the Call it is for.
- */
-export function runMeetBotJobInWorkspace(job: MeetBotJob): Promise<void> {
-  return asService(
-    ['Call', 'CallParticipant', 'User', 'UserPreference'],
-    "meet bot: one call's auto-join or lost-bot sweep, in the call's workspace",
-    'meet-bot-queue',
-    job.workspaceId,
-    async () => await meetBotService.runJob(job),
   );
 }
 

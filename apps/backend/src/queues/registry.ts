@@ -57,7 +57,6 @@ const PER_PARENT: ReadonlyArray<QueueDef<JobData>> = [
   byField('transcript-ready', 'call', 'callId'),
   byField('call-calendar-push', 'call', 'callExternalId'),
   // The Meet bot's and Meet transcripts' per-call jobs.
-  byField('meet-bot-call', 'call', 'callId'),
   byField('meet-transcript-call', 'call', 'callId'),
   byField('recording-stitch', 'recording', 'recordingId'),
   byField('call-transcription', 'email', 'emailId'),
