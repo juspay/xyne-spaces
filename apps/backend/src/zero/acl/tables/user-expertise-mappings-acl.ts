@@ -17,8 +17,16 @@ export class UserExpertiseMappingsACL extends BaseACL<'user_expertise_mappings'>
     }
   }
 
+  private async verifyBoardInWorkspace(boardId: string, tx: Transaction<Schema>): Promise<void> {
+    const board = await tx.run(zql.boards.where('id', boardId).where('workspaceId', this.ctx.workspaceId).one());
+    if (!board) {
+      throw new MutationACLError('User expertise mapping failed: board not found in this workspace', 'user_expertise_mappings');
+    }
+  }
+
   async canInsert(args: InsertValue<TableSchema<'user_expertise_mappings'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyUserGroupInWorkspace(args.userGroupId, tx);
+    await this.verifyBoardInWorkspace(args.boardId, tx);
     // Check if user is a group member
     const membership = await tx.run(
       zql.user_group_mappings
@@ -123,6 +131,7 @@ export class UserExpertiseMappingsACL extends BaseACL<'user_expertise_mappings'>
       throw new MutationACLError('User expertise mapping upsert failed: you can only modify your own expertise unless you have ADMIN access to USER-GROUPS', 'user_expertise_mappings');
     }
     const existing = await tx.run(zql.user_expertise_mappings.where('id', args.id).one());
+    if (args.boardId !== existing?.boardId) await this.verifyBoardInWorkspace(args.boardId, tx);
     if (existing) {
       await this.verifyUserGroupInWorkspace(existing.userGroupId, tx);
     }

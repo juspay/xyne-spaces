@@ -45,8 +45,17 @@ export class TicketStageEtaACL extends BaseACL<'ticket_stage_eta'> {
     }
   }
 
+  private async verifyStageInWorkspace(stageId: string | undefined, tx: Transaction<Schema>): Promise<void> {
+    if (stageId === undefined) return;
+    const stage = await tx.run(zql.stages.where('id', stageId).one());
+    if (!stage || stage.workspaceId !== this.ctx.workspaceId) {
+      throw new MutationACLError('Ticket stage ETA failed: stage not found in this workspace', 'ticket_stage_eta');
+    }
+  }
+
   async canInsert(args: InsertValue<TableSchema<'ticket_stage_eta'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyTicketInWorkspace(args.ticketId, tx);
+    await this.verifyStageInWorkspace(args.stageId, tx);
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'ticket_stage_eta'>>, tx: Transaction<Schema>): Promise<void> {
@@ -55,6 +64,7 @@ export class TicketStageEtaACL extends BaseACL<'ticket_stage_eta'> {
       throw new MutationACLError('Ticket stage ETA update failed: record does not exist', 'ticket_stage_eta');
     }
     await this.verifyTicketInWorkspace(eta.ticketId, tx);
+    await this.verifyStageInWorkspace(args.stageId, tx);
   }
 
   async canDelete(args: DeleteID<TableSchema<'ticket_stage_eta'>>, tx: Transaction<Schema>): Promise<void> {
@@ -66,5 +76,6 @@ export class TicketStageEtaACL extends BaseACL<'ticket_stage_eta'> {
 
   async canUpsert(args: UpsertValue<TableSchema<'ticket_stage_eta'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyTicketInWorkspace(args.ticketId, tx);
+    await this.verifyStageInWorkspace(args.stageId, tx);
   }
 }

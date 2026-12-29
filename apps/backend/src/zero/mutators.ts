@@ -725,16 +725,30 @@ async function assertGuestMentionsWithin(
   }
 }
 
+/** The mentioned users and the mentioned groups' members. Ids of another workspace are left out. */
 async function resolveMentionParticipantUserIds(
   tx: AnyTransaction,
+  workspaceId: string,
   mentionedUserIds: string[],
   mentionedGroupIds: string[],
 ): Promise<string[]> {
-  const resolvedUserIds = new Set(mentionedUserIds);
+  const resolvedUserIds = new Set<string>();
+
+  if (mentionedUserIds.length > 0) {
+    const users = await tx.run(
+      zql.users.where('workspaceId', workspaceId).where(({ cmp }) => cmp('id', 'IN', mentionedUserIds)),
+    );
+
+    for (const user of users) {
+      resolvedUserIds.add(user.id);
+    }
+  }
 
   if (mentionedGroupIds.length > 0) {
     const mappings = await tx.run(
-      zql.user_group_mappings.where(({ cmp }) => cmp('userGroupId', 'IN', mentionedGroupIds)),
+      zql.user_group_mappings
+        .where('workspaceId', workspaceId)
+        .where(({ cmp }) => cmp('userGroupId', 'IN', mentionedGroupIds)),
     );
 
     for (const mapping of mappings) {
@@ -1064,7 +1078,7 @@ async function createNonParticipantSystemMessages(
     // Fetch group members for all mentioned groups
     const groupMemberIds: string[] = [];
     for (const groupId of mentionedGroupIds) {
-      const mappings = await tx.run(zql.user_group_mappings.where('userGroupId', groupId));
+      const mappings = await tx.run(zql.user_group_mappings.where('workspaceId', workspaceId).where('userGroupId', groupId));
       const memberIds = mappings.map(m => m.userId);
       groupMemberIds.push(...memberIds);
       logger.info(`👥 [NON-PARTICIPANT] Group ${groupId} has ${memberIds.length} members`);
@@ -1084,7 +1098,7 @@ async function createNonParticipantSystemMessages(
 
       if (!participant) {
         // User is not a participant - get their name
-        const user = await tx.run(zql.users.where('id', userId).one());
+        const user = await tx.run(zql.users.where('id', userId).where('workspaceId', workspaceId).one());
         if (user) {
           nonParticipants.push({
             userId: user.id,
@@ -2354,7 +2368,7 @@ export function createMutators(
           );
           if (releaseBoard) {
             throw new Error(
-              `"${releaseBoard.name}" is a release board; it is linked through its SDLC hub's release config`,
+              "Release boards can't be linked here; they are linked through their SDLC hub's release config",
             );
           }
           const existing = await tx.run(zql.channel_board_mappings.where('channelId', channelId));
@@ -3155,6 +3169,7 @@ export function createMutators(
           logger.info('[MENTION]:', mentions.userIds.length, mentions.groupIds.length, messageId);
           const mentionParticipantUserIds = await resolveMentionParticipantUserIds(
             tx,
+            authData.workspaceId,
             mentions.userIds,
             mentions.groupIds,
           );
@@ -3301,6 +3316,10 @@ export function createMutators(
           const originalConversation = await tx.run(
             zql.conversations.where('conversationId', originalMessage.conversationId).one()
           );
+
+          if (!originalConversation) {
+            throw new Error('Original message not found');
+          }
 
           // Verify user is a participant of the origin channel (where the message is being forwarded from)
           if (originalConversation?.channelId) {
@@ -4010,6 +4029,7 @@ export function createMutators(
           const mentions = { userIds: facts.spanMentionUserIds, groupIds: facts.spanMentionGroupIds };
           const mentionParticipantUserIds = await resolveMentionParticipantUserIds(
             tx,
+            authData.workspaceId,
             mentions.userIds,
             mentions.groupIds,
           );
@@ -4193,6 +4213,7 @@ export function createMutators(
           if (newlyMentionedUsers.length > 0 || newlyMentionedGroups.length > 0) {
             const mentionParticipantUserIds = await resolveMentionParticipantUserIds(
               tx,
+              authData.workspaceId,
               newlyMentionedUsers,
               newlyMentionedGroups,
             );

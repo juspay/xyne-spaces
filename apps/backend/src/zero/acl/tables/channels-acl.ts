@@ -46,6 +46,13 @@ export class ChannelsACL extends BaseACL<'channels'> {
 
     await this.verifyChannelInWorkspace(args.id, tx);
 
+    if (args.projectId && args.projectId !== channel.projectId) {
+      const project = await tx.run(zql.projects.where('id', args.projectId).one());
+      if (!project || project.workspaceId !== this.ctx.workspaceId) {
+        throw new MutationACLError('Channel update failed: project not found in workspace', 'channels');
+      }
+    }
+
     const currentUserParticipantData = await tx.run(zql.channel_participants
       .where('channelId', args.id)
       .where('userId', this.ctx.userID)

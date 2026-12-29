@@ -57,6 +57,13 @@ export class BoardAcl extends BaseACL<'boards'> {
             throw new MutationACLError('Board update failed: workspace ID mismatch', 'boards');
         }
 
+        if (args.projectId && args.projectId !== board.projectId) {
+            const project = await tx.run(zql.projects.where('id', args.projectId).one());
+            if (!project || project.workspaceId !== this.ctx.workspaceId) {
+                throw new MutationACLError('Board update failed: project workspace mismatch', 'boards');
+            }
+        }
+
         // Allow if user is the creator
         if (board.createdBy === this.ctx.userID) {
             return;

@@ -333,7 +333,8 @@ export class App {
     await watchRenewalQueue.initialize();
 
     logger.info('Initializing warm user registry queue...');
-    await warmUserRegistryQueue.initialize();
+    // Off: nothing reads the cached name list.
+    // await warmUserRegistryQueue.initialize();
 
     // Initialize Superposition client early to fail fast if misconfigured
     logger.info('Initializing Superposition client...');

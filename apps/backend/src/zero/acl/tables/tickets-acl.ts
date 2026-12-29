@@ -59,9 +59,19 @@ export class TicketACl extends BaseACL<'tickets'> {
         }
     }
 
+    private async verifyBoardInWorkspace(boardId: string, tx: Transaction<Schema>): Promise<void> {
+        const board = await tx.run(zql.boards.where('id', boardId).one());
+        if (!board || board.workspaceId !== this.ctx.workspaceId) {
+            throw new MutationACLError('Ticket board not found in this workspace', 'tickets');
+        }
+    }
+
     async canInsert(args: InsertValue<TableSchema<'tickets'>>, tx: Transaction<Schema>): Promise<void> {
         if (args.workspaceId !== this.ctx.workspaceId) {
             throw new MutationACLError('Ticket not found in this workspace', 'tickets');
+        }
+        if (args.boardId) {
+            await this.verifyBoardInWorkspace(args.boardId, tx);
         }
 
         const channel = await tx.run(zql.channels.where('id', args.channelId).one());
@@ -108,7 +118,9 @@ export class TicketACl extends BaseACL<'tickets'> {
         if (args.userGroupId && args.userGroupId !== ticket.userGroupId) {
             await getUserGroupInWorkspaceOrThrow(args.userGroupId, this.ctx.workspaceId, tx);
         }
-        if (this.ctx.role === 'GUEST') return;
+        if (args.boardId && args.boardId !== ticket.boardId) {
+            await this.verifyBoardInWorkspace(args.boardId, tx);
+        }
 
         // The assignee must be an active (non-left) user of this workspace.
         if (args.assignedTo) {

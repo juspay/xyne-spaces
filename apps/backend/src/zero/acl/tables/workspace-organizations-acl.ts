@@ -13,6 +13,23 @@ import { zql } from '../../queries';
  */
 export class WorkspaceOrganizationsACL extends BaseACL<'workspace_organizations'> {
 
+  private async verifyRunsOrg(orgId: string, tx: Transaction<Schema>): Promise<void> {
+    // The caller must run the org being linked: an active ADMIN/OWNER member of it, or its
+    // creator (org.create links the new org before its membership row exists).
+    const membership = await tx.run(
+      zql.org_members
+        .where('memberId', this.ctx.memberId)
+        .where('orgId', orgId)
+        .where('leftAt', 'IS', null)
+        .one()
+    );
+    if (membership && (membership.role === OrgRole.ADMIN || membership.role === OrgRole.OWNER)) return;
+    const org = await tx.run(zql.organizations.where('orgId', orgId).one());
+    if (!org || org.createdBy !== this.ctx.userID) {
+      throw new MutationACLError('Workspace organization link failed: only an admin or owner of the organization can link it', 'workspace_organizations');
+    }
+  }
+
   async canInsert(args: InsertValue<TableSchema<'workspace_organizations'>>, tx: Transaction<Schema>): Promise<void> {
     if (this.ctx.role === WorkspaceRole.COMMUNITY_MEMBER) {
       throw new MutationACLError('Workspace organization insert failed: community members cannot link workspaces to organizations', 'workspace_organizations');
@@ -28,23 +45,10 @@ export class WorkspaceOrganizationsACL extends BaseACL<'workspace_organizations'
       throw new MutationACLError('Workspace organization insert failed: workspace ID mismatch', 'workspace_organizations');
     }
 
-    // The caller must run the org being linked: an active ADMIN/OWNER member of it, or its
-    // creator (org.create links the new org before its membership row exists).
-    const membership = await tx.run(
-      zql.org_members
-        .where('memberId', this.ctx.memberId)
-        .where('orgId', args.orgId)
-        .where('leftAt', 'IS', null)
-        .one()
-    );
-    if (membership && (membership.role === OrgRole.ADMIN || membership.role === OrgRole.OWNER)) return;
-    const org = await tx.run(zql.organizations.where('orgId', args.orgId).one());
-    if (!org || org.createdBy !== this.ctx.userID) {
-      throw new MutationACLError('Workspace organization insert failed: only an admin or owner of the organization can link it', 'workspace_organizations');
-    }
+    await this.verifyRunsOrg(args.orgId, tx);
   }
 
-  async canUpdate(args: UpdateValue<TableSchema<'workspace_organizations'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canUpdate(args: UpdateValue<TableSchema<'workspace_organizations'>>, tx: Transaction<Schema>): Promise<void> {
     if (this.ctx.role === WorkspaceRole.COMMUNITY_MEMBER) {
       throw new MutationACLError('Workspace organization update failed: community members cannot modify workspace organization links', 'workspace_organizations');
     }
@@ -52,10 +56,11 @@ export class WorkspaceOrganizationsACL extends BaseACL<'workspace_organizations'
     // Verify user has ADMIN or OWNER role (uses ctx.role, no DB query)
     verifyWorkspaceAdminOrOwnerFromContext(this.ctx, 'workspace_organizations');
 
-    // Security check: workspaceId must match context
-    if (this.ctx.workspaceId && this.ctx.workspaceId !== args.workspaceId) {
+    // The caller sends only the id, so the workspace is read from the stored row.
+    const link = await tx.run(zql.workspace_organizations.where('id', args.id).one());
+    if (!link || link.workspaceId !== this.ctx.workspaceId) {
       throw new MutationACLError(
-        'Workspace organization update failed: workspace ID mismatch',
+        'Workspace organization update failed: link not found in this workspace',
         'workspace_organizations'
       );
     }
@@ -67,6 +72,9 @@ export class WorkspaceOrganizationsACL extends BaseACL<'workspace_organizations'
         'workspace_organizations'
       );
     }
+
+    // Linking a removed organization again needs the same rights as linking it the first time.
+    if (args.leftAt === null) await this.verifyRunsOrg(link.orgId, tx);
   }
 
   async canDelete(_args: DeleteID<TableSchema<'workspace_organizations'>>, _tx: Transaction<Schema>): Promise<void> {
