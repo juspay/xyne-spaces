@@ -237,7 +237,8 @@ const CODE_OR_IMAGE =
  * character, so only our own emoji files stay images. Must run last, on the text being rendered.
  */
 export const linkRemoteImages = (markdown: string): string => {
-  if (!markdown.includes('![')) return markdown;
+  // An image needs a `](` or a `]:`. Without either, `![` is text, such as Rust's `vec![0; 4]`.
+  if (!markdown.includes('![') || !/\](?:\(|:)/.test(markdown)) return markdown;
   return markdown.replace(
     CODE_OR_IMAGE,
     (token: string, _ticks: string, alt?: string, url?: string) =>
