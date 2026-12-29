@@ -61,6 +61,11 @@ describe("limitKnowledgeScope", () => {
     expect(limitKnowledgeScope({ kbScope: "USER", grants: [] }, limit())).toEqual({ kbScope: "COLLECTIONS", grants: [] });
   });
 
+  it("gives an all-knowledge agent none of the grants it still stores, even ones the limit lists", () => {
+    // Kept for when the agent is switched back to collections: not in use, so its bot reads none of them.
+    expect(limitKnowledgeScope({ kbScope: "USER", grants }, limit({ collections: ["a", "b"] }))).toEqual({ kbScope: "COLLECTIONS", grants: [] });
+  });
+
   it("changes nothing for a run with no limit", () => {
     expect(limitKnowledgeScope({ kbScope: "USER", grants }, undefined)).toEqual({ kbScope: "USER", grants });
   });

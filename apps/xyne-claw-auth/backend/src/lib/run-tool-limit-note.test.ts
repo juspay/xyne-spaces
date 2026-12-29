@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = new Map<string, string>();
-const redis = vi.hoisted(() => ({ down: false }));
+const redis = vi.hoisted(() => ({ down: false, beforeSet: undefined as (() => void) | undefined }));
 const rows = vi.hoisted(() => ({ byId: new Map<string, { metadata: unknown }>(), reads: 0, down: false }));
 vi.mock("../db.js", () => ({
   prisma: {
@@ -23,7 +23,13 @@ vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
-      set: async (key: string, value: string) => void store.set(key, value),
+      set: async (key: string, value: string, ...flags: unknown[]) => {
+        if (flags.includes("NX") && store.has(key)) return null;
+        redis.beforeSet?.();
+        if (flags.includes("NX") && store.has(key)) return null;
+        store.set(key, value);
+        return "OK";
+      },
       get: async (key: string) => {
         if (redis.down) throw new Error("redis down");
         return store.get(key) ?? null;
@@ -40,6 +46,7 @@ describe("runToolLimitFor", () => {
   beforeEach(() => {
     store.clear();
     redis.down = false;
+    redis.beforeSet = undefined;
     rows.byId.clear();
     rows.reads = 0;
     rows.down = false;
@@ -86,6 +93,20 @@ describe("runToolLimitFor", () => {
     await recordRunToolLimit("run-2", limit);
     rows.byId.set("run-3", rows.byId.get("run-2")!);
     await expect(runToolLimitFor("run-3")).rejects.toThrow(/cannot be read/);
+  });
+
+  it("never replaces a limit noted meanwhile with \"no limit\"", async () => {
+    // An unlimited run's call finds no note and a row with no limit; before it notes that, a limited
+    // run of the same session starts and notes its limit.
+    rows.byId.set("run-1", { metadata: null });
+    let raced = false;
+    redis.beforeSet = () => {
+      if (raced) return;
+      raced = true;
+      store.set("sealed:run-tool-limit:run-1", "limit-noted-meanwhile");
+    };
+    await runToolLimitFor("run-1");
+    expect(store.get("sealed:run-tool-limit:run-1")).toBe("limit-noted-meanwhile");
   });
 
   it("has no row to keep a limit on for a session that has none", async () => {

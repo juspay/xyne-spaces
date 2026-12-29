@@ -1404,7 +1404,7 @@ export async function listSessionMcpTools(run: { userId: string; sessionId: stri
     // counts grants, not which ones: a listed collection the agent lacks still lists the tools, and
     // the dispatch (in-process-dispatch.ts, limitKnowledgeScope) then refuses the search.
     const limit = await runToolLimitFor(run.sessionId);
-    const limitAllowsKnowledge = !limit || (isUserScoped && limit.allKnowledge) || (kbCount > 0 && limit.collections.length > 0);
+    const limitAllowsKnowledge = !limit || (isUserScoped ? limit.allKnowledge : kbCount > 0 && limit.collections.length > 0);
     if ((isUserScoped || kbCount > 0) && limitAllowsKnowledge) {
       data.push({
         serverType: KNOWLEDGE_BASE_SERVER_TYPE,

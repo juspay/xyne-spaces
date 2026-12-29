@@ -67,7 +67,9 @@ async function limitFromRow(sessionId: string): Promise<RunToolLimit | undefined
   if (!row) return undefined;
   const sealed = isRecord(row.metadata) ? row.metadata[ROW_KEY] : undefined;
   if (sealed === undefined) {
-    await redisService.getConnection().set(key, signNote(key, NO_LIMIT), "EX", RUN_TOOL_LIMIT_TTL_SECONDS);
+    // Only where there is still no note (NX): a limit noted meanwhile, by a limited run starting
+    // in this session, is never replaced by "no limit".
+    await redisService.getConnection().set(key, signNote(key, NO_LIMIT), "EX", RUN_TOOL_LIMIT_TTL_SECONDS, "NX");
     return undefined;
   }
   const limit = readableLimit(sessionId, typeof sealed === "string" ? readNote<unknown>(key, sealed) : null);

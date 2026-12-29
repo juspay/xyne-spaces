@@ -110,14 +110,17 @@ export function runToolLimitAllows(limit: RunToolLimit | undefined, list: (typeo
 }
 
 /**
- * A run's knowledge scope under its limit: `USER` only when the limit allows all knowledge;
- * otherwise only the agent's collection grants the limit lists (none when it lists none).
+ * A run's knowledge scope under its limit. An agent that reads as whoever it runs as (`USER`) keeps
+ * that only when the limit allows all knowledge, and otherwise reads nothing: the collection grants
+ * such an agent still stores are not in use (they are kept for when it is switched back), so a limit
+ * that lists one must not have its bot read it for someone who cannot. An agent of collections keeps
+ * the grants the limit lists (none when it lists none).
  */
 export function limitKnowledgeScope<G extends { collectionId: string }>(
   scope: { kbScope: string; grants: G[] },
   limit: RunToolLimit | undefined,
 ): { kbScope: string; grants: G[] } {
   if (!limit) return scope;
-  if (scope.kbScope === "USER" && limit.allKnowledge) return scope;
+  if (scope.kbScope === "USER") return limit.allKnowledge ? scope : { kbScope: "COLLECTIONS", grants: [] };
   return { kbScope: "COLLECTIONS", grants: scope.grants.filter((grant) => limit.collections.includes(grant.collectionId)) };
 }
