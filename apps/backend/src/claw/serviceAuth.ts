@@ -74,6 +74,8 @@ function requestPath(req: Request): string {
   return (req.originalUrl || req.url || '').split('?')[0] ?? '';
 }
 
+const queryHash = (query: string): string => createHash('sha256').update(query).digest('hex');
+
 function unverifiedIssuer(raw: string): string | undefined {
   try {
     const payload = JSON.parse(Buffer.from(raw.split('.')[1] ?? '', 'base64url').toString('utf8')) as { iss?: unknown };
@@ -88,14 +90,15 @@ type AssertionResult = { ok: true; iss: ServiceName; kid: string; jti: string } 
 /**
  * Checks a request's service assertion: one of `allow` signed it, for this method and path, once.
  * `singleUse: false` makes no Redis claim, for a read-only route that is called often. `body`: the
- * request body's exact bytes, which the assertion's `bh` must then name.
+ * request body's exact bytes, which the assertion's `bh` must then name. `query`: the request's raw query
+ * string, which the assertion's `qh` must name when the caller signed one (not every caller does).
  */
 export async function verifyServiceAssertion(
   header: string | string[] | undefined,
   method: string,
   path: string,
   allow: ServiceName[],
-  { singleUse = true, body }: { singleUse?: boolean; body?: Uint8Array } = {}
+  { singleUse = true, body, query }: { singleUse?: boolean; body?: Uint8Array; query?: string } = {}
 ): Promise<AssertionResult> {
   const raw = (Array.isArray(header) ? header[0] : header) ?? '';
   // The issuer picks which key set to verify with; it is then checked as a signed claim.
@@ -117,7 +120,8 @@ export async function verifyServiceAssertion(
   }
   const { header: h, payload } = result;
   const jti = typeof payload.jti === 'string' ? payload.jti : '';
-  if (!jti || payload.htm !== method || payload.htu !== path || (body !== undefined && payload.bh !== bodyHash(body))) {
+  const otherQuery = query !== undefined && payload.qh !== undefined && payload.qh !== queryHash(query);
+  if (!jti || payload.htm !== method || payload.htu !== path || otherQuery || (body !== undefined && payload.bh !== bodyHash(body))) {
     logger.warn('[ServiceAuth] assertion not bound to this request', { iss, method, path });
     return { ok: false, status: 401 };
   }
@@ -141,7 +145,9 @@ export async function verifyServiceAssertion(
 /** Only the listed services may call this route. Sets req.clawService. */
 export function authenticateService(...allow: ServiceName[]) {
   return async function authenticateServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const result = await verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], req.method, requestPath(req), allow);
+    const result = await verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], req.method, requestPath(req), allow, {
+      query: (req.originalUrl || req.url || '').split('?').slice(1).join('?'),
+    });
     if (!result.ok) {
       res.status(result.status).json({ error: result.status === 503 ? 'Service unavailable' : 'Unauthorized' });
       return;
@@ -186,7 +192,7 @@ export function signServiceAssertion(aud: ServiceName, method: string, path: str
       jti: randomUUID(),
       htm: method.toUpperCase(),
       htu: at === -1 ? path : path.slice(0, at),
-      ...(query ? { qh: createHash('sha256').update(query).digest('hex') } : {}),
+      ...(query ? { qh: queryHash(query) } : {}),
       ...(body !== undefined ? { bh: bodyHash(body) } : {}),
     },
     SERVICE_ASSERTION_TYP

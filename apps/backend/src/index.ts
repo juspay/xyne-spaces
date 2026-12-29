@@ -2,6 +2,8 @@ import './profiling.js';
 import '@/services/redisFactory';
 import '@/services/otel/queueMetrics';
 import { App } from './app.js';
+import { mtlsKeysReady } from '@/claw/jwt';
+import { config } from '@/config/env';
 import { describeRejection, logger } from '@/utils/logger';
 import { assertJwtSecretConfigured } from '@/services/jwtService';
 import { initTextHashKey } from '@/utils/formEntityValueHash';
@@ -45,6 +47,10 @@ async function startServer() {
     initBrainNameHashing();
     // The API server changes brain inboxes (calls, build results): keep each person's brain card in step.
     registerBrainCardListener();
+    // Not a reason to stop: only device certificates need these keys.
+    if (config.mtlsService.url && !mtlsKeysReady()) {
+      logger.error('[MTLS] MTLS_SPACES_PRIVATE_KEY or MTLS_SERVICE_PUBLIC_KEYS is missing or not valid: calls to or from the mTLS service will fail');
+    }
     app = new App();
     await app.listen();
   } catch (error) {

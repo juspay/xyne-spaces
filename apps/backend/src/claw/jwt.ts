@@ -90,6 +90,12 @@ export function signYSweetJwt(payload: JwtPayload, typ: string): string | undefi
   return key ? signEs256(payload, key, config.ysweet.backendKeyId || 'spaces-ysweet-1', typ) : undefined;
 }
 
+/** True when Spaces can sign its calls to the mTLS service and check the calls from it. */
+export function mtlsKeysReady(): boolean {
+  const { key } = parseSigner('MTLS_SPACES_PRIVATE_KEY', config.mtlsService.spacesPrivateKey);
+  return key !== null && keySet('MTLS_SERVICE_PUBLIC_KEYS', config.mtlsService.servicePublicKeys || '').size > 0;
+}
+
 /** Sign a call to the mTLS service with the key used only for it. Returns undefined when it isn't configured. */
 export function signMtlsJwt(payload: JwtPayload, typ: string): string | undefined {
   const { key } = parseSigner('MTLS_SPACES_PRIVATE_KEY', config.mtlsService.spacesPrivateKey);
