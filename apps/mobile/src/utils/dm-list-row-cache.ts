@@ -7,6 +7,7 @@ import type {
   DmListParticipantIdentity,
   LastMessagePreview,
 } from '@/src/types/dm-list-item';
+import { mentionedDirectoryNames } from '@/src/utils/mentionNames';
 import {
   buildLastMessagePreviewFromSummary,
   getVisibleInitialMessageSummary,
@@ -16,6 +17,7 @@ type DmMessageEntry = {
   conversation: DmConversation | undefined;
   summary: InitialMessageSummary | null;
   senderName: string | undefined;
+  mentionedNames: string;
   lastMessage: LastMessagePreview;
 };
 
@@ -51,7 +53,7 @@ export const pruneDmRowCache = (cache: DmRowCache, liveChannelIds: ReadonlySet<s
 
 /**
  * Parsed summary + built preview for one channel, reusing the cached result
- * whenever the conversation and the resolved sender name are both unchanged.
+ * whenever the conversation, the resolved sender name and the mentioned names are unchanged.
  *
  * `resolveSenderName` is a callback because the sender id only exists after
  * the parse, and the parse is the thing being cached.
@@ -82,14 +84,19 @@ export const getCachedDmMessage = (
     : getVisibleInitialMessageSummary(conversation, currentUserId);
 
   const senderName = resolveSenderName(summary);
+  const mentionedNames = mentionedDirectoryNames(summary?.content);
 
   // Relative to now, so it is recomputed on every pass and never cached.
   const timestampLabel = conversation?.createdAt
     ? formatChannelTimestamp(conversation.createdAt)
     : '';
 
-  // The preview — reused when the sender name did not move either.
-  if (isSameConversation && entry.senderName === senderName) {
+  // The preview — reused when no name in it moved either.
+  if (
+    isSameConversation &&
+    entry.senderName === senderName &&
+    entry.mentionedNames === mentionedNames
+  ) {
     return {
       summary,
       lastMessage: entry.lastMessage,
@@ -103,6 +110,7 @@ export const getCachedDmMessage = (
     conversation,
     summary,
     senderName,
+    mentionedNames,
     lastMessage,
   });
 

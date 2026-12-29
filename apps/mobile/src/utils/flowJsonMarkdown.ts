@@ -22,6 +22,7 @@ import {
   userQuestionComponentToMarkdown,
   userQuestionFlowToMarkdown,
 } from './flowUserQuestionUtils';
+import { labelUserMentions } from './mentionHtmlToMarkdown';
 import { normalizeMarkdownListIndentation } from './markdownListNormalization';
 import { sanitizeFlowUrl } from './flowUrlUtils';
 import {
@@ -392,16 +393,23 @@ export const replaceEmojiShortcodesWithMarkdown = (
   return normalizeOutsideCode(text, value => normalizeEmojiShortcodes(value, options));
 };
 
+/** Labels each user mention with that person's own name, not the one the card has. */
+export const labelFlowMentions = (
+  markdown: string,
+  options: FlowTextNormalizationOptions,
+): string => labelUserMentions(markdown, id => getMapValue(options.userNames, id));
+
 export const normalizeFlowTextToMarkdown = (
   text: string,
   options: FlowTextNormalizationOptions = {},
 ): string => {
   if (!text) return '';
-  return normalizeOutsideCode(text, value => {
+  const markdown = normalizeOutsideCode(text, value => {
     const links = convertAngleLinksToMarkdown(value);
     const mentions = normalizeMentionTokens(links, options);
     return normalizeEmojiShortcodes(normalizeMessageFormatting(mentions), options);
   });
+  return labelFlowMentions(markdown, options);
 };
 
 const getPlanTodoMarkdown = (
@@ -694,11 +702,15 @@ export const flowDefinitionToMarkdown = (
   }
 
   if (isUserQuestionFlow(definition)) {
-    return normalizeMarkdownListIndentation(userQuestionFlowToMarkdown(definition, options));
+    return normalizeMarkdownListIndentation(
+      labelFlowMentions(userQuestionFlowToMarkdown(definition, options), options),
+    );
   }
 
   if (isMcpSuggestFlow(definition)) {
-    return normalizeMarkdownListIndentation(mcpSuggestFlowToMarkdown(definition, options));
+    return normalizeMarkdownListIndentation(
+      labelFlowMentions(mcpSuggestFlowToMarkdown(definition, options), options),
+    );
   }
 
   return normalizeMarkdownListIndentation(
@@ -706,7 +718,7 @@ export const flowDefinitionToMarkdown = (
       typeof definition.title === 'string'
         ? normalizeFlowTextToMarkdown(definition.title, options)
         : '',
-      flowComponentsToMarkdown(definition.components, options),
+      labelFlowMentions(flowComponentsToMarkdown(definition.components, options), options),
     ]
       .filter(Boolean)
       .join('\n\n'),

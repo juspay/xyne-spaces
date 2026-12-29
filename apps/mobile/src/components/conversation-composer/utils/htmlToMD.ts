@@ -12,7 +12,7 @@ import {
   groupMentionLabelFromSpan,
   userMentionLabelFromSpan,
 } from '@/src/utils/mentionHtmlToMarkdown';
-import { labelUserMentionsFromDirectory } from '@/src/features/chat/v2/components/conversation-composer/utils/htmlToMD';
+import { labelUserMentionsFromDirectory } from '@/src/utils/mentionNames';
 import { flowDefinitionToMarkdown, parseFlowJsonParts } from '@/src/utils/flowJsonMarkdown';
 import { buildMarkdownCodeBlock } from '@/src/utils/markdownCodeFence';
 import { markdownLinksToLabels } from '@/src/utils/markdownNativePreparation';

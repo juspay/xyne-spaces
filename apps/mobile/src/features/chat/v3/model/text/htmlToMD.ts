@@ -3,7 +3,8 @@
  * (`customEmoji` → `config` → `expo-constants`) so it cannot enter model/. The
  * inline rich-HTML conversions are copied into the pure `htmlInlineToMarkdown`
  * helper; this module orchestrates them with list/paragraph/tag-strip cleanup so
- * message bodies keep mentions, custom emoji, code, and formatting.
+ * message bodies keep mentions, custom emoji, code, and formatting. Names in mentions come from
+ * the loaded user directory.
  */
 import { convertHtmlListsToMarkdown } from './htmlListsToMarkdown';
 import { ensureSpacesBetweenMentionLinks, htmlInlineToMarkdown } from './htmlInlineToMarkdown';
@@ -14,6 +15,7 @@ import {
   stripHtmlTags,
   unsafeHtmlToText,
 } from '@/src/utils/htmlText';
+import { labelUserMentionsFromDirectory } from '@/src/utils/mentionNames';
 import {
   isUndecryptableMessage,
   UNDECRYPTABLE_MESSAGE_TEXT,
@@ -61,7 +63,7 @@ export const replaceEmojiPlaceholders = (
   });
 };
 
-export const htmlToMD = (html: string): string => {
+const convertHtml = (html: string): string => {
   if (!html) return '';
   if (isUndecryptableMessage(html)) return `*${UNDECRYPTABLE_MESSAGE_TEXT}*`;
   // Plain markdown / text with no tags and no leaked emoji shortcode: pass through.
@@ -83,3 +85,5 @@ export const htmlToMD = (html: string): string => {
   md = ensureSpacesBetweenMentionLinks(md);
   return md.replace(/\n{3,}/g, '\n\n').trim();
 };
+
+export const htmlToMD = (html: string): string => labelUserMentionsFromDirectory(convertHtml(html));

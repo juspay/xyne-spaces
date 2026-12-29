@@ -25,6 +25,7 @@ import {
   flowComponentsToMarkdown,
   flowImageLinkMarkdown,
   isSafeFlowLink,
+  labelFlowMentions,
   normalizeFlowTextToMarkdown,
   sanitizeFlowUrl,
   type FlowComponentLike,
@@ -572,7 +573,9 @@ const FlowJsonMessageBodyComponent = ({
             component={component}
             containerStyle={inheritedContainerStyle}
             renderMarkdown={renderMarkdown}
-            renderNestedMarkdown={renderNestedMarkdown}
+            renderNestedMarkdown={(markdown, childKey) =>
+              renderNestedMarkdown(labelFlowMentions(markdown, normalizationOptions), childKey)
+            }
           />
         </View>
       );

@@ -1,3 +1,5 @@
+import { MENTION_USER_SCHEME } from '@/src/components/conversation-composer/utils/mentionSchemes';
+
 import { decodeBasicEntities, stripHtmlTags } from './htmlText';
 
 function parseSpanAttrs(attrStr: string): Record<string, string> {
@@ -18,7 +20,7 @@ function escapeMarkdownLinkLabel(s: string): string {
   return s.replace(/[\\[\]]/g, '\\$&').replace(/`/g, '');
 }
 
-export function withMentionPrefix(label: string, prefix: '@' | '#'): string {
+function withMentionPrefix(label: string, prefix: '@' | '#'): string {
   const trimmed = label.trim();
   if (!trimmed) return prefix;
   return trimmed.startsWith(prefix) ? trimmed : `${prefix}${trimmed}`;
@@ -80,9 +82,31 @@ export function replaceMentionLinks(
   return parts.join('') + text.slice(cursor);
 }
 
+export const decodeMentionId = (encodedId: string): string => {
+  try {
+    return decodeURIComponent(encodedId);
+  } catch {
+    return encodedId;
+  }
+};
+
 /** Turns every mention into plain text. */
 export const mentionLinksToLabels = (markdown: string): string =>
   replaceMentionLinks(markdown, (_link, label) => label);
+
+/**
+ * Labels each user mention with that person's own name: the label in the message is whatever the
+ * sender typed. A person without a known name keeps the typed label.
+ */
+export const labelUserMentions = (
+  markdown: string,
+  nameOf: (userId: string) => string | undefined,
+): string =>
+  replaceMentionLinks(markdown, (link, _label, url) => {
+    if (!url.startsWith(MENTION_USER_SCHEME)) return link;
+    const name = nameOf(decodeMentionId(url.slice(MENTION_USER_SCHEME.length)));
+    return name ? formatMentionMarkdownLink(withMentionPrefix(name, '@'), url) : link;
+  });
 
 /** Next token is a xyne mention / broadcast markdown link. */
 const NEXT_MENTION_LINK = '(?=\\[[^[\\]]*\\]\\(xyne:\\/\\/)';

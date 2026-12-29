@@ -1,4 +1,5 @@
 import { flowDefinitionToMarkdown, parseFlowJsonParts } from '@/src/utils/flowJsonMarkdown';
+import { labelUserMentionsFromDirectory } from '@/src/utils/mentionNames';
 import type { ChatBody, ChatRowKind, PreviewSegment } from './chatRow.types';
 import type { ConversationInput } from './conversationInput';
 import { COLLAPSE_VIEWPORT_HEIGHT_PX, TEXT_CONTAINER_WIDTH_PX } from './layoutConstants';
@@ -84,14 +85,16 @@ export const buildBody = (
   const flowParts = !suppress ? parseFlowJsonParts(input.html) : [];
   const flowPreviewMarkdown =
     flowParts.length > 0
-      ? flowParts
-          .map(part =>
-            part.type === 'flow'
-              ? flowDefinitionToMarkdown(part.definition, { omitButtons: true })
-              : htmlToMD(part.html),
-          )
-          .filter(Boolean)
-          .join('\n\n')
+      ? labelUserMentionsFromDirectory(
+          flowParts
+            .map(part =>
+              part.type === 'flow'
+                ? flowDefinitionToMarkdown(part.definition, { omitButtons: true })
+                : htmlToMD(part.html),
+            )
+            .filter(Boolean)
+            .join('\n\n'),
+        )
       : '';
   const markdown = suppress
     ? ''

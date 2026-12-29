@@ -22,9 +22,9 @@ import {
 import {
   htmlToMD,
   getParentMessagePreviewMarkdown,
-  mentionedDirectoryNames,
   stripMarkdownForPreview,
 } from '@/src/features/chat/v2/components/conversation-composer/utils/htmlToMD';
+import { mentionedDirectoryNames } from '@/src/utils/mentionNames';
 import {
   MENTION_BROADCAST_SCHEME,
   MENTION_USER_SCHEME,
