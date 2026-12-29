@@ -276,9 +276,10 @@ export class LiveKitService {
     return (value ?? {}) as unknown as Record<string, ConfiguredTranscriptionAgent>;
   }
 
-  /** Where the default role's agent listens: its health URL without `/health`. */
-  async defaultTranscriptionAgentUrl(): Promise<string | null> {
-    const url = (await this.getConfiguredAgentRoles())[DEFAULT_TRANSCRIPTION_AGENT_ROLE]?.url;
+  /** Where `agentName` listens, else the default role's agent: its health URL without `/health`. */
+  async transcriptionAgentUrl(agentName: string | undefined): Promise<string | null> {
+    const roles = await this.getConfiguredAgentRoles();
+    const url = (Object.values(roles).find(agent => agent.agentName === agentName) ?? roles[DEFAULT_TRANSCRIPTION_AGENT_ROLE])?.url;
     return url ? url.replace(/\/health\/?$/, '') : null;
   }
 

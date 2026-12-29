@@ -272,8 +272,7 @@ class NoteTakerWebhookController {
    * later that its transcript arrived. Called on LiveKit's room_finished and when the backend's
    * recording socket ends (routes/scribeStream.ts). Safe to call more than once.
    */
-  async finishRecording(roomName: string): Promise<void> {
-    const now = new Date();
+  async finishRecording(roomName: string, now = new Date()): Promise<void> {
     const result = await noteTakerCallRepository
       .handleRoomFinished({
         callExternalId: roomName,

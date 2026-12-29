@@ -12,6 +12,9 @@ jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn()
 jest.mock('@/database/repositories', () => ({
   repositories: { calls: { findByExternalId, update: updateCall }, messages: { findHeadMessageByCallId } },
 }));
+jest.mock('@/database/repositories/callRepository', () => ({
+  isSocketRecording: (call: { metadata?: { transport?: string } | null }) => call.metadata?.transport === 'socket',
+}));
 jest.mock('@/queues/transcriptReadyQueue', () => ({ transcriptReadyQueue: { enqueue } }));
 jest.mock('@/bypassAcl/workspace/transcriptionAgent', () => ({ answerTranscriptionAgentInCallWorkspace: jest.fn() }));
 jest.mock('@/utils/logger', () => ({
@@ -86,6 +89,19 @@ describe('POST /transcription-agent/:callId/session', () => {
     mockConfig.internal.transcriptSealingEnabled = false;
     expect((await session(ask)).status).toBe(409);
     expect(openTranscriptionSession).not.toHaveBeenCalled();
+  });
+
+  it('opens for a socket recording that has just ended, whose last words another agent finishes', async () => {
+    const ended = (metadata: object | null, minutesAgo: number) =>
+      findByExternalId.mockResolvedValue({
+        externalId: 'room-1', workspaceId: 'ws-1', status: 'ENDED', metadata, endedAt: new Date(Date.now() - minutesAgo * 60_000),
+      });
+    ended({ transport: 'socket' }, 1);
+    expect((await session(ask)).status).toBe(200);
+    ended({ transport: 'socket' }, 6);
+    expect((await session(ask)).status).toBe(409);
+    ended(null, 1);
+    expect((await session(ask)).status).toBe(409);
   });
 
   it('can be retried while the encryption service is down', async () => {

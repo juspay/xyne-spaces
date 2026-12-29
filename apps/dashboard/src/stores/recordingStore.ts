@@ -36,6 +36,16 @@ let transcriptUnsubscribe: (() => void) | null = null;
 let transcriptIdCounter = 0;
 // The recording sent over the backend's socket, when it has no room.
 let socketRecording: SocketRecording | null = null;
+// The last one's stop, until the backend has it.
+let socketStop: Promise<unknown> = Promise.resolve();
+
+/** The microphone of a recording on the socket, for its level; a room has its own. */
+export const socketMicrophone = (): MediaStreamTrack | undefined => socketRecording?.microphone();
+
+/** Resolves once the backend has a stopped socket recording's last audio, or after `withinMs`. */
+export async function waitForSocketStop(withinMs: number): Promise<void> {
+  await Promise.race([socketStop, new Promise(resolve => setTimeout(resolve, withinMs))]);
+}
 // `Room.disconnect()` emits Disconnected asynchronously. Mark a normal user
 // stop first so its callback cannot be mistaken for a server-side failure.
 const intentionallyDisconnectedRooms = new WeakSet<Room>();
@@ -94,7 +104,10 @@ function failActiveRecording(message: string, isCurrent: () => boolean): void {
   if (!isCurrent() || !ACTIVE_STATUSES.has(current.status)) return;
   logger.error(Event.RECORDING_ERROR, { error: message });
   toast.error('Recording stopped', {
-    description: 'We could not save this recording. Please try again.',
+    description:
+      current.transport === 'socket'
+        ? `${message}. What was transcribed until then is in your recordings.`
+        : 'We could not save this recording. Please try again.',
     duration: 6000,
   });
   recordingStore.send({ type: 'error', error: message });
@@ -583,10 +596,17 @@ export const recordingStore = createStore({
         void context.room.disconnect();
       }
       if (socketRecording) {
-        // Resolves once the agent stored the transcript; the backend ends the recording either way.
-        socketRecording.stop().catch((error: unknown) => {
+        const { received, stored } = socketRecording.stop();
+        socketStop = received.catch(() => undefined);
+        // The backend ends the recording either way.
+        stored.catch((error: unknown) => {
           logger.error(Event.RECORDING_ERROR, {
             error: error instanceof Error ? error.message : 'Stopping the recording failed',
+          });
+          if (pageUnloading) return;
+          toast.error('The end of your recording may be missing', {
+            description: 'We could not confirm that the last words were saved.',
+            duration: 6000,
           });
         });
         socketRecording = null;

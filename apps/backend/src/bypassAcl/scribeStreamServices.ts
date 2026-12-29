@@ -2,6 +2,7 @@ import { inWorkspace } from './base';
 import type { SocketScope } from './websocketServices';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
+import { noteTakerCallRepository } from '@/database/repositories/noteTakerCallRepository';
 import { noteTakerWebhookController } from '@/controllers/noteTakerWebhookController';
 
 /**
@@ -19,6 +20,12 @@ export function findScribeRecordingData(scope: SocketScope, externalId: string) 
 export function activateScribeRecordingData(scope: SocketScope, externalId: string) {
   return inWorkspace(['Call', 'CallParticipant'], "scribe recording socket: the recorder joins their own recording", scope, async () =>
     await noteTakerWebhookController.activateRecording(externalId, scope.userId));
+}
+
+/** While it streams: the recording is alive, which the call validation worker cannot ask LiveKit. */
+export function touchScribeRecordingData(scope: SocketScope, callRowId: string) {
+  return inWorkspace(['Call'], "scribe recording socket: the recorder's own recording is alive", scope, async () =>
+    await noteTakerCallRepository.touchCallActivity(callRowId, new Date()));
 }
 
 /** On connect: the recorder's name, shown with their captions. */

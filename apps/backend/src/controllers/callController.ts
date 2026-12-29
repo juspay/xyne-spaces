@@ -337,6 +337,22 @@ export class CallController {
           logger.warn(`[${callExternalId}] headless_recording_unencrypted | reason=key_source_${config.livekit.e2eeKeySource}`);
         }
 
+        // An encrypted recording whose recorder can stream to the backend's socket needs no room:
+        // routes/scribeStream.ts relays it to the agent, which gets its key as it does from a room.
+        // A user no agent is dispatched for takes a room, and so does a recording without a key.
+        stage = 'socket_transport';
+        const socketEncryption =
+          supportsSocketTransport === true &&
+          headlessAgentName !== null &&
+          headlessE2ee?.enabled === true &&
+          config.internal.transcriptSealingEnabled
+            ? await callEncryptionService.credentialsForState(
+                { externalId: callExternalId, workspaceId: input.user!.workspaceId! },
+                headlessE2ee,
+                input.authToken,
+              )
+            : undefined;
+
         // The Call row is the webhook's only source of truth for this recording.
         // Written PENDING here; noteTakerWebhookController activates it on first join.
         stage = 'pending_call_record';
@@ -361,22 +377,10 @@ export class CallController {
             ...(headlessAgentName && { agentName: headlessAgentName }),
           },
           ...(headlessE2ee && { e2ee: headlessE2ee }),
+          ...(socketEncryption && { transport: 'socket' as const }),
           now: new Date(),
         });
 
-        // An encrypted recording whose recorder can stream to the backend's socket needs no room:
-        // routes/scribeStream.ts relays it to the agent, which gets its key as it does from a room.
-        const socketEncryption =
-          supportsSocketTransport === true &&
-          headlessE2ee?.enabled === true &&
-          config.internal.transcriptSealingEnabled
-            ? await callEncryptionService.credentialsForState(
-                { externalId: callExternalId, workspaceId: input.user!.workspaceId! },
-                headlessE2ee,
-                input.authToken,
-              )
-            : undefined;
-        // Without the key the recorder could not encrypt: such a recording takes a room, as before.
         if (socketEncryption) {
           void userActivityTrackingService.trackCallInitiated(userId, { callId: callExternalId, callType });
           setHeader('Cache-Control', 'no-store');

@@ -73,12 +73,12 @@ func (t *Transcriber) start(ctx context.Context, callID, ticket string, out publ
 // run stores the transcript as it grows until the recording ends: `left` says whether its end is
 // the recording's or only this agent's connection, `ended` that the server ended the job. On
 // `shutdown` it hands off to the agent the backend brings next. `metadata` is the room's, when
-// there is one.
-func (c *call) run(shutdown context.Context, cancel func(), left <-chan bool, ended <-chan struct{}, metadata <-chan string) error {
+// there is one. `over`: the recording ended, rather than this agent's part in it.
+func (c *call) run(shutdown context.Context, cancel func(), left <-chan bool, ended <-chan struct{}, metadata <-chan string) (over bool, err error) {
 	c.announce()
 	save := time.NewTicker(saveEvery)
 	defer save.Stop()
-	for over := false; ; {
+	for {
 		select {
 		case m := <-metadata:
 			if enabled := transcriptionEnabled(m, c.enabled.Load()); c.enabled.Swap(enabled) != enabled {
@@ -95,7 +95,7 @@ func (c *call) run(shutdown context.Context, cancel func(), left <-chan bool, en
 			over = true
 		case <-shutdown.Done():
 		}
-		return c.finish(over, cancel)
+		return over, c.finish(over, cancel)
 	}
 }
 

@@ -38,13 +38,16 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
   | | |
   |---|---|
   | backend | `{type:"start", ticket, speaker:{name, identity}}` first: `ticket` stands in for the LiveKit dispatch at `/session` |
-  | backend | `{type:"frames", frames:[{seq, ts, payload}]}`: the frames as the media service takes them, encrypted with the call key |
+  | agent | `{type:"ready"}`: its session is open and the transcript loaded; no audio is sent before it |
+  | backend | `{type:"frames", id, age, frames:[{seq, ts, payload}]}`: the frames as the media service takes them, encrypted with the call key, and how many ms ago they were recorded |
+  | agent | `{type:"ack", id}`: it has those frames, and transcribes them even if its pod is stopping |
   | backend | `{type:"stop"}`: the recording is over |
   | agent | `{type:"packet", packet:{iv, value}}`: a caption or state packet, encrypted with the call key |
   | agent | `{type:"done"}`: after a stop, the transcript is stored and `transcript-ready` sent |
 
   A connection lost without a stop is not the recording's end: the agent stores what it has, and
-  the backend connects again, to any pod, with a new ticket.
+  the backend connects again, to any pod, with a new ticket, and sends what was not acknowledged.
+  Up to 75 s of audio may come at once, which is what a browser and the backend hold meanwhile.
 - **Stopping.** On SIGTERM it finishes the speech in hand, stores it and leaves, and the backend
   dispatches another agent, which continues the transcript. Give the pod a 60 s grace period. An agent
   that dies instead loses what it had not yet stored and what is said until LiveKit drops it (about

@@ -71,7 +71,8 @@ func (t *Transcriber) Run(shutdown context.Context, url, token string, job *live
 	c.enabled.Store(transcriptionEnabled(room.room.Metadata(), true))
 	close(joined)
 	slog.Info("call_joined", "call_id", c.id, "job_id", job.Id, "resumed", c.transcript.stored != nil)
-	return c.run(shutdown, cancel, left, ended, metadata)
+	_, err = c.run(shutdown, cancel, left, ended, metadata)
+	return err
 }
 
 // liveKitRoom publishes into the call's room.

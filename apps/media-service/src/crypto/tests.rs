@@ -67,3 +67,15 @@ fn a_frame_opens_only_whole_and_with_its_calls_key() {
     assert!(key.open_frame(&frame[1..]).is_err());
     assert!(key.open_frame(&[]).is_err());
 }
+
+/// The same frame as in the dashboard's `frameCrypto.test.ts`: both sides of the wire agree on it.
+#[test]
+fn opens_the_frame_the_browser_recorder_makes() {
+    let hex = "782b0d20af70efa9102f064012a12ec434185dd786d3000102030405060708090a0b0c00";
+    let frame: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let opened = CallKey::new("call-secret").open_frame(&frame).unwrap();
+    assert_eq!(opened, [0x78, 1, 2, 3, 4, 5]);
+}

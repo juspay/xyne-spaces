@@ -121,7 +121,12 @@ export interface CallMetadata {
   intent?: CallIntent;
   /** End-to-end encryption state, decided at creation; key version pinned at activation. Absent = unencrypted call. */
   e2ee?: CallEncryptionState;
+  /** 'socket': a recording on the backend's socket (routes/scribeStream.ts), which never has a LiveKit room. */
+  transport?: 'socket';
 }
+
+export const isSocketRecording = (call: Pick<DbCall, 'metadata'>): boolean =>
+  (call.metadata as CallMetadata | null)?.transport === 'socket';
 
 /**
  * Everything the webhook needs to turn a PENDING row into a live call. Written by
@@ -310,14 +315,16 @@ export class CallRepository {
     roomLink: string;
     intent: CallIntent;
     e2ee?: CallEncryptionState;
+    transport?: CallMetadata['transport'];
     now: Date;
   }): Promise<DbCall> {
-    const { id, externalId, workspaceId, createdByUserId, channelId, callType, callOrigin, roomLink, intent, e2ee, now } = params;
+    const { id, externalId, workspaceId, createdByUserId, channelId, callType, callOrigin, roomLink, intent, e2ee, transport, now } = params;
     const metadata: CallMetadata = {
       intent,
       ...(intent.conversationId && { conversationId: intent.conversationId }),
       ...(intent.artifactMessageId && { artifactMessageId: intent.artifactMessageId }),
       ...(e2ee && { e2ee }),
+      ...(transport && { transport }),
     };
     return DatabaseClient.getInstance().call.create({
       data: {
