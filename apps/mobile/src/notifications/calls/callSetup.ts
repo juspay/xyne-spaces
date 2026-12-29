@@ -30,6 +30,7 @@ import {
 import { ensureBackgroundNotificationTaskRegistered } from '@/src/services/PushNotificationBackgroundTask';
 import type { CallConnectionState } from '@/src/services/CallRuntimeNativeService';
 import { reportCallRingStatus } from './reportCallRingStatus';
+import { deleteStalePushToken } from '../platform/pushToken';
 import { canCommitVoipRegistration } from '../registrationLifecyclePolicy';
 
 import {
@@ -115,6 +116,7 @@ async function syncVoipToken(authToken: string, voipToken: string): Promise<bool
     canCommitVoipRegistration(voipToken, pendingVoipToken, isAuthRegistrationCurrent);
   if (!isCurrentRegistration()) return false;
 
+  await deleteStalePushToken();
   const fcmToken = (await messaging().getToken())?.trim();
   if (!fcmToken || !isCurrentRegistration()) {
     console.log('[XYNE_CALL] syncVoipToken: no FCM token, skipping');
