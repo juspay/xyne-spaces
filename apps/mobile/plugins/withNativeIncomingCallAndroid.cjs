@@ -3212,6 +3212,44 @@ function withNativeIncomingCallAndroid(config) {
     return extras.getBoolean("isIncomingCall", false) && (callAction == "answer" || autoJoinCall)
   }
 
+  /** The answer the cover was last put up for; onResume re-applies the flags with the same one. */
+  private var lockScreenCoverIntent: android.content.Intent? = null
+
+  /** Found by this tag, also by CallNotificationDataModule, which cannot name this class. */
+  private val LOCK_SCREEN_COVER_TAG = "lotus-lock-screen-cover"
+
+  /**
+   * Over the lock screen the activity shows whatever screen the app was on until JS opens the
+   * call screen. A plain cover hides it meanwhile and takes every touch; the call screen takes it
+   * down (CallNotificationDataModule.releaseLockScreenCover), as do an unlock and a return to the
+   * lock screen.
+   */
+  private fun showLockScreenCover(intent: android.content.Intent?) {
+    if (intent === lockScreenCoverIntent) return
+    lockScreenCoverIntent = intent
+    val decor = window.decorView as? android.view.ViewGroup ?: return
+    if (decor.findViewWithTag<android.view.View>(LOCK_SCREEN_COVER_TAG) != null) return
+    val cover = android.view.View(this).apply {
+      tag = LOCK_SCREEN_COVER_TAG
+      setBackgroundColor(android.graphics.Color.rgb(17, 17, 17))
+      isClickable = true
+      isFocusable = true
+      elevation = 10000f
+    }
+    decor.addView(
+      cover,
+      android.view.ViewGroup.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    )
+  }
+
+  private fun removeLockScreenCover() {
+    val decor = window.decorView as? android.view.ViewGroup ?: return
+    decor.findViewWithTag<android.view.View>(LOCK_SCREEN_COVER_TAG)?.let { decor.removeView(it) }
+  }
+
   private fun applyAnsweredCallLockScreenFlags(intent: android.content.Intent?) {
     if (!isAnsweredCallLaunch(intent)) return
 
@@ -3219,6 +3257,8 @@ function withNativeIncomingCallAndroid(config) {
       clearAnsweredCallLockScreenFlags()
       return
     }
+
+    showLockScreenCover(intent)
 
     android.util.Log.d("LaunchIntent", "Applying lock-screen flags for locked incoming call")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -3251,6 +3291,7 @@ function withNativeIncomingCallAndroid(config) {
     wasAnsweredFromLockedScreen(intent) && isDeviceLocked()
 
   private fun clearAnsweredCallLockScreenFlags() {
+    removeLockScreenCover()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       setShowWhenLocked(false)
       setTurnScreenOn(false)
@@ -3306,6 +3347,8 @@ function withNativeIncomingCallAndroid(config) {
   override fun onResume() {
     super.onResume()
     syncAnsweredCallLockScreenFlags()
+    // Unlocked: nothing left to hide from whoever holds the phone.
+    if (!isDeviceLocked()) removeLockScreenCover()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -3956,6 +3999,20 @@ class CallNotificationDataModule(reactContext: ReactApplicationContext) :
       } catch (e: Exception) {
         promise.reject("ERROR", e.message)
       }
+    }
+  }
+
+  /**
+   * Takes down MainActivity's lock-screen cover once the call screen is showing: until then the
+   * cover hides the screen the app was on, which a call answered from the lock screen shows over
+   * it. Nothing to do when there is no cover.
+   */
+  @ReactMethod
+  fun releaseLockScreenCover() {
+    val activity = getCurrentActivity() ?: return
+    activity.runOnUiThread {
+      val decor = activity.window?.decorView as? android.view.ViewGroup ?: return@runOnUiThread
+      decor.findViewWithTag<android.view.View>("lotus-lock-screen-cover")?.let { decor.removeView(it) }
     }
   }
 

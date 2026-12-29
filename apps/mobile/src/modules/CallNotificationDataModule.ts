@@ -5,6 +5,7 @@ interface NativeCallNotificationDataModule {
   clearCallData?: () => Promise<void>;
   returnToKeyguardIfLockedAnsweredCall?: () => Promise<boolean>;
   unlockForCallAction?: () => Promise<boolean>;
+  releaseLockScreenCover?: () => void;
   cacheCallerAvatars?: (filePathsByUserId: Record<string, string>) => void;
 }
 
@@ -72,6 +73,19 @@ export default {
       return (await CallNotificationDataModule.returnToKeyguardIfLockedAnsweredCall?.()) ?? false;
     } catch {
       return false;
+    }
+  },
+
+  /**
+   * Android only: once the call screen is showing, takes down the cover that hid the app's last
+   * screen while a call answered from the lock screen was opening over it.
+   */
+  releaseLockScreenCover: (): void => {
+    if (Platform.OS !== 'android') return;
+    try {
+      CallNotificationDataModule?.releaseLockScreenCover?.();
+    } catch {
+      // A cover left up comes down at the next unlock.
     }
   },
 

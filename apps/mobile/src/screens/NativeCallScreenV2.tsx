@@ -85,6 +85,12 @@ interface NativeCallScreenProps {
 const selectUnencrypted = (context: { encryption: unknown; room: unknown }): boolean =>
   context.room !== null && context.encryption === null;
 
+/**
+ * When the call screen opened without a push transition (a cold start), the lock-screen cover comes
+ * down after this. Longer than a push (~565 ms), so it never comes down mid-transition.
+ */
+const LOCK_SCREEN_COVER_FALLBACK_MS = 1_000;
+
 /** Runs `action` once the phone is unlocked (asking for it when locked); not at all if the user cancels. */
 async function runWhenUnlocked(action: () => unknown): Promise<void> {
   if (await CallNotificationDataModule.unlockForCallAction()) await action();
@@ -575,6 +581,19 @@ export const NativeCallScreen: React.FC<NativeCallScreenProps> = ({
   const navigation = useNavigation();
   const { user } = useAuth();
   const insets = useRawSafeAreaInsets();
+
+  // A call answered from the lock screen shows over it, behind a cover that hides the screen the
+  // app was on. Take it down once this screen is fully up: after its push transition, or shortly
+  // after mounting when it opened without one (a cold start).
+  useEffect(() => {
+    const release = (): void => CallNotificationDataModule.releaseLockScreenCover();
+    const unsubscribe = navigation.addListener('transitionEnd' as never, release);
+    const timer = setTimeout(release, LOCK_SCREEN_COVER_FALLBACK_MS);
+    return (): void => {
+      unsubscribe();
+      clearTimeout(timer);
+    };
+  }, [navigation]);
   const hasAttemptedConnection = useRef(false);
   const hasEnteredCallSetup = useRef(false);
   const hasSilentlyDismissed = useRef(false);

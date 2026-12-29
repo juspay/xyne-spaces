@@ -31,4 +31,10 @@ describe('call screen unlock gate', () => {
     assert.doesNotMatch(SOURCE, /useCallback\(\(\) => setIsParticipantsOpen\(true\), \[\]\)/);
     assert.doesNotMatch(SOURCE, /useCallback\(\(\) => setIsInviteDrawerOpen\(true\), \[\]\)/);
   });
+
+  it('takes down the lock-screen cover once it is fully up', () => {
+    assert.match(SOURCE, /navigation\.addListener\('transitionEnd' as never, release\)/);
+    assert.match(SOURCE, /setTimeout\(release, LOCK_SCREEN_COVER_FALLBACK_MS\)/);
+    assert.match(SOURCE, /const LOCK_SCREEN_COVER_FALLBACK_MS = 1_000;/);
+  });
 });

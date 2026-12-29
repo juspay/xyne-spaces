@@ -7,11 +7,20 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 type Module = typeof import('@/src/modules/CallNotificationDataModule').default;
 
-function load(os: 'android' | 'ios', unlock?: () => Promise<boolean>): Module {
+function load(
+  os: 'android' | 'ios',
+  unlock?: () => Promise<boolean>,
+  release?: () => void,
+): Module {
   jest.resetModules();
   jest.doMock('react-native', () => ({
     Platform: { OS: os },
-    NativeModules: { CallNotificationDataModule: unlock ? { unlockForCallAction: unlock } : {} },
+    NativeModules: {
+      CallNotificationDataModule: {
+        ...(unlock ? { unlockForCallAction: unlock } : {}),
+        ...(release ? { releaseLockScreenCover: release } : {}),
+      },
+    },
   }));
   return (
     require('@/src/modules/CallNotificationDataModule') as {
@@ -46,5 +55,23 @@ describe('unlockForCallAction', () => {
     const unlock = jest.fn(async () => false);
     await expect(load('ios', unlock).unlockForCallAction()).resolves.toBe(true);
     expect(unlock).not.toHaveBeenCalled();
+  });
+});
+
+describe('releaseLockScreenCover', () => {
+  it('asks the native side to take the cover down on Android', () => {
+    const release = jest.fn();
+    load('android', undefined, release).releaseLockScreenCover();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing on iPhone, and never throws', () => {
+    const release = jest.fn();
+    load('ios', undefined, release).releaseLockScreenCover();
+    expect(release).not.toHaveBeenCalled();
+    const throwing = (): void => {
+      throw new Error('no activity');
+    };
+    expect(() => load('android', undefined, throwing).releaseLockScreenCover()).not.toThrow();
   });
 });
