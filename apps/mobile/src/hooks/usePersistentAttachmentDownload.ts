@@ -44,7 +44,7 @@ export function usePersistentAttachmentDownload() {
           await FileSystem.makeDirectoryAsync(stagingDirectory, { intermediates: true }).catch(
             () => undefined,
           );
-          const destinationPath = `${stagingDirectory}/${attachmentId}-${sanitizeCacheFileName(displayName)}`;
+          const destinationPath = `${stagingDirectory}/${attachmentId}`;
           const headers = await buildAuthenticatedHeaders();
 
           await startPersistentAttachmentDownload({

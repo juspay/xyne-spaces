@@ -142,6 +142,11 @@ class MtlsNetworkClient(
         }
 
         val destination = File(stripFileScheme(destinationPath))
+        // A file name can hold an encoded "../", which the decoding above turns into a real one.
+        require(
+            destination.canonicalPath.startsWith(context.cacheDir.canonicalPath + File.separator) &&
+                ".." !in destination.path.split(File.separatorChar),
+        ) { "Download path is not allowed" }
         val partFile = File("${destination.absolutePath}.part")
         val validatorFile = File("${partFile.absolutePath}.meta")
         destination.parentFile?.mkdirs()
