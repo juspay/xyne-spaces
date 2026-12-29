@@ -26,7 +26,7 @@ enum MtlsTransportPolicy {
       return false
     }
 
-    if isLoopbackHost(host) {
+    if isLocalDevelopmentHost(host) {
       return scheme == "http" || scheme == "https"
     }
     return scheme == "https" && sameOrigin(components, expected: configuredApiOrigin)
@@ -52,7 +52,7 @@ enum MtlsTransportPolicy {
       return false
     }
 
-    if isLoopbackHost(host) {
+    if isLocalDevelopmentHost(host) {
       return scheme == "ws" || scheme == "wss"
     }
     return scheme == "wss" && sameOrigin(components, expected: configuredApiOrigin)
@@ -98,6 +98,12 @@ enum MtlsTransportPolicy {
       return port
     }
     return scheme == "http" || scheme == "ws" ? 80 : 443
+  }
+
+  /// Loopback is a destination only while the API itself is on it, in local development.
+  private static func isLocalDevelopmentHost(_ host: String) -> Bool {
+    guard let configuredApiOrigin else { return false }
+    return isLoopbackHost(host) && isLoopbackHost(configuredApiOrigin.host)
   }
 
   private static func isLoopbackHost(_ host: String) -> Bool {
