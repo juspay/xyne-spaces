@@ -35,6 +35,8 @@ class MtlsProxyServer(
         private const val TAG = "MtlsProxyServer"
         private const val PROXY_PATH = "/proxy"
         private const val MAX_REDIRECTS = 3
+        // Each connection holds a thread. The video player uses a few at a time.
+        private const val MAX_CONNECTIONS = 64
 
         // Headers that should be forwarded from client to backend.
         // Do not forward accept-encoding: OkHttp would gzip the body and drop
@@ -103,6 +105,11 @@ class MtlsProxyServer(
         val policy = parseAllowedPolicy(allowedBaseUrl)
         allowedOrigin = policy.first
         allowedPathPrefix = policy.second
+        setAsyncRunner(object : DefaultAsyncRunner() {
+            override fun exec(clientHandler: ClientHandler) {
+                if (running.size < MAX_CONNECTIONS) super.exec(clientHandler) else clientHandler.close()
+            }
+        })
     }
 
     /**
