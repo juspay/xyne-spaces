@@ -279,8 +279,8 @@ export type ParentSource = { kind: ParentKind; from: `${'params' | 'query' | 'bo
 /**
  * The record an `app` / `slack-app` route acts on: every internal call the route makes is for it
  * (services/scopeHeaders.ts). A list is tried in order: the first entry whose id is present is used.
- * `'none'`: the route names no one record (a list, a search): it opens no record for its calls, so
- * a call that must name one fails.
+ * `'none'`: the route names no one record (a list, a search, a create): its calls are for the
+ * caller's own user row, the app's bot user in the login's workspace.
  */
 export type RouteParent = ParentEntry | readonly ParentEntry[] | 'none';
 export type ParentEntry = ParentSource;
@@ -487,7 +487,7 @@ export type ControllerOptions<_C, A extends AccessChecks> = {
   invalidRequest?: InvalidRequest;
   /**
    * The record the route acts on (RouteParent). Every `app` and `slack-app` route declares one, its
-   * own or its group's, or `'none'`: startup stops without it. Other routes have none.
+   * own or its group's, or `'none'` (the caller's own user row): startup stops without it. Other routes have none.
    */
   parent?: RouteParent;
   /**
@@ -805,6 +805,16 @@ function parentStep(declared: Exclude<RouteParent, 'none'>, auth: MountAuth, inv
     runWithScopeParent(parent, () => next());
   };
 }
+
+/**
+ * An `app` / `slack-app` route that names no record (`parent: 'none'`): every later step and the
+ * handler run with the caller's own user row as the record their internal calls are for.
+ */
+const callerParentStep: RequestHandler = (req, _res, next) => {
+  const id = req.user?.id;
+  if (!id) return next();
+  runWithScopeParent({ kind: 'user', id }, () => next());
+};
 
 /**
  * Sends a JSON body through the answer step (answerEncryption.ts): storage (DEK) ciphertext in
@@ -1363,7 +1373,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
     ...(impl.sdk?.before ?? []),
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
-    ...(appRoute && impl.parent && impl.parent !== 'none' ? [parentStep(impl.parent, auth, impl.invalidRequest)] : []),
+    ...(appRoute && impl.parent ? [impl.parent === 'none' ? callerParentStep : parentStep(impl.parent, auth, impl.invalidRequest)] : []),
     ...(auth === 'guest' ? [typedRouteGuestCallWorkspace(contract.key)] : []),
     ...requestRuleGate(contract, auth, ruleName, steps),
     ...(impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),

@@ -642,8 +642,8 @@ describe('the record an app route acts on', () => {
     expect((await request(app).post('/api/test/apps/parented').send({ channelId: 'c1', conversationId: 'conv-1' })).body).toEqual({ parent: 'conversation:conv-1' });
   });
 
-  it("opens no record for a route that names none ('none')", async () => {
-    expect((await request(makeApp()).get('/api/test/apps/no-record')).body).toEqual({ parent: 'none' });
+  it("runs a route that names none ('none') with the caller's own user row", async () => {
+    expect((await request(makeApp()).get('/api/test/apps/no-record')).body).toEqual({ parent: 'user:bot-1' });
   });
 
   it('refuses a request that names no record with 400, in the route\'s wire format', async () => {
