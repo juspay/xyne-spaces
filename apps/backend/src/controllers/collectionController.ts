@@ -654,19 +654,31 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                     continue;
                 }
 
+                // The size is counted while the entry unpacks, so one past the limit is never held whole.
                 const chunks: Buffer[] = [];
-                entry.on('data', (chunk: Buffer) => chunks.push(chunk));
-                await new Promise<void>((resolve, reject) => {
-                    entry.on('end', () => resolve());
+                const withinLimit = await new Promise<boolean>((resolve, reject) => {
+                    entry.on('data', (chunk: Buffer) => {
+                        totalExtractedSize += chunk.length;
+                        if (totalExtractedSize > MAX_TOTAL_SIZE_BYTES) {
+                            chunks.length = 0;
+                            // Stopping an entry midway makes the parser emit an error once nobody reads it.
+                            directory.on('error', () => undefined);
+                            (gcsStream as Readable).destroy();
+                            entry.destroy();
+                            resolve(false);
+                            return;
+                        }
+                        chunks.push(chunk);
+                    });
+                    entry.on('end', () => resolve(true));
                     entry.on('error', (err: Error) => reject(err));
                 });
-
-                const fileBuffer = Buffer.concat(chunks);
-                totalExtractedSize += fileBuffer.length;
-                if (totalExtractedSize > MAX_TOTAL_SIZE_BYTES) {
+                if (!withinLimit) {
                     errors.push({ fileName: zipOriginalName, error: 'Total extracted size exceeds 500MB limit' });
                     return;
                 }
+
+                const fileBuffer = Buffer.concat(chunks);
 
                 try {
                     const result = await this.processSingleFile(

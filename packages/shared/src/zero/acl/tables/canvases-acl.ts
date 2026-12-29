@@ -11,11 +11,12 @@ export class CanvasesACL extends BaseQueryACL<'canvases'> {
   canSelect<TReturn>(query: Query<'canvases', Schema, TReturn>): Query<'canvases', Schema, TReturn> {
     if (isGuestContext(this.ctx)) {
       return query
+        .where('workspaceId', '=', this.ctx.workspaceId)
         .whereExists('createdByUser', (u) =>
           u.where('workspaceId', '=', this.ctx.workspaceId),
         )
         .where(guestCanvasAccessWhere(this.ctx));
     }
-    return query;
+    return query.where('workspaceId', '=', this.ctx.workspaceId);
   }
 }

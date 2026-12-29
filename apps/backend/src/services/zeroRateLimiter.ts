@@ -27,3 +27,23 @@ export async function checkRateLimit(endpoint: string, identifier: string, count
     return true;
   }
 }
+
+/** The most items one list in a query's arguments may hold (ids, filter values). */
+const MAX_QUERY_LIST_ITEMS = 1000;
+
+/**
+ * A query's arguments with every list, nested ones too, cut to its first MAX_QUERY_LIST_ITEMS
+ * items. A longer list is logged with its query, field and length, never its items.
+ */
+export function capQueryLists<T>(args: T, queryName: string, field = 'args'): T {
+  if (Array.isArray(args)) {
+    if (args.length > MAX_QUERY_LIST_ITEMS) {
+      logger.warn('zero_query_list_capped', { query: queryName, field, length: args.length, limit: MAX_QUERY_LIST_ITEMS });
+    }
+    return args.slice(0, MAX_QUERY_LIST_ITEMS).map(item => capQueryLists(item, queryName, field)) as T;
+  }
+  if (args === null || typeof args !== 'object') return args;
+  return Object.fromEntries(
+    Object.entries(args).map(([key, value]) => [key, capQueryLists(value, queryName, key)]),
+  ) as T;
+}
