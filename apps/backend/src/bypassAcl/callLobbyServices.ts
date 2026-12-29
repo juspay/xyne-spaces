@@ -428,6 +428,15 @@ export async function externalJoinCallInCallWorkspace(input: LobbyInput<typeof a
         throw new ContractError(403, { error: 'Not admitted or already joined' });
       }
 
+      // Only members open a call's room. LiveKit would create a missing one for whoever holds a token, so a guest
+      // gets none until the room is open. Before externalJoin, which marks the guest as joined.
+      if ((await livekitService.listRooms([call.roomName])).length === 0) {
+        throw new ContractError(409, {
+          error: 'This call isn’t open right now. Try again once the host is in the call.',
+          code: 'ROOM_NOT_OPEN',
+        });
+      }
+
       // A service-issued call key reaches a guest only as the box locked to the guest's key.
       // Checked before externalJoin, which marks the guest as in the call.
       const serviceKeyed = await needsGuestKeyBox(call.callId);
