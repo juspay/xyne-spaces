@@ -166,6 +166,7 @@ export async function extractAuthDataFromJWT(encodedJWT?: string): Promise<AuthD
       memberId: decoded.memberId,
       role: user.role,
       orgRole: orgMember.role,
+      sid: decoded.sid,
     } as AuthData;
     
   } catch (error) {
@@ -293,6 +294,7 @@ export async function handleMutate(request: Request, enc?: MutationEncryptionCon
       role: authData.role,
       orgRole: authData.orgRole,
       memberId: authData.memberId,
+      sid: authData.sid,
     };
     const result = await handleMutateRequest({
       dbProvider,
@@ -750,12 +752,13 @@ export async function runCatalogMutation(
   authData: AuthData,
   enc?: MutationEncryptionContext,
 ): Promise<void> {
-  const ctx: Context = {
+  const ctx: Context & { sid?: string | undefined } = {
     userID: authData.sub,
     workspaceId: authData.workspaceId,
     role: authData.role,
     orgRole: authData.orgRole,
     memberId: authData.memberId,
+    sid: authData.sid,
   };
 
   const asyncTasks: (() => Promise<void>)[] = [];
