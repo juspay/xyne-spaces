@@ -154,6 +154,20 @@ const isFlowDefinitionLike = (value: unknown): value is FlowDefinitionLike =>
     (isRecord(value['state']) &&
       (value['state']['values'] === undefined || isRecord(value['state']['values']))));
 
+const MAX_FLOW_DEPTH = 100;
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+const isTooDeep = (value: unknown, depth = 0): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  (depth > MAX_FLOW_DEPTH || Object.values(value).some(child => isTooDeep(child, depth + 1)));
+
+/** Removes what is valid JSON but throws once a card turns it into text or a link. */
+const toSafeFlowValue = (key: string, value: unknown): unknown => {
+  if (key === 'toString') return undefined;
+  return typeof value === 'string' ? value.replace(LONE_SURROGATE, '\ufffd') : value;
+};
+
 const getMapValue = <T>(
   map: ReadonlyMap<string, T> | Record<string, T> | undefined,
   key: string,
@@ -707,8 +721,9 @@ export const flowComponentTextToMarkdown = (
 const parseFlowDefinition = (escaped: string): FlowDefinitionLike | null => {
   if (!escaped) return null;
   try {
-    const parsed: unknown = JSON.parse(decodeEntitySet(escaped, FLOW_JSON_ENTITIES));
-    return isFlowDefinitionLike(parsed) ? parsed : null;
+    const json = decodeEntitySet(escaped, FLOW_JSON_ENTITIES);
+    const parsed: unknown = JSON.parse(json, toSafeFlowValue);
+    return !isTooDeep(parsed) && isFlowDefinitionLike(parsed) ? parsed : null;
   } catch {
     return null;
   }
