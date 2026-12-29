@@ -33,6 +33,7 @@ import { type CalendarCredentials } from '@/services/calendarTokenRefresh';
 import { isTeamEligible } from '@/services/calendarSyncConfig';
 import { resolveXyneCallForEvent, resolveXyneChannelForUser } from '@/services/xyneCallService';
 import { reconcileEventConference } from '@/services/calendarConferencePatcher';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { buildCalendarExternalId } from '@/services/calendarCallStore.utils';
 import {
   escapeHtmlAttribute,
@@ -156,12 +157,14 @@ async function reconcileOne(
       internalOnly,
     });
 
-    const patched = await reconcileEventConference(credentials.accessToken, event, workspaceId, {
-      roomLink,
-      xyneCallId,
-      channelId,
-      replaceConference: internalOnly,
-    });
+    const patched = await runWithScopeParent({ kind: 'source', id: credentials.sourceId }, () =>
+      reconcileEventConference(credentials.accessToken, event, workspaceId, {
+        roomLink,
+        xyneCallId,
+        channelId,
+        replaceConference: internalOnly,
+      }),
+    );
 
     logger.info(`${TAG} patched`, { eventId: event.id, internalOnly });
     return patched;

@@ -3,8 +3,11 @@ package transcriber
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"testing"
 )
 
@@ -60,5 +63,51 @@ func TestTranscriptReadyCarriesTheCallsSession(t *testing.T) {
 	s := newServices(service{url: server.URL}, service{}, service{}, service{})
 	if err := s.transcriptReady(context.Background(), "room-1", "token-1", map[string]any{}); err != nil || got != "token-1" {
 		t.Fatalf("x-agent-session = %q, %v", got, err)
+	}
+}
+
+// testAuth is a call's grant and scope token.
+func testAuth(callID string) *callAuth {
+	return newCallAuth(callID, session{Grant: "grant", Token: "session-1", ScopeToken: "scope-0"})
+}
+
+func TestTheScopeTokenAndAssertionGoWithTheGrantAndAreNeverRefreshed(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var got []string
+	encryption := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, fmt.Sprintf("%s %s %t %v", r.URL.Path, r.Header.Get("x-scope-token"), r.Header.Get(assertionHeader) != "", body["grant"]))
+		if r.URL.Path == "/caption" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"packet":{}}`))
+	}))
+	t.Cleanup(encryption.Close)
+	backendCalls := 0
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		backendCalls++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(backend.Close)
+	s := newServices(service{url: backend.URL}, service{}, service{}, service{url: encryption.URL, signer: testSigner(t)})
+	a := testAuth("room-1")
+	ctx := context.Background()
+	if _, err := s.statePacket(ctx, a, true); err != nil {
+		t.Fatal(err)
+	}
+	// A refusal is final: no other token is asked for, and the request is not sent again.
+	if _, err := s.caption(ctx, a, "ENC", speakerRef{}, 1); err == nil {
+		t.Fatal("a refused request succeeded")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"/state scope-0 true grant", "/caption scope-0 true grant"}
+	if !slices.Equal(got, want) || backendCalls != 0 {
+		t.Fatalf("requests %v (backend %d), want %v", got, backendCalls, want)
 	}
 }

@@ -9,72 +9,27 @@ import { signalDecayFactor } from '@/services/personalization/types';
 export class PersonalizationSyncWorker {
     // Configuration
     private readonly MIN_SIGNAL_THRESHOLD = 0.01;
-    private readonly BATCH_SIZE = 100;
     private readonly MAX_SIGNAL_WEIGHT = 100;
     private readonly MAX_ELAPSED_MS = 10 * 365 * 24 * 60 * 60 * 1000; // cap at 10 years to guard against overflow
 
     /**
-     * Main sync function - processes all users with pending signals
+     * The users with pending signals (their deltas in Redis). The hourly sweep
+     * (workers/personalizationSchedule.ts) queues one sync per user, from the user's
+     * workspace; the sync itself runs in that job.
      */
-    async syncAllUsers(): Promise<void> {
-        logger.info('[PERSONALIZATION_WORKER] Starting sync...');
+    async pendingUserIds(): Promise<string[]> {
+        const userKeys = await this.getUsersWithPendingSignals();
+        return [...new Set(userKeys.map(key => this.extractUserIdFromKey(key)))];
+    }
 
-        try {
-            const startTime = Date.now();
+    /** Syncs one user's pending signals into their Vespa document (the per-user job). */
+    async syncUser(userId: string): Promise<void> {
+        await this.syncUserSignals(userId);
+    }
 
-            // Get all users with pending signals
-            const userKeys = await this.getUsersWithPendingSignals();
-            logger.info(`[PERSONALIZATION_WORKER] Found ${userKeys.length} users with pending signals`);
-
-            if (userKeys.length === 0) {
-                logger.info('[PERSONALIZATION_WORKER] No users to sync');
-                return;
-            }
-
-            // Extract unique user IDs
-            const userIds = userKeys.map(key => this.extractUserIdFromKey(key));
-            const uniqueUserIds = [...new Set(userIds)];
-
-            logger.info(`[PERSONALIZATION_WORKER] Processing ${uniqueUserIds.length} unique users`);
-
-            // Process users in batches
-            let successCount = 0;
-            let failureCount = 0;
-
-            for (let i = 0; i < uniqueUserIds.length; i += this.BATCH_SIZE) {
-                const batch = uniqueUserIds.slice(i, i + this.BATCH_SIZE);
-
-                const results = await Promise.allSettled(
-                    batch.map(userId => this.syncUserSignals(userId))
-                );
-
-                results.forEach((result, index) => {
-                    if (result.status === 'fulfilled') {
-                        successCount++;
-                    } else {
-                        failureCount++;
-                        logger.error(
-                            `[PERSONALIZATION_WORKER] Failed to sync user ${batch[index]}:`,
-                            result.reason
-                        );
-                    }
-                });
-
-                logger.info(
-                    `[PERSONALIZATION_WORKER] Batch ${Math.floor(i / this.BATCH_SIZE) + 1} completed: ` +
-                    `${successCount} success, ${failureCount} failures`
-                );
-            }
-
-            const duration = Date.now() - startTime;
-            logger.info(
-                `[PERSONALIZATION_WORKER] Sync completed in ${duration}ms. ` +
-                `Success: ${successCount}, Failures: ${failureCount}`
-            );
-        } catch (error) {
-            logger.error('[PERSONALIZATION_WORKER] Fatal error during sync:', error);
-            throw error;
-        }
+    /** Drops the pending signals of a user who no longer exists: there is nothing to sync them into. */
+    async dropPendingSignals(userId: string): Promise<void> {
+        await this.clearDeltas(userId);
     }
 
     /**

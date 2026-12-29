@@ -3,6 +3,7 @@ import { transcriptService } from '@/services/transcriptService';
 import type { ComposedTranscript } from '@/services/encryption/unreadableBuilder';
 import { asService } from './base';
 import type { DbCall } from '@/database/db';
+import { findCalendarMeetCallByExternalId, type MeetTranscriptCall } from '@/services/meetTranscriptQueries';
 
 /**
  * Database access for the Google Meet transcript worker (services/meetTranscriptService.ts),
@@ -36,5 +37,19 @@ export function processMeetTranscriptAsOwner(call: DbCall): Promise<void> {
     call,
     "meet transcript worker has no HTTP tenant context; runs the transcript pipeline on the organiser's own call",
     () => noteTakerTranscriptService.processTranscript(call, true),
+  );
+}
+
+/**
+ * The calendar Call a job of the transcript pass is for, by its external id, read in its workspace
+ * (workspace filter only: the job runs for no user).
+ */
+export function findMeetTranscriptCallInWorkspace(externalId: string, workspaceId: string): Promise<MeetTranscriptCall | null> {
+  return asService(
+    ['Call'],
+    'meet transcript worker: loads the calendar call a queued job is for, in its workspace',
+    'meet-transcript-worker',
+    workspaceId,
+    async () => await findCalendarMeetCallByExternalId(externalId),
   );
 }

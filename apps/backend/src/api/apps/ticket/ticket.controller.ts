@@ -26,7 +26,7 @@ const workspaceRequired = () => new ContractError(400, { error: 'Authenticated w
 const internalError = () => new ContractError(500, { error: 'Internal server error', code: 'INTERNAL_ERROR' });
 
 /** GET /apps/ticket/boards */
-export const listBoards = controller(api.apps.ticket.boards, { checks: { permission: appPermission('tickets:read') } }, async (input) => {
+export const listBoards = controller(api.apps.ticket.boards, { checks: { permission: appPermission('tickets:read') }, parent: 'none' }, async (input) => {
   const workspaceId = input.user?.workspaceId;
   if (!workspaceId) throw workspaceRequired();
   try {
@@ -54,7 +54,7 @@ export const listBoards = controller(api.apps.ticket.boards, { checks: { permiss
 });
 
 /** GET /apps/ticket/boards/:boardId/stages */
-export const listBoardStages = controller(api.apps.ticket.boardStages, { checks: { permission: appPermission('tickets:read') } }, async (input) => {
+export const listBoardStages = controller(api.apps.ticket.boardStages, { checks: { permission: appPermission('tickets:read') }, parent: { kind: 'board', from: 'params.boardId' } }, async (input) => {
   const workspaceId = input.user?.workspaceId;
   if (!workspaceId) throw workspaceRequired();
   const { boardId } = input.params;
@@ -91,7 +91,7 @@ interface MerchantTicketsListCursor {
 }
 
 /** GET /apps/ticket/listBySender: a sender's tickets in channels the bot is in. */
-export const listBySender = controller(api.apps.ticket.listBySender, { checks: { permission: appPermission('tickets:read') } }, async (input) => {
+export const listBySender = controller(api.apps.ticket.listBySender, { checks: { permission: appPermission('tickets:read') }, parent: 'none' }, async (input) => {
   const user = requireUser(input.user);
   const { channelIds, senderEmail, limit: rawLimit, cursor } = input.query;
   try {
@@ -145,7 +145,7 @@ const customFormDataForApp = (data: TicketCustomFormData | null): AppCustomFormD
  * history, for a bot that is in the ticket's channel. A DESCRIPTION history row's value is sealed
  * (the description change as JSON text): it goes out as `valueText`, with `value` null.
  */
-export const ticketInfo = controller(api.apps.ticket.info, { checks: { permission: appPermission('tickets:read') } }, async (input) => {
+export const ticketInfo = controller(api.apps.ticket.info, { checks: { permission: appPermission('tickets:read') }, parent: 'none' }, async (input) => {
   const workspaceId = input.user?.workspaceId;
   const userId = input.user?.id;
   const { xyneId } = input.params;
@@ -277,7 +277,7 @@ async function findTicketIdsByCustomFields(ticketIds: string[], customFields: Re
 }
 
 /** POST /apps/ticket/list/search: tickets by scope (channel, boards, project or merchant) and filters. */
-export const searchTickets = controller(api.apps.ticket.search, { checks: { permission: appPermission('tickets:read') } }, async ({ body, user }) => {
+export const searchTickets = controller(api.apps.ticket.search, { checks: { permission: appPermission('tickets:read') }, parent: 'none' }, async ({ body, user }) => {
   try {
     const userId = user?.id;
     if (!userId) {
@@ -531,7 +531,7 @@ interface TicketConversationCursor {
  */
 export const ticketConversation = controller(
   api.apps.ticket.conversation,
-  { checks: { permission: appPermission('tickets:read') } },
+  { checks: { permission: appPermission('tickets:read') }, parent: 'none' },
   async ({ params, query, user }) => {
     try {
       const { ticketId } = params;

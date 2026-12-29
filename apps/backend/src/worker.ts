@@ -2,6 +2,7 @@ import '@/services/redisFactory'
 import { registerQueueMetrics } from '@/services/otel/queueMetrics'
 import { config } from 'dotenv'
 import { config as appConfig } from '@/config/env'
+import '@/queues/jobScopeHooks'
 // Disabled (LLM)
 // import { startDoclingSchedulerRole } from '@/services/ingestion/docling/workers/scheduler'
 // import { startRuntimeConfigPolling } from '@/services/ingestion/docling/runtime/config'
@@ -30,11 +31,10 @@ import type Bull from 'bull';
 import {
   removeRetiredQueues,
   schedulerRedisConfig,
-  startPersonalizationSyncQueue,
+  startPersonalizationSyncUserWorker,
 } from './workers/personalizationSchedule';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
-import { callValidationWorker } from '@/workers/callValidationWorker';
 import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { delayedMessageWorker } from '@/workers/delayedMessageWorker';
@@ -42,9 +42,7 @@ import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 // import { stageEtaDeadlineWorker } from '@/workers/stageEtaDeadlineWorker';
 // import { etaDeadlineWorker } from '@/workers/etaDeadlineWorker';
 import { emailFetchWorker } from '@/workers/emailFetchWorker';
-import { gmailPubSubPullWorker } from '@/workers/gmailPubSubPullWorker';
 import { gmailPollWorker } from '@/workers/gmailPollWorker';
-import { xStreamSupervisor } from '@/integrations/adapters/social-media/x/streamWorker';
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
@@ -52,7 +50,6 @@ import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 // import { teamIntelligenceWorker } from '@/workers/teamIntelligenceWorker';
 import { emailClassificationWorker } from '@/workers/emailClassificationWorker';
 // import { decisionEvaluationWorker } from '@/workers/decisionEvaluationWorker';
-import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { assignmentDrainQueue } from '@/queues/assignmentDrainQueue';
 import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
@@ -60,7 +57,6 @@ import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // import { aiProvisioningWorker } from '@/workers/aiProvisioningWorker';
 import { tagGenerationPipeline, registerDeskEmailTags, DESK_EMAIL_SOURCE_TYPE, enqueueTagVespaRefeed } from '@/tags';
 import { emitTagGenerated } from '@/automations/triggers/tag-generated.trigger';
-import { socialMediaSyncWorker } from '@/workers/socialMediaSyncWorker';
 import { workflowsWorker } from '@/workers/workflowsWorker';
 import { conversationalFlowWorker } from '@/workers/conversationalFlowWorker';
 // import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
@@ -108,8 +104,6 @@ class WorkerService {
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
-      const callValidationEnabled = appConfig.callValidationWorkerEnabled
-      const socialMediaSyncEnabled = appConfig.enableSocialMediaSyncWorker
       const workflowsEnabled = appConfig.workflows.workerEnabled
       // Disabled (LLM)
       // const messageClassificationEnabled = appConfig.messageClassificationEnabled
@@ -123,7 +117,8 @@ class WorkerService {
         await vespaWorker.start()
         if (workerSchedulerEnabled) {
           const redis = schedulerRedisConfig()
-          this.personalizationQueue = await startPersonalizationSyncQueue(redis)
+          // The hourly sweep runs in the API; the per-user syncs it queues run here.
+          this.personalizationQueue = startPersonalizationSyncUserWorker(redis)
           await removeRetiredQueues(redis)
         } else {
           logger.info('Worker scheduler is disabled (ENABLE_WORKER_SCHEDULER=false)')
@@ -180,17 +175,11 @@ class WorkerService {
       //   await proactiveNudgeWorker.start()
       // }
 
-      if (callValidationEnabled) {
-        logger.info('Starting call validation worker service...');
-        await callValidationWorker.start();
-      }
-
-      if (socialMediaSyncEnabled) {
-        logger.info('Initializing email classification queue (producer)...');
-        await emailClassificationQueue.initialize();
-        logger.info('Starting social media review sync worker...');
-        socialMediaSyncWorker.start();
-      }
+      // Call validation (ENABLE_CALL_VALIDATION_WORKER), the social media review sync
+      // (ENABLE_SOCIAL_MEDIA_SYNC_WORKER), the X activity streams (ENABLE_X_STREAM_WORKER), the re-enqueue of pending
+      // delayed messages (ENABLE_DELAYED_MESSAGE_WORKER) and the cron workflow schedule recovery
+      // (ENABLE_WORKFLOWS_WORKER) run in the API (app.ts): they queue jobs outside any job, which needs a scope
+      // token only the API can sign.
 
       if (workflowsEnabled) {
         logger.info('Starting workflows worker...');
@@ -229,10 +218,11 @@ class WorkerService {
       // await recordingCleanupQueue.initialize();
 
       // Opted-in people's Google Meet transcripts (every minute), from Meet's own transcripts.
+      // The minute's pass runs in the API; the per-call jobs it queues run here.
       if (appConfig.meetTranscripts.enabled) {
-        logger.info('Initializing Meet transcript queue...');
+        logger.info('Starting Meet transcript call worker...');
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
-        await meetTranscriptQueue.initialize();
+        meetTranscriptQueue.startProcessing();
       }
 
       // HLS → MP4 stitch worker. Queue-based and CPU/disk-heavy (ffmpeg), so it
@@ -332,19 +322,10 @@ class WorkerService {
         await emailFetchWorker.start();
       }
 
-      // Gmail notifications over Pub/Sub StreamingPull (no public push endpoint).
-      if (appConfig.enableGmailPullWorker) {
-        if (appConfig.google.pubsubDeliveryMode === 'pull') {
-          logger.info('Initializing notification service for Gmail pull worker...');
-          await notificationService.initialize();
-          logger.info('Starting Gmail Pub/Sub pull worker...');
-          await gmailPubSubPullWorker.start();
-        } else {
-          logger.warn(`ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is ${appConfig.google.pubsubDeliveryMode}; not starting the Gmail pull worker`);
-        }
-      }
+      // Gmail notifications over Pub/Sub StreamingPull run in the API (app.ts, ENABLE_GMAIL_PULL_WORKER): each
+      // ingest runs in the mailbox's workspace and queues its follow-up jobs from there.
 
-      // Gmail polled over the Gmail API (no Pub/Sub).
+      // Gmail polled over the Gmail API (no Pub/Sub). The tick runs in the API; the mailbox polls it queues run here.
       if (appConfig.enableGmailPollWorker) {
         if (appConfig.google.pubsubDeliveryMode === 'poll') {
           logger.info('Initializing notification service for Gmail poll worker...');
@@ -354,12 +335,6 @@ class WorkerService {
         } else {
           logger.warn(`ENABLE_GMAIL_POLL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is ${appConfig.google.pubsubDeliveryMode}; not starting the Gmail poll worker`);
         }
-      }
-
-      // X activity streams: one leased reader per tenant X app.
-      if (appConfig.enableXStreamWorker) {
-        logger.info('Starting X activity stream supervisor...');
-        await xStreamSupervisor.start();
       }
 
       // Calendar sync consumers. The API owns the Google/Microsoft webhook
@@ -435,7 +410,6 @@ class WorkerService {
       if (delayedMessageWorkerEnabled) {
         logger.info('Starting delayed message worker...');
         await delayedMessageWorker.start();
-        await delayedMessageWorker.reenqueuePendingMessages();
       }
 
       if (enableNotificationProducer) {
@@ -471,8 +445,6 @@ class WorkerService {
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
-      const callValidationEnabled = appConfig.callValidationWorkerEnabled
-      const socialMediaSyncEnabled = appConfig.enableSocialMediaSyncWorker
       const workflowsEnabled = appConfig.workflows.workerEnabled
       // Disabled (LLM)
       // const messageClassificationEnabled = appConfig.messageClassificationEnabled
@@ -507,16 +479,6 @@ class WorkerService {
       //   await proactiveNudgeWorker.shutdown()
       // }
 
-      if (callValidationEnabled) {
-        callValidationWorker.stop();
-      }
-
-      if (socialMediaSyncEnabled) {
-        socialMediaSyncWorker.stop();
-        if (!appConfig.enableEmailClassificationWorker) {
-          await emailClassificationQueue.close();
-        }
-      }
       // Disabled (LLM)
       // if (messageClassificationEnabled) {
       //   await messageClassificationQueue.shutdown()
@@ -557,12 +519,7 @@ class WorkerService {
         await emailFetchWorker.shutdown();
       }
 
-      await gmailPubSubPullWorker.shutdown();
       await gmailPollWorker.shutdown();
-
-      if (appConfig.enableXStreamWorker) {
-        await xStreamSupervisor.stop();
-      }
 
       if (appConfig.meetTranscripts.enabled) {
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');

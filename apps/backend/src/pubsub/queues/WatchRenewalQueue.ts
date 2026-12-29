@@ -14,7 +14,8 @@ import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import { pubSubWatchService } from '../index';
 import { config as appConfig } from '@/config/env';
-import { renewExpiringWatchesInEveryWorkspaceData } from '@/bypassAcl/appCoreServices';
+import { addJobInEveryWorkspace } from '@/bypassAcl/jobFanOutServices';
+import { renewExpiringWatchesInWorkspace } from '@/bypassAcl/appCoreServices';
 
 const TAG = '[WatchRenewalQueue]';
 
@@ -28,6 +29,14 @@ function renewalTag(providerType: string): string {
 
 type RenewalConfig = { cron: string; defaultCron: string; withinMs: number };
 type RenewalJobData = { providerType: string };
+/** One workspace's renewal for one provider, queued by the provider's sweep. */
+export type WorkspaceRenewalJobData = { providerType: string; workspaceId: string };
+
+/** The per-provider sweeps (repeatable, every workspace): each only queues a renewal per workspace. */
+export const WATCH_RENEWAL_QUEUE_NAME = 'watch-renewal';
+/** One workspace's renewal: finding its expiring watches, renewing them, deactivating failures. */
+export const WATCH_RENEWAL_WORKSPACE_QUEUE_NAME = 'watch-renewal-workspace';
+const WORKSPACE_RENEWAL_JOB = 'renew-workspace';
 
 // Renewal schedules per provider (cron expressions)
 const RENEWAL_CONFIGS: Record<string, RenewalConfig> = {
@@ -50,12 +59,30 @@ const RENEWAL_CONFIGS: Record<string, RenewalConfig> = {
 
 class WatchRenewalQueue {
   private queue: Bull.Queue | null = null;
+  private workspaceQueue: Bull.Queue<WorkspaceRenewalJobData> | null = null;
   private workerInitialized = false;
+
+  private ensureWorkspaceQueue(): Bull.Queue<WorkspaceRenewalJobData> {
+    if (this.workspaceQueue) return this.workspaceQueue;
+    this.workspaceQueue = new Bull<WorkspaceRenewalJobData>(WATCH_RENEWAL_WORKSPACE_QUEUE_NAME, {
+      redis: {
+        ...redisService.getRedisConfig(),
+        lazyConnect: false,
+      },
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: true,
+        removeOnFail: false,
+      },
+    });
+    return this.workspaceQueue;
+  }
 
   private async ensureQueue(): Promise<Bull.Queue> {
     if (this.queue) return this.queue;
 
-    this.queue = new Bull('watch-renewal', {
+    this.queue = new Bull(WATCH_RENEWAL_QUEUE_NAME, {
       redis: {
         ...redisService.getRedisConfig(),
         lazyConnect: false,
@@ -71,7 +98,27 @@ class WatchRenewalQueue {
     return this.queue;
   }
 
-  private async runProviderRenewal(providerType: string): Promise<{
+  /**
+   * Queues one renewal job per workspace for `providerType`, each from its workspace's scope.
+   * The sweep itself reads and renews nothing.
+   */
+  private async queueProviderRenewal(providerType: string): Promise<number> {
+    if (!RENEWAL_CONFIGS[providerType]) {
+      logger.warn(`${renewalTag(providerType)} No renewal config for provider`, { providerType });
+      return 0;
+    }
+    const workspaceQueue = this.ensureWorkspaceQueue();
+    const bucket = Math.floor(Date.now() / 60_000);
+    // One renewal per workspace and provider per minute, however many sweeps fire in it.
+    return addJobInEveryWorkspace(workspaceQueue, 'watch-renewal', `watch renewal (${providerType})`, (workspaceId) => ({
+      name: WORKSPACE_RENEWAL_JOB,
+      data: { providerType, workspaceId } satisfies WorkspaceRenewalJobData,
+      opts: { jobId: `watch-renewal-${providerType}-${workspaceId}-${bucket}` },
+    }));
+  }
+
+  /** One workspace's renewal for `providerType`, in that workspace's scope. */
+  private async runWorkspaceRenewal({ providerType, workspaceId }: WorkspaceRenewalJobData): Promise<{
     renewed: number;
     failed: number;
     deactivated: number;
@@ -81,18 +128,7 @@ class WatchRenewalQueue {
       logger.warn(`${renewalTag(providerType)} No renewal config for provider`, { providerType });
       return { renewed: 0, failed: 0, deactivated: 0 };
     }
-
-    try {
-      // One workspace at a time, each in its own scope: finding the expiring watches, renewing
-      // them and deactivating failures all stay inside that workspace.
-      return await renewExpiringWatchesInEveryWorkspaceData(providerType, config.withinMs);
-    } catch (err) {
-      logger.error(`${renewalTag(providerType)} Unexpected error renewing provider`, {
-        providerType,
-        error: err,
-      });
-      return { renewed: 0, failed: 0, deactivated: 0 };
-    }
+    return renewExpiringWatchesInWorkspace(providerType, config.withinMs, workspaceId);
   }
 
   async initialize(): Promise<void> {
@@ -101,30 +137,36 @@ class WatchRenewalQueue {
 
     queue.process('renew-provider', async (job) => {
       const { providerType } = job.data as RenewalJobData;
-      logger.info(`${renewalTag(providerType)} Starting provider renewal`, { providerType });
-      const startedAt = Date.now();
-      const result = await this.runProviderRenewal(providerType);
-      logger.info(`${renewalTag(providerType)} Provider renewal complete`, {
-        providerType,
-        durationMs: Date.now() - startedAt,
-        result,
-      });
+      const workspaces = await this.queueProviderRenewal(providerType);
+      logger.info(`${renewalTag(providerType)} Queued provider renewal`, { providerType, workspaces });
     });
 
     // Backward-compatible processor for stale queued jobs from the old single-cron setup.
     queue.process('renew-all', async () => {
-      logger.info(`${TAG} Starting renewal cycle`);
-      const startedAt = Date.now();
-
-      const results: Record<string, { renewed: number; failed: number; deactivated: number }> = {};
-
       for (const providerType of pubSubWatchService.getRegisteredTypes()) {
-        results[providerType] = await this.runProviderRenewal(providerType);
+        await this.queueProviderRenewal(providerType);
       }
+      logger.info(`${TAG} Queued renewal cycle`);
+    });
 
-      logger.info(`${TAG} Renewal cycle complete`, {
+    const workspaceQueue = this.ensureWorkspaceQueue();
+    workspaceQueue.process(WORKSPACE_RENEWAL_JOB, async (job) => {
+      const { providerType, workspaceId } = job.data;
+      const startedAt = Date.now();
+      const result = await this.runWorkspaceRenewal(job.data);
+      logger.info(`${renewalTag(providerType)} Workspace renewal complete`, {
+        providerType,
+        workspaceId,
         durationMs: Date.now() - startedAt,
-        results,
+        result,
+      });
+    });
+    workspaceQueue.on('failed', (job, err) => {
+      logger.error(`${TAG} Workspace renewal failed`, {
+        jobId: job.id,
+        providerType: job.data?.providerType,
+        workspaceId: job.data?.workspaceId,
+        error: err.message,
       });
     });
 
@@ -222,6 +264,10 @@ class WatchRenewalQueue {
     if (this.queue) {
       await this.queue.close();
       this.queue = null;
+    }
+    if (this.workspaceQueue) {
+      await this.workspaceQueue.close();
+      this.workspaceQueue = null;
     }
     this.workerInitialized = false;
   }

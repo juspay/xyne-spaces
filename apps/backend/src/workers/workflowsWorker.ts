@@ -8,6 +8,9 @@
  * Two processors:
  *   execution queue → `processJob(executionId)`      one pass over a run
  *   cron queue      → `processCronTick(workflowId)`  ask a cron trigger if there is work
+ *
+ * The cold-start recovery of cron schedules (workflowsV2/cronRecovery.ts) runs from worker.ts on boot. Queuing a
+ * tick needs a scope token, which a worker cannot sign outside a job, so the ticks it queues are refused.
  */
 import type Bull from 'bull';
 import { config } from '@/config/env';
@@ -24,9 +27,7 @@ import {
   workflowsCronQueue,
   type WorkflowsCronJobData,
 } from '@/queues/workflowsCronQueue';
-import { initWorkflows, persistence } from '@/workflowsV2/runtime';
-import { BullSchedulerAdapter } from '@/workflowsV2/adapters/scheduler';
-import { DEFAULT_CRON_TIMEZONE } from '@/workflowsV2/constants';
+import { initWorkflows } from '@/workflowsV2/runtime';
 import { assertWorkflowTransitConfigured } from '@/workflowsV2/encryption/workflowTransit';
 
 const CONCURRENCY = config.workflows.workerConcurrency;
@@ -36,8 +37,6 @@ const REPLICATION_SETTLE_MS = 300;
 const REPLICATION_CATCHUP_MS = [600, 1000] as const;
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-const scheduler = new BullSchedulerAdapter();
 
 class WorkflowsWorker {
   private isStarted = false;
@@ -64,8 +63,6 @@ class WorkflowsWorker {
 
     this.isStarted = true;
     logger.info(`[WORKFLOWS-WORKER] Started (execution concurrency ${String(CONCURRENCY)})`);
-
-    await this.recoverCronSchedules();
   }
 
   /**
@@ -145,55 +142,6 @@ class WorkflowsWorker {
     const executionId = await runCronTickUnderServiceActor(workflowId, workspaceId);
     if (executionId) {
       logger.info(`[WORKFLOWS-WORKER] cron tick for ${workflowId} started ${executionId}`);
-    }
-  }
-
-  /**
-   * Cold-start recovery.
-   *
-   * Bull repeatables live in Redis, so a flushed or migrated Redis loses every schedule
-   * while the workflows stay ACTIVE in postgres — silently, with no error anywhere and no
-   * runs. Re-registering from the database on boot makes postgres the source of truth for
-   * *what* is scheduled and Redis merely the mechanism.
-   *
-   * `schedule()` unschedules first, so this is safe to run on every boot.
-   */
-  private async recoverCronSchedules(): Promise<void> {
-    try {
-      const active = await persistence.listAllActiveWorkflows();
-      let restored = 0;
-
-      for (const workflow of active) {
-        if (!workflow.config) continue;
-        let trigger: { type?: string; config?: { expression?: string } } | undefined;
-        try {
-          trigger = (JSON.parse(workflow.config) as { trigger?: typeof trigger }).trigger;
-        } catch {
-          logger.warn(`[WORKFLOWS-WORKER] workflow ${workflow.id} has unparseable config`);
-          continue;
-        }
-        if (trigger?.type !== 'CRON' || !trigger.config?.expression) continue;
-
-        // The scheduler adapter directly, not `activateWorkflow`: the workflow is already
-        // ACTIVE in postgres and needs no re-authorization — the only thing missing is the
-        // Redis entry. `activateWorkflow` would also demand a caller ctx, and a cold start
-        // has none.
-        try {
-          await scheduler.schedule(workflow.id, trigger.config.expression, DEFAULT_CRON_TIMEZONE, workflow.attributes?.workspaceId);
-          restored++;
-        } catch (err) {
-          logger.error(`[WORKFLOWS-WORKER] failed to restore cron for ${workflow.id}`, err);
-        }
-      }
-
-      if (restored > 0) {
-        logger.info(`[WORKFLOWS-WORKER] Cold-start: restored ${String(restored)} cron schedule(s)`);
-      }
-    } catch (err) {
-      logger.error(
-        '[WORKFLOWS-WORKER] Cold-start cron recovery failed — cron workflows may not fire until the next restart',
-        err,
-      );
     }
   }
 

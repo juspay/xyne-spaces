@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { TwirpError } from 'livekit-server-sdk';
 import { jsonMergeTemplate, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { config } from '@/config/env';
-import { sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
+import { livekitRoomOf, sendLivekit, type ExternalResponse } from '@/services/encryption/egress';
 import { answerFact, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 import type { LivekitPair } from '@/services/encryption/livekitDirect';
 import type { LivekitOperation } from '@/services/encryption/types';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { runWithScopeParent } from '@/services/scopeContext';
 
 /** The livekit-server-sdk default, in seconds. */
 const DEFAULT_TIMEOUT_SECONDS = 10;
@@ -29,14 +30,14 @@ type Raw = Record<string, unknown>;
 const SIGNING_TIMEOUT_MS = 5_000;
 const WEBHOOK_ATTEMPTS = 3;
 
-async function livekitAnswer(operation: LivekitOperation, pair?: LivekitPair): Promise<Raw> {
-  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS, pair });
+async function livekitAnswer(operation: LivekitOperation, { pair, workspaceId }: { pair?: LivekitPair; workspaceId?: string } = {}): Promise<Raw> {
+  const answer = await sendLivekit(operation, { timeoutMs: SIGNING_TIMEOUT_MS, pair, ...(workspaceId ? { workspaceId } : {}) });
   return rawOf(answer.body);
 }
 
 /** A signed LiveKit token; its permissions are livekitToken's (@xyne/transform), not the caller's. */
-export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>): Promise<string> {
-  const { token } = await livekitAnswer(operation);
+export async function gatewayToken(operation: Extract<LivekitOperation, { type: 'join-token' | 'agent-token' }>, workspaceId?: string): Promise<string> {
+  const { token } = await livekitAnswer(operation, { workspaceId });
   if (typeof token !== 'string' || !token) throw new Error(`No ${operation.type} in the answer`);
   return token;
 }
@@ -54,21 +55,23 @@ function webhookPairs(): LivekitPair[] {
 /**
  * Whether LiveKit signed this webhook: the encryption service checks the token, and the body must have
  * the hash LiveKit signed in it. Throws when it can't be asked, after a few tries: the event is then
- * neither valid nor forged.
+ * neither valid nor forged. `call`: the call the (not yet checked) body names, in its workspace: the check
+ * is asked for that call.
  */
-export async function gatewayVerifiesWebhook(body: Buffer, token: string): Promise<boolean> {
+export async function gatewayVerifiesWebhook(body: Buffer, token: string, call: { room: string; workspaceId: string }): Promise<boolean> {
   for (const pair of webhookPairs()) {
-    const signed = await signedBodyHash(token, pair);
+    const signed = await signedBodyHash(token, pair, call);
     if (signed !== null) return signed === createHash('sha256').update(body).digest('base64');
   }
   return false;
 }
 
 /** The body hash LiveKit signed in this webhook token with `pair`; null when it was not signed with it. */
-async function signedBodyHash(token: string, pair: LivekitPair): Promise<string | null> {
+async function signedBodyHash(token: string, pair: LivekitPair, call: { room: string; workspaceId: string }): Promise<string | null> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const { signedBodySha256 } = await livekitAnswer({ type: 'verify-webhook', token }, pair);
+      const { signedBodySha256 } = await runWithScopeParent({ kind: 'call', id: call.room }, () =>
+        livekitAnswer({ type: 'verify-webhook', token }, { pair, workspaceId: call.workspaceId }));
       if (signedBodySha256 === null) return null;
       if (typeof signedBodySha256 !== 'string' || !signedBodySha256) throw new Error('No webhook check in the answer');
       return signedBodySha256;
@@ -179,10 +182,15 @@ async function callLiveKit(service: string, method: string, data: unknown, timeo
 
 class GatewayRpc implements LiveKitRpc {
   async request(service: string, method: string, data: unknown, _headers: Record<string, string>, timeout = DEFAULT_TIMEOUT_SECONDS): Promise<unknown> {
-    const answer = await callLiveKit(service, method, data, timeout);
-    const read = READS[`${service}/${method}`];
-    if (!read) return {};
-    return defined(read.build(await gatewayAnswerFacts(read.answer, answer, ''), rawOf(answer.body)));
+    // The call and the reading of its answer are both for the call (room) it names, when it names one.
+    const room = livekitRoomOf({ type: 'api', service, method, timeoutSecs: Math.ceil(timeout) }, data);
+    const run = async (): Promise<unknown> => {
+      const answer = await callLiveKit(service, method, data, timeout);
+      const read = READS[`${service}/${method}`];
+      if (!read) return {};
+      return defined(read.build(await gatewayAnswerFacts(read.answer, answer, ''), rawOf(answer.body)));
+    };
+    return room ? runWithScopeParent({ kind: 'call', id: room }, run) : run();
   }
 }
 

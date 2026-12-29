@@ -6,7 +6,8 @@ import { repositories } from '@/database/repositories/index';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { grantPermissionsForRole } from '@/services/permissionMatrix';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
-import { getEncryptionProvider } from '@/services/encryption';
+// no user token for the new workspace
+// import { getEncryptionProvider } from '@/services/encryption';
 import { sameEmail } from '@/utils/sameEmail';
 import {
   AuthProvider,
@@ -68,26 +69,27 @@ export function createWorkspaceInOrgData(
               workspaceType: WorkspaceType.ENTERPRISE,
             },
           });
-          await getEncryptionProvider().provisionEntity({
-            entityId: createdWorkspace.id,
-            orgId: createdWorkspace.orgId,
-            entityType: 'WORKSPACE',
-          });
-          await getEncryptionProvider().provisionEntity({
-            entityId: createdWorkspace.id,
-            orgId: createdWorkspace.orgId,
-            entityType: 'WORKSPACE_STORAGE',
-          });
-          await getEncryptionProvider().provisionEntity({
-            entityId: createdWorkspace.id,
-            orgId: createdWorkspace.orgId,
-            entityType: 'WORKSPACE_CALLS',
-          });
-          await getEncryptionProvider().provisionEntity({
-            entityId: createdWorkspace.id,
-            orgId: createdWorkspace.orgId,
-            entityType: 'WORKSPACE_CANVAS',
-          });
+          // no user token for the new workspace
+          // await getEncryptionProvider().provisionEntity({
+          //   entityId: createdWorkspace.id,
+          //   orgId: createdWorkspace.orgId,
+          //   entityType: 'WORKSPACE',
+          // });
+          // await getEncryptionProvider().provisionEntity({
+          //   entityId: createdWorkspace.id,
+          //   orgId: createdWorkspace.orgId,
+          //   entityType: 'WORKSPACE_STORAGE',
+          // });
+          // await getEncryptionProvider().provisionEntity({
+          //   entityId: createdWorkspace.id,
+          //   orgId: createdWorkspace.orgId,
+          //   entityType: 'WORKSPACE_CALLS',
+          // });
+          // await getEncryptionProvider().provisionEntity({
+          //   entityId: createdWorkspace.id,
+          //   orgId: createdWorkspace.orgId,
+          //   entityType: 'WORKSPACE_CANVAS',
+          // });
           return createdWorkspace;
         });
       } catch (error) {

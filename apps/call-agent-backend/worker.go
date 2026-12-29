@@ -48,6 +48,12 @@ func (w *worker) run(ctx context.Context) {
 	}
 }
 
+// backendClient sends the worker's own requests to the backend. A redirect is never followed: it
+// would carry the API key to wherever it points.
+var backendClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // token asks the backend for a LiveKit token that lets this worker register, and nothing else: this
 // service holds no LiveKit key. It lasts minutes, so each connection gets its own.
 func (w *worker) token(ctx context.Context) (string, error) {
@@ -58,7 +64,7 @@ func (w *worker) token(ctx context.Context) (string, error) {
 		return "", err
 	}
 	req.Header.Set("x-api-key", w.cfg.backendKey)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := backendClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("worker token: %w", err)
 	}

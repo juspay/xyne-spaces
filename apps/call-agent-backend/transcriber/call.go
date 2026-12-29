@@ -38,6 +38,7 @@ var hotWords = []string{
 type call struct {
 	id         string
 	session    session
+	auth       *callAuth // the grant and scope token the encryption service needs
 	services   *services
 	transcript *transcript
 	room       *lksdk.Room
@@ -64,7 +65,8 @@ func (t *Transcriber) Run(shutdown context.Context, url, token string, job *live
 	if c.session, err = t.services.session(ctx, c.id, job.DispatchId); err != nil {
 		return err
 	}
-	c.transcript = newTranscript(t.services, t.bucket, c.id, c.session.Grant)
+	c.auth = newCallAuth(c.id, c.session)
+	c.transcript = newTranscript(t.services, t.bucket, c.id, c.auth)
 	if err := c.transcript.load(ctx); err != nil {
 		return err
 	}
@@ -209,7 +211,7 @@ func (c *call) caption(speaker speakerRef, u utterance, at float64) error {
 	if err != nil {
 		return err
 	}
-	caption, err := c.services.caption(c.ctx, c.session.Grant, text, speaker, at)
+	caption, err := c.services.caption(c.ctx, c.auth, text, speaker, at)
 	if err != nil || caption.Packet == nil {
 		return err
 	}
@@ -221,7 +223,7 @@ func (c *call) caption(speaker speakerRef, u utterance, at float64) error {
 // announce tells the room whether it is being transcribed.
 func (c *call) announce() {
 	enabled := c.enabled.Load()
-	p, err := c.services.statePacket(c.ctx, c.session.Grant, enabled)
+	p, err := c.services.statePacket(c.ctx, c.auth, enabled)
 	if err != nil {
 		slog.Error("state_not_announced", "call_id", c.id, "error", err)
 		return

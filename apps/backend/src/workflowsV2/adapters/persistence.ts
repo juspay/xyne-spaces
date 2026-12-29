@@ -65,7 +65,6 @@ import type { ResumePayload } from '@xyne/workflow-sdk/common';
 import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
-import { listAllActiveWorkflowsData } from '@/bypassAcl/appCoreServices';
 import {
   findActiveWorkflowsQuery,
   countWorkflowsInFolderQuery,
@@ -690,16 +689,6 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     eventScope: Record<string, unknown>,
   ): Promise<WorkflowRecord[]> {
     return findActiveWorkflowsQuery(eventType, eventScope);
-  }
-
-  /**
-   * Every ACTIVE SDK workflow across all workspaces. Not part of the SDK interface —
-   * the worker's cold-start cron recovery needs it to re-register schedules after a
-   * restart, which is inherently cross-tenant.
-   */
-  async listAllActiveWorkflows(): Promise<WorkflowRecord[]> {
-    // One workspace at a time, each read inside that workspace's scope.
-    return await listAllActiveWorkflowsData();
   }
 
   async createWorkflow(data: {

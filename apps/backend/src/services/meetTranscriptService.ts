@@ -1,5 +1,9 @@
 import { AuthProvider } from '@xyne/shared';
-import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
+import {
+  findMeetTranscriptCallInWorkspace,
+  processMeetTranscriptAsOwner,
+  storeMeetTranscriptAsOwner,
+} from '@/bypassAcl/meetTranscriptServices';
 import { findMeetTranscriptCandidatesPerWorkspace } from '@/bypassAcl/serviceLayerServices';
 import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
 import { runInRequestContext } from '@/database/tenant/context';
@@ -26,6 +30,7 @@ import {
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import type { GoogleAccessToken } from '@/services/googleCalendarApi';
 import { redisService } from '@/services/redisService';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sealedTranscriptDocumentTemplate, type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
@@ -43,7 +48,7 @@ export interface SealedMeetTranscriptEntry {
  *
  * For Google Calendar meetings organised by a user who turned "Google Meet
  * transcripts" on (user_preferences.meetTranscripts), each pass (every minute,
- * queues/meetTranscriptQueue.ts):
+ * queues/meetTranscriptQueue.ts, one job per meeting):
  *
  * 1. Before the meeting: turns Meet's automatic transcription on for it. Meet then
  *    transcribes once someone allowed to transcribe joins, and tells everyone.
@@ -65,6 +70,13 @@ export interface SealedMeetTranscriptEntry {
  * meeting must. Progress is kept in Redis, not on the call, because calendar sync
  * rewrites the call's metadata.
  */
+
+/** One job of the minute's pass, for one calendar Call named by its room name (Call.externalId). */
+export interface MeetTranscriptJob {
+  action: 'enable' | 'capture' | 'save';
+  callId: string;
+  workspaceId: string;
+}
 
 const TAG = '[MEET-TRANSCRIPT]';
 const MINUTE = 60_000;
@@ -191,8 +203,14 @@ class MeetTranscriptService {
     return config.meetTranscripts.enabled;
   }
 
-  async runOnce(now = new Date()): Promise<{ enabled: number; saved: number }> {
-    if (!this.enabled) return { enabled: 0, saved: 0 };
+  /**
+   * One pass's work, one job per calendar Call (by its room name, Call.externalId): turn
+   * transcription on (`enable`), keep an attendee's sitting in progress (`capture`), or save the
+   * transcript of an ended meeting (`save`). Only reads: the pass (in the API) queues each job
+   * from its Call's workspace, and the job does the work.
+   */
+  async planPass(now = new Date()): Promise<MeetTranscriptJob[]> {
+    if (!this.enabled) return [];
     const time = now.getTime();
     // One workspace at a time, each read inside that workspace's scope.
     const perWorkspace = await findMeetTranscriptCandidatesPerWorkspace(
@@ -207,23 +225,22 @@ class MeetTranscriptService {
     const live = perWorkspace.flatMap((w) => w.live);
     const ended = perWorkspace.flatMap((w) => w.ended);
     const optedIn = new Set(perWorkspace.flatMap((w) => [...w.optedIn]));
-    const pick = (calls: MeetTranscriptCall[], organiser: boolean | null) =>
+    const pick = (calls: MeetTranscriptCall[], organiser: boolean | null, action: MeetTranscriptJob['action']) =>
       calls
         .filter((call) => optedIn.has(call.createdByUserId) && (organiser === null || organisesMeeting(call) === organiser))
-        .slice(0, MAX_PER_PASS);
+        .slice(0, MAX_PER_PASS)
+        .map((call) => ({ action, callId: call.externalId, workspaceId: call.workspaceId }));
+    return [...pick(starting, true, 'enable'), ...pick(live, false, 'capture'), ...pick(ended, null, 'save')];
+  }
 
-    let enabled = 0;
-    for (const call of pick(starting, true)) {
-      if (await this.enableTranscription(call)) enabled++;
-    }
-    for (const call of pick(live, false)) {
-      await this.captureLiveConference(call);
-    }
-    let saved = 0;
-    for (const call of pick(ended, null)) {
-      if (await this.saveTranscript(call)) saved++;
-    }
-    return { enabled, saved };
+  /** One job of the pass, for the Call it names, re-read in the Call's workspace. True when it did something. */
+  async runJob({ action, callId, workspaceId }: MeetTranscriptJob): Promise<boolean> {
+    if (!this.enabled) return false;
+    const call = await findMeetTranscriptCallInWorkspace(callId, workspaceId);
+    if (!call) return false;
+    if (action === 'enable') return await this.enableTranscription(call);
+    if (action === 'capture') return await this.captureLiveConference(call);
+    return await this.saveTranscript(call);
   }
 
   /**
@@ -236,11 +253,14 @@ class MeetTranscriptService {
     return runInRequestContext(identityRequest(identity), fn);
   }
 
-  private async accessTokenFor(call: Pick<MeetTranscriptCall, 'createdByUserId' | 'workspaceId'>): Promise<GoogleAccessToken | null> {
+  /** The organiser's Google Calendar access token and the source that holds it. */
+  private async accessTokenFor(
+    call: Pick<MeetTranscriptCall, 'createdByUserId' | 'workspaceId'>,
+  ): Promise<{ accessToken: GoogleAccessToken; sourceId: string } | null> {
     const sourceId = await this.asOrganiser(call, () => findGoogleCalendarSourceId(call.createdByUserId));
     if (!sourceId) return null;
     const credentials = await getCalendarCredentialsBySourceId(sourceId, AuthProvider.GOOGLE);
-    return credentials?.accessToken ?? null;
+    return credentials ? { accessToken: credentials.accessToken, sourceId } : null;
   }
 
   /** Turns Meet's automatic transcription on for one upcoming meeting. True when it did. */
@@ -251,12 +271,14 @@ class MeetTranscriptService {
     if (!(await redisService.set(enableKey(call.id), 'trying', 5 * 60, true))) return false;
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code };
     try {
-      const accessToken = await this.accessTokenFor(call);
-      if (!accessToken) {
+      const google = await this.accessTokenFor(call);
+      if (!google) {
         logger.warn(`${TAG} enable_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
       }
-      await enableMeetAutoTranscription(accessToken, call.workspaceId, code);
+      await runWithScopeParent({ kind: 'source', id: google.sourceId }, () =>
+        enableMeetAutoTranscription(google.accessToken, call.workspaceId, code),
+      );
       await redisService.set(enableKey(call.id), 'on', 6 * 3600);
       logger.info(`${TAG} transcription_enabled`, log);
       return true;
@@ -293,12 +315,15 @@ class MeetTranscriptService {
     if (!(await redisService.set(captureKey(call.id), 'checking', CAPTURE_EVERY_SECONDS, true))) return false;
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code, role: 'attendee' };
     try {
-      const accessToken = await this.accessTokenFor(call);
-      if (!accessToken) {
+      const google = await this.accessTokenFor(call);
+      if (!google) {
         logger.warn(`${TAG} capture_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
       }
-      const record = (await getMeetSpace(accessToken, call.workspaceId, code)).activeConference?.conferenceRecord;
+      const space = await runWithScopeParent({ kind: 'source', id: google.sourceId }, () =>
+        getMeetSpace(google.accessToken, call.workspaceId, code),
+      );
+      const record = space.activeConference?.conferenceRecord;
       if (!record) return false;
       const added = await redisService.sadd(recordsKey(call.id), record);
       await redisService.expire(recordsKey(call.id), RECORDS_TTL_SECONDS);
@@ -330,14 +355,16 @@ class MeetTranscriptService {
 
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code, tries: tries + 1, role: organiser ? 'organiser' : 'attendee' };
     try {
-      const accessToken = await this.accessTokenFor(call);
-      if (!accessToken) {
+      const google = await this.accessTokenFor(call);
+      if (!google) {
         logger.warn(`${TAG} fetch_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
       }
-      const result = organiser
-        ? await fetchMeetTranscript(accessToken, call.workspaceId, code, call)
-        : await fetchMeetTranscriptByRecords(accessToken, call.workspaceId, recordNames, call);
+      const result = await runWithScopeParent({ kind: 'source', id: google.sourceId }, () =>
+        organiser
+          ? fetchMeetTranscript(google.accessToken, call.workspaceId, code, call)
+          : fetchMeetTranscriptByRecords(google.accessToken, call.workspaceId, recordNames, call),
+      );
       if (result.state === 'waiting') {
         logger.info(`${TAG} not_ready`, { ...log, reason: result.reason });
         return false;

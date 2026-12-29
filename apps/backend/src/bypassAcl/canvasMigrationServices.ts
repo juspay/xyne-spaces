@@ -2,6 +2,8 @@ import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { SYSTEM_USER_ID } from '@/database/tenant/context';
 import { AppError } from '@/middleware/errorHandler';
+import { getEncryptionProvider } from '@/services/encryption';
+import type { ComposeCanvasInput, ComposeCanvasItem } from '@/services/encryption/types';
 import { inWorkspace, type TableName } from './base';
 import { listWorkspaceIds } from './tenantUtils';
 
@@ -73,6 +75,14 @@ export async function countCanvasMigrationLeft(userIds?: string[]) {
 // one canvas of M1, in the canvas's workspace: its versions
 const M1_REASON = 'canvas migration M1: one canvas, admin checked by the route';
 const inCanvasWorkspace = (workspaceId: string) => ({ userId: SYSTEM_USER_ID, workspaceId, auditUserId: null });
+
+/**
+ * M1's canvas compose, in the canvas's own workspace: the admin's request is in another one, and the
+ * encryption call is made in the canvas's.
+ */
+export function composeMigrationCanvas<T extends ComposeCanvasItem>(input: ComposeCanvasInput<T>) {
+  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(input.workspaceId), async () => await getEncryptionProvider().composeCanvas(input));
+}
 
 export function readCanvasMigrationVersions(workspaceId: string, canvasId: string) {
   return inWorkspace(['CanvasVersion'], M1_REASON, inCanvasWorkspace(workspaceId), async () =>

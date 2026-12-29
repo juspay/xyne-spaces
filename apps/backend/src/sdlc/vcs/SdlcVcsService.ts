@@ -122,7 +122,7 @@ export class SdlcVcsService implements SdlcVcs {
     const outcomes = await Promise.allSettled(
       rows.map(async (row) => ({
         row,
-        repositories: await this.adapter(row.provider, row.host, workspaceId).searchRepositories(
+        repositories: await this.adapter(row.provider, row.host, workspaceId, row.id).searchRepositories(
           row.token,
           query,
           limit,
@@ -161,9 +161,10 @@ export class SdlcVcsService implements SdlcVcs {
       ? await this.credentialStore.find(this.prisma, workspaceId, credentialId)
       : null;
     try {
-      const inspection = await this.adapter(repository.provider, repository.host, workspaceId).inspectRepository({
+      const usable = isUsable(credential) ? credential : null;
+      const inspection = await this.adapter(repository.provider, repository.host, workspaceId, usable?.id).inspectRepository({
         repository,
-        ...(isUsable(credential) ? { token: credential.token } : {}),
+        ...(usable ? { token: usable.token } : {}),
       });
       return inspection.defaultBranch;
     } catch {
@@ -193,7 +194,7 @@ export class SdlcVcsService implements SdlcVcs {
         linkedRepositoryCount:
           linked.find((item) => item.vcsCredentialId === row.id)?._count._all ?? 0,
         ...(isUsable(row)
-          ? await this.adapter(row.provider, row.host, actor.workspaceId).repositoryReach(row.token, cacheKeyOf(row))
+          ? await this.adapter(row.provider, row.host, actor.workspaceId, row.id).repositoryReach(row.token, cacheKeyOf(row))
           : { repositoryOwner: null, repositoryCount: null }),
         validationStatus: row.validationStatus,
         validatedAt: row.validatedAt,
@@ -279,7 +280,7 @@ export class SdlcVcsService implements SdlcVcs {
     if (input.token !== undefined) {
       await this.requireTokenKind(existing.provider, input.token, actor.workspaceId);
       try {
-        validation = await this.adapter(existing.provider, existing.host, actor.workspaceId).validateCredential(
+        validation = await this.adapter(existing.provider, existing.host, actor.workspaceId, existing.id).validateCredential(
           input.token
         );
       } catch (error) {
@@ -301,7 +302,7 @@ export class SdlcVcsService implements SdlcVcs {
       throw new AppError('Repository credential is not connected', 409);
     }
     try {
-      const validation = await this.adapter(row.provider, row.host, actor.workspaceId).validateCredential(row.token);
+      const validation = await this.adapter(row.provider, row.host, actor.workspaceId, row.id).validateCredential(row.token);
       const now = new Date().toISOString();
       await revalidateCredentialTx(this, row, now, validation, actor, credentialId);
       await this.audit(actor, row.id, 'validated');
@@ -616,11 +617,12 @@ export class SdlcVcsService implements SdlcVcs {
       stored && stored.provider === repository.provider && stored.host === repository.host
         ? stored
         : null;
+    const usable = isUsable(credential) ? credential : null;
     return {
-      adapter: this.adapter(repository.provider, repository.host, repo.workspaceId ?? undefined),
+      adapter: this.adapter(repository.provider, repository.host, repo.workspaceId ?? undefined, usable?.id),
       repository,
       credential,
-      token: isUsable(credential) ? credential.token : undefined,
+      token: usable?.token,
     };
   }
 
@@ -698,9 +700,12 @@ export class SdlcVcsService implements SdlcVcs {
     await invalidateCredentialTx(this, input);
   }
 
-  /** `workspaceId`: whose keys a provider's answers are read under through the egress gateway. */
-  private adapter(provider: VcsProvider, host: string, workspaceId?: string): VcsProviderAdapter {
-    if (provider === 'GITHUB') return workspaceId ? this.github.forWorkspace(workspaceId) : this.github;
+  /**
+   * `workspaceId`: whose keys a provider's answers are read under through the egress gateway.
+   * `credentialId`: the stored credential whose token the calls send, the record they are for.
+   */
+  private adapter(provider: VcsProvider, host: string, workspaceId?: string, credentialId?: string): VcsProviderAdapter {
+    if (provider === 'GITHUB') return workspaceId ? this.github.forWorkspace(workspaceId, credentialId) : this.github;
     if (provider === 'BITBUCKET_SERVER') {
       let adapter = this.bitbucket.get(host);
       if (!adapter) {
@@ -710,7 +715,7 @@ export class SdlcVcsService implements SdlcVcs {
         if (this.bitbucket.size >= MAX_BITBUCKET_HOSTS && oldest !== undefined) this.bitbucket.delete(oldest);
         this.bitbucket.set(host, adapter);
       }
-      return workspaceId ? adapter.forWorkspace(workspaceId) : adapter;
+      return workspaceId ? adapter.forWorkspace(workspaceId, credentialId) : adapter;
     }
     throw new AppError(`Unsupported VCS provider: ${provider}`, 400);
   }

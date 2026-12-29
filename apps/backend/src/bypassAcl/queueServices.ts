@@ -27,7 +27,9 @@ import {
 } from '@/services/googleCalendarApi';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { GoogleService, type GmailSourceRow } from '@/services/googleService';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { classifyAndTagThread } from '@/services/messageClassification';
+import { personalizationSyncWorker } from '@/workers/personalizationSyncWorker';
 import {
   fetchAllMicrosoftEventsForBaseline,
   fetchMicrosoftDeltaChanges,
@@ -397,12 +399,8 @@ async function googlePerformManualSync(sourceId: string): Promise<void> {
   future.setDate(future.getDate() + CALENDAR_SYNC_LOOKAHEAD_DAYS);
 
   try {
-    const { events, truncated } = await fetchGoogleEventsInRange(
-      credentials.accessToken,
-      user.workspaceId,
-      now,
-      future,
-      MAX_CALENDAR_EVENTS_PER_SYNC
+    const { events, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchGoogleEventsInRange(credentials.accessToken, user.workspaceId, now, future, MAX_CALENDAR_EVENTS_PER_SYNC),
     );
 
     const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -464,10 +462,8 @@ async function googlePerformIncrementalSync(
       userId,
     });
 
-    const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
-      credentials.accessToken,
-      user.workspaceId,
-      MAX_CALENDAR_EVENTS_PER_SYNC
+    const { events, nextSyncToken, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchAllGoogleEventsForBaseline(credentials.accessToken, user.workspaceId, MAX_CALENDAR_EVENTS_PER_SYNC),
     );
 
     const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -501,10 +497,12 @@ async function googlePerformIncrementalSync(
 
   try {
     const syncToken = jobData.syncToken ?? subscription.lastSyncCursor;
-    const result = await fetchGoogleIncrementalChanges(credentials.accessToken, user.workspaceId, syncToken, {
-      maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
-      pageToken: jobData.pageToken,
-    });
+    const result = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchGoogleIncrementalChanges(credentials.accessToken, user.workspaceId, syncToken, {
+        maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
+        pageToken: jobData.pageToken,
+      }),
+    );
 
     if (result.needsFullSync) {
       logger.warn(`${GOOGLE_CALENDAR_TAG} syncToken expired, re-establishing baseline for user ${user.email}`, {
@@ -512,10 +510,8 @@ async function googlePerformIncrementalSync(
         userId,
       });
 
-      const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
-        credentials.accessToken,
-        user.workspaceId,
-        MAX_CALENDAR_EVENTS_PER_SYNC
+      const { events, nextSyncToken, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+        fetchAllGoogleEventsForBaseline(credentials.accessToken, user.workspaceId, MAX_CALENDAR_EVENTS_PER_SYNC),
       );
 
       const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -914,6 +910,17 @@ export function runMicrosoftCalendarIncrementalSyncJob(
     }
     return continuation;
   });
+}
+
+/** Personalization sync job: one user's pending signals into their Vespa document, in the user's workspace. */
+export function syncPersonalizationOfUserInWorkspace(userId: string, workspaceId: string): Promise<void> {
+  return asService(
+    [],
+    "personalization sync: one user's pending signals, in the user's workspace",
+    'personalization-sync',
+    workspaceId,
+    async () => await personalizationSyncWorker.syncUser(userId),
+  );
 }
 
 /**

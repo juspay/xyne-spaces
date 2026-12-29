@@ -1,5 +1,5 @@
 import { db } from '@/database/client';
-import { asSystem, inWorkspace, rawQuery, transaction } from './base';
+import { asSystem, inWorkspace, rawQuery, transaction, type TableName } from './base';
 import { advisoryXactLock } from './lockServices';
 import { forEachWorkspace } from './tenantUtils';
 import {
@@ -17,11 +17,16 @@ export function drainGroupInWorkspace(
   workspaceId: string,
   opts: { maxClaims?: number; budgetMs?: number },
 ): Promise<DrainResult> {
-  return inWorkspace(
-    ['UserGroup', 'Ticket', 'TicketActivity', 'Message', 'SubTicket', 'UserWorkloadMapping', 'Activity'],
-    'auto-assign drain: a background job assigns queued tickets for the workspace, not as any one member',
-    { userId: 'assignment-drain', workspaceId, auditUserId: null },
-    () => drainGroupInScope(userGroupId, opts),
+  const tables: TableName[] = ['UserGroup', 'Ticket', 'TicketActivity', 'Message', 'SubTicket', 'UserWorkloadMapping', 'Activity'];
+  // The drain's workspace comes from the job data and can differ from the group's (a stale queue entry):
+  // drainGroupInScope then finds the group's real workspace and drains it there.
+  return asSystem(tables, "auto-assign drain: crosses workspaces on purpose, the queued workspace may not be the group's", () =>
+    inWorkspace(
+      tables,
+      'auto-assign drain: a background job assigns queued tickets for the workspace, not as any one member',
+      { userId: 'assignment-drain', workspaceId, auditUserId: null },
+      () => drainGroupInScope(userGroupId, opts),
+    ),
   );
 }
 

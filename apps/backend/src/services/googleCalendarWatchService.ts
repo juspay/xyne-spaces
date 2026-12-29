@@ -16,6 +16,7 @@ import { AuthProvider } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { findGoogleCalendarSubscriptionByChannel } from '@/bypassAcl/serviceLayerServices';
 import { stopGoogleCalendarChannel, watchGoogleCalendarEvents } from '@/services/googleCalendarApi';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { repositories } from '@/database/repositories';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
 import { parseCalendarCredentials } from '@/database/repositories/externalSourceRepository';
@@ -56,14 +57,16 @@ export class GoogleCalendarWatchService {
 
     logger.info(`${TAG} Setting up calendar watch`, { sourceId, channelId });
 
-    const { resourceId, expiration } = await watchGoogleCalendarEvents({
-      accessToken: credentials.accessToken,
-      workspaceId,
-      channelId,
-      address,
-      token: channelToken,
-      ttlSeconds: '604800',
-    });
+    const { resourceId, expiration } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      watchGoogleCalendarEvents({
+        accessToken: credentials.accessToken,
+        workspaceId,
+        channelId,
+        address,
+        token: channelToken,
+        ttlSeconds: '604800',
+      }),
+    );
     if (!resourceId || !expiration) {
       throw new Error('Missing resourceId or expiration in watch response');
     }
@@ -80,7 +83,11 @@ export class GoogleCalendarWatchService {
       const existingCreds = parseCalendarCredentials(existing.credentials);
       if (existing.externalIdentifier && existingCreds?.resourceId) {
         try {
-          await stopGoogleCalendarChannel(credentials.accessToken, existing.externalIdentifier, existingCreds.resourceId, credentials.workspaceId);
+          const { externalIdentifier } = existing;
+          const { resourceId: oldResourceId } = existingCreds;
+          await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+            stopGoogleCalendarChannel(credentials.accessToken, externalIdentifier, oldResourceId, credentials.workspaceId),
+          );
         } catch (err) {
           logger.warn(`${TAG} Failed to stop old channel during setup`, {
             sourceId,
@@ -131,7 +138,10 @@ export class GoogleCalendarWatchService {
 
     if (credentials && resourceId) {
       try {
-        await stopGoogleCalendarChannel(credentials.accessToken, subscription.externalIdentifier, resourceId, credentials.workspaceId);
+        const { externalIdentifier } = subscription;
+        await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+          stopGoogleCalendarChannel(credentials.accessToken, externalIdentifier, resourceId, credentials.workspaceId),
+        );
       } catch (err) {
         logger.warn(`${TAG} Failed to stop channel via API`, {
           sourceId,

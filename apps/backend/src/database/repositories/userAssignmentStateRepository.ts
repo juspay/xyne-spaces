@@ -1,5 +1,6 @@
 import { BaseRepository } from './base';
 import { Prisma } from '@prisma/client';
+import type { Db } from '@/database/db';
 
 export class UserAssignmentStateRepository extends BaseRepository<
   Prisma.UserAssignmentStateGetPayload<{}>,
@@ -22,7 +23,7 @@ export class UserAssignmentStateRepository extends BaseRepository<
     return this.db.userAssignmentState.findMany(options || {});
   }
 
-  async findUnique(args: Prisma.UserAssignmentStateFindUniqueArgs) {
+  async findUnique(args: Prisma.Args<Db['userAssignmentState'], 'findUnique'>) {
     return this.db.userAssignmentState.findUnique(args);
   }
 

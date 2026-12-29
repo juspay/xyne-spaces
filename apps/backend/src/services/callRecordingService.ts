@@ -214,7 +214,7 @@ class CallRecordingService {
   private async decryptEgressSegments(call: DbCall, recording: CallRecording, workDir: string): Promise<void> {
     const { stitchClientKey, proxyServerKeys } = config.callRecording;
     if (!stitchClientKey || !proxyServerKeys) {
-      throw new Error('CALL_RECORDING_STITCH_CLIENT_KEY and CALL_RECORDING_PROXY_SERVER_KEYS are required to stitch encrypted segments');
+      throw new Error('SERVICE_ENCRYPTION_KEY and CALL_RECORDING_PROXY_SERVER_KEYS are required to stitch encrypted segments');
     }
     const sealed = await getEncryptionProvider().sealRecordingStorageKey({
       workspaceId: call.workspaceId,

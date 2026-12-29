@@ -30,6 +30,7 @@ jest.mock('@/services/encryption/unreadableBuilder', () => ({ composeSafe: (...a
 import { createLiveKitClient, gatewayToken, gatewayVerifiesWebhook, mergeRoomMetadataSealed } from './livekitGateway';
 
 const rooms = () => createLiveKitClient(RoomServiceClient);
+const call = { room: 'room-1', workspaceId: 'ws-1' };
 const operation = (call: number) => (mockSealEvent.mock.calls[call][0] as { target: { operation: Record<string, unknown> } }).target.operation;
 
 describe('createLiveKitClient', () => {
@@ -231,11 +232,11 @@ describe('signing by the encryption service', () => {
   it('accepts a webhook only when its body has the hash LiveKit signed, never sending the event', async () => {
     const body = Buffer.from('{"event":"room_started"}');
     mockAnswerLivekit.mockResolvedValue({ signedBodySha256: createHash('sha256').update(body).digest('base64') });
-    await expect(gatewayVerifiesWebhook(body, 'jwt')).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(body, 'jwt', call)).resolves.toBe(true);
     expect(mockAnswerLivekit.mock.calls[0][0]).toMatchObject({ target: { operation: { type: 'verify-webhook', token: 'jwt' } }, body: '{}' });
-    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'jwt')).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), 'jwt', call)).resolves.toBe(false);
     mockAnswerLivekit.mockResolvedValue({ signedBodySha256: null });
-    await expect(gatewayVerifiesWebhook(body, 'forged')).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, 'forged', call)).resolves.toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -243,11 +244,11 @@ describe('signing by the encryption service', () => {
     const body = Buffer.from('{}');
     mockAnswerLivekit.mockReset();
     mockAnswerLivekit.mockRejectedValueOnce(new Error('connect')).mockResolvedValue({ signedBodySha256: createHash('sha256').update(body).digest('base64') });
-    await expect(gatewayVerifiesWebhook(body, 'jwt')).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(body, 'jwt', call)).resolves.toBe(true);
     for (const unusable of [{}, { signedBodySha256: '' }]) {
       mockAnswerLivekit.mockReset();
       mockAnswerLivekit.mockResolvedValue(unusable);
-      await expect(gatewayVerifiesWebhook(body, 'jwt')).rejects.toThrow(/No webhook check/);
+      await expect(gatewayVerifiesWebhook(body, 'jwt', call)).rejects.toThrow(/No webhook check/);
       expect(mockAnswerLivekit).toHaveBeenCalledTimes(3);
     }
   });
@@ -341,10 +342,10 @@ describe('with no gateway and encryption off', () => {
       token.sha256 = createHash('sha256').update(body).digest('base64');
       return token.toJwt();
     };
-    await expect(gatewayVerifiesWebhook(body, await signed(pair.apiSecret))).resolves.toBe(true);
-    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), await signed(pair.apiSecret))).resolves.toBe(false);
-    await expect(gatewayVerifiesWebhook(body, await signed('another-secret'))).resolves.toBe(false);
-    await expect(gatewayVerifiesWebhook(body, 'not a token')).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, await signed(pair.apiSecret), call)).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), await signed(pair.apiSecret), call)).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, await signed('another-secret'), call)).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, 'not a token', call)).resolves.toBe(false);
   });
 
   it("accepts a webhook signed with the webhooks' own pair or the main one, and no other", async () => {
@@ -355,10 +356,10 @@ describe('with no gateway and encryption off', () => {
       token.sha256 = createHash('sha256').update(body).digest('base64');
       return token.toJwt();
     };
-    await expect(gatewayVerifiesWebhook(body, await signed('webhook-key', 'webhook-secret'))).resolves.toBe(true);
-    await expect(gatewayVerifiesWebhook(body, await signed(pair.apiKey, pair.apiSecret))).resolves.toBe(true);
-    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), await signed('webhook-key', 'webhook-secret'))).resolves.toBe(false);
-    await expect(gatewayVerifiesWebhook(body, await signed('webhook-key', pair.apiSecret))).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, await signed('webhook-key', 'webhook-secret'), call)).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(body, await signed(pair.apiKey, pair.apiSecret), call)).resolves.toBe(true);
+    await expect(gatewayVerifiesWebhook(Buffer.from('{}'), await signed('webhook-key', 'webhook-secret'), call)).resolves.toBe(false);
+    await expect(gatewayVerifiesWebhook(body, await signed('webhook-key', pair.apiSecret), call)).resolves.toBe(false);
   });
 
   it('uses the encryption service when there is a gateway', async () => {

@@ -28,6 +28,8 @@ export interface IndexJob {
    * re-read everything when they run (e.g. syncing a thread), so the dropped ones lose nothing.
    */
   dedupeKey?: string;
+  /** The scope token of the work that queued the job; the job runs with it, so every call it makes carries it. */
+  scope?: string;
 }
 
 /** A database row, or a Vespa document or query, as plain field -> value. */
@@ -52,6 +54,8 @@ export interface WriteItem {
   create?: boolean;
   /** delete of a Brain document: whose it is. */
   ownerId?: string;
+  /** The scope token of the work that sent the item, passed on with every call the item's write makes. */
+  scope?: string;
 }
 
 /**
@@ -64,6 +68,8 @@ export interface BuildItem {
   docId: string;
   job: IndexJob;
   row: unknown;
+  /** The scope token of the work that sent the item, passed on with every call the item's build makes. */
+  scope?: string;
 }
 
 export type IndexItem = WriteItem | BuildItem;

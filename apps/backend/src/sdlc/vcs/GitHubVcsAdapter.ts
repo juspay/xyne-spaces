@@ -14,6 +14,7 @@ import { VcsProviderError } from './types';
 import type { UnreadableString } from '@xyne/spec';
 import { sendExternal, unreadableText } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+import { runWithScopeParent } from '@/services/scopeContext';
 // import { defaultGitRunner, listFirstParentHistoryWithGit, type GitRunner } from './gitHistory';
 
 const API_URL = 'https://api.github.com';
@@ -51,14 +52,16 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
    */
   constructor(
     private readonly workspaceId?: string,
-    repositoryLists?: Map<string, { at: number; repositories: ParsedRepository[] }>
+    repositoryLists?: Map<string, { at: number; repositories: ParsedRepository[] }>,
+    /** The stored credential (its ExternalSource row) whose token the calls send, if any. */
+    private readonly sourceId?: string
   ) {
     this.repositoryLists = repositoryLists ?? new Map();
   }
 
-  /** This adapter for one workspace's calls; the repository listing cache is shared. */
-  forWorkspace(workspaceId: string): GitHubVcsAdapter {
-    return new GitHubVcsAdapter(workspaceId, this.repositoryLists);
+  /** This adapter for one workspace's calls, and the stored credential sent; the listing cache is shared. */
+  forWorkspace(workspaceId: string, sourceId?: string): GitHubVcsAdapter {
+    return new GitHubVcsAdapter(workspaceId, this.repositoryLists, sourceId);
   }
 
   parseRepositoryUrl(raw: string): ParsedRepository {
@@ -386,7 +389,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
   ): Promise<{ body: unknown; headers: Record<string, string>; facts: Record<string, FieldFacts> }> {
     let response;
     try {
-      response = await sendExternal({
+      response = await this.asSource(() => sendExternal({
         direct: {
           url: `${API_URL}${path}`,
           method: options.method ?? 'GET',
@@ -403,7 +406,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
         ...(this.workspaceId ? { workspaceId: this.workspaceId } : {}),
         timeoutMs: 20_000,
         operation: 'github-sdlc',
-      });
+      }));
     } catch {
       throw new VcsProviderError(
         'GITHUB_UNAVAILABLE',
@@ -421,6 +424,11 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     const body = options.wrap ? options.wrap(response.body) : response.body;
     const facts = await gatewayAnswerFacts(options.answer, { ...response, body }, this.workspaceId ?? '');
     return { body: response.body, headers, facts };
+  }
+
+  /** Runs `fn` with the stored credential's source as the record its call is for. */
+  private asSource<T>(fn: () => Promise<T>): Promise<T> {
+    return this.sourceId ? runWithScopeParent({ kind: 'source', id: this.sourceId }, fn) : fn();
   }
 
   private responseError(status: number, headers: Record<string, string>): VcsProviderError {

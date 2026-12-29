@@ -8,7 +8,7 @@ encrypted.
 LiveKit ── encrypted audio ──► call-agent-backend ── encrypted captions ──► LiveKit
                                   │  1. media service:       a stream per participant: audio in, utterances out
                                   │  2. gateway:             have it transcribed
-                                  │  3. encryption service:  caption packet, sealed transcript
+                                  │  3. encryption service:  captions, transcript
                                   └► backend: session, transcript-ready     bucket: transcripts
 ```
 
@@ -18,9 +18,11 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
   connection, which allows registering as a worker and nothing else. LiveKit gives the token for each
   call. This service holds no LiveKit key.
 - **Session.** `POST /internal/transcription-agent/:callId/session` answers this agent's dispatches
-  with the call key for the media service, the recogniser for the gateway and a grant for the
-  encryption service. It also gives a token for this call, which `transcript-ready` must carry
-  (`x-agent-session`), so deploy this and the backend together. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
+  with what it passes on to the media service, the gateway and the encryption service for the call.
+  It also gives a token for this call, which `transcript-ready` must carry (`x-agent-session`), and a
+  scope token sent as `x-scope-token` with the agent's requests for this call, for as long as it runs
+  (it is not refreshed). Each of those requests is also signed with the agent's own key
+  (`x-service-assertion`). This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
   `TRANSCRIPT_SEALING_ENABLED=true` in the backend; other calls are refused (409) and go untranscribed.
 - **Transcript.** One sealed object (`transcriptions/<call>.sealed`), stored every 5 s while there are new lines. Two agents on one call
   keep each other's lines: a write that loses the race reloads and merges.
@@ -41,7 +43,8 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `BACKEND_URL`, `TRANSCRIPTION_AGENT_API_KEY` | required | |
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |
 | `GATEWAY_URL` | required | the egress proxy |
-| `ENCRYPTION_SERVICE_URL` | required | only the routes a grant opens are called |
+| `ENCRYPTION_SERVICE_URL` | required | called only for the agent's calls, with their scope tokens |
+| `SERVICE_SIGNING_KEY` | required | the agent's P-256 key (PKCS#8 PEM), which signs those requests |
 | `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
 | `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |
@@ -68,7 +71,5 @@ only the secrets and permissions it needs.
 
 ## Run it locally
 
-It needs the encryption service and the gateway, which are in the private repository. That one's
-`node scripts/xyne-transcriber.mjs` starts them with this service and the media service
-(`docker-compose.dev.yml`, profile `xyne-transcriber`). Its `DEV_SETUP.md` has the three settings to
-put in `apps/backend/.env.local`.
+It needs the encryption service and the gateway, which are not in this repository, as well as the
+media service and the backend.
