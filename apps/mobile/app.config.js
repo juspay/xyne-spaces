@@ -28,6 +28,15 @@ module.exports = ({ config }) => {
 
   const defaultAndroidApplicationId = getDefaultAndroidApplicationId();
 
+  const mtlsEnabled = (
+    process.env.EXPO_PUBLIC_MTLS_ENABLED ||
+    process.env.MTLS_ENABLED ||
+    'true'
+  ).trim();
+  if (variantKey === 'prod' && mtlsEnabled.toLowerCase() === 'false') {
+    throw new Error('The prod variant must use the device certificate: remove MTLS_ENABLED=false.');
+  }
+
   return {
     ...config,
     name: v.displayName,
@@ -240,11 +249,7 @@ module.exports = ({ config }) => {
       // Comma-separated retired public origins whose deep links are rewritten to the public origin.
       lotusLegacyPublicDeepLinkOrigins: (process.env.LEGACY_PUBLIC_DEEP_LINK_ORIGINS || '').trim(),
       lotusAppEnv: (process.env.EXPO_PUBLIC_APP_ENV || process.env.APP_ENV || '').trim(),
-      lotusMtlsEnabled: (
-        process.env.EXPO_PUBLIC_MTLS_ENABLED ||
-        process.env.MTLS_ENABLED ||
-        'true'
-      ).trim(),
+      lotusMtlsEnabled: mtlsEnabled,
       /**
        * PY-JP-013 runtime code-integrity checks. Active only for the `prod` variant AND only in
        * release builds — the plugin writes INTEGRITY_ENFORCED=false into defaultConfig and true
