@@ -261,12 +261,11 @@ const CodeViewer: React.FC<BaseViewerProps> = memo(({ source, fileName, searchab
             className='px-3 py-1.5 rounded-md bg-background/80 dark:bg-black/40 backdrop-blur-sm border border-border text-foreground text-xs hover:bg-accent transition-colors'
             data-track-category='FileViewer'
             data-track-name='ToggleMarkdownRaw'
-            data-track-metadata={JSON.stringify({ fileName })}
           >
             {showChrome ? 'View code' : 'Raw'}
           </button>
         </div>
-        <ReadmeViewer source={source} {...(fileName ? { fileName } : {})} />
+        <ReadmeViewer source={source} notBrain {...(fileName ? { fileName } : {})} />
       </div>
     );
   }
@@ -319,7 +318,6 @@ const CodeViewer: React.FC<BaseViewerProps> = memo(({ source, fileName, searchab
             className='rounded-md border border-border bg-background/80 px-3 py-1.5 text-xs text-foreground backdrop-blur-sm transition-colors hover:bg-accent'
             data-track-category='FileViewer'
             data-track-name='ToggleMarkdownRendered'
-            data-track-metadata={JSON.stringify({ fileName })}
           >
             Formatted
           </button>
@@ -353,7 +351,6 @@ const CodeViewer: React.FC<BaseViewerProps> = memo(({ source, fileName, searchab
               className='ml-2 px-2.5 py-1 rounded-md border border-border bg-background/70 dark:bg-black/20 text-xs text-foreground hover:bg-accent transition-colors'
               data-track-category='FileViewer'
               data-track-name='ToggleMarkdownRendered'
-              data-track-metadata={JSON.stringify({ fileName })}
             >
               Preview
             </button>

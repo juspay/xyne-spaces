@@ -102,6 +102,8 @@ export async function fetchLiteLLMWithRetry(
     try {
       const response = await undiciFetch(url, {
         ...init,
+        // The gateway never redirects: another address would get the key and the prompt. A 3xx is the answer.
+        redirect: "manual",
         signal: AbortSignal.timeout(options.timeoutMs),
         dispatcher: llmDispatcher,
       } as Parameters<typeof undiciFetch>[1]);

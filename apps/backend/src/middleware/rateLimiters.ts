@@ -117,6 +117,23 @@ export const RATE_LIMITS = {
       timestamp: new Date().toISOString(),
     }),
   },
+  clawSearch: {
+    max: 120,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many searches. Please slow down and try again shortly.' },
+  },
+  // A corpus scan or an evidence pack is up to 29 queries.
+  clawScan: {
+    max: 20,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many searches. Please slow down and try again shortly.' },
+  },
   brainRead: {
     max: 120,
     windowSec: 60,
@@ -152,6 +169,23 @@ export const RATE_LIMITS = {
       error: 'Too many workflow requests. Please slow down and try again shortly.',
       timestamp: new Date().toISOString(),
     }),
+  },
+  // These routes email invitees from the platform's mailbox.
+  callInvite: {
+    max: 20,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many call invitations. Please wait a minute and try again.' },
+  },
+  appCallInvite: {
+    max: 20,
+    windowSec: 60,
+    by: 'install',
+    count: 'redis',
+    enforce: true,
+    message: { success: false, error: 'Too many call invitations. Please wait a minute and try again.' },
   },
   webhook: {
     max: 5000,

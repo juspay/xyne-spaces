@@ -27,10 +27,6 @@ interface InvitationPreviewStepProps {
 
   editableTitle: string;
   onEditableTitleChange: (v: string) => void;
-  editableOrganizerName: string;
-  onEditableOrganizerNameChange: (v: string) => void;
-  editableOrganizerEmail: string;
-  onEditableOrganizerEmailChange: (v: string) => void;
   editableOrgName: string;
   onEditableOrgNameChange: (v: string) => void;
 
@@ -46,10 +42,6 @@ export const InvitationPreviewStep: React.FC<InvitationPreviewStepProps> = ({
   onMessageChange,
   editableTitle,
   onEditableTitleChange,
-  editableOrganizerName,
-  onEditableOrganizerNameChange,
-  editableOrganizerEmail,
-  onEditableOrganizerEmailChange,
   editableOrgName,
   onEditableOrgNameChange,
   data,
@@ -207,21 +199,6 @@ export const InvitationPreviewStep: React.FC<InvitationPreviewStepProps> = ({
                 value={editableTitle}
                 onChange={onEditableTitleChange}
               />
-              <div className='grid grid-cols-2 gap-2'>
-                <LabeledInput
-                  label='Your name'
-                  placeholder={data.organizerName || 'Organizer'}
-                  value={editableOrganizerName}
-                  onChange={onEditableOrganizerNameChange}
-                />
-                <LabeledInput
-                  label='Your email'
-                  placeholder={data.organizerEmail || 'you@company.com'}
-                  value={editableOrganizerEmail}
-                  onChange={onEditableOrganizerEmailChange}
-                  inputMode='email'
-                />
-              </div>
               <LabeledInput
                 label='Team / organization (optional)'
                 placeholder='Appears above the title'
@@ -333,15 +310,13 @@ const LabeledInput: React.FC<{
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
-  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
-}> = ({ label, value, onChange, placeholder, inputMode }) => (
+}> = ({ label, value, onChange, placeholder }) => (
   <label className='flex flex-col gap-0.5'>
     <span className='text-[10px] tracking-[0.14em] uppercase text-muted-foreground/80'>
       {label}
     </span>
     <input
       type='text'
-      inputMode={inputMode}
       value={value}
       onChange={e => onChange(e.target.value)}
       placeholder={placeholder}

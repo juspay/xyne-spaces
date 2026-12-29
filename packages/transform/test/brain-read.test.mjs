@@ -69,6 +69,8 @@ const FILES = [
   source('acme-notes.md', `# Acme notes\n\nXYNE-17198 closes on Friday.\n\n## Risks\n\n### Login\n\n${many(900, (n) => `line ${n} of the login notes${n % 3 === 0 ? '\n' : ''}`)}\n\n## No blank lines\n${many(900, (n) => `line ${n}`)}\n\n## Next\nAsha calls.\n`),
   source('2026-12-07_call-notes.txt', `${'one long line '.repeat(500)}\n`),
   source('empty.md', ''),
+  // As many sections as a source may have, under a long heading.
+  source('sections.md', `# ${'x'.repeat(10_000)}\n${'## a\nw\n'.repeat(1999)}`),
   // Headers as they are written by hand, and older tasks with their long lines folded.
   thing('vespa', { title: '"Search: \\"Vespa\\""', aliases: "[the engine, 'Asha''s', \"a, b\",]", identifiers: '\n  - XYNE-1   # the ticket\n  - "x, y"', oneLiner: '>-\n  Vespa is the search engine\n  behind Spaces search and the brain index here', owner: '', url: 'https://docs.example/a#b' }),
   task({ task: '"Reproduce the failure that Mayank saw\n  on the Friday call: it happens when two\n  join at once"', owner: "it's Asha" }),
@@ -84,6 +86,8 @@ const FILES = [
   ['brain-event', 'notes.md', 'no frontmatter'],
   ['brain-task', 'notes.md', 'no frontmatter'],
   task({ taskId: 'asha' }),
+  // One section more than a source may have.
+  source('sections.md', '## a\nw\n'.repeat(2001)),
 ];
 
 /** What a call gives, or the message it fails with. */
@@ -108,7 +112,7 @@ test('a Brain file is read as @xyne/brain-core reads it', () => {
     if ('gives' in ours) read += 1;
   }
   // The refused files at the end of the list, and no other.
-  assert.equal(FILES.length - read, 11);
+  assert.equal(FILES.length - read, 12);
 });
 
 test("a file's bytes become the text @xyne/brain-core makes of them", () => {
