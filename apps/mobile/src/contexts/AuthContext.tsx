@@ -1019,6 +1019,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     queryClient.removeQueries({ queryKey: customEmojisQueryKey });
     queryClient.clear();
     clearTranscriptCache();
+    // Played and downloaded recordings belong to the workspace being left, as at sign-out.
+    void clearRecordingMediaCache();
   };
 
   const latestTokenRef = useRef(token);
