@@ -319,13 +319,7 @@ interface FailedStep {
   error?: string;
 }
 
-export interface RunListener {
-  runFailed(executionId: string, reason?: string, failedStep?: string): Promise<void>;
-}
-
 export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> {
-  constructor(private readonly listener?: RunListener) {}
-
   // ── Workflow definitions ───────────────────────────────────────────────────
 
   async getWorkflow(id: string): Promise<WorkflowRecord | null> {
@@ -921,17 +915,11 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: { id: executionId, ...WORKFLOWS_SCOPE },
       data: { status },
     });
-    if (updated.count === 0) return;
-    if (reason !== undefined) {
-      await db.workflowExecutionState.updateMany({
-        where: { workflowExecutionId: executionId },
-        data: { endReason: reason },
-      });
-    }
-    if (this.listener && status === ExecutionStatus.FAILED) {
-      const failedStep = await this.findFailedStep(executionId);
-      await this.listener.runFailed(executionId, reason ?? failedStep?.error, failedStep?.stepName);
-    }
+    if (reason === undefined || updated.count === 0) return;
+    await db.workflowExecutionState.updateMany({
+      where: { workflowExecutionId: executionId },
+      data: { endReason: reason },
+    });
   }
 
   async findFailedStep(executionId: string): Promise<FailedStep | undefined> {
