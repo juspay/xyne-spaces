@@ -3,8 +3,6 @@ import { Lightbulb, PlayCircle } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { StepGuide, parseStep } from './StepPlayer';
 import { Kbd } from '@xyne/ui/components/kbd';
-import { usePlatform } from '../../hooks/usePlatform';
-import { formatShortcut } from '../../shortcuts';
 
 interface FeatureCardProps {
   title: string;
@@ -31,7 +29,6 @@ export const FeatureCard = ({
   videoUrl,
   animationDelay = 0,
 }: FeatureCardProps): ReactElement => {
-  const { isMac } = usePlatform();
   const shouldReduceMotion = useReducedMotion();
 
   const breadcrumbs = findIn.split('->').map(s => s.trim());
@@ -54,17 +51,7 @@ export const FeatureCard = ({
             {title}
           </h3>
         </div>
-        {shortcut && (
-          <Kbd className='mt-1 shrink-0'>
-            {formatShortcut(
-              shortcut
-                .replace(/Cmd\/Ctrl/i, 'mod')
-                .replace(/\s*\+\s*/g, '+')
-                .toLowerCase(),
-              isMac,
-            )}
-          </Kbd>
-        )}
+        {shortcut && <Kbd className='mt-1 shrink-0'>{shortcut}</Kbd>}
       </div>
 
       {/* Tagline */}
