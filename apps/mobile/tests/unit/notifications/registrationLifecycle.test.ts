@@ -49,7 +49,7 @@ describe('notification registration lifecycle guards', () => {
       /await registerMobilePushToken\(authToken,[\s\S]*?if \(!canCommitVoipRegistration\(/,
     );
     assert.doesNotMatch(CALL_SETUP_SOURCE, /return pendingToken === voipToken/);
-    assert.match(CALL_SETUP_SOURCE, /setString\(IOS_VOIP_TOKEN_KEY, voipToken\)/);
+    assert.match(CALL_SETUP_SOURCE, /storeVoipToken\(voipToken\)/);
   });
 
   it('does not write push-token fragments to logs', () => {
