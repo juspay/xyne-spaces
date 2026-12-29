@@ -304,6 +304,8 @@ export const ActivityItemCard = ({
         activity.isRead ? 'bg-transparent' : 'bg-activity-sidebar-primary',
         'hover:bg-sidebar-accent!',
         'data-selected:bg-sidebar-accent! data-selected:border-sidebar-border',
+        // Keep the row's pre-@xyne/ui look: no press-down, fill under the border, hover text as before.
+        'bg-clip-border active:not-aria-[haspopup]:translate-none hover:text-accent-foreground',
         className,
       )}
       data-activity-id={activity.id}
