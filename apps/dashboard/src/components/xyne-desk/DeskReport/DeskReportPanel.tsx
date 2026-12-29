@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, X, Download, RefreshCw, FileText } from 'lucide-react';
 import { toast } from 'sonner';
-import { format } from 'date-fns';
+import { format, parseISO, startOfWeek, subDays } from 'date-fns';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { DeskInsightsShell } from '../DeskInsights/DeskInsightsPanel';
 import { cn } from '../../../utils/classNames';
 import { DatePicker } from '../../ui/DatePicker/DatePicker';
@@ -54,8 +55,48 @@ interface LatestDeskReportResponse {
   canGenerate: boolean;
   reports: (Pick<LatestDeskReport, 'generatedAt' | 'triggeredBy' | 'triggeredByUserId'> & {
     id: string;
+    createdAt: string;
   })[];
 }
+
+type DeskReportEntry = LatestDeskReportResponse['reports'][number];
+
+const dayOf = (date: Date): string => format(date, 'yyyy-MM-dd');
+/** A report belongs to the IST day it was made on, as the server filters. */
+const reportDayOf = (at: Date): string =>
+  at.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+interface ReportPeriod {
+  from: string;
+  to: string;
+  /** Set when picked from a tile; on a Monday, Today and This week are the same days. */
+  label?: string;
+}
+
+const reportPeriods = (): Required<ReportPeriod>[] => {
+  const today = parseISO(reportDayOf(new Date()));
+  const yesterday = subDays(today, 1);
+  const monday = startOfWeek(today, { weekStartsOn: 1 });
+  return [
+    { label: 'Today', from: dayOf(today), to: dayOf(today) },
+    { label: 'Yesterday', from: dayOf(yesterday), to: dayOf(yesterday) },
+    { label: 'This week', from: dayOf(monday), to: dayOf(today) },
+    { label: 'Last week', from: dayOf(subDays(monday, 7)), to: dayOf(subDays(monday, 1)) },
+  ];
+};
+
+const ReportFrame: React.FC<{ url: string | null }> = ({ url }) => (
+  // Load via src: the /view route sends a strict CSP and inlines avatars server-side, so no client
+  // fetch/inline is needed. Its scripts stop under full-page search, as leaving the page stopped them.
+  <UnmountWhenCovered fallback={<div className='h-full w-full flex-1' />}>
+    <iframe
+      title='Desk report'
+      src={url ? `${BASE_URL}${url}` : undefined}
+      sandbox='allow-scripts'
+      className='h-full w-full flex-1 border-0'
+    />
+  </UnmountWhenCovered>
+);
 
 /**
  * Sidebar panel for the scheduled desk report
@@ -70,7 +111,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
 }) => {
   const [report, setReport] = useState<LatestDeskReport | null>(null);
   const [canGenerate, setCanGenerate] = useState(false);
-  const [date, setDate] = useState<Date | null>(null);
+  const [range, setRange] = useState<ReportPeriod | null>(null);
   const [reportId, setReportId] = useState<string | null>(null);
   const [reports, setReports] = useState<LatestDeskReportResponse['reports']>([]);
   const usersById = useUsersById();
@@ -79,6 +120,15 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
   ): string =>
     (r.triggeredByUserId && usersById.get(r.triggeredByUserId)?.name) ||
     (r.triggeredBy === 'manual' ? 'Manual' : r.triggeredBy === 'cron' ? 'Scheduled' : '');
+  const entryLabel = (r: Omit<DeskReportEntry, 'id' | 'createdAt'>): string =>
+    [format(new Date(r.generatedAt), 'd MMM, h:mm a'), triggeredByLabel(r)]
+      .filter(Boolean)
+      .join(' · ');
+  const [compareId, setCompareId] = useState('');
+  const showPeriod = useCallback((next: ReportPeriod | null): void => {
+    setRange(next);
+    setReportId(null);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -89,6 +139,13 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
   const enabled = preference?.deskReportEnabled !== false;
   const [loadError, setLoadError] = useState<string | null>(null);
   const latestRequest = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return (): void => {
+      mounted.current = false;
+    };
+  }, []);
 
   // Full-panel spinner only on first load — later refreshes update in place.
   const fetchLatest = useCallback(
@@ -100,8 +157,8 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
         const res = await apiInstance.get<LatestDeskReportResponse>(
           `/desk-report/${encodeURIComponent(channelId)}/latest`,
           {
-            params: date
-              ? { date: format(date, 'yyyy-MM-dd'), id: reportId ?? undefined }
+            params: range
+              ? { date: range.from, to: range.to, id: reportId ?? undefined }
               : undefined,
           },
         );
@@ -110,14 +167,37 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
         setCanGenerate(res.data.canGenerate);
         setReports(res.data.reports ?? []);
       } catch {
-        if (!opts?.silent && request === latestRequest.current)
+        if (!opts?.silent && request === latestRequest.current) {
           setLoadError('Failed to load the desk report.');
+          setReport(null);
+          setReports([]);
+        }
       } finally {
         if (request === latestRequest.current) setLoading(false);
       }
     },
-    [channelId, date, reportId],
+    [channelId, range, reportId],
   );
+
+  // The last 30 days' reports, for the period tiles and to compare with. Again once a run ends.
+  const { data: recent = [] } = useQuery({
+    queryKey: ['desk-report-recent', channelId, report?.generating === true],
+    enabled: open,
+    staleTime: 0,
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const today = reportDayOf(new Date());
+      const res = await apiInstance.get<LatestDeskReportResponse>(
+        `/desk-report/${encodeURIComponent(channelId)}/latest`,
+        { params: { date: dayOf(subDays(parseISO(today), 30)), to: today } },
+      );
+      return res.data.reports;
+    },
+  });
+  const comparable = recent.filter(r => r.generatedAt !== report?.generatedAt);
+  const compared =
+    report?.status === 'completed' ? comparable.find(r => r.id === compareId) : undefined;
+  const comparedUrl = `/desk-report/${encodeURIComponent(channelId)}/view?id=${compareId}`;
 
   // Fetched as it opens, and again once the collapse back from full-page search is over, as
   // coming back to the page fetched it.
@@ -175,6 +255,8 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
         // e.g. already generating — a no-op to know about, not an error to retry.
         toast.info(res.data.error ?? 'Could not start desk report generation');
       }
+      // The new run shows on the latest report, not on an older one.
+      showPeriod(null);
       // Silent: keep the previous report visible, no loading state.
       await fetchLatest({ silent: true });
     } catch (err) {
@@ -187,7 +269,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
     } finally {
       setSubmitting(false);
     }
-  }, [channelId, fetchLatest, report?.rangeDays, report?.agentSlug]);
+  }, [channelId, fetchLatest, showPeriod, report?.rangeDays, report?.agentSlug]);
 
   const handleDownload = useCallback(async () => {
     if (!report?.url) return;
@@ -214,19 +296,24 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
     }
   }, [report?.url, channelName]);
 
-  // Opens Ask AI on a new chat with the desk's report agent and this report attached.
+  const reportFile = async (url: string, generatedAt: string): Promise<File> => {
+    const res = await apiInstance.get<Blob>(url, { params: { download: 1 }, responseType: 'blob' });
+    const at = format(new Date(generatedAt), 'yyyy-MM-dd-HHmm');
+    return new File([res.data], `${channelName ?? 'desk'}-report-${at}.html`, {
+      type: 'text/html',
+    });
+  };
+
+  // Opens Ask AI on a new chat with the desk's report agent and the reports on show attached.
   const handleAskAI = async (): Promise<void> => {
     if (!report?.url) return;
     setOpeningAI(true);
     try {
-      const res = await apiInstance.get<Blob>(report.url, {
-        params: { download: 1 },
-        responseType: 'blob',
-      });
-      const day = format(new Date(report.generatedAt), 'yyyy-MM-dd');
-      const file = new File([res.data], `${channelName ?? 'desk'}-report-${day}.html`, {
-        type: 'text/html',
-      });
+      const files = await Promise.all([
+        reportFile(report.url, report.generatedAt),
+        ...(compared ? [reportFile(comparedUrl, compared.generatedAt)] : []),
+      ]);
+      if (!mounted.current) return;
       // Insights covers the page, so it makes way for Ask AI.
       onClose?.();
       setSelectedAgentSlug(
@@ -238,7 +325,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
         channelId,
         threadInfo: null,
         startFreshChat: true,
-        initialFiles: [file],
+        initialFiles: files,
       });
     } catch {
       toast.error('Failed to open the report in Ask AI');
@@ -330,23 +417,16 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
                 >
                   {reports.map(r => (
                     <option key={r.id} value={r.id}>
-                      {new Date(r.generatedAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                      {triggeredByLabel(r) && ` · ${triggeredByLabel(r)}`}
+                      {entryLabel(r)}
                     </option>
                   ))}
                 </select>
               )}
               <DatePicker
-                selectedDate={date}
-                onSelect={d => {
-                  setDate(d);
-                  setReportId(null);
-                }}
-                placeholder='Latest'
-                maxDate={new Date()}
+                selectedDate={range && range.from === range.to ? parseISO(range.from) : null}
+                onSelect={d => showPeriod(d && { from: dayOf(d), to: dayOf(d) })}
+                placeholder={range ? 'Pick a day' : 'Latest'}
+                maxDate={parseISO(reportDayOf(new Date()))}
                 inputClassName='h-8 rounded-[8px]'
               />
               {report?.status === 'completed' && report.url && (
@@ -368,12 +448,29 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
                   <Download size={14} />
                 </button>
               )}
+              {report?.status === 'completed' && comparable.length > 0 && (
+                <select
+                  value={compared ? compareId : ''}
+                  onChange={e => setCompareId(e.target.value)}
+                  aria-label='Compare with'
+                  className='h-8 max-w-48 rounded-[8px] border border-border bg-background px-2 text-[13px] text-foreground'
+                  data-track-category='DeskReport'
+                  data-track-name='CompareWith'
+                >
+                  <option value=''>{compared ? 'Stop comparing' : 'Compare with…'}</option>
+                  {comparable.map(r => (
+                    <option key={r.id} value={r.id}>
+                      {entryLabel(r)}
+                    </option>
+                  ))}
+                </select>
+              )}
               {askAIAvailable && report?.status === 'completed' && report.url && (
                 <button
                   type='button'
                   onClick={() => void handleAskAI()}
                   disabled={openingAI || loading}
-                  title='Ask AI about this report'
+                  title={compared ? 'Ask AI about both reports' : 'Ask AI about this report'}
                   className='flex h-8 items-center gap-1.5 rounded-[8px] border border-border px-3 text-sm font-medium text-foreground hover:bg-accent disabled:opacity-60'
                   data-track-category='DeskReport'
                   data-track-name='AskAI'
@@ -403,6 +500,41 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
             </div>
           </div>
 
+          {recent.length > 0 && (
+            <div className='flex shrink-0 gap-2 overflow-x-auto border-b border-desk-border px-6 py-3 dark:border-border'>
+              {reportPeriods().map(({ label, from, to }) => {
+                const inPeriod = recent.filter(r => {
+                  const day = reportDayOf(new Date(r.createdAt));
+                  return day >= from && day <= to;
+                });
+                const active = range?.label === label;
+                return (
+                  <button
+                    key={label}
+                    type='button'
+                    onClick={() => showPeriod(active ? null : { from, to, label })}
+                    disabled={inPeriod.length === 0}
+                    aria-pressed={active}
+                    className={cn(
+                      'min-w-32 flex-1 rounded-[8px] border border-border px-3 py-2 text-left transition-colors enabled:hover:bg-accent disabled:opacity-60',
+                      active && 'border-desk-accent bg-accent',
+                    )}
+                    data-track-category='DeskReport'
+                    data-track-name='SelectPeriod'
+                    data-track-metadata={JSON.stringify({ channelId, period: label })}
+                  >
+                    <span className='block text-[13px] font-medium text-foreground'>{label}</span>
+                    <span className='block text-xs text-desk-muted'>
+                      {inPeriod.length === 0
+                        ? 'No report'
+                        : `${inPeriod.length} ${inPeriod.length === 1 ? 'report' : 'reports'}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className='min-h-0 flex-1'>
             {loading ? (
               <div className='flex h-full items-center justify-center text-sm text-desk-muted'>
@@ -416,7 +548,7 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
               <div className='flex h-full flex-col items-center justify-center gap-3 text-center px-6'>
                 <FileText size={28} />
                 <p className='text-sm font-medium text-foreground'>
-                  {date
+                  {range
                     ? 'No report for this date'
                     : enabled
                       ? 'No report generated yet for this desk'
@@ -448,19 +580,23 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
                     Last regeneration attempt failed: {report.error}
                   </p>
                 )}
-                {/* Load via src: the /view route sends a strict CSP and inlines
-                    avatars server-side, so no client fetch/inline is needed. */}
-                {/* Its scripts stop under full-page search, as leaving the page stopped them. */}
-                <UnmountWhenCovered fallback={<div className='h-full w-full flex-1' />}>
-                  <iframe
-                    // The latest report's URL never changes, so a new report needs a new iframe.
-                    key={report.generatedAt}
-                    title='Desk report'
-                    src={report.url ? `${BASE_URL}${report.url}` : undefined}
-                    sandbox='allow-scripts'
-                    className='h-full w-full flex-1 border-0'
-                  />
-                </UnmountWhenCovered>
+                {compared ? (
+                  <div className='flex min-h-0 flex-1 divide-x divide-border'>
+                    {[
+                      { ...report, id: 'shown' },
+                      { ...compared, url: comparedUrl },
+                    ].map(r => (
+                      <div key={r.id} className='flex min-w-0 flex-1 flex-col'>
+                        <p className='shrink-0 truncate border-b border-border px-4 py-2 text-xs font-medium text-foreground'>
+                          {entryLabel(r)}
+                        </p>
+                        <ReportFrame url={r.url} />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <ReportFrame url={report.url} />
+                )}
               </div>
             )}
           </div>

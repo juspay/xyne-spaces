@@ -46,12 +46,16 @@ export const deskReport = route('/desk-report', {
     method: 'GET',
     path: '/:channelId/latest',
     params: channelId,
-    query: z.object({ date: reportDate, id: z.string().optional() }),
+    /** `date` alone is one day; with `to`, every day from `date` to `to`. */
+    query: z.object({ date: reportDate, to: reportDate, id: z.string().optional() }),
     response: z.object({
       success: z.literal(true),
       data: latestReport.nullable(),
       canGenerate: z.boolean(),
-      reports: z.array(z.object({ id: z.string(), generatedAt: z.string(), ...trigger })),
+      /** `date` and `to` match `createdAt`, when the run began; `generatedAt` is when it finished. */
+      reports: z.array(
+        z.object({ id: z.string(), createdAt: z.string(), generatedAt: z.string(), ...trigger }),
+      ),
     }),
   },
   /**

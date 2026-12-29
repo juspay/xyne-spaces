@@ -108,10 +108,11 @@ async function deskOwnerUserId(channelId: string): Promise<string | null | undef
   return (await db.emailChannelPreference.findUnique({ where: { channelId }, select: { ownerUserId: true } }))?.ownerUserId;
 }
 
-function reportDay(date: string | undefined): { createdAt?: { gte: Date; lt: Date } } {
+/** The IST days from `date` to `to`, or `date` alone. */
+function reportDays({ date, to = date }: { date?: string; to?: string }): { createdAt?: { gte: Date; lt: Date } } {
   if (!date) return {};
-  const start = new Date(`${date}T00:00:00+05:30`);
-  return { createdAt: { gte: start, lt: new Date(start.getTime() + 24 * 60 * 60 * 1000) } };
+  const lastDay = new Date(`${to}T00:00:00+05:30`);
+  return { createdAt: { gte: new Date(`${date}T00:00:00+05:30`), lt: new Date(lastDay.getTime() + 24 * 60 * 60 * 1000) } };
 }
 
 function trigger(metadata: Record<string, unknown>): { triggeredBy: string | null; triggeredByUserId: string | null } {
@@ -173,7 +174,7 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
 
     // Query the latest completed report and the newest row directly via
     // uploadStatus — no fixed-window scan to push a completed report out of view.
-    const filter = query.id ? { id: query.id } : reportDay(query.date);
+    const filter = query.id ? { id: query.id } : reportDays(query);
     const [newest, completed, dayReports] = await Promise.all([
       db.messageAttachment.findFirst({
         where: { entityType: AttachmentEntityType.DESK_REPORT, entityId: channelId, isDeleted: false, ...filter },
@@ -196,17 +197,18 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
               entityId: channelId,
               isDeleted: false,
               uploadStatus: AttachmentUploadStatus.COMPLETED,
-              ...reportDay(query.date),
+              ...reportDays(query),
             },
             orderBy: { createdAt: 'desc' },
             select: { id: true, createdAt: true, metadata: true },
-            take: 50,
+            take: 200,
           })
         : [],
     ]);
     const reports = dayReports.map((row) => {
       const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
-      return { id: row.id, generatedAt: (metadata['generatedAt'] as string | undefined) ?? row.createdAt.toISOString(), ...trigger(metadata) };
+      const createdAt = row.createdAt.toISOString();
+      return { id: row.id, createdAt, generatedAt: (metadata['generatedAt'] as string | undefined) ?? createdAt, ...trigger(metadata) };
     });
 
     if (!newest) return { success: true as const, data: null, canGenerate, reports };
@@ -251,7 +253,7 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
         status: 'completed' as const,
         // `latest.url` is a raw storage path, not a fetchable web URL —
         // point the client at our own streaming route instead.
-        url: `/desk-report/${encodeURIComponent(channelId)}/view${query.date ? `?id=${completed.id}` : ''}`,
+        url: `/desk-report/${encodeURIComponent(channelId)}/view?id=${completed.id}`,
         generatedAt: (metadata['generatedAt'] as string | undefined) ?? completed.createdAt.toISOString(),
         rangeDays: (metadata['rangeDays'] as number | undefined) ?? 1,
         agentSlug: (metadata['agentSlug'] as string | undefined) ?? null,
