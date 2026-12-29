@@ -17,9 +17,10 @@
  *     "drilldown": { "verbatims": ["...", "..."], "action": "Fix X" } }
  */
 
+import { randomUUID } from "node:crypto";
 import { marked } from "marked";
-import sanitizeHtml from "sanitize-html";
 import type { ToolDefinition } from "../types.js";
+import { escapeHtml as esc, REPORT_CSP_META, sanitizeHtmlBody } from "../create-report/template.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("desk-report");
@@ -29,9 +30,20 @@ const CHART_COLORS = [
   "#FB2C36","#51A2FF","#FF6467","#00D492","#AD46FF",
 ];
 
-function esc(s: unknown): string {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** Digits grouped by commas: `1,200,000` or `12,00,000`. */
+const GROUPED = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/;
+
+/** A chart's value as a number, also one written as text (`"1,200"`, `"45%"`); undefined when it isn't one. */
+function numberOf(value: unknown): number | undefined {
+  if (typeof value !== "number" && typeof value !== "string") return undefined;
+  const text = String(value).trim().replace(/%$/, "").trimEnd();
+  if (!text) return undefined;
+  const n = Number(GROUPED.test(text) ? text.replace(/,/g, "") : text);
+  return Number.isFinite(n) ? n : undefined;
 }
+
+/** The number a value is drawn with. The text shown stays as written. */
+const num = (value: unknown): number => numberOf(value) ?? 0;
 
 // ---------------------------------------------------------------------------
 // Chart renderers — light theme
@@ -40,18 +52,29 @@ function esc(s: unknown): string {
 interface DrilldownData {
   verbatims?: string[];
   action?: string;
-  breakdown?: Array<{ label: string; value: number }>;
-  trend?: Array<{ x: string; y: number }>;
+  breakdown?: Array<{ label: string; value: number | string }>;
+  trend?: Array<{ x: string; y: number | string }>;
 }
 
-interface BarRow { label: string | number; value: number; drilldown?: DrilldownData }
+/** A drilldown as the click panel reads it: with the numbers it draws beside what was written. */
+function panelData(d: DrilldownData): object {
+  return {
+    ...d,
+    ...(Array.isArray(d.breakdown) ? { breakdown: d.breakdown.map((b) => ({ ...b, number: num(b?.value) })) } : {}),
+    ...(Array.isArray(d.trend) ? { trend: d.trend.map((p) => ({ ...p, y: num(p?.y) })) } : {}),
+  };
+}
+
+interface BarRow { label: string | number; value: number | string; drilldown?: DrilldownData }
 
 function renderKpiCard(payload: { title?: string; visualType: string; data: Record<string, unknown> }): string {
   const d = payload.data;
   const isCompare = payload.visualType === "KPI_COMPARE";
   const val = isCompare ? d["current"] : d["value"];
-  const prev = isCompare ? (d["previous"] as number) : null;
-  const pct = prev !== null && prev !== 0 ? Math.round(((val as number) - prev) / Math.abs(prev) * 100) : null;
+  const prev = isCompare ? d["previous"] : null;
+  const from = numberOf(prev);
+  const to = numberOf(val);
+  const pct = from && to !== undefined ? Math.round((to - from) / Math.abs(from) * 100) : null;
   const arrowHtml = pct === null ? "" : (
     `<span style="font-size:13px;color:${pct >= 0 ? "#00a63e" : "#dc2626"};margin-left:8px;">${pct >= 0 ? "▲" : "▼"} ${Math.abs(pct)}%</span>`
   );
@@ -72,31 +95,31 @@ function renderKpiCard(payload: { title?: string; visualType: string; data: Reco
 }
 
 function renderBarChart(payload: { title?: string; data: BarRow[] }): string {
-  const rows = [...(payload.data || [])].sort((a, b) => b.value - a.value);
+  const rows = [...(payload.data || [])].sort((a, b) => num(b.value) - num(a.value));
   if (!rows.length) return "<p style='color:#6b7280'>No data.</p>";
-  const max = Math.max(...rows.map(r => r.value));
+  const max = Math.max(...rows.map(r => num(r.value)));
   const W = 540, barH = 24, gap = 10, labelW = 170, padding = 10;
   const h = rows.length * (barH + gap) + padding * 2;
   const barMax = W - labelW - 70;
 
   const bars = rows.map((r, i) => {
-    const bw = max > 0 ? Math.max(2, Math.round(r.value / max * barMax)) : 0;
+    const bw = max > 0 ? Math.max(2, Math.round(num(r.value) / max * barMax)) : 0;
     const y = padding + i * (barH + gap);
     const cy = y + barH / 2 + 4;
     const color = CHART_COLORS[i % CHART_COLORS.length];
-    const dd = r.drilldown ? ` data-drilldown='${JSON.stringify(r.drilldown).replace(/'/g, "&#39;")}'` : "";
+    const dd = r.drilldown ? ` data-drilldown="${esc(JSON.stringify(panelData(r.drilldown)))}"` : "";
     const ddCursor = r.drilldown ? " cursor:pointer;" : "";
     return (
       `<text x="${labelW - 8}" y="${cy}" text-anchor="end" font-size="12" fill="#374151" font-family="-apple-system,sans-serif">${esc(r.label)}</text>` +
       `<rect class="dr-bar" x="${labelW}" y="${y}" width="${bw}" height="${barH}" rx="4" fill="${color}"` +
-      ` data-label="${esc(r.label)}" data-value="${esc(r.value)}"${dd} style="${ddCursor}opacity:.9;transition:opacity .15s">` +
+      ` data-label="${esc(r.label)}" data-value="${esc(r.value)}" data-number="${num(r.value)}"${dd} style="${ddCursor}opacity:.9;transition:opacity .15s">` +
       `<title>${esc(r.label)}: ${esc(r.value)}</title>` +
       `</rect>` +
       `<text x="${labelW + bw + 8}" y="${cy}" font-size="12" font-weight="600" fill="#374151" font-family="ui-monospace,monospace">${esc(r.value)}</text>`
     );
   }).join("");
 
-  const total = rows.reduce((s, r) => s + r.value, 0);
+  const total = rows.reduce((s, r) => s + num(r.value), 0);
   const hasDrilldown = rows.some(r => r.drilldown);
   const hint = hasDrilldown
     ? `<text x="${labelW}" y="${h - 2}" font-size="11" fill="#9ca3af" font-family="-apple-system,sans-serif">Click any bar for trend, verbatims and the product fix.</text>`
@@ -104,15 +127,15 @@ function renderBarChart(payload: { title?: string; data: BarRow[] }): string {
   return `<svg width="100%" viewBox="0 0 ${W} ${h + (hasDrilldown ? 16 : 0)}" style="max-width:${W}px;display:block;" data-total="${total}">${bars}${hint}</svg>`;
 }
 
-function renderDonutChart(payload: { title?: string; data: Array<{ label: string | number; value: number }> }): string {
+function renderDonutChart(payload: { title?: string; data: Array<{ label: string | number; value: number | string }> }): string {
   const rows = payload.data || [];
   if (!rows.length) return "<p style='color:#6b7280'>No data.</p>";
-  const total = rows.reduce((s, r) => s + r.value, 0);
+  const total = rows.reduce((s, r) => s + num(r.value), 0);
   if (!total) return "<p style='color:#6b7280'>No data.</p>";
   const cx = 110, cy = 110, R = 80, r = 50;
   let angle = -Math.PI / 2;
   const slices = rows.map((row, i) => {
-    const sweep = (row.value / total) * 2 * Math.PI;
+    const sweep = (num(row.value) / total) * 2 * Math.PI;
     const x1 = cx + R * Math.cos(angle), y1 = cy + R * Math.sin(angle);
     angle += sweep;
     const x2 = cx + R * Math.cos(angle), y2 = cy + R * Math.sin(angle);
@@ -120,13 +143,12 @@ function renderDonutChart(payload: { title?: string; data: Array<{ label: string
     const xi2 = cx + r * Math.cos(angle), yi2 = cy + r * Math.sin(angle);
     const large = sweep > Math.PI ? 1 : 0;
     const d = `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${R} ${R} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} L ${xi2.toFixed(2)} ${yi2.toFixed(2)} A ${r} ${r} 0 ${large} 0 ${xi1.toFixed(2)} ${yi1.toFixed(2)} Z`;
-    const pct = Math.round(row.value / total * 100);
+    const pct = Math.round(num(row.value) / total * 100);
     return `<path d="${d}" fill="${CHART_COLORS[i % CHART_COLORS.length]}" stroke="#ffffff" stroke-width="2"><title>${esc(row.label)}: ${esc(row.value)} (${pct}%)</title></path>`;
   }).join("");
   const legendX = 235;
-  angle = -Math.PI / 2;
   const legend = rows.map((row, i) => {
-    const pct = Math.round(row.value / total * 100);
+    const pct = Math.round(num(row.value) / total * 100);
     const ly = 30 + i * 22;
     return (
       `<rect x="${legendX}" y="${ly - 9}" width="10" height="10" rx="5" fill="${CHART_COLORS[i % CHART_COLORS.length]}"></rect>` +
@@ -157,12 +179,10 @@ function renderDataTable(payload: { data: { columns: Array<{ key: string; label:
 // Two-pass chart processing: extract → sanitize user markdown → re-inject
 // ---------------------------------------------------------------------------
 
-const PLACEHOLDER_PREFIX = "%%DESK-CHART-";
-const PLACEHOLDER_SUFFIX = "%%";
-
 function extractAndRenderCharts(md: string): { md: string; charts: Map<string, string> } {
   const charts = new Map<string, string>();
-  let idx = 0;
+  // Named at random, so no text in the report can stand for a chart.
+  const nextKey = () => `%%DESK-CHART-${randomUUID()}%%`;
 
   // Normalize chart blocks: strip bold markers and handle single-line JSON variants
   const normalized = md
@@ -186,7 +206,7 @@ function extractAndRenderCharts(md: string): { md: string; charts: Map<string, s
       let inner = "";
       if (vt === "KPI" || vt === "KPI_COMPARE") {
         const card = renderKpiCard(payload as Parameters<typeof renderKpiCard>[0]);
-        const key = `${PLACEHOLDER_PREFIX}${idx++}${PLACEHOLDER_SUFFIX}`;
+        const key = nextKey();
         charts.set(key, `<div style="display:inline-block;vertical-align:top;margin:8px 0;">${card}</div>`);
         return `\n${key}\n`;
       } else if (vt === "BAR_CHART") {
@@ -198,7 +218,7 @@ function extractAndRenderCharts(md: string): { md: string; charts: Map<string, s
       } else {
         return _match;
       }
-      const key = `${PLACEHOLDER_PREFIX}${idx++}${PLACEHOLDER_SUFFIX}`;
+      const key = nextKey();
       charts.set(key, `<div class="chart-card">${titleHtml}${inner}</div>`);
       return `\n${key}\n`;
     } catch {
@@ -213,17 +233,14 @@ function extractAndRenderCharts(md: string): { md: string; charts: Map<string, s
   return { md: stripped, charts };
 }
 
+/** Put each chart where its placeholder stands as text, in one pass; one inside a tag's attribute is dropped. */
 function reinsertCharts(html: string, charts: Map<string, string>): string {
-  let result = html;
-  for (const [key, value] of charts) {
-    // The placeholder may be wrapped in a <p> by marked — unwrap it
-    result = result.replace(new RegExp(`<p>\\s*${key}\\s*</p>`, "g"), value);
-    result = result.replace(new RegExp(key, "g"), value);
-  }
-  // Remove any orphaned placeholder keys that weren't in the store (no chart data)
-  result = result.replace(/<p>\s*%%DESK-CHART-\d+%%\s*<\/p>/g, "");
-  result = result.replace(/%%DESK-CHART-\d+%%/g, "");
-  return result;
+  // marked may wrap a placeholder in a <p>: unwrap it.
+  return html.replace(/<p>\s*(%%DESK-CHART-[\w-]+%%)\s*<\/p>|<[^>]*>|%%DESK-CHART-[\w-]+%%/g, (match, wrapped?: string) => {
+    const chart = charts.get(wrapped ?? match);
+    if (chart !== undefined) return chart;
+    return match.startsWith("<") ? match.replace(/%%DESK-CHART-[\w-]+%%/g, (key) => (charts.has(key) ? "" : key)) : match;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -257,8 +274,8 @@ const INTERACTIVE_JS = `
     document.getElementById('dr-panel').dataset.open = '';
   }
 
-  function openPanel(label, value, dd, total) {
-    var pct = total && total > 0 ? Math.round(value / total * 100) : null;
+  function openPanel(label, value, number, dd, total) {
+    var pct = total > 0 ? Math.round(number / total * 100) : null;
     var pctHtml = pct !== null ? ' <span style="font-size:13px;color:#6b7280;font-weight:400;">· ' + pct + '%</span>' : '';
     var content = '<h3 style="margin:0 0 12px;font-size:17px;font-weight:700;color:#111827;line-height:1.3;">' + escHtml(label) + '</h3>';
     content += '<div style="font-size:32px;font-weight:700;color:#2B7FFF;margin-bottom:20px;line-height:1;">' + escHtml(String(value)) + pctHtml + '</div>';
@@ -302,12 +319,12 @@ const INTERACTIVE_JS = `
 
     // Breakdown bars
     if (dd.breakdown && dd.breakdown.length) {
-      var bMax = Math.max.apply(null, dd.breakdown.map(function(b){ return b.value || 0; }));
+      var bMax = Math.max.apply(null, dd.breakdown.map(function(b){ return b.number; }));
       content += '<div style="margin-bottom:20px;">';
       content += '<div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#9ca3af;margin-bottom:10px;">Breakdown</div>';
       dd.breakdown.forEach(function(b){
-        var bw = bMax > 0 ? Math.round(b.value / bMax * 100) : 0;
-        var bpct = value > 0 ? Math.round(b.value / value * 100) : 0;
+        var bw = bMax > 0 ? Math.round(b.number / bMax * 100) : 0;
+        var bpct = number > 0 ? Math.round(b.number / number * 100) : 0;
         content += '<div style="margin-bottom:8px;">';
         content += '<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">';
         content += '<span style="color:#374151;">' + escHtml(String(b.label)) + '</span>';
@@ -366,8 +383,8 @@ const INTERACTIVE_JS = `
       el.addEventListener('click', function() {
         try {
           var dd = JSON.parse(ddRaw);
-          var total = parseInt(el.closest('svg') && el.closest('svg').getAttribute('data-total') || '0', 10) || 0;
-          openPanel(el.getAttribute('data-label'), parseInt(el.getAttribute('data-value'), 10), dd, total);
+          var svg = el.closest('svg');
+          openPanel(el.getAttribute('data-label'), el.getAttribute('data-value'), Number(el.getAttribute('data-number')), dd, Number(svg && svg.getAttribute('data-total')));
         } catch(e) {}
       });
     }
@@ -495,20 +512,21 @@ const CSS = `
 
 function buildDeskHtmlDocument(title: string, subtitle: string | undefined, body: string): string {
   const subtitleHtml = subtitle
-    ? `<div class="subtitle">${escTitle(subtitle)}</div>`
+    ? `<div class="subtitle">${esc(subtitle)}</div>`
     : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  ${REPORT_CSP_META}
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escTitle(title)}</title>
+  <title>${esc(title)}</title>
   <style>${CSS}</style>
 </head>
 <body>
   <div class="container">
     <header>
-      <h1>${escTitle(title)}</h1>
+      <h1>${esc(title)}</h1>
       ${subtitleHtml}
     </header>
     <div class="content-card">
@@ -518,37 +536,6 @@ function buildDeskHtmlDocument(title: string, subtitle: string | undefined, body
   <script>${INTERACTIVE_JS}</script>
 </body>
 </html>`;
-}
-
-function escTitle(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-// ---------------------------------------------------------------------------
-// Sanitize user markdown (strips dangerous HTML; allows safe subset)
-// ---------------------------------------------------------------------------
-
-function sanitizeBody(html: string): string {
-  return sanitizeHtml(html, {
-    allowedTags: sanitizeHtml.defaults.allowedTags.concat(["h1", "h2", "img", "details", "summary"]),
-    allowedAttributes: {
-      "*": ["class", "id", "align"],
-      a: ["href", "name", "target", "rel"],
-      img: ["src", "alt", "title", "width", "height"],
-      details: ["open"],
-      ol: ["start", "type"],
-      td: ["colspan", "rowspan"],
-      th: ["colspan", "rowspan", "scope"],
-    },
-    allowedSchemes: ["http", "https", "mailto"],
-    allowedSchemesByTag: { img: ["http", "https", "data"] },
-    allowProtocolRelative: false,
-    exclusiveFilter: (frame: { tag: string; attribs?: Record<string, string> }) => {
-      if (frame.tag !== "img") return false;
-      const src = (frame.attribs?.src ?? "").trim().toLowerCase();
-      return src.startsWith("data:text/html") || src.startsWith("data:image/svg+xml");
-    },
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -628,10 +615,10 @@ export const createDeskReportTool: ToolDefinition = {
       const rawHtml = await Promise.resolve(marked.parse(mdWithPlaceholders));
       const htmlStr = typeof rawHtml === "string" ? rawHtml : String(rawHtml);
 
-      // Step 3: Sanitize user-generated HTML (strips <script>, <style>, etc.)
-      const safeHtml = sanitizeBody(htmlStr);
+      // Step 3: Sanitize user-generated HTML. Text after a tag named in passing ("the <button> fails") stays.
+      const safeHtml = sanitizeHtmlBody(htmlStr, ["script", "style", "textarea", "option", "xmp"]);
 
-      // Step 4: Re-inject chart HTML (trusted — our own code, not user input)
+      // Step 4: Re-inject chart HTML (our own markup, with the report's text escaped)
       const bodyHtml = reinsertCharts(safeHtml, charts);
 
       // Step 5: Wrap in the full document with light theme + interactive JS

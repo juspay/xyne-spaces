@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHtmlDocument, extractThemeStyles, sanitizeHtmlBody, sanitizeThemeCss } from "./template.js";
+import { buildHtmlDocument, extractThemeStyles, REPORT_CSP_META, sanitizeHtmlBody, sanitizeThemeCss } from "./template.js";
 import { createHtmlReportTool } from "./tools.js";
 
 function decodeReport(result: string): string {
@@ -32,7 +32,71 @@ describe("sanitizeThemeCss", () => {
   });
 });
 
+describe("sanitizeThemeCss and what a browser would load", () => {
+  it.each([
+    ["a{b:\\75rl(https://x.example/p)}", "a{b:none}"],
+    ["a{b:\\000075 r\\l(https://x.example/p)}", "a{b:none}"],
+    ["a{b:u<rl(https://x.example/p)}", "a{b:none}"],
+    ["a{b:\\<75rl(https://x.example/p)}", "a{b:none}"],
+    ["@\\69mport 'https://x.example/c;d'; a{b:c}", "a{b:c}"],
+    ["a{b:ur\\6\\63 (x)}", "a{b:ur\\6 c(x)}"],
+    // Not closed, or not well formed.
+    ["a{b:url(https://x.example/p", "a{b:none"],
+    // An import ends at its own semicolon.
+    ["@import /* team's fonts; */ 'font.css'; .a{color:red}", ".a{color:red}"],
+    ["@import 'theme.css' /* don't keep */; .a{color:red}", ".a{color:red}"],
+    ["@import url(https://x.example/css2?family=Inter:wght@400;600&display=swap); .a{color:red}", ".a{color:red}"],
+    ["a{b:red url(icon\\)dark.png)}", "a{b:red none}"],
+    [".a,.javascript:hover{color:red}", ".a,.javascript:hover{color:red}"],
+    ['a{b:url("https://x.example/p" x)}', 'a{b:none("https://x.example/p" x)}'],
+    // The other functions that name a file, however their hyphens are written.
+    ['a{b:-webkit-image-set("p" 1x)}', 'a{b:-webkit-none("p" 1x)}'],
+    ['a{b:image\\-set("p" 1x)}', 'a{b:none("p" 1x)}'],
+    ['a{b:image\\2dset("p" 1x)}', 'a{b:none("p" 1x)}'],
+    ['a{b:\\2dwebkit\\00002Dimage\\2d set("p" 1x)}', 'a{b:\\2d webkit\\00002D none("p" 1x)}'],
+    ['a{b:image("p") src("p")}', 'a{b:none("p") none("p")}'],
+    // What stood on both sides of a removed part doesn't join.
+    ["a{b:ujavascript:rl(x)}", "a{b:u rl(x)}"],
+    // A string ends with its line, and a comment at its end: what follows is read.
+    ['a{b:"x\nurl(https://x.example/p) "}', 'a{b:"x\nnone "}'],
+    ['/* " */ a{b:url(https://x.example/p) "}', '/* " */ a{b:none "}'],
+    ['a{b:\\" url(https://x.example/p) "}', 'a{b:\\" none "}'],
+  ])("%j", (css, expected) => {
+    expect(sanitizeThemeCss(css)).toBe(expected);
+  });
+
+  it.each([
+    '.md\\:x::before{content:"\\\\u"} .w-1\\/2{color:red}',
+    '.a::before{content:"image() src(x) url(y) @import \\" url(z)"}',
+    "/* no @import or url( here */ .a{color:red}",
+    "@font-face{src:url('data:image/png;base64,AA==')}",
+  ])("keeps %j", (css) => {
+    expect(sanitizeThemeCss(css)).toBe(css);
+  });
+
+  it.each([
+    ["spaces", `a{b:url(${" ".repeat(100_000)}`, "a{b:none"],
+    ["a string", `a{b:url("${" ".repeat(100_000)}`, "a{b:none"],
+    ["a string its line ends", `a{b:url("${" ".repeat(100_000)}\nx)}`, `a{b:none("${" ".repeat(100_000)}\nx)}`],
+    ["more urls", `a{b:${"url(a".repeat(20_000)}`, "a{b:none"],
+    ["more urls before a backslash", `a{b:${"url(a".repeat(20_000)}\\`, "a{b:none"],
+    ["an import of urls", `@import ${"url(".repeat(49_000)}`, ""],
+  ])("takes a long url that never closes in its stride: %s", (_name, css, expected) => {
+    const started = Date.now();
+    expect(sanitizeThemeCss(css)).toBe(expected);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+});
+
 describe("buildHtmlDocument", () => {
+  it("states what the page may load before anything it holds", () => {
+    const html = buildHtmlDocument({ title: "t", body: "<p>x</p>" });
+    expect(html.split("<style>")[0]).toContain(REPORT_CSP_META);
+    for (const rule of ["default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", "img-src http: https: data: blob:"]) {
+      expect(REPORT_CSP_META).toContain(`${rule};`);
+    }
+  });
+
   it("emits the theme after the default stylesheet so it overrides it", () => {
     const html = buildHtmlDocument({ title: "t", body: "<p>x</p>", themeCss: ".doc { color: red; }" });
     const defaultAt = html.indexOf("<style>");
