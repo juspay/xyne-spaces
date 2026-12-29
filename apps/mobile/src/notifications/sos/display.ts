@@ -101,7 +101,11 @@ async function displaySosNotification(alert: SosAlert): Promise<void> {
             channelId: SOS_ALERT_CHANNEL_ID,
             category: AndroidCategory.ALARM,
             importance: AndroidImportance.HIGH,
-            visibility: AndroidVisibility.PUBLIC,
+            // A secure lock screen shows the title only, with "SOS alert. Unlock to see details."
+            // (patches/react-native-notify-kit); the message waits for an unlock. The siren and
+            // vibration are unchanged. The channel stays PUBLIC: either one asking for PRIVATE
+            // hides the text, and changing it would reset the channel's settings.
+            visibility: AndroidVisibility.PRIVATE,
             pressAction: { id: ACTION_DEFAULT },
             actions: ANDROID_SOS_ACTIONS,
             ongoing: true,
