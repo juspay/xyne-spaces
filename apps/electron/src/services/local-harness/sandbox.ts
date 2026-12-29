@@ -6,8 +6,6 @@ export const DELIVER_MAX_BYTES = 25 * 1024 * 1024;
 export const MAX_SKILL_PROMPT_BYTES = 400 * 1024;
 
 export const SANDBOX_TOOL_DELIVER = 'deliver-files';
-export const SANDBOX_TOOL_OPEN_FILE = 'page-open-file';
-export const SERVER_OPEN_URL_TOOL = 'open-url';
 
 const DELIVER_MIME_TYPES: Record<string, string> = {
   '.html': 'text/html',
@@ -42,14 +40,6 @@ export function resolveInRunDir(runDir: string, candidate: unknown): { path: str
   return { path: target, relative: rel.split(sep).join('/') };
 }
 
-export function sandboxFileUrl(baseUrl: string, runDirName: string, relPath: string): string {
-  const encoded = relPath
-    .split('/')
-    .map((part) => encodeURIComponent(part))
-    .join('/');
-  return `${baseUrl}/runs/${encodeURIComponent(runDirName)}/${encoded}`;
-}
-
 export const CONTAINER_TOOLS = new Set([
   'container-run',
   'container-run-detached',
@@ -68,7 +58,6 @@ function containerSection(runDir: string): string {
     '- Run commands with `container-run` (installs, builds, tests, scripts). Use `container-run-detached` plus `container-poll-job` for anything that may take longer than a minute.',
     '- Create and change files with `container-write-file`, `container-edit-file` and `container-read-file`, using workspace-relative paths.',
     '- The host machine is never touched, so no command needs approval. Do not ask the user for permission to run something.',
-    `- To show the user an HTML file, call \`${SANDBOX_TOOL_OPEN_FILE}\` with its workspace-relative path, then inspect it with \`page-read\`, \`page-snapshot\` and \`page-screenshot\`.`,
     `- When your work produces files, finish by calling \`${SANDBOX_TOOL_DELIVER}\` with the final file path(s). Files do not reach the user until you deliver them; plain answers do.`,
   ].join('\n');
 }
@@ -111,8 +100,6 @@ export function buildSandboxPrompt(base: string, sandbox: LocalHarnessSandboxSpe
       `You are running through the Xyne desktop app as a command-line agent on the user's own machine. Your working directory is \`${runDir}\` and it persists across every turn of this conversation.`,
       '',
       '- Create and edit files inside that working directory. Never write outside it.',
-      `- To show the user an HTML file, call \`${SANDBOX_TOOL_OPEN_FILE}\` with its workspace-relative path. That renders it in the workspace panel beside the chat.`,
-      '- After opening a file, inspect it with `page-read` and `page-snapshot` and fix what looks wrong before you continue.',
       `- When your work produces files, finish by calling \`${SANDBOX_TOOL_DELIVER}\` with the final file path(s). Files do not reach the user until you deliver them; plain answers do.`,
     ].join('\n'),
     ...(sandbox.instruction.trim() ? [sandbox.instruction] : []),

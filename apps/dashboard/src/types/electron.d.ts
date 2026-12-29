@@ -422,21 +422,12 @@ export interface ElectronAPI {
     detect: () => Promise<LocalHarnessInstallation[]>;
     connect: () => Promise<LocalHarnessStatus>;
     disconnect: () => Promise<LocalHarnessStatus>;
-    connectComputer?: () => Promise<LocalHarnessStatus>;
-    disconnectComputer?: () => Promise<LocalHarnessStatus>;
     setProviderEnabled: (
       provider: LocalHarnessInstallation['provider'],
       enabled: boolean,
     ) => Promise<LocalHarnessStatus>;
     pickFolder?: () => Promise<LocalHarnessFolder | null>;
     listFolders?: () => Promise<Array<{ path: string; name: string }>>;
-    onPageToolRequest?: (
-      listener: (req: { id: string; toolName: string; args: Record<string, unknown> }) => void,
-    ) => () => void;
-    sendPageToolResult?: (
-      id: string,
-      result: { ok: boolean; content: string; image?: { data: string; mimeType: string } },
-    ) => void;
   };
   saveErrorReportFile?(
     fileName: string,
@@ -476,7 +467,6 @@ export interface LocalHarnessStatus {
   installations: LocalHarnessInstallation[];
   lastError: string | null;
   containerRuntime?: { available: boolean; reason?: string };
-  computerConnected?: boolean;
 }
 
 export interface ElectronWebviewElement extends HTMLElement {

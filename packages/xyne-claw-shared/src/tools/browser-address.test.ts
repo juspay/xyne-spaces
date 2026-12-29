@@ -11,7 +11,6 @@ vi.mock("./claw-auth-url.js", () => ({ clawAuthUrl: () => "http://claw-auth" }))
 import { longLinks } from "./long-links.fixture.js";
 import { openUrl } from "./open-url/tools.js";
 import { SANDBOX_PW_TOOLS } from "./sandbox-pw/tools.js";
-import { pageNavigate } from "./workspace-browser/tools.js";
 
 /** Reads as a GitHub token. */
 const token = () => `${["gh", "p"].join("")}_${randomBytes(18).toString("hex")}`;
@@ -27,7 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe.each([pageNavigate, openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "sandbox-pw-navigate")!])("the address $slug opens", (tool) => {
+describe.each([openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "sandbox-pw-navigate")!])("the address $slug opens", (tool) => {
   const open = (url: unknown) => tool.execute({ url }, context);
   const nothingOpened = () => {
     expect(desktop).not.toHaveBeenCalled();
@@ -100,7 +99,7 @@ describe.each([pageNavigate, openUrl, SANDBOX_PW_TOOLS.find((t) => t.slug === "s
 });
 
 describe("numbers and ids that only look like a person's", () => {
-  const open = (url: string) => pageNavigate.execute({ url }, context);
+  const open = (url: string) => openUrl.execute({ url }, context);
 
   it.each([
     "https://www.google.com/search?q=release+20240512",
@@ -134,7 +133,7 @@ describe("what a sign-in page is given in a parameter of its own", () => {
   const id = new URL(session).searchParams.get("sessionid")!;
   const app = new URL(client).searchParams.get("client_id")!;
   const mail = "someone%40example.org";
-  const open = (url: string) => pageNavigate.execute({ url }, context);
+  const open = (url: string) => openUrl.execute({ url }, context);
 
   it.each([
     ...Object.values(links.signIn),

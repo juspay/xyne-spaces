@@ -728,27 +728,12 @@ const electronAPI = {
     detect: () => ipcRenderer.invoke('local-harness:detect'),
     connect: () => ipcRenderer.invoke('local-harness:connect'),
     disconnect: () => ipcRenderer.invoke('local-harness:disconnect'),
-    connectComputer: () => ipcRenderer.invoke('local-harness:connect-computer'),
-    disconnectComputer: () => ipcRenderer.invoke('local-harness:disconnect-computer'),
     setProviderEnabled: (provider: string, enabled: boolean) =>
       ipcRenderer.invoke('local-harness:set-provider', provider, enabled),
     pickFolder: (): Promise<{ path: string; name: string; branch?: string; remote?: string } | null> =>
       ipcRenderer.invoke('local-harness:pick-folder'),
     listFolders: (): Promise<Array<{ path: string; name: string }>> =>
       ipcRenderer.invoke('local-harness:list-folders'),
-    onPageToolRequest: (
-      callback: (req: { id: string; toolName: string; args: Record<string, unknown> }) => void,
-    ) => {
-      const listener = (
-        _event: unknown,
-        req: { id: string; toolName: string; args: Record<string, unknown> },
-      ) => callback(req);
-      ipcRenderer.on('local-harness:page-tool', listener);
-      return () => ipcRenderer.removeListener('local-harness:page-tool', listener);
-    },
-    sendPageToolResult: (id: string, result: { ok: boolean; content: string; image?: { data: string; mimeType: string } }) => {
-      ipcRenderer.send('local-harness:page-tool-result', { id, result });
-    },
   },
 };
 

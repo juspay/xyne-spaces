@@ -168,16 +168,6 @@ export const localHarnessRepository = {
   touchDevice: (deviceId: string): Promise<unknown> =>
     prisma.localHarnessDevice.update({ where: { id: deviceId }, data: { lastSeenAt: new Date() } }),
 
-  setDeviceFocus: (deviceId: string, focused: boolean, route: string | null): Promise<unknown> =>
-    prisma.localHarnessDevice.update({
-      where: { id: deviceId },
-      data: {
-        lastSeenAt: new Date(),
-        ...(focused ? { focusedAt: new Date() } : {}),
-        ...(route === null ? {} : { appRoute: route }),
-      },
-    }),
-
   // Per-harness connect/disconnect. Authed by the device token the app already
   // holds, so toggling one harness does NOT rotate the pairing token the way a
   // re-registration would (that would 401 the in-flight long-poll).
