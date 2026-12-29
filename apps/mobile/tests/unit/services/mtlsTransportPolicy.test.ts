@@ -28,16 +28,15 @@ describe('mTLS transport destination policy', () => {
     );
   });
 
-  it('allows loopback HTTP/HTTPS for local development', () => {
-    assert.equal(
-      isApprovedTransportDestination('http://localhost:3001/api/health', API_ORIGIN),
-      true,
-    );
-    assert.equal(
-      isApprovedTransportDestination('https://127.0.0.1:8443/api/health', API_ORIGIN),
-      true,
-    );
-    assert.equal(isApprovedTransportDestination('http://[::1]:8080/api/health', API_ORIGIN), true);
+  it('allows loopback only while the API is on loopback', () => {
+    for (const url of [
+      'http://localhost:3001/api/health',
+      'https://127.0.0.1:8443/api/health',
+      'http://[::1]:8080/api/health',
+    ]) {
+      assert.equal(isApprovedTransportDestination(url, 'http://localhost:3001'), true);
+      assert.equal(isApprovedTransportDestination(url, API_ORIGIN), false);
+    }
   });
 
   it('rejects lookalike, alternate-port, and non-API origins', () => {

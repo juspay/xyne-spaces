@@ -205,11 +205,8 @@ describe('AuthContext cleanup reporting', (): void => {
     assert.match(authSource, /localDeletionConfirmed: summary\.localDeletionConfirmed/);
     assert.match(authSource, /remoteRevocationConfirmed: summary\.remoteRevocationConfirmed/);
     assert.match(authSource, /failedOrTimedOut: summary\.failedOrTimedOut/);
-    assert.match(authSource, /stage: 'clear_logger_email'/);
-    assert.doesNotMatch(
-      authSource,
-      /void runBestEffortCleanup\([\s\S]*stage: 'clear_logger_email'/,
-    );
+    assert.match(authSource, /stage: 'clear_logger_user'/);
+    assert.doesNotMatch(authSource, /void runBestEffortCleanup\([\s\S]*stage: 'clear_logger_user'/);
     assert.match(authSource, /clearMtlsAttachmentCache\(\)/);
     assert.match(authSource, /ATTACHMENT_CACHE_NONCE_KEY/);
   });

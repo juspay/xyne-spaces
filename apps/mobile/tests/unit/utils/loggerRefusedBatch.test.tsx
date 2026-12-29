@@ -7,8 +7,6 @@ jest.mock('expo-network', () => ({
   getNetworkStateAsync: (): Promise<{ type: string }> => Promise.resolve({ type: 'WIFI' }),
 }));
 jest.mock('@/src/config', () => ({
-  APP_VARIANT: 'prod',
-  PUBLIC_DEEP_LINK_ORIGIN: 'https://example.org',
   LOGGER_CONFIG: {
     eventsEndpoint: 'https://example.org/godel/events',
     flushIntervalInMs: 10_000,
@@ -27,11 +25,25 @@ const sentStages = (): unknown[] =>
   post.mock.calls.map(([, logs]) => (logs as { stage: string }[]).map(({ stage }) => stage));
 
 describe('logger delivery', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    await logger.setEmailId('');
+    logger.setUserId('user-1');
     post.mockReset();
+  });
+
+  it('names the user by id, on logs from before sign-in too', async () => {
+    post.mockResolvedValue({});
+    await logger.clearUserId();
+    logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'before' });
+    logger.setUserId('user-1');
+    logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'after' });
+    await logger.flushLogs();
+
+    expect(post.mock.calls.flatMap(([, logs]) => logs)).toEqual([
+      expect.objectContaining({ stage: 'before', userId: 'user-1' }),
+      expect.objectContaining({ stage: 'after', userId: 'user-1' }),
+    ]);
   });
 
   it.each([400, 404, 413])('drops a batch refused with %i and sends newer logs', async status => {
