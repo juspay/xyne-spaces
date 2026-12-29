@@ -131,6 +131,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups, params: ExtractorParams
   httpEtag: g => extractHttpEtag(g.raw),
   pageToken: g => extractPageToken(g.raw),
   shortText: g => extractShortText(g.raw),
+  shortName: g => extractShortName(g.raw),
   token: g => extractToken(g.raw),
   timestampMs: g => extractTimestampMs(g.raw),
   shortList: g => extractShortList(g.raw),
@@ -640,6 +641,12 @@ const MAX_SHORT_TEXT = 20;
 export function extractShortText(raw: string): string | null {
   const value = raw.trim();
   return value && [...value].length <= MAX_SHORT_TEXT && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? value : null;
+}
+
+/** A person's name, cut to one short line; null when blank. */
+export function extractShortName(raw: string): string | null {
+  const line = raw.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
+  return [...line].slice(0, MAX_SHORT_TEXT).join('').trim() || null;
 }
 
 const TOKEN = /^[^\s\p{Cc}]{1,2048}$/u;

@@ -2,12 +2,13 @@
  * An app's signing secret (`apps.signingSecret`, sealed under the app's workspace): everything Xyne
  * does with it. Where the egress gateway is on, the encryption service opens it and answers, and this
  * process never holds it. With the gateway and encryption both off (local, the public build) it is
- * plain and used here. As sendLivekit: with encryption on and no gateway, it fails.
+ * stored under ENCRYPTION_KEY and used here. As sendLivekit: with encryption on and no gateway, it fails.
  */
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { openForEgress, openForEncryptionService, type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
+import { decrypt } from '@/services/encryptionService';
 import { signAppRequest } from '@/apps/core/webhookRequestSigner';
 import { isEgressGatewayOn } from './egress';
 import { getEncryptionProvider } from './provider';
@@ -21,10 +22,10 @@ export function webhookSecret(app: AppSecret): { signingSecret: string; secretWo
   return { signingSecret: openForEgress(app.signingSecret), secretWorkspaceId: app.workspaceId };
 }
 
-/** The plain secret, only where nothing is encrypted. */
+/** The plain secret, only where the encryption service and its gateway are off. */
 function localSecret(app: AppSecret): string {
   if (config.enc.enableDbEncryption) throw new Error('App signing needs TRANSIT_PROXY_EGRESS_URL when encryption is on');
-  return openForEncryptionService(app.signingSecret);
+  return decrypt(openForEncryptionService(app.signingSecret));
 }
 
 const hmac = (secret: string, payload: string): string => crypto.createHmac('sha256', secret).update(payload).digest('hex');

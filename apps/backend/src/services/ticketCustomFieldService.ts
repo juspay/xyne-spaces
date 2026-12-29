@@ -273,15 +273,21 @@ export const buildCustomFieldWritePayload = async (
 };
 
 /** The board's ticket form fields, by name; empty when it has no form. */
-const boardFieldNames = async (boardId: string): Promise<string[]> => {
+const boardFields = async (boardId: string) => {
   const formMapping = await prismaClient.formContextMapping.findFirst({
     where: { contextId: boardId, contextType: FormContextType.BOARD, entityType: FormEntityType.TICKET },
     select: { formId: true },
   });
   if (!formMapping) return [];
-  const fields = await resolveFormFieldDefinitionsForForm(prismaClient, formMapping.formId);
-  return fields.map(field => field.fieldName);
+  return resolveFormFieldDefinitionsForForm(prismaClient, formMapping.formId);
 };
+
+/**
+ * The board's fields whose value is read in part: a choice, number, date or user field. A text field, and a
+ * name the board doesn't have, is read only as a hash.
+ */
+export const readableFieldNames = async (boardId: string): Promise<Set<string>> =>
+  new Set((await boardFields(boardId)).filter(field => field.fieldType !== FormFieldType.STRING).map(field => field.fieldName));
 
 /**
  * An app's sealed custom fields (the whole object as one sealed JSON string) as
@@ -293,22 +299,32 @@ export const readSealedFormFields = async (
   boardId: string,
   workspaceId: string,
 ): Promise<Record<string, unknown>> => {
-  const names = await boardFieldNames(boardId);
+  const fields = await boardFields(boardId);
+  const names = fields.map(field => field.fieldName);
   const texts = await splitJsonTexts(input, names, workspaceId, { any: true });
-  const facts = await deriveFactsFor(
-    'FormEntityValues',
-    ['textValue'],
-    texts.map(textValue => ({ textValue })),
-    { textValue: { textHash: derive.textHash, shortList: derive.shortList, shortText: derive.shortText, token: derive.token } },
-    workspaceId,
-  );
+  const values = texts.map(textValue => ({ textValue }));
+  const isText = fields.map(field => field.fieldType === FormFieldType.STRING);
+  // Two asks: a text field's value is never read, only its hash.
+  const ask = (text: boolean) => values.filter((_, i) => isText[i] === text);
+  const [hashed, read] = await Promise.all([
+    deriveFactsFor('FormEntityValues', ['textValue'], ask(true), { textValue: { textHash: derive.textHash } }, workspaceId),
+    deriveFactsFor(
+      'FormEntityValues',
+      ['textValue'],
+      ask(false),
+      { textValue: { textHash: derive.textHash, shortList: derive.shortList, shortText: derive.shortText, token: derive.token } },
+      workspaceId,
+    ),
+  ]);
+  let nextText = 0;
+  let nextRead = 0;
   return Object.fromEntries(
     names.flatMap((name, i) => {
-      const read = facts[i]?.textValue;
+      const fact = isText[i] ? hashed[nextText++]?.textValue : read[nextRead++]?.textValue;
       // No textHash: blank, so the object didn't hold the field.
-      return read?.textHash
-        ? [[name, new SealedFormValue(texts[i], read.textHash, read.shortList ?? read.shortText ?? read.token ?? null)]]
-        : [];
+      if (!fact?.textHash) return [];
+      const short = 'token' in fact ? (fact.shortList ?? fact.shortText ?? fact.token ?? null) : null;
+      return [[name, new SealedFormValue(texts[i], fact.textHash, short)]];
     }),
   );
 };

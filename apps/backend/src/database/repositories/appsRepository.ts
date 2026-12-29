@@ -4,6 +4,8 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { appSchema } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 import crypto from 'crypto';
+import { encrypt } from '@/services/encryptionService';
+import { isEgressGatewayOn } from '@/services/encryption/egress';
 import type { DbApps } from '@/database/db';
 
 export interface CreateAppInput {
@@ -58,6 +60,7 @@ export class AppsRepository extends BaseRepository<
     if (!creator) {
       throw new Error(`workspaceId required: creator ${data.createdBy} not found`);
     }
+    const secret = crypto.randomBytes(32).toString('hex');
     const appData: Prisma.AppsUncheckedCreateInput = {
       name: data.name.trim(),
       description: data.description?.trim() || null,
@@ -66,7 +69,8 @@ export class AppsRepository extends BaseRepository<
       workspaceId: creator.workspaceId,
       scope: "ORG",
       version: 1,
-      signingSecret: crypto.randomBytes(32).toString('hex'),
+      // With the gateway on, the database extension locks it for the encryption service.
+      signingSecret: isEgressGatewayOn() ? secret : await encrypt(secret),
       createdAt: now,
       updatedAt: now,
     };

@@ -11,10 +11,13 @@ import {
   type AppFetchResponseMapping,
   type MappedExportAttachment,
 } from '@/apps/core/appFetchConfig';
+import { logger } from '@/utils/logger';
 import { composeBatch } from '@/services/encryption/unreadableBuilder';
 import { gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 import { SealedFormValue } from '@/services/ticketCustomFieldService';
 import type { AppDeskExportMessage, AppDeskExportPage } from './types';
+
+const TAG = '[AppDeskExport]';
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
@@ -31,6 +34,8 @@ export async function mapSealedExportPage(
   mapping: AppFetchResponseMapping,
   pagination: 'cursor' | 'offset',
   workspaceId: string,
+  /** Form fields whose value is read in part (readableFieldNames); the others are read only as a hash. */
+  readable: Set<string>,
 ): Promise<AppDeskExportPage> {
   const rows = readPath(raw, mapping.messagesPath);
   if (!Array.isArray(rows)) {
@@ -86,7 +91,7 @@ export async function mapSealedExportPage(
           ...texts(row.source),
           recipients: row.recipients,
           attachments: row.attachments.map(({ fileName, fileUrl, mimeType }) => texts({ fileName, fileUrl, mimeType })),
-          fields: row.fields.map(({ item }) => texts({ value: item })),
+          fields: row.fields.map(({ name, item }) => texts(readable.has(name) ? { value: item } : { text: item })),
         })),
       },
     },
@@ -115,11 +120,17 @@ export async function mapSealedExportPage(
       return;
     }
 
+    // What is left out of an imported message is logged: names and positions only, the values are sealed.
+    const dropped = (what: string) => logger.warn(`${TAG} left ${what} out of an imported message`, { row: index, externalId });
+
     const attachments = row.attachments.flatMap((entry, i): MappedExportAttachment[] => {
       const at = `attachments[${i}]`;
       const fileUrl = fact(`${at}.fileUrl`)?.token;
       const sealedName = box(`${at}.fileName`);
-      if (!fileUrl || !sealedName) return [];
+      if (!fileUrl || !sealedName) {
+        dropped(`attachment ${i + 1} (no ${fileUrl ? 'file name' : 'file address'})`);
+        return [];
+      }
       const extension = fact(`${at}.fileName`)?.fileExtension;
       return [
         {
@@ -136,10 +147,15 @@ export async function mapSealedExportPage(
 
     const formFields = new Map<string, unknown>();
     row.fields.forEach(({ name, item, many }, i) => {
-      const value = box(`fields[${i}].value`);
-      const read = fact(`fields[${i}].value`);
+      const at = `fields[${i}].${readable.has(name) ? 'value' : 'text'}`;
+      const value = box(at);
+      const read = fact(at);
       // A list is a choice field's: only its short values. A single text stays sealed for a text field.
       const next = !value ? item : many ? (read?.shortText ?? read?.token) : new SealedFormValue(value, read?.textHash ?? null, read?.shortText ?? read?.token ?? null);
+      if (many && (next === null || next === undefined)) {
+        dropped(`a value of the list field "${name}"`);
+        return;
+      }
       formFields.set(name, many ? [...((formFields.get(name) as unknown[]) ?? []), next] : next);
     });
 
@@ -150,11 +166,16 @@ export async function mapSealedExportPage(
       subject: hasText('subject') ? box('subject') : undefined,
       subjectPriority: fact('subject')?.subjectPriority ?? undefined,
       body: (hasText('body') ? box('body') : undefined) ?? '',
+      meetLinks: fact('body')?.meetLinks,
       sender: {
         email: fact('senderEmail')?.emailAddress ?? '',
-        name: fact('senderName')?.shortText ?? undefined,
+        name: fact('senderName')?.shortName ?? undefined,
       },
-      recipients: row.recipients.flatMap((_, i) => fact(`recipients[${i}]`)?.token ?? []),
+      recipients: row.recipients.flatMap((_, i) => {
+        const address = fact(`recipients[${i}]`)?.token;
+        if (!address) dropped(`recipient ${i + 1}`);
+        return address ?? [];
+      }),
       sentAt: new Date(sentAt).toISOString(),
       ...(formFields.size > 0 && { additionalFormFields: Object.fromEntries(formFields) }),
       ...(attachments.length > 0 && { attachments }),
@@ -175,8 +196,9 @@ export async function mapSealedExportPage(
     });
   }
 
+  // An empty cursor, sealed like any other text, ends the export.
   const nextCursor = facts.nextCursor?.token ?? plain(cursor);
-  if (isText(cursor) && !nextCursor) {
+  if (isText(cursor) && !nextCursor && !facts.nextCursor?.textIsEmpty) {
     throw new AppFetchConfigError(`the next page cursor at "${mapping.nextCursorPath}" holds spaces or is too long`);
   }
   return { messages, invalidRows, ...(nextCursor && { nextCursor }) };

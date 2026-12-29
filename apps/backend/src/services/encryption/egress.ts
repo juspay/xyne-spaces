@@ -16,6 +16,7 @@ import { Readable } from 'stream';
  * so text mixing plain parts and boxes is a UnreadableText list, kept apart until here (see chatMessages).
  */
 import { UnreadableString, openForEgress } from '@xyne/spec';
+import { assertHostIsExternal } from '@/utils/ssrfGuard';
 import { config } from '@/config/env';
 import { isKmsEnabled } from '@/config/kmsSecrets';
 import { livekitDirect, livekitOrigin, type LivekitPair } from '@/services/encryption/livekitDirect';
@@ -319,6 +320,8 @@ export async function uploadSlackFile({ url, file, size, workspaceId }: { url: s
  * backend never reads it. Throws unless the target answered 200.
  */
 export async function downloadFileThroughGateway({ url, workspaceId, timeoutMs, operation }: { url: string; workspaceId: string; timeoutMs: number; operation: string }): Promise<Readable> {
+  // The blocked-site list applies as it does to a direct download.
+  await assertHostIsExternal(new URL(url).hostname);
   let ok = false;
   try {
     const { sealed } = await getEncryptionProvider().sealEvent({

@@ -31,6 +31,8 @@ export interface AppDeskExportMessage {
   ticketTitle?: UnreadableString;
   subjectPriority?: SubjectPriority;
   body: string | UnreadableString;
+  /** A sealed body's Meet links (fact `meetLinks`), for the meeting scan. */
+  meetLinks?: string[];
   sender: AppDeskExportSender;
   recipients?: string[];
   sentAt: string;

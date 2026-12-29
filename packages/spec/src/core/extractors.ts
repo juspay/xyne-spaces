@@ -84,6 +84,7 @@ export const EXTRACTORS = [
   'messageRefs',
   'verifiedIdToken',
   'shortText',
+  'shortName',
   'token',
   'timestampMs',
   'shortList',
@@ -318,6 +319,11 @@ export interface ExtractorOutput {
    * app's answer. Null for anything longer or with a line break, so a message doesn't come back.
    */
   shortText: string | null;
+  /**
+   * The first 20 characters of a person's name, on one line; null when blank. A longer value is cut, so at
+   * most its first 20 characters come back.
+   */
+  shortName: string | null;
   /** A value without spaces or line breaks, at most 2048: another app's id, cursor or URL; null otherwise. */
   token: string | null;
   /** A date or date-time, in any form `Date` parses (at most 64 characters), as epoch milliseconds: never its text. */
@@ -563,6 +569,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   isoDateTime: z.string().nullable().optional(),
   httpEtag: z.string().nullable().optional(),
   shortText: z.string().nullable().optional(),
+  shortName: z.string().nullable().optional(),
   token: z.string().nullable().optional(),
   timestampMs: z.number().nullable().optional(),
   shortList: z.array(z.string()).nullable().optional(),

@@ -36,6 +36,7 @@ import {
 import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
 import type { UploadedFileResult } from '@/services/fileUploadService';
 import {
+  readableFieldNames,
   buildPartialCustomFieldWritePayload,
   CustomFieldWritePayload,
   syncCustomFieldValues,
@@ -405,6 +406,7 @@ export class AppDeskRefetch extends BaseRefetch {
             buildVars(cursor, offset),
             deadline,
             source.workspaceId,
+            ctx.boardId,
           );
         } catch (error) {
           // Throttled beyond what this run can wait out. Stop cleanly rather
@@ -583,6 +585,7 @@ export class AppDeskRefetch extends BaseRefetch {
     vars: AppFetchVariables,
     deadline: number,
     workspaceId: string,
+    boardId: string,
   ): Promise<AppDeskExportPage> {
     for (let attempt = 0; ; attempt += 1) {
       // Rebuilt every attempt rather than hoisted: X-Xyne-Timestamp ages while
@@ -652,7 +655,7 @@ export class AppDeskRefetch extends BaseRefetch {
       // a field the app does not send fails with that path named.
       try {
         return sealed
-          ? await mapSealedExportPage(raw, fetchConfig.response, fetchConfig.pagination, workspaceId)
+          ? await mapSealedExportPage(raw, fetchConfig.response, fetchConfig.pagination, workspaceId, await readableFieldNames(boardId))
           : mapExportPage(raw, fetchConfig.response, fetchConfig.pagination);
       } catch (error) {
         throw new AppDeskExportError(
@@ -824,6 +827,7 @@ export class AppDeskRefetch extends BaseRefetch {
         conversationId: threadEmail.conversationId,
         emailSubject,
         emailBody: message.body ?? '',
+        meetLinks: message.meetLinks,
         emailTo,
         emailFrom,
         externalSourceId: source.id,
@@ -849,6 +853,7 @@ export class AppDeskRefetch extends BaseRefetch {
       userId: ctx.actingUser.id,
       emailSubject,
       emailBody: message.body ?? '',
+      meetLinks: message.meetLinks,
       emailFrom,
       emailTo,
       externalSourceId: source.id,
@@ -1052,6 +1057,8 @@ export class AppDeskRefetch extends BaseRefetch {
         ? customFieldValues.fieldValues.map(fv => ({
             fieldId: fv.fieldId,
             value: fv.value,
+            // A sealed text is matched for duplicates by its hash.
+            textHash: fv.textHash,
           }))
         : undefined;
     return { customFieldValues, scopeFieldValues, validationErrors };

@@ -198,8 +198,13 @@ export class SlackDeskService {
             logger.warn(`${TAG} Staged attachment not found`, { id });
             continue;
           }
-          stagedAttachmentRowIds.push(row.id);
-          await this.uploadAttachmentToSlack(creds.botOauthToken, slackChannelId, threadTs, row, conversation.workspaceId);
+          // One file failing must not stop the rest; only a sent file is recorded on the reply.
+          try {
+            await this.uploadAttachmentToSlack(creds.botOauthToken, slackChannelId, threadTs, row, conversation.workspaceId);
+            stagedAttachmentRowIds.push(row.id);
+          } catch (err) {
+            logger.error(`${TAG} Failed to upload an attachment to Slack`, { id: row.id, err });
+          }
         }
       } catch (err) {
         logger.error(`${TAG} Failed to upload attachments to Slack`, { err });
@@ -295,8 +300,8 @@ export class SlackDeskService {
   }
 
   /**
-   * One staged file into the Slack thread. An encrypted file is not read here: the egress gateway gets it encrypted
-   * for itself and sends it to Slack. Without the gateway, or for a file stored unencrypted, it is read and sent here.
+   * One staged file into the Slack thread. With the egress gateway the file is not read here: the gateway gets it
+   * encrypted for itself and sends it to Slack. Without the gateway it is read and sent here.
    */
   private async uploadAttachmentToSlack(
     botToken: string,
@@ -307,6 +312,7 @@ export class SlackDeskService {
     workspaceId: string,
   ): Promise<void> {
     const sealed = isEgressGatewayOn() ? await fileForEgressGateway(row.url) : null;
+    if (isEgressGatewayOn() && !sealed) throw new Error('The file could not be prepared for the egress gateway');
     const buffer = sealed ? null : await storageService.getFileBuffer(row.url);
     // A sealed name cannot go in the form-encoded / multipart upload: the file is uploaded under
     // a generic name and the real one is set as its title (a whole JSON value) on completion.
