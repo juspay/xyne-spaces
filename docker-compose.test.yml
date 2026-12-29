@@ -528,7 +528,7 @@ services:
     # The image has no shell or HTTP client to probe with; Helm checks GET /ready instead.
     healthcheck:
       disable: true
-    image: ghcr.io/juspay/y-sweet:sha-3e04f40
+    image: ghcr.io/juspay/y-sweet:sha-b98c60a
     networks:
       default: null
     ports:
