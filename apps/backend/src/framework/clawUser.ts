@@ -109,6 +109,8 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
         orgRole: orgMember.role,
         memberId: claims.memberId,
         authProvider: user.authProvider,
+        // An agent run started from this call ends with the same login.
+        ...(claims.sid ? { sid: claims.sid } : {}),
       };
       // Asked of the database, as the user just set: the Redis logout mark expires long before this token.
       if (claims.sid && !(await authSessionService.findActiveById(claims.sid, claims.memberId))) {

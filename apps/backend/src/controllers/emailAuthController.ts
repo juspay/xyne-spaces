@@ -181,14 +181,17 @@ export class EmailAuthController {
       // leave the user locked out.
       await attempt.succeed();
 
-      // A password still stored in the old form (plain SHA-256) is replaced through the reset flow,
-      // which saves the new one with scrypt.
+      // A password still stored in the old form (plain SHA-256) is saved again with scrypt. If that
+      // fails the login goes on, and the next one tries again.
       if (storedHash && isClientPasswordHash(storedHash)) {
-        logger.warn(`${tag()} Email login rejected (reason=password_reset_required)`);
-        throw new ContractError(403, {
-          error: 'password_reset_required',
-          message: 'Please set a new password to continue. Use "Forgot password" on the sign-in screen.',
-        });
+        try {
+          const passwordHash = await hashPassword(password);
+          await setLoginPasswordHash({ memberId: orgMember.memberId, orgId: orgMember.orgId, passwordHash });
+        } catch (error) {
+          logger.error(`${tag()} Failed to save the password with scrypt`, {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
 
       // 3. Find user's active workspace(s)

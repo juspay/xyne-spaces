@@ -29,6 +29,8 @@ const logger = baseLogger.child({ module: 'AuthSessionService' });
  * logout carries the sid and stays verifiable until it expires.
  */
 const REVOKED_SESSION_KEY_PREFIX = 'auth:revoked-sid:';
+/** How soon a mark that Redis did not take is written again. */
+const REVOKED_MARK_RETRY_MS = 30_000;
 /** Tries of the logout revoke, and the wait before each retry (ms). */
 const LOGOUT_REVOKE_ATTEMPTS = 3;
 const LOGOUT_REVOKE_BACKOFF_MS = 200;
@@ -574,14 +576,24 @@ export class AuthSessionService {
     });
   }
 
-  private async markSessionRevoked(sessionId: string): Promise<void> {
+  /**
+   * Resolves after the first try. When Redis fails, tries again in the background until `until` (ms),
+   * when the session's last access JWT has expired: without the mark it would work once Redis is back.
+   */
+  private async markSessionRevoked(
+    sessionId: string,
+    until = Date.now() + config.jwt.expirationSeconds * 1000,
+  ): Promise<void> {
+    const ttlSeconds = Math.ceil((until - Date.now()) / 1000);
+    if (ttlSeconds <= 0) return;
     try {
-      await redisService.set(`${REVOKED_SESSION_KEY_PREFIX}${sessionId}`, '1', config.jwt.expirationSeconds);
+      await redisService.set(`${REVOKED_SESSION_KEY_PREFIX}${sessionId}`, '1', ttlSeconds);
     } catch (error) {
-      logger.error('[AUTH-SESSION] Failed to mark auth session revoked', {
+      logger.error('[AUTH-SESSION] Failed to mark auth session revoked; trying again', {
         sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      setTimeout(() => void this.markSessionRevoked(sessionId, until), REVOKED_MARK_RETRY_MS).unref();
     }
   }
 
@@ -602,7 +614,13 @@ export class AuthSessionService {
       const asOwner = { user: { id, workspaceId, memberId } } as unknown as Request;
       return runInRequestContext(asOwner, async () => await this.findActiveById(sessionId, memberId)).then(
         session => session === null,
-        () => false,
+        dbError => {
+          logger.error('[AUTH-SESSION] Failed to check the auth session in the database; letting the request through', {
+            sessionId,
+            error: dbError instanceof Error ? dbError.message : String(dbError),
+          });
+          return false;
+        },
       );
     }
   }
