@@ -13,7 +13,6 @@ import {
   messageItemToActionsTarget,
   type MessageActionsTarget,
 } from '@/src/features/chat/v2/components/message-actions-sheet';
-import { buildReminderMessagePreview } from '@/src/features/chat/v3/model/reminder';
 import { getChannelDisplayName } from '@/src/hooks/useChannels';
 import { useQuery } from '@/src/hooks/useQuery';
 import { stateMachineActor } from '@/src/machines/appStateMachine';
@@ -21,10 +20,10 @@ import { getDmAvatarUserIds } from '@/src/utils/channel-utils';
 import { queries } from '@/src/zero/queries';
 
 import {
+  bookmarkPreview,
   normalizeScopeType,
   readReminderRecord,
   resolveBookmarkChatOpenTarget,
-  truncateBookmarkPreview,
   type BookmarkReminderRecord,
   type HydratedBookmarkMessage,
 } from '../bookmark-utils';
@@ -89,14 +88,10 @@ export function useBookmarkMessage(bookmark: BookmarkRow, currentUserId: string)
     reminder?.channelName ??
     (channel ? getChannelDisplayName(channel, currentUserId, users) : undefined) ??
     'Conversation';
-  const preview = truncateBookmarkPreview(
-    reminder?.messagePreview ??
-      (hydratedMessage?.isDeleted
-        ? 'Message deleted'
-        : buildReminderMessagePreview(
-            hydratedMessage?.content,
-            !!hydratedMessage?.hasAttachment || !!hydratedMessage?.attachments?.length,
-          )),
+  const preview = bookmarkPreview(
+    hydratedMessage,
+    liveDetails.type === 'complete',
+    reminder?.messagePreview,
   );
   const initialMessageId =
     reminder?.initialMessageId ?? hydratedMessage?.conversation?.initialMessageId;
