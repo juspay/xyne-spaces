@@ -153,6 +153,7 @@ export async function sendCallInvitationReply(
     const result = await emailService.sendReplyOnConversation(
       {
         conversationId: params.conversationId,
+        actingUserId: params.organizerUserId,
         body: renderedBody,
         storedBody,
         type: 'REPLY',

@@ -143,6 +143,27 @@ export class ScheduleCallController {
     throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
   }
 
+  /**
+   * A thread-linked call posts into its thread, and may mail guests from the desk mailbox behind it.
+   * Membership is checked on the call's channel, so the thread must be in that channel.
+   */
+  private async assertThreadInChannel(conversationId: string, channelId: string): Promise<void> {
+    const conversation = await repositories.conversations.findById(conversationId);
+    if (conversation?.channelId === channelId) return;
+    throw new ContractError(403, { success: false, error: "The thread is not in the call's channel" });
+  }
+
+  /**
+   * A thread-linked call keeps posting into its thread, so it stays in the thread's channel.
+   * DM threads are exempt: adding someone to a DM call moves it to a new group DM.
+   */
+  private async assertThreadCallNotMoved(call: { callOrigin: string; channelId: string | null }): Promise<void> {
+    if (call.callOrigin !== CallOrigin.CONVERSATION || !call.channelId) return;
+    const scopeType = await repositories.channels.getScopeType(call.channelId);
+    if (scopeType === ChannelScopeType.DM || scopeType === ChannelScopeType.GROUP_DM) return;
+    throw new ContractError(400, { success: false, error: 'A call scheduled from a thread cannot be moved to another channel' });
+  }
+
   /** Posting call updates into a channel takes being in it. Skips values already checked or already stored. */
   private async assertInUpdatesChannel(
     updatesChannel: string | null | undefined,
@@ -498,6 +519,7 @@ export class ScheduleCallController {
           user.workspaceId!,
         );
       }
+      if (conversationId) await this.assertThreadInChannel(conversationId, finalChannelId!);
 
       // Generate IDs
       const callId = uuidv4();
@@ -732,9 +754,13 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the participant delta below, not by switching channels.
-          if (reqChannelId !== call.channelId) await this.assertInCallChannel(reqChannelId, userId);
+          if (reqChannelId !== call.channelId) {
+            await this.assertInCallChannel(reqChannelId, userId);
+            await this.assertThreadCallNotMoved(call);
+          }
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
+          await this.assertThreadCallNotMoved(call);
           logger.info(`[updateScheduledCall] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);
           // Anchored on the organizer, not the actor: a participant editing the list must
           // not drag the call onto their own DM/self-DM.
