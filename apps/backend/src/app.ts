@@ -68,7 +68,8 @@ import { checkNoExpressRoutes } from '@/framework/legacyRoutes';
 import { checkRequestRules, mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
-import { mountSdkRoutes } from '@/api/sdk';
+// Disabled (SDK)
+// import { mountSdkRoutes } from '@/api/sdk';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -103,10 +104,11 @@ export class App {
     // routes, each a typed route with the SDK API's login and error envelope (api/sdk/direct.ts),
     // mounted after the API's routes, which its copies are made from. Its SSO device flow, /health,
     // /version and the retired versions' endpoints are routes of the API (api.sdk, api.sdkRetired).
-    if (config.sdk.enabled) {
-      mountSdkRoutes();
-      logger.info('Public SDK API mounted at /api/sdk/v3');
-    }
+    // Disabled (SDK): no SDK route is mounted, whatever SDK_API_ENABLED says (see `sdk` in api/routes.ts).
+    // if (config.sdk.enabled) {
+    //   mountSdkRoutes();
+    //   logger.info('Public SDK API mounted at /api/sdk/v3');
+    // }
   }
 
   private initializeErrorHandling(): void {

@@ -1613,7 +1613,8 @@ export const routes = implement(api, {
     logout: testAuthController.testLogout,
     channelParticipants: testFixturesController.addChannelParticipants,
   }),
-  sdk: group({ enabled: () => config.sdk.enabled }, {
+  // Disabled (SDK): off whatever SDK_API_ENABLED says. To turn it back on: enabled: () => config.sdk.enabled
+  sdk: group({ enabled: () => false }, {
     authSso: {
       consent,
       status: status_sdk,
@@ -1626,13 +1627,14 @@ export const routes = implement(api, {
     health: sdkHealth,
     version: sdkVersion,
   }),
-  // Not behind the SDK flag: an old client gets the upgrade message whether or not the SDK API is on.
-  sdkRetired: {
+  // Disabled (SDK): the upgrade message points to v3, which is off too. When on, it is not behind the SDK flag:
+  // an old client gets the upgrade message whether or not the SDK API is on.
+  sdkRetired: group({ enabled: () => false }, {
     v1Query: sdkRetiredV1Query,
     v1Mutate: sdkRetiredV1Mutate,
     v2Query: sdkRetiredV2Query,
     v2Mutate: sdkRetiredV2Mutate,
-  },
+  }),
   auth: {
     login: authV2Controller.initiateLogin,
     exchange: authV2Controller.handleCallback,
