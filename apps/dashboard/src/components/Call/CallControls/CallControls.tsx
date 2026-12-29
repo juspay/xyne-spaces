@@ -31,6 +31,7 @@ import { roomActor } from '../../../machines/roomMachine';
 import { useDrawStore, sendDrawEvent } from '../../../hooks/useDrawStore';
 import {
   CALL_WHITEBOARD_TOPIC,
+  nextCallWhiteboardTimestamp,
   sendCallWhiteboardEvent,
   type CallWhiteboardWireMessage,
   useCallWhiteboardStore,
@@ -416,7 +417,7 @@ export function CallControls({
 
   const handleWhiteboardClick = (): void => {
     const nextIsOpen = !isWhiteboardOpen;
-    const timestamp = Date.now();
+    const timestamp = nextCallWhiteboardTimestamp();
     sendCallWhiteboardEvent({ type: 'setOpen', isOpen: nextIsOpen, timestamp });
     publishWhiteboardVisibility(nextIsOpen, timestamp);
   };

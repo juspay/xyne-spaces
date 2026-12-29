@@ -18,6 +18,7 @@ import {
   deleteCallWhiteboardStroke,
   getCallWhiteboardStroke,
   getCallWhiteboardStrokes,
+  nextCallWhiteboardTimestamp,
   renderCallWhiteboardStroke,
   sendCallWhiteboardEvent,
   subscribeCallWhiteboard,
@@ -362,7 +363,11 @@ export function CallWhiteboard({
         isComplete: false,
       };
 
-      addCallWhiteboardStroke(stroke);
+      if (!addCallWhiteboardStroke(stroke, true)) {
+        currentStrokeIdRef.current = null;
+        toast.error('This whiteboard page is full');
+        return;
+      }
       publishWhiteboardEvent({
         type: 'WHITEBOARD_STROKE_BEGIN',
         participantIdentity,
@@ -396,7 +401,7 @@ export function CallWhiteboard({
       }
 
       if (!strokeId || !pageId) return;
-      appendCallWhiteboardPoint(strokeId, point, pageId);
+      if (!appendCallWhiteboardPoint(strokeId, point, pageId)) return;
       publishWhiteboardEvent({
         type: 'WHITEBOARD_STROKE_POINT',
         participantIdentity,
@@ -440,7 +445,7 @@ export function CallWhiteboard({
   );
 
   const handleClose = useCallback((): void => {
-    const timestamp = Date.now();
+    const timestamp = nextCallWhiteboardTimestamp();
     sendCallWhiteboardEvent({ type: 'setOpen', isOpen: false, timestamp });
     publishWhiteboardEvent({
       type: 'WHITEBOARD_VISIBILITY',
@@ -454,7 +459,7 @@ export function CallWhiteboard({
     if (!canAddPage) return;
 
     const page = createCallWhiteboardPage(participantIdentity);
-    const timestamp = Date.now();
+    const timestamp = nextCallWhiteboardTimestamp();
     sendCallWhiteboardEvent({ type: 'addPage', page, activate: true, timestamp });
     publishWhiteboardEvent({
       type: 'WHITEBOARD_PAGE_CREATE',
@@ -469,7 +474,7 @@ export function CallWhiteboard({
     (pageId: string): void => {
       if (pageId === activePageId) return;
 
-      const timestamp = Date.now();
+      const timestamp = nextCallWhiteboardTimestamp();
       sendCallWhiteboardEvent({ type: 'selectPage', pageId, timestamp });
       publishWhiteboardEvent({
         type: 'WHITEBOARD_PAGE_SELECT',
@@ -491,7 +496,7 @@ export function CallWhiteboard({
             pages[activePageIndex + 1]?.id ??
             pages[0]?.id ??
             pageId);
-      const timestamp = Date.now();
+      const timestamp = nextCallWhiteboardTimestamp();
 
       setIsDeleteConfirmOpen(false);
       sendCallWhiteboardEvent({

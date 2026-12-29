@@ -181,9 +181,9 @@ const strokesByPage = new Map<string, Map<string, CallWhiteboardStroke>>();
 const deletedPageTimestamps = new Map<string, number>();
 const deletedStrokeTimestamps = new Map<string, number>();
 const savedCallTimestamps = new Map<string, number>();
+const localStrokeIds = new Set<string>();
 const listeners = new Set<() => void>();
 
-// Bounds on what other participants can add.
 const MAX_STROKES_PER_PAGE = 2000;
 const MAX_POINTS_PER_PAGE = 200_000;
 const MAX_DELETED_STROKE_IDS = CALL_WHITEBOARD_MAX_PAGES * MAX_STROKES_PER_PAGE;
@@ -234,29 +234,37 @@ function cloneStroke(stroke: CallWhiteboardStroke): CallWhiteboardStroke {
   };
 }
 
-/** Whether a page can take `addedPoints` more points, and one more stroke when `isNewStroke`. */
+// Local and remote strokes have separate budgets, so others cannot use up this client's room.
 function pageHasRoom(
   pageStrokes: Map<string, CallWhiteboardStroke>,
   addedPoints: number,
   isNewStroke: boolean,
+  isLocal: boolean,
 ): boolean {
-  if (isNewStroke && pageStrokes.size >= MAX_STROKES_PER_PAGE) return false;
-  let total = addedPoints;
-  for (const stroke of pageStrokes.values()) total += stroke.points.length;
-  return total <= MAX_POINTS_PER_PAGE;
+  let strokes = isNewStroke ? 1 : 0;
+  let points = addedPoints;
+  for (const stroke of pageStrokes.values()) {
+    if (localStrokeIds.has(stroke.id) !== isLocal) continue;
+    strokes += 1;
+    points += stroke.points.length;
+  }
+  return strokes <= MAX_STROKES_PER_PAGE && points <= MAX_POINTS_PER_PAGE;
 }
 
-/** Records a deletion time, dropping the oldest entry once the map is full. */
+// When full, only a `known` id replaces the oldest entry, so made-up ids cannot push out real ones.
 function rememberDeletion(
   deletions: Map<string, number>,
   id: string,
   at: number,
   max: number,
+  known: boolean,
 ): void {
+  if (!deletions.has(id) && deletions.size >= max) {
+    if (!known) return;
+    const oldest = deletions.keys().next().value;
+    if (oldest !== undefined) deletions.delete(oldest);
+  }
   deletions.set(id, Math.max(at, deletions.get(id) ?? 0));
-  if (deletions.size <= max) return;
-  const oldest = deletions.keys().next().value;
-  if (oldest !== undefined) deletions.delete(oldest);
 }
 
 function getSortedPages(): CallWhiteboardPage[] {
@@ -353,6 +361,7 @@ function resetWhiteboardForCall(callId: string | null): void {
   strokesByPage.clear();
   deletedPageTimestamps.clear();
   deletedStrokeTimestamps.clear();
+  localStrokeIds.clear();
   const page = createInitialPage();
   pages.set(page.id, page);
   strokesByPage.set(page.id, new Map());
@@ -370,13 +379,18 @@ function resetWhiteboardForCall(callId: string | null): void {
   });
 }
 
-function setWhiteboardOpen(isOpen: boolean, timestamp = Date.now()): void {
+// Always newer than the last accepted time, so a remote time cannot block a local click.
+export function nextCallWhiteboardTimestamp(): number {
+  return Math.max(Date.now(), visibilityChangedAt + 1, activePageChangedAt + 1);
+}
+
+function setWhiteboardOpen(isOpen: boolean, timestamp = nextCallWhiteboardTimestamp()): void {
   if (timestamp < visibilityChangedAt) return;
   visibilityChangedAt = timestamp;
   emit({ isOpen });
 }
 
-function setActivePage(pageId: string, timestamp = Date.now()): boolean {
+function setActivePage(pageId: string, timestamp = nextCallWhiteboardTimestamp()): boolean {
   if (!pages.has(pageId) || timestamp < activePageChangedAt) return false;
   activePageChangedAt = timestamp;
   emit({ activePageId: pageId });
@@ -422,7 +436,7 @@ function deletePage(
     return;
   }
 
-  rememberDeletion(deletedPageTimestamps, pageId, timestamp, MAX_DELETED_PAGE_IDS);
+  rememberDeletion(deletedPageTimestamps, pageId, timestamp, MAX_DELETED_PAGE_IDS, true);
   pages.delete(pageId);
   strokesByPage.delete(pageId);
   markUnsaved();
@@ -566,12 +580,14 @@ export function sendCallWhiteboardEvent(event: CallWhiteboardEvent): void {
   }
 }
 
-export function addCallWhiteboardStroke(stroke: CallWhiteboardStroke): void {
-  if (deletedPageTimestamps.has(stroke.pageId)) return;
-  if (deletedStrokeTimestamps.has(stroke.id)) return;
+export function addCallWhiteboardStroke(stroke: CallWhiteboardStroke, isLocal = false): boolean {
+  if (deletedPageTimestamps.has(stroke.pageId)) return false;
+  if (deletedStrokeTimestamps.has(stroke.id)) return false;
+  // A remote copy of a local id would pass the remote budget but count against the local one.
+  if (!isLocal && localStrokeIds.has(stroke.id)) return false;
 
   if (!pages.has(stroke.pageId)) {
-    if (pages.size >= CALL_WHITEBOARD_MAX_PAGES) return;
+    if (pages.size >= CALL_WHITEBOARD_MAX_PAGES) return false;
 
     pages.set(stroke.pageId, {
       id: stroke.pageId,
@@ -583,28 +599,34 @@ export function addCallWhiteboardStroke(stroke: CallWhiteboardStroke): void {
   }
 
   const pageStrokes = getPageStrokes(stroke.pageId, true);
-  if (!pageStrokes) return;
+  if (!pageStrokes) return false;
   const existing = pageStrokes.get(stroke.id);
-  if (!pageHasRoom(pageStrokes, stroke.points.length - (existing?.points.length ?? 0), !existing)) {
-    return;
-  }
+  if (existing && existing.participantIdentity !== stroke.participantIdentity) return false;
+  const addedPoints = stroke.points.length - (existing?.points.length ?? 0);
+  if (!pageHasRoom(pageStrokes, addedPoints, !existing, isLocal)) return false;
   pageStrokes.set(stroke.id, cloneStroke(stroke));
+  if (isLocal) localStrokeIds.add(stroke.id);
   markUnsaved();
   emit();
+  return true;
 }
 
 export function appendCallWhiteboardPoint(
   strokeId: string,
   point: CallWhiteboardPoint,
   pageId = state.activePageId,
-): void {
-  if (deletedStrokeTimestamps.has(strokeId)) return;
+  sender?: string,
+): boolean {
+  if (deletedStrokeTimestamps.has(strokeId)) return false;
   const pageStrokes = getPageStrokes(pageId);
   const stroke = pageStrokes?.get(strokeId);
-  if (!pageStrokes || !stroke || !pageHasRoom(pageStrokes, 1, false)) return;
+  if (!pageStrokes || !stroke) return false;
+  if (sender !== undefined && stroke.participantIdentity !== sender) return false;
+  if (!pageHasRoom(pageStrokes, 1, false, localStrokeIds.has(strokeId))) return false;
   stroke.points.push({ ...point });
   markUnsaved();
   emit();
+  return true;
 }
 
 export function completeCallWhiteboardStroke(
@@ -634,7 +656,13 @@ export function deleteCallWhiteboardStroke(
   const pageStrokes = getPageStrokes(pageId);
   const existing = pageStrokes?.get(strokeId);
   // Remembered even when the stroke isn't here yet: a delete can arrive before its stroke.
-  rememberDeletion(deletedStrokeTimestamps, strokeId, timestamp, MAX_DELETED_STROKE_IDS);
+  rememberDeletion(
+    deletedStrokeTimestamps,
+    strokeId,
+    timestamp,
+    MAX_DELETED_STROKE_IDS,
+    Boolean(existing),
+  );
   if (!pageStrokes || !existing) return false;
 
   pageStrokes.delete(strokeId);
@@ -662,7 +690,14 @@ export function mergeCallWhiteboardState({
 
   for (const [pageId, deletedAt] of Object.entries(deletedPageIds ?? {})) {
     if (deletedAt > (deletedPageTimestamps.get(pageId) ?? 0)) {
-      rememberDeletion(deletedPageTimestamps, pageId, deletedAt, MAX_DELETED_PAGE_IDS);
+      const known = pages.has(pageId);
+      // As in deletePage: the last page is cleared, never removed.
+      if (known && pages.size <= 1) {
+        strokesByPage.get(pageId)?.clear();
+        changed = true;
+        continue;
+      }
+      rememberDeletion(deletedPageTimestamps, pageId, deletedAt, MAX_DELETED_PAGE_IDS, known);
       pages.delete(pageId);
       strokesByPage.delete(pageId);
       changed = true;
@@ -671,10 +706,12 @@ export function mergeCallWhiteboardState({
 
   for (const [strokeId, deletedAt] of Object.entries(deletedStrokeIds ?? {})) {
     if (deletedAt > (deletedStrokeTimestamps.get(strokeId) ?? 0)) {
-      rememberDeletion(deletedStrokeTimestamps, strokeId, deletedAt, MAX_DELETED_STROKE_IDS);
+      let known = false;
       for (const pageStrokes of strokesByPage.values()) {
-        if (pageStrokes.delete(strokeId)) changed = true;
+        if (pageStrokes.delete(strokeId)) known = true;
       }
+      if (known) changed = true;
+      rememberDeletion(deletedStrokeTimestamps, strokeId, deletedAt, MAX_DELETED_STROKE_IDS, known);
     }
   }
 
@@ -692,6 +729,8 @@ export function mergeCallWhiteboardState({
   for (const stroke of incomingStrokes) {
     if (!pages.has(stroke.pageId) || deletedPageTimestamps.has(stroke.pageId)) continue;
     if (deletedStrokeTimestamps.has(stroke.id)) continue;
+    // This client holds the newest copy of the strokes it drew.
+    if (localStrokeIds.has(stroke.id)) continue;
 
     const pageStrokes = getPageStrokes(stroke.pageId, true);
     const existing = pageStrokes?.get(stroke.id);
@@ -699,7 +738,7 @@ export function mergeCallWhiteboardState({
 
     if (!existing || existing.points.length < stroke.points.length || !existing.isComplete) {
       const addedPoints = stroke.points.length - (existing?.points.length ?? 0);
-      if (!pageHasRoom(pageStrokes, addedPoints, !existing)) continue;
+      if (!pageHasRoom(pageStrokes, addedPoints, !existing, false)) continue;
       pageStrokes.set(stroke.id, cloneStroke(stroke));
       changed = true;
     }
