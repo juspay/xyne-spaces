@@ -1216,8 +1216,22 @@ export class AuthV2Controller {
   /** `authV2.logout`: the same as `logout`. */
   v2Logout = controller(api.authV2.logout, (input, reply) => this.logout.fn(input, reply));
 
-  /** `auth.logoutGet`: ends the session only. */
-  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn({ ...input, body: undefined }, reply));
+  /**
+   * `auth.logoutGet`: ends the session only, and only for a page someone opens. An image, script or
+   * frame pointing here (one in a workflow run's text, say) would send the viewer's cookies and sign
+   * them out, so a browser request it marks as anything but a document is refused. The apps sign out with the POST; a request with no mark (an older browser,
+   * a script) ends the session as before.
+   */
+  logoutGet = controller(api.auth.logoutGet, (input, reply) => {
+    const dest = input.headers['sec-fetch-dest'];
+    if (dest && dest !== 'document') {
+      throw new ContractError(403, {
+        error: 'forbidden',
+        message: 'Sign out by opening this address, or with POST',
+      });
+    }
+    return this.logout.fn({ ...input, body: undefined }, reply);
+  });
 
   /**
    * Login to a specific workspace

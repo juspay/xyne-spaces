@@ -113,7 +113,7 @@ import {
   replaceCredentialAccessTx,
 } from '@/bypassAcl/transactions/adaptersPersistence';
 import { sealRunJson } from '../encryption/storedRunJson';
-import { credentialDataToStore, storedCredentialValues } from '../encryption/sealedCredential';
+import { credentialDataToStore, sendableCredentialValues } from '../encryption/sealedCredential';
 import {
   assignedGates,
   credentialPermissionId,
@@ -1213,7 +1213,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         name: input.name,
         credType: input.credType,
         authType: input.authType,
-        data: await credentialDataToStore(input.authType, values, workspaceId),
+        data: await credentialDataToStore(input.authType, values, workspaceId, [], 'all'),
         status: CREDENTIAL_ACTIVE,
         createdAt: now,
         updatedAt: now,
@@ -1273,7 +1273,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
           existing.authType as CredentialAuthType,
           validated,
           workspaceId,
-          existing.allowedHosts
+          existing.allowedHosts,
+          'all'
         ),
         status: CREDENTIAL_ACTIVE,
         updatedAt: new Date(),
@@ -1339,7 +1340,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     if (!row || row.status !== CREDENTIAL_ACTIVE) return null;
     if (!(await allowsWorkflow(workspaceId, row.id, workflowId))) return null;
 
-    const values = storedCredentialValues(row.data);
+    // A row still in the old form is not limited to hosts: refused while run data is encrypted.
+    const values = sendableCredentialValues(row.name, row.authType, row.data);
     const auth = validateCredentialAuth(row.authType as CredentialAuthType, values);
     return { name: row.name, credType: row.credType, status: row.status as CredentialStatus, ...auth };
   }

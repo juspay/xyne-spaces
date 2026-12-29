@@ -102,6 +102,7 @@ router.post("/", guard({ who: ["user"] }), async (req: Request, res: Response): 
         ...(retry.alreadyPersisted ? { alreadyPersisted: true } : {}),
         ...(retry.mode ? { mode: retry.mode } : {}),
         ...(retry.recordingRefs?.length ? { recordingRefs: retry.recordingRefs } : {}),
+        ...(retry.runToolLimit ? { runToolLimit: retry.runToolLimit } : {}),
       },
       explicitQueueOnly: command === QUEUE_MESSAGE_COMMAND,
     });

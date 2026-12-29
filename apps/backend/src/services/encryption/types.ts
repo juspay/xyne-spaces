@@ -813,16 +813,19 @@ export interface EncryptionProvider {
   splitWorkflowForm(input: { entityId: string; value: string }): Promise<Record<string, unknown>>;
   /**
    * A workflow credential's secret values sealed with the hosts they may be sent to
-   * (`POST /internal/encryption/server/seal-workflow-credential`): each value stored under the
-   * workspace's key, or a credential sealed before, comes back sealed with `hosts`, in order. Only
-   * seal-event opens one, for a request's header to one of those hosts. `hosts` comes back as
-   * stored (lowercased, without repeats); a value already sealed with them comes back as it is.
+   * (`POST /internal/encryption/server/seal-workflow-credential`), each in order. `secrets`: as a
+   * user typed them, sealed with any hosts. `values`: sealed before, sealed again with hosts no
+   * wider than their own (one already sealed with them comes back as it is); a host a value does
+   * not have is refused (403 `ENC_CREDENTIAL_HOSTS_WIDER`), so adding one takes the secret again.
+   * Only seal-event opens one, for a request's header to one of those hosts. `hosts` comes back as
+   * stored (lowercased, without repeats). Only the backend API may ask, not a worker.
    */
   sealWorkflowCredential(input: {
     entityId: string;
     hosts: readonly string[];
-    values: readonly string[];
-  }): Promise<{ hosts: string[]; values: string[] }>;
+    values?: readonly string[];
+    secrets?: readonly string[];
+  }): Promise<{ hosts: string[]; values: string[]; secrets: string[] }>;
   /**
    * Storage ciphertext (ENC:v1|<dekId>|…) in `body` comes back as transit ciphertext
    * (ENC:v1|tk-…|…) for the client of `caller`, and plaintext configured fields are

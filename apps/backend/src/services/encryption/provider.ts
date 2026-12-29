@@ -165,7 +165,7 @@ const provider: EncryptionProvider = {
     return unsupported('splitWorkflowForm');
   },
 
-  async sealWorkflowCredential(_input: { entityId: string; hosts: readonly string[]; values: readonly string[] }): Promise<{ hosts: string[]; values: string[] }> {
+  async sealWorkflowCredential(_input: { entityId: string; hosts: readonly string[]; values?: readonly string[]; secrets?: readonly string[] }): Promise<{ hosts: string[]; values: string[]; secrets: string[] }> {
     return unsupported('sealWorkflowCredential');
   },
 

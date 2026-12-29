@@ -326,7 +326,11 @@ export const notBacked = (method: string, reason: string): never => {
 
 // ─── JSON values ─────────────────────────────────────────────────────────────
 
-/** `value` with every string in it, at any depth and in order, replaced by `map`'s answer. */
+/**
+ * `value` with every string value in it, at any depth and in order, replaced by `map`'s answer.
+ * Object keys are not strings here: they are kept as they are and never given to `map`, so text an
+ * outside service put in a key is not sealed by a caller that seals "every string".
+ */
 export const mapStrings = (value: unknown, map: (text: string) => string): unknown => {
   if (typeof value === 'string') return map(value);
   if (Array.isArray(value)) return value.map((item) => mapStrings(item, map));
@@ -338,7 +342,7 @@ export const mapStrings = (value: unknown, map: (text: string) => string): unkno
   return value;
 };
 
-/** Every string in `value`, at any depth, in the order `mapStrings` visits them. */
+/** Every string value in `value`, at any depth, in the order `mapStrings` visits them; keys are left out. */
 export const stringsOf = (value: unknown): string[] => {
   const out: string[] = [];
   mapStrings(value, (text) => {

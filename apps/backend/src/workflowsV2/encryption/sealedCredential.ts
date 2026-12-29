@@ -10,10 +10,11 @@
  *
  * A secret a request sends (every shape but `secret`) is sealed with the hosts it may go to
  * (`allowedHosts`, set by whoever can manage the credential; an endpoint & key credential's own
- * endpoint always among them). The hosts are inside the ciphertext, so nobody holding it can change
- * them, and the encryption service opens it only for a request's header to one of them (seal-event):
- * whoever edits a workflow, or reruns it with other settings, cannot send it anywhere else. No hosts:
- * it goes nowhere.
+ * endpoint always among them). The hosts are inside the ciphertext, and the encryption service opens
+ * it only for a request's header to one of them (seal-event): whoever edits a workflow, or reruns it
+ * with other settings, cannot send it anywhere else. No hosts: it goes nowhere. A stored secret can
+ * be sealed again only with hosts no wider than its own: adding a host takes the secret as a user
+ * types it (`CredentialSecretNeededError`), so holding a ciphertext never lets anyone move it.
  *
  *   - bearer, endpoint & key: the step writes `Bearer <ciphertext>`; the adapter sends it as parts.
  *   - custom header: the value is the ciphertext, sent as it is.
@@ -25,7 +26,9 @@
  *     it. The encryption service computes the signature (compose `hmacSha256Hex`) and compares
  *     it with the one the sender gave (prepareSealedTriggerSecrets); only yes or no comes back.
  *
- * A row written before this (the old single-key form, not JSON) is still read the old way.
+ * A row written before this (the old single-key form, not JSON) is limited to no host: while run
+ * data is encrypted it is not sent (`sendableCredentialValues`) until the credential backfill, or a
+ * new secret, seals it.
  */
 import { UnreadableString, hmacSha256HexTemplate } from '@xyne/spec';
 import {
@@ -34,7 +37,7 @@ import {
   type CredentialAuthType,
   type ResolvedCredential,
 } from '@xyne/workflow-sdk';
-import { getEncryptionProvider } from '@/services/encryption/provider';
+import { ProviderRequestError, getEncryptionProvider } from '@/services/encryption/provider';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { composeSafe, matchTextSafe } from '@/services/encryption/unreadableBuilder';
 import { logger } from '@/utils/logger';
@@ -50,11 +53,35 @@ export class SealedCredentialError extends Error {
 }
 
 /** The secret fields of a credential shape: the ones its form shows as a password. */
-function secretFields(authType: string): string[] {
+function secretFieldsOf(authType: string): { key: string; label: string }[] {
   const entry = CREDENTIAL_AUTH_REGISTRY.find(({ type }) => type === authType);
   return (entry?.fields ?? [])
     .filter(({ control }) => control === 'password')
-    .map(({ key }) => key);
+    .map(({ key, label }) => ({ key, label }));
+}
+
+/** The keys of a credential shape's secret fields. */
+function secretFields(authType: string): string[] {
+  return secretFieldsOf(authType).map(({ key }) => key);
+}
+
+/** Thrown when a credential would get a host its sealed secret does not have, and no new secret was given. */
+export class CredentialSecretNeededError extends Error {
+  constructor() {
+    super("Adding a host needs the credential's secret again: enter it with the new hosts");
+    this.name = 'CredentialSecretNeededError';
+  }
+}
+
+/**
+ * Thrown when a credential still in the old form would be sent while run data is encrypted. What
+ * the run shows is generic; why is logged (`sendableCredentialValues`).
+ */
+export class OldCredentialError extends Error {
+  constructor(name: string) {
+    super(`Credential "${name}" could not be used because of an internal issue`);
+    this.name = 'OldCredentialError';
+  }
 }
 
 export class CredentialHostsError extends Error {
@@ -117,48 +144,112 @@ function sealedHosts(
 }
 
 /**
+ * Which secret fields of `values` a user just typed, as the caller knows: `'all'` (creating a
+ * credential, replacing its values) or the fields named (a host change with some typed again; none
+ * for the backfill). Any other field is the row's own: one not yet ciphertext (an old-form row's)
+ * is sealed as a typed one would be, a sealed one keeps no wider hosts than it has.
+ */
+export type TypedSecrets = 'all' | readonly string[];
+
+/**
  * A credential's validated values as the `data` column holds them. A secret a request sends is
- * sealed with `allowedHosts` (see above); one sealed before is sealed again with them, so a change
- * of hosts goes through here too.
+ * sealed with `allowedHosts` (see above): one a user typed, with any hosts; one stored before, only
+ * with hosts no wider than its own, else `CredentialSecretNeededError`. A change of hosts goes
+ * through here too. Which is which comes from the caller (`typedSecrets`), never from what a value
+ * looks like: a typed value that happens to be another credential's ciphertext is sealed as the
+ * text it is, so it cannot carry that credential's secret.
  */
 export async function credentialDataToStore(
   authType: CredentialAuthType,
   values: AuthSpecificValues,
   workspaceId: string,
-  allowedHosts: readonly string[] = []
+  allowedHosts: readonly string[],
+  typedSecrets: TypedSecrets
 ): Promise<string> {
   const fields = runDataEncrypted() ? secretFields(authType) : [];
   if (fields.length === 0) return encrypt(JSON.stringify(values));
   const record = { ...(values as Record<string, unknown>) };
   const present = fields.filter((field) => typeof record[field] === 'string');
-  const toSeal = present.filter((field) => !isStorageCiphertext(record[field]));
-  const sealed = await encryptWorkspaceTexts(
-    toSeal.map((field) => record[field] as string),
-    workspaceId
-  );
-  if (sealed.length !== toSeal.length || !sealed.every(isStorageCiphertext))
-    throw new SealedCredentialError('the encryption service did not encrypt the credential');
-  toSeal.forEach((field, index) => {
-    record[field] = sealed[index];
-  });
-  if (sentByRequests(authType) && present.length > 0) {
-    const bound = await getEncryptionProvider().sealWorkflowCredential({
+  const isTyped = (field: string): boolean =>
+    typedSecrets === 'all' || typedSecrets.includes(field) || !isStorageCiphertext(record[field]);
+  const typed = present.filter(isTyped);
+  const stored = present.filter((field) => !isTyped(field));
+  if (!sentByRequests(authType)) {
+    // A signing secret: under the workspace's key, never sent by a request.
+    const sealed = await encryptWorkspaceTexts(
+      typed.map((field) => record[field] as string),
+      workspaceId
+    );
+    if (sealed.length !== typed.length || !sealed.every(isStorageCiphertext))
+      throw new SealedCredentialError('the encryption service did not encrypt the credential');
+    typed.forEach((field, index) => {
+      record[field] = sealed[index];
+    });
+    return JSON.stringify(record);
+  }
+  if (present.length === 0) return JSON.stringify(record);
+  let bound: { values: string[]; secrets: string[] };
+  try {
+    bound = await getEncryptionProvider().sealWorkflowCredential({
       entityId: workspaceId,
       hosts: sealedHosts(authType, record, allowedHosts),
-      values: present.map((field) => record[field] as string),
+      values: stored.map((field) => record[field] as string),
+      secrets: typed.map((field) => record[field] as string),
     });
-    if (!bound.values.every(isStorageCiphertext))
-      throw new SealedCredentialError('the encryption service did not seal the credential');
-    present.forEach((field, index) => {
-      record[field] = bound.values[index];
-    });
+  } catch (error) {
+    const code =
+      error instanceof ProviderRequestError
+        ? (error.body as { code?: unknown } | undefined)?.code
+        : undefined;
+    if (code === 'ENC_CREDENTIAL_HOSTS_WIDER' || code === 'ENC_CREDENTIAL_UNSEALED')
+      throw new CredentialSecretNeededError();
+    throw error;
   }
+  if (![...bound.values, ...bound.secrets].every(isStorageCiphertext))
+    throw new SealedCredentialError('the encryption service did not seal the credential');
+  stored.forEach((field, index) => {
+    record[field] = bound.values[index];
+  });
+  typed.forEach((field, index) => {
+    record[field] = bound.secrets[index];
+  });
   return JSON.stringify(record);
+}
+
+/**
+ * The secret fields a user must enter again to add a host: those sealed with hosts (while run data
+ * is encrypted, a shape a request sends). None when hosts are not sealed.
+ */
+export function resealedSecretFields(authType: string): { key: string; label: string }[] {
+  if (!runDataEncrypted() || !sentByRequests(authType)) return [];
+  return secretFieldsOf(authType);
+}
+
+/** Whether `data` is a row in the old single-key form (not JSON). */
+export const isOldForm = (data: string): boolean => !data.trimStart().startsWith('{');
+
+/**
+ * A stored credential's values for a run to send. While run data is encrypted, a row still in the
+ * old form whose shape has a secret field is refused (`OldCredentialError`): its secret would be
+ * opened readable here, and one a request sends is limited to no host. That includes a webhook
+ * signing secret, which then verifies nothing until the credential backfill (or a new secret)
+ * seals it: run the backfill before turning run-data encryption on.
+ */
+export function sendableCredentialValues(name: string, authType: string, data: string): unknown {
+  if (runDataEncrypted() && isOldForm(data) && secretFields(authType).length > 0) {
+    // For us, not the run: the credential backfill (or a new secret) puts it in the sealed form.
+    logger.warn(
+      '[workflows] refused a credential in the old form: not limited to hosts until the credential backfill seals it',
+      { credential: name, authType }
+    );
+    throw new OldCredentialError(name);
+  }
+  return storedCredentialValues(data);
 }
 
 /** The values a stored `data` column holds: secret fields as ciphertext, or all readable for a row in the old form. */
 export function storedCredentialValues(data: string): unknown {
-  return JSON.parse(data.trimStart().startsWith('{') ? data : decrypt(data));
+  return JSON.parse(isOldForm(data) ? decrypt(data) : data);
 }
 
 /** The signature headers checked for a sealed signing secret: `sha256=<hex>` over the exact body (GitHub, Bitbucket, WebSub). */

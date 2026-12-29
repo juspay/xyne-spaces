@@ -74,7 +74,8 @@ export const CATALOG_MODELS = {
   // gives a new org's default agents their prompt version, skills and tools.
   AgentShare: { org: "agent.orgId" },
   AgentPromptVersion: { org: "agent.orgId", services: { "xyne-spaces": "write" } },
-  AgentCollection: { org: "agent.orgId" },
+  // Spaces reads which collections an agent may search, for a workflow step's allowed-tools picker.
+  AgentCollection: { org: "agent.orgId", services: { "xyne-spaces": "read" } },
   AgentSkill: { org: "agent.orgId", services: { "xyne-spaces": "write" } },
   AgentTool: { org: "agent.orgId", services: { "xyne-spaces": "write" } },
   // Where an agent is added. An event or card click checks it before its person is known; Spaces lists
