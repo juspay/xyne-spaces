@@ -9,7 +9,7 @@ import { controller } from '@/framework/api';
 export const updateScheduledCall = controller(
   api.calls.call.update,
   { rateLimit: 'callInvite', invalidRequest: invalidEditRequest },
-  ({ params, body, user }) => scheduleCallController.updateCall(user!, params.callId, body),
+  ({ params, body, derived, user }) => scheduleCallController.updateCall(user!, params.callId, body, derived?.fields.title),
 );
 
 /** DELETE /calls/:callId: cancel a SCHEDULED call (organizer only); the record is kept as CANCELLED. */

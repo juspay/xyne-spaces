@@ -97,15 +97,26 @@ function boxed(value: string | UnreadableString | undefined): UnreadableString |
 }
 
 /** POST /tickets/duplicates: the project's tickets that look like the new one (Jev scoring only). */
-export const ticketDuplicates = controller(api.tickets.actions.duplicates, { checks: acl, invalidRequest: joiRefusal(false) }, async ({ body, user }) => {
+export const ticketDuplicates = controller(api.tickets.actions.duplicates, { checks: acl, invalidRequest: joiRefusal(false) }, async ({ body, derived, user }) => {
   const userId = user?.id;
   if (!userId) throw new ContractError(401, { error: 'User not authenticated' });
+  const titleFacts = derived?.fields.title;
+  const descriptionLength = derived?.fields.description?.textLength ?? 0;
+  // The Joi messages, checked on the visible text's length.
+  const refusal =
+    !titleFacts || titleFacts.textIsEmpty ? 'Title is required'
+    : titleFacts.textLength < 3 ? 'Title must be at least 3 characters'
+    : titleFacts.textLength > 200 ? 'Title must be 200 characters or less'
+    : descriptionLength > 5000 ? 'Description must be 5000 characters or less'
+    : undefined;
+  if (refusal) {
+    throw new ContractError(400, { success: false, error: `Validation error: ${refusal}`, timestamp: new Date().toISOString() });
+  }
   try {
     const { title, description, projectId, limit = 10 } = body;
     const { candidates, analysis } = await ticketDuplicateService.checkDuplicates({
       title,
-      // As sent: validate() checked the body but passed it on unchanged (no default applied).
-      description: description as string,
+      description: description ?? UnreadableString.make(''),
       projectId,
       userId,
       limit,

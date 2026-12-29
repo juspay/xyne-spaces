@@ -16,7 +16,7 @@ vi.mock("../acl/principal.js", () => ({ enterAs: (_q: Request, p: { userId: stri
 
 import { twinDraftInternalRouter } from "./twin-draft-internal.js";
 
-const draft = { conversationId: "c1", channelId: "ch1", mentionedUserId: "u1", workspaceId: "ws1", action: "reply", message: "hello" };
+const draft = { conversationId: "c1", channelId: "ch1", mentionedUserId: "u1", workspaceId: "ws1", action: "reply" };
 
 /** POST /action's answer, through its whole stack. */
 async function post(body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
@@ -41,12 +41,12 @@ beforeEach(() => {
 });
 
 it.each([
-  [{ action: "approved" }, "accepted", "hello"],
-  [{ action: "approved", editedMessage: " hello " }, "accepted", "hello"],
-  [{ action: "approved", editedMessage: "hi there" }, "accepted_edited", "hi there"],
-])("records %o as %s", async (body, outcome, final) => {
+  [{ action: "approved" }, "accepted"],
+  [{ action: "approved", edited: false }, "accepted"],
+  [{ action: "approved", edited: true }, "accepted_edited"],
+])("records %o as %s", async (body, outcome) => {
   expect(await post({ ...body, actorUserId: "u1", draft })).toEqual({ status: 200, body: { ok: true } });
-  expect(record).toHaveBeenCalledWith(expect.objectContaining({ mentionedUserId: "claw-u1", targetChannelId: "ch1" }), outcome, final);
+  expect(record).toHaveBeenCalledWith(expect.objectContaining({ mentionedUserId: "claw-u1", targetChannelId: "ch1" }), outcome);
   expect(actedAs).toHaveBeenCalledWith("claw-u1");
 });
 

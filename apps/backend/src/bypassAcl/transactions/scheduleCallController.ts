@@ -11,7 +11,7 @@ import { createInstancesForDateRange } from '@/bypassAcl/transactions/recurringC
 import { createScheduledCallPill } from '@/bypassAcl/transactions/callRepository';
 import type { Db } from '@/database/db';
 
-export async function scheduleCallTx(db: Db, callId: string, externalId: string, title: string, userId: string, finalChannelId: string | undefined, conversationId: string | undefined, roomLink: string, startsAt: number, endsAt: number, targetUserIds: string[] | undefined, callUpdatesChannel: string | null, normalizedExternalInvitees: string[], resolvedCallOrigin: CallOrigin, req: Request, summaryTemplateId?: string, ringNotification?: CallRingNotification) {
+export async function scheduleCallTx(db: Db, callId: string, externalId: string, title: UnreadableString, userId: string, finalChannelId: string | undefined, conversationId: string | undefined, roomLink: string, startsAt: number, endsAt: number, targetUserIds: string[] | undefined, callUpdatesChannel: string | null, normalizedExternalInvitees: string[], resolvedCallOrigin: CallOrigin, req: Request, summaryTemplateId?: string, ringNotification?: CallRingNotification) {
   let pillConversationId: string | undefined;
   const created = await transaction(['Call', 'CallParticipant'], 'scheduleCall: call row and participant rows must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const result = await repositories.calls.createCallWithParticipants({

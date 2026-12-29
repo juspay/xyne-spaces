@@ -1010,8 +1010,15 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
     operation: name,
     resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
+    serviceLogin: serviceLogin(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
+}
+
+/** The logins of other Xyne services: they hold no transit key, so their encrypted fields arrive as plaintext. */
+function serviceLogin(auth: MountAuth): boolean {
+  return auth === 's2s' || auth === 'transcription-agent' || auth === 'mtls-service' || auth === 'sam-service'
+    || auth === 'ysweet-token' || auth === 'claw-service' || auth === 'claw-session';
 }
 
 /** A Claw user route's door step: the route's transform-request, made before its login (clawUserLogin). */
@@ -1021,6 +1028,7 @@ function clawDoorStep(contract: AnyRouteContract, name: string | undefined) {
     operation: name,
     resolveWorkspaceId: loginWorkspace,
     transitProxyIngress: false,
+    serviceLogin: false,
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
 }
