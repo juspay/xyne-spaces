@@ -12,6 +12,7 @@ import {
   pageVersions,
   taskVersions,
   writeCallSource,
+  writeChatSource,
   writePage,
   writeTask,
 } from '@/services/brain/brainWrites';
@@ -188,11 +189,12 @@ function principalOf(user: { id?: string; workspaceId?: string } | undefined): P
 
 /**
  * The most a Brain request may send. The Claw user door reads a call's body before its login (framework/api.ts), so each route
- * takes no more than it needs: ids and a few names, or one page's or task's file. A call's source text can be megabytes: it
+ * takes no more than it needs: ids and a few names, one page's or task's file, or one chat note. A call's source text can be megabytes: it
  * keeps the default.
  */
 const brainAsk = { bodyLimit: '100kb' };
 const brainFileWrite = { bodyLimit: '2mb' };
+const brainChatNoteWrite = { bodyLimit: '200kb' };
 
 /** Builder refusals answer their status; any other failure is Vespa's. */
 async function vespaAnswer<T>(work: () => Promise<T>): Promise<T> {
@@ -213,7 +215,7 @@ async function vespaAnswer<T>(work: () => Promise<T>): Promise<T> {
  * re-encrypts for Claw. cmd+K's searches never set it, and keep hashed values.
  */
 const runVespa = (request: VespaRequest, workspaceId: string) =>
-  vespaClient.search<unknown>(request.payload, { privateQuery: true, encryptedSummaries: true, workspaceId });
+  vespaClient.search<unknown>(request.payload, { encryptedSummaries: true, workspaceId });
 
 /** What the answer may hold, from the deployment and the caller: see AnswerPolicy. */
 const policyFor = (source: string, principal: Principal, transitCaller: TransitCaller) => ({
@@ -233,7 +235,7 @@ const logShape = (route: string, hits: number, shaper: { foreign: number; trunca
 /** POST /vespaSearch/claw/areas/search: one structured search over a search area. */
 export const clawAreaSearch = controller(
   api.vespaSearch.claw.areaSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -248,7 +250,7 @@ export const clawAreaSearch = controller(
 /** POST /vespaSearch/claw/areas/corpus-scan: per-term counts over time buckets, and the scope's totals. */
 export const clawCorpusScan = controller(
   api.vespaSearch.claw.corpusScan,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawScan', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -275,7 +277,7 @@ export const clawCorpusScan = controller(
 /** POST /vespaSearch/claw/areas/evidence-pack: per-term counts, then the earliest hits of each non-empty cell. */
 export const clawEvidencePack = controller(
   api.vespaSearch.claw.evidencePack,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawScan', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -356,7 +358,7 @@ function kbPolicyFor(principal: Principal, transitCaller: TransitCaller) {
 /** POST /vespaSearch/claw/kb/search: KB files matching a query, each with its best chunks. */
 export const clawKbSearch = controller(
   api.vespaSearch.claw.kbSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -370,7 +372,7 @@ export const clawKbSearch = controller(
 /** POST /vespaSearch/claw/kb/doc-search: one KB file's chunks that best match a query. */
 export const clawKbDocSearch = controller(
   api.vespaSearch.claw.kbDocSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -762,6 +764,16 @@ export const clawBrainCallSource = controller(api.vespaSearch.claw.brainCallSour
   return brainWrite(async () => ({
     success: true as const,
     ...(await writeCallSource({ userId: p.userId, workspaceId: p.workspaceId, callId: body.callId, fileName: body.fileName, file: body.file })),
+  }));
+});
+
+/** POST /vespaSearch/claw/brain/source/chat: a note Ask AI saved from a chat, which the person approved. */
+export const clawBrainChatSource = controller(api.vespaSearch.claw.brainChatSource, { ...brainChatNoteWrite, rateLimit: 'brainBuild' }, async (ctx) => {
+  const { body } = ctx;
+  const p = brainWriterOf(ctx);
+  return brainWrite(async () => ({
+    success: true as const,
+    ...(await writeChatSource({ userId: p.userId, workspaceId: p.workspaceId, fileName: body.fileName, file: body.file })),
   }));
 });
 

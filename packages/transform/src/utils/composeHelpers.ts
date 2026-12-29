@@ -7,6 +7,7 @@ import { type SlackAttachment, type SlackBlock } from './slack/blockKitTypes.js'
 import { buildFlowFromBlockKit } from './slack/flow.js';
 import { applySlackHandleMentions, applySlackMentions, type SlackMentionTargets } from './slack/mentions.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './customEmoji.js';
+import { stripAllTags } from './htmlScan.js';
 import { stripHtmlText } from './llmPromptText.js';
 import { mailTextSchema } from '@xyne/spec';
 import { stripReplyPrefix } from './deskEmail.js';
@@ -109,12 +110,7 @@ export function asStored(content: string, emojis: readonly CustomEmojiRef[]): st
 export const stripJoinedHtmlText = (text: string) => {
   // Tags removed until none is left (`<<b>script>` cannot rebuild one); `&amp;` decoded last
   // (`&amp;lt;` stays `&lt;`).
-  let stripped = text.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' ');
-  for (let previous = ''; previous !== stripped; ) {
-    previous = stripped;
-    stripped = stripped.replace(/<[^>]*>/g, '');
-  }
-  return stripped
+  return stripAllTags(text.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' '))
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')

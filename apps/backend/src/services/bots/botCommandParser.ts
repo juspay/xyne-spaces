@@ -23,7 +23,7 @@ export class BotCommandParser {
     try {
       // Strip HTML tags first, then trim
       const strippedContent = stripBotCommandContent(content);
-      logger.info('🔍 [BOT-PARSER] parseMessage called with:', content, '-> stripped:', strippedContent);
+      logger.info('🔍 [BOT-PARSER] parseMessage called', { contentLength: content.length, strippedLength: strippedContent.length });
 
       if (!strippedContent.startsWith('/')) {
         logger.info('❌ [BOT-PARSER] Content does not start with /, returning null');
@@ -37,14 +37,14 @@ export class BotCommandParser {
       }
 
       const { botName, parameters, paramString } = parsed;
-      logger.info('✅ [BOT-PARSER] Parsed bot name:', botName, 'params:', paramString);
+      logger.info('✅ [BOT-PARSER] Parsed bot command', { botName, paramsLength: paramString.length });
 
       const result = {
         botName,
         parameters,
         rawCommand: parsed.rawCommand  // Use stripped content for consistency
       };
-      logger.info('✅ [BOT-PARSER] Final parsed result:', result);
+      logger.info('✅ [BOT-PARSER] Final parsed result', { botName, parameterCount: Object.keys(parameters).length });
       return result;
     } catch (error) {
       logger.info('❌ [BOT-PARSER] Error parsing bot command:', error);
@@ -55,7 +55,7 @@ export class BotCommandParser {
 
   static async parseAndValidate(content: string): Promise<ParsedBotCommand | { error: string; errorFlowJson?: string }> {
     try {
-      logger.info('🔍 [BOT-PARSER] parseAndValidate called with:', content);
+      logger.info('🔍 [BOT-PARSER] parseAndValidate called', { contentLength: content.length });
 
       // Parse the command
       const command = this.parseMessage(content);
@@ -63,11 +63,13 @@ export class BotCommandParser {
         logger.info('❌ [BOT-PARSER] parseMessage returned null');
         return { error: 'Invalid bot command format' };
       }
-      logger.info('✅ [BOT-PARSER] Command parsed successfully:', command);
+      logger.info('✅ [BOT-PARSER] Command parsed successfully', { botName: command.botName, parameterCount: Object.keys(command.parameters).length });
 
       // Get bot from registry
       const botEntry = botRegistry.getBot(command.botName);
-      if (!botEntry) {
+      // External sources are listed only to give their names in the UI, in one registry for every
+      // workspace. They answer as unknown, so a command can't tell whether another workspace's exists.
+      if (!botEntry || botEntry.metadata.category === 'external') {
         logger.info('❌ [BOT-PARSER] Bot not found in registry:', command.botName);
         logger.info('📋 [BOT-PARSER] Available bots:', botRegistry.getAllBots().map(b => b.metadata.name));
         return { error: `Bot '${command.botName}' not found` };
@@ -90,7 +92,7 @@ export class BotCommandParser {
             rawCommand: command.rawCommand
           };
         } else {
-          logger.info('❌ [BOT-PARSER] Input validation failed:', validationResult.flowJson);
+          logger.info('❌ [BOT-PARSER] Input validation failed', { botName: command.botName, flowJsonLength: validationResult.flowJson.length });
           return {
             error: 'Input validation failed',
             errorFlowJson: validationResult.flowJson
@@ -109,15 +111,13 @@ export class BotCommandParser {
   }
 
   static isBotCommand(content: string): boolean {
-    // Strip HTML tags first, then trim
-    const strippedContent = stripBotCommandContent(content);
     const isBot = isBotCommandContent(content);
-    logger.info('🔍 [BOT-PARSER] isBotCommand called with:', content, '-> stripped:', strippedContent, '-> result:', isBot);
+    logger.info('🔍 [BOT-PARSER] isBotCommand called', { contentLength: content.length, result: isBot });
     return isBot;
   }
 
   static extractBotName(content: string): string | null {
-    logger.info('🔍 [BOT-PARSER] extractBotName called with:', content);
+    logger.info('🔍 [BOT-PARSER] extractBotName called', { contentLength: content.length });
     const command = this.parseMessage(content);
     const botName = command?.botName || null;
     logger.info('✅ [BOT-PARSER] extractBotName result:', botName);

@@ -3,26 +3,16 @@
  * src/compose.ts (and composeHelpers.ts) use them. They run next to the plaintext, inside the
  * encryption service, so the backend never reads the text they shape.
  */
+import { stripAllTags } from './htmlScan.js';
 
 /**
  * HTML to plain text: block ends and line breaks become spaces, tags go, the common entities
  * are decoded, whitespace is collapsed and trimmed. Same as joinText's 'stripHtml' step.
  */
 export function stripHtmlText(text: string): string {
-  return decodeEntities(stripTags(text.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' ')))
+  return decodeEntities(stripAllTags(text.replace(/<\/(p|div|li|h[1-6])>|<br\s*\/?>/gi, ' ')))
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-/** Tags removed until none is left, so `<<b>script>` cannot rebuild a tag from what is left. */
-function stripTags(text: string): string {
-  let previous: string;
-  let current = text;
-  do {
-    previous = current;
-    current = current.replace(/<[^>]*>/g, '');
-  } while (current !== previous);
-  return current;
 }
 
 /** The common entities as text; `&amp;` last, so `&amp;lt;` stays `&lt;` and is not decoded twice. */
@@ -38,7 +28,7 @@ function decodeEntities(text: string): string {
 
 /** The summariser's HTML stripping (agents/summariser): tags go, entities decoded, whitespace collapsed. */
 export function stripHtmlForSummary(content: string): string {
-  return decodeEntities(stripTags(content)).replace(/\s+/g, ' ').trim();
+  return decodeEntities(stripAllTags(content)).replace(/\s+/g, ' ').trim();
 }
 
 /** A UTC time as IST (UTC+5:30) ISO text, as the summariser shows message times. */

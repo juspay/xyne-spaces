@@ -498,7 +498,8 @@ class RadarExecutionService {
           logger.info('[RADAR-EXECUTION] Applied transitions', {
             conversationId,
             ...applied,
-            dropped,
+            droppedCount: dropped.length,
+            droppedReasons: dropped.map(d => d.reason),
           });
           await this.recordRun(run, startedAt);
           continue; // watermark advanced inside the apply transaction

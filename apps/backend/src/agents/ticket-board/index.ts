@@ -10,7 +10,10 @@ import { AgentsConfig } from '../config.js';
 import { logLLMCallStart, logLLMError } from '../agentLogger.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
+import { shapedText } from '@/services/llm/unreadablePrompt';
+import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 
 const MAX_TITLE_LENGTH = 500;
 const MAX_DESCRIPTION_LENGTH = 4000;
@@ -37,8 +40,8 @@ export interface TicketBoardCandidateInput {
 }
 
 export interface TicketBoardInput {
-  readonly title: string;
-  readonly description: string;
+  readonly title: UnreadableString;
+  readonly description?: UnreadableString;
   readonly candidates: readonly TicketBoardCandidateInput[];
 }
 
@@ -97,12 +100,15 @@ const formatCandidateList = (candidates: readonly TicketBoardCandidateInput[]): 
     })
     .join('\n');
 
-export const buildPrompt = (input: TicketBoardInput): string => {
-  const formattedTitle = normalizePromptText(input.title, MAX_TITLE_LENGTH);
-  const formattedDescription = normalizePromptText(input.description, MAX_DESCRIPTION_LENGTH);
+/** The prompt: the title and description as UnreadableStrings, HTML to text and cut in a compose. */
+export const buildPrompt = async (input: TicketBoardInput, workspaceId: string): Promise<UnreadableText> => {
+  const formattedTitle = await shapedText(input.title, { workspaceId, steps: ['stripHtml'], maxLength: MAX_TITLE_LENGTH });
+  const formattedDescription = input.description
+    ? await shapedText(input.description, { workspaceId, steps: ['stripHtml'], maxLength: MAX_DESCRIPTION_LENGTH })
+    : '';
   const candidateList = formatCandidateList(input.candidates);
 
-  return `Analyze the new ticket provided below and suggest the most suitable board from the available candidates.
+  return unreadableText`Analyze the new ticket provided below and suggest the most suitable board from the available candidates.
 
 <new_ticket>
  <title>${formattedTitle}</title>
@@ -144,7 +150,7 @@ export async function analyzeTicketBoard(
         model: modelName,
         messages: [
           { role: 'system', content: SYSTEM_INSTRUCTIONS },
-          { role: 'user', content: buildPrompt(input) },
+          { role: 'user', content: await buildPrompt(input, context.workspaceId) },
         ],
         workspaceId: context.workspaceId,
         options: { temperature: 0.2, chat_template_kwargs: { enable_thinking: false } },

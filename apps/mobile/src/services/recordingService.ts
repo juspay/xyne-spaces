@@ -43,9 +43,6 @@ class RecordingService {
         isHeadless: true,
         callType: 'AUDIO',
         sttModel: params?.sttModel ?? 'google',
-        // This recorder joins with the call key, so the backend may make the recording
-        // end-to-end encrypted (older app builds without this stay unencrypted).
-        supportsEncryption: true,
         ...(params?.channelId && params?.conversationId
           ? { channelId: params.channelId, conversationId: params.conversationId }
           : {}),

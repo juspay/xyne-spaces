@@ -80,6 +80,8 @@ export async function uploadFiles(
       const attachmentId: string | undefined = existingStoragePath
         ? file.attachmentId
         : options.rowIds?.[fileIndex] ?? randomUUID();
+      // The caller's values in a log line: on one line, so a newline in them cannot forge another entry.
+      const loggedId = String(attachmentId).replace(/[\r\n]/g, ' ');
 
       // The multipart Content-Type is the browser's extension-based guess —
       // wrong for HEIC on Chrome/Linux (application/octet-stream) and for
@@ -93,7 +95,7 @@ export async function uploadFiles(
 
       if (!filePath) {
         if (!file.buffer || file.buffer.length === 0) {
-          throw new Error(`No file content found for ${file.originalname}`);
+          throw new Error(`No file content found for attachment ${attachmentId}`);
         }
 
         // Named after the row; the original filename stays on the row only (as after the migration).
@@ -111,7 +113,7 @@ export async function uploadFiles(
       }
 
       if (!filePath) {
-        throw new Error(`Storage path missing after upload for ${file.originalname}`);
+        throw new Error(`Storage path missing after upload for attachment ${attachmentId}`);
       }
 
       if (effectiveMimeType === 'image/heic') {
@@ -147,7 +149,7 @@ export async function uploadFiles(
 
           if (frontendThumbnail) {
             try {
-              logger.info(`Using frontend-generated thumbnail (index ${metadata.thumbnailIndex}) for video: ${file.originalname}`);
+              logger.info(`Using frontend-generated thumbnail (index ${Number(metadata.thumbnailIndex)}) for attachment ${loggedId}`);
 
               const existingThumbnailPath = getExistingStoragePath(frontendThumbnail);
               if (existingThumbnailPath) {
@@ -165,23 +167,23 @@ export async function uploadFiles(
                 });
                 thumbnailUrl = thumbnailUpload.path;
               } else {
-                logger.warn(`Thumbnail file has no stream/buffer for ${file.originalname}`);
+                logger.warn(`Thumbnail file has no stream/buffer for attachment ${loggedId}`);
               }
 
               if (thumbnailUrl) {
-                logger.info(`Frontend thumbnail uploaded successfully: ${thumbnailUrl}`);
+                logger.info(`Frontend thumbnail uploaded successfully for attachment ${loggedId}`);
               }
             } catch (error) {
-              logger.error(`Failed to upload frontend thumbnail for ${file.originalname}:`, error);
+              logger.error(`Failed to upload frontend thumbnail for attachment ${loggedId}:`, error);
               // Continue without thumbnail
             }
           } else {
-            logger.warn(`Thumbnail index ${metadata.thumbnailIndex} not found in thumbnailFiles array for ${file.originalname}`);
+            logger.warn(`Thumbnail index ${Number(metadata.thumbnailIndex)} not found in thumbnailFiles array for attachment ${loggedId}`);
           }
         } else if (metadata && !metadata.hasThumbnail) {
-          logger.info(`No thumbnail expected for video: ${file.originalname} (per metadata)`);
+          logger.info(`No thumbnail expected for attachment ${loggedId} (per metadata)`);
         } else {
-          logger.warn(`No metadata found for file at index ${fileIndex}: ${file.originalname}`);
+          logger.warn(`No metadata found for file at index ${fileIndex} (attachment ${loggedId})`);
         }
       }
 
@@ -210,11 +212,15 @@ export async function uploadFiles(
         }
       };
 
-      logger.info(`File uploaded successfully: ${file.originalname} -> ${uploadedFile.fileUrl}`);
+      logger.info('File uploaded successfully', {
+        attachmentId,
+        size: uploadedFile.fileSize,
+        mimeType: fileMimeType,
+      });
       return uploadedFile;
       
     } catch (error) {
-      logger.error(`Error uploading file ${file.originalname}:`, error);
+      logger.error(`Error uploading file at index ${fileIndex} (${file.size} bytes, ${String(file.mimetype).replace(/[\r\n]/g, ' ')}):`, error);
       throw error;
     }
   });

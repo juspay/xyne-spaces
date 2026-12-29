@@ -23,7 +23,7 @@ jest.mock('@xyne/shared', () => ({
   CallType: { AUDIO: 'AUDIO', VIDEO: 'VIDEO', HEADLESS: 'HEADLESS' },
 }));
 
-import { createDecipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, type KeyObject } from 'crypto';
+import { generateKeyPairSync } from 'crypto';
 import { callEncryptionService, SERVICE_KEY_VERSION } from './callEncryptionService';
 
 /** A signed-in user's access token. */
@@ -65,16 +65,12 @@ describe('callEncryptionService key ring', () => {
     expect(callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never })).toBeUndefined();
   });
 
-  it('encrypts a HEADLESS recording only for a client that joins encrypted, with keys from the encryption service', () => {
-    const headless = (clientSupportsEncryption?: boolean) =>
-      callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never, ...(clientSupportsEncryption !== undefined && { clientSupportsEncryption }) });
+  it('encrypts a HEADLESS recording when its key comes from the encryption service', () => {
+    const headless = () => callEncryptionService.stateForNewCall({ callType: 'HEADLESS' as never });
     try {
-      expect(headless(true)).toBeUndefined();
-      livekit.e2eeKeySource = 'encryption-service';
-      expect(headless(true)).toEqual({ enabled: true });
-      // Older recorders publish plaintext: they keep unencrypted recordings.
-      expect(headless(false)).toBeUndefined();
       expect(headless()).toBeUndefined();
+      livekit.e2eeKeySource = 'encryption-service';
+      expect(headless()).toEqual({ enabled: true });
     } finally {
       livekit.e2eeKeySource = 'derived';
     }
@@ -148,24 +144,11 @@ describe('callEncryptionService with keys from the encryption service', () => {
     await expect(callEncryptionService.credentialsForJoin(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, user)).rejects.toThrow(/re-encrypted/);
   });
 
-  it("encrypts the Meet bot's key to its own pinned key (role meet-bot), never an agent's", async () => {
-    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
-    await expect(callEncryptionService.credentialsForMeetBot(serviceKeyed, noPin, 4)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
-    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'meet-bot', version: 4 } }, 'ws-1');
-    await expect(callEncryptionService.credentialsForMeetBot(serviceKeyed, noPin, undefined)).rejects.toThrow(/Meet bot has no transit key/);
-    await expect(callEncryptionService.credentialsForMeetBot(row('ACTIVE', { enabled: true, keyVersion: 1 }), noPin, undefined)).resolves.toEqual({ key: keyAt(1) });
-    // An unencrypted call has no key to give.
-    await expect(callEncryptionService.credentialsForMeetBot(row('ACTIVE', undefined), noPin, 4)).resolves.toBeUndefined();
-    // Pinned at creation, so no later write of the carrier's metadata can lose it.
-    expect(callEncryptionService.stateForMeetBotCall()).toEqual({ enabled: true, keyVersion: callEncryptionService.currentKeyVersion() });
-  });
-
   it('refuses a service key to anyone but a signed-in user or the agent (guests, for now)', async () => {
     const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
     await expect(callEncryptionService.credentialsForJoin(serviceKeyed, noPin)).rejects.toThrow(/signed-in recipient/);
     await expect(callEncryptionService.credentialsForJoin(serviceKeyed, noPin, '')).rejects.toThrow(/signed-in recipient/);
     expect(generateKey).not.toHaveBeenCalled();
-    expect(() => callEncryptionService.sealKeyForAgent('room-1', undefined, Buffer.alloc(32, 9).toString('base64'))).toThrow(/derived call key/);
   });
 
   it('keeps calls pinned to a derived version on the derived key during the cutover', async () => {
@@ -179,56 +162,17 @@ describe('callEncryptionService with keys from the encryption service', () => {
   });
 });
 
-describe('callEncryptionService.sealKeyForAgent', () => {
-  const CALL_KEY = Buffer.alloc(32, 7).toString('base64');
-  // Mirrors the agent's unseal (python-agent/infra/call_session.py).
-  const unseal = (roomName: string, agentPrivateKey: KeyObject, sealed: { ephemeralPublicKey: string; nonce: string; ciphertext: string }) => {
-    const ephemeral = createPublicKey({
-      key: { kty: 'OKP', crv: 'X25519', x: Buffer.from(sealed.ephemeralPublicKey, 'base64').toString('base64url') },
-      format: 'jwk',
-    });
-    const shared = diffieHellman({ privateKey: agentPrivateKey, publicKey: ephemeral });
-    const wrapKey = Buffer.from(hkdfSync('sha256', shared, Buffer.alloc(0), Buffer.from('xyne-agent-call-key:v1'), 32));
-    const blob = Buffer.from(sealed.ciphertext, 'base64');
-    const decipher = createDecipheriv('aes-256-gcm', wrapKey, Buffer.from(sealed.nonce, 'base64'));
-    decipher.setAAD(Buffer.from(roomName, 'utf8'));
-    decipher.setAuthTag(blob.subarray(blob.length - 16));
-    return Buffer.concat([decipher.update(blob.subarray(0, blob.length - 16)), decipher.final()]).toString('utf8');
-  };
-  const agentKeys = () => {
-    const pair = generateKeyPairSync('x25519');
-    const raw = Buffer.from(pair.publicKey.export({ format: 'jwk' }).x as string, 'base64url').toString('base64');
-    return { privateKey: pair.privateKey, publicKeyB64: raw };
-  };
-
-  it('only the job holding the private key can open it, and only for that room', () => {
-    const agent = agentKeys();
-    const sealed = callEncryptionService.sealKeyForAgent('room-1', CALL_KEY, agent.publicKeyB64);
-    expect(sealed.ciphertext).not.toContain(CALL_KEY);
-    expect(unseal('room-1', agent.privateKey, sealed)).toBe(CALL_KEY);
-    expect(() => unseal('room-2', agent.privateKey, sealed)).toThrow();
-    expect(() => unseal('room-1', agentKeys().privateKey, sealed)).toThrow();
+describe('callEncryptionService.isUsableAgentPublicKey', () => {
+  it('accepts a raw 32-byte X25519 key', () => {
+    const { x } = generateKeyPairSync('x25519').publicKey.export({ format: 'jwk' });
+    expect(callEncryptionService.isUsableAgentPublicKey(Buffer.from(x as string, 'base64url').toString('base64'))).toBe(true);
   });
 
-  it('uses a fresh ephemeral key and nonce every time', () => {
-    const agent = agentKeys();
-    const a = callEncryptionService.sealKeyForAgent('room-1', CALL_KEY, agent.publicKeyB64);
-    const b = callEncryptionService.sealKeyForAgent('room-1', CALL_KEY, agent.publicKeyB64);
-    expect(a.ephemeralPublicKey).not.toBe(b.ephemeralPublicKey);
-    expect(a.nonce).not.toBe(b.nonce);
-  });
-
-  it('rejects small-order public keys, which would force an all-zero shared secret', () => {
-    const zeroPoint = Buffer.alloc(32).toString('base64');
-    const onePoint = Buffer.concat([Buffer.from([1]), Buffer.alloc(31)]).toString('base64');
-    for (const weak of [zeroPoint, onePoint]) {
-      expect(callEncryptionService.isUsableAgentPublicKey(weak)).toBe(false);
-      expect(() => callEncryptionService.sealKeyForAgent('room-1', CALL_KEY, weak)).toThrow();
+  it('rejects small-order points, which force an all-zero shared secret, and keys of another length', () => {
+    const zeroPoint = Buffer.alloc(32);
+    const onePoint = Buffer.concat([Buffer.from([1]), Buffer.alloc(31)]);
+    for (const bad of [zeroPoint, onePoint, Buffer.alloc(31, 9)]) {
+      expect(callEncryptionService.isUsableAgentPublicKey(bad.toString('base64'))).toBe(false);
     }
-    expect(callEncryptionService.isUsableAgentPublicKey(agentKeys().publicKeyB64)).toBe(true);
-  });
-
-  it('rejects a public key that is not 32 raw bytes', () => {
-    expect(() => callEncryptionService.sealKeyForAgent('room-1', CALL_KEY, Buffer.alloc(31).toString('base64'))).toThrow(/32 bytes/);
   });
 });

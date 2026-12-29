@@ -464,9 +464,6 @@ importers:
       node-fetch:
         specifier: 2.7.0
         version: 2.7.0
-      node-html-markdown:
-        specifier: 2.0.0
-        version: 2.0.0
       node-html-parser:
         specifier: 6.1.13
         version: 6.1.13
@@ -1485,7 +1482,7 @@ importers:
         version: 17.4.3
       eslint-plugin-import:
         specifier: 2.32.0
-        version: 2.32.0(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5(jiti@2.7.0))
+        version: 2.32.0(@typescript-eslint/parser@8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.5(jiti@2.7.0))
       eslint-plugin-react-hooks:
         specifier: 4.6.2
         version: 4.6.2(eslint@9.39.5(jiti@2.7.0))
@@ -1532,8 +1529,8 @@ importers:
         specifier: 24.13.3
         version: 24.13.3
       '@xyne/spaces-sdk':
-        specifier: 0.3.3
-        version: 0.3.3
+        specifier: 0.4.0
+        version: 0.4.0
       electron-log:
         specifier: 5.4.4
         version: 5.4.4
@@ -1613,37 +1610,6 @@ importers:
       vitest:
         specifier: 3.2.7
         version: 3.2.7(@types/debug@4.1.13)(@types/node@24.13.3)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.32.0)(tsx@4.23.1)(yaml@2.9.0)
-
-  apps/meet-bot:
-    dependencies:
-      '@google-cloud/kms':
-        specifier: 6.3.0
-        version: 6.3.0
-      '@livekit/rtc-node':
-        specifier: 0.13.32
-        version: 0.13.32
-      '@xmldom/xmldom':
-        specifier: 0.8.15
-        version: 0.8.15
-      playwright:
-        specifier: 1.63.0
-        version: 1.63.0
-      tsx:
-        specifier: 4.23.1
-        version: 4.23.1
-      xml-crypto:
-        specifier: 6.3.3
-        version: 6.3.3
-    devDependencies:
-      '@types/node':
-        specifier: 22.20.1
-        version: 22.20.1
-      typescript:
-        specifier: 5.9.3
-        version: 5.9.3
-      vitest:
-        specifier: 3.2.7
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.1)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.32.0)(tsx@4.23.1)(yaml@2.9.0)
 
   apps/site:
     dependencies:
@@ -2482,6 +2448,9 @@ importers:
       jsonata:
         specifier: 2.3.3
         version: 2.3.3
+      node-html-markdown:
+        specifier: 2.0.0
+        version: 2.0.0
       node-html-parser:
         specifier: 6.1.13
         version: 6.1.13
@@ -10547,10 +10516,6 @@ packages:
       juicebox-sdk:
         optional: true
 
-  '@xmldom/is-dom-node@1.0.1':
-    resolution: {integrity: sha512-CJDxIgE5I0FH+ttq/Fxy6nRpxP70+e2O048EPe85J2use3XKdatVM7dDVvFNjQudd9B49NPoZ+8PG49zj4Er8Q==}
-    engines: {node: '>= 16'}
-
   '@xmldom/xmldom@0.8.15':
     resolution: {integrity: sha512-/5NV/vDALVFDXgLmfsy9TRCBlKwO2LNBFzpzvb9iIj+jR+eSc6DLYYvVOdivT/jm7MtU6TebYuRmzEOI7w40UA==}
     engines: {node: '>=10.0.0'}
@@ -10603,8 +10568,8 @@ packages:
     peerDependencies:
       '@xyne/workflow-sdk': 3.2.39
 
-  '@xyne/spaces-sdk@0.3.3':
-    resolution: {integrity: sha512-KEWLUu5QW84RJxH6SwOdmgNpAHKbAW7XfEFUuWMVK7q8MMyTm1svLRhUyXhhVkJ28nyBhqjaOw4obia9PRtZrg==}
+  '@xyne/spaces-sdk@0.4.0':
+    resolution: {integrity: sha512-F/C48YNiqK0ZSRuni5KiI3oDnuvAkk/VFra+NF3VQNCqknQrY/SfN/PGy4nfymLz+tAsQwBYwpS3zOI8/FykeA==}
     engines: {node: '>=18.0.0'}
 
   '@xyne/vespa-ts@1.6.0':
@@ -20323,10 +20288,6 @@ packages:
     resolution: {integrity: sha512-g/eziiSUNBSsdDJtCLB8bdYEUMj4jR7AGeUo96p/3dTafgjHhpF4RiCFPiRILwjQoDXx5MqkBr4fwWtR3Ky4Wg==}
     engines: {node: '>=20'}
 
-  xml-crypto@6.3.3:
-    resolution: {integrity: sha512-qJnp4Dv5tH8CPzXKitFcLiCxPcy3SnPVQ9eY4qKKsHahf7/Ri7zDwjWaBACarMkT0T6FP+LWzdibO+19b136rg==}
-    engines: {node: '>=16'}
-
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
     engines: {node: '>=18'}
@@ -20349,10 +20310,6 @@ packages:
   xmlhttprequest-ssl@2.1.2:
     resolution: {integrity: sha512-TEU+nJVUUnA4CYJFLvK5X9AOeH4KvDvhIfm0vV1GaQRtchnG0hgK5p8hw/xjv8cunWYCsiPCSDzObPyhEwq3KQ==}
     engines: {node: '>=0.4.0'}
-
-  xpath@0.0.33:
-    resolution: {integrity: sha512-NNXnzrkDrAzalLhIUc01jO2mOzXGXh1JwPgkihcLLzw98c0WgYDmmjSh1Kl3wzaxSVWMuA+fe0WTWOBDWCBmNA==}
-    engines: {node: '>=0.6.0'}
 
   xregexp@3.2.0:
     resolution: {integrity: sha512-tWodXkrdYZPGadukpkmhKAbyp37CV5ZiFHacIVPhRZ4/sSt7qtOYHLv2dAqcPN0mBsViY2Qai9JkO7v2TBP6hg==}
@@ -22422,7 +22379,8 @@ snapshots:
       pprof-format: 2.3.1
       source-map: 0.7.6
 
-  '@datastructures-js/deque@1.0.8': {}
+  '@datastructures-js/deque@1.0.8':
+    optional: true
 
   '@date-fns/tz@1.5.0': {}
 
@@ -24848,6 +24806,7 @@ snapshots:
       '@livekit/rtc-ffi-bindings-linux-arm64-gnu': 0.12.68
       '@livekit/rtc-ffi-bindings-linux-x64-gnu': 0.12.68
       '@livekit/rtc-ffi-bindings-win32-x64-msvc': 0.12.68
+    optional: true
 
   '@livekit/rtc-node@0.13.32':
     dependencies:
@@ -24857,6 +24816,7 @@ snapshots:
       '@livekit/typed-emitter': 3.0.0
       pino: 9.14.0
       pino-pretty: 13.1.3
+    optional: true
 
   '@livekit/throws-transformer@0.1.8(typescript@5.9.3)':
     dependencies:
@@ -24870,7 +24830,8 @@ snapshots:
       '@types/dom-mediacapture-transform': 0.1.12
       livekit-client: 2.17.0(@types/dom-mediacapture-record@1.0.22)
 
-  '@livekit/typed-emitter@3.0.0': {}
+  '@livekit/typed-emitter@3.0.0':
+    optional: true
 
   '@lukeed/ms@2.0.2':
     optional: true
@@ -30827,8 +30788,6 @@ snapshots:
     optionalDependencies:
       juicebox-sdk: 0.3.7
 
-  '@xmldom/is-dom-node@1.0.1': {}
-
   '@xmldom/xmldom@0.8.15': {}
 
   '@xobotyi/scrollbar-width@1.9.5': {}
@@ -30892,7 +30851,7 @@ snapshots:
       '@xyne/workflow-sdk': 4.0.12(@earendil-works/pi-agent-core@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-ai@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@7.30.1)(ws@8.23.0)(zod@4.6.6))(@earendil-works/pi-coding-agent@1.8.0(@modelcontextprotocol/sdk@1.32.0(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.23.0)(zod@4.6.6))(typebox@1.3.27)
       zod: 4.6.6
 
-  '@xyne/spaces-sdk@0.3.3': {}
+  '@xyne/spaces-sdk@0.4.0': {}
 
   '@xyne/vespa-ts@1.6.0(typescript@5.9.3)':
     dependencies:
@@ -32919,7 +32878,8 @@ snapshots:
 
   dateformat@3.0.3: {}
 
-  dateformat@4.6.3: {}
+  dateformat@4.6.3:
+    optional: true
 
   dayjs@1.11.21: {}
 
@@ -33760,6 +33720,16 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  eslint-module-utils@2.14.0(@typescript-eslint/parser@8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint@9.39.5(jiti@2.7.0)):
+    dependencies:
+      debug: 3.2.7
+    optionalDependencies:
+      '@typescript-eslint/parser': 8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
+      eslint: 9.39.5(jiti@2.7.0)
+      eslint-import-resolver-node: 0.3.10
+    transitivePeerDependencies:
+      - supports-color
+
   eslint-module-utils@2.14.0(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0)))(eslint@9.39.5(jiti@2.7.0)):
     dependencies:
       debug: 3.2.7
@@ -33794,6 +33764,35 @@ snapshots:
       tsconfig-paths: 3.15.0
     optionalDependencies:
       '@typescript-eslint/parser': 7.18.0(eslint@8.57.1)(typescript@5.9.3)
+    transitivePeerDependencies:
+      - eslint-import-resolver-typescript
+      - eslint-import-resolver-webpack
+      - supports-color
+
+  eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.5(jiti@2.7.0)):
+    dependencies:
+      '@rtsao/scc': 1.1.0
+      array-includes: 3.1.9
+      array.prototype.findlastindex: 1.2.6
+      array.prototype.flat: 1.3.3
+      array.prototype.flatmap: 1.3.3
+      debug: 3.2.7
+      doctrine: 2.1.0
+      eslint: 9.39.5(jiti@2.7.0)
+      eslint-import-resolver-node: 0.3.10
+      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3))(eslint-import-resolver-node@0.3.10)(eslint@9.39.5(jiti@2.7.0))
+      hasown: 2.0.4
+      is-core-module: 2.16.2
+      is-glob: 4.0.3
+      minimatch: 3.1.5
+      object.fromentries: 2.0.8
+      object.groupby: 1.0.3
+      object.values: 1.2.1
+      semver: 6.3.1
+      string.prototype.trimend: 1.0.10
+      tsconfig-paths: 3.15.0
+    optionalDependencies:
+      '@typescript-eslint/parser': 8.53.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.9.3)
     transitivePeerDependencies:
       - eslint-import-resolver-typescript
       - eslint-import-resolver-webpack
@@ -34305,7 +34304,8 @@ snapshots:
   fast-copy@3.1.0:
     optional: true
 
-  fast-copy@4.0.4: {}
+  fast-copy@4.0.4:
+    optional: true
 
   fast-csv@4.3.6:
     dependencies:
@@ -35559,7 +35559,8 @@ snapshots:
 
   helmet@7.2.0: {}
 
-  help-me@5.0.0: {}
+  help-me@5.0.0:
+    optional: true
 
   hermes-estree@0.25.1: {}
 
@@ -36667,7 +36668,8 @@ snapshots:
       '@types/react': 19.2.17
       react: 19.2.3
 
-  joycon@3.1.1: {}
+  joycon@3.1.1:
+    optional: true
 
   jpeg-exif@1.1.4: {}
 
@@ -38173,6 +38175,7 @@ snapshots:
       on-headers: 1.1.0
     transitivePeerDependencies:
       - supports-color
+    optional: true
 
   motion-dom@12.43.0:
     dependencies:
@@ -39135,6 +39138,7 @@ snapshots:
   pino-abstract-transport@3.0.0:
     dependencies:
       split2: 4.2.0
+    optional: true
 
   pino-pretty@11.3.0:
     dependencies:
@@ -39169,6 +39173,7 @@ snapshots:
       secure-json-parse: 4.1.0
       sonic-boom: 4.2.1
       strip-json-comments: 5.0.3
+    optional: true
 
   pino-std-serializers@6.2.2:
     optional: true
@@ -41629,7 +41634,8 @@ snapshots:
 
   strip-json-comments@3.1.1: {}
 
-  strip-json-comments@5.0.3: {}
+  strip-json-comments@5.0.3:
+    optional: true
 
   strip-literal@3.1.0:
     dependencies:
@@ -43273,12 +43279,6 @@ snapshots:
       is-wsl: 3.1.1
       powershell-utils: 0.1.0
 
-  xml-crypto@6.3.3:
-    dependencies:
-      '@xmldom/is-dom-node': 1.0.1
-      '@xmldom/xmldom': 0.8.15
-      xpath: 0.0.33
-
   xml-name-validator@5.0.0: {}
 
   xml-naming@0.3.0: {}
@@ -43290,8 +43290,6 @@ snapshots:
   xmlchars@2.2.0: {}
 
   xmlhttprequest-ssl@2.1.2: {}
-
-  xpath@0.0.33: {}
 
   xregexp@3.2.0: {}
 

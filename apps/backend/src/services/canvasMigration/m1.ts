@@ -177,17 +177,22 @@ async function verify(row: CanvasRow, legacySv: Uint8Array | null, intended: { b
     const { content } = await enc.composeCanvas({ ...ids, template: 'canvasSealedYsweetDoc', inputs: { doc: b64(s) } });
     return { render: envelope(content), hash: content.contentHash };
   };
-  const wantedHash = async () =>
-    'blocks' in intended
-      ? (await enc.composeCanvas({ ...ids, template: 'canvasPlainBlockNote', returnType: 'blob', inputs: { blocks: editorShape(intended.blocks) } })).content.contentHash
-      : intended.contentHash;
-  const [live, wanted] = await Promise.all([rendered(state), wantedHash()]);
+  const hashOf = async (blocks: unknown[]) =>
+    (await enc.composeCanvas({ ...ids, template: 'canvasPlainBlockNote', returnType: 'blob', inputs: { blocks } })).content.contentHash;
+  // a doc written from blocks renders as editorShape; a cloned one as the blocks read from it, which the editor
+  // can shape differently (a line break moves to the styled run before it)
+  const isWanted = async (hash: string | undefined) => {
+    if (!hash) return false;
+    if ('contentHash' in intended) return hash === intended.contentHash;
+    return hash === (await hashOf(editorShape(intended.blocks))) || hash === (await hashOf(intended.blocks));
+  };
+  const live = await rendered(state);
   const liveHash = await stateHash(doc);
   const head = { ...live.render, stateHash: liveHash };
-  if (live.hash && live.hash === wanted) return { head, concurrent: false };
+  if (await isWanted(live.hash)) return { head, concurrent: false };
   if (ours && liveHash !== (await stateHash(ours)) && covers(doc, ours)) {
     const mine = await rendered(Y.encodeStateAsUpdate(ours));
-    if (mine.hash && mine.hash === wanted) return { head, concurrent: true };
+    if (await isWanted(mine.hash)) return { head, concurrent: true };
   }
   throw new Error('the render does not match the intended content');
 }

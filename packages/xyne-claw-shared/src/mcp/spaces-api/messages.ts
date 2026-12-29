@@ -50,7 +50,7 @@ export interface ClawPage {
   offset?: number | undefined;
 }
 
-/** An attachment's details as /attachments/claw answers them (its bytes: the download routes). */
+/** An attachment's details as /attachments/claw answers them (its bytes: clawAttachmentDownloadPath). */
 export interface ClawAttachment {
   id: string;
   /** CHAT (entityId is the message), TICKET, EMAIL, … */
@@ -151,6 +151,9 @@ export async function listClawAttachments(
     total: number;
   };
 }
+
+/** GET /attachments/claw/:attachmentId/download: an attachment's bytes (spacesFetchBuffer). */
+export const clawAttachmentDownloadPath = (attachmentId: string): string => `/api/attachments/claw/${encodeURIComponent(attachmentId)}/download`;
 
 /** GET /attachments/claw/:attachmentId; null when it is deleted or not readable by the caller. */
 export async function getClawAttachment(attachmentId: string, auth?: SpacesAuthContext): Promise<ClawAttachment | null> {

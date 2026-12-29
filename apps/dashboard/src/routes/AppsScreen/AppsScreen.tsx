@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import { ReactElement, useState, useRef, useEffect, useMemo, type ComponentProps } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button/Button';
@@ -296,7 +297,11 @@ const AppsScreen = (): ReactElement => {
       // resolved server-side per page, so re-fetch the current search).
       reloadSearch();
     },
-    onError: (error: Error) => toast.error('Failed to install app', { description: error.message }),
+    onError: (error: Error) =>
+      toast.error('Failed to install app', {
+        description:
+          (isAxiosError<{ error?: string }>(error) && error.response?.data?.error) || error.message,
+      }),
   });
 
   const [isPromoting, setIsPromoting] = useState(false);

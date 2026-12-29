@@ -4,9 +4,8 @@ import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
-import { signWebhookPayload } from '@/apps/core/eventSubscriptionUtils';
+import { signForApp } from '@/services/encryption/appSecret';
 import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
-import { decrypt } from '@/services/encryptionService';
 import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
 import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
 import { incomingWebhookController } from './incomingWebhookController';
@@ -235,7 +234,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
         throw flowError(502, 'MISCONFIGURED', `No signing secret configured for app: ${appId}`);
       }
 
-      const signature = signWebhookPayload(body, decrypt(app.signingSecret));
+      const signature = await signForApp(app, body);
 
       logger.info('[FLOW-ACTION] Calling app backend', { appId, actionId, type, messageId });
 

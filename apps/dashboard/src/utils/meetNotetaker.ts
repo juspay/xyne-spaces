@@ -1,15 +1,6 @@
 import { CallOrigin } from '@xyne/shared';
 
-/** The Google Meet code the bot can join, from a pasted link or a bare code (mirrors the backend). */
-const MEET_LINK =
-  /^(?:https?:\/\/)?meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})\/?(?:[?#].*)?$/i;
-const MEET_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
-
-/** Whether the text is a Google Meet link (or code) Xyne Automatic can join. */
-export function looksLikeMeetingLink(text: string): boolean {
-  const trimmed = text.trim();
-  return MEET_LINK.test(trimmed) || MEET_CODE.test(trimmed);
-}
+// Calls the removed Meet bot took notes in: nothing makes new ones, old ones still show.
 
 type NotetakerCarrier = { callOrigin?: string | null; metadata?: unknown };
 
@@ -53,18 +44,11 @@ const FAILURE_REASONS = new Map<string, string>([
   ['bot_restarted', 'the bot restarted'],
 ]);
 
-/** One-line notetaker progress for a notetaker call, or null for any other call. */
+/** How a notetaker call went, in one line, or null for any other call. */
 export function meetNotetakerStatusText(call: NotetakerCarrier | null | undefined): string | null {
   if (!call || !isMeetNotetakerCall(call)) return null;
   const meetBot = meetBotOf(call);
   switch (meetBot?.status) {
-    case 'requested':
-    case 'joining':
-      return 'Xyne Automatic is joining…';
-    case 'waiting_room':
-      return 'Waiting to be admitted';
-    case 'in_call':
-      return 'Xyne Automatic is taking notes';
     case 'failed': {
       const reason = meetBot.reason ? FAILURE_REASONS.get(meetBot.reason) : undefined;
       return reason ? `Couldn't join: ${reason}` : "Xyne Automatic couldn't join";

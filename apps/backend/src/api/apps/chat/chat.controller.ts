@@ -86,7 +86,7 @@ export const deleteMessage = controller(
 export const agentProgress = controller(
   api.apps.chat.agentProgress,
   { checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) } },
-  async ({ body, user }) => chat.publishAgentProgress({ body, userId: user!.id }),
+  async ({ body, user }) => chat.publishAgentProgress({ body, userId: user!.id, workspaceId: user!.workspaceId! }),
 );
 
 // ─── Reads of stored messages (bot token) ──────────────────────────────────────

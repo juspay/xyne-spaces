@@ -26,10 +26,8 @@
  */
 export function stripCodeRegions(htmlContent: string): string {
   return (
-    htmlContent
-      // Balanced regions: strip just the <pre>…</pre> / <code>…</code> span.
-      .replace(/<pre\b[^<>]*>[\s\S]*?<\/pre>/gi, ' ')
-      .replace(/<code\b[^<>]*>[\s\S]*?<\/code>/gi, ' ')
+    // Balanced regions: strip just the <pre>…</pre> / <code>…</code> span.
+    withoutBalanced(withoutBalanced(htmlContent, 'pre'), 'code')
       // Unclosed / mismatched openers: a <pre/<code with no matching close is
       // left untouched by the balanced pass above, so its mention spans would
       // still be extracted and notify — while the DOM renderer auto-closes the
@@ -40,6 +38,53 @@ export function stripCodeRegions(htmlContent: string): string {
       .replace(/<pre\b[^<>]*>[\s\S]*$/i, ' ')
       .replace(/<code\b[^<>]*>[\s\S]*$/i, ' ')
   );
+}
+
+/**
+ * `html` with every `<tag …>…</tag>` replaced by a space, as `/<tag\b[^<>]*>[\s\S]*?<\/tag>/gi` did, found
+ * by plain scans: the lazy pattern re-scans the rest of the text from every unclosed opener.
+ */
+function withoutBalanced(html: string, tag: string): string {
+  const lower = html.toLowerCase();
+  const open = `<${tag}`;
+  const close = `</${tag}>`;
+  let out = '';
+  let from = 0;
+  for (let at = lower.indexOf(open); at !== -1; ) {
+    const name = /[a-z0-9_]/.test(lower.charAt(at + open.length));
+    const tagEnd = name ? -1 : nextBracket(lower, at + open.length);
+    if (tagEnd === -1 || lower[tagEnd] !== '>') {
+      at = lower.indexOf(open, at + 1);
+      continue;
+    }
+    const closeAt = lower.indexOf(close, tagEnd);
+    if (closeAt === -1) break;
+    out += `${html.slice(from, at)} `;
+    from = closeAt + close.length;
+    at = lower.indexOf(open, from);
+  }
+  return out + html.slice(from);
+}
+
+/** Where the next `<` or `>` in `text` from `at` is, or -1: never past the first of them. */
+function nextBracket(text: string, at: number): number {
+  const bracket = /[<>]/g;
+  bracket.lastIndex = at;
+  return bracket.exec(text)?.index ?? -1;
+}
+
+/**
+ * Each `<span …>` tag whose text runs, with no tag inside, to its `</span>`: what
+ * `/<span\b[^<>]*>(?:[^<]*)<\/span>/gi` matches, one tag at a time so it stays linear on any input.
+ */
+export function closedSpans(content: string): { tag: string; text: string }[] {
+  const found: { tag: string; text: string }[] = [];
+  for (const match of content.matchAll(/<span\b[^<>]*>/gi)) {
+    const end = match.index + match[0].length;
+    const next = content.indexOf('<', end);
+    if (next !== -1 && content.slice(next, next + 7).toLowerCase() === '</span>') found.push({ tag: match[0], text: content.slice(end, next) });
+  }
+  return found;
 }
 
 // One <span ...> tag per match, stopping at the next tag, then each tag read on its own. A single
@@ -112,8 +157,7 @@ export function extractMentionUsernames(text: string): string[] {
     usernames.push(userId);
   }
 
-  for (const match of content.matchAll(/<span\b[^>]*\bdata-user-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi)) {
-    const spanTag = match[0];
+  for (const { tag: spanTag } of closedSpans(content)) {
     const userId = spanTag.match(/data-user-id=["']([^"']+)["']/i)?.[1];
     const username = spanTag.match(/data-username=["']([^"']+)["']/i)?.[1];
     if (!userId || !username || seenUserIds.has(userId)) continue;
@@ -130,11 +174,13 @@ export function extractMentionUsernames(text: string): string[] {
  * (apps/backend/src/utils/mentionParser.ts); keep the two in step.
  */
 export function extractChannelMentionIds(htmlContent: string): string[] {
-  const channelMentionRegex = /<span[^>]*data-channel-mention[^>]*>/g;
+  // Every span tag, then the attribute checked in it: one `[^<>]*` per tag, so a long tag is scanned once.
+  const spanRegex = /<span[^<>]*>/g;
   // Accept either quote style: Slack blocks/attachments emit single-quoted spans (isStringified).
   const channelIdRegex = /data-channel-id=(["'])([^"']+)\1/;
 
-  const channelIds = [...htmlContent.matchAll(channelMentionRegex)]
+  const channelIds = [...htmlContent.matchAll(spanRegex)]
+    .filter(spanMatch => spanMatch[0].includes('data-channel-mention'))
     .map(spanMatch => spanMatch[0].match(channelIdRegex)?.[2] ?? null)
     .filter((id): id is string => id !== null);
 

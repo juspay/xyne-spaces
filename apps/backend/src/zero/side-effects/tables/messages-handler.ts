@@ -105,6 +105,14 @@ const messageAttachmentRepository = new MessageAttachmentRepository();
 const channelRepository = new ChannelRepository();
 const installedAppsRepository = new InstalledAppsRepository();
 
+function urlHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return 'invalid-url';
+  }
+}
+
 /**
  * A notification's readable text. The content is sealed, so this names only the kind of message
  * (a slash-command artifact by its badge); the message's own text travels beside it as the
@@ -1043,7 +1051,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     if (!parsedUrl) return false;
 
     logger.info('[MessagesSideEffect] Detected Bitbucket URL:', {
-      url,
+      messageId,
       type: parsedUrl.type,
       project: parsedUrl.project,
       repo: parsedUrl.repo,
@@ -1123,7 +1131,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     if (!callLink) return false;
 
     logger.info('[MessagesSideEffect] Detected Xyne call URL:', {
-      url: callLink.url,
+      messageId,
       externalId: callLink.externalId,
     });
 
@@ -1163,7 +1171,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     const url = extractFirstUrl(content);
     if (!url) return;
 
-    logger.info('[MessagesSideEffect] Detected external URL:', url);
+    logger.info('[MessagesSideEffect] Detected external URL', { messageId, host: urlHost(url) });
 
     // Composed from the page fetched through the egress gateway: stored sealed as it is.
     const md = await linkPreviewService.previewMd(url, this.ctx.workspaceId);
@@ -1191,7 +1199,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     const info = parseInternalUrl(rawUrl);
     if (!info) return false;
 
-    logger.info('[MessagesSideEffect] Detected internal URL:', rawUrl);
+    logger.info('[MessagesSideEffect] Detected internal URL', { messageId, host: urlHost(rawUrl) });
 
     let targetMessageId: string | undefined = info.messageId;
     let targetConversationId = info.conversationId;

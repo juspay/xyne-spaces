@@ -105,6 +105,7 @@ import {
   clawConversationMeta,
   clawCreateCanvas,
   clawDeclineReplyDraft,
+  clawDownloadAttachment,
   clawDownloadCallRecording,
   clawDownloadCollectionItem,
   clawDownloadRecording,
@@ -141,6 +142,7 @@ import {
   clawBrainBuildFinish,
   clawBrainBuildItem,
   clawBrainCallSource,
+  clawBrainChatSource,
   clawBrainPagesCheck,
   clawBrainTaskSearch,
   clawBrainTaskId,
@@ -289,7 +291,6 @@ import {
   emailDemergeController,
   encryptionManifest,
   endCallForAll,
-  executeBot,
   executeFlowAction,
   facebookOAuthCallback,
   facebookOAuthStart,
@@ -432,7 +433,6 @@ import {
   markAllRead,
   markRead,
   me,
-  meetBot,
   meetCallback,
   meetTranscripts,
   memberCounts,
@@ -450,8 +450,6 @@ import {
   microsoftAuthController,
   microsoftCalendarWebhook,
   microsoftCallback,
-  migrateToSharedSub,
-  multiPullRequestController,
   muteAllParticipants,
   muteParticipant,
   myAffinity,
@@ -610,13 +608,11 @@ import {
   setAttachedResources,
   setDeskLabelRuleStatus,
   setFallbackConfig,
+  setGuestKeyBox,
   setHostControls,
   setInstalledPermissions,
   setManualTags,
-  sendMeetBot,
-  sendMeetBotToLink,
   setMeetTranscripts,
-  stopMeetBot,
   setSkillEnabled,
   setSlackTriggerMode,
   setTranscriptDisposition,
@@ -673,7 +669,6 @@ import {
   telephonySoftphone,
   telephonySubscribe,
   testAuthController,
-  testConnection,
   testFixturesController,
   TicketMigrationController,
   ticketReportController,
@@ -766,7 +761,6 @@ import {
   uploadBotPicture,
   dispatchChannelCommand,
   putFetchConfig,
-  testFetchConfig,
   cancelAppCall,
   getCallSummary,
   getCallTranscript,
@@ -826,6 +820,7 @@ import {
   clawAgentPasskeyVouch,
   clawAgentWebOrigin,
   clawAgentPersonBotNote,
+  clawAgentShareCollections,
   clawAgentUserBinding,
   sdkHealth,
   sdkRetiredV1Mutate,
@@ -953,6 +948,8 @@ function clawTwins<T extends object>(contracts: T, controllers: TwinControllers<
  * checks, and whether the test and SDK routes are mounted at all. A missing route, an extra one,
  * or a controller made for another route is a type error. Mounted once at startup (app.ts).
  */
+import { approve as approveConnection } from './connect-approvals/connect-approvals.controller';
+
 export const routes = implement(api, {
   apps: {
     chat: {
@@ -1088,7 +1085,6 @@ export const routes = implement(api, {
       fetchConfig: getFetchConfig,
       fetchConfigDelete: deleteFetchConfig,
       fetchConfigSet: putFetchConfig,
-      fetchConfigTest: testFetchConfig,
     },
     incomingWebhooks: {
       create: createIncomingWebhook,
@@ -1130,7 +1126,6 @@ export const routes = implement(api, {
     delete: deleteEmoji,
   },
   analytics: group({ checks: { workspace: analyticsWorkspace(), acl: routeAcl(), analytics: resourceAccess('ANALYTICS', AccessType.ADMIN) } }, {
-    multiPullRequests: multiPullRequestController.getAllPullRequests,
     messagesExchanged,
     activeUsers,
     currentActiveUsers,
@@ -1252,6 +1247,9 @@ export const routes = implement(api, {
     switched,
     regenerate,
   },
+  connectApprovals: {
+    approve: approveConnection,
+  },
   health: {
     health,
     details: healthDetails,
@@ -1270,7 +1268,6 @@ export const routes = implement(api, {
     list: listBots,
     get: getBot,
     chat: chatWithBot,
-    execute: executeBot,
   },
   zero: {
     push: zeroPush,
@@ -1380,10 +1377,6 @@ export const routes = implement(api, {
       microsoft: syncMicrosoft,
       meetTranscripts,
       setMeetTranscripts,
-      meetBot,
-      sendMeetBot,
-      stopMeetBot,
-      sendMeetBotToLink,
     },
     watch: {
       status: watchStatus,
@@ -1522,7 +1515,6 @@ export const routes = implement(api, {
     },
     google: {
       seedSyncCursors,
-      migrateToSharedSub,
       connectInit,
       connect,
       connectWorkspaceInit,
@@ -1701,7 +1693,6 @@ export const routes = implement(api, {
   commitsAnalyze: {
     latestDeployed,
     repos,
-    testConnection,
   },
   customInstruction: {
     get: getCustomInstruction,
@@ -1863,6 +1854,7 @@ export const routes = implement(api, {
       sendEmail: sendCallEmail,
       leave: leaveCall,
       removeParticipant: removeCallParticipant,
+      guestKeyBox: setGuestKeyBox,
     },
     backgroundImage: callBackgroundImage,
     downloadTranscript: callController.downloadTranscriptFile,
@@ -1874,6 +1866,7 @@ export const routes = implement(api, {
     claw: {
       list: clawAttachments,
       get: clawAttachment,
+      download: clawDownloadAttachment,
     },
     upload: attachmentController.upload,
     stream: attachmentController.streamAttachment,
@@ -2089,6 +2082,7 @@ export const routes = implement(api, {
       brainBuildFinish: clawBrainBuildFinish,
       brainBuildItem: clawBrainBuildItem,
       brainCallSource: clawBrainCallSource,
+      brainChatSource: clawBrainChatSource,
       brainPageWrite: clawBrainPageWrite,
       brainFileRead: clawBrainFileRead,
       brainPageVersions: clawBrainPageVersions,
@@ -2267,6 +2261,7 @@ export const routes = implement(api, {
     webOrigin: clawAgentWebOrigin,
     clawUserBinding: clawAgentUserBinding,
     botNote: clawAgentPersonBotNote,
+    shareCollections: clawAgentShareCollections,
   },
   workflowsV2: {
     claw: group<typeof api.workflowsV2.claw>({ checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {

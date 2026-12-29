@@ -106,6 +106,23 @@ export async function bindClawUserInSpaces(clawSession: string, clawUserId: stri
   await serviceCall("POST", BINDING_PATH, { clawUserId }, SERVICE_TIMEOUT_MS, { [CLAW_SESSION_HEADER]: clawSession });
 }
 
+/**
+ * Keep what the agent's bot can view in Spaces in step with the agent's grants, as the person `clawSession` names:
+ * granted collections are read as the bot (mcp/in-process-dispatch.ts). Never throws: the grants are saved either way.
+ */
+export async function shareGrantsWithBot(clawSession: string | undefined, agentId: string): Promise<void> {
+  try {
+    const agent = await prisma.agent.findUnique({ where: { id: agentId }, select: { spacesAppId: true, kbScope: true, collections: { select: { collectionId: true } } } });
+    // Without an app there is no bot yet: adding the agent to Spaces shares them.
+    if (!clawSession || !agent?.spacesAppId) return;
+    // The grants kept in USER mode are not used, so the bot doesn't need them.
+    const collectionIds = agent.kbScope === "USER" ? [] : [...new Set(agent.collections.map((c) => c.collectionId))];
+    await serviceCall("POST", "/api/claw-agents/share-collections", { appId: agent.spacesAppId, collectionIds }, SERVICE_TIMEOUT_MS, { [CLAW_SESSION_HEADER]: clawSession });
+  } catch (err) {
+    log.warn(`[spaces-agent-client] collections not shared with the bot of agent=${agentId}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 // ── Bot notes ────────────────────────────────────────────────────────────────
 
 /** Spaces doesn't take the bot note (its claw-agents.controller.ts installClaim). */

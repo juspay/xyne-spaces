@@ -418,7 +418,6 @@ export const CollaborativeCanvasEditor = forwardRef<
             mentionType: params.type,
             mentionId: params.id,
             blockId: params.blockId,
-            canvasTitle: title,
             slackUrl,
           })
           .catch(error => {
@@ -952,7 +951,6 @@ export const CollaborativeCanvasEditor = forwardRef<
             {isCommentsOpen && (
               <CanvasCommentsPanel
                 canvasId={canvasId}
-                canvasTitle={title}
                 channelId={channelId}
                 activeBlockId={activeCommentBlockId}
                 activeThreadId={activeCommentThreadId}
@@ -971,7 +969,6 @@ export const CollaborativeCanvasEditor = forwardRef<
           {inlineCommentThread && (
             <CanvasInlineCommentThread
               canvasId={canvasId}
-              canvasTitle={title}
               channelId={channelId}
               {...(inlineCommentThread.mode === 'thread' && {
                 thread: inlineCommentThread.thread,

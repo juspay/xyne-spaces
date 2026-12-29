@@ -61,8 +61,8 @@ async function getDocumentsForSession(sessionId: string, userId: string, scope: 
 /**
  * Delete a session's memory documents within `scope`
  */
-async function deleteAllForSession(sessionId: string, userId: string, scope: MemoryScope): Promise<void> {
-  const existingDocs = await getDocumentsForSession(sessionId, userId, scope);
+async function deleteAllForSession(sessionId: string, user: { id: string; workspaceId: string }, scope: MemoryScope): Promise<void> {
+  const existingDocs = await getDocumentsForSession(sessionId, user.id, scope);
   
   if (existingDocs.length === 0) {
     logger.info(`[VESPA-KNOWLEDGE] No existing documents to delete for session=${sessionId}`);
@@ -73,7 +73,7 @@ async function deleteAllForSession(sessionId: string, userId: string, scope: Mem
   
   for (const doc of existingDocs) {
     try {
-      await deleteMemory(doc.docId);
+      await deleteMemory(doc.docId, user.workspaceId);
     } catch (err) {
       logger.error(`[VESPA-KNOWLEDGE] Failed to delete doc ${doc.docId}:`, err);
     }
@@ -98,8 +98,8 @@ export class VespaKnowledgeIngestionService {
   /**
    * Deletes a session's memory documents, of every owner in the user's workspace.
    */
-  async deleteSession(sessionId: string, userId: string): Promise<void> {
-    await deleteAllForSession(sessionId, userId, MemoryScope.ALL);
+  async deleteSession(sessionId: string, user: { id: string; workspaceId: string }): Promise<void> {
+    await deleteAllForSession(sessionId, user, MemoryScope.ALL);
   }
 
   /** One of the user's own documents for a session, if any. */
@@ -116,12 +116,12 @@ export class VespaKnowledgeIngestionService {
    */
   async replaceSession(
     sessionId: string,
-    owner: { id: string; email: string },
+    owner: { id: string; email: string; workspaceId: string },
     docs: ReplaceSessionDoc[],
   ): Promise<void> {
     logger.info(`[VESPA-KNOWLEDGE] replaceSession start session=${sessionId} docs=${docs.length}`);
 
-    await deleteAllForSession(sessionId, owner.id, MemoryScope.MY);
+    await deleteAllForSession(sessionId, owner, MemoryScope.MY);
 
     const now = Date.now();
     for (const doc of docs) {

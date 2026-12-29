@@ -15,7 +15,6 @@ export const KMS_ENCRYPTED_KEYS = [
   'API_SUPPORT_CSAT_API_KEY',
   'APNS_P8_BASE64',
   'ASK_AI_LITELLM_API_KEY',
-  'BITBUCKET_AUTH',
   'CALL_E2EE_MASTER_KEY',
   'CALL_E2EE_PREVIOUS_MASTER_KEYS',
   'CALL_LITELLM_API_KEY',
@@ -29,7 +28,6 @@ export const KMS_ENCRYPTED_KEYS = [
   'FORM_FIELD_TEXT_HASH_KEY',
   'GENIUS_API_KEY',
   'GENIUS_UPI_ANALYTICS_API_KEY',
-  'GITHUB_TOKEN',
   'GOOGLE_CLIENT_SECRET',
   'GOOGLE_PUBSUB_SERVICE_ACCOUNT_BASE64',
   'GOOGLE_REFRESH_TOKEN',
@@ -43,7 +41,8 @@ export const KMS_ENCRYPTED_KEYS = [
   'LITELLM_API_KEY',
   'LIVEKIT_API_KEY',
   'LIVEKIT_API_SECRET',
-  'MEET_BOT_API_KEY',
+  'LIVEKIT_WEBHOOK_API_KEY',
+  'LIVEKIT_WEBHOOK_API_SECRET',
   'META_APP_SECRET',
   'META_IG_APP_SECRET',
   'META_WEBHOOK_VERIFY_TOKEN',
@@ -79,7 +78,12 @@ export const KMS_ENCRYPTED_KEYS = [
  * Ciphertext this service only passes on: a key it may not use opens them, inside the encryption
  * service. Mounted beside the others, so left as they are here.
  */
-const PASSED_ON_SEALED: readonly string[] = ['LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'];
+const PASSED_ON_SEALED: readonly string[] = [
+  'LIVEKIT_API_KEY',
+  'LIVEKIT_API_SECRET',
+  'LIVEKIT_WEBHOOK_API_KEY',
+  'LIVEKIT_WEBHOOK_API_SECRET',
+];
 
 let decrypted: Record<string, string> | null = null;
 

@@ -50,6 +50,8 @@ export interface WriteItem {
   fields?: DocFields;
   /** update only: create the document if it is missing. */
   create?: boolean;
+  /** delete of a Brain document: whose it is. */
+  ownerId?: string;
 }
 
 /**

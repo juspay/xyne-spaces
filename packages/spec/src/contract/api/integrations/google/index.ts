@@ -166,21 +166,6 @@ export const integrationsGoogle = route('/google', {
       skipped: adminSkipped,
     }),
   },
-  /** Creates the shared Pub/Sub subscription if missing and deletes the per-source ones. Idempotent. */
-  migrateToSharedSub: {
-    method: 'POST',
-    path: '/admin/migrate-to-shared-sub',
-    query: z.object({ dryRun: z.unknown().optional() }),
-    body: z.object({ dryRun: z.unknown().optional() }),
-    response: z.object({
-      success: z.literal(true),
-      dryRun: z.boolean(),
-      sharedSubscriptionName: z.string(),
-      sharedSubscriptionCreated: z.boolean(),
-      oldSubscriptionsDeleted: z.array(z.string()),
-      oldSubscriptionsSkipped: adminSkipped,
-    }),
-  },
   /** The consent URL for a new Gmail email channel. */
   connectInit: {
     method: 'POST',

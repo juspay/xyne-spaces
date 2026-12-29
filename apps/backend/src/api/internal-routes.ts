@@ -1,8 +1,7 @@
 import { internalApi } from '@xyne/spec';
 import { implement } from '@/framework/api';
 import { emailLogin } from './internal-api/auth/auth.controller';
-import { meetBotLivekit, meetBotStatus } from './internal-api/meet-bot/meetBot.controller';
-import { orgMemberCheck, orgMembersDeactivated } from './internal-api/org-members/org-members.controller';
+import { orgMemberCheck, orgMembersDeactivated, orgMembersList } from './internal-api/org-members/org-members.controller';
 import { session, transcriptReady, workerToken } from './internal-api/transcription-agent/transcription-agent.controller';
 import { ysweetValidate } from './internal-api/ysweet/ysweet.controller';
 import { clawClientManifest } from './internal/transitProxy.controller';
@@ -15,6 +14,7 @@ export const internalRoutes = implement(internalApi, {
     session,
   },
   orgMembers: {
+    list: orgMembersList,
     check: orgMemberCheck,
     deactivated: orgMembersDeactivated,
   },
@@ -23,10 +23,6 @@ export const internalRoutes = implement(internalApi, {
   },
   ysweet: {
     validate: ysweetValidate,
-  },
-  meetBot: {
-    status: meetBotStatus,
-    livekit: meetBotLivekit,
   },
   claw: {
     clientManifest: clawClientManifest,

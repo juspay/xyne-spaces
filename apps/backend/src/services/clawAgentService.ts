@@ -24,7 +24,6 @@ import { randomUUID } from 'crypto';
 import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
-import { decrypt } from '@/services/encryptionService';
 import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
@@ -2748,7 +2747,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
           webhookUrl: { contains: '/claw/api/v1/webhook/' },
         },
         // Signing secret is app-level now (apps.signingSecret); the per-install column is deprecated.
-        select: { webhookUrl: true, app: { select: { signingSecret: true } } },
+        select: { webhookUrl: true, app: { select: { signingSecret: true, workspaceId: true } } },
       })
     : null;
 
@@ -2759,7 +2758,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
         user: { workspaceId: req.workspaceId },
         webhookUrl: { endsWith: `/webhook/${req.agentSlug}` },
       },
-      select: { webhookUrl: true, app: { select: { signingSecret: true } } },
+      select: { webhookUrl: true, app: { select: { signingSecret: true, workspaceId: true } } },
     });
   }
 
@@ -2772,8 +2771,8 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
     });
     return { dispatched: false };
   }
-  const signingSecretEnc = installedApp.app?.signingSecret;
-  if (!signingSecretEnc) {
+  const app = installedApp.app;
+  if (!app?.signingSecret) {
     logger.warn('[ClawAgentService] runClawAgent: app has no signing secret', {
       agentSlug: req.agentSlug,
       channelId: req.channelId,
@@ -2800,7 +2799,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
     },
     timestamp: new Date().toISOString(),
   };
-  await sendWebhookNotification(installedApp.webhookUrl, event, decrypt(signingSecretEnc));
+  await sendWebhookNotification(installedApp.webhookUrl, event, app);
   return { dispatched: true };
 }
 

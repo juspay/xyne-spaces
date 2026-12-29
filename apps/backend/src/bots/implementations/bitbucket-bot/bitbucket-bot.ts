@@ -8,11 +8,11 @@ import { z } from 'zod';
 import { Bot, UnifiedBaseBot } from '@/bots/unified/index.js';
 import type { BotExecutionContext, InternalBotDefinition, BotEvent } from '@/bots/unified/types/index.js';
 
-type BitbucketBotInput = { message: string };
+type BitbucketBotInput = { message?: string };
 type BitbucketBotOutput = { response: string };
 
 const BitbucketBotInputSchema = z.object({
-  message: z.string(),
+  message: z.string().optional(),
 });
 
 const BitbucketBotOutputSchema: z.ZodType<BitbucketBotOutput> = z.object({
