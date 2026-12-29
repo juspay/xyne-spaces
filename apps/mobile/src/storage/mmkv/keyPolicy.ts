@@ -1,3 +1,6 @@
+/** The signed-in person's profile. Private, so not one of the shared keys below. */
+export const USER_CACHE_KEY = '@lotus_user_cache';
+
 /**
  * Non-secret keys that must live in App Group MMKV so the Notification Service
  * Extension (and other processes) can read them. Reusable credentials are

@@ -6,6 +6,7 @@ import { createMMKV, type Mode } from 'react-native-mmkv';
 import { v4 as uuidv4 } from 'uuid';
 
 import { copyMmkvValue } from './copyValue';
+import { USER_CACHE_KEY } from './keyPolicy';
 
 /** App Group / multi-process store. Keep this tiny — iOS SIGKILLs (0xdead10cc) if we hold its locks while suspending. */
 export const HANDOFF_MMKV_ID = 'lotus-startup';
@@ -17,8 +18,6 @@ export const CACHE_MMKV_ID = 'lotus-cache';
 export const DIAG_MMKV_ID = 'lotus-diag';
 
 export const diagMmkv = createMMKV({ id: DIAG_MMKV_ID });
-
-const USER_CACHE_KEY = '@lotus_user_cache';
 
 const STORE_KEY = 'lotus_cache_key_v1';
 /** Background work after a restart reads the stores too, so the key is there from the first unlock. */
@@ -68,13 +67,13 @@ if (!storeKey) {
   // read, but not during a call.
   const timer = setInterval(async () => {
     try {
-      if (!SecureStore.getItem(STORE_KEY, STORE_KEY_OPTIONS)) return;
+      if (!readStoreKey()) return;
       const { callKitService } = await import('@/src/services/CallKitService');
       if (callKitService.getActiveCallUUID() || callKitService.getRingingCalls().length) return;
       clearInterval(timer);
       await reloadAppAsync();
     } catch {
-      // Still locked: look again in a second.
+      // Look again in a second.
     }
   }, 1_000);
 }

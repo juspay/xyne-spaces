@@ -1,10 +1,10 @@
 import { registerSyncStorage } from '@xyne/shared/platform';
 import type { User } from './AuthServices';
+import { USER_CACHE_KEY } from '@/src/storage/mmkv/keyPolicy';
 import { deleteKeys, getJson, getString, lotusStorage, setJson, setString } from './localStorage';
 
 export type StorageMember = Pick<User, 'user_id' | 'email'>;
 
-const USER_CACHE_KEY = '@lotus_user_cache';
 const PENDING_KEY = 'pendingMessages';
 /** Drafts and their sync state, as saved before every person had their own. */
 const UNOWNED_DRAFT_KEYS = /^(channel-draft-message|xyne-draft-.+)$/;
