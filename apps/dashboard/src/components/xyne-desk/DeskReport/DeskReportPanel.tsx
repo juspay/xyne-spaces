@@ -97,7 +97,8 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
         setCanGenerate(res.data.canGenerate);
         setReports(res.data.reports ?? []);
       } catch {
-        if (!opts?.silent) setLoadError('Failed to load the desk report.');
+        if (!opts?.silent && request === latestRequest.current)
+          setLoadError('Failed to load the desk report.');
       } finally {
         if (request === latestRequest.current) setLoading(false);
       }
