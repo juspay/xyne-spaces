@@ -3960,6 +3960,45 @@ class CallNotificationDataModule(reactContext: ReactApplicationContext) :
   }
 
   /**
+   * Before a call screen action that reaches past the call itself (add people, participants,
+   * share link, chat): true at once when the phone is not locked; otherwise asks the user to
+   * unlock it (PIN, pattern or biometric) and is true only once they did. A call answered from
+   * the lock screen shows over it, so without this anyone holding a locked phone could use them.
+   */
+  @ReactMethod
+  fun unlockForCallAction(promise: Promise) {
+    val keyguard = reactApplicationContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    if (keyguard?.isKeyguardLocked != true) {
+      promise.resolve(true)
+      return
+    }
+    val activity = getCurrentActivity()
+    if (activity == null) {
+      promise.resolve(false)
+      return
+    }
+    activity.runOnUiThread {
+      try {
+        keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
+          override fun onDismissSucceeded() {
+            promise.resolve(true)
+          }
+
+          override fun onDismissCancelled() {
+            promise.resolve(false)
+          }
+
+          override fun onDismissError() {
+            promise.resolve(false)
+          }
+        })
+      } catch (e: Exception) {
+        promise.resolve(false)
+      }
+    }
+  }
+
+  /**
    * Records users' already-cached avatar files (userId -> local path) for later use by the
    * lock-screen incoming-call UI. JS sends them a batch at a time; only the mappings that
    * changed are written, in a single edit, so re-seeing known avatars costs no disk write.

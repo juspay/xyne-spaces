@@ -85,6 +85,11 @@ interface NativeCallScreenProps {
 const selectUnencrypted = (context: { encryption: unknown; room: unknown }): boolean =>
   context.room !== null && context.encryption === null;
 
+/** Runs `action` once the phone is unlocked (asking for it when locked); not at all if the user cancels. */
+async function runWhenUnlocked(action: () => unknown): Promise<void> {
+  if (await CallNotificationDataModule.unlockForCallAction()) await action();
+}
+
 const NativeCallScreenContent: React.FC<{
   callId: string;
   onDisconnect: () => void;
@@ -378,8 +383,22 @@ const NativeCallScreenContent: React.FC<{
     onDisconnect();
   }, [callId, onDisconnect]);
 
-  const openParticipants = useCallback(() => setIsParticipantsOpen(true), []);
-  const openInvite = useCallback(() => setIsInviteDrawerOpen(true), []);
+  // A call answered from the lock screen shows over it. What reaches past the call itself
+  // (people, the link, chat, letting someone in) waits for the phone to be unlocked first.
+  const openParticipants = useCallback(() => {
+    void runWhenUnlocked(() => setIsParticipantsOpen(true));
+  }, []);
+  const openInvite = useCallback(() => {
+    void runWhenUnlocked(() => setIsInviteDrawerOpen(true));
+  }, []);
+  const shareLink = useCallback(() => {
+    void runWhenUnlocked(handleShareLink);
+  }, [handleShareLink]);
+  const openChat = useMemo(
+    (): (() => void) | undefined =>
+      onOpenChat ? (): void => void runWhenUnlocked(onOpenChat) : undefined,
+    [onOpenChat],
+  );
   const closeMore = useCallback(() => setIsMoreOpen(false), []);
   const openMore = useCallback(() => setIsMoreOpen(true), []);
 
@@ -423,7 +442,7 @@ const NativeCallScreenContent: React.FC<{
             {showWaitingCard ? (
               <WaitingForOthers
                 bottomOffset={stageInsets.bottom + 12}
-                onShareLink={shareableLink ? handleShareLink : undefined}
+                onShareLink={shareableLink ? shareLink : undefined}
                 onAddPeople={openInvite}
               />
             ) : null}
@@ -433,7 +452,7 @@ const NativeCallScreenContent: React.FC<{
                 requests={lobby.requests}
                 busyId={lobby.busyId}
                 topOffset={stageInsets.top + 8}
-                onAdmit={request => void lobby.admit(request)}
+                onAdmit={request => void runWhenUnlocked(() => lobby.admit(request))}
                 onDecline={request => void lobby.decline(request)}
                 onViewAll={openParticipants}
               />
@@ -472,8 +491,8 @@ const NativeCallScreenContent: React.FC<{
           participantCount={visibleParticipants.length}
           audio={audio}
           onAddPeople={openInvite}
-          onOpenChat={onOpenChat}
-          onShareLink={shareableLink ? handleShareLink : undefined}
+          onOpenChat={openChat}
+          onShareLink={shareableLink ? shareLink : undefined}
           onOpenParticipants={openParticipants}
           onFlipCamera={handleFlipCamera}
           isAIAssistantEnabled={isAIAssistantEnabled}

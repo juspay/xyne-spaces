@@ -313,4 +313,13 @@ describe('Android incoming-call credential handoff policy', () => {
       /contents\.includes\('CallLaunchGuard\.sanitize\(this, intent\)'\)/,
     );
   });
+  it('asks for an unlock before a call action that reaches past the call', () => {
+    // A call answered from the lock screen shows over it; only an unlock lets these through.
+    const method = SOURCE.match(/fun unlockForCallAction[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(method, /isKeyguardLocked != true\) \{\n\s*promise\.resolve\(true\)/);
+    assert.match(method, /requestDismissKeyguard\(activity/);
+    assert.match(method, /onDismissCancelled\(\) \{\n\s*promise\.resolve\(false\)/);
+    assert.match(method, /onDismissError\(\) \{\n\s*promise\.resolve\(false\)/);
+    assert.match(method, /activity == null\) \{\n\s*promise\.resolve\(false\)/);
+  });
 });
