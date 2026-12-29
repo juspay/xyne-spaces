@@ -115,7 +115,7 @@ export type ChartView = keyof typeof CHART_VIEW_LABELS | `field:${string}` | `ta
 const isChartView = (value: unknown): value is ChartView =>
   typeof value === 'string' && (value in CHART_VIEW_LABELS || /^(field|tag):/.test(value));
 
-const ACTIVE_TABS = ['overview', 'agents', 'desks'] as const;
+const ACTIVE_TABS = ['overview', 'agents', 'desks', 'queue', 'live'] as const;
 export type ActiveTab = (typeof ACTIVE_TABS)[number];
 
 const isActiveTab = (value: unknown): value is ActiveTab =>

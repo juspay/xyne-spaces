@@ -243,3 +243,83 @@ export interface DeskMetricsQueryResponse<Text = string> extends DeskMetricsPart
   perDesk?: DeskMetricsQueryPerDeskRow[];
   notes: string[];
 }
+
+/** A ticket waiting in a group's auto-assign queue. Title and id are read by the client. */
+export interface DeskAssignmentQueueItem {
+  ticketId: string;
+  priority: string;
+  queuedAt: number;
+}
+
+export type DeskAssignmentAgentState = 'ONLINE' | 'BREAK' | 'OFFLINE' | 'INACTIVE';
+
+/** One stretch an agent spent away, cut to the selected range. */
+export interface DeskAssignmentAwayPeriod {
+  kind: 'BREAK' | 'OFFLINE' | 'OTHER';
+  from: number;
+  to: number;
+  /** It began before the range, so `from` is the range start and not when it really began. */
+  startedBeforeRange: boolean;
+  /** Still running: `to` is now, not an end. */
+  ongoing: boolean;
+}
+
+export interface DeskAssignmentAgentRow {
+  userId: string;
+  name: string | null;
+  /** INACTIVE: switched off for this group without a Break or Offline. */
+  state: DeskAssignmentAgentState;
+  /** When a Break ends; null otherwise. */
+  breakUntil: number | null;
+  openOnDesk: number;
+  /** Open tickets across the whole group: what the group's limit counts. */
+  openInGroup: number;
+  /** Tickets of this desk given to the agent in the range. */
+  assignedInRange: number;
+  breakSeconds: number;
+  offlineSeconds: number;
+  /** Away with no recorded type: switched off by an admin, or paused before types were recorded. */
+  otherAwaySeconds: number;
+  /** Oldest first; the latest 200. */
+  awayPeriods: DeskAssignmentAwayPeriod[];
+}
+
+export interface DeskAssignmentGroup {
+  userGroupId: string;
+  name: string;
+  maxWorkload: number | null;
+  /** Tickets of this priority and above are assigned past the limit; null when not set. */
+  overLimitPriority: string | null;
+  waiting: {
+    total: number;
+    oldestQueuedAt: number | null;
+    byPriority: Array<{ priority: string; count: number }>;
+    items: DeskAssignmentQueueItem[];
+  };
+  agents: DeskAssignmentAgentRow[];
+}
+
+/** GET /channels/:channelId/metrics/assignment */
+export interface DeskAssignmentOverview {
+  range: { from: string; to: string };
+  groups: DeskAssignmentGroup[];
+}
+
+/**
+ * GET /channels/:channelId/metrics/agent-hours: tickets resolved or closed on one day, by agent
+ * and by hour of that day (index 0 is the hour from `dayStartMs`).
+ */
+export interface DeskAgentHours {
+  dayStartMs: number;
+  agents: Array<{
+    /** null: closed by an automation. */
+    userId: string | null;
+    name: string | null;
+    /** The agent's user groups among those that handle the desk. */
+    groupName: string | null;
+    hours: number[];
+    total: number;
+    previousDayTotal: number;
+    previousWeekTotal: number;
+  }>;
+}

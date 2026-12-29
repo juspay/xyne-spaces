@@ -3,6 +3,8 @@ import {
   deskMetricsRepository,
   type DeskMetricsQueryParams,
 } from '@/database/repositories/deskMetricsRepository';
+import { getDeskAssignmentOverview as readDeskAssignmentOverview } from '@/services/deskAssignmentOverviewService';
+import { getDeskAgentHours as readDeskAgentHours } from '@/services/deskAgentHoursService';
 import { asService } from './base';
 import { DESK_METRICS_TABLES } from './deskMetricsRepository';
 
@@ -29,5 +31,32 @@ export function getDeskMetrics(params: DeskMetricsQueryParams) {
 export function queryDeskMetrics(params: Parameters<typeof deskMetricsRepository.queryMetrics>[0]) {
   return asService(DESK_METRICS_TABLES, REASON, 'desk-metrics', deskWorkspaceId(), () =>
     deskMetricsRepository.queryMetrics(params),
+  );
+}
+
+/**
+ * The desk's queue view, read for the desk's workspace: it counts every member's tickets and
+ * pauses, not only the ones the caller can see.
+ */
+export function getDeskAssignmentOverview(params: Omit<Parameters<typeof readDeskAssignmentOverview>[0], 'workspaceId'>) {
+  const workspaceId = deskWorkspaceId();
+  return asService(
+    ['Ticket', 'TicketActivity', 'User', 'UserGroup', 'UserGroupMapping', 'UserAssignmentState', 'ClassificationMapping', 'AuditLog', 'AuditLogChange'],
+    REASON,
+    'desk-metrics',
+    workspaceId,
+    () => readDeskAssignmentOverview({ ...params, workspaceId }),
+  );
+}
+
+/** The desk's closes by agent and hour, read for the desk's workspace: it counts every agent's tickets. */
+export function getDeskAgentHours(params: Omit<Parameters<typeof readDeskAgentHours>[0], 'workspaceId'>) {
+  const workspaceId = deskWorkspaceId();
+  return asService(
+    ['Ticket', 'TicketActivity', 'User', 'UserGroup', 'UserGroupMapping', 'ClassificationMapping', 'Stage', 'EmailChannelPreference'],
+    REASON,
+    'desk-metrics',
+    workspaceId,
+    () => readDeskAgentHours({ ...params, workspaceId }),
   );
 }

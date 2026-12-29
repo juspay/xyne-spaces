@@ -14,7 +14,7 @@
 
 import { Request, Response } from 'express';
 import { deskMetricsRepository } from '../database/repositories/deskMetricsRepository.js';
-import { getDeskMetrics, queryDeskMetrics } from '@/bypassAcl/deskMetricsWorkspace';
+import { getDeskAgentHours, getDeskAssignmentOverview, getDeskMetrics, queryDeskMetrics } from '@/bypassAcl/deskMetricsWorkspace';
 import { EmailChannelPreferenceRepository } from '../database/repositories/emailChannelPreferenceRepository.js';
 import { ChannelRepository } from '../database/repositories/channelRepository.js';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository.js';
@@ -53,6 +53,8 @@ import type {
   DeskMetricsDeskSummary,
   DeskMetricsPartial,
   DeskMetricsQueryResponse,
+  DeskAgentHours,
+  DeskAssignmentOverview,
   DeskMetricsResponse,
   DeskMetricsSkippedDesk,
 } from '@xyne/shared';
@@ -270,6 +272,55 @@ export class DeskMetricsController {
       if (error instanceof ContractError) throw error;
       logger.error('[DeskMetrics] Failed to compute metrics', { channelId, error });
       throw new ContractError(500, { error: 'Failed to compute desk metrics' });
+    }
+  }
+
+  /** Who may see a desk's queue view: as `metrics`, minus guests. Returns the desk's preference and the range. */
+  private async queueViewAccess(input: { params: { channelId: string }; query: MetricsQuery; user: MetricsCaller }) {
+    const { channelId } = input.params;
+    const access = await assertChannelMembershipOf(input.user, channelId);
+    if (!access.ok) throw new ContractError(access.status, { error: access.error });
+
+    const preference = await this.preferenceRepo.findByChannelId(channelId);
+    if (!preference?.metricsEnabled) throw new ContractError(403, { error: 'Metrics are not enabled for this desk' });
+    if (
+      input.user?.role === WorkspaceRole.GUEST ||
+      !(await canViewDeskInsights(channelId, access.userId, preference.ownerUserId))
+    ) {
+      throw new ContractError(403, { error: 'Only the desk owner or a channel admin can view the queue for this desk' });
+    }
+
+    const query = this.parseMetricsQuery(input.query);
+    if (!query.ok) throw new ContractError(400, { error: query.error });
+    const [fromMs, toMs] = query.timeRange.split('_').map(Number);
+    return {
+      channelId,
+      defaultUserGroupId: preference.assigneeUserGroupId ?? null,
+      from: new Date(fromMs!),
+      to: new Date(toMs!),
+    };
+  }
+
+  /** GET /channels/:channelId/metrics/assignment */
+  async assignmentOverview(input: { params: { channelId: string }; query: MetricsQuery; user: MetricsCaller }): Promise<DeskAssignmentOverview> {
+    try {
+      return await getDeskAssignmentOverview(await this.queueViewAccess(input));
+    } catch (error) {
+      if (error instanceof ContractError) throw error;
+      logger.error('[DeskMetrics] Failed to read the assignment overview', { channelId: input.params.channelId, error });
+      throw new ContractError(500, { error: 'Failed to read the desk queue' });
+    }
+  }
+
+  /** GET /channels/:channelId/metrics/agent-hours */
+  async agentHours(input: { params: { channelId: string }; query: { dayStart: number }; user: MetricsCaller }): Promise<DeskAgentHours> {
+    try {
+      const { channelId, defaultUserGroupId } = await this.queueViewAccess({ ...input, query: {} });
+      return await getDeskAgentHours({ channelId, defaultUserGroupId, dayStartMs: input.query.dayStart });
+    } catch (error) {
+      if (error instanceof ContractError) throw error;
+      logger.error('[DeskMetrics] Failed to read closes by agent and hour', { channelId: input.params.channelId, error });
+      throw new ContractError(500, { error: 'Failed to read the live board' });
     }
   }
 

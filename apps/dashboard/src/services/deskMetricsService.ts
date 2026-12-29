@@ -1,4 +1,6 @@
 import type {
+  DeskAgentHours,
+  DeskAssignmentOverview,
   DeskMetricsAggregateResponse,
   DeskMetricsDateBasis,
   DeskMetricsResponse,
@@ -95,4 +97,26 @@ export async function getAggregateDeskMetrics(
     params,
   });
   return withTextFields(data);
+}
+
+export async function getDeskAssignmentOverview(
+  channelId: string,
+  timeRange: string,
+): Promise<DeskAssignmentOverview> {
+  const { data } = await apiInstance.get<DeskAssignmentOverview>(
+    `/channels/${channelId}/metrics/assignment`,
+    { params: { timeRange } },
+  );
+  return data;
+}
+
+export async function getDeskAgentHours(
+  channelId: string,
+  dayStartMs: number,
+): Promise<DeskAgentHours> {
+  const { data } = await apiInstance.get<DeskAgentHours>(
+    `/channels/${channelId}/metrics/agent-hours`,
+    { params: { dayStart: dayStartMs } },
+  );
+  return data;
 }

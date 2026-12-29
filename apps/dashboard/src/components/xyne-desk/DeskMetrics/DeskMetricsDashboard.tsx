@@ -26,6 +26,8 @@ import {
   Circle,
   Maximize2,
   Layers,
+  ListOrdered,
+  Clock,
   Tag,
 } from 'lucide-react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
@@ -59,6 +61,8 @@ import {
   subIssueFields,
 } from './ticketColumns';
 import { isGuestVisible } from './guestVisibility';
+import { DeskQueueTab } from './DeskQueueTab';
+import { DeskLiveBoardTab } from './DeskLiveBoardTab';
 import { globalClickTracker } from '../../../services/Analytics/globalClickTracker';
 import {
   Bar,
@@ -1532,7 +1536,10 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
     setCustomFieldPopoverOpen(false);
     setActiveSubmenu(null);
     if (!isMultiDesk && activeTab === 'desks') setActiveTab('overview');
-  }, [activeTab, isMultiDesk, setActiveTab]);
+    if ((isMultiDesk || isGuest) && (activeTab === 'queue' || activeTab === 'live')) {
+      setActiveTab('overview');
+    }
+  }, [activeTab, isMultiDesk, isGuest, setActiveTab]);
 
   useEffect(() => {
     if (!open || !channelId || isMultiDesk) {
@@ -2094,6 +2101,12 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                     { id: 'overview', label: 'Overview' },
                     ...(canSee('agentsTab') ? ([{ id: 'agents', label: 'Agents' }] as const) : []),
                     ...(isMultiDesk ? ([{ id: 'desks', label: 'By desk' }] as const) : []),
+                    ...(!isMultiDesk && !isGuest
+                      ? ([
+                          { id: 'queue', label: 'Queue' },
+                          { id: 'live', label: 'Live board' },
+                        ] as const)
+                      : []),
                   ] as const
                 ).map(({ id, label }) => (
                   <button
@@ -2108,7 +2121,11 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                         ? 'TabOverview'
                         : id === 'agents'
                           ? 'TabAgents'
-                          : 'TabByDesk'
+                          : id === 'queue'
+                            ? 'TabQueue'
+                            : id === 'live'
+                              ? 'TabLiveBoard'
+                              : 'TabByDesk'
                     }
                     className={cn(
                       'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors',
@@ -2121,6 +2138,10 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                       <BarChart3 size={13} />
                     ) : id === 'agents' ? (
                       <Users size={13} />
+                    ) : id === 'queue' ? (
+                      <ListOrdered size={13} />
+                    ) : id === 'live' ? (
+                      <Clock size={13} />
                     ) : (
                       <Layers size={13} />
                     )}
@@ -2130,7 +2151,16 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
               </div>
             </div>
             <div className='contents'>
-              <div className='col-span-2 row-start-2 -mx-6 flex min-w-0 flex-wrap items-center justify-start gap-3 border-t border-desk-border bg-muted/20 px-6 py-3 dark:border-border'>
+              {/* Queue and Live board show one day with their own date picker: these filters don't apply. */}
+              <div
+                className={cn(
+                  'col-span-2 row-start-2 -mx-6 flex min-w-0 flex-wrap items-center justify-start gap-3 border-t border-desk-border bg-muted/20 px-6 py-3 dark:border-border',
+                  (activeTab === 'live' || activeTab === 'queue') &&
+                    !isMultiDesk &&
+                    !isGuest &&
+                    'hidden',
+                )}
+              >
                 {availableDesks.length > 1 && !isGuest && (
                   <Popover
                     open={deskPickerOpen}
@@ -2887,7 +2917,11 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                 </div>
               </div>
             )}
-            {isLoading ? (
+            {activeTab === 'queue' && !isMultiDesk && !isGuest ? (
+              <DeskQueueTab channelId={channelId} onAgentClick={handleAgentClick} />
+            ) : activeTab === 'live' && !isMultiDesk && !isGuest ? (
+              <DeskLiveBoardTab channelId={channelId} onAgentClick={handleAgentClick} />
+            ) : isLoading ? (
               <div className='flex animate-pulse flex-col gap-4'>
                 <div className='grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6'>
                   {Array.from({ length: 6 }).map((_, i) => (
