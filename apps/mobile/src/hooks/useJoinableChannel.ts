@@ -1,6 +1,8 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChannelScopeType, ChannelVisibility } from '@xyne/shared';
+import { getAllPending } from '@xyne/shared/messages';
 
+import { CHAT_OPEN_SYNC_TIMEOUT_MS } from '@/src/features/chat/v2/components/chat/chat-list-policy';
 import { useChannelById, useGetChannelUserStatus } from '@/src/hooks/useChannels';
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
@@ -22,6 +24,36 @@ export function isChannelQueryMember(
     return true;
   }
   return membership != null;
+}
+
+/**
+ * Whether the server says a thread is gone or no longer yours to read. `isMember` above is a guess,
+ * and a wrong one hides a readable thread, so an empty answer is asked again without it. The wait
+ * is for a thread that is still syncing.
+ */
+export function useIsThreadUnreadable(conversationId: string, isMissing: boolean): boolean {
+  const [thread, details] = useQuery(queries.threadConversationV2({ conversationId }), {
+    enabled: isMissing && conversationId !== '',
+  });
+  const isConfirmed = isMissing && !thread && details.type === 'complete';
+  const [unreadableId, setUnreadableId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isConfirmed) return;
+    const timer = setTimeout(() => {
+      // The server doesn't know a thread whose first message is still being sent.
+      const isUnsent = getAllPending().some(
+        entry => entry.kind === 'channel' && entry.conversationId === conversationId,
+      );
+      if (!isUnsent) setUnreadableId(conversationId);
+    }, CHAT_OPEN_SYNC_TIMEOUT_MS);
+    return (): void => {
+      clearTimeout(timer);
+      setUnreadableId(null);
+    };
+  }, [conversationId, isConfirmed]);
+
+  return isConfirmed && unreadableId === conversationId;
 }
 
 export type JoinableChannelState = {

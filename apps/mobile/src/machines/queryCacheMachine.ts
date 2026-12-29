@@ -3,6 +3,7 @@ import { mmkvStorageAdapter } from '../services/mmkvStorageAdapter';
 import { importSharedMmkvCache } from '../services/localStorage';
 import { getActiveWorkspaceId } from '../utils/activeWorkspace';
 import {
+  queryCacheActor,
   setupQueryCachePersistence as _setupPersistence,
   hydrateQueryCacheFromStorage as _hydrateFromStorage,
   flushQueryCachePersistence,
@@ -63,6 +64,16 @@ export const ensureQueryCacheStorageReady = (): boolean => {
 
   setupQueryCachePersistence(userId, schemaVersion);
   return true;
+};
+
+/** Deletes the phone's saved copy of a thread, from memory and from disk. */
+export const forgetSavedThread = (conversationId: string): void => {
+  const threadConversationsData = {
+    ...queryCacheActor.getSnapshot().context.threadConversations,
+  };
+  delete threadConversationsData[conversationId];
+  queryCacheActor.send({ type: 'HYDRATE_THREAD_CONVERSATIONS', threadConversationsData });
+  mmkvStorageAdapter.removeChatEntity('thread', conversationId);
 };
 
 let lifecycleSubscription: NativeEventSubscription | null = null;
