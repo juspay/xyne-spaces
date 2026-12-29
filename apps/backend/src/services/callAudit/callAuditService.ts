@@ -151,7 +151,6 @@ export async function runCallAudit(auditId: string): Promise<void> {
         voice: rule.ruleVoice as RuleVoice,
       })),
     });
-    if (findings.every(({ result }) => result === 'unchecked')) throw new Error(`${method.name} checked none of the rules`);
     await finishCallAudit(audit, findings);
     logger.info(`${TAG} audit ${auditId} done | method=${method.id} | rules=${audit.results.length}`);
   } catch (error) {

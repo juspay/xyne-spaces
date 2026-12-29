@@ -3,7 +3,7 @@ const requestClassifierAnswers = jest.fn();
 const isEgressGatewayOn = jest.fn(() => false);
 const isEngineConfigured = jest.fn(() => true);
 const callIn = jest.fn();
-const decisionStudio = { url: 'https://studio.test/v1/decision/ask', apiKey: 'test-key' };
+const decisionStudio = { url: 'https://studio.test/v1/decision', apiKey: 'test-key' };
 class JoinedText {
   constructor(readonly parts: string) {}
 }
@@ -25,7 +25,7 @@ jest.mock('@/services/ingestion/docling/runtime/submitPermits', () => ({
 }));
 // A clip is written as the seconds it covers.
 jest.mock('../../audio', () => ({ decode: async () => [], wavOf: (track: string, from: number, to: number) => `${track} ${from.toFixed(1)}-${to.toFixed(1)}` }));
-jest.mock('../../turns', () => ({ callIn }));
+jest.mock('../../turns', () => ({ ...jest.requireActual<object>('../../turns'), callIn }));
 
 import { UnreadableString } from '@xyne/spec';
 import { PermanentAuditError, type AuditRule } from '../../types';
@@ -163,7 +163,7 @@ describe('Transcript + Decision Studio', () => {
     const many = Array.from({ length: 40 }, (_, i) => ({ start: i * 5, end: i * 5 + 3, speaker: 'agent' }));
     callIn.mockResolvedValue({ ...call, seconds: 200, turns: many });
     sendExternal.mockResolvedValue({ status: 503, body: null });
-    await expect(check(rule({ checkedIn: 'transcript' }))).resolves.toMatchObject([{ result: 'unchecked' }]);
+    await expect(check(rule({ checkedIn: 'transcript' }))).rejects.toThrow('None of the rules could be checked');
     await new Promise(setImmediate);
     // Three tries for the first turns, not for all 40.
     expect(sendExternal.mock.calls.length).toBeLessThan(12);

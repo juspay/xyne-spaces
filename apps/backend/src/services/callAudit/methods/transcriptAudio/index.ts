@@ -1,9 +1,8 @@
-import { config } from '@/config/env';
 import { isEngineConfigured } from '@/services/decision/targets';
-import { isEgressGatewayOn } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
 import { decode } from '../../audio';
-import { callIn } from '../../turns';
+import { studioUnavailable } from '../../decisionStudio';
+import { callIn, checkAgentSpeaks } from '../../turns';
 import { MAX_RECORDING_BYTES, PermanentAuditError, RECORDING_EXTENSIONS, type AuditInput, type AuditMethod, type AuditMoment, type AuditRule, type RuleFinding } from '../../types';
 import { listenToCall } from './listen';
 import { readCall, type Flag } from './read';
@@ -29,9 +28,7 @@ function momentsOf(heard: readonly Flag[], read: readonly Flag[]): AuditMoment[]
 
 async function check({ workspaceId, audio, agentSide, rules }: AuditInput): Promise<RuleFinding[]> {
   const call = await callIn(await decode(audio, MAX_MINUTES), agentSide);
-  if (call.turns.every(({ speaker }) => speaker === 'customer')) {
-    throw new PermanentAuditError('No agent speech was found in this call. Check which side the agent is on.');
-  }
+  checkAgentSpeaks(call);
 
   // Made once, for both checks.
   let made: Promise<Line[]> | undefined;
@@ -61,7 +58,7 @@ async function check({ workspaceId, audio, agentSide, rules }: AuditInput): Prom
     run('audio', (asked) => listenToCall(call, asked, transcript, (flag) => heard.push(flag))),
   ]);
 
-  return rules.map(({ id: ruleId }) => {
+  const findings = rules.map(({ id: ruleId }): RuleFinding => {
     const own = ({ ruleId: id }: Flag) => id === ruleId;
     const flags = [...heard, ...read].filter(own);
     if (flags.length === 0) return { ruleId, result: unchecked.has(ruleId) ? 'unchecked' : 'not_broken', probability: null, moments: [] };
@@ -72,19 +69,15 @@ async function check({ workspaceId, audio, agentSide, rules }: AuditInput): Prom
       moments: momentsOf(heard.filter(own), read.filter(own)),
     };
   });
+  if (findings.every(({ result }) => result === 'unchecked')) throw new Error('None of the rules could be checked');
+  return findings;
 }
 
 export const transcriptAudio: AuditMethod = {
   id: 'transcript-audio',
   name: 'Transcript + Decision Studio',
   description: 'XOR reads the transcript, and Decision Studio listens to how the agent sounds',
-  unavailable: () => {
-    if (!config.decisionStudio.url || !config.decisionStudio.apiKey) return 'DECISION_STUDIO_URL and DECISION_STUDIO_API_KEY are not set';
-    if (!isEngineConfigured('xor', { customerContent: true })) return 'XOR_URL and XOR_API_KEY are not set';
-    // Through the gateway the transcript comes back encrypted, so it can't be put to XOR yet.
-    if (isEgressGatewayOn()) return 'It does not work with encryption on yet';
-    return null;
-  },
+  unavailable: () => studioUnavailable() ?? (isEngineConfigured('xor', { customerContent: true }) ? null : 'XOR_URL and XOR_API_KEY are not set'),
   recordings: { extensions: RECORDING_EXTENSIONS, maxBytes: MAX_RECORDING_BYTES },
   check,
 };

@@ -67,7 +67,7 @@ export interface AuditInput {
   rules: readonly AuditRule[];
 }
 
-/** `unchecked`: the method gave no answer for it. */
+/** `unchecked`: the method could not tell. */
 export type RuleResult = 'broken' | 'not_broken' | 'unchecked';
 
 /** A place in the call that shows a rule was broken, in seconds from its start. */
@@ -101,7 +101,7 @@ export interface AuditMethod {
   unavailable(): string | null;
   /** The recordings it can take. */
   recordings: { extensions: readonly string[]; maxBytes: number };
-  /** One finding per rule at most; a rule without one counts as unchecked. */
+  /** One finding per rule at most; a rule without one counts as unchecked. Throws when it failed for all of them. */
   check(input: AuditInput): Promise<RuleFinding[]>;
 }
 

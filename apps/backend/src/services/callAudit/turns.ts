@@ -1,6 +1,6 @@
 import { isTwoSided, mixOf, round2, secondsOf, type Channels, type Region } from './audio';
 import { speechIn } from './speech';
-import type { AgentSide, RuleVoice } from './types';
+import { PermanentAuditError, type AgentSide, type RuleVoice } from './types';
 
 /** One person speaking. `unknown` when both people are on one track. */
 export interface Turn {
@@ -65,4 +65,14 @@ export async function callIn(channels: Channels, agentSide: AgentSide): Promise<
   const turns = [...(await find(channels[0]!, who[0])), ...(await find(channels[1]!, who[1]))].sort((a, b) => a.start - b.start);
   const trackOf = (speaker: 'agent' | 'customer') => (turns.some((turn) => turn.speaker === speaker) ? channels[who.indexOf(speaker)]! : both);
   return { seconds, turns, tracks: { agent: trackOf('agent'), customer: trackOf('customer'), both } };
+}
+
+/** Whether both people are on one track, so who speaks isn't known. */
+export const isOnOneTrack = ({ turns }: Call): boolean => turns.some(({ speaker }) => speaker === 'unknown');
+
+/** Refuses a call in which only the customer speaks. */
+export function checkAgentSpeaks({ turns }: Call): void {
+  if (turns.every(({ speaker }) => speaker === 'customer')) {
+    throw new PermanentAuditError('No agent speech was found in this call. Check which side the agent is on.');
+  }
 }

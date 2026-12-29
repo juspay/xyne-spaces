@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { decodeToWav, MediaTimeoutError } from '@/utils/ffmpeg';
+import { decodeAudio, MediaTimeoutError } from '@/utils/ffmpeg';
 import { PermanentAuditError } from './types';
 
 /** Everything here is 16 kHz, 16-bit audio, which is what the speech detector and the models take. */
@@ -25,26 +25,39 @@ export const round2 = (seconds: number): number => {
 
 export const secondsOf = (channels: Channels): number => (channels[0]?.length ?? 0) / SAMPLE_RATE;
 
-/** The samples of a recording in any format ffmpeg reads, with its two channels kept apart. */
-export async function decode(audio: Buffer, maxMinutes: number): Promise<Channels> {
+/** A recording in any format ffmpeg reads, as a WAV or FLAC file. */
+async function converted(audio: Buffer, format: 'wav' | 'flac', maxMinutes: number, mono: boolean): Promise<Buffer> {
   const dir = await mkdtemp(path.join(tmpdir(), 'call-audit-'));
   try {
     const source = path.join(dir, 'recording');
-    const wav = path.join(dir, 'recording.wav');
+    const file = path.join(dir, `recording.${format}`);
     await writeFile(source, audio);
     // One second more than allowed, to tell a longer recording without reading all of it.
-    await decodeToWav(source, wav, { sampleRate: SAMPLE_RATE, maxSeconds: maxMinutes * 60 + 1, timeoutMs: DECODE_TIMEOUT_MS }).catch((error: unknown) => {
+    const options = { sampleRate: SAMPLE_RATE, maxSeconds: maxMinutes * 60 + 1, timeoutMs: DECODE_TIMEOUT_MS, mono };
+    await decodeAudio(source, file, format, options).catch((error: unknown) => {
       if (error instanceof MediaTimeoutError || (error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
       throw new PermanentAuditError("The recording can't be read. It may be damaged, or not a recording");
     });
-    const channels = samplesOf(await readFile(wav));
-    if (secondsOf(channels) === 0) throw new PermanentAuditError('The recording is empty');
-    if (secondsOf(channels) > maxMinutes * 60) throw new PermanentAuditError(`The recording is longer than ${maxMinutes} minutes`);
-    return channels;
+    return await readFile(file);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+/** The samples of a recording, with its two channels kept apart. */
+export async function decode(audio: Buffer, maxMinutes: number): Promise<Channels> {
+  const channels = samplesOf(await converted(audio, 'wav', maxMinutes, false));
+  if (secondsOf(channels) === 0) throw new PermanentAuditError('The recording is empty');
+  if (secondsOf(channels) > maxMinutes * 60) throw new PermanentAuditError(`The recording is longer than ${maxMinutes} minutes`);
+  return channels;
+}
+
+/** A recording as a FLAC file, on one track or on its own channels. */
+export const flacOf = (audio: Buffer, { oneTrack, maxMinutes }: { oneTrack: boolean; maxMinutes: number }): Promise<Buffer> =>
+  converted(audio, 'flac', maxMinutes, oneTrack);
+
+/** Told by how the file starts, as it can have the wrong name: with its tags, or with a first piece of MP3. */
+export const isMp3 = (audio: Buffer): boolean => audio.toString('latin1', 0, 3) === 'ID3' || (audio[0] === 0xff && (audio[1]! & 0xe6) === 0xe2);
 
 /** The channels of a WAV file as ffmpeg writes it with `bitexact`: a plain header, then the samples. */
 function samplesOf(wav: Buffer): Int16Array[] {
