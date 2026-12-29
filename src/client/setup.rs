@@ -625,6 +625,170 @@ mod tests {
     /// of racing.
     static DB_SETUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+    /// Whether `name` is an app id one of the DB tests below generates: a
+    /// fixed prefix and a 32-character hex tag (the fresh-setup test's
+    /// sharing deployment appends x). The sweep only ever drops
+    /// stacks whose app id matches, so a real deployment sharing the
+    /// database is left alone.
+    fn is_test_app_id(name: &str) -> bool {
+        fn is_tag(tag: &str) -> bool {
+            tag.len() == 32 && tag.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }
+        for prefix in ["sgtest", "sgfilter", "sgupg"] {
+            if let Some(tag) = name.strip_prefix(prefix) {
+                return is_tag(tag) || tag.strip_suffix('x').is_some_and(is_tag);
+            }
+        }
+        name.strip_prefix("sgshape").is_some_and(|rest| {
+            rest.len() == 33 && rest.as_bytes()[0].is_ascii_digit() && is_tag(&rest[1..])
+        })
+    }
+
+    /// The statements that remove one test app's whole stack. Every drop is
+    /// `IF EXISTS`, so running this after a test that already cleaned up,
+    /// or after one that failed partway through setup, is a no-op for
+    /// whatever is already gone. Event triggers go first: they are
+    /// database-wide and fire on every later DDL statement until dropped.
+    fn app_cleanup_sql(app: &str) -> String {
+        format!(
+            "DROP EVENT TRIGGER IF EXISTS {}; \
+             DROP EVENT TRIGGER IF EXISTS {}; \
+             DROP PUBLICATION IF EXISTS {}; \
+             DROP SCHEMA IF EXISTS {} CASCADE",
+            quote_ident(&format!("{app}_ddl_start_0")),
+            quote_ident(&format!("{app}_ddl_end_0")),
+            quote_ident(&format!("{app}_pub")),
+            quote_ident(&format!("{app}_0")),
+        )
+    }
+
+    /// Removes the stacks earlier DB test runs left behind, so a failed or
+    /// interrupted run cannot slow or break this one. Setup tests already
+    /// cannot run concurrently against one database (their event triggers
+    /// are database-wide), so anything matching a test app id here is a
+    /// leftover, not another run in progress.
+    async fn sweep_stale_test_stacks(client: &tokio_postgres::Client) {
+        let mut apps = std::collections::BTreeSet::new();
+        let triggers = client
+            .query("SELECT evtname FROM pg_event_trigger", &[])
+            .await
+            .unwrap();
+        for row in triggers {
+            let name: String = row.get(0);
+            for suffix in ["_ddl_start_0", "_ddl_end_0"] {
+                if let Some(app) = name.strip_suffix(suffix)
+                    && is_test_app_id(app)
+                {
+                    apps.insert(app.to_owned());
+                }
+            }
+        }
+        let schemas = client
+            .query("SELECT nspname FROM pg_namespace", &[])
+            .await
+            .unwrap();
+        for row in schemas {
+            let name: String = row.get(0);
+            if let Some(app) = name.strip_suffix("_0")
+                && is_test_app_id(app)
+            {
+                apps.insert(app.to_owned());
+            }
+        }
+        let publications = client
+            .query("SELECT pubname FROM pg_publication", &[])
+            .await
+            .unwrap();
+        for row in publications {
+            let name: String = row.get(0);
+            if let Some(app) = name.strip_suffix("_pub")
+                && is_test_app_id(app)
+            {
+                apps.insert(app.to_owned());
+            }
+        }
+        for app in apps {
+            // One leftover that cannot be dropped (e.g. owned by another
+            // role) must not fail every setup test; log it and move on.
+            if let Err(err) = client.batch_execute(&app_cleanup_sql(&app)).await {
+                eprintln!("skipping stale test stack {app} that could not be dropped: {err}");
+            }
+        }
+    }
+
+    /// Drops a DB test's stack when the test ends, however it ends. A
+    /// panic unwinds through here while the test runtime is still alive;
+    /// the cleanup runs on its own thread with its own runtime because
+    /// `Drop` cannot await. A killed process cannot run this, which is
+    /// what `sweep_stale_test_stacks` at the next run covers.
+    struct TestStackCleanup {
+        dsn: String,
+        statements: Vec<String>,
+    }
+
+    impl TestStackCleanup {
+        /// Guards the stacks of `apps`, plus any extra `statements` (probe
+        /// tables and the like) run after the stacks are gone.
+        fn new(dsn: &str, apps: &[String], statements: Vec<String>) -> Self {
+            let mut all: Vec<String> = apps.iter().map(|app| app_cleanup_sql(app)).collect();
+            all.extend(statements);
+            Self {
+                dsn: dsn.to_owned(),
+                statements: all,
+            }
+        }
+    }
+
+    impl Drop for TestStackCleanup {
+        fn drop(&mut self) {
+            let dsn = std::mem::take(&mut self.dsn);
+            let statements = std::mem::take(&mut self.statements);
+            let cleanup = std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async {
+                    let (client, connection) =
+                        tokio_postgres::connect(&dsn, NoTls).await.unwrap();
+                    let connection = tokio::spawn(connection);
+                    for statement in &statements {
+                        client.batch_execute(statement).await.unwrap();
+                    }
+                    drop(client);
+                    connection.await.unwrap().unwrap();
+                });
+            });
+            if cleanup.join().is_err() {
+                eprintln!("setup test cleanup failed; the next run sweeps the leftovers");
+            }
+        }
+    }
+
+    #[test]
+    fn test_app_ids_are_recognised_and_real_ones_are_not() {
+        let tag = "0123456789abcdef0123456789abcdef";
+        assert!(is_test_app_id(&format!("sgtest{tag}")));
+        assert!(is_test_app_id(&format!("sgtest{tag}x")));
+        assert!(is_test_app_id(&format!("sgshape2{tag}")));
+        assert!(is_test_app_id(&format!("sgfilter{tag}")));
+        assert!(is_test_app_id(&format!("sgupg{tag}")));
+        assert!(!is_test_app_id("sgtest"));
+        assert!(!is_test_app_id("myapp"));
+        assert!(!is_test_app_id(&format!("sgtest{tag}extra")));
+        assert!(!is_test_app_id("sgtest0123456789abcdef0123456789abcdeg"));
+    }
+
+    #[test]
+    fn app_cleanup_drops_triggers_before_publication_and_schema() {
+        let sql = app_cleanup_sql("sgtest0123456789abcdef0123456789abcdef");
+        let trigger = sql.find("DROP EVENT TRIGGER").unwrap();
+        let publication = sql.find("DROP PUBLICATION").unwrap();
+        let schema = sql.find("DROP SCHEMA").unwrap();
+        assert!(trigger < publication && publication < schema, "{sql}");
+        assert_eq!(sql.matches("IF EXISTS").count(), 4, "{sql}");
+    }
+
     #[test]
     fn schema_snapshot_comparison_ignores_object_and_collection_order() {
         let stored = r#"{"indexes":[{"schema":"public","tableName":"b","name":"b_idx","unique":false,"columns":{"id":"ASC"}},{"columns":{"id":"ASC"},"name":"a_idx","tableName":"a","schema":"public","unique":false}],"tables":[{"schema":"public","name":"b","primaryKey":["id"],"columns":{"id":{"pos":1,"dataType":"int8"}}},{"columns":{"id":{"dataType":"int8","pos":1}},"primaryKey":["id"],"name":"a","schema":"public"}]}"#;
@@ -651,8 +815,19 @@ mod tests {
         let _guard = DB_SETUP.lock().await;
         let (client, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
         let connection = tokio::spawn(connection);
+        sweep_stale_test_stacks(&client).await;
         let tag = uuid::Uuid::new_v4().simple().to_string();
         let extra = format!("sgextra{tag}");
+        let apps: Vec<String> = (0..4).map(|index| format!("sgshape{index}{tag}")).collect();
+        let _cleanup = TestStackCleanup::new(
+            &dsn,
+            &apps,
+            vec![format!(
+                "DROP TABLE IF EXISTS public.{}; DROP SCHEMA IF EXISTS {} CASCADE",
+                quote_ident(&format!("sgprobe{tag}")),
+                quote_ident(&extra)
+            )],
+        );
         let probe = format!("public.{}", quote_ident(&format!("sgprobe{tag}")));
         client
             .batch_execute(&format!(
@@ -711,14 +886,7 @@ mod tests {
                 .unwrap()
                 .get(0);
             assert_eq!(published, 2, "{shape}");
-            client
-                .batch_execute(&format!(
-                    "DROP PUBLICATION {}; DROP SCHEMA {} CASCADE",
-                    quote_ident(&publication),
-                    quote_ident(&schema)
-                ))
-                .await
-                .unwrap();
+            client.batch_execute(&app_cleanup_sql(&app)).await.unwrap();
         }
         client
             .batch_execute(&format!(
@@ -743,8 +911,17 @@ mod tests {
         let _guard = DB_SETUP.lock().await;
         let (client, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
         let connection = tokio::spawn(connection);
+        sweep_stale_test_stacks(&client).await;
         let tag = uuid::Uuid::new_v4().simple().to_string();
         let app = format!("sgfilter{tag}");
+        let _cleanup = TestStackCleanup::new(
+            &dsn,
+            std::slice::from_ref(&app),
+            vec![format!(
+                "DROP TABLE IF EXISTS public.{}",
+                quote_ident(&format!("sgfiltered{tag}"))
+            )],
+        );
         let schema = format!("{app}_0");
         let publication = format!("{app}_pub");
         let table = format!("sgfiltered{tag}");
@@ -809,7 +986,11 @@ mod tests {
             return;
         };
         let _guard = DB_SETUP.lock().await;
+        let (client, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
+        let connection = tokio::spawn(connection);
+        sweep_stale_test_stacks(&client).await;
         let app = format!("sgtest{}", uuid::Uuid::new_v4().simple());
+        let _cleanup = TestStackCleanup::new(&dsn, &[format!("{app}x"), app.clone()], Vec::new());
         let schema = format!("{app}_0");
         let publication = format!("{app}_pub");
         let schemas = format!("public,{schema}");
@@ -828,8 +1009,6 @@ mod tests {
         second.unwrap();
         ensure(&dsn, &config).await.unwrap();
 
-        let (client, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
-        let connection = tokio::spawn(connection);
         client
             .batch_execute(&format!(
                 "UPDATE {}.\"publishedSchema\" SET current = json_build_object(
@@ -981,7 +1160,9 @@ mod tests {
         ensure(&dsn, &config).await.unwrap();
         client
             .batch_execute(&format!(
-                "DROP SCHEMA {} CASCADE",
+                "DROP EVENT TRIGGER IF EXISTS {}; DROP EVENT TRIGGER IF EXISTS {}; DROP SCHEMA {} CASCADE",
+                quote_ident(&format!("{}x_ddl_start_0", app)),
+                quote_ident(&format!("{}x_ddl_end_0", app)),
                 quote_ident(&other_schema)
             ))
             .await
@@ -1025,7 +1206,19 @@ mod tests {
             return;
         };
         let _guard = DB_SETUP.lock().await;
+        let (client, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
+        let connection = tokio::spawn(connection);
+        sweep_stale_test_stacks(&client).await;
         let app = format!("sgupg{}", uuid::Uuid::new_v4().simple());
+        let _cleanup = TestStackCleanup::new(
+            &dsn,
+            std::slice::from_ref(&app),
+            vec![format!(
+                "DROP TABLE IF EXISTS {}; DROP DOMAIN IF EXISTS {}",
+                quote_ident(&format!("{app}_ledger")),
+                quote_ident(&format!("{app}_cents"))
+            )],
+        );
         let schema = format!("{app}_0");
         let publication = format!("{app}_pub");
         let schemas = format!("public,{schema}");
@@ -1049,8 +1242,6 @@ mod tests {
 
         // A domain-backed column, so the refreshed snapshot has something the
         // older payload never carried: the resolved base type of a domain.
-        let (client, connection) = tokio_postgres::connect(&dsn, NoTls).await.unwrap();
-        let connection = tokio::spawn(connection);
         let domain = format!("{app}_cents");
         let ledger = format!("{app}_ledger");
         client
