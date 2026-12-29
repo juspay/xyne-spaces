@@ -216,8 +216,6 @@ const workflowTemplate = z.object({
   description: z.string().nullable(),
   variables: z.array(templateVariable),
   layout: z.string(),
-  trigger: z.object({ type: z.string(), title: z.string(), icon: z.string().optional() }),
-  steps: z.array(z.object({ id: z.string(), type: z.string(), title: z.string(), icon: z.string().optional() })),
   permittedActions: z.array(workflowAction).optional(),
 });
 
@@ -479,7 +477,7 @@ export const workflows = route('', {
     path: '/templates',
     response: z.object({ templates: z.array(workflowTemplate) }),
   },
-  /** Make a template of a workflow from the fields in `variables`, or replace one (`templateId`; its author or an approver, else 403). 201 with it; 400, 404. */
+  /** Make a template of a workflow from the fields in `variables`, or replace one (`templateId`; its author or an approver). The caller must be able to edit the workflow, else 403. 201 with it; 400, 404. */
   saveTemplate: {
     method: 'POST',
     path: '/templates',
@@ -502,7 +500,8 @@ export const workflows = route('', {
   },
   /**
    * Make a workflow from a template, in a folder the caller may create in (else 403). 201: live, awaiting
-   * review, or a draft, with what is wrong (`problems`). 404, 400.
+   * review, or a draft, with the paths still to fill in (`missing`) or what is wrong (`problems`). 400 for an
+   * answer that does not fit its field or was not asked for, with nothing made. 404.
    */
   useTemplate: {
     method: 'POST',
@@ -512,6 +511,7 @@ export const workflows = route('', {
     response: z.object({
       workflowId: z.string(),
       status: z.string(),
+      missing: z.array(z.string()),
       problems: z.array(z.string()),
     }),
   },

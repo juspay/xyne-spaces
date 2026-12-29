@@ -7,10 +7,9 @@ import type {
   ExecutionRecord,
   FolderRecord,
   StepRecord,
-  Template,
+  TemplateRecord,
   TemplateVariable,
   TriggerDraftRecord,
-  WorkflowConfig,
   WorkflowRecord,
 } from '@xyne/workflow-sdk';
 import { GateCategory, parseAuditKindData } from '@xyne/workflow-sdk';
@@ -174,11 +173,10 @@ export const toFolderRecord = (row: WorkflowFolder): FolderRecord => ({
   attributes: { workspaceId: row.workspaceId, isPublic: row.isPublic } satisfies XyneResourceAttrs,
 });
 
-export const toTemplate = (row: WorkflowTemplate): Template => ({
+export const toTemplateRecord = (row: Omit<WorkflowTemplate, 'config' | 'createdAt' | 'updatedAt'>): TemplateRecord => ({
   id: row.id,
   name: row.name,
   description: row.description,
-  config: JSON.parse(row.config) as WorkflowConfig,
   variables: JSON.parse(row.variables) as TemplateVariable[],
   layout: row.layout,
   attributes: { workspaceId: row.workspaceId, createdByUserId: row.createdBy } satisfies XyneResourceAttrs,

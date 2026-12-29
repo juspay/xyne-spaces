@@ -50,10 +50,11 @@ import type {
   ResourceAttributes,
   ScreenAnsweredData,
   StepRecord,
-  Template,
   TemplateData,
+  TemplateRecord,
   TriggerDraftRecord,
   TriggerDraftWithWorkflow,
+  WorkflowConfig,
   WorkflowContext,
   WorkflowRecord,
 } from '@xyne/workflow-sdk';
@@ -97,7 +98,7 @@ import {
   toCredentialSummary,
   toExecutionRecord,
   toFolderRecord,
-  toTemplate,
+  toTemplateRecord,
   toAuditEntry,
   toStepRecord,
   toTriggerDraftRecord,
@@ -130,6 +131,17 @@ const templateRow = ({ config, variables, ...rest }: TemplateData) => ({
   config: JSON.stringify(config),
   variables: JSON.stringify(variables),
 });
+
+/** All of a template but its config, which can be large. */
+const TEMPLATE_WITHOUT_CONFIG = {
+  id: true,
+  workspaceId: true,
+  name: true,
+  description: true,
+  variables: true,
+  layout: true,
+  createdBy: true,
+} as const satisfies Prisma.WorkflowTemplateSelect;
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
 
@@ -838,14 +850,18 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
   // ── Templates ──────────────────────────────────────────────────────────────
 
-  async getTemplate(id: string): Promise<Template | null> {
+  async getTemplate(id: string): Promise<(TemplateRecord & Pick<TemplateData, 'config'>) | null> {
     const row = await db.workflowTemplate.findUnique({ where: { id } });
-    return row && toTemplate(row);
+    return row && { ...toTemplateRecord(row), config: JSON.parse(row.config) as WorkflowConfig };
   }
 
-  async listTemplates({ workspaceId }: XyneFilter): Promise<Template[]> {
-    const rows = await db.workflowTemplate.findMany({ where: { workspaceId }, orderBy: { updatedAt: 'desc' } });
-    return rows.map(toTemplate);
+  async listTemplates({ workspaceId }: XyneFilter): Promise<TemplateRecord[]> {
+    const rows = await db.workflowTemplate.findMany({
+      where: { workspaceId },
+      orderBy: { updatedAt: 'desc' },
+      select: TEMPLATE_WITHOUT_CONFIG,
+    });
+    return rows.map(toTemplateRecord);
   }
 
   async createTemplate({ attributes, ...data }: TemplateData & { attributes?: ResourceAttributes<'template'> }): Promise<string> {
