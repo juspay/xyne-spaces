@@ -12,6 +12,7 @@ import type { XyneAIStreamRequest } from '@/src/features/xyne-ai/api/xyneAIReque
 import { answerText, turnsFromMessages } from '@/src/features/xyne-ai/model/assistantTurn';
 import { useXyneAIChat } from '@/src/features/xyne-ai/hooks/useXyneAIChat';
 import { EventStreamHttpError } from '@/src/services/http/eventStream';
+import { logger } from '@/src/utils/logger';
 
 type Stream = {
   request: XyneAIStreamRequest;
@@ -317,6 +318,23 @@ describe('useXyneAIChat', () => {
     await act(async () => lastStream().fail(new EventStreamHttpError(429, '')));
     await waitFor(() => expect(result.current.turns[0]?.reply.status).toBe('error'));
     expect(result.current.turns[0]?.reply.error?.title).toBe('Rate limit reached');
+  });
+
+  it('logs a failure without the text the server sent', async () => {
+    const { result } = renderHook(() => useXyneAIChat(NO_OPTIONS));
+
+    act(() => result.current.send('Hello'));
+    act(() =>
+      lastStream().emit({ type: 'error', message: 'timeout on "salary"', httpStatus: undefined }),
+    );
+    await act(async () => lastStream().fail(new EventStreamHttpError(500, 'prompt: salary')));
+
+    const logged = jest.mocked(logger.error).mock.calls.map(([, fields]) => fields);
+    expect(logged).toEqual([
+      expect.objectContaining({ code: 'TIMEOUT', messageLength: 19 }),
+      expect.objectContaining({ status: 500, bodyLength: 14 }),
+    ]);
+    expect(JSON.stringify(logged)).not.toContain('salary');
   });
 
   it('keeps a held-open stream from touching the next turn', async () => {

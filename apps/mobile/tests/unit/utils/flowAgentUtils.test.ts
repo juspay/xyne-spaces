@@ -190,6 +190,23 @@ describe('flowAgentUtils', () => {
     );
   });
 
+  it('keeps only Connect links that use a secure connection', () => {
+    const flow = draftAgentFlow();
+    const agent = flow.components![0]!.props!['agent'] as Record<string, unknown>;
+    agent['connectLinks'] = [
+      { serverType: 'github', displayName: 'GitHub', authUrl: 'https://claw.example.org/connect' },
+      { serverType: 'plain', displayName: 'Plain', authUrl: 'http://claw.example.org/connect' },
+      { serverType: 'fake', displayName: 'Fake', authUrl: 'https://claw.example.org@evil.test/' },
+    ];
+
+    assert.deepEqual(
+      createAgentCardViewModel(flow.components![0]!, flow, identity)?.connectLinks.map(
+        link => link.serverType,
+      ),
+      ['github'],
+    );
+  });
+
   it('does not let anyone decide when data.userId is missing', () => {
     assert.equal(
       canUserActOnAgentCard(

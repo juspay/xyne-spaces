@@ -84,7 +84,6 @@ describe('notificationHeaderResolve', () => {
     assert.equal(completed.messageId, 'm1');
     assert.equal(completed.notificationId, null);
     assert.equal(completed.notificationType, null);
-    assert.equal(completed.metadata, null);
   });
 
   it('completes as missing when lists are ready but the channel is absent', () => {
@@ -194,14 +193,11 @@ describe('notificationHeaderResolve', () => {
     assert.equal(completed?.durationMs, 400);
   });
 
-  it('carries FCM metadata from begin onto the completed event', () => {
-    const metadata =
-      '{"channelId":"c1","conversationId":"conv1","messageId":"m1","senderName":"Ada","channelTitle":"ms_testing"}';
+  it('carries the notification id and type from begin onto the completed event', () => {
     beginNotificationHeaderResolve(
       begin({
         notificationId: 'notif-server-1',
         notificationType: 'THREAD_REPLY',
-        metadata,
       }),
     );
     const completed = observeNotificationHeaderResolve({
@@ -216,6 +212,5 @@ describe('notificationHeaderResolve', () => {
 
     assert.equal(completed?.notificationId, 'notif-server-1');
     assert.equal(completed?.notificationType, 'THREAD_REPLY');
-    assert.equal(completed?.metadata, metadata);
   });
 });

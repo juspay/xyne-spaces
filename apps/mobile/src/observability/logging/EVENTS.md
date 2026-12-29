@@ -258,7 +258,6 @@ which ends at message highlight.
 | `threadId`                        | Thread id, or `null`                                                                                                                             |
 | `notificationId`                  | Server FCM notification id, same as `notification_payload_received`                                                                              |
 | `notificationType`                | FCM `type`, e.g. `THREAD_REPLY`                                                                                                                  |
-| `metadata`                        | Raw FCM `data.metadata` JSON string (channel/conversation/sender/title)                                                                          |
 
 `outcome` is the journey close reason. `headerStatus` is the title taxonomy.
 They often match (`resolved`/`resolved`, `missing`/`unknown`) but not always:
@@ -373,7 +372,6 @@ Notification Service Extension still attribute the event.
 | `notificationId`         | Backend notification id, or `null` when missing                                                    |
 | `notificationType`       | Raw FCM `type` / `category`, or `null`                                                             |
 | `category`               | Closed class: `chat` · `sos` · `reminder` · `control` · `call` · `prefetch` · `ticket` · `unknown` |
-| `metadata`               | Backend metadata string, or `null`                                                                 |
 | `fcmMessageId`           | Firebase message id, or `null`                                                                     |
 | `deliveryContext`        | `foreground` or `background`                                                                       |
 | `hasNotificationPayload` | FCM/APNS included an OS alert block                                                                |

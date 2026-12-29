@@ -61,4 +61,11 @@ describe('prepareChatMarkdownForMd4c — fenced code blocks', () => {
     const output = prepareChatMarkdownForMd4c('```\ncode\n```\nafter');
     assert.ok(!output.endsWith(ZERO_WIDTH_GUARD));
   });
+
+  it('reads a long run of punctuation in a link once', () => {
+    const url = `https://a.b/${'.'.repeat(200_000)}x`;
+    const started = performance.now();
+    assert.equal(prepareChatMarkdownForMd4c(`${url}!!`), `[${url}](${url})!!`);
+    assert.ok(performance.now() - started < 2000);
+  });
 });

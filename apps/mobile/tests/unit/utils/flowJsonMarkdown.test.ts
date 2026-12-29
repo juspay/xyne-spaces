@@ -149,6 +149,39 @@ describe('FlowJSON mobile normalization', () => {
     assert.deepEqual(parseFlowJsonDefinitions(malformed), []);
   });
 
+  it('turns card values that cannot become text into harmless ones', () => {
+    const markdownOf = (component: Record<string, unknown>): string => {
+      const [flow] = parseFlowJsonDefinitions(
+        toFlowHtml({ version: '2.0', screenId: 'unsafe', components: [component] }),
+      );
+      assert.ok(flow);
+      return flowDefinitionToMarkdown(flow);
+    };
+
+    assert.equal(
+      markdownOf({
+        type: 'table',
+        props: { rows: [['a', { toString: 1 }, [{ toString: null }]]] },
+      }),
+      '| a | [object Object] | [object Object] |',
+    );
+    assert.equal(
+      markdownOf({ type: 'text', props: { content: '😀 <userid:\ud83d>' } }),
+      '😀 [@\ufffd](xyne://user/%EF%BF%BD)',
+    );
+  });
+
+  it('rejects a card nested deeper than any real one', () => {
+    const nested = (levels: number): string => {
+      let component: Record<string, unknown> = { type: 'text', props: { content: 'deep' } };
+      for (let i = 0; i < levels; i += 1) component = { type: 'stack', children: [component] };
+      return toFlowHtml({ version: '2.0', screenId: 'nested', components: [component] });
+    };
+
+    assert.equal(isFlowJsonHtml(nested(20)), true);
+    assert.equal(isFlowJsonHtml(nested(200)), false);
+  });
+
   it('normalizes raw Flow mention tokens before native Markdown sees them', () => {
     const markdown = normalizeFlowTextToMarkdown('<userid:user-1> :alert: *important*', {
       userNames: new Map([['user-1', 'Deepanshu Kumar']]),

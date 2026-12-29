@@ -294,10 +294,10 @@ describe('RemoteLogTransport', () => {
     ]);
   });
 
-  it('restores a batch when the server rejects it', async () => {
+  it('drops a batch the server refuses for good and still sends newer entries', async () => {
     const httpClient = new StubHttpClient();
 
-    httpClient.statusCode = 400;
+    httpClient.queuedStatusCodes.push(400);
 
     const transport = new RemoteLogTransport({
       endpoint: ENDPOINT,
@@ -306,7 +306,7 @@ describe('RemoteLogTransport', () => {
       maximumBatchSize: 10,
     });
 
-    transport.write(createEntry('request.failed', 'error'));
+    transport.write(createEntry('refused', 'error'));
 
     await assert.rejects(
       () => transport.flush(),
@@ -317,15 +317,41 @@ describe('RemoteLogTransport', () => {
       },
     );
 
-    assert.equal(transport.pendingEntryCount, 1);
-    assert.equal(httpClient.requests.length, 1);
+    assert.equal(transport.pendingEntryCount, 0);
 
-    httpClient.statusCode = 200;
-
+    transport.write(createEntry('newer'));
     await transport.flush();
 
-    assert.equal(httpClient.requests.length, 2);
-    assert.equal(transport.pendingEntryCount, 0);
+    assert.deepEqual(
+      httpClient.requests.map(request =>
+        (JSON.parse(request.body) as { event: string }[]).map(record => record.event),
+      ),
+      [['refused'], ['newer']],
+    );
+  });
+
+  it('keeps a batch refused for sign-in or a server fault', async () => {
+    for (const statusCode of [401, 501]) {
+      const httpClient = new StubHttpClient();
+
+      httpClient.queuedStatusCodes.push(statusCode);
+
+      const transport = new RemoteLogTransport({
+        endpoint: ENDPOINT,
+        httpClient,
+        queueCapacity: 10,
+        maximumBatchSize: 10,
+        retryPolicy: NO_RETRY_POLICY,
+      });
+
+      transport.write(createEntry('kept'));
+
+      await assert.rejects(() => transport.flush(), RemoteLogDeliveryError);
+      assert.equal(transport.pendingEntryCount, 1);
+
+      await transport.flush();
+      assert.equal(transport.pendingEntryCount, 0);
+    }
   });
 
   it('shares one active flush between concurrent callers', async () => {
@@ -585,7 +611,7 @@ describe('RemoteLogTransport', () => {
     await Promise.resolve();
 
     assert.equal(backgroundErrors.length, 1);
-    assert.equal(transport.pendingEntryCount, 1);
+    assert.equal(transport.pendingEntryCount, 0);
 
     transport.stop();
   });

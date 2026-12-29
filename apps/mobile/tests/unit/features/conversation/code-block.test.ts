@@ -17,6 +17,7 @@ import {
   codeRows,
   estimateCodeBodyHeight,
   foldBodyParts,
+  rowTokens,
   splitBodyParts,
   splitCodeFences,
   tokenizeCode,
@@ -139,6 +140,31 @@ describe('tokenizeCode', () => {
       'number:1',
       'comment:// y',
     ]);
+  });
+});
+
+describe('a very long line', () => {
+  it('gives each row only its own colour runs', () => {
+    const line = `const a = 'one two three four' + call(12345);`;
+    const lines = [line, 'return a;'];
+    const { rows } = codeRows(lines, 220);
+    const drawn = rowTokens(rows, tokenizeCode(lines, 'ts'));
+    assert.ok(rows.length > 3);
+    drawn.forEach((runs, index) => {
+      const row = rows[index]!;
+      const text = lines[row.line]!;
+      assert.equal(
+        runs.map(run => text.slice(run.start, run.end)).join(''),
+        text.slice(row.start, row.end),
+      );
+    });
+  });
+
+  it('is coloured without looking for the same missing quote again and again', () => {
+    const started = performance.now();
+    const [runs] = tokenizeCode([`'${"\\'".repeat(100_000)}`], 'js');
+    assert.ok(performance.now() - started < 2000);
+    assert.deepEqual(runs, [{ kind: 'plain', start: 0, end: 200_001 }]);
   });
 });
 

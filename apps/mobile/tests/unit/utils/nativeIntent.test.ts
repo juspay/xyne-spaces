@@ -44,4 +44,17 @@ describe('redirectSystemPath', (): void => {
     const tooDeep = 'https://example.org/a/b/c/chat/dir/channel-1';
     assert.equal(redirect(tooDeep), tooDeep);
   });
+
+  it('opens the assistant without the chat and label a link asks for', (): void => {
+    const query = 'conversationId=someone-elses&previewText=Payroll';
+    for (const link of [
+      `xyne-spaces://xyne-ai?${query}`,
+      `https://example.org/xyne-ai?${query}`,
+      `https://example.org/(protected)/xyne-ai?${query}`,
+      `https://example.org/%78yne-ai?${query}`,
+      `https://example.org/?__expo_url=${encodeURIComponent(`/xyne-ai?${query}`)}`,
+    ]) {
+      assert.equal(redirect(link), '/xyne-ai', link);
+    }
+  });
 });
