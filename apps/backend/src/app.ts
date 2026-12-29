@@ -41,7 +41,6 @@ import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 // Disabled (LLM)
 // import { decisionEvaluationQueue } from '@/queues/decisionEvaluationQueue';
-import { warmUserRegistryQueue } from '@/queues/warmUserRegistryQueue';
 import { watchRenewalQueue } from '@/pubsub';
 import { etaDeadlineQueue } from '@/queues/etaDeadlineQueue';
 import { stageEtaDeadlineQueue } from '@/queues/stageEtaDeadlineQueue';
@@ -334,9 +333,6 @@ export class App {
     logger.info('Initializing unified watch renewal queue...');
     await watchRenewalQueue.initialize();
 
-    logger.info('Initializing warm user registry queue...');
-    await warmUserRegistryQueue.initialize();
-
     // Initialize Superposition client early to fail fast if misconfigured
     logger.info('Initializing Superposition client...');
     try {
@@ -470,9 +466,6 @@ export class App {
       await googleCalendarSyncQueue.close();
       await callCalendarPushQueue.close();
       await watchRenewalQueue.close();
-
-      // Close warm user registry queue
-      await warmUserRegistryQueue.close();
 
       // Close presence cleanup queue
       await presenceCleanupQueue.close();

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { logger } from '@/utils/logger';
-import { getContextOrNull } from './tenant/context';
+import { currentWorkspaceId, getContextOrNull } from './tenant/context';
 import {
   AUDIT_TABLE_CONFIG,
   collectTableAudit,
@@ -83,12 +83,13 @@ const firstWorkspaceId = (rows: { beforeRow: AuditRow | null; afterRow: AuditRow
   return null;
 };
 
-function createPrismaAuditLookup(prisma: PrismaAuditClient): AuditLookup {
+/** Names are looked up in this workspace only; any other id keeps the id as its label. */
+function createPrismaAuditLookup(prisma: PrismaAuditClient, workspaceId: string | null): AuditLookup {
   const rowsByIds = async (model: string, ids: string[]): Promise<AuditRow[]> => {
-    if (ids.length === 0) return [];
+    if (ids.length === 0 || !workspaceId) return [];
     const delegate = prisma[prismaDelegateName(model)];
     if (!delegate) return [];
-    return (await delegate.findMany({ where: { id: { in: ids } } })) as AuditRow[];
+    return (await delegate.findMany({ where: { id: { in: ids }, workspaceId } })) as AuditRow[];
   };
 
   return {
@@ -119,10 +120,7 @@ function createPrismaAuditLookup(prisma: PrismaAuditClient): AuditLookup {
       const stageIds = mappings
         .filter(mapping => mapping.contextType === 'STAGE')
         .map(mapping => mapping.contextId);
-      const stages =
-        stageIds.length > 0
-          ? ((await prisma.stage.findMany({ where: { id: { in: stageIds } } })) as AuditStageRow[])
-          : [];
+      const stages = (await rowsByIds('Stage', stageIds)) as unknown as AuditStageRow[];
       const stageBoardById = new Map(stages.map(stage => [stage.id, stage.boardId]));
 
       const boardIdsByFormId = new Map<string, Set<string>>();
@@ -299,7 +297,9 @@ async function emitPrismaAudit(
 
   const accumulator: AuditJobsAccumulator = {
     jobs: [],
-    resolution: new AuditResolution(createPrismaAuditLookup(prisma)),
+    resolution: new AuditResolution(
+      createPrismaAuditLookup(prisma, currentWorkspaceId() ?? firstWorkspaceId(writes)),
+    ),
   };
   for (const write of writes) {
     await collectTableAudit({
