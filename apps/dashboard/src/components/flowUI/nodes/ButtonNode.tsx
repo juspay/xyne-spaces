@@ -50,7 +50,7 @@ export const ButtonNode: React.FC<ButtonNodeProps> = ({ node }) => {
 
   // Evaluate disabled condition
   const isDisabled = (): boolean => {
-    if (isSubmitting) return true;
+    if (isSubmitting || state.loadingComponentIds.length > 0) return true;
     if (node.disabled === true) return true;
     if (typeof node.disabled === 'string') {
       const key = node.disabled.replace('values.', '');

@@ -41,7 +41,8 @@ import { SosAlertBanner } from '../components/SosAlert/SosAlertBanner';
 import { SlashCommandArtifactSideEffectProvider } from '../components/Chat/SlashCommandArtifactSideEffects';
 import { CallFromRecentsHandler } from '../components/CallFromRecentsHandler/CallFromRecentsHandler';
 import { CloudAgentFloatingHost } from '../components/xyne-desk/CloudAgentDock/CloudAgentDock';
-import { ArtifactSurfacesHost } from '../components/ArtifactSurfaces';
+// Disabled (Artifact apps)
+// import { ArtifactSurfacesHost } from '../components/ArtifactSurfaces';
 import { usePlatform } from '../hooks/usePlatform';
 import { useIsInPanelWebview } from '../hooks/useIsInPanelWebview';
 import { roomActor } from '../machines/roomMachine';
@@ -67,7 +68,7 @@ import { RecordingOverlay } from '../components/Recording/RecordingOverlay/Recor
 import { RecordingCameraBubble } from '../components/Recording/RecordingCameraBubble/RecordingCameraBubble';
 import { ScreenPickerHost } from '../components/ScreenPicker/ScreenPickerHost';
 import { useRecordingVersion } from '../hooks/useRecordingVersion';
-import { PageActionApproval, useWorkspacePageTools } from '../components/AIScreen/Workspace';
+import { startArtifactStream } from '../components/AIScreen/Workspace';
 import { stopRecordingForTeardown } from '../hooks/useRecordingStore';
 import { isElectronApp, isSdlcWindow } from '../utils/electronApp';
 import { confirmInterrupt, isInterruptible } from '../components/InterruptGuard/InterruptGuard';
@@ -418,7 +419,7 @@ const WorkspaceRedirect = (): ReactElement => {
 };
 
 const AppRoot = (): ReactElement => {
-  useWorkspacePageTools();
+  useEffect(() => startArtifactStream(), []);
   const { recordingVersion } = useRecordingVersion();
   // Create panel refs for WebView
   const leftPanelRef = useRef<PanelImperativeHandle>(null);
@@ -875,7 +876,6 @@ const AppRoot = (): ReactElement => {
 
   return (
     <InstrumentationProvider value={dashboardInstrumentation}>
-      <PageActionApproval />
       <EncryptionBootstrapProvider>
         <EncryptionInit />
         <ZeroProvider>
@@ -1082,7 +1082,8 @@ const AppRoot = (): ReactElement => {
                         <CloudAgentFloatingHost />
                         {/* Overlay and widget apps: here, beside the routes, so they keep
                             running as the viewer moves between pages. */}
-                        <ArtifactSurfacesHost />
+                        {/* Disabled (Artifact apps): app widgets and overlays */}
+                        {/* <ArtifactSurfacesHost /> */}
                         <BrowserPanelHandler />
                         {/* The browser's pages: here, where they never move, so
                               docking or undocking the browser doesn't reload them. */}

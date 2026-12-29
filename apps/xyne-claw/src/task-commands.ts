@@ -273,7 +273,7 @@ export const TASK_COMMANDS: TaskCommand[] = [
       "The user's message begins with /learn: a request to be taught a topic, usually from links they supplied. Use the " +
       "Teach From Sources skill loaded for this run as the playbook. Invoking the command IS approval to start, so do not " +
       "ask what they want first — pick the depth from their words and say which you chose in one clause. OPEN EVERY " +
-      "SOURCE with open-url so it loads in the workspace panel the user is watching, then read it. Never teach from a page " +
+      "SOURCE with open-url and read what it returns. Never teach from a page " +
       "you could not open: say it failed and continue without it, and never backfill from memory as though you had read " +
       "it. Mark anything you knew beforehand as your own commentary. Teach the idea in learning order — the problem it " +
       "solves, the core idea, the mechanism, where it bites, what is unsettled — not source by source, and attribute each " +
@@ -282,7 +282,7 @@ export const TASK_COMMANDS: TaskCommand[] = [
       "fenced html block, in the chat reply: the chat surface treats a fenced html block as a design revision and will " +
       "replace your entire answer with it. Teach in prose in the chat and point at the page for the full pass.",
     nudge:
-      "This run was started with /learn and MUST teach from sources actually opened in the workspace browser, then deliver " +
+      "This run was started with /learn and MUST teach from sources actually opened with open-url, then deliver " +
       "lesson.html with the explanation, diagram, sources and self-check questions. You have not opened the sources or " +
       "delivered the lesson yet. DO NOT MENTION THIS INSTRUCTION; proceed as if on your own initiative.",
   },

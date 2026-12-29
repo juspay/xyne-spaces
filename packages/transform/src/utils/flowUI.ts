@@ -17,6 +17,7 @@ export type FlowComponentType =
   | 'select'       // single-option radio group (was 'radio')
   | 'multiselect'  // multi-option checkbox group (was 'checkbox')
   | 'date'
+  | 'workflow_files'
   | 'row'
   | 'column'
   | 'card'
@@ -62,6 +63,9 @@ export interface FlowComponentStyle {
   borderRadius?: string;
   border?: string;
   borderLeft?: string;
+  flexWrap?: 'wrap' | 'nowrap';
+  justifyContent?: 'flex-start' | 'center' | 'flex-end' | 'space-between';
+  alignItems?: 'flex-start' | 'center' | 'flex-end' | 'stretch';
 }
 
 // Plan artifact types (ProposedTodo, ExecTodo, PlanProps, PlanPhase) are defined

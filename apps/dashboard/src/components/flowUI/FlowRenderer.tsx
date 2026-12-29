@@ -124,6 +124,15 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     });
   }, []);
 
+  const setComponentLoading = useCallback((componentId: string, loading: boolean) => {
+    setState(prev => {
+      const others = prev.loadingComponentIds.filter(id => id !== componentId);
+      const next = { ...prev, loadingComponentIds: loading ? [...others, componentId] : others };
+      stateRef.current = next;
+      return next;
+    });
+  }, []);
+
   const validateField = useCallback(
     (name: string, value: unknown): string | null => {
       if (!validatedFlow) return null;
@@ -505,6 +514,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       isSubmitting: state.submitting,
       compact,
       updateFieldValue,
+      setComponentLoading,
       validateField,
       validateAllFields,
       executeAction,
@@ -524,6 +534,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       validateField,
       validateAllFields,
       updateFieldValue,
+      setComponentLoading,
       onAppAction,
     ],
   );

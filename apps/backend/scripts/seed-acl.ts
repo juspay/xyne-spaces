@@ -146,6 +146,8 @@ const DEFAULT_ADMIN_USER = {
 
 // Default password for the admin user in local dev (meets complexity requirements)
 const DEV_ADMIN_PASSWORD = 'xynelocal@123';
+// Production gets no password: the admin sets one with "Forgot password" on the sign-in screen.
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 // Default organization and workspace
 const DEFAULT_ORG = {
@@ -407,7 +409,7 @@ async function main() {
         console.log('  ✅ Default admin user already exists');
       } else {
         // Create orgMember FIRST to get memberId
-        const passwordHash = await hashPassword(DEV_ADMIN_PASSWORD);
+        const passwordHash = IS_PRODUCTION ? null : await hashPassword(DEV_ADMIN_PASSWORD);
         const orgMember = await prisma.$transaction(async (tx) => {
           const created = await tx.orgMember.create({
             data: {
@@ -417,13 +419,19 @@ async function main() {
               passwordHash,
             }
           });
-          await tx.orgMemberCredential.create({
-            data: { memberId: created.memberId, orgId: created.orgId, passwordHash },
-          });
+          if (passwordHash) {
+            await tx.orgMemberCredential.create({
+              data: { memberId: created.memberId, orgId: created.orgId, passwordHash },
+            });
+          }
           return created;
         });
         console.log(`  ✅ Created orgMember with id: ${orgMember.memberId}`);
-        console.log(`  ℹ️  Admin login: ${DEFAULT_ADMIN_USER.email} / ${DEV_ADMIN_PASSWORD}`);
+        console.log(
+          IS_PRODUCTION
+            ? `  ℹ️  Admin ${DEFAULT_ADMIN_USER.email} has no password yet: set one with "Forgot password"`
+            : `  ℹ️  Admin login: ${DEFAULT_ADMIN_USER.email} / ${DEV_ADMIN_PASSWORD}`,
+        );
 
         // Create admin user with workspaceId and orgMemberId
         adminUser = await repositories.users.create({

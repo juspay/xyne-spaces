@@ -1,8 +1,9 @@
 import { AccessType } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { type AnyRouteContract, api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
-import { group, implement, type GroupDefaults } from '@/framework/api';
+import { clawWorkflowCaller } from '@/api/workflows-v2/claw.access';
+import { type GroupDefaults, type RoutesTree, group, implement } from '@/framework/api';
 import { analyticsWorkspace, resourceAccess, routeAcl, workspaceAdmin } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
@@ -349,26 +350,19 @@ import {
   instagramOAuthCallback,
   instagramOAuthStart,
   installAppHandler,
-  internalAutodraftCallback,
   internalClawCanvasKey,
   internalConversationAccess,
-  internalAutomationClawCallback,
-  internalCallAiClawCallback,
   internalBrainBuildEnded,
   internalBrainRetryGivenUp,
   internalClawUserProfile,
   internalDeadTransitKeyOwners,
   internalTransitKeyOwnerInWorkspace,
-  internalDeskCanvasCallback,
-  internalDeskReportCallback,
   internalSdlcAgentRegistered,
   internalSdlcHubKnowledge,
   internalSdlcHubSkill,
   internalSdlcRepositoryContext,
   internalTransitProxyClientManifest,
   internalTransitProxyVerifyToken,
-  internalTwinReplyDraft,
-  internalWorkflowClawCallback,
   invitationController,
   inviteUsers,
   issueWebhook,
@@ -432,7 +426,6 @@ import {
   markAllRead,
   markRead,
   me,
-  meetCallback,
   meetTranscripts,
   memberCounts,
   memoryCleanupAll,
@@ -849,20 +842,24 @@ import {
   deleteTriggerDraft,
   deleteWorkflow,
   deleteWorkflowFolder,
+  deleteWorkflowTemplate,
   getWorkflow,
   getWorkflowFolder,
   listMyTriggerDrafts,
   listPendingWorkflows,
   listTriggerDrafts,
   listWorkflowFolders,
+  listWorkflowTemplates,
   listWorkflows,
   moveWorkflowsBatch,
   rejectWorkflow,
   runTriggerDraft,
+  saveWorkflowTemplate,
   triggerWorkflowManually,
   updateTriggerDraft,
   updateWorkflow,
   updateWorkflowFolder,
+  useWorkflowTemplate,
   validateWorkflow,
   workflowCapabilities,
   workflowCounts,
@@ -913,6 +910,31 @@ import {
   workflowsWebhookHandshake,
   workflowsWebhookReceive,
 } from './controllers';
+
+/** A controller per contract of `T`, whichever route each was made for. */
+type TwinControllers<T> = { [K in keyof T]: T[K] extends AnyRouteContract ? { readonly kind: 'CONTROLLER'; readonly contract: AnyRouteContract } : TwinControllers<T[K]> };
+
+/**
+ * The workflow controllers at their Claw twins (`/workflows-v2/claw/...`, packages/spec): the same
+ * handler and options, bound to the twin contract, which is the route's own at another path. The
+ * twins carry no types, so that is checked here, once at startup: same method, same schemas.
+ */
+function clawTwins<T extends object>(contracts: T, controllers: TwinControllers<T>): RoutesTree<T> {
+  const out: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(contracts)) {
+    const twin = (controllers as Record<string, unknown>)[name];
+    if ((entry as { kind?: string }).kind !== 'ROUTE') {
+      out[name] = clawTwins(entry as object, twin as never);
+      continue;
+    }
+    const [contract, own] = [entry as AnyRouteContract, (twin as { contract: AnyRouteContract }).contract];
+    if (contract.method !== own.method || !contract.path.endsWith(own.path.replace('/workflows-v2', '')) || contract.response !== own.response || contract.body !== own.body) {
+      throw new Error(`[api] ${contract.key}: its controller was made for ${own.key}, not for its twin`);
+    }
+    out[name] = { ...(twin as object), contract };
+  }
+  return out as RoutesTree<T>;
+}
 
 /**
  * The Claw app routes (`claw` under each area, an `app` login) name no one record, until a route
@@ -1597,7 +1619,8 @@ export const routes = implement(api, {
     logout: testAuthController.testLogout,
     channelParticipants: testFixturesController.addChannelParticipants,
   }),
-  sdk: group({ enabled: () => config.sdk.enabled }, {
+  // Disabled (SDK): off whatever SDK_API_ENABLED says. To turn it back on: enabled: () => config.sdk.enabled
+  sdk: group({ enabled: () => false }, {
     authSso: {
       consent,
       status: status_sdk,
@@ -1610,13 +1633,14 @@ export const routes = implement(api, {
     health: sdkHealth,
     version: sdkVersion,
   }),
-  // Not behind the SDK flag: an old client gets the upgrade message whether or not the SDK API is on.
-  sdkRetired: {
+  // Disabled (SDK): the upgrade message points to v3, which is off too. When on, it is not behind the SDK flag:
+  // an old client gets the upgrade message whether or not the SDK API is on.
+  sdkRetired: group({ enabled: () => false }, {
     v1Query: sdkRetiredV1Query,
     v1Mutate: sdkRetiredV1Mutate,
     v2Query: sdkRetiredV2Query,
     v2Mutate: sdkRetiredV2Mutate,
-  },
+  }),
   auth: {
     login: authV2Controller.initiateLogin,
     exchange: authV2Controller.handleCallback,
@@ -2003,7 +2027,7 @@ export const routes = implement(api, {
     canvas: { fromThread: canvasFromThread },
   },
   meet: {
-    callback: meetCallback,
+    // callback: meetCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
   },
   conversations: {
     claw: group(clawApp, {
@@ -2211,15 +2235,15 @@ export const routes = implement(api, {
       verifyToken: internalTransitProxyVerifyToken,
       clientManifest: internalTransitProxyClientManifest,
     },
-    twinReplyDraft: internalTwinReplyDraft,
+    // twinReplyDraft: internalTwinReplyDraft, DISABLED (go-live fa30d7-10): re-enable with its contract.
     clawCanvasKey: internalClawCanvasKey,
     conversationAccess: internalConversationAccess,
-    autodraftCallback: internalAutodraftCallback,
-    deskReportCallback: internalDeskReportCallback,
-    deskCanvasCallback: internalDeskCanvasCallback,
-    automationClawCallback: internalAutomationClawCallback,
-    workflowClawCallback: internalWorkflowClawCallback,
-    callAiClawCallback: internalCallAiClawCallback,
+    // autodraftCallback: internalAutodraftCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskReportCallback: internalDeskReportCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskCanvasCallback: internalDeskCanvasCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // automationClawCallback: internalAutomationClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // workflowClawCallback: internalWorkflowClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // callAiClawCallback: internalCallAiClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
     brainBuildEnded: internalBrainBuildEnded,
     brainRetryGivenUp: internalBrainRetryGivenUp,
     clawUserProfile: internalClawUserProfile,
@@ -2244,6 +2268,44 @@ export const routes = implement(api, {
     shareCollections: clawAgentShareCollections,
   },
   workflowsV2: {
+    claw: group<typeof api.workflowsV2.claw>({ checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
+      workflows: {
+        list: listWorkflows,
+        counts: workflowCounts,
+        validate: validateWorkflow,
+        get: getWorkflow,
+        create: createWorkflow,
+        update: updateWorkflow,
+        trigger: triggerWorkflowManually,
+        listFolders: listWorkflowFolders,
+        createFolder: createWorkflowFolder,
+        updateFolder: updateWorkflowFolder,
+      },
+      executions: {
+        listExecutions: workflowsV2ListExecutions,
+        getExecution: workflowsV2GetExecution,
+        rerunExecution: workflowsV2RerunExecution,
+        cancelExecution: workflowsV2CancelExecution,
+        converse: workflowsV2Converse,
+      },
+      analytics: {
+        summary: workflowsAnalyticsSummary,
+        approvals: workflowsAnalyticsApprovals,
+        topErrors: workflowsAnalyticsTopErrors,
+        conversations: workflowsAnalyticsConversations,
+      },
+      schema: {
+        credentials: workflowsSchemaCredentials,
+        triggers: workflowsSchemaTriggers,
+        steps: workflowsSchemaSteps,
+        trigger: workflowsSchemaTrigger,
+        step: workflowsSchemaStep,
+        options: workflowsSchemaFieldOptions,
+        operators: workflowsSchemaOperators,
+        availableContext: workflowsSchemaAvailableContext,
+      },
+      credentials: { list: workflowsCredentialsList, create: workflowsCredentialsCreate },
+    })),
     workflows: {
       list: listWorkflows,
       pending: listPendingWorkflows,
@@ -2272,6 +2334,10 @@ export const routes = implement(api, {
       updateFolder: updateWorkflowFolder,
       deleteFolder: deleteWorkflowFolder,
       moveBatch: moveWorkflowsBatch,
+      listTemplates: listWorkflowTemplates,
+      saveTemplate: saveWorkflowTemplate,
+      deleteTemplate: deleteWorkflowTemplate,
+      useTemplate: useWorkflowTemplate,
     },
     executions: {
       uploadFiles: workflowsV2UploadFiles,

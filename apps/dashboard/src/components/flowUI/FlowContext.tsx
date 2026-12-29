@@ -23,6 +23,7 @@ export interface FlowContextValue {
   /** true when rendered inside the action-response popup */
   compact: boolean;
   updateFieldValue: (name: string, value: unknown) => void;
+  setComponentLoading: (componentId: string, loading: boolean) => void;
   validateField: (name: string, value: unknown) => string | null;
   validateAllFields: () => boolean;
   /** Resolves false when the action failed — the caller keeps whatever UI it

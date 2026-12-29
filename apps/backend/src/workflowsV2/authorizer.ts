@@ -4,6 +4,7 @@ import {
   CREDENTIAL_ACTIONS,
   EXECUTION_ACTIONS,
   FOLDER_ACTIONS,
+  TEMPLATE_ACTIONS,
   WORKFLOW_ACTIONS,
 } from '@xyne/workflow-sdk';
 import { AccessType } from '@xyne/shared';
@@ -68,7 +69,7 @@ type Facts = {
   gateRoles: ReadonlyMap<string, string>;
   /** The workflows the caller is a step approver on, any step. */
   approverOf: ReadonlySet<string>;
-  /** WORKFLOWS ADMIN (workspace owners and admins): may approve a workflow for go-live, and manages every credential. */
+  /** WORKFLOWS ADMIN (workspace owners and admins): may approve a workflow for go-live, and manages every credential and template. */
   isWorkflowsAdmin: boolean;
 };
 
@@ -82,6 +83,7 @@ type Facts = {
  *   one, a viewer (or anyone, when it is public) may only use it, and someone with neither cannot
  *   see it. Workspace admins (WORKFLOWS ADMIN) manage every credential, as in xyne-search. A run
  *   resolves its credentials as its workflow, not as a person, so this never stops a run.
+ * - Templates: whoever made one, and workspace admins, may replace or delete it.
  * - Step approvers (as xyne-search): someone named on a "Wait for human" step may answer it, and
  *   read the run it parks, without a role on the workflow (stepAssignees.ts).
  * - App bot users: the workspace-wide answer they always had. Their routes are gated by the app
@@ -149,7 +151,10 @@ export class XyneWorkflowAuthorizer implements WorkflowAuthorizer<XyneCtx, XyneF
     const needsCaller = refs.some((ref) => ref.type !== 'root');
     const gateWorkflowIds = dedupeIds(runWorkflowIds);
     const needsAdmin = refs.some(
-      (ref) => ref.type === 'root' || ref.type === 'workflow' || ref.type === 'credential'
+      (ref) => ref.type === 'root' ||
+        ref.type === 'workflow' ||
+        ref.type === 'credential' ||
+        ref.type === 'template'
     );
     const [workspaceOf, workflowPublic, roles, isAppBot, gateRows, isWorkflowsAdmin] =
       await Promise.all([
@@ -220,6 +225,13 @@ export class XyneWorkflowAuthorizer implements WorkflowAuthorizer<XyneCtx, XyneF
           attrs?.isPublic
         );
         return credentialActionsFor(role);
+      }
+
+      case 'template': {
+        const attrs = attrsOf(ref.record.attributes);
+        if (!this.sameWorkspace(ctx, attrs)) return DENIED;
+        const isAuthor = attrs?.createdByUserId === ctx.userId;
+        return isAuthor || facts.isWorkflowsAdmin ? TEMPLATE_ACTIONS : ['template:read'];
       }
 
       case 'execution': {

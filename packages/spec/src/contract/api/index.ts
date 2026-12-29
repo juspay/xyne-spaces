@@ -661,6 +661,8 @@ export const auth = defineAuth(api, {
   // @xyne/workflow-sdk's routes: the dashboard's session, except the providers' webhooks (no login;
   // the package checks each webhook's own signature over the raw body).
   workflowsV2: {
+    // Claw's tools: its user door, or a Claw agent's own token (the controllers' access check refuses any other app).
+    claw: 'app',
     workflows: 'session',
     executions: 'session',
     analytics: 'session',
@@ -698,15 +700,15 @@ export const auth = defineAuth(api, {
     },
     // The controllers' access checks: claw-auth's service assertion (clawService), or the encryption
     // service's (encryptionService) for the transit key routes.
-    twinReplyDraft: 'public',
+    // twinReplyDraft: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     clawCanvasKey: 'public',
     conversationAccess: 'public',
-    autodraftCallback: 'public',
-    deskReportCallback: 'public',
-    deskCanvasCallback: 'public',
-    automationClawCallback: 'public',
-    workflowClawCallback: 'public',
-    callAiClawCallback: 'public',
+    // autodraftCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskReportCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskCanvasCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // automationClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // workflowClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // callAiClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     brainBuildEnded: 'public',
     brainRetryGivenUp: 'public',
     clawUserProfile: 'public',

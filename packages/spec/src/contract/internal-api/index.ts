@@ -23,8 +23,8 @@ export const internalApi = route('/internal', {
 /** The login every internal route needs (no session logins here: these are services). */
 export const internalAuth = defineAuth(internalApi, {
   transcriptionAgent: 'transcription-agent',
-  orgMembers: 'internal-service',
-  auth: 'internal-service',
+  orgMembers: 'mtls-service',
+  auth: 'mtls-service',
   ysweet: 'ysweet-token',
   // Checks the Claw key header itself; the answer is encrypted to that key.
   claw: { clientManifest: 'public' },

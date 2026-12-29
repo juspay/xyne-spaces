@@ -350,10 +350,10 @@ export class AttachmentController {
 
       logger.info(`Streaming attachment ${attachmentId} from path: ${filePath}`);
 
-      const buffer = await service.getFileBuffer(filePath);
+      // Streamed, never held whole in the API process (an attachment can be 1 GB).
+      const body = (await service.createReadStream(filePath)) as Readable;
 
       // Set response headers (safe disposition/type to prevent stored XSS)
-      reply.header('Content-Length', String(buffer.length));
       setSafeDownloadHeaders(reply, {
         mimetype: attachment.mimetype,
         filename: nameFacts.downloadName,
@@ -361,8 +361,7 @@ export class AttachmentController {
 
       setAttachmentCacheHeaders(reply, attachment);
 
-      // Send the file
-      return file(buffer);
+      return file(body);
 
     } catch (error) {
       if (error instanceof ContractError) throw error;

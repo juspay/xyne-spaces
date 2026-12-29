@@ -112,10 +112,11 @@ export async function channelOptions(q: OptionsQuery): Promise<FieldOptionsPage>
       { participants: { some: { userId: q.callerUserId } } },
     ],
   };
-  const select = { id: true, name: true, visibility: true };
-  const label = (r: { id: string; name: string; visibility: string }): FieldOption => ({
+  const select = { id: true, name: true, description: true, visibility: true };
+  const label = (r: { id: string; name: string; description: string | null; visibility: string }): FieldOption => ({
     value: r.id,
     label: r.name,
+    ...(r.description ? { description: r.description } : {}),
     ...(r.visibility === 'PRIVATE' ? { hint: 'private' } : {}),
     icon: 'hash',
   });
@@ -154,6 +155,33 @@ export async function boardOptions(q: OptionsQuery): Promise<FieldOptionsPage> {
     return { items: rows.map(label) };
   }
   const rows = await db.board.findMany({
+    where: {
+      AND: [{ workspaceId: q.workspaceId }, nameLike(q.search), after(q.cursor)],
+    },
+    select,
+    orderBy: BY_NAME,
+    take: PAGE + 1,
+  });
+  return page(rows, label);
+}
+
+export async function projectOptions(q: OptionsQuery): Promise<FieldOptionsPage> {
+  const select = { id: true, name: true };
+  const label = (r: { id: string; name: string }): FieldOption => ({
+    value: r.id,
+    label: r.name,
+    icon: 'folder',
+  });
+
+  if (q.values?.length) {
+    const rows = await db.project.findMany({
+      where: { workspaceId: q.workspaceId, id: { in: [...q.values] } },
+      select,
+      orderBy: BY_NAME,
+    });
+    return { items: rows.map(label) };
+  }
+  const rows = await db.project.findMany({
     where: {
       AND: [{ workspaceId: q.workspaceId }, nameLike(q.search), after(q.cursor)],
     },

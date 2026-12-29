@@ -246,7 +246,7 @@ export class AuthMiddleware {
     const tokenPreview = token ? `${token.slice(0, 8)}...${token.slice(-6)}` : 'claw-session';
     const payload = claims;
     try {
-      if (payload.sid && (await authSessionService.isSessionRevoked(payload.sid))) {
+      if (payload.sid && (await authSessionService.isSessionRevoked(payload.sid, payload))) {
         logger.warn(`${logPrefix} Token belongs to a logged-out session`, { tokenPreview, sid: payload.sid });
         this.reject(res, 'SESSION_REVOKED', 'Session has been logged out');
         return;

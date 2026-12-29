@@ -383,6 +383,8 @@ export type AuthData = {
   role: string;
   orgRole: string;
   memberId: string;
+  /** auth_sessions.id the token was minted under, when it has one. */
+  sid?: string | undefined;
 };
 
 export type ParticipantOperationType =

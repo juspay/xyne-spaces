@@ -7,6 +7,26 @@
 @layer workflow-ui;
 @import "@xyne/workflow-ui/styles.css" layer(workflow-ui);
 
+@layer workflow-ui {
+  :where([data-workflow-ui]) button {
+    background-color: transparent;
+  }
+}
+
+@layer base {
+  [data-workflow-ui] button {
+    background-color: revert-layer;
+  }
+
+  [data-workflow-ui] :is(button, input, textarea) {
+    border-radius: revert-layer;
+  }
+
+  [data-workflow-ui] button > * {
+    padding: revert-layer;
+  }
+}
+
 @layer components {
   /**
  * Theme bridge for @xyne/workflow-ui.

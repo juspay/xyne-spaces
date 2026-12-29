@@ -1085,9 +1085,7 @@ export function SdlcFolderPage(props: {
   // What each page-holding tab is on: its title, icon and loading, for the strip.
   const embeddedPages = useEmbeddedPages();
   /**
-   * Where the original browsing tab opens when it has no page of its own: the tab
-   * Xyne AI asks for (requestSdlcBrowser, `browse=1`), which must hold a live page
-   * the moment it opens for the agent to drive — not the start page new tabs show.
+   * Where the original browsing tab (`browse=1`) opens when it has no page of its own.
    */
   const homePage = useUserPreference('sdlcBrowserHomePage');
   /**
@@ -2309,7 +2307,7 @@ function TabContent(props: {
 }
 
 /**
- * Where a folder's browser opens for Xyne AI, kept per person on this device: shown
+ * Where a folder's browser opens, kept per person on this device: shown
  * as its site, changed in place.
  */
 function HomePageSetting(props: {
@@ -2410,9 +2408,7 @@ function HomePageSetting(props: {
         role={invalid ? 'alert' : undefined}
         className={cn('text-[11.5px]', invalid ? 'text-destructive' : 'text-muted-foreground')}
       >
-        {invalid
-          ? 'Enter a web address, like google.com.'
-          : 'Where the browser opens when Xyne AI browses for you.'}
+        {invalid ? 'Enter a web address, like google.com.' : 'Where a new browsing tab opens.'}
       </p>
     </form>
   );

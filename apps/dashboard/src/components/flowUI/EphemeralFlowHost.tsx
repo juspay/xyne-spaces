@@ -10,8 +10,8 @@ import {
 } from '@/hooks/useEphemeralMessages';
 
 /**
- * Channel currently on screen, read from the URL (`/chat/<section>/<channelId>`)
- * the same way useRouteContext parses it.
+ * Channel currently on screen, read from the URL: `/chat/<section>/<channelId>`, the same way
+ * useRouteContext parses it, or `/sdlc/<channelId>` for an SDLC workspace, which is a channel too.
  *
  * Taken from the route rather than from a channel component because this host is
  * mounted once for the session: ConversationPanelV2 renders in the search side
@@ -22,6 +22,8 @@ function useActiveChannelId(): string | undefined {
   const { pathname } = useLocation();
   return useMemo(() => {
     const segments = pathname.split('/');
+    const sdlcIndex = segments.indexOf('sdlc');
+    if (sdlcIndex !== -1) return segments[sdlcIndex + 1] || undefined;
     const chatIndex = segments.indexOf('chat');
     if (chatIndex === -1) return undefined;
     return segments[chatIndex + 2] || undefined;
@@ -76,11 +78,13 @@ export const EphemeralFlowHost: React.FC = () => {
           compact
         />
       ) : (
-        <RenderMessageWithHTML
-          message={current.content}
-          messageId={current.messageId}
-          conversationId={current.conversationId}
-        />
+        <div className='max-h-[calc(85vh-2rem)] overflow-y-auto'>
+          <RenderMessageWithHTML
+            message={current.content}
+            messageId={current.messageId}
+            conversationId={current.conversationId}
+          />
+        </div>
       )}
     </Dialog>
   );

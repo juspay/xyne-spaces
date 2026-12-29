@@ -190,7 +190,7 @@ export interface UpdateCallInput {
   roomLink?: string;
   metadata?: any;
   aiSummary?: string;
-  title?: string;
+  title?: string | UnreadableString;
   transcript?: string | null;
   startedAt?: Date;
   recordingUrl?: string | null;
@@ -218,7 +218,7 @@ export interface CallAdminListFilters {
 export interface CreateCallWithParticipantsInput {
   callId: string;
   externalId: string;
-  title: string;
+  title: string | UnreadableString;
   createdByUserId: string;
   workspaceId?: string; // denormalized tenant key (background callers thread it in — no request-scoped stamp)
   channelId: string; // required for CHANNEL/CONVERSATION origin
@@ -1777,7 +1777,7 @@ export class CallRepository {
 
   async updateScheduledCall(params: {
     callId: string;
-    title?: string;
+    title?: UnreadableString;
     startsAt?: Date;
     endsAt?: Date;
     channelId?: string;

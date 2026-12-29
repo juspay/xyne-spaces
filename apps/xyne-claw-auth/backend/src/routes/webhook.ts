@@ -2275,6 +2275,7 @@ async function handleAutomationWebhookAs(
     allowWriteInReadOnlyJob?: boolean;
     executionProfile?: "sdlc";
     sdlcContext?: Record<string, unknown>;
+    attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
     /** "agent": the run is the agent's own, no person in it (POST /automation, lib/agent-owned-run.ts). */
     runAs?: "agent";
     /** Spaces' note for the run, which the data plane checks. */
@@ -2687,6 +2688,7 @@ async function handleAutomationWebhookAs(
         ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
         ...(providerOrder.length > 1 ? { providerOrder } : {}),
         ...(context ? { context } : {}),
+        ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
         // The agent's own run gets its own conversation: the Spaces thread's history is the
         // people's who mentioned the agent there, sealed for them.
         conversationId: runConversationId,
@@ -2770,6 +2772,7 @@ async function handleAutomationWebhookAs(
       // retried run silently downgrades to the platform default.
       ...(providerParent ? { provider: providerParent } : {}),
       ...(context ? { context } : {}),
+      ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     };
     const recoveryCtx: RecoverySessionContext = {
       mentionedUserId: automationBotUserId,

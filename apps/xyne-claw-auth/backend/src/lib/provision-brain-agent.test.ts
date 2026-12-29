@@ -1,30 +1,48 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({ agent: null as null | Record<string, unknown>, writes: 0, attached: { skills: 0, tools: 0, shares: 0, collections: 0, mcpConnections: 0 } as Record<string, number> }));
+const plane = vi.hoisted(() => ({ text: "", version: 0, active: 0, refuse: "" }));
 vi.mock("../config.js", () => ({ CONFIG: { brainIngestEnabled: true } }));
 vi.mock("../db.js", () => ({
   prisma: {
-    $transaction: async (writes: Promise<unknown>[]) => Promise.all(writes),
-    // What someone attached to the agent, by relation.
-    ...Object.fromEntries(
-      ([["agentSkill", "skills"], ["agentTool", "tools"], ["agentShare", "shares"], ["agentCollection", "collections"], ["agentMcpConnection", "mcpConnections"]] as const).map(([table, relation]) => [
-        table,
-        { deleteMany: async () => void (db.attached[relation] = 0) },
-      ]),
-    ),
     agent: {
-      findUnique: async () => db.agent && { ownerUserId: null, ...db.agent, _count: db.attached },
+      findUnique: async () => db.agent && { id: "agent-1", ownerUserId: null, ...db.agent, _count: db.attached },
       create: async ({ data }: { data: Record<string, unknown> }) => {
+        // The real client refuses a prompt that isn't a marker (db.ts guardSealedColumns).
+        if (data["systemPrompt"] !== "") throw new Error("Agent.systemPrompt holds only markers");
         db.writes++;
         db.agent = data;
+        return { id: "agent-1" };
       },
       update: async ({ data }: { data: Record<string, unknown> }) => {
+        if ("systemPrompt" in data) throw new Error("Agent.systemPrompt holds only markers");
         db.writes++;
+        for (const relation of Object.keys(db.attached)) {
+          if (relation in data) db.attached[relation] = 0;
+          delete data[relation];
+        }
         db.agent = { ...db.agent, ...data };
       },
+      delete: async () => void (db.agent = null),
     },
   },
 }));
+// The data plane: the stored prompt and its version.
+vi.mock("./data-plane.js", () => ({
+  TEXT_AGENT: "agent",
+  copyStoredText: async () => undefined,
+  isPersonsText: (err: unknown) => err instanceof Error && err.message === "text-needs-signature",
+  storeText: async (_actor: unknown, _kind: string, _row: unknown, source: { plain: string }) => {
+    if (plane.refuse) throw new Error(plane.refuse);
+    const changed = plane.text !== source.plain;
+    if (changed) Object.assign(plane, { text: source.plain, version: plane.version + 1 });
+    return { changed, version: plane.version, marker: "marker", versionMarker: `marker@${plane.version}` };
+  },
+}));
+vi.mock("../repositories/index.js", () => ({
+  agentRepository: { createAndActivatePromptVersion: async ({ put }: { put: { version: number } }) => void (plane.active = put.version) },
+}));
+vi.mock("./users-jit.js", () => ({ getDefaultOrgId: async () => null }));
 
 import { brainBuilderAgentDefinition } from "xyne-claw-shared/brain-builder";
 import { ensureBrainBuilderAgent } from "./provision-org-agents.js";
@@ -35,6 +53,7 @@ const code = brainBuilderAgentDefinition();
 describe("the Brain agent is kept in step with the code, but not its model settings", () => {
   beforeEach(async () => {
     db.agent = null;
+    Object.assign(plane, { text: "", version: 0, active: 0, refuse: "" });
     await ensureBrainBuilderAgent("org-1");
     db.writes = 0;
   });
@@ -49,9 +68,9 @@ describe("the Brain agent is kept in step with the code, but not its model setti
     db.agent!["config"] = { ...config(), modelSettings: { model: "kimi-k3", maxTokens: 30_000 }, providerOrder: ["claude"] };
     await ensureBrainBuilderAgent("org-1");
     expect(db.writes).toBe(0);
-    db.agent!["systemPrompt"] = "older instructions";
+    plane.text = "older instructions";
     await ensureBrainBuilderAgent("org-1");
-    expect(db.agent!["systemPrompt"]).toBe(code.systemPrompt);
+    expect(plane).toMatchObject({ text: code.systemPrompt, version: 2, active: 2 });
     expect(config()).toMatchObject({ modelSettings: { model: "kimi-k3", maxTokens: 30_000 }, providerOrder: ["claude"] });
   });
 
@@ -59,14 +78,28 @@ describe("the Brain agent is kept in step with the code, but not its model setti
     Object.assign(db.agent!, { ownerUserId: "someone", scope: "personal" });
     db.attached = { ...db.attached, skills: 2, shares: 1 };
     await ensureBrainBuilderAgent("org-1");
-    expect(db.agent).toMatchObject({ ownerUserId: null, scope: code.scope, systemPrompt: code.systemPrompt });
+    expect(db.agent).toMatchObject({ ownerUserId: null, scope: code.scope });
+    expect(plane.text).toBe(code.systemPrompt);
     expect(Object.values(db.attached)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("switches off an agent under its name whose prompt a person signed", async () => {
+    plane.refuse = "text-needs-signature";
+    await expect(ensureBrainBuilderAgent("org-1")).rejects.toThrow("text-needs-signature");
+    expect(db.agent).toMatchObject({ enabled: false });
+  });
+
+  it("leaves no agent behind when its prompt could not be stored", async () => {
+    db.agent = null;
+    plane.refuse = "data plane is down";
+    await expect(ensureBrainBuilderAgent("org-1")).rejects.toThrow("data plane is down");
+    expect(db.agent).toBeNull();
   });
 
   it("keeps every setting the Provider card saves", async () => {
     const chosen = { providerAlwaysOn: false, providerFallbackToSpaces: false, automationProvider: "platform", fastModeProfile: { providers: "custom", providerOrder: ["claude"] } };
     db.agent!["config"] = { ...config(), ...chosen };
-    db.agent!["systemPrompt"] = "older instructions";
+    plane.text = "older instructions";
     await ensureBrainBuilderAgent("org-1");
     expect(config()).toMatchObject(chosen);
   });

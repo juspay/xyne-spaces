@@ -25,11 +25,7 @@ import { CodexCliAdapter } from './adapters/codexCli';
 import type { HarnessAdapter } from './adapters/types';
 import { localHarnessRunDir, localHarnessWorkspaceDir, sanitizeRunDirName } from './paths';
 import { containerSandbox } from './containerSandbox';
-import { isWorkspacePageTool, workspaceBrowserBridge } from './workspaceBrowser';
-import { isAppControlTool } from './appControl';
-import { SurfaceCallWatcher } from './surfaceCalls';
 import { callLocalSessionTool, isLocalSessionTool } from './sessionTools';
-import { localFileServer } from './localFileServer';
 import {
   DELIVER_MAX_BYTES,
   DELIVER_MAX_FILES,
@@ -37,12 +33,9 @@ import {
   buildConnectedToolsSection,
   CONTAINER_TOOLS,
   isJobsPath,
-  SANDBOX_TOOL_OPEN_FILE,
-  SERVER_OPEN_URL_TOOL,
   buildSandboxPrompt,
   deliverMimeType,
   resolveInRunDir,
-  sandboxFileUrl,
 } from './sandbox';
 import {
   WORKSPACE_LIST_LIMIT,
@@ -104,18 +97,12 @@ interface PersistedState {
   deviceTokenPlain?: string;
   enabledProviders?: LocalHarnessProvider[];
   localWorkspaces?: LocalWorkspaceEntry[];
-  computerConnected?: boolean;
 }
 
 export class LocalHarnessBridge {
   private readonly store = new Store<PersistedState>({ name: 'local-harness' });
   private installations: LocalHarnessInstallation[] = [];
-  private polling = false;
-  private readonly surfaceWatcher = new SurfaceCallWatcher(
-    () => this.baseUrl(),
-    () => this.deviceToken(),
-  );
-  private stopped = true;
+  private polling = false;  private stopped = true;
   private lastError: string | null = null;
   private readonly active = new Map<string, ActiveRunState>();
 
@@ -249,38 +236,7 @@ export class LocalHarnessBridge {
       lastError: this.lastError,
       activeRuns: this.active.size,
       containerRuntime: await containerSandbox.probe(),
-      computerConnected: this.isComputerConnected(),
     };
-  }
-
-  private isComputerConnected(): boolean {
-    return this.store.get('computerConnected') === true && !!this.deviceToken();
-  }
-
-  async connectComputer(cookieHeader: string): Promise<LocalHarnessStatus> {
-    await this.refreshInstallations();
-    if (!this.deviceToken()) {
-      await this.registerDevice(cookieHeader);
-    } else {
-      try {
-        await this.syncInstallations();
-      } catch (err) {
-        if (!(err instanceof StaleDevicePairingError)) throw err;
-        log.warn('[LocalHarness] stored device token is unknown to the server — re-pairing this computer');
-        this.clearPairing();
-        await this.registerDevice(cookieHeader);
-      }
-    }
-    this.store.set('computerConnected', true);
-    this.lastError = null;
-    log.info('[LocalHarness] computer connected');
-    this.start();
-    return this.status();
-  }
-
-  async disconnectComputer(cookieHeader: string): Promise<LocalHarnessStatus> {
-    this.store.set('computerConnected', false);
-    return this.disconnect(cookieHeader);
   }
 
   private async registerDevice(cookieHeader: string): Promise<void> {
@@ -358,10 +314,6 @@ export class LocalHarnessBridge {
     this.setEnabledProviders(next);
 
     if (next.size === 0) {
-      if (this.isComputerConnected()) {
-        log.info(`[LocalHarness] ${provider} disconnected; computer stays connected for browser calls`);
-        return this.status();
-      }
       return this.disconnect(cookieHeader);
     }
 
@@ -412,12 +364,6 @@ export class LocalHarnessBridge {
   }
 
   async disconnect(cookieHeader: string): Promise<LocalHarnessStatus> {
-    if (this.isComputerConnected()) {
-      this.store.set('enabledProviders', []);
-      this.installations = this.installations.map((i) => ({ ...i, enabled: false }));
-      log.info('[LocalHarness] harness disconnected; computer stays connected for browser calls');
-      return this.status();
-    }
     const deviceId = this.store.get('deviceId');
     this.stop();
     if (deviceId) {
@@ -436,20 +382,17 @@ export class LocalHarnessBridge {
     if (!this.deviceToken()) return;
     if (this.stopped) {
       this.stopped = false;
-      this.surfaceWatcher.start();
     }
     if (this.enabledProviders().size > 0) void this.pollLoop();
   }
 
   stop(): void {
     this.stopped = true;
-    this.surfaceWatcher.stop();
     for (const run of this.active.values()) {
       if (run.interrupt.timer) clearTimeout(run.interrupt.timer);
       run.controller.abort();
     }
     this.active.clear();
-    localFileServer.stop();
     void containerSandbox.shutdown();
   }
 
@@ -611,9 +554,6 @@ export class LocalHarnessBridge {
           tools: prefetched,
           sandboxed: !!sandbox,
         };
-        await localFileServer.start(localHarnessWorkspaceDir()).catch((err) => {
-          log.warn('[LocalHarness] local file server failed to start:', err);
-        });
       }
 
       const attachmentPaths = await this.downloadAttachments(envelope, token, workspaceDir);
@@ -628,8 +568,8 @@ export class LocalHarnessBridge {
       systemPrompt = `${systemPrompt}\n\n${buildConnectedToolsSection(prefetched)}`;
       if (localTools.length) {
         systemPrompt +=
-          `\n\nWorkspace tools: the user is on the Xyne desktop app and can see a workspace panel beside this chat. ` +
-          `These tools act on that panel, so call them instead of saying you cannot: ` +
+          `\n\nWorkspace tools: the user is on the Xyne desktop app. ` +
+          `Call these instead of saying you cannot: ` +
           localTools.map((tool) => `${tool.name} (${tool.description.split('. ')[0]})`).join('; ') +
           '.';
       }
@@ -901,26 +841,17 @@ export class LocalHarnessBridge {
       return { ok: true, content: INTERRUPT_TOOL_MESSAGE };
     }
 
-    if (spec.local === true && (spec.toolName === SANDBOX_TOOL_OPEN_FILE || spec.toolName === SANDBOX_TOOL_DELIVER)) {
+    if (spec.local === true && spec.toolName === SANDBOX_TOOL_DELIVER) {
       const sandbox = run?.sandbox;
       if (!sandbox) {
         return { ok: false, content: 'No local sandbox workspace is active for this run' };
       }
-      if (spec.toolName === SANDBOX_TOOL_OPEN_FILE && !sandbox.sandboxed) {
-        return { ok: false, content: 'page-open-file only works with the local sandbox' };
-      }
-      return spec.toolName === SANDBOX_TOOL_OPEN_FILE
-        ? this.openSandboxFile(runId, token, sandbox, args)
-        : this.deliverSandboxFiles(runId, token, sandbox, args);
+      return this.deliverSandboxFiles(runId, token, sandbox, args);
     }
     if (spec.local === true && CONTAINER_TOOLS.has(spec.toolName)) {
       const sandbox = run?.sandbox;
       if (!sandbox) return { ok: false, content: 'No container sandbox is active for this run' };
       return this.callContainerTool(sandbox, spec.toolName, args);
-    }
-    if (spec.local === true && (isWorkspacePageTool(spec.toolName) || isAppControlTool(spec.toolName))) {
-      // The run is named last: whose call it is never comes from the arguments.
-      return workspaceBrowserBridge.call(spec.toolName, { ...args, xyneRunId: runId });
     }
     if (spec.local === true && isLocalSessionTool(spec.toolName)) {
       return callLocalSessionTool(spec.toolName, args);
@@ -946,39 +877,6 @@ export class LocalHarnessBridge {
       content: body.data?.content ?? '',
       ...(body.data?.image ? { image: body.data.image } : {}),
     };
-  }
-
-  private async openSandboxFile(
-    runId: string,
-    token: string,
-    sandbox: { runDir: string; runDirName: string; tools: LocalHarnessToolSpec[] },
-    args: Record<string, unknown>,
-  ): Promise<{ ok: boolean; content: string; image?: { data: string; mimeType: string } }> {
-    const raw = typeof args['path'] === 'string' ? args['path'] : '';
-    const resolved = resolveInRunDir(sandbox.runDir, raw);
-    if (!resolved) return { ok: false, content: `Path is outside the run workspace: ${raw}` };
-
-    try {
-      const stat = await fsp.stat(resolved.path);
-      if (!stat.isFile()) throw new Error('not a file');
-    } catch {
-      return { ok: false, content: `File not found: ${raw}` };
-    }
-
-    const base = localFileServer.baseUrl() ?? (await localFileServer.start(localHarnessWorkspaceDir()).then(
-      () => localFileServer.baseUrl(),
-      () => null,
-    ));
-    if (!base) return { ok: false, content: 'The local preview server is not running' };
-
-    const openUrlSpec = sandbox.tools.find(
-      (tool) => tool.toolName === SERVER_OPEN_URL_TOOL && tool.local !== true,
-    ) ?? sandbox.tools.find((tool) => tool.toolName === SERVER_OPEN_URL_TOOL);
-    if (!openUrlSpec) return { ok: false, content: 'The open-url tool is not available for this run' };
-
-    const url = sandboxFileUrl(base, sandbox.runDirName, resolved.relative);
-    const title = resolved.relative.split('/').pop() ?? resolved.relative;
-    return this.callTool(runId, token, openUrlSpec, { url, title });
   }
 
   private async deliverSandboxFiles(

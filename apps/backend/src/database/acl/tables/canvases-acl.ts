@@ -2,7 +2,6 @@ import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getGuestAccessibleCanvasIds, isGuestContext } from './channel-access-helper'
 import { getUserGroupIds } from './user-group-helper'
-import { connectReachWhere } from '../../connectGroup'
 import type { Db } from '@/database/db';
 
 /**
@@ -28,6 +27,7 @@ export class CanvasesACL extends BaseQueryACL<
       )
 
       return {
+        workspaceId: this.ctx.workspaceId,
         id: { in: canvasIds },
       }
     }
@@ -49,12 +49,9 @@ export class CanvasesACL extends BaseQueryACL<
     if (userGroupIds.length) participantMatchers.push({ userGroupId: { in: userGroupIds } })
     if (channelIds.length) participantMatchers.push({ channelId: { in: channelIds } })
 
-    // Slack Connect: connectId → connect_group workspace truth; else workspaceId.
-    const reach = await connectReachWhere(this.prisma, this.ctx.workspaceId, 'canvases')
-
     return {
       AND: [
-        reach,
+        { workspaceId: this.ctx.workspaceId },
         {
           OR: [
             { createdBy: userId },
@@ -67,8 +64,7 @@ export class CanvasesACL extends BaseQueryACL<
   }
 
   async getMutateWhere(): Promise<Prisma.CanvasWhereInput> {
-    // Slack Connect: update/delete scope follows the same connect_group reach as reads.
-    return connectReachWhere(this.prisma, this.ctx.workspaceId, 'canvases', 'write')
+    return { workspaceId: this.ctx.workspaceId }
   }
 
   async canCreate(data: Prisma.CanvasUncheckedCreateInput): Promise<boolean> {

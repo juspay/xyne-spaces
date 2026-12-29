@@ -1,6 +1,6 @@
 import type { DbTag } from '@/database/db';
 import { ActivityClassification, AttachmentEntityType, CanvasRole, SDLC_TRACK_FLAT_RELATION, TagMethod } from '@xyne/shared';
-import { api, type RouteResponse } from '@xyne/spec';
+import { api, type RouteResponse, type UnreadableString } from '@xyne/spec';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { ContractError, controller } from '@/framework/api';
@@ -774,7 +774,7 @@ function sanitizeForLog(value: unknown): string {
 /** A created canvas, as POST /canvas/create answers it (201). */
 export type CreatedCanvas = {
   id: string;
-  title: string;
+  title: UnreadableString;
   url: string;
   visibility: 'PUBLIC' | 'PRIVATE';
   channelId: string | null;
@@ -796,7 +796,7 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
 
     // Unchecked fields, as the route has always read them. claw-auth sends no markdown: it writes the content itself, after this call.
     const { title, markdown, visibility, channelId, sdlcFolderId } = body as {
-      title: string;
+      title: UnreadableString;
       markdown?: unknown;
       visibility?: unknown;
       channelId?: string;
@@ -937,7 +937,10 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
 }
 
 /** POST /canvas/create: answers 201. */
-export const createCanvas = controller(api.canvas.create, async ({ body, user }, reply) => {
+export const createCanvas = controller(api.canvas.create, async ({ body, derived, user }, reply) => {
+  if (!derived?.fields.title || derived.fields.title.textIsEmpty) {
+    throw new ContractError(400, { error: 'Title is required and markdown must be a string' });
+  }
   const created = await createCanvasFromMarkdown(user, body);
   reply.status(201);
   return created;

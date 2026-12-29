@@ -14,8 +14,7 @@ export {
   type DeliveredArtifacts,
 } from './deliveredArtifacts';
 export { safeHttpUrl } from './safeHttpUrl';
-export { PageActionApproval } from './PageActionApproval';
-export { useWorkspacePageTools } from './useWorkspacePageTools';
+export { startArtifactStream } from './artifactStream';
 export {
   DesignStudioProvider,
   useDesignStudio,

@@ -49,8 +49,9 @@ const internalError = () => new ContractError(500, { error: 'Internal server err
  */
 export const createEmailTicket = controller(
   api.apps.ticket.createEmailTicket,
+  // It also mails the sender from the desk's mailbox, so it needs email:write as a reply does.
   {
-    checks: { permission: appPermission('tickets:write'), channel: botChannel({ allowDm: false }) },
+    checks: { permission: appPermission('tickets:write'), email: appPermission('email:write'), channel: botChannel({ allowDm: false }) },
     parent: { kind: 'channel', from: 'access.channel.channelId' },
   },
   async ({ body: requestBody, user }, reply) => {

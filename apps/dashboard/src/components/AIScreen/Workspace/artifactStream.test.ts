@@ -13,15 +13,9 @@ vi.mock('../../../services/XyneAI/XyneAIStreamManager', () => ({
   },
 }));
 
-vi.mock('./workspaceBrowserTools', () => ({
-  executePageTool: vi.fn(),
-  hasWorkspacePages: vi.fn(() => false),
-  subscribeToWorkspacePages: vi.fn(() => () => undefined),
-}));
+import { startArtifactStream, streamingRunIds, subscribeToArtifactChanges } from './artifactStream';
 
-import { startPagePanelCalls, streamingRunIds, subscribeToArtifactChanges } from './pagePanelCalls';
-
-describe('page panel calls', () => {
+describe('artifact stream', () => {
   it('serves only runs that are still streaming', () => {
     expect(streamingRunIds()).toEqual(['run-1']);
   });
@@ -43,10 +37,9 @@ describe('page panel calls', () => {
     const heard: Array<string | null> = [];
     const unsubscribe = subscribeToArtifactChanges(conversationId => heard.push(conversationId));
 
-    const stop = startPagePanelCalls();
+    const stop = startArtifactStream();
     await vi.waitFor(() => expect(heard).toEqual([null, 'conv-1']));
-    // No workspace page: the server is told there is no panel to drive.
-    expect(fetchMock.mock.calls[0]?.[0]).toContain('runIds=run-1&panel=0');
+    expect(fetchMock.mock.calls[0]?.[0]).toContain('/surface/artifacts/stream?runIds=run-1');
 
     stop();
     unsubscribe();

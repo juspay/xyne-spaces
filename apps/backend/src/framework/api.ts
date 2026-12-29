@@ -39,12 +39,11 @@ import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
 import { rateLimitStep, type RateLimitName } from '@/middleware/rateLimiters';
 import { authenticateSdk } from '@/middleware/sdkAuth';
-import { internalServiceAuth } from '@/middleware/internalServiceAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
-import { authenticateClawService } from '@/claw/serviceAuth';
+import { authenticateClawService, authenticateService } from '@/claw/serviceAuth';
 import { typedRouteGuestCallWorkspace, typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
@@ -188,8 +187,8 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   key the Claw callbacks use). Sets no user; a route that acts as one resolves it itself.
  * - `transcription-agent`: the Python transcription agent, `x-api-key` against
  *   TRANSCRIPTION_AGENT_API_KEY (verifyTranscriptionAgent).
- * - `internal-service`: `x-internal-service-secret` against INTERNAL_SERVICE_SECRET
- *   (internalServiceAuth).
+ * - `mtls-service`: the mTLS certificate service, its signed one-shot service assertion, as
+ *   `claw-service`.
  * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
  *   (verifySamCallback).
  * - `ysweet-token`: the y-sweet server, its signed service assertion
@@ -236,7 +235,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'slack-app': [slackAuthenticateApp as RequestHandler],
   's2s': [validateS2SKey as RequestHandler],
   'transcription-agent': [verifyTranscriptionAgent as RequestHandler],
-  'internal-service': [internalServiceAuth as RequestHandler],
+  'mtls-service': [authenticateService('xyne-mtls-auth') as RequestHandler],
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
@@ -260,7 +259,7 @@ const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
   public: 'public',
   s2s: 'none',
   'transcription-agent': 'none',
-  'internal-service': 'none',
+  'mtls-service': 'none',
   'sam-service': 'none',
   'ysweet-token': 'none',
   'claw-service': 'none',
@@ -1086,8 +1085,15 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
     operation: name,
     resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
+    serviceLogin: serviceLogin(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
+}
+
+/** The logins of other Xyne services: they hold no transit key, so their encrypted fields arrive as plaintext. */
+function serviceLogin(auth: MountAuth): boolean {
+  return auth === 's2s' || auth === 'transcription-agent' || auth === 'mtls-service' || auth === 'sam-service'
+    || auth === 'ysweet-token' || auth === 'claw-service' || auth === 'claw-session';
 }
 
 /** A Claw user route's door step: the route's transform-request, made before its login (clawUserLogin). */
@@ -1097,6 +1103,7 @@ function clawDoorStep(contract: AnyRouteContract, name: string | undefined) {
     operation: name,
     resolveWorkspaceId: loginWorkspace,
     transitProxyIngress: false,
+    serviceLogin: false,
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
 }

@@ -46,31 +46,27 @@ async function actAsDraftOwner(req: Request, res: Response, next: NextFunction):
   }
 }
 
-/** The draft shape Spaces forwards (mirrors its TwinReplyDraft). */
+/** The draft's ids Spaces forwards: its text stays in the pending row written when the draft was made. */
 interface ForwardedDraft {
   conversationId?: string;
   channelId?: string;
   action?: string;
-  message?: string;
   emoji?: string;
   destinationKind?: string;
   sourceMessageId?: string;
   mentionedUserId?: string;
   ownerUserId?: string;
   workspaceId?: string;
-  channelName?: string;
-  incomingTask?: string;
   agentSlug?: string;
 }
 
 twinDraftInternalRouter.post("/action", guard({ who: ["service:xyne-spaces"] }), actAsDraftOwner, async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as {
     action?: unknown;
-    editedMessage?: unknown;
+    edited?: unknown;
     draft?: ForwardedDraft;
   };
   const action = body.action;
-  const editedMessage = typeof body.editedMessage === "string" ? body.editedMessage : undefined;
   const draft = body.draft ?? {};
 
   if (action !== "approved" && action !== "decline") {
@@ -91,12 +87,9 @@ twinDraftInternalRouter.post("/action", guard({ who: ["service:xyne-spaces"] }),
     targetChannelId: draft.channelId,
     targetConversationId: draft.conversationId,
     sourceMessageId: draft.sourceMessageId,
-    messageContent: draft.message,
     deliveryAction: draft.action ?? "reply",
     deliveryEmoji: draft.emoji,
     destinationKind: draft.destinationKind,
-    channelName: draft.channelName,
-    incomingTask: draft.incomingTask,
     agentSlug: draft.agentSlug,
   };
 
@@ -104,9 +97,7 @@ twinDraftInternalRouter.post("/action", guard({ who: ["service:xyne-spaces"] }),
     void recordTwinApprovalOutcome(feedbackData, "declined");
   } else {
     const replied = twinDeliveryParts(feedbackData["deliveryAction"]).message;
-    const original = replied ? (draft.message ?? "").trim() : "";
-    const final = (replied && editedMessage?.trim()) || original;
-    void recordTwinApprovalOutcome(feedbackData, final === original ? "accepted" : "accepted_edited", final);
+    void recordTwinApprovalOutcome(feedbackData, replied && body.edited === true ? "accepted_edited" : "accepted");
   }
   log.info(`[twin-draft] ${action} by ${ownerId} (msg ${draft.sourceMessageId ?? "(none)"})`);
   res.json({ ok: true });

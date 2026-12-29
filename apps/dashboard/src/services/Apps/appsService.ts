@@ -1,3 +1,4 @@
+import type { EntityLinkScope } from '../../contexts/EntityLinkContext';
 import { apiInstance } from '../clients/apiClient';
 import { AppIncomingWebhookAction, CommandType, CommandAccessibility } from '@xyne/shared';
 
@@ -388,9 +389,18 @@ export class AppsService {
     commandName: string,
     conversationId?: string | null,
     text?: string,
+    draftFileIds?: string[],
+    discussionOwner?: EntityLinkScope,
   ): Promise<void> {
     await apiInstance.post(`/app-management/channel/${channelId}/command`, {
       commandName,
+      draftFileIds,
+      ...(discussionOwner && {
+        discussionOwner: {
+          sourceType: discussionOwner.sourceType,
+          sourceId: discussionOwner.sourceId,
+        },
+      }),
       commandType: CommandType.COMMAND,
       conversationId: conversationId ?? null,
       text: text ?? null,

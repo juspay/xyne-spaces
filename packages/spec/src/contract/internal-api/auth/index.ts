@@ -1,7 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
-// ─── Org-member login (/internal/auth): `x-internal-service-secret` login. ───────────────────
+// ─── Org-member login (/internal/auth): the `mtls-service` login. ───────────────────
 // Refusals: 400 `{ error: 'Bad Request', message }`, 503 `{ error: 'Service Unavailable' }`.
 
 /** `/auth`. Key order is the mount order. */

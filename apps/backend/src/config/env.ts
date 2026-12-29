@@ -240,23 +240,10 @@ const envSchema = Joi.object({
   LIVEKIT_URL: Joi.string().default('ws://localhost:7880'),
   LIVEKIT_CLIENT_URL: Joi.string().default('http://localhost:7880'),
   LIVEKIT_SERVER_URL: Joi.string().default('ws://localhost:7880'),
-  // 32 random bytes, base64. Master secret that per-call end-to-end encryption keys
-  // are derived from (callEncryptionService). Required where LiveKit is configured and
-  // calls are keyed `derived` (CALL_E2EE_KEY_SOURCE, the default): there every AUDIO/VIDEO
-  // call is encrypted with a key derived from it, so without it no call can be joined.
-  // With `encryption-service` nothing derives a key for a new call, so a process that only
-  // manages rooms (the call validation worker) runs without it. A process that hands out keys
-  // for calls activated `derived` before the switch still needs it: the backend keeps it.
-  CALL_E2EE_MASTER_KEY: Joi.when('LIVEKIT_API_SECRET', {
-    is: Joi.string().min(1),
-    // Only an explicit `encryption-service` drops it: unset means the `derived` default.
-    then: Joi.when('CALL_E2EE_KEY_SOURCE', {
-      is: 'encryption-service',
-      then: Joi.string().allow('').base64().default(''),
-      otherwise: Joi.string().base64().required(),
-    }),
-    otherwise: Joi.string().allow('').base64().default(''),
-  }),
+  // 32 random bytes, base64. Only for calls that were activated with a key derived from it
+  // (callEncryptionService) before `encryption-service` became the only key source: the backend still
+  // needs it to hand out their keys. New calls never use it.
+  CALL_E2EE_MASTER_KEY: Joi.string().allow('').base64().default(''),
   // Version of CALL_E2EE_MASTER_KEY. Calls pin the version current when they activate.
   CALL_E2EE_MASTER_KEY_VERSION: Joi.number().integer().min(1).default(1),
   // Rotation: JSON object of version -> base64 master key for versions that calls still
@@ -283,10 +270,11 @@ const envSchema = Joi.object({
       }
       return value;
     }),
-  // Where keys of newly activated calls come from: `derived` (HKDF of CALL_E2EE_MASTER_KEY) or
-  // `encryption-service` (random per call, released encrypted to each joiner; the backend never
-  // holds it). A call keeps the source it activated with. Switch once every client can open them.
-  CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
+  // Where keys of newly activated calls come from: the encryption service (random per call, released
+  // encrypted to each joiner; the backend never holds it). A call keeps the source it activated with.
+  // `derived` (the backend works the key out from CALL_E2EE_MASTER_KEY) is no longer accepted:
+  // CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
+  CALL_E2EE_KEY_SOURCE: Joi.string().valid('encryption-service').default('encryption-service'),
   // Call Recording Configuration
   // Segments of encrypted calls' recordings are sealed; the stitch worker opens them.
   CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
@@ -517,7 +505,12 @@ const envSchema = Joi.object({
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
   // Stored text and stored files encrypted at rest (needs the encryption service; the backend stops at boot
   // without its signing key). One-way in production.
-  ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
+  // Required in production, so a missing or misspelt name stops the start instead of turning encryption off.
+  ENABLE_DB_ENCRYPTION: Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.boolean().required(),
+    otherwise: Joi.boolean().default(false),
+  }),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
@@ -691,13 +684,16 @@ const envSchema = Joi.object({
   // backend run in one cluster on synced clocks.
   CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(6.5 * 60 * 60),
   CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
-  // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
-  INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
   // X-Internal-Service-Secret header.
   USER_DEACTIVATION_SERVICE_SECRET: Joi.string().allow('').default(''),
   // mTLS certificate service (s2s). Empty url disables cert revocation.
   MTLS_SERVICE_URL: Joi.string().uri().allow('').default(''),
+  // Spaces' own P-256 private key (PKCS#8 PEM) for its calls to the mTLS service, used for nothing else.
+  MTLS_SPACES_PRIVATE_KEY: Joi.string().allow('').default(''),
+  MTLS_SPACES_KEY_ID: Joi.string().allow('').default('spaces-mtls-1'),
+  // The mTLS service's public keys for its signed calls: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  MTLS_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   MTLS_SERVICE_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // Comma-separated Google OAuth error codes that, when returned by the client
   // that owns a refresh token, mean the token is permanently revoked.
@@ -1600,12 +1596,12 @@ export const config = {
     debugProxyTimeoutMs: envVars.CLAW_DEBUG_PROXY_TIMEOUT_MS as string,
   },
   internalS2sKey: envVars.INTERNAL_S2S_KEY as string,
-  internalServiceSecret: envVars.INTERNAL_SERVICE_SECRET as string,
   userDeactivationServiceSecret: envVars.USER_DEACTIVATION_SERVICE_SECRET as string,
   mtlsService: {
     url: envVars.MTLS_SERVICE_URL as string,
-    // Reuses the shared internal-service secret (X-Internal-Service-Secret).
-    s2sSecret: envVars.INTERNAL_SERVICE_SECRET as string,
+    spacesPrivateKey: envVars.MTLS_SPACES_PRIVATE_KEY as string,
+    spacesKeyId: envVars.MTLS_SPACES_KEY_ID as string,
+    servicePublicKeys: envVars.MTLS_SERVICE_PUBLIC_KEYS as string,
     requestTimeoutMs: envVars.MTLS_SERVICE_REQUEST_TIMEOUT_MS as number,
   },
   // Google OAuth error codes from the owning client that mean permanent revocation.
