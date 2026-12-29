@@ -1080,13 +1080,13 @@ const ActivityListView = (): ReactElement => {
             {/* 3-dot menu with Actionable Toggle and View Toggle (Desktop & Mobile) */}
             <div className='relative' ref={mobileMenuRef}>
               <Button
-                variant='outline'
-                size='inline'
+                variant='ghost'
+                size='icon'
                 onClick={() => {
                   setShowMobileMenu(!showMobileMenu);
                   setShowChannelMenu(false);
                 }}
-                className='p-2 relative flex items-center justify-center'
+                className='relative'
                 aria-label={
                   channelFilter.length > 0 ? 'More options, channel filter on' : 'More options'
                 }

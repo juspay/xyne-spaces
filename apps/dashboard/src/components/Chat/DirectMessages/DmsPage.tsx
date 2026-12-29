@@ -484,10 +484,9 @@ const DmsPage = (): ReactElement => {
                 </div>
                 <div className='flex items-center gap-1'>
                   <Button
-                    variant='outline'
-                    size='inline'
+                    variant='ghost'
+                    size='icon'
                     onClick={() => startWalkthrough(true)}
-                    className='p-2 flex items-center justify-center'
                     aria-label='Replay Tour'
                     title='Replay Tour'
                     data-track-category='DM'
@@ -501,10 +500,9 @@ const DmsPage = (): ReactElement => {
                     side='bottom'
                   >
                     <Button
-                      variant='outline'
-                      size='inline'
+                      variant='ghost'
+                      size='icon'
                       id='dm-create-btn'
-                      className='p-2 flex items-center justify-center'
                       onClick={handleAddDirectMessage}
                       aria-label='Create new message'
                       data-testid='create-new-message-btn'
