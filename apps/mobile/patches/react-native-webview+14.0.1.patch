@@ -195,7 +195,7 @@ index 209b855..dccd3c2 100644
 +                    X509Certificate[] certChain = (X509Certificate[]) keyEntry.getCertificateChain();
 +
 +                    if (privateKey != null && certChain != null && certChain.length > 0) {
-+                        Log.d(TAG, "Providing client certificate: " + certChain[0].getSubjectDN());
++                        Log.d(TAG, "Providing client certificate to approved destination");
 +                        request.proceed(privateKey, certChain);
 +                    } else {
 +                        Log.e(TAG, "No client certificate found for alias: " + alias);
