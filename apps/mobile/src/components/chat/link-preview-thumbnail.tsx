@@ -9,6 +9,9 @@ const THUMBNAIL_SIZE = { width: 64, height: 48 };
 
 const tappedUris = new Set<string>();
 
+/** A tap counts only for the member who made it, until they sign out or switch workspace. */
+export const forgetTappedLinkPictures = (): void => tappedUris.clear();
+
 type LinkPreviewThumbnailProps = {
   uri: string | null;
   isVideo: boolean;
