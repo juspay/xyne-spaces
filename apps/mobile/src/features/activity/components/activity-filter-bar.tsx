@@ -4,6 +4,7 @@ import { useMemo, type ReactElement } from 'react';
 import { FilterBar, type FilterBarOption } from '@/src/ui/filter-bar';
 
 import { visibleActivityFilters, type ActivityFilter } from '../model/filter';
+import { ActivityFilterButton } from './activity-filter-button';
 import { activityFilter$, activityFilterCounts$, setActivityFilter } from '../state/filter-store';
 import { appliedActivityPreferences$ } from '../state/preferences-store';
 
@@ -32,6 +33,7 @@ export function ActivityFilterBar(): ReactElement {
       active$={activityFilter$}
       counts$={activityFilterCounts$}
       onSelect={setActivityFilter}
+      leading={<ActivityFilterButton />}
     />
   );
 }
