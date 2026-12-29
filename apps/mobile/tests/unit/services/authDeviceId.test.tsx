@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 type AuthDeviceId = typeof import('@/src/services/authDeviceId');
-type LocalStorage = typeof import('@/src/services/localStorage');
+type PlainStore = typeof import('@/src/storage/mmkv/instances').diagMmkv;
 
 const DEVICE_ID_KEY = 'lotus_auth_device_id_v1';
 const BACKED_UP_DEVICE_ID_KEY = '@lotus/auth_device_id_backed_up';
@@ -23,7 +23,7 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 let deviceId: AuthDeviceId;
-let storage: LocalStorage;
+let storage: PlainStore;
 let stored: Map<string, string>;
 
 beforeEach(() => {
@@ -34,7 +34,7 @@ beforeEach(() => {
     stored.set(key, value);
   });
   deviceId = require('@/src/services/authDeviceId');
-  storage = require('@/src/services/localStorage');
+  storage = require('@/src/storage/mmkv/instances').diagMmkv;
 });
 
 describe('authDeviceId', () => {
@@ -58,7 +58,7 @@ describe('authDeviceId', () => {
   });
 
   it('reports a restore when only the backed-up copy came along, and never reuses it', async () => {
-    storage.setString(BACKED_UP_DEVICE_ID_KEY, 'other-phone-id');
+    storage.set(BACKED_UP_DEVICE_ID_KEY, 'other-phone-id');
 
     const id = await deviceId.getAuthDeviceId();
     expect(id).not.toBe('other-phone-id');
@@ -89,7 +89,7 @@ describe('authDeviceId', () => {
 
   it('uses a throwaway id while the store stays unreadable, and tries again next call', async () => {
     stored.set(DEVICE_ID_KEY, 'stored-id');
-    storage.setString(BACKED_UP_DEVICE_ID_KEY, 'stored-id');
+    storage.set(BACKED_UP_DEVICE_ID_KEY, 'stored-id');
     mockSecureStore.getItemAsync.mockRejectedValue(new Error('locked'));
 
     const throwaway = await deviceId.getAuthDeviceId();

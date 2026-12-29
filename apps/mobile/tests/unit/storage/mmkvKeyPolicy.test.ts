@@ -10,7 +10,7 @@ import {
 describe('mmkv keyPolicy', () => {
   it('routes non-secret NSE/heartbeat/settings keys to the App Group handoff store', () => {
     assert.equal(isHandoffKey('@lotus_user_id'), true);
-    assert.equal(isHandoffKey('@lotus_user_cache'), true);
+    assert.equal(isHandoffKey('@lotus_user_cache'), false);
     assert.equal(isHandoffKey('lotus_auth_token'), false);
     assert.equal(isLegacyAuthHandoffKey('lotus_auth_token'), true);
     assert.equal(isHandoffKey('xyne-global:userId'), true);

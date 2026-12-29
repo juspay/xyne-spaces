@@ -61,6 +61,8 @@ jest.mock('react-native-mmkv', () => {
   return {
     MMKV: InMemoryMMKV,
     createMMKV: (): InMemoryMMKV => new InMemoryMMKV(),
+    existsMMKV: (): boolean => false,
+    deleteMMKV: (): boolean => false,
   };
 });
 
