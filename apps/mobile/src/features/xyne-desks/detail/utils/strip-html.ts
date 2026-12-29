@@ -12,7 +12,8 @@ export function stripHtml(html: string): string {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n\n')
     .replace(/<\/div>/gi, '\n')
-    .replace(/<[^<>]+>/g, ' ');
+    // An email's `<!--<![endif]-->` is one tag with two `<`.
+    .replace(/(?:<!--)?<[^<>]+>/g, ' ');
   return decodeEntitySet(withoutTags, ENTITIES)
     .replace(/&#(\d+);/g, (_, code: string) => {
       const n = Number(code);
