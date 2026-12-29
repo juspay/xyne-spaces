@@ -1,4 +1,4 @@
-import { AuthProvider, EmailType, RotationInterval, TicketStatusV2, UserStatus, UserType } from '@xyne/shared';
+import { AuthProvider, EmailType, RotationInterval, TicketStatusV2, UserStatus } from '@xyne/shared';
 import { asService, inWorkspace } from '@/bypassAcl/base';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import {
@@ -7,7 +7,6 @@ import {
   storeGoogleCalendarEventsAsCalls,
   storeMicrosoftCalendarEventsAsCalls,
 } from '@/bypassAcl/workspace/calendarSync';
-import { config } from '@/config/env';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
@@ -1173,43 +1172,5 @@ export function findCallByExternalIdInWorkspace(callId: string, workspaceId: str
     'transcript-ready-queue',
     workspaceId,
     async () => await repositories.calls.findByExternalId(callId),
-  );
-}
-
-export type HintNameRows = [Array<{ name: string | null }>, Array<{ name: string | null }>];
-
-/** Bot users, then active human users on our own domain, within whatever scope the caller has open. */
-export async function queryHintNameRows(): Promise<HintNameRows> {
-  const db = DatabaseClient.getInstance();
-  return await Promise.all([
-    db.user.findMany({
-      where: { userType: UserType.BOT },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-    db.user.findMany({
-      where: {
-        status: UserStatus.ACTIVE,
-        userType: { not: UserType.BOT },
-        ...(config.orgEmailDomain
-          ? { email: { endsWith: `@${config.orgEmailDomain}`, mode: 'insensitive' as const } }
-          : {}),
-      },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-  ]);
-}
-
-/**
- * Moved from queues/warmUserRegistryQueue.ts. Warm user registry: STT hint names (bots, active
- * org-domain users), read one workspace at a time.
- */
-export function queryHintNameRowsAcrossWorkspaces(): Promise<HintNameRows[]> {
-  return forEachWorkspace(
-    ['User'],
-    'warm user registry: STT hint names (bots, active org-domain users), one workspace at a time',
-    'warm-user-registry',
-    queryHintNameRows,
   );
 }

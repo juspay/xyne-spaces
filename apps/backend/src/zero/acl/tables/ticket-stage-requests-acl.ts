@@ -4,6 +4,8 @@ import { BaseACL } from '../core/base-acl';
 import { MutationACLError, type TableSchema } from '../core/types';
 import { assertWorkspaceMatch } from '../core/workspace-match';
 import { zql } from '../../queries';
+import { assertFormNotForeign } from './forms-acl';
+import { assertStageInWorkspace } from './stage-acl';
 
 export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
 
@@ -38,15 +40,6 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
     }
   }
 
-  // Queries join the form by id with no workspace filter. A missing form is allowed; another workspace's is not.
-  private async verifyFormNotForeign(formId: string | null | undefined, tx: Transaction<Schema>): Promise<void> {
-    if (!formId) return;
-    const form = await tx.run(zql.forms.where('id', formId).one());
-    if (form && form.workspaceId !== this.ctx.workspaceId) {
-      throw new MutationACLError('Ticket stage request failed: form not found in this workspace', 'ticket_stage_requests');
-    }
-  }
-
   // The ids come from the client: the actor is the caller, and the stage is one of this workspace.
   private async verifyActorAndStage(
     args: { updatedBy?: string | null; reviewedBy?: string | null; stageId?: string },
@@ -57,16 +50,12 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
         throw new MutationACLError('Ticket stage request failed: you can only act as yourself', 'ticket_stage_requests');
       }
     }
-    if (args.stageId === undefined) return;
-    const stage = await tx.run(zql.stages.where('id', args.stageId).one());
-    if (!stage || stage.workspaceId !== this.ctx.workspaceId) {
-      throw new MutationACLError('Ticket stage request failed: stage not found in this workspace', 'ticket_stage_requests');
-    }
+    if (args.stageId !== undefined) await assertStageInWorkspace(args.stageId, this.ctx.workspaceId, tx);
   }
 
   async canInsert(args: InsertValue<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
-    await this.verifyFormNotForeign(args.formId, tx);
+    await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
     await this.verifyActorAndStage(args, tx);
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'ticket_stage_requests');
     await this.verifyTicketAccess(args.ticketId, tx);
@@ -74,7 +63,7 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
 
   async canUpdate(args: UpdateValue<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
-    await this.verifyFormNotForeign(args.formId, tx);
+    await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
     await this.verifyActorAndStage(args, tx);
     const row = await tx.run(zql.ticket_stage_requests.where('id', args.id).one());
     if (!row) {
@@ -99,7 +88,7 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
 
   async canUpsert(args: UpsertValue<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
-    await this.verifyFormNotForeign(args.formId, tx);
+    await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
     await this.verifyActorAndStage(args, tx);
     // On an existing row, require the stored row to belong to the caller's workspace
     // (mirrors canUpdate); on a new row, enforce the caller's workspace.

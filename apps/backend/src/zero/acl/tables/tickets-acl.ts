@@ -7,6 +7,7 @@ import {
 import { Schema, UserStatus } from '@xyne/shared'
 import { BaseACL } from '../core/base-acl';
 import { zql } from '../../queries';
+import { assertBoardInWorkspace } from './boards-acl';
 import { hasGuestTicketAccess } from '../core/guest-access';
 import { getUserGroupInWorkspaceOrThrow } from './user-groups-acl';
 import type { AnyTransaction } from '../../unreadableTransaction';
@@ -59,19 +60,12 @@ export class TicketACl extends BaseACL<'tickets'> {
         }
     }
 
-    private async verifyBoardInWorkspace(boardId: string, tx: Transaction<Schema>): Promise<void> {
-        const board = await tx.run(zql.boards.where('id', boardId).one());
-        if (!board || board.workspaceId !== this.ctx.workspaceId) {
-            throw new MutationACLError('Ticket board not found in this workspace', 'tickets');
-        }
-    }
-
     async canInsert(args: InsertValue<TableSchema<'tickets'>>, tx: Transaction<Schema>): Promise<void> {
         if (args.workspaceId !== this.ctx.workspaceId) {
             throw new MutationACLError('Ticket not found in this workspace', 'tickets');
         }
         if (args.boardId) {
-            await this.verifyBoardInWorkspace(args.boardId, tx);
+            await assertBoardInWorkspace(args.boardId, this.ctx.workspaceId, tx);
         }
 
         const channel = await tx.run(zql.channels.where('id', args.channelId).one());
@@ -119,7 +113,7 @@ export class TicketACl extends BaseACL<'tickets'> {
             await getUserGroupInWorkspaceOrThrow(args.userGroupId, this.ctx.workspaceId, tx);
         }
         if (args.boardId && args.boardId !== ticket.boardId) {
-            await this.verifyBoardInWorkspace(args.boardId, tx);
+            await assertBoardInWorkspace(args.boardId, this.ctx.workspaceId, tx);
         }
 
         // The assignee must be an active (non-left) user of this workspace.

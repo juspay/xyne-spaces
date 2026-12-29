@@ -120,10 +120,7 @@ function createPrismaAuditLookup(prisma: PrismaAuditClient, workspaceId: string 
       const stageIds = mappings
         .filter(mapping => mapping.contextType === 'STAGE')
         .map(mapping => mapping.contextId);
-      const stages =
-        stageIds.length > 0
-          ? ((await prisma.stage.findMany({ where: { id: { in: stageIds } } })) as AuditStageRow[])
-          : [];
+      const stages = (await rowsByIds('Stage', stageIds)) as unknown as AuditStageRow[];
       const stageBoardById = new Map(stages.map(stage => [stage.id, stage.boardId]));
 
       const boardIdsByFormId = new Map<string, Set<string>>();

@@ -877,7 +877,6 @@ const envSchema = Joi.object({
   ENABLE_NOTIFICATION_PRODUCER: Joi.boolean().empty('').default(false),
   GMAIL_WATCH_RENEWAL_CRON: Joi.string().empty('').default('0 3 * * *'),
   CALENDAR_RENEWAL_CRON: Joi.string().empty('').default('0 2 * * *'),
-  WARM_USER_REGISTRY_CRON: Joi.string().empty('').default('0 3 * * *'),
   VESPA_NAMESPACE: Joi.string().empty('').default('namespace'),
   CLUSTER: Joi.string().empty('').default('my_content'),
   VESPA_PAGE_SIZE: Joi.number().integer().empty('').default(10),
@@ -1815,7 +1814,6 @@ export const config = {
   cron: {
     gmailWatchRenewal: envVars.GMAIL_WATCH_RENEWAL_CRON as string,
     calendarRenewal: envVars.CALENDAR_RENEWAL_CRON as string,
-    warmUserRegistry: envVars.WARM_USER_REGISTRY_CRON as string,
   },
   vespa: {
     namespace: envVars.VESPA_NAMESPACE as string,
