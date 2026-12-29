@@ -154,6 +154,7 @@ export const renderFlowSpecializedComponent = (
   if (componentType === 'agent') {
     const viewModel = createAgentCardViewModel(component, activeFlow, context.normalizeText, {
       currentUserId: model.viewerId,
+      canPressButtons: context.canPressButtons,
     });
     if (!viewModel) return null;
     const buttons = viewModel.showActions
