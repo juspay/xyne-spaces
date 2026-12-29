@@ -215,6 +215,50 @@ describe('flowDefinitionToMarkdown mention resolution', () => {
     ],
   };
 
+  it('shows the live name for a mention written as a link', () => {
+    const userNames = new Map([['user-1', 'Live Name']]);
+    for (const address of ['xyne://user/user-1', '\nxyne://user/user-1']) {
+      assert.equal(
+        normalizeFlowTextToMarkdown(`[@CEO](${address})`, { userNames }),
+        '[@Live Name](xyne://user/user-1)',
+      );
+    }
+    assert.equal(
+      normalizeFlowTextToMarkdown('[@Ravi](xyne://user/user-2)', { userNames }),
+      '[@Ravi](xyne://user/user-2)',
+    );
+  });
+
+  it('shows the live name in the text of every kind of card', () => {
+    const typed = '[@CEO](xyne://user/user-1)';
+    const props = {
+      title: typed,
+      name: typed,
+      desc: typed,
+      description: typed,
+      status: 'created',
+      questions: [{ id: 'q', question: typed, options: [{ label: typed, value: 'a' }] }],
+      data: [{ label: typed, value: 1 }],
+      connectors: [{ serverType: 'x', name: typed }],
+    };
+    for (const type of [
+      'pr',
+      'ticket',
+      'chart',
+      'call_schedule',
+      'diff',
+      'user_question',
+      'mcp_suggest',
+    ]) {
+      const markdown = flowDefinitionToMarkdown(
+        { title: typed, components: [{ type, props }] },
+        { userNames: new Map([['user-1', 'Live Name']]) },
+      );
+      assert.ok(markdown.includes('[@Live Name](xyne://user/user-1)'), type);
+      assert.equal(markdown.includes('CEO'), false, type);
+    }
+  });
+
   it('falls back to raw user ID when no identity options are provided', () => {
     const markdown = flowDefinitionToMarkdown(definition);
 

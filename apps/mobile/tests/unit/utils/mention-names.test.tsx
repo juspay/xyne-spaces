@@ -121,14 +121,16 @@ describe('chat rows', () => {
         msgType: MessageType.USER,
       } as never),
     }) as unknown as ConversationItem;
-  const conversations = [
-    conversation('c1', mention('u1', 'CEO')),
-    conversation('c2', '<p>hello</p>'),
-  ];
-  const build = (previousState?: IncrementalChatPaintRowsState): IncrementalChatPaintRowsState =>
-    buildChatPaintRowsIncremental({ channelId: 'c', conversations, previousState });
 
-  it('rebuilds only the row whose mentioned person became known', () => {
+  it.each([
+    mention('u1', 'CEO'),
+    '[@CEO](xyne://user/u1\n)',
+    '[@CEO](x\\yne://user/u1\n)',
+    '[@CEO](xy\\ne://user/u1)',
+  ])('rebuilds only the row whose mentioned person became known: %j', html => {
+    const conversations = [conversation('c1', html), conversation('c2', '<p>hello</p>')];
+    const build = (previousState?: IncrementalChatPaintRowsState): IncrementalChatPaintRowsState =>
+      buildChatPaintRowsIncremental({ channelId: 'c', conversations, previousState });
     setUsers();
     const before = build();
     expect(before.rows[0]?.body.markdown).toContain('@CEO');

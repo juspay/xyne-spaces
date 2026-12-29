@@ -7,6 +7,8 @@ import {
   type InitialMessageSummary,
 } from '@xyne/shared';
 
+import { stateMachineActor, type User } from '@/src/machines/stateMachine';
+import { createDmRowCache, getCachedDmMessage } from '@/src/utils/dm-list-row-cache';
 import {
   buildLastMessagePreview,
   getVisibleInitialMessageSummary,
@@ -190,4 +192,43 @@ test('buildLastMessagePreview: forwarded message falls back to the forwarded bod
     variant: 'text',
     text: 'the original body',
   });
+});
+
+// ─── Mentions ───────────────────────────────────────────────────────────────
+
+const setUsers = (...users: Partial<User>[]): void =>
+  stateMachineActor.send({ type: 'ADD_USERS', users: users as User[] });
+const mention = (inner: string): string =>
+  `<p>ask <span data-mention data-user-id="u1" data-username="CEO">${inner}</span> now</p>`;
+
+test('a mention in a preview shows the name from the directory once it is loaded', () => {
+  for (const inner of ['@CEO', '<b>@CEO</b>', '<span>@CEO</span>']) {
+    const conversation = makeConversation(makeSummary({ content: mention(inner) }));
+    const cache = createDmRowCache();
+    const preview = (): string | undefined =>
+      getCachedDmMessage(cache, 'c1', conversation, CURRENT_USER, () => undefined).lastMessage.text;
+    setUsers();
+    assert.equal(preview(), 'You: ask @CEO now');
+    setUsers({ id: 'u1', name: 'Priya Shah' });
+    assert.equal(preview(), 'You: ask @Priya Shah now');
+  }
+  setUsers();
+});
+
+test('a long broken message is previewed quickly', () => {
+  setUsers({ id: 'u1', name: 'Priya Shah' });
+  const start = performance.now();
+  for (const part of [
+    '<span ',
+    '<span data-user-id="u1">',
+    '<span data-user-id="u1"',
+    ' data-user-id="u1"',
+    '<span data-user-id="',
+    '<span><b>',
+  ]) {
+    const content = `<span ${part.repeat(150_000 / part.length)}`;
+    buildLastMessagePreview(makeConversation(makeSummary({ content })), CURRENT_USER);
+  }
+  assert.ok(performance.now() - start < 1000);
+  setUsers();
 });
