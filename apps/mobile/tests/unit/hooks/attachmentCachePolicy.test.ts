@@ -7,12 +7,24 @@ import {
   buildAttachmentResourceUrl,
   createAttachmentCacheScope,
   encodeCachePathSegment,
+  isLargeImage,
   isSameAttachmentCacheScope,
   isValidAttachmentId,
 } from '@/src/hooks/attachmentCachePolicy';
 
 const NONCE_A = '11111111-1111-4111-8111-111111111111';
 const NONCE_B = '22222222-2222-4222-8222-222222222222';
+
+describe('pictures that wait for a tap', () => {
+  it('holds back only a picture known to be over the limit', () => {
+    const limit = 25 * 1024 * 1024;
+    assert.equal(isLargeImage(limit), false);
+    assert.equal(isLargeImage(limit + 1), true);
+    assert.equal(isLargeImage(0), false);
+    assert.equal(isLargeImage(undefined), false);
+    assert.equal(isLargeImage(null), false);
+  });
+});
 
 describe('attachment cache session isolation', () => {
   it('refuses a cache scope without user, workspace, nonce, or a valid generation', () => {

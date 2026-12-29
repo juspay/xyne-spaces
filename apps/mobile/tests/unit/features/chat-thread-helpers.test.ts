@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { MessageItem } from '@/src/components/message-composer';
+import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import {
   dedupeAndSortThreadMessages,
+  getThreadMediaPreviewRequest,
   isThreadTargetCached,
   mergeOpeningThreadMessages,
   shouldHoldThreadTargetWhileEmpty,
@@ -17,6 +19,29 @@ const createMessage = (messageId: string, createdAt: number, source: string): Me
     isSent: source === 'server',
     content: `content-${messageId}`,
   }) as unknown as MessageItem;
+
+describe('chat media previews', () => {
+  const rowWith = (kind: 'image' | 'video', size?: number): ChatPaintRow =>
+    ({
+      mediaPlaceholder: {
+        attachments: [{ id: 'media-1', mimetype: `${kind}/any`, size }],
+        previewAttachmentId: 'media-1',
+        previewAttachmentKind: kind,
+      },
+    }) as unknown as ChatPaintRow;
+  const huge = 400 * 1024 * 1024;
+
+  it('does not fetch a very large picture ahead, but does fetch everything else', () => {
+    assert.equal(getThreadMediaPreviewRequest(rowWith('image', huge)), null);
+    const image = { attachmentId: 'media-1', kind: 'image' };
+    assert.deepEqual(getThreadMediaPreviewRequest(rowWith('image', 12_000_000)), image);
+    assert.deepEqual(getThreadMediaPreviewRequest(rowWith('image')), image);
+    assert.deepEqual(getThreadMediaPreviewRequest(rowWith('video', huge)), {
+      attachmentId: 'media-1',
+      kind: 'video',
+    });
+  });
+});
 
 describe('chat thread data policy', () => {
   it('keeps the thread root first, drops duplicate message keys, and sorts replies', () => {

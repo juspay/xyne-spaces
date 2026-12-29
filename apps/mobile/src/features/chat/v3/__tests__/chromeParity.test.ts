@@ -140,7 +140,7 @@ describe('v3 remaining chrome vs v2', (): void => {
     assert.equal(/getAttachmentMediaKind/.test(grid), true);
     assert.equal(/originalFilename/.test(grid), true);
     assert.equal(/previewUri/.test(grid + row), true);
-    assert.equal(/onPress=\{onPress\}/.test(grid), true);
+    assert.equal(/onPress=\{handlePress\}/.test(grid), true);
     assert.equal(/disabled=\{hasFailed\}/.test(grid), false);
   });
 
