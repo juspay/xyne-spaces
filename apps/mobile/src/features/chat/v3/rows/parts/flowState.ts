@@ -8,6 +8,7 @@
  * node runner without materializing `@xyne/shared`.
  */
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
+import { markdownLinksToLabels } from '@/src/utils/markdownNativePreparation';
 
 export const getStringProp = (props: Record<string, unknown> | undefined, key: string): string => {
   const value = props?.[key];
@@ -15,7 +16,7 @@ export const getStringProp = (props: Record<string, unknown> | undefined, key: s
 };
 
 export const stripMarkdownSyntax = (value: string): string =>
-  value.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_~`]/g, '');
+  markdownLinksToLabels(value).replace(/[*_~`]/g, '');
 
 export const getStateValue = (values: Record<string, unknown>, expression: string): unknown => {
   const key = expression.trim().replace(/^values\./, '');

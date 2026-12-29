@@ -39,6 +39,9 @@ export async function prefetchActivitiesDelta(): Promise<void> {
       return;
     }
 
+    // The member can have signed out while the rows loaded.
+    if (mmkvStorageAdapter.getGlobalUserContext().userId !== userId) return;
+
     mergeActivitiesIntoSnapshot<ActivityWithRelated>(userId, workspaceId, rows);
     console.log(NOTIF_CONFIRM, 'activities prefetch: merged rows into snapshot', {
       since,

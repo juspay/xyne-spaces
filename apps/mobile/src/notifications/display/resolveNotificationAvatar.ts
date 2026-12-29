@@ -5,8 +5,9 @@ import {
   resolveProfilePictureRequestUrl,
   sanitizeCacheKey,
 } from '@/src/components/ui/avatar/avatar.utils';
-import { cacheMtlsRemoteFileByType } from '@/src/utils/mtlsDiskCache';
+import { cacheMtlsRemoteFileByType, deleteCacheDirectory } from '@/src/utils/mtlsDiskCache';
 
+const AVATAR_CACHE_DIRECTORY = 'lotus-notification-avatars';
 const AVATAR_CACHE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif'] as const;
 
 let avatarCacheDir: Directory | null = null;
@@ -14,10 +15,17 @@ const inflight = new Map<string, Promise<string | null>>();
 
 function getAvatarCacheDir(): Directory {
   if (!avatarCacheDir) {
-    avatarCacheDir = new Directory(Paths.cache, 'lotus-notification-avatars');
+    avatarCacheDir = new Directory(Paths.cache, AVATAR_CACHE_DIRECTORY);
     avatarCacheDir.create({ intermediates: true, idempotent: true });
   }
   return avatarCacheDir;
+}
+
+/** For sign-out. */
+export function clearNotificationAvatarCache(): void {
+  inflight.clear();
+  avatarCacheDir = null;
+  deleteCacheDirectory(AVATAR_CACHE_DIRECTORY);
 }
 
 function guessExtension(picturePath: string, contentType?: string): string {

@@ -1,5 +1,6 @@
 import type { LinkPreview } from './chatRow.types';
 import { stripMarkdownForPreview } from './text/markdownPreview';
+import { matchMarkdownLinks } from '@/src/utils/markdownNativePreparation';
 
 export type LinkPreviewSeed = Omit<LinkPreview, 'host' | 'reservedHeightPx'>;
 
@@ -22,7 +23,6 @@ type LegacyLinkPreview = {
   needsMetadataFetch?: boolean | undefined;
 };
 
-const MARKDOWN_LINK_PATTERN = /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/i;
 const BARE_URL_PATTERN = /https?:\/\/[^\s<>()]+/i;
 const URL_TRAILING_PUNCTUATION = /[.,!?;:]+$/;
 const ARCHIVE_URL_WITH_SUFFIX_PATTERN =
@@ -153,7 +153,7 @@ const parseStoredValues = (raw: string | null | undefined): LinkPreviewValues | 
 };
 
 const extractedValuesFromMarkdown = (markdown: string): LinkPreviewValues | null => {
-  const linked = MARKDOWN_LINK_PATTERN.exec(markdown);
+  const linked = matchMarkdownLinks(markdown).find(([, , url = '']) => /^https?:\/\//i.test(url));
   if (linked) {
     const url = normalizeUrl(splitBareUrlCandidate(linked[2] ?? '').url);
     if (url) {

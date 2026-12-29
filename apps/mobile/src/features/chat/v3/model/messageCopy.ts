@@ -1,7 +1,12 @@
 import { hasCustomEmojiInComposerHtml } from '@/src/utils/composerCustomEmojiHtml';
-import { decodeBasicEntitiesExact, HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  decodeBasicEntitiesExact,
+  emojiImagesToText,
+  HTML_TAG_OR_EMPTY,
+  stripHtmlTags,
+} from '@/src/utils/htmlText';
 
-const EMOJI_IMG_RE = /<img[^>]*data-emoji="true"[^>]*>/i;
+const EMOJI_IMG_RE = /<img\b[^<>]*data-emoji="true"/i;
 
 const stripComposerHtmlForContentCheck = (html: string): string =>
   stripHtmlTags(html.replace(/<br\s*\/?>/gi, '\n'), HTML_TAG_OR_EMPTY)
@@ -16,7 +21,7 @@ const stripComposerHtmlForContentCheck = (html: string): string =>
 export const channelHtmlToPlainText = (html: string): string => {
   let text = html.replace(/<br\s*\/?\s*>/gi, '\n');
   text = text.replace(/<\/(p|div|h[1-6]|li)>/gi, '\n');
-  text = text.replace(/<img[^>]*data-emoji="true"[^>]*alt="([^"]*)"[^>]*>/gi, '$1');
+  text = emojiImagesToText(text);
   return decodeBasicEntitiesExact(stripHtmlTags(text, HTML_TAG_OR_EMPTY)).trim();
 };
 

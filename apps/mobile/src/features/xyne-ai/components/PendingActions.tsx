@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { Check, Shield, X } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -16,6 +16,41 @@ const toolLabel = (tool: string): string =>
     .filter(Boolean)
     .map(word => word[0]!.toUpperCase() + word.slice(1).toLowerCase())
     .join(' ');
+
+const PARAMS_PREVIEW_HEIGHT = 128;
+
+/** What the action will run with: a preview, and all of it on "Show all". */
+const ActionParams = ({ params }: { params: PendingAction['params'] }): ReactElement => {
+  const [isTall, setIsTall] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  return (
+    <View className='overflow-hidden rounded-lg bg-secondary'>
+      {/* Never scrolls: it is here because it reports the height of the text it clips. */}
+      <ScrollView
+        scrollEnabled={false}
+        style={isExpanded ? undefined : { maxHeight: PARAMS_PREVIEW_HEIGHT }}
+        contentContainerClassName='p-2'
+        onContentSizeChange={(_, height): void => setIsTall(height > PARAMS_PREVIEW_HEIGHT)}
+      >
+        <Text className='font-mono text-[11px] text-secondary-foreground'>
+          {JSON.stringify(params, null, 2)}
+        </Text>
+      </ScrollView>
+      {isTall ? (
+        <Pressable
+          accessibilityRole='button'
+          onPress={(): void => setIsExpanded(open => !open)}
+          className='items-center border-t border-border py-2 active:opacity-60'
+        >
+          <Text className='text-[13px] text-foreground'>
+            {isExpanded ? 'Show less' : 'Show all'}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+};
 
 const PendingActionCard = ({
   action,
@@ -59,15 +94,11 @@ const PendingActionCard = ({
       <View className='flex-row items-center gap-2'>
         <Shield size={14} color={muted} />
         <Text className='min-w-0 flex-1 text-[14px] text-foreground'>
-          The agent wants to <Text className='font-medium'>{toolLabel(action.tool)}</Text>
+          The agent wants to <Text className='font-medium'>{toolLabel(action.tool)}</Text> using{' '}
+          <Text className='font-medium'>{action.serverType || 'an unknown server'}</Text>
         </Text>
       </View>
-      <Text
-        numberOfLines={8}
-        className='rounded-lg bg-secondary p-2 font-mono text-[11px] text-secondary-foreground'
-      >
-        {JSON.stringify(action.params, null, 2)}
-      </Text>
+      <ActionParams params={action.params} />
       {failed ? (
         <Text className='text-[13px] text-settings-icon-red'>
           Could not send your answer. Try again.

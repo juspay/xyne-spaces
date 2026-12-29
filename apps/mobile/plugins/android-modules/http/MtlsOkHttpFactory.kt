@@ -6,7 +6,10 @@ import com.facebook.react.modules.network.OkHttpClientProvider
 import net.juspay.xynespaces.BuildConfig
 import net.juspay.xynespaces.certificate.CertificateManager
 import okhttp3.OkHttpClient
+import java.net.InetAddress
+import java.net.Socket
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Installs an OkHttpClient factory that uses mTLS (client certificate) for all
@@ -33,7 +36,7 @@ object MtlsOkHttpFactory {
                 val mtlsClient = MtlsNetworkClient(context)
                 val (socketFactory, trustManager) = mtlsClient.buildSslConfigWithTrustManager()
             OkHttpClientProvider.createClientBuilder(context)
-                    .sslSocketFactory(socketFactory, trustManager)
+                    .sslSocketFactory(OwnServersCertificateSocketFactory(socketFactory), trustManager)
                     .hostnameVerifier(HttpsURLConnection.getDefaultHostnameVerifier())
                     .build()
             } catch (e: Exception) {
@@ -54,4 +57,30 @@ object MtlsOkHttpFactory {
         }
         Log.d(TAG, "MtlsOkHttpFactory installed")
     }
+}
+
+/** Uses [mtls] for our own servers only: any other could ask for the certificate and learn who the member is. */
+private class OwnServersCertificateSocketFactory(private val mtls: SSLSocketFactory) : SSLSocketFactory() {
+    private val plain = getDefault() as SSLSocketFactory
+
+    private fun factoryFor(host: String, port: Int) =
+        if (MtlsTransportPolicy.isApprovedWebViewClientCertificateRequest(host, port)) mtls else plain
+
+    override fun getDefaultCipherSuites(): Array<String> = mtls.defaultCipherSuites
+
+    override fun getSupportedCipherSuites(): Array<String> = mtls.supportedCipherSuites
+
+    // The only one OkHttp calls.
+    override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+        factoryFor(host, port).createSocket(socket, host, port, autoClose)
+
+    override fun createSocket(host: String, port: Int): Socket = factoryFor(host, port).createSocket(host, port)
+
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+        factoryFor(host, port).createSocket(host, port, localHost, localPort)
+
+    override fun createSocket(host: InetAddress, port: Int): Socket = plain.createSocket(host, port)
+
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+        plain.createSocket(address, port, localAddress, localPort)
 }

@@ -37,7 +37,7 @@ export function formatMentionMarkdownLink(label: string, url: string): string {
 }
 
 /** Next token is a xyne mention / broadcast markdown link. */
-const NEXT_MENTION_LINK = '(?=\\[[^\\]]*\\]\\(xyne:\\/\\/)';
+const NEXT_MENTION_LINK = '(?=\\[[^[\\]]*\\]\\(xyne:\\/\\/)';
 
 /**
  * EnrichedMarkdownText draws adjacent `[mention](xyne://…)` links flush (no span padding).

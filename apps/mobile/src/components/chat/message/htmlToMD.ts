@@ -3,7 +3,15 @@ import {
   normalizeChatMarkdownNewlines,
 } from '@/src/utils/htmlParagraphsToMarkdown';
 import { normalizeMessageHtmlForSend } from '@/src/utils/normalizeMessageHtml';
-import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  capHtmlRuns,
+  convertEmphasisTags,
+  decodeBasicEntities,
+  isUnsafeToConvert,
+  stripHtmlTags,
+  unsafeHtmlToText,
+  wrapTagContent,
+} from '@/src/utils/htmlText';
 
 /** In-app mention targets (parsed in MessageContent onLinkPress). */
 export const MENTION_USER_SCHEME = 'xyne://user/';
@@ -34,7 +42,7 @@ function ensureMentionPrefix(label: string): string {
  */
 function listItemInnerToMarkdownFragment(inner: string): string {
   let s = inner.trim();
-  s = s.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_, c: string) => c.trim());
+  s = s.replace(/<p\b[^>]*>([^<]*(?:<(?!\/p>)[^<]*)*)<\/p>/gi, (_, c: string) => c.trim());
   s = s.replace(/<br\s*\/?>/gi, '\n');
   s = s.replace(/[ \t]*\n[ \t]*/g, ' ').trim();
   return s;
@@ -50,8 +58,8 @@ function convertHtmlListsToMarkdown(html: string): string {
   for (let pass = 0; pass < maxPasses; pass++) {
     const before = md;
 
-    md = md.replace(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi, (_, inner: string) => {
-      const items = Array.from(inner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi));
+    md = md.replace(/<ol\b[^>]*>([^<]*(?:<(?!\/ol>)[^<]*)*)<\/ol>/gi, (_, inner: string) => {
+      const items = Array.from(inner.matchAll(/<li\b[^>]*>([^<]*(?:<(?!\/li>)[^<]*)*)<\/li>/gi));
       if (items.length === 0) return '';
       const lines = items.map((m, i) => {
         const fragment = listItemInnerToMarkdownFragment(m[1] ?? '');
@@ -60,8 +68,8 @@ function convertHtmlListsToMarkdown(html: string): string {
       return `\n${lines.join('\n')}\n\n`;
     });
 
-    md = md.replace(/<ul\b[^>]*>([\s\S]*?)<\/ul>/gi, (_, inner: string) => {
-      const items = Array.from(inner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi));
+    md = md.replace(/<ul\b[^>]*>([^<]*(?:<(?!\/ul>)[^<]*)*)<\/ul>/gi, (_, inner: string) => {
+      const items = Array.from(inner.matchAll(/<li\b[^>]*>([^<]*(?:<(?!\/li>)[^<]*)*)<\/li>/gi));
       if (items.length === 0) return '';
       const lines = items.map(m => {
         const fragment = listItemInnerToMarkdownFragment(m[1] ?? '');
@@ -87,38 +95,40 @@ export const htmlToMD = (html: string): string => {
     return '';
   }
 
-  let md = normalizeMessageHtmlForSend(html);
+  if (isUnsafeToConvert(html)) return unsafeHtmlToText(html);
+
+  let md = normalizeMessageHtmlForSend(capHtmlRuns(html));
 
   // 1. Code blocks: <pre...><code class="language-xxx">...</code></pre>
   md = md.replace(
-    /<pre[^>]*>\s*<code[^>]*class="[^"]*language-(\w+)[^"]*"[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    /<pre\b[^>]*>\s*<code\b[^>]*class="[^"]*language-(\w+)[^"]*"[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>\s*<\/pre>/gi,
     (_, lang, text) => `\n\n\`\`\`${lang}\n${text.trim()}\n\`\`\`\n\n`,
   );
 
   // 2. Code blocks: <pre...><code>...</code></pre> (no language)
   md = md.replace(
-    /<pre[^>]*>\s*<code[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    /<pre\b[^>]*>\s*<code\b[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>\s*<\/pre>/gi,
     (_, text) => `\n\n\`\`\`\n${text.trim()}\n\`\`\`\n\n`,
   );
 
   // 3. Inline code: <code>...</code> (not inside pre - simple case)
-  md = md.replace(/<code(?![^>]*language-)[^>]*>([\s\S]*?)<\/code>/gi, '`$1`');
+  md = md.replace(/<code\b(?![^>]*language-)[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>/gi, '`$1`');
 
   // 4. Strikethrough — before generic spans are stripped (md4c: ~~text~~)
-  md = md.replace(/<(?:s|del|strike)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:s|del|strike)>/gi, '~~$1~~');
+  md = wrapTagContent(md, 's|del|strike', '~~');
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*line-through\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*line-through\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '~~$1~~',
   );
   md = md.replace(
-    /<span\b[^>]*\bclass="[^"]*\bline-through\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bclass="[^"]*\bline-through\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '~~$1~~',
   );
 
   // 5. Mentions — before bold/italic span rules so nested font-semibold inside mention HTML
   // is not turned into **…** and then escaped into invalid markdown.
   md = md.replace(
-    /<span([^>]*\bdata-channel-mention[^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-channel-mention[^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, attrs: string, inner: string) => {
       const idMatch = /\bdata-channel-id=["']([^"']*)["']/.exec(attrs);
       const channelId = idMatch?.[1] ?? '';
@@ -129,7 +139,7 @@ export const htmlToMD = (html: string): string => {
   );
 
   md = md.replace(
-    /<span([^>]*\bdata-user-id=["']([^"']*)["'][^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-user-id=["']([^"']*)["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, _attrs: string, userId: string, inner: string) => {
       const label = escapeMarkdownInlineChars(ensureMentionPrefix(spanInnerToLabel(inner)));
       if (!userId) return label;
@@ -138,7 +148,7 @@ export const htmlToMD = (html: string): string => {
   );
 
   md = md.replace(
-    /<span([^>]*\bdata-mention-type=["']group["'][^>]*\bdata-group-id=["']([^"']*)["'][^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-mention-type=["']group["'][^>]*\bdata-group-id=["']([^"']*)["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, _attrs: string, groupId: string, inner: string) => {
       const label = escapeMarkdownInlineChars(ensureMentionPrefix(spanInnerToLabel(inner)));
       if (!groupId) return label;
@@ -148,41 +158,38 @@ export const htmlToMD = (html: string): string => {
 
   // 6. Inline styles from TipTap / dashboard (class-based prose)
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*font-style:\s*italic\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*font-style:\s*italic\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '*$1*',
   );
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*font-weight:\s*(?:bold|[67]00)\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*font-weight:\s*(?:bold|[67]00)\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '**$1**',
   );
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*underline\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*underline\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '__$1__',
   );
-  md = md.replace(/<span\b[^>]*\bclass="[^"]*\bitalic\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, '*$1*');
   md = md.replace(
-    /<span\b[^>]*\bclass="[^"]*\bfont-semibold\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bclass="[^"]*\bitalic\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
+    '*$1*',
+  );
+  md = md.replace(
+    /<span\b[^>]*\bclass="[^"]*\bfont-semibold\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '**$1**',
   );
   md = md.replace(
-    /<span\b[^>]*\bclass="[^"]*\bunderline\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bclass="[^"]*\bunderline\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '__$1__',
   );
 
-  // 7. Bold: <strong>, <b>
-  md = md.replace(/<(?:strong|b)[^>]*>\s*([\s\S]*?)\s*<\/(?:strong|b)>/gi, '**$1**');
-
-  // 8. Combined italic+underline: <em><u>...</u></em>
-  md = md.replace(/<(?:em|i)[^>]*>\s*<u[^>]*>\s*([\s\S]*?)\s*<\/u>\s*<\/(?:em|i)>/gi, '*__$1__*');
-
-  // 9. Underline: <u> (requires md4cFlags.underline = true on EnrichedMarkdownText)
-  md = md.replace(/<u[^>]*>\s*([\s\S]*?)\s*<\/u>/gi, '__$1__');
-
-  // 10. Italic: <em>, <i> (covers <em class="italic"> from rawHtmlTransformer)
-  md = md.replace(/<(?:em|i)[^>]*>\s*([\s\S]*?)\s*<\/(?:em|i)>/gi, '*$1*');
+  // 7–10. Bold, italic + underline, underline, italic
+  md = convertEmphasisTags(md);
 
   // 11. Links: <a href="url">text</a>
-  md = md.replace(/<a[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)');
+  md = md.replace(
+    /<a\b[^>]*href=["']([^"']*)["'][^>]*>([^<]*(?:<(?!\/a>)[^<]*)*)<\/a>/gi,
+    '[$2]($1)',
+  );
 
   // 12. Lists → markdown (before <p> flattens <li> contents)
   md = convertHtmlListsToMarkdown(md);

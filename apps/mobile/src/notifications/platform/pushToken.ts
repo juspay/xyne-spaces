@@ -1,8 +1,11 @@
 import messaging from '@react-native-firebase/messaging';
 
+import { deleteKeys, getBoolean } from '@/src/services/localStorage';
+
 import {
   APNS_TOKEN_POLL_INTERVAL_MS,
   APNS_TOKEN_TIMEOUT_MS,
+  PUSH_TOKEN_STALE_KEY,
   getSupportedPlatform,
 } from '../config';
 
@@ -68,6 +71,25 @@ async function resolveIosToken(): Promise<string | null> {
   }
 }
 
+let staleTokenDeletion: Promise<void> | null = null;
+
+/**
+ * The server may still send the last member's notifications to the old token. Deleting it stops
+ * them, and the new member gets a new one. A failure is tried again with the next boot.
+ *
+ * Await this before reading the token, or the one read is about to be deleted.
+ */
+export async function deleteStalePushToken(): Promise<void> {
+  if (!getBoolean(PUSH_TOKEN_STALE_KEY)) return;
+  staleTokenDeletion ??= messaging()
+    .deleteToken()
+    .then(() => deleteKeys([PUSH_TOKEN_STALE_KEY]))
+    .finally(() => {
+      staleTokenDeletion = null;
+    });
+  await staleTokenDeletion;
+}
+
 // Public entry: resolve the FCM token for whichever platform we're on.
 export async function resolvePushToken(): Promise<string | null> {
   const platform = getSupportedPlatform();
@@ -75,5 +97,6 @@ export async function resolvePushToken(): Promise<string | null> {
     return null;
   }
 
+  await deleteStalePushToken();
   return platform === 'ios' ? await resolveIosToken() : await resolveAndroidToken();
 }

@@ -258,6 +258,16 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             return
         }
 
+        // The server keeps sending when it never heard of the sign-out. iOS cannot drop the
+        // banner, so show one that says nothing about the message.
+        if isSignedOut() {
+            let neutral = UNMutableNotificationContent()
+            neutral.body = "Sign in to see your notifications"
+            self.bestAttemptContent = neutral
+            deliverBestAttemptContent(reason: "signed-out")
+            return
+        }
+
         // Debug Marker: temporary visible prefix to confirm NSE execution on-device.
         // bestAttemptContent.title = "[NSE] " + bestAttemptContent.title
 
@@ -1076,7 +1086,8 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
                 stringValue(request.content.body)
             ]) ?? "",
             "receivedAt": Int64(Date().timeIntervalSince1970 * 1000),
-            "rawData": stringMap(from: payload)
+            // buildSosTrayData needs only the type; everything else it uses is a field above.
+            "rawData": stringMap(from: payload.filter { $0.key == "type" })
         ]
 
         if let actionUrl {
@@ -1127,16 +1138,16 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         log("SOS persisted id=\(notificationId) key=\(key) ok=\(ok)")
     }
 
+    private func isSignedOut() -> Bool {
+        NotificationCacheGetString(
+            Constants.appGroupId,
+            Constants.mmkvId,
+            Constants.authTokenSignedOutHandoffKey
+        ) == Constants.authTokenSignedOutState
+    }
+
     private func currentSharedUserId() -> String? {
-        guard
-            NotificationCacheGetString(
-                Constants.appGroupId,
-                Constants.mmkvId,
-                Constants.authTokenSignedOutHandoffKey
-            ) != Constants.authTokenSignedOutState
-        else {
-            return nil
-        }
+        guard !isSignedOut() else { return nil }
 
         return firstNonEmpty([
             NotificationCacheGetString(
@@ -1463,10 +1474,13 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
     }
 
     private func shouldUseMtlsDownload(for url: URL) -> Bool {
-        guard let apiHost = URL(string: Constants.apiBaseURL)?.host?.lowercased(), !apiHost.isEmpty else {
+        guard let apiURL = URL(string: Constants.apiBaseURL),
+              let apiHost = apiURL.host?.lowercased(), !apiHost.isEmpty else {
             return false
         }
-        return url.host?.lowercased() == apiHost
+        return url.scheme?.lowercased() == "https" &&
+            url.host?.lowercased() == apiHost &&
+            (url.port ?? 443) == (apiURL.port ?? 443)
     }
 
     private func resolveSenderPictureURL(from request: UNNotificationRequest) -> URL? {
@@ -2247,21 +2261,17 @@ private final class MtlsNotificationSessionDelegate: NSObject, URLSessionDelegat
         _ challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
+        // A redirect can lead to another host, which must not see the device's certificate.
+        let apiHost = URL(string: Constants.apiBaseURL)?.host?.lowercased()
         switch challenge.protectionSpace.authenticationMethod {
-        case NSURLAuthenticationMethodClientCertificate:
+        case NSURLAuthenticationMethodClientCertificate
+            where challenge.protectionSpace.host.lowercased() == apiHost:
             let credential = URLCredential(
                 identity: identity,
                 certificates: [certificate],
                 persistence: .forSession
             )
             completionHandler(.useCredential, credential)
-
-        case NSURLAuthenticationMethodServerTrust:
-            guard let trust = challenge.protectionSpace.serverTrust else {
-                completionHandler(.performDefaultHandling, nil)
-                return
-            }
-            completionHandler(.useCredential, URLCredential(trust: trust))
 
         default:
             completionHandler(.performDefaultHandling, nil)

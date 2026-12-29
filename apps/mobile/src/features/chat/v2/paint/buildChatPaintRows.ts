@@ -48,6 +48,7 @@ import {
 import type { DmIdentitySnapshot } from '@/src/types/dm-list-item';
 import { stateMachineActor } from '@/src/machines/stateMachine';
 import { normalizeMarkdownListIndentation } from '@/src/utils/markdownListNormalization';
+import { matchMarkdownLinks, removeMarkdownLinks } from '@/src/utils/markdownNativePreparation';
 import { getAttachmentMediaKind } from '@/src/components/attachments-viewer/utils/file-viewer';
 import { activeAttachmentsOf, hasSoftDeletedAttachmentsOnly } from '@/src/utils/activeAttachments';
 
@@ -241,7 +242,6 @@ const inlinePlainText = (value: string): string =>
     ),
   );
 
-const MARKDOWN_LINK_PATTERN = /\[([^\]]+)\]\(([^)]+)\)/g;
 const BARE_URL_PATTERN = /https?:\/\/[^\s<>()]+/g;
 const URL_TRAILING_PUNCTUATION_PATTERN = /[.,!?;:]+$/;
 const ARCHIVE_URL_WITH_SUFFIX_PATTERN =
@@ -354,7 +354,7 @@ const getPreviewMarkdown = (summary: InitialMessageSummary, currentUserId?: stri
 };
 
 const getInlinePreviewMarkdown = (markdown: string): string | undefined => {
-  const bodyTextOutsideLinks = markdown.replace(MARKDOWN_LINK_PATTERN, ' ');
+  const bodyTextOutsideLinks = removeMarkdownLinks(markdown);
   if (/[A-Za-z0-9]_[A-Za-z0-9]/.test(bodyTextOutsideLinks)) return undefined;
   return markdown.trim() && canRenderInlineRich(markdown) ? markdown : undefined;
 };
@@ -367,7 +367,7 @@ const getPreviewSegmentsFromMarkdown = (
   const segments: PaintPreviewSegment[] = [];
   let cursor = 0;
 
-  for (const match of markdown.matchAll(MARKDOWN_LINK_PATTERN)) {
+  for (const match of matchMarkdownLinks(markdown)) {
     const matchIndex = match.index ?? 0;
     if (matchIndex > cursor) {
       appendTextSegment(segments, inlinePlainText(markdown.slice(cursor, matchIndex)));
@@ -492,7 +492,7 @@ const getLinkPreview = (
   let label: string | null = null;
   let url = null as string | null;
 
-  for (const match of markdown.matchAll(MARKDOWN_LINK_PATTERN)) {
+  for (const match of matchMarkdownLinks(markdown)) {
     const candidateUrl = normalizePreviewUrl(match[2]);
     if (candidateUrl) {
       url = candidateUrl;

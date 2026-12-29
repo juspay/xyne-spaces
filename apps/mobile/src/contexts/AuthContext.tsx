@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { NativeModules, Platform } from 'react-native';
 import Constants from 'expo-constants';
+import { Image } from 'expo-image';
 import CookieManager from '@react-native-cookies/cookies';
 import { clearAllAuthCookies } from '@/src/utils/clearAllAuthCookies';
 import { isRestoredFromAnotherInstall } from '@/src/services/authDeviceId';
@@ -24,6 +25,7 @@ import {
   registerWithEmail,
   requestEnterpriseWorkspaceJoin,
   resendRegistrationCode,
+  retrySignOut,
   signOutUser,
   subscribeToSessionEnded,
   subscribeToSessionRefreshed,
@@ -61,6 +63,7 @@ import { clearCustomEmojiCache } from '../services/customEmojiCache';
 import { clearDismissedTwinDrafts } from '../features/drafts-sent/twin-draft-dismissed';
 import {
   beginWorkspaceSwitch,
+  switchStorageMember,
   syncResetWorkspaceSessionState,
 } from '../services/workspaceSessionReset';
 import { customEmojisQueryKey } from '../services/customEmojiQuery';
@@ -71,6 +74,10 @@ import {
 } from '../hooks/useMtlsAttachmentFile';
 import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
+import { clearPickedFiles } from '../components/input-composer/utils/composer-attachments-picker';
+import { clearProfilePictureCache } from '../hooks/useProfilePictureUri';
+import { deleteCacheDirectory } from '../utils/mtlsDiskCache';
+import { clearWebsiteData } from '../utils/mtlsWebView';
 import { clearRecordingMediaCache } from '../services/recordingMediaCache';
 import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
@@ -91,6 +98,7 @@ import {
   getAuthSessionGeneration,
   enqueueAuthNativeMutation,
   isAuthOperationCurrent,
+  isAuthScopeCurrent,
   isAuthSessionCurrent,
   enqueueAuthCookieMutation,
   trackAuthSessionOperation,
@@ -104,6 +112,9 @@ import { ShareTargetNative } from '../features/share-target/nativeShareTarget';
 // Storage keys
 const USER_ID_KEY = '@lotus_user_id';
 const USER_CACHE_KEY = '@lotus_user_cache';
+/** Set until a sign-out has deleted everything, so one the app was closed during is finished. */
+const SIGN_OUT_UNFINISHED_KEY = '@lotus_sign_out_unfinished';
+const WEB_PAGE_CLOSE_MS = 1_000;
 const PROTECTED_NATIVE_AUTH_CONTEXT_VERSION = 2;
 const CLEAR_PENDING_SHARE_TIMEOUT_MS = 1000;
 let nativeAuthContextCapability: Promise<boolean> | null = null;
@@ -434,7 +445,6 @@ interface AuthProviderProps {
 }
 
 type ClearStoredAuthOptions = {
-  dropUserDatabases?: boolean;
   generation?: number;
   operation?: number;
   waitForOperations?: boolean;
@@ -444,9 +454,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   const [user, setUser] = useState<User | null>(cachedAuthSnapshot.user);
   const [googleUser, setGoogleUser] = useState<GoogleUser>(null);
   const [token, setToken] = useState<string | null>(cachedAuthSnapshot.token);
-  const [workspaceSessionKey, setWorkspaceSessionKey] = useState(() =>
-    makeWorkspaceSessionKey(cachedAuthSnapshot.user),
-  );
+  // Taken from the user, so every way of signing in changes it.
+  const workspaceSessionKey = makeWorkspaceSessionKey(user);
   const [pendingAuth, setPendingAuth] = useState<PendingAuthState | null>(null);
   const [communityJoinRequest, setCommunityJoinRequest] =
     useState<CommunityJoinRequestState | null>(null);
@@ -457,7 +466,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   const clearNativeAuthContext = clearNativeAuthHandoff;
 
   const clearStoredAuth = async ({
-    dropUserDatabases = false,
     generation = getAuthSessionGeneration(),
     operation = getAuthOperation(),
     waitForOperations = true,
@@ -465,6 +473,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) {
       return [];
     }
+    setString(SIGN_OUT_UNFINISHED_KEY, 'true');
     invalidateCachedAuthSnapshot();
     setActiveWorkspaceId(null);
     let storedUserId: string | null | undefined;
@@ -538,13 +547,20 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         {
           stage: 'clear_runtime_caches',
           run: async (): Promise<void> => {
+            clearProfilePictureCache();
+            clearPickedFiles();
             await Promise.all([
               clearMtlsAttachmentCache(),
               clearMtlsEmojiCache(),
               clearMediaPreviewCache(),
               clearRecordingMediaCache(),
+              Image.clearDiskCache(),
+              Image.clearMemoryCache(),
               ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
             ]);
+            deleteCacheDirectory('attachment-download-jobs');
+            // Android's store of server replies.
+            deleteCacheDirectory('http-cache');
             clearStartupMetricsQueue();
             clearDismissedTwinDrafts();
             clearTranscriptCache();
@@ -559,18 +575,20 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           },
         },
         {
+          stage: 'clear_global_user_context',
+          run: (): void => mmkvStorageAdapter.clearGlobalUserContext(),
+        },
+        {
           stage: 'close_user_database',
           run: (): void => mmkvStorageAdapter.close(),
         },
         {
           stage: 'drop_user_databases',
           run: async (): Promise<void> => {
-            if (dropUserDatabases) {
-              // A person can have a different user_id in each workspace. Explicit
-              // sign-out must remove every workspace-scoped database, not only the
-              // last active workspace identity stored in local auth.
-              await mmkvStorageAdapter.dropAllUserDatabases();
-            }
+            // A person can have a different user_id in each workspace. Every way of ending the
+            // session must remove every workspace-scoped database, not only the last active
+            // workspace identity stored in local auth.
+            await mmkvStorageAdapter.dropAllUserDatabases();
           },
         },
         {
@@ -597,10 +615,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           run: (): void => mmkvStorageAdapter.clearGlobalAuthToken(),
         },
         {
-          stage: 'clear_global_user_context',
-          run: (): void => mmkvStorageAdapter.clearGlobalUserContext(),
-        },
-        {
           stage: 'clear_native_auth_context',
           run: (): void => {
             if (Platform.OS === 'android') {
@@ -620,6 +634,16 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             setCommunityJoinError(null);
           },
         },
+        {
+          // The next member to sign in must not be shown this one's messages. After the user is
+          // cleared, so the open screens close instead of showing up empty.
+          stage: 'clear_in_memory_session',
+          run: (): void => {
+            syncResetWorkspaceSessionState();
+            queryClient.clear();
+          },
+        },
+        { stage: 'clear_website_data', run: clearWebsiteData },
         { stage: 'clear_member_workspaces', run: clearMemberWorkspacesCache },
         { stage: 'clear_log_identity', run: clearLogIdentity },
         {
@@ -627,6 +651,19 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           run: async (): Promise<void> => {
             await logger.clearEmailId();
           },
+        },
+        {
+          // An open page saves its data again until its screen has closed.
+          stage: 'clear_website_data_of_open_page',
+          run: async (): Promise<void> => {
+            if (!user) return;
+            await new Promise(resolve => setTimeout(resolve, WEB_PAGE_CLOSE_MS));
+            await clearWebsiteData();
+          },
+        },
+        {
+          stage: 'mark_sign_out_finished',
+          run: (): void => deleteKeys([SIGN_OUT_UNFINISHED_KEY]),
         },
       ],
       logCleanupError,
@@ -662,6 +699,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
     setString(USER_ID_KEY, profile.user_id);
     setJson(USER_CACHE_KEY, profile);
+    switchStorageMember(profile);
   };
 
   const persistTokenCache = async (
@@ -691,6 +729,11 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       // this copy out locally instead; the original phone keeps its session.
       if (await isRestoredFromAnotherInstall()) {
         logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'restored_install_session_discarded' });
+        await clearStoredAuth({ generation, operation, waitForOperations: false });
+        return;
+      }
+
+      if (getString(SIGN_OUT_UNFINISHED_KEY) && isStoredAuthTokenSignedOut()) {
         await clearStoredAuth({ generation, operation, waitForOperations: false });
         return;
       }
@@ -871,6 +914,13 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             stage: 'stored_token_missing_refresh_failed',
             kind: refreshResult.kind,
           });
+          if (refreshResult.kind === 'unauthorized') {
+            await clearStoredAuth({
+              generation: beginAuthSession(),
+              operation: getAuthOperation(),
+              waitForOperations: false,
+            });
+          }
           return;
         }
         storedToken = refreshResult.token;
@@ -1046,7 +1096,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       void clearStoredAuthRef.current({
         // Only the server's explicit session-ended codes get here, never a network error.
         // This drops cached server data; unsent messages and drafts are stored elsewhere.
-        dropUserDatabases: true,
         generation: cleanupGeneration,
         operation: getAuthOperation(),
         waitForOperations: false,
@@ -1067,6 +1116,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (!(await persistTokenCache(nextToken, generation, committedOperation, true))) {
       return false;
     }
+    // A reply to the last member's request can still have arrived after their sign-out.
+    syncResetWorkspaceSessionState();
     await persistUserCache(nextUser, generation, committedOperation);
     // The new session has registered no transit key yet, so its first setup must start from
     // neither a saved setup nor an earlier session's key pair (say, left by a sign-out the app
@@ -1265,13 +1316,11 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
 
     commitAuthSession();
-    const nextKey = makeWorkspaceSessionKey(nextUser);
     setString(USER_ID_KEY, nextUser.user_id);
     setUser(nextUser);
     setToken(nextToken);
     setActiveWorkspaceId(nextUser.workspaceId);
     setPendingAuth(null);
-    setWorkspaceSessionKey(nextKey);
     if (Platform.OS === 'android') {
       void clearPersistentDownloads();
     }
@@ -1779,6 +1828,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     let operation = getAuthOperation();
     let remoteRevocationConfirmed = false;
     let preRemoteStages: CleanupStageResult[] = [];
+    setString(SIGN_OUT_UNFINISHED_KEY, 'true');
     invalidateCachedAuthSnapshot();
     try {
       logger.info(Event.LOTUS_LOGOUT_SUCCESS, { stage: 'signout_start', userId });
@@ -1859,7 +1909,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       }
 
       const storedStages = await clearStoredAuth({
-        dropUserDatabases: true,
         generation,
         operation,
       });
@@ -1870,6 +1919,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       );
       if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) {
         return;
+      }
+      if (user && sessionToken && !remoteRevocationConfirmed) {
+        retrySignOut(user, sessionToken, () => isAuthScopeCurrent(generation, operation));
       }
       recordUserLogout();
 
@@ -1882,7 +1934,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       generation = beginAuthSession();
       operation = getAuthOperation();
       const storedStages = await clearStoredAuth({
-        dropUserDatabases: true,
         generation,
         operation,
       });

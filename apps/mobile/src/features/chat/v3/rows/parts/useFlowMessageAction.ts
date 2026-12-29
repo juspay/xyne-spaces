@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { FlowAction } from '@xyne/shared';
 
+import { useSenderIsAgent } from '@/src/features/conversation/hooks/use-sender-is-agent';
 import { executeFlowAction } from '@/src/services/flowActionService';
 import { showMessageToast } from '@/src/utils/toast';
 import {
@@ -24,7 +25,10 @@ const HOLD_UNTIL_SYNC_MS = 12_000;
 export type FlowHost = Pick<
   MessageRowModel,
   'conversationId' | 'messageId' | 'messageType' | 'viewerId'
->;
+> & {
+  /** None in Xyne AI answers, which come from the server and not from a member. */
+  sender?: Pick<MessageRowModel['sender'], 'senderId'>;
+};
 
 type UseFlowMessageActionResult = {
   activeFlow: FlowDefinitionLike;
@@ -53,6 +57,10 @@ export const useFlowMessageAction = (
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isForwarded = model.messageType === 'FORWARDED';
+  // Anyone can send a message that looks like an app's card; only the sender id is the server's.
+  const isAppSender = useSenderIsAgent(model.sender?.senderId ?? '');
+  const isFromApp = !model.sender || isAppSender;
+  const canPressButtons = isFromApp && !isForwarded;
   const target = resolveFlowActionTarget({
     conversationId: model.conversationId,
     fallbackConversationId: model.conversationId,
@@ -96,7 +104,7 @@ export const useFlowMessageAction = (
 
   const executeAction = useCallback(
     async (action: FlowAction): Promise<void> => {
-      if (isForwarded) return;
+      if (!canPressButtons) return;
       if (
         action.type === 'update_state' ||
         action.type === 'close_screen' ||
@@ -172,7 +180,7 @@ export const useFlowMessageAction = (
       }
     },
     [
-      isForwarded,
+      canPressButtons,
       onClose,
       releaseSubmit,
       setOverrideFlow,
@@ -186,7 +194,7 @@ export const useFlowMessageAction = (
   return {
     activeFlow,
     isSubmitting,
-    canPressButtons: !isForwarded,
+    canPressButtons,
     executeAction,
     updateFieldValue,
   };

@@ -86,6 +86,8 @@ class MtlsProxyServer: NSObject {
     private var listenerGeneration: UInt64 = 0
     private let sessionStateLock = NSLock()
     private var authToken: String?
+    /// Nonces of running health probes that the health route has not seen yet.
+    private var pendingProbeNonces: Set<String> = []
 
     // Headers to forward from client to backend
     private let forwardRequestHeaders: Set<String> = [
@@ -338,7 +340,9 @@ class MtlsProxyServer: NSObject {
     static let healthProbePath = "/proxy-health"
 
     /// Probe the running listener over loopback. Reports `true` only when the
-    /// current listener answers the capability-bound health route with 204.
+    /// health route answers with 204 and saw this probe's nonce. Another program
+    /// that took over the port can answer 204 too, but it cannot do the second
+    /// part, and the probe never gives it the capability.
     ///
     /// iOS can reclaim an app's listening socket while the app is suspended
     /// without delivering `.failed`/`.cancelled` to the NWListener, which
@@ -353,13 +357,11 @@ class MtlsProxyServer: NSObject {
             return
         }
 
-        var components = URLComponents()
-        components.path = Self.healthProbePath
-        components.queryItems = [URLQueryItem(name: "capability", value: session.capability)]
-        guard let target = components.string else {
-            completion(false)
-            return
-        }
+        let nonce = Self.makeCapability()
+        let target = "\(Self.healthProbePath)?nonce=\(nonce)"
+        sessionStateLock.lock()
+        pendingProbeNonces.insert(nonce)
+        sessionStateLock.unlock()
 
         let probeQueue = DispatchQueue(label: "com.lotus.mtlsproxy.healthprobe", qos: .userInitiated)
         let connection = NWConnection(host: "127.0.0.1", port: nwPort, using: .tcp)
@@ -374,7 +376,8 @@ class MtlsProxyServer: NSObject {
             finished = true
             resultLock.unlock()
             connection.cancel()
-            completion(healthy)
+            let nonceWasSeen = !self.takeProbeNonce(nonce)
+            completion(healthy && nonceWasSeen)
         }
 
         connection.stateUpdateHandler = { state in
@@ -405,6 +408,13 @@ class MtlsProxyServer: NSObject {
         probeQueue.asyncAfter(deadline: .now() + timeout) {
             finish(false)
         }
+    }
+
+    /// Removes the nonce; `false` if it was not pending.
+    private func takeProbeNonce(_ nonce: String) -> Bool {
+        sessionStateLock.lock()
+        defer { sessionStateLock.unlock() }
+        return pendingProbeNonces.remove(nonce) != nil
     }
 
     /// Replace a dead listener while keeping the in-memory auth token and
@@ -611,15 +621,13 @@ class MtlsProxyServer: NSObject {
             return
         }
 
-        // Liveness probe used by `checkHealth`. Bound to the current
-        // capability so a 204 proves this exact listener generation is
-        // accepting connections, not just that something owns the port.
+        // Liveness probe used by `checkHealth`. Taking the nonce tells the
+        // probe that this process answered, not just that something owns the port.
         if request.path == Self.healthProbePath || request.path.hasPrefix(Self.healthProbePath + "?") {
-            let session = sessionSnapshot()
-            guard let probeCapability = extractQueryParam(from: request.path, named: "capability"),
-                  session.isRunning,
-                  constantTimeEquals(probeCapability, session.capability) else {
-                sendErrorResponse(connection, status: 403, message: "Invalid proxy capability")
+            guard let nonce = extractQueryParam(from: request.path, named: "nonce"),
+                  sessionSnapshot().isRunning,
+                  takeProbeNonce(nonce) else {
+                sendErrorResponse(connection, status: 403, message: "Invalid probe nonce")
                 return
             }
             let response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

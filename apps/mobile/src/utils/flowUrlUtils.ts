@@ -5,11 +5,11 @@
  * `https://github.com/org/repo/pull/329%5C`, which GitHub 404s.
  */
 export const sanitizeFlowUrl = (value: string): string => {
-  let url = value.trim();
-  let previous = '';
-  while (url !== previous) {
-    previous = url;
-    url = url.replace(/(?:\\|%5c|\s)+$/i, '');
+  const url = value.trim();
+  let end = url.length;
+  for (;;) {
+    if (/^[\\\s]$/.test(url.charAt(end - 1))) end -= 1;
+    else if (/^%5c$/i.test(url.slice(Math.max(0, end - 3), end))) end -= 3;
+    else return url.slice(0, end);
   }
-  return url;
 };

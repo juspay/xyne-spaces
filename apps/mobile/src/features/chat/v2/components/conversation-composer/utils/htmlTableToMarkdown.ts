@@ -11,9 +11,9 @@
  * content in) are unwrapped rather than converted — see `isDataTable`.
  */
 
-const TABLE_BLOCK_PATTERN = /<table\b[^>]*>([\s\S]*?)<\/table>/i;
-const ROW_PATTERN = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
-const CELL_PATTERN = /<(t[hd])\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+const TABLE_BLOCK_PATTERN = /<table\b[^>]*>([^<]*(?:<(?!\/table>)[^<]*)*)<\/table>/i;
+const ROW_PATTERN = /<tr\b[^>]*>([^<]*(?:<(?!\/tr>)[^<]*)*)<\/tr>/gi;
+const CELL_PATTERN = /<(t[hd])\b([^>]*)>([^<]*(?:<(?!\/\1>)[^<]*)*)<\/\1>/gi;
 
 /** A table with a single column (or a single cell) is page chrome, not data. */
 const MIN_DATA_TABLE_COLUMNS = 2;

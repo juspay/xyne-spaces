@@ -1,3 +1,4 @@
+import { findMarkdownLinkEnds } from '@/src/utils/markdownNativePreparation';
 import { hasMarkdownTable } from '@/src/utils/markdownTable';
 
 import {
@@ -225,6 +226,7 @@ const splitBareUrlCandidate = (raw: string): { url: string; suffix: string; trai
 export const parseInlineRich = (markdown: string): InlineNode[] => {
   const s = markdown;
   const nodes: InlineNode[] = [];
+  const linkEnds = findMarkdownLinkEnds(s);
   let buffer = '';
   let i = 0;
 
@@ -290,7 +292,7 @@ export const parseInlineRich = (markdown: string): InlineNode[] => {
       }
     }
 
-    if (c === '[') {
+    if (c === '[' && linkEnds.has(i)) {
       const link = parseLinkAt(s, i);
       if (link) {
         flush();

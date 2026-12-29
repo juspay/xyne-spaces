@@ -500,6 +500,8 @@ export async function warmZeroFromNotification(
 
   const outcomes: PreloadOutcome[] = [];
   for (let i = 0; i < jobs.length; i++) {
+    // Signed out, or another member signed in, while this was loading.
+    if (mmkvStorageAdapter.getGlobalUserContext().userId !== ctx.userID) break;
     const job = jobs[i]!;
     // Positional first; fall back to by-name.
     const posMatch = fallbackResults[i];

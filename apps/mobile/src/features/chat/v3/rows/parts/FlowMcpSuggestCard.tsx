@@ -34,10 +34,13 @@ const urlHasConnectedFlag = (url: string): boolean => {
 
 export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
   component,
+  canPressButtons,
   containerStyle,
   recyclingKey,
 }: {
   component: FlowComponentLike;
+  /** False when the sender is not an app: then the card is someone's look-alike. */
+  canPressButtons: boolean;
   containerStyle?: StyleProp<ViewStyle>;
   recyclingKey: string;
 }): ReactElement | null {
@@ -157,7 +160,7 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
                   isConnected={isConnected}
                   isBusy={busyType === connector.serverType}
                   hasError={errorType === connector.serverType}
-                  canConnect={Boolean(server && userId)}
+                  canConnect={Boolean(canPressButtons && server && userId)}
                   borderColor={tokens.borderColor}
                   mutedColor={tokens.foreground}
                   onConnect={() => handleConnect(connector.serverType)}

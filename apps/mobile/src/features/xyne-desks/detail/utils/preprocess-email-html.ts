@@ -1,8 +1,8 @@
 import { replaceUntilStable } from '@/src/utils/htmlText';
 
-const MSO_CONDITIONAL_RE = /<!--\[if[^\]]*\]>[\s\S]*?<!\[endif\]-->/gi;
-const STYLE_TAG_RE = /<style\b[^>]*>[\s\S]*?<\/style>/gi;
-const SCRIPT_TAG_RE = /<script\b[^>]*>[\s\S]*?<\/script(?:\s[^>]*)?>/gi;
+const MSO_CONDITIONAL_RE = /<!--\[if[^\]<>]*\]>[^<]*(?:<(?!!\[endif\]-->)[^<]*)*<!\[endif\]-->/gi;
+const STYLE_TAG_RE = /<style\b[^>]*>[^<]*(?:<(?!\/style>)[^<]*)*<\/style>/gi;
+const SCRIPT_TAG_RE = /<script\b[^>]*>[^<]*(?:<(?!\/script[\s>])[^<]*)*<\/script(?:\s[^>]*)?>/gi;
 const OFFICE_NS_TAG_RE = /<\/?(?:o|v|w|x|m|st1):[^>]*>/gi;
 const OFFICE_NS_SELFCLOSE_RE = /<(?:o|v|w|x|m|st1):[^>]*\/>/gi;
 const DANGEROUS_TAG_RE =
@@ -21,7 +21,7 @@ export function preprocessEmailHtml(raw: string): string {
   html = replaceUntilStable(html, OFFICE_NS_TAG_RE);
   html = replaceUntilStable(html, DANGEROUS_TAG_RE);
 
-  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  const bodyMatch = html.match(/<body\b[^>]*>([^<]*(?:<(?!\/body>)[^<]*)*)<\/body>/i);
   if (bodyMatch && bodyMatch[1] !== undefined) {
     html = bodyMatch[1];
   }

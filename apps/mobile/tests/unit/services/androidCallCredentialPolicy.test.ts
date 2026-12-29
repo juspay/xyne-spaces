@@ -283,7 +283,7 @@ describe('Android incoming-call credential handoff policy', () => {
     );
   });
   it('reports Ringing / On another call with the protected stored auth', () => {
-    const report = SOURCE.match(/private fun reportRingStatus[\s\S]*?\n  \}\n/)?.[0] ?? '';
+    const report = SOURCE.match(/private fun reportRingStatus[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
     assert.match(
       report,
       /AuthContextStore\.read\(appContext\)/,
@@ -297,7 +297,7 @@ describe('Android incoming-call credential handoff policy', () => {
   });
   it('signs native call requests in with the workspace cookie, not a Bearer alone', () => {
     // User routes read the session only from xyne_ws_<workspaceId>_token; a Bearer gets a 401.
-    const helper = SOURCE.match(/fun sessionHeaders[\s\S]*?\n  \}\n/)?.[0] ?? '';
+    const helper = SOURCE.match(/fun sessionHeaders[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
     assert.match(helper, /"xyne_ws_" \+ workspaceId \+ "_token="/);
     assert.match(helper, /"x-workspace-id" to workspaceId/);
     for (const name of ['private fun reportRingStatus', 'private suspend fun declineCall']) {

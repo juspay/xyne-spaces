@@ -21,8 +21,20 @@ class MtlsHTTPRequestHandler: NSObject, RCTURLRequestHandler, RCTInvalidating {
     "MtlsHTTPRequestHandler"
   }
 
+  /// iOS saves server replies, with the login token used to fetch them, in a readable file. Keeps them
+  /// in memory instead and deletes that file. Call before the first request.
+  static func keepRepliesInMemoryOnly() {
+    URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 0)
+
+    guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+          let bundleId = Bundle.main.bundleIdentifier else { return }
+    for name in ["Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData"] {
+      try? FileManager.default.removeItem(at: caches.appendingPathComponent("\(bundleId)/\(name)"))
+    }
+  }
+
   func invalidate() {
-    // Per-request sessions are retained by their delegates; nothing to invalidate
+    // Each request ends its own session, so there is nothing to invalidate
   }
 
   func canHandle(_ request: URLRequest) -> Bool {
@@ -110,7 +122,29 @@ private class MtlsHTTPDelegate: NSObject, URLSessionDataDelegate {
     super.init()
   }
 
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    guard let redirectURL = request.url, MtlsTransportPolicy.isApiHTTPSURL(redirectURL) else {
+      NSLog("[MtlsHTTPDelegate] Rejecting redirect outside the API origin")
+      completionHandler(nil)
+      return
+    }
+    completionHandler(request)
+  }
+
   func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    let space = challenge.protectionSpace
+    guard let challengeURL = URL(string: "https://\(space.host):\(space.port)"),
+          MtlsTransportPolicy.isApiHTTPSURL(challengeURL) else {
+      completionHandler(.performDefaultHandling, nil)
+      return
+    }
+
     switch challenge.protectionSpace.authenticationMethod {
     case NSURLAuthenticationMethodClientCertificate:
       let credential = URLCredential(identity: identity, certificates: [certificate], persistence: .forSession)
@@ -152,5 +186,8 @@ private class MtlsHTTPDelegate: NSObject, URLSessionDataDelegate {
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     rctDelegate?.urlRequest(task, didCompleteWithError: error as NSError?)
+    // The session keeps this delegate, and both stay in memory until it is invalidated.
+    session.finishTasksAndInvalidate()
+    self.session = nil
   }
 }

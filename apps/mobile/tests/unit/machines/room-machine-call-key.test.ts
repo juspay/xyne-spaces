@@ -6,7 +6,9 @@ import { describe, it } from 'node:test';
 const SOURCE = readFileSync(join(__dirname, '../../../src/machines/roomMachine.ts'), 'utf8');
 
 function action(name: string): string {
-  return SOURCE.match(new RegExp(`\\n    ${name}: assign\\(\\{[\\s\\S]*?\\n    \\}\\),`))?.[0] ?? '';
+  return (
+    SOURCE.match(new RegExp(`\\n    ${name}: assign\\(\\{[\\s\\S]*?\\n    \\}\\),`))?.[0] ?? ''
+  );
 }
 
 describe('room machine call key', () => {

@@ -18,4 +18,7 @@ RCT_EXTERN_METHOD(disableMtls:(RCTPromiseResolveBlock)resolve
 RCT_EXTERN_METHOD(isMtlsEnabled:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(clearWebsiteData:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 @end

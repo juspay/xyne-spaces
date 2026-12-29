@@ -265,8 +265,8 @@ function appendUniqueToken(html: string): string {
 
 function stripCitationMarks(html: string): string {
   return html
-    .replace(/<cite\b[^>]*>([\s\S]*?)<\/cite>/gi, '$1')
-    .replace(/\n?<citation\b[^>]*>([\s\S]*?)<\/citation>/gi, '')
+    .replace(/<cite\b[^>]*>([^<]*(?:<(?!\/cite>)[^<]*)*)<\/cite>/gi, '$1')
+    .replace(/\n?<citation\b[^>]*>([^<]*(?:<(?!\/citation>)[^<]*)*)<\/citation>/gi, '')
     .replace(CLAW_CITATION_TOKEN_RE, '')
     .replace(CLAW_CITATION_MALFORMED_RE, '');
 }

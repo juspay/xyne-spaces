@@ -37,7 +37,7 @@ const VOID_TAGS = new Set([
 
 const LIST_TAGS = new Set(['ol', 'ul']);
 const MIN_NESTED_LIST_INDENT = 3;
-const MARKDOWN_CODE_PATTERN = /```[\s\S]*?```|`[^`\n]*`/g;
+const MARKDOWN_CODE_PATTERN = /```[^`]*(?:`(?!``)[^`]*)*```|`[^`\n]*`/g;
 const CODE_TOKEN_OPEN = '\uE000xyne-list-code:';
 const CODE_TOKEN_CLOSE = '\uE001';
 const CODE_TOKEN_PATTERN = /\uE000xyne-list-code:(\d+)\uE001/g;

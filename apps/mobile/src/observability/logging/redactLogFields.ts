@@ -81,3 +81,22 @@ function redactJsonValue(value: JsonValue): JsonValue {
 export function redactLogFields(fields: NormalizedLogFields): NormalizedLogFields {
   return redactJsonObject(fields);
 }
+
+/** The JavaScript engine words these itself. Any other error can quote a server or a member. */
+const ENGINE_ERRORS: ReadonlySet<string> = new Set(['TypeError', 'ReferenceError', 'RangeError']);
+
+/** The error to send in a crash report: its kind and where it happened, without its text. */
+export function toReportableError(error: unknown): Error {
+  const { name, message, stack } = error instanceof Error ? error : new Error();
+  const reportable = new Error(
+    ENGINE_ERRORS.has(name) ? redactLogString(message) : 'Message left out',
+  );
+  // The stack starts with the message, and a line of it can look like a frame.
+  const frames = String(stack ?? '')
+    .replace(message, () => '')
+    .split('\n')
+    .filter(line => /^\s*(at |\d+\s+\S+\s+0x)/.test(line));
+  reportable.name = name;
+  reportable.stack = [`${name}: ${reportable.message}`, ...frames].join('\n');
+  return reportable;
+}

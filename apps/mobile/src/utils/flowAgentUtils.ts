@@ -5,10 +5,11 @@ import {
   providerLine,
   type AgentToolboxSelection,
 } from '@/src/utils/flowAgentEditor';
-import type {
-  FlowComponentLike,
-  FlowDefinitionLike,
-  FlowTextNormalizationOptions,
+import {
+  isSafeFlowLink,
+  type FlowComponentLike,
+  type FlowDefinitionLike,
+  type FlowTextNormalizationOptions,
 } from '@/src/utils/flowJsonMarkdown';
 
 export type AgentCardVariant = 'draft' | 'profile';
@@ -490,7 +491,9 @@ export const createAgentCardViewModel = (
             const serverType = getStringProp(link, 'serverType');
             const displayName = getStringProp(link, 'displayName') || serverType;
             const authUrl = getStringProp(link, 'authUrl');
-            return serverType && authUrl ? { serverType, displayName, authUrl } : null;
+            return serverType && isSafeFlowLink(authUrl)
+              ? { serverType, displayName, authUrl }
+              : null;
           })
           .filter((link): link is AgentConnectLink => link !== null)
       : [],

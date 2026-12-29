@@ -153,15 +153,17 @@ describe('twin draft partition + parse', () => {
 
   it('formats destination labels', () => {
     assert.equal(
-      formatTwinDestinationLabel({
-        id: '1',
-        channelId: 'ch',
-        conversationId: 'c',
-        action: 'reply',
-        destinationKind: 'dm',
-        destinationUserName: 'Alex',
-        createdAt: 1,
-      }),
+      formatTwinDestinationLabel(
+        {
+          id: '1',
+          channelId: 'ch',
+          conversationId: 'c',
+          action: 'reply',
+          destinationKind: 'dm',
+          createdAt: 1,
+        },
+        { destination: 'Alex' },
+      ),
       'Send as DM to Alex',
     );
   });

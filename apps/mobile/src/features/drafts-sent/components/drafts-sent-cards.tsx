@@ -94,7 +94,12 @@ import {
 } from '../twin-draft-api';
 import { dismissTwinDraftLocally, undismissTwinDraftLocally } from '../twin-draft-dismissed';
 import { setTwinDraftOpenSelection } from '../twin-draft-open';
-import { twinDraftPreview, type TwinReplyDraftView } from '../twin-draft-utils';
+import {
+  formatTwinDestinationLabel,
+  twinDestinationName,
+  twinDraftPreview,
+  type TwinReplyDraftView,
+} from '../twin-draft-utils';
 
 /** A suggested reply shows a line more than a draft: it is what the user is asked to approve. */
 const TWIN_BODY_LINES = CARD_BODY_LINES + 1;
@@ -336,8 +341,17 @@ export const TwinCard = memo(function TwinCard({
   const openInChat = useOpenInChat();
   const { isOffline } = useZeroOfflineState();
   const channel = useChannelPlace(twin.channelId, currentUserId);
-  const place = placeOf(channel, false, true);
-  const where = `reply ${isDmScope(channel.scopeType) ? 'to' : 'in'} ${place}`;
+  const source = isDmScope(channel.scopeType)
+    ? `DM with ${channel.name}`
+    : placeOf(channel, false, true);
+  // A reaction goes on the source message, whatever the draft's destination.
+  const isReaction = twin.action === 'react';
+  const destination = useSelector(stateMachineActor, state =>
+    twinDestinationName(twin, state.context),
+  );
+  const where = isReaction
+    ? `React in ${source}`
+    : formatTwinDestinationLabel(twin, { source, destination });
   const reply = twinDraftPreview(twin);
 
   const review = (): void => {
@@ -363,7 +377,12 @@ export const TwinCard = memo(function TwinCard({
     }
     dismissTwinDraftLocally(twin.id);
     approveTwinReplyDraft(twin.id).then(
-      () => toast.success(`Sent to ${place}`),
+      () =>
+        toast.success(
+          isReaction
+            ? `Reacted in ${source}`
+            : formatTwinDestinationLabel(twin, { source, destination, isSent: true }),
+        ),
       (error: unknown) => {
         if (isTwinDraftGoneError(error)) {
           toast.warning('This draft is no longer available.');
@@ -441,7 +460,7 @@ export const TwinCard = memo(function TwinCard({
   );
 });
 
-/** Twin's sparkle, "Twin · reply in # eng", and how long ago it suggested it. */
+/** Twin's sparkle, "Twin · Reply in # eng", and how long ago it suggested it. */
 function TwinStrip({ where, ago }: { where: string; ago: string }): ReactElement {
   const accent = colorOf(useCSSVariable(cssVar('accent')));
   return (

@@ -7,7 +7,13 @@
  */
 import { convertHtmlListsToMarkdown } from './htmlListsToMarkdown';
 import { ensureSpacesBetweenMentionLinks, htmlInlineToMarkdown } from './htmlInlineToMarkdown';
-import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  capHtmlRuns,
+  decodeBasicEntities,
+  isUnsafeToConvert,
+  stripHtmlTags,
+  unsafeHtmlToText,
+} from '@/src/utils/htmlText';
 import {
   isUndecryptableMessage,
   UNDECRYPTABLE_MESSAGE_TEXT,
@@ -61,7 +67,9 @@ export const htmlToMD = (html: string): string => {
   // Plain markdown / text with no tags and no leaked emoji shortcode: pass through.
   if (!html.includes('<') && !html.includes('custom:')) return html;
 
-  let md = htmlInlineToMarkdown(html);
+  if (isUnsafeToConvert(html)) return unsafeHtmlToText(html);
+
+  let md = htmlInlineToMarkdown(capHtmlRuns(html));
   md = convertHtmlListsToMarkdown(md);
   md = decodeBasicEntities(
     stripHtmlTags(

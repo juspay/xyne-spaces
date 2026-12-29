@@ -8,6 +8,7 @@ import {
 } from '@/src/utils/flowJsonMarkdown';
 
 import { buildMentionLinkVariants } from '../model/mentionPresentation';
+import { linkRemoteImages } from '@/src/utils/markdownNativePreparation';
 import { hasMarkdownTable } from '@/src/utils/markdownTable';
 import { useChatRenderTokens } from '../theme/ChatRenderProvider';
 import {
@@ -21,7 +22,7 @@ const NATIVE_LIST_END_GUARD = '\n\u200B';
 const MD4C_FLAGS = { underline: true as const, latexMath: false as const };
 
 const markdownForNative = (markdown: string): string =>
-  LIST_MARKDOWN.test(markdown) ? `${markdown}${NATIVE_LIST_END_GUARD}` : markdown;
+  linkRemoteImages(LIST_MARKDOWN.test(markdown) ? `${markdown}${NATIVE_LIST_END_GUARD}` : markdown);
 
 const getPlanStatusPillPalette = (
   tone: FlowPlanStatusTone,

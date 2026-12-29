@@ -23,6 +23,7 @@ import { ORDERED_EMOJIS } from '@/src/components/emoji-picker/emoji-picker.data'
 import {
   flowComponentTextToMarkdown,
   flowComponentsToMarkdown,
+  flowImageLinkMarkdown,
   isSafeFlowLink,
   normalizeFlowTextToMarkdown,
   sanitizeFlowUrl,
@@ -31,6 +32,7 @@ import {
   type FlowJsonPart,
   type FlowTextNormalizationOptions,
 } from '@/src/utils/flowJsonMarkdown';
+import { markdownLinksToLabels } from '@/src/utils/markdownNativePreparation';
 
 import {
   ConversationComposerContext,
@@ -93,7 +95,7 @@ const getStringProp = (props: Record<string, unknown> | undefined, key: string):
 };
 
 const stripMarkdownSyntax = (value: string): string =>
-  value.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_~`]/g, '');
+  markdownLinksToLabels(value).replace(/[*_~`]/g, '');
 
 const STANDARD_EMOJIS = new Map<string, string>(
   ORDERED_EMOJIS.flatMap(emoji => [
@@ -806,7 +808,11 @@ const FlowJsonMessageBodyComponent = ({
 
       return (
         <View key={key} style={[{ alignSelf: 'stretch', minWidth: 0, width: '100%' }, renderStyle]}>
-          <FlowMcpSuggestMessage component={component} containerStyle={inheritedContainerStyle} />
+          <FlowMcpSuggestMessage
+            component={component}
+            canPressButtons={canPressButtons}
+            containerStyle={inheritedContainerStyle}
+          />
         </View>
       );
     }
@@ -823,6 +829,8 @@ const FlowJsonMessageBodyComponent = ({
     if (type === 'image') {
       const src = sanitizeFlowUrl(getStringProp(props, 'src'));
       if (!src) return null;
+      const link = flowImageLinkMarkdown(props, normalizationOptions);
+      if (link !== null) return renderMarkdown(link, key, renderStyle);
       const imageStyle: ImageStyle = {
         width: parseCssLength(props?.['width']) ?? '100%',
         height: parseCssLength(props?.['height']) ?? 160,

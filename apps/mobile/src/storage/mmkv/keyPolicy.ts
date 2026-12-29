@@ -1,3 +1,6 @@
+/** The signed-in person's profile. Private, so not one of the shared keys below. */
+export const USER_CACHE_KEY = '@lotus_user_cache';
+
 /**
  * Non-secret keys that must live in App Group MMKV so the Notification Service
  * Extension (and other processes) can read them. Reusable credentials are
@@ -5,7 +8,6 @@
  */
 export const HANDOFF_EXACT_KEYS = [
   '@lotus_user_id',
-  '@lotus_user_cache',
   'xyne-global:userId',
   'xyne-global:schemaVersion',
   'xyne-global:workspaceId',
@@ -33,6 +35,7 @@ export const SHARED_CACHE_IMPORT_PREFIXES = [
   '@lotus_activity_rows',
   '@lotus_channel_messages',
   '@lotus_thread_messages',
+  '@lotus_threads_snapshot',
 ] as const;
 
 export function isHandoffKey(key: string): boolean {

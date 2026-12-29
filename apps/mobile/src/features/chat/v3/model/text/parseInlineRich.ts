@@ -3,6 +3,8 @@
  * Hot path — measured in tests. Line-budget exemption: 333 < 400 (design C1).
  */
 
+import { findMarkdownLinkEnds } from '@/src/utils/markdownNativePreparation';
+
 import {
   MENTION_BROADCAST_SCHEME,
   MENTION_CHANNEL_SCHEME,
@@ -52,7 +54,7 @@ const BLOCK_MARKDOWN_PATTERNS: readonly RegExp[] = [
   /(^|\n)\s{0,3}>/, // blockquote
   /(^|\n)\s{0,3}#{1,6}\s/, // ATX heading
   /(^|\n)\s{0,3}([-*+]|\d+[.)])\s/, // bullet / ordered list item
-  /(^|\n)\s*\|.*\|/, // table row
+  /(^|\n)[^\S\n]*\|.*\|/, // table row
   /(^|\n)\s{0,3}(-{3,}|\*{3,}|_{3,})\s*(\n|$)/, // thematic break
   /\$\$?[^$]/, // LaTeX math ($...$ / $$...$$)
   /!\[/, // image (incl. file:// custom emoji form)
@@ -228,6 +230,7 @@ const splitBareUrlCandidate = (raw: string): { url: string; suffix: string; trai
 export const parseInlineRich = (markdown: string): InlineNode[] => {
   const s = markdown;
   const nodes: InlineNode[] = [];
+  const linkEnds = findMarkdownLinkEnds(s);
   let buffer = '';
   let i = 0;
 
@@ -293,7 +296,7 @@ export const parseInlineRich = (markdown: string): InlineNode[] => {
       }
     }
 
-    if (c === '[') {
+    if (c === '[' && linkEnds.has(i)) {
       const link = parseLinkAt(s, i);
       if (link) {
         flush();

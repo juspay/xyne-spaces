@@ -43,8 +43,8 @@ describe('subagentRisk', () => {
     assert.equal(integrationLabelForServerType('xyne-spaces', integrations), 'Xyne Spaces');
   });
 
-  it('defaults to readable when the server is unknown', () => {
-    assert.equal(riskForSubagent('unknown', []), 'read');
-    assert.equal(riskForSubagent(undefined, undefined), 'read');
+  it('says so when the server is unknown', () => {
+    assert.equal(riskForSubagent('unknown', []), 'unknown');
+    assert.equal(riskForSubagent(undefined, undefined), 'unknown');
   });
 });

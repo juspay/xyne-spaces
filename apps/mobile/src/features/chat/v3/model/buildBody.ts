@@ -16,14 +16,13 @@ import {
   parseCustomEmojiMarkdownSegments,
 } from './text/parseCustomEmojiMarkdownSegments';
 import { mentionFromUrl } from './mentionPresentation';
+import { matchMarkdownLinks } from '@/src/utils/markdownNativePreparation';
 
 export {
   COLLAPSE_VIEWPORT_HEIGHT_PX,
   INLINE_EMOJI_RESERVED_WIDTH_PX,
   TEXT_CONTAINER_WIDTH_PX,
 } from './layoutConstants';
-
-const MARKDOWN_LINK = /\[([^\]]+)\]\(([^)]+)\)/g;
 
 const toEmojiSegments = (markdown: string, currentUserId: string): PreviewSegment[] => {
   const parsed = parseCustomEmojiMarkdownSegments(markdown);
@@ -47,8 +46,7 @@ const toEmojiSegments = (markdown: string, currentUserId: string): PreviewSegmen
 const splitLinksAndMentions = (markdown: string, currentUserId: string): PreviewSegment[] => {
   const segments: PreviewSegment[] = [];
   let last = 0;
-  MARKDOWN_LINK.lastIndex = 0;
-  for (const match of markdown.matchAll(MARKDOWN_LINK)) {
+  for (const match of matchMarkdownLinks(markdown)) {
     const index = match.index ?? 0;
     if (index > last) {
       segments.push({ text: markdown.slice(last, index), kind: 'text' });

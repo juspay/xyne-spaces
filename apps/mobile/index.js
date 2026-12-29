@@ -1,8 +1,10 @@
+/* global __DEV__ */
 import 'react-native-get-random-values';
 import messaging from '@react-native-firebase/messaging';
 import crashlytics from '@react-native-firebase/crashlytics';
 import notifee from 'react-native-notify-kit';
 import * as Notifications from 'expo-notifications';
+import { toReportableError } from './src/observability/logging/redactLogFields';
 
 // expo-notifications 58 shows a notification that arrives in the foreground unless a handler says
 // otherwise. Notifee owns foreground display here (NotificationService), and before 58 no handler
@@ -18,6 +20,8 @@ const installEarlyErrorHandler = () => {
   const ErrorUtils = global.ErrorUtils;
   if (!ErrorUtils) return;
 
+  // Installs Firebase's own handler now, so it comes after ours and gets the error without its text.
+  crashlytics();
   const originalHandler = ErrorUtils.getGlobalHandler();
   if (!originalHandler || originalHandler._lotusEarlyWrapped) return;
 
@@ -32,13 +36,17 @@ const installEarlyErrorHandler = () => {
     } else {
       try {
         crashlytics().log('early_startup_crash');
-        crashlytics().recordError(error, isFatal ? 'early_fatal_crash' : 'early_nonfatal_crash');
+        crashlytics().recordError(
+          toReportableError(error),
+          isFatal ? 'early_fatal_crash' : 'early_nonfatal_crash',
+        );
       } catch {
         // Crashlytics may not be ready yet - native layer will still capture fatal crashes
         console.warn('[EarlyCrashHandler] Crashlytics not ready');
       }
     }
-    originalHandler(error, isFatal);
+    // React Native crashes with this error, and the native crash report quotes it.
+    originalHandler(__DEV__ ? error : toReportableError(error), isFatal);
   };
   earlyHandler._lotusEarlyWrapped = true;
 
@@ -57,7 +65,7 @@ const installPromiseRejectionHandler = () => {
         console.warn('[PromiseRejection] Unhandled rejection:', err.message);
         try {
           crashlytics().log(`unhandled_promise_rejection:${id}`);
-          crashlytics().recordError(err, 'unhandled_promise_rejection');
+          crashlytics().recordError(toReportableError(err), 'unhandled_promise_rejection');
         } catch {
           console.warn('[PromiseRejection] Crashlytics not ready');
         }
@@ -76,7 +84,7 @@ const installPromiseRejectionHandler = () => {
       console.warn('[PromiseRejection] Unhandled rejection (fallback):', error.message);
       try {
         crashlytics().log('unhandled_promise_rejection_fallback');
-        crashlytics().recordError(error, 'unhandled_promise_rejection');
+        crashlytics().recordError(toReportableError(error), 'unhandled_promise_rejection');
       } catch {
         console.warn('[PromiseRejection] Crashlytics not ready');
       }
@@ -92,9 +100,8 @@ installPromiseRejectionHandler();
 // Report errors thrown in background/headless notification handlers.
 const reportBackgroundError = (e, context) => {
   try {
-    const err = e instanceof Error ? e : new Error(String(e));
     crashlytics().log(context);
-    crashlytics().recordError(err, context);
+    crashlytics().recordError(toReportableError(e), context);
   } catch (reportErr) {
     console.warn('[Crashlytics] failed to record background error:', reportErr);
   }
