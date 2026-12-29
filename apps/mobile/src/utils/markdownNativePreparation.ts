@@ -34,8 +34,8 @@ const replaceLinks = (text: string, link: RegExp, replacement: string): string =
 /** Replaces each Markdown image and link with its label. */
 export const markdownLinksToLabels = (markdown: string): string =>
   replaceLinks(
-    replaceLinks(markdown, /!\[([^[\]]*)\]\([^)]*\)/g, '$1'),
-    /\[([^[\]]+)\]\([^)]*\)/g,
+    replaceLinks(markdown, /!\[([^[\]]*)\]\([^)]+\)/g, '$1'),
+    /\[([^[\]]+)\]\([^)]+\)/g,
     '$1',
   );
 
