@@ -629,10 +629,9 @@ export class SearchService {
       }
 
       if (appConfig.env === 'development') {
-        // Log only specific fields
+        // Ids and scores only: hit text may be sealed, and printing it throws
         const simplifiedResults = response.root?.children?.map((child: any) => ({
           id: child.fields?.docId,
-          context: child.fields?.text,
           relevanceScore: child.relevance,
           matchfeatures: child.fields?.matchfeatures,
         })) || [];

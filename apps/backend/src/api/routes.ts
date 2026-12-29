@@ -104,6 +104,7 @@ import {
   clawConversationMeta,
   clawCreateCanvas,
   clawDeclineReplyDraft,
+  clawDownloadAttachment,
   clawDownloadCallRecording,
   clawDownloadCollectionItem,
   clawDownloadRecording,
@@ -823,6 +824,7 @@ import {
   clawAgentPasskeyVouch,
   clawAgentWebOrigin,
   clawAgentPersonBotNote,
+  clawAgentShareCollections,
   clawAgentUserBinding,
   sdkHealth,
   sdkRetiredV1Mutate,
@@ -1844,6 +1846,7 @@ export const routes = implement(api, {
     claw: {
       list: clawAttachments,
       get: clawAttachment,
+      download: clawDownloadAttachment,
     },
     upload: attachmentController.upload,
     stream: attachmentController.streamAttachment,
@@ -2238,6 +2241,7 @@ export const routes = implement(api, {
     webOrigin: clawAgentWebOrigin,
     clawUserBinding: clawAgentUserBinding,
     botNote: clawAgentPersonBotNote,
+    shareCollections: clawAgentShareCollections,
   },
   workflowsV2: {
     workflows: {

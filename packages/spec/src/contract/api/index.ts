@@ -677,6 +677,7 @@ export const auth = defineAuth(api, {
     webOrigin: 'session',
     clawUserBinding: 'claw-session',
     botNote: 'claw-session',
+    shareCollections: 'claw-session',
   },
   internal: {
     // Each controller's access check is the login: claw-auth's service assertion (clawService).

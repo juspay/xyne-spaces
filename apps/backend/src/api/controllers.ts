@@ -104,7 +104,7 @@ export { ttsSynthesize, ttsVoices } from '@/api/tts/tts.controller';
 export { listChannelAgents } from '@/api/xyne-ai/xyne-ai.controller';
 export { getFallbackConfig, setFallbackConfig, zeroPush, zeroPushFallback, zeroQuery, zeroQueryFallback } from '@/api/zero/zero.controller';
 export { attachmentController } from '@/controllers/attachmentController';
-export { clawAttachment, clawAttachments } from '@/api/attachments/claw/claw.controller';
+export { clawAttachment, clawAttachments, clawDownloadAttachment } from '@/api/attachments/claw/claw.controller';
 export { callAdminController } from '@/controllers/callAdminController';
 export { callBackgroundImage, uploadCallBackground } from '@/controllers/callBackgroundController';
 export { callController } from '@/controllers/callController';
@@ -264,7 +264,7 @@ export { executeFlowAction } from '@/apps/controllers/flowController';
 export { conversationController } from '@/controllers/conversationController';
 // Disabled (unused route)
 // export { multiPullRequestController } from '@/controllers/multiPullRequestController';
-export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentWebOrigin, clawAgentPersonBotNote, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
+export { clawAgentAppToken, clawAgentDirectoryGroups, clawAgentDirectoryUser, clawAgentDirectoryUsers, clawAgentPasskeyVouch, clawAgentWebOrigin, clawAgentPersonBotNote, clawAgentShareCollections, clawAgentUserBinding } from '@/api/claw-agents/claw-agents.controller';
 export { initiateCall, joinCall, leaveCall } from '@/api/calls/calls.controller';
 export { callRoutingBackfillRun, callRoutingBackfillStatus } from '@/api/admin/call-routing-backfill.controller';
 export { activateWorkflow, approveWorkflow, createTriggerDraft, createWorkflow, createWorkflowFolder, deactivateWorkflow, deleteTriggerDraft, deleteWorkflow, deleteWorkflowFolder, getWorkflow, getWorkflowFolder, listMyTriggerDrafts, listPendingWorkflows, listTriggerDrafts, listWorkflowFolders, listWorkflows, moveWorkflowsBatch, rejectWorkflow, runTriggerDraft, triggerWorkflowManually, updateTriggerDraft, updateWorkflow, updateWorkflowFolder, validateWorkflow, workflowCapabilities, workflowCounts, workflowLastRuns } from '@/api/workflows-v2/workflows.controller';

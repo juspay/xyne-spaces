@@ -1572,7 +1572,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // never come here. Before the connector and credential checks: it has neither.
     // - All kb-* tools are read-only (writeTools []), so none goes through the approval below.
     // - agentSlug and userId come from the signed session token (require-session-token.ts).
-    // - Every call re-reads what the agent's bot can see in Spaces, so a revoked permission
+    // - Every call re-reads what its caller (the person or the agent's bot) can see in Spaces, so a revoked permission
     //   stops working at once.
     if (serverType === KNOWLEDGE_BASE_SERVER_TYPE) {
       if (!(KB_TOOL_NAMES as readonly string[]).includes(tool)) {
@@ -1583,7 +1583,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         res.status(400).json({ success: false, error: "agentSlug is required for KB tools" });
         return;
       }
-      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool);
+      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool, req.params.sessionId);
       res.json({ success: true, data: "error" in dispatch ? { content: dispatch.error, isError: true } : { dispatch } });
       return;
     }

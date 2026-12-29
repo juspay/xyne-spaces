@@ -22,6 +22,7 @@ import {
 } from "../xyne-spaces-client.js";
 import { replaceTags, stripTags, trimLineEnds } from "../../text-clean.js";
 import {
+  clawAttachmentDownloadPath,
   getClawAttachment,
   getClawMessage,
   getClawMessagesByIds,
@@ -81,9 +82,9 @@ import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-searc
 import { brainTools } from "./brain-tools.js";
 import { brainBuildTools } from "./brain-build-tools.js";
 import { brainChatTools } from "./brain-chat-tools.js";
-import { serversHost, type SpacesAttachmentIngestResult, type SpacesAttachmentSource } from "./host.js";
+import { serversHost, type SpacesAttachmentIngestResult } from "./host.js";
 import { SPACES_FACT_MAX_CHARS, type SpacesFacts } from "../protocol.js";
-import { configuredFetch, safeFetch } from "../safe-fetch.js";
+import { configuredFetch } from "../safe-fetch.js";
 import { extractCleanTextFromFlowJson, isFlowJsonContent } from "../../flow/flow-text.js";
 import { SDLC_TOOL_NAMES } from "../../sdlc/registry.js";
 import type { Citation } from "../../types/citation.js";
@@ -98,12 +99,9 @@ const RAW_ATTACHMENT_INLINE_LIMIT_BYTES = Number(
 );
 const isOnyxBenchLane = (): boolean => (callEnv("ONYX_BENCH_VESPA") ?? "").trim() === "true";
 
-// Ceiling for the /download fallback (below). The signed-url path streams
-// straight from GCS to claw and handles arbitrarily large files; the fallback
-// instead pulls the whole blob into THIS process and base64-inflates it over
-// the wire to claw, so it must be bounded. Matches claw's own URL-ingest cap
-// (ATTACHMENT_URL_MAX_BYTES, default 50 MB) so claw won't reject what we send.
-const ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES = Number(
+// Bytes come into this process and go to claw as base64, so they are bounded: claw's own ingest
+// cap (ATTACHMENT_URL_MAX_BYTES, default 50 MB). An encrypted file's is lower (SPACES_MAX_FILE_BYTES).
+const ATTACHMENT_DOWNLOAD_LIMIT_BYTES = Number(
   callEnv("SPACES_FETCH_ATTACHMENT_FALLBACK_LIMIT_BYTES") ?? 50 * 1024 * 1024,
 );
 
@@ -5056,14 +5054,6 @@ function normalizeEmailList(value: unknown): string[] {
 // thread. Both tools read attachment details through /api/attachments/claw
 // which checks the caller’s access to each attachment in the workspace.
 
-interface SignedAttachmentUrlResponse {
-  url: string;
-  filename: string;
-  mimeType: string;
-  size: number;
-  expiresInMinutes: number;
-}
-
 const DOCUMENT_ATTACHMENT_MIME_TYPES = new Set([
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -5130,45 +5120,17 @@ function isReadableAttachment(fileName: string, mimeType: string): boolean {
   return isDocumentAttachment(fileName, mimeType) || isTextAttachment(fileName, mimeType);
 }
 
-/**
- * `source` is where the bytes come from. `url` is a signed GCS link claw fetches itself
- * (cheap, no proxying); `data` is base64 we already hold because the signed-url
- * route was unavailable and we fell back to an authenticated `/download`. claw's
- * /internal/attachments/ingest accepts either (routes/attachments.ts).
- */
+/** The file's text as claw's /internal/attachments/ingest extracts it (routes/attachments.ts). */
 async function ingestAttachmentToMarkdown(
   fileName: string,
   mimeType: string,
-  source: SpacesAttachmentSource,
-  size: number,
+  buffer: Buffer,
 ): Promise<Array<{ path: string; content: string }>> {
   const data: SpacesAttachmentIngestResult = await recordedHostOp("attachments-ingest", () =>
-    serversHost().ingestAttachments([{ fileName, mimeType, ...source, size }]),
+    serversHost().ingestAttachments([{ fileName, mimeType, data: buffer.toString("base64"), size: buffer.length }]),
   );
   if (data.success !== true) throw new Error(data.error ?? "attachment ingest service failed");
   return Array.isArray(data.files) ? data.files : [];
-}
-
-async function downloadSmallAttachmentFromSignedUrl(
-  fileName: string,
-  mimeType: string,
-  size: number,
-  url: string,
-): Promise<Buffer> {
-  // A signed storage URL from Spaces: public addresses only.
-  const response = await safeFetch(url, {
-    signal: AbortSignal.timeout(30_000),
-  }, { maxResponseBytes: Math.max(RAW_ATTACHMENT_INLINE_LIMIT_BYTES + 1, 10 * 1024 * 1024) });
-  if (!response.ok) {
-    throw new Error(`signed URL returned HTTP ${response.status}`);
-  }
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length > RAW_ATTACHMENT_INLINE_LIMIT_BYTES) {
-    throw new Error(
-      `downloaded size ${formatAttachmentBytes(buffer.length)} exceeds inline fallback limit ${formatAttachmentBytes(RAW_ATTACHMENT_INLINE_LIMIT_BYTES)} for "${fileName}" (${mimeType}, declared ${formatAttachmentBytes(size)})`,
-    );
-  }
-  return buffer;
 }
 
 const spacesThreadAttachments: ToolDef = {
@@ -5271,31 +5233,30 @@ const spacesThreadAttachments: ToolDef = {
 };
 
 /**
- * Shared render tail for spaces-fetch-attachment. Given resolved bytes (as a
- * signed URL or base64 `data`) + metadata, ingest readable docs to markdown or
+ * Shared render tail for spaces-fetch-attachment. Given the bytes + metadata,
+ * ingest readable docs to markdown or
  * return small raw files inline. Both the user-session `handler` and the
  * app-token `appHandler` funnel through here so the two auth surfaces produce
  * identical output — only the byte-fetch step differs.
  */
 async function renderFetchedAttachment(params: {
-  source: SpacesAttachmentSource;
+  buffer: Buffer;
   resolvedName: string;
   resolvedMime: string;
-  declaredSize: number;
   sourceLabel: string;
-  inlineBuffer?: Buffer | undefined;
 }): Promise<ToolResult> {
-  const { source, resolvedName, resolvedMime, declaredSize, sourceLabel, inlineBuffer } = params;
+  const { buffer, resolvedName, resolvedMime, sourceLabel } = params;
+  const size = buffer.length;
       // Sanitise filename to keep it within .context/ — strip path separators
       // and leading dots so the agent can't be tricked into reading outside.
       const safeName = resolvedName.replace(/[/\\]/g, "_").replace(/^\.+/, "") || "attachment";
 
       if (isReadableAttachment(safeName, resolvedMime)) {
         try {
-          const files = await ingestAttachmentToMarkdown(safeName, resolvedMime, source, declaredSize);
+          const files = await ingestAttachmentToMarkdown(safeName, resolvedMime, buffer);
           if (files.length === 0) {
             return ok(
-              `Fetched attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(declaredSize)}) via ${sourceLabel}, ` +
+              `Fetched attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(size)}) via ${sourceLabel}, ` +
               "but no extractable text was produced. If this is image-only/scanned content, OCR is required.",
             );
           }
@@ -5303,41 +5264,26 @@ async function renderFetchedAttachment(params: {
             .map((f) => `# ${f.path}\n\n${f.content}`)
             .join("\n\n---\n\n");
           return ok(
-            `Fetched attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(declaredSize)}) via ${sourceLabel} and extracted it to markdown. ` +
+            `Fetched attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(size)}) via ${sourceLabel} and extracted it to markdown. ` +
             `Use the content below to answer the user; if the runtime saved this result to a tool-output file, read that file for the full text.\n\n${rendered}`,
           );
         } catch (ingestErr) {
           return err(
-            `Could not extract attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(declaredSize)}) from ${sourceLabel}: ` +
+            `Could not extract attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(size)}) from ${sourceLabel}: ` +
             `${errMsg(ingestErr)}. ` +
-            `The raw file was not returned through MCP; ask the user for an OCR/text version if it is scanned, image-only, unsupported, or the source expired.`,
+            `The raw file was not returned through MCP; ask the user for an OCR/text version if it is scanned, image-only or unsupported.`,
           );
         }
       }
 
-      if (declaredSize > RAW_ATTACHMENT_INLINE_LIMIT_BYTES) {
+      if (size > RAW_ATTACHMENT_INLINE_LIMIT_BYTES) {
         return err(
-          `Attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(declaredSize)}) is too large for the raw inline fallback. ` +
+          `Attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(size)}) is too large for the raw inline fallback. ` +
           `Limit: ${formatAttachmentBytes(RAW_ATTACHMENT_INLINE_LIMIT_BYTES)}. ` +
           `This file type is not supported by the text extraction path, so it was not returned as base64 through MCP. ` +
           "Ask the user for a smaller file or a text/PDF/DOCX/XLSX/PPTX/HTML/ZIP version.",
         );
       }
-
-      // Raw inline base64 for unsupported-but-small files. Reuse the bytes we
-      // already pulled for the /download fallback; otherwise fetch them from the
-      // signed URL now.
-      const buffer = inlineBuffer ?? (
-        "url" in source
-          ? await downloadSmallAttachmentFromSignedUrl(safeName, resolvedMime, declaredSize, source.url)
-              .catch((downloadErr) => {
-                throw new Error(
-                  `Could not download unsupported attachment "${safeName}" (${resolvedMime}, ${formatAttachmentBytes(declaredSize)}) from ${sourceLabel}: ` +
-                  `${errMsg(downloadErr)}`,
-                );
-              })
-          : Buffer.from(source.data, "base64")
-      );
 
       // Marker format consumed by xyne-claw/src/mcp.ts which decodes the
       // base64 and writes the buffer to .context/<fileName> in the workspace.
@@ -5366,65 +5312,29 @@ const spacesFetchAttachment: ToolDef = {
       if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
-      // Resolve the bytes. PRIMARY: ask Spaces for a short-lived signed GCS URL
-      // that claw fetches directly. FALLBACK: if that route is unavailable
-      // (e.g. the /signed-url endpoint is not deployed — it returns a bare 404
-      // that is indistinguishable from "attachment missing") or errors, pull the
-      // bytes here via the authenticated /download route, which every Spaces
-      // deployment has and which runs the SAME attachment ACL as the user. A
-      // genuine "you can't see this file" surfaces the same way on both, so the
-      // fallback never widens access — it only stops a missing endpoint from
-      // masquerading as a permission/storage failure.
-      let source: SpacesAttachmentSource;
-      let resolvedName = name;
-      let resolvedMime = m.mimetype || "application/octet-stream";
-      let declaredSize = m.size;
-      let sourceLabel = "a signed URL";
-      let inlineBuffer: Buffer | undefined;
-
-      try {
-        const signed = (await spacesFetch(
-          `/api/attachments/${encodeURIComponent(attachmentId)}/signed-url`,
-        )) as SignedAttachmentUrlResponse;
-        source = { url: signed.url };
-        resolvedName = signed.filename || name;
-        resolvedMime = signed.mimeType || m.mimetype || "application/octet-stream";
-        declaredSize = Number.isFinite(signed.size) && signed.size > 0 ? signed.size : m.size;
-        sourceLabel = `a ${signed.expiresInMinutes} minute${signed.expiresInMinutes === 1 ? "" : "s"} signed URL`;
-      } catch {
-        // Never let the signed-url error text (which can echo a signed URL —
-        // a bearer credential) reach the model. Fall through to /download.
-        if (declaredSize > ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES) {
-          return err(
-            `Attachment "${name}" (${m.mimetype}, ${formatAttachmentBytes(declaredSize)}) could not be fetched: the signed-url route is unavailable and the file is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES)} direct-download limit. Ask the user for a smaller file.`,
-          );
-        }
-        try {
-          const dl = await spacesFetchBuffer(`/api/attachments/${encodeURIComponent(attachmentId)}/download`);
-          inlineBuffer = dl.buffer;
-          declaredSize = dl.buffer.length;
-          if (!m.mimetype && dl.contentType) resolvedMime = dl.contentType;
-          source = { data: dl.buffer.toString("base64") };
-          sourceLabel = "a direct download";
-        } catch {
-          // Both paths failed. /download runs the real ACL, so this is the
-          // honest signal: the file is gone or the requester cannot see it —
-          // NOT "the storage backend is down" (which sent an earlier thread
-          // chasing a re-upload that could never help).
-          const sizeText = formatAttachmentBytes(m.size);
-          return err(
-            `Could not fetch attachment "${name}" (${m.mimetype}, ${sizeText}) — neither the signed-url nor the direct-download route returned it. ` +
-            "The file is deleted, or the person who triggered this run does not have access to it in this thread. Confirm it is still posted here and visible to them.",
-          );
-        }
+      if (m.size > ATTACHMENT_DOWNLOAD_LIMIT_BYTES) {
+        return err(
+          `Attachment "${name}" (${m.mimetype}, ${formatAttachmentBytes(m.size)}) is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_LIMIT_BYTES)} download limit. Ask the user for a smaller file.`,
+        );
       }
-
-      return renderFetchedAttachment({ source, resolvedName, resolvedMime, declaredSize, sourceLabel, inlineBuffer });
+      let dl: Awaited<ReturnType<typeof spacesFetchBuffer>>;
+      try {
+        dl = await spacesFetchBuffer(clawAttachmentDownloadPath(attachmentId), undefined, ATTACHMENT_DOWNLOAD_LIMIT_BYTES);
+      } catch (e) {
+        // Its details were just read as this caller, so the reason is Spaces' own, not a guess at access.
+        return err(`Could not fetch attachment "${name}" (${m.mimetype}, ${formatAttachmentBytes(m.size)}): ${errMsg(e)}`);
+      }
+      return renderFetchedAttachment({
+        buffer: dl.buffer,
+        resolvedName: name,
+        resolvedMime: m.mimetype || dl.contentType,
+        sourceLabel: "a direct download",
+      });
     }),
   /**
    * App-token download. Headless/automation runs (no user session) cannot use
-   * the user-only `/api/attachments/:id/{signed-url,download}` routes — they
-   * 401. This path pulls the bytes through the app surface
+   * the user-only `/api/attachments/:id/download` route — it
+   * 401s. This path pulls the bytes through the app surface
    * `/api/apps/files/download/:attachmentId` (authenticateApp + files:read,
    * workspace-scoped) using the agent's app token, then funnels through the
    * SAME renderFetchedAttachment tail so output matches the user path exactly.
@@ -5455,12 +5365,10 @@ const spacesFetchAttachment: ToolDef = {
 
       const resolvedMime = m.mimetype || dl.contentType || "application/octet-stream";
       return renderFetchedAttachment({
-        source: { data: dl.buffer.toString("base64") },
+        buffer: dl.buffer,
         resolvedName: name,
         resolvedMime,
-        declaredSize: dl.buffer.length,
         sourceLabel: "an app-token direct download",
-        inlineBuffer: dl.buffer,
       });
     }),
 };
@@ -5751,18 +5659,17 @@ const spacesUploadToKb: ToolDef = {
         error?: string;
       }> = [];
       for (const attId of attachmentIds) {
-        // Download the attachment bytes AS THE USER (same route the UI uses).
-        // This IS the access check: Spaces 403/404s ids the user can't see,
-        // and we return one uniform error either way (no existence oracle).
+        // Download the attachment bytes AS THE USER. This IS the access check:
+        // Spaces 404s ids the user can't see.
         let dl: Awaited<ReturnType<typeof spacesFetchBuffer>>;
         try {
-          dl = await spacesFetchBuffer(`/api/attachments/${encodeURIComponent(attId)}/download`);
-        } catch {
+          dl = await spacesFetchBuffer(clawAttachmentDownloadPath(attId));
+        } catch (e) {
           results.push({
             attachmentId: attId,
             fileName: attId,
             status: "failed",
-            error: "not found, deleted, or not accessible to you",
+            error: errMsg(e).slice(0, 250),
           });
           continue;
         }
