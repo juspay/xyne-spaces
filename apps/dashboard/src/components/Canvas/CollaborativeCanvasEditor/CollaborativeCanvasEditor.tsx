@@ -41,7 +41,7 @@ import {
 } from '../../../hooks/useCanvasYjsProvider';
 import { useAuth } from '../../../hooks/useAuth';
 import { isDocumentEmpty, useCanvasDbSnapshot } from '../../../hooks/useCanvasDbSnapshot';
-import { useSelf, useUsers, searchUsers } from '../../../hooks/useUsers';
+import { useSelf, useUsers, useUsersById, searchUsers } from '../../../hooks/useUsers';
 import { Button } from '../../ui/Button';
 import { useUserGroups } from '../../../hooks/useUserGroup';
 import { logger, Event } from '../../../utils/logger';
@@ -277,6 +277,40 @@ export const CollaborativeCanvasEditor = forwardRef<
       _tiptapOptions: canvasTiptapOptions,
     };
 
+    const usersById = useUsersById();
+    // The editor keeps its first renderCursor, but Zero and the user list can be replaced later.
+    const cursorLookupRef = useRef({ usersById, z });
+    cursorLookupRef.current = { usersById, z };
+
+    // Same DOM as BlockNote's default cursor, which it does not export.
+    const renderCursor = ({ id }: { id?: unknown }): HTMLElement => {
+      const userId = typeof id === 'string' ? id : '';
+      const lookup = cursorLookupRef.current;
+      const cursorUser = lookup.usersById.get(userId);
+      const cursor = document.createElement('span');
+      const caret = document.createElement('span');
+      const label = document.createElement('span');
+      const style = `background-color: ${generateUserColor(userId)}; color: black`;
+      cursor.classList.add('bn-collaboration-cursor__base');
+      caret.setAttribute('contentedEditable', 'false');
+      caret.classList.add('bn-collaboration-cursor__caret');
+      caret.setAttribute('style', style);
+      label.classList.add('bn-collaboration-cursor__label');
+      label.setAttribute('style', style);
+      label.textContent = cursorUser?.name || cursorUser?.email?.split('@')[0] || 'Anonymous';
+      if (userId && !cursorUser) {
+        void lookup.z.run(queries.getUserById({ userId }), { type: 'complete' }).then(
+          found => {
+            if (found?.name) label.textContent = found.name;
+          },
+          () => undefined,
+        );
+      }
+      caret.append(label);
+      cursor.append('\u2060', caret, '\u2060');
+      return cursor;
+    };
+
     const editorOptions =
       shouldUseCollaboration && fragment
         ? withCollaboration({
@@ -288,6 +322,7 @@ export const CollaborativeCanvasEditor = forwardRef<
                 name: currentUserName,
                 color: currentUserColor,
               },
+              renderCursor,
               ...(provider ? { provider } : {}),
             },
           })
