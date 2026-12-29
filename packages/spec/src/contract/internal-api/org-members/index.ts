@@ -2,7 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { OrgRole } from '../../enums.js';
 
-// ─── Org members (/internal/org-members): `x-internal-service-secret` login. ─────────────────
+// ─── Org members (/internal/org-members): the `mtls-service` login. ─────────────────
 // Refusals: 400 `{ error: 'Bad Request', message }` or the default validation error, 503 `{ error: 'Service Unavailable' }`.
 
 /** `/org-members`. Key order is the mount order. */
