@@ -221,9 +221,9 @@ const envSchema = Joi.object({
   // The development key pair ships in LiveKit's own published sample config, so a
   // deployment that keeps it signs room tokens anyone can mint. Empty stays valid:
   // deployments without calls do not configure LiveKit at all.
-  // With the egress gateway (TRANSIT_PROXY_EGRESS_URL) the pair is KMS ciphertext that the encryption
-  // service alone can open, and the gateway does everything that needs it. With no gateway and
-  // ENABLE_DB_ENCRYPTION off it is the plain pair, and the backend signs with it (sendLivekit).
+  // With the egress gateway (TRANSIT_PROXY_EGRESS_URL) the pair is opaque here, only passed on, and the
+  // gateway does everything that needs it. With no gateway and ENABLE_DB_ENCRYPTION off it is the plain
+  // pair, and the backend signs with it (sendLivekit).
   LIVEKIT_API_KEY: Joi.string().allow('').invalid('devkey').default('').messages({
     'any.invalid': 'LIVEKIT_API_KEY must not be the published development key',
   }),
@@ -285,10 +285,9 @@ const envSchema = Joi.object({
   // holds it). A call keeps the source it activated with. Switch once every client can open them.
   CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
   // Call Recording Configuration
-  // Segments of encrypted calls' recordings are sealed with the recording's storage key; the stitch
-  // worker is its `stitch` client.
+  // Segments of encrypted calls' recordings are sealed; the stitch worker opens them.
   CALL_RECORDING_SEGMENT_ENCRYPTION: Joi.boolean().default(false),
-  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
+  // Server public keys the stitch worker opens segment keys against:
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
@@ -309,9 +308,8 @@ const envSchema = Joi.object({
   // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
   // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
   Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
-  // Canvas content encryption: new canvases get a key in the encryption service, and Y-Sweet
-  // holds their letters and values encrypted. Needs transit encryption.
-  // all or nothing: a canvas key needs the transit lane, the workspace canvas DEK and its provisioning.
+  // Canvas content encryption: new canvases get their own key, and Y-Sweet holds their letters and
+  // values encrypted. Needs ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION.
   CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean()
     .default(false)
     .when('ENABLE_DB_ENCRYPTION', { is: false, then: Joi.valid(false) })
@@ -358,7 +356,7 @@ const envSchema = Joi.object({
   WORKFLOWS_WORKER_CONCURRENCY: Joi.number().integer().min(1).default(3),
   WORKFLOWS_LOCK_DURATION_MS: Joi.number().integer().min(60_000).default(15 * 60 * 1000),
   WORKFLOWS_BASE_URL: Joi.string().allow('').default(''),
-  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
+  // Server public keys the workflow workers seal their writes to:
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   WORKFLOW_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   // Code execution for workflows (CODE step, run_code): each run in a fresh Kata sandbox via
@@ -506,15 +504,15 @@ const envSchema = Joi.object({
   // custom-field filters match on. Changing it means recomputing every stored textHash. Not needed by the
   // orchestrator process (ORCHESTRATOR_PORT): the Vespa gateway hashes form fields there.
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
-  // Stored text and stored files encrypted at rest, clients through their transit keys both ways (needs
-  // the encryption service with transit keys; the backend stops at boot without it). One-way in production.
+  // Stored text and stored files encrypted at rest (needs the encryption service; the backend stops at boot
+  // without its signing key). One-way in production.
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
   STORAGE_FILE_CHUNK_SIZE: Joi.number().integer().min(4 * 1024).max(4 * 1024 * 1024).default(1024 * 1024),
-  // How long the encrypted-fields config fetched from the encryption service is
-  // cached before a background refresh; the rollout latency of a config change.
+  // How long the fetched encrypted-fields config is cached before a background refresh; the rollout
+  // latency of a config change.
   ENCRYPTED_FIELDS_CACHE_TTL_MS: Joi.number().integer().min(1000).default(15 * 60 * 1000),
   // How long the client manifests' REQUEST rules (which API skips transform-request) are cached
   // before a background refresh; the rollout latency of a manifest change.
@@ -564,11 +562,11 @@ const envSchema = Joi.object({
   ENABLE_BRAIN_INGEST: Joi.boolean()
     .default(false)
     .when('NODE_ENV', { is: 'production', then: Joi.when('ENABLE_DB_ENCRYPTION', { is: true, otherwise: Joi.valid(false) }) }),
-  // Bearer tokens of the encryption gateways behind VESPA_QUERY_URL / VESPA_FEED_URL (the gateway's auth_token secret).
-  // Empty: no Authorization header, for a Vespa reached directly.
+  // Bearer tokens for a gateway behind VESPA_QUERY_URL / VESPA_FEED_URL. Empty: no Authorization header, for a
+  // Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),
   VESPA_FEED_TOKEN: Joi.string().min(32).allow('').default(''),
-  // The Vespa encryption gateway as a transform only: it hashes documents and rewrites searches, and this process sends
+  // The Vespa gateway as a transform only: it hashes documents and rewrites searches, and this process sends
   // them to Vespa itself (VESPA_FEED_URL / VESPA_QUERY_URL then point at Vespa, with no tokens). Unset: the gateway, if
   // any, sits in front of Vespa at those URLs.
   VESPA_GATEWAY_URL: Joi.string().uri().empty(''),
@@ -631,16 +629,14 @@ const envSchema = Joi.object({
   // Optional forward-proxy for the link-preview outbound fetch. When set, the preview
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
-  // This pod's own P-256 private key (PKCS#8 PEM): it signs its calls to the encryption service with it,
-  // and with nothing else. Every pod running backend code (the API and each worker) has its own pair. The
-  // `kid` of its assertions is derived from the public key (claw/jwt.ts signingKeyId), never configured.
-  // Required, and checked, when ENABLE_DB_ENCRYPTION is on (checkEncryptionSigningKey).
+  // This pod's own P-256 private key (PKCS#8 PEM), which signs its internal service calls and nothing else.
+  // Every pod running backend code (the API and each worker) has its own. Required, and checked, when
+  // ENABLE_DB_ENCRYPTION is on (checkEncryptionSigningKey).
   SERVICE_SIGNING_KEY: Joi.string().allow('').default(''),
-  // This worker's own P-256 transit key, "<version>:<hex private scalar>": the stitch worker opens a
-  // recording's segment key with it (CALL_RECORDING_PROXY_SERVER_KEYS); the workflows and conversational
-  // flow workers seal their writes with it (WORKFLOW_PROXY_SERVER_KEYS). Set only on those workers.
+  // This worker's own P-256 key, "<version>:<hex private scalar>": the stitch worker opens recording segments
+  // with it, the workflows and conversational flow workers seal their writes with it. Set only on those workers.
   SERVICE_ENCRYPTION_KEY: Joi.string().allow('').default(''),
-  // The encryption service's public keys for its signed calls here: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  // Public keys that calls signed to this backend are checked against: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // 64 hex Ed25519 seed, the backend's one token key: signs scope tokens on internal service calls, users'
   // access tokens and Claw user tokens (EdDSA); the backend verifies the last two with its public half. Set on
@@ -653,29 +649,27 @@ const envSchema = Joi.object({
   TOKEN_VERIFY_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
-  // The transit proxies (and the encryption service) are deployed. true:
+  // The ingress and egress proxies are deployed. true:
   // - bots reach /api/apps only through the ingress proxy, so chat/postMessage and
-  //   chat/updateMessage always go through their encryption contract and a bot that calls the
+  //   chat/updateMessage always go through the proxy and a bot that calls the
   //   backend directly is refused (TRANSIT_KEY_REQUIRED);
   // - call AI runs on the egress proxy (TRANSIT_PROXY_EGRESS_URL), so the backend never holds
   //   the summary or title in plaintext.
   // false (default, e.g. open source without encryption): the apps routes take plaintext as
   // before (a request that came through the proxy is refused, TRANSIT_PROXY_NOT_ENABLED, rather
-  // than stored as transit ciphertext the backend cannot use), and call AI calls LiteLLM
+  // than stored as something the backend cannot use), and call AI calls LiteLLM
   // directly (LITELLM_BASE_URL, CALL_LITELLM_API_KEY).
   TRANSIT_PROXY_ENABLED: Joi.boolean().default(false),
-  // Sealed call transcripts: the transcription agent gets the call's transcript key (an
-  // encryption-service grant for its pinned key, relayed in /session) and stores only the sealed
-  // object, never plaintext. Needs the agent's pinned transit key (`transcription` row of service_keys).
-  // Off (default): the agent writes the plaintext .jsonl as before.
+  // Sealed call transcripts: the transcription agent stores only the sealed object, never plaintext
+  // (what it needs for it is relayed in /session). Off (default): the agent writes the plaintext .jsonl as before.
   TRANSCRIPT_SEALING_ENABLED: Joi.boolean().default(false),
   // When TRANSCRIPT_SEALING_ENABLED was switched on (ISO date). With sealing on, a call's readable .jsonl
   // transcript is refused unless the call started before this date. Empty (default): every readable one is refused.
   TRANSCRIPT_SEALING_SINCE: Joi.string().isoDate().allow('').default(''),
-  // Egress transit proxy for app event webhooks. Set: external deliveries are sealed by the
-  // encryption service and posted by the proxy, never by the backend. Empty = direct (default).
+  // Egress proxy for app event webhooks. Set: external deliveries are posted by the proxy, never by the
+  // backend. Empty = direct (default).
   TRANSIT_PROXY_EGRESS_URL: Joi.string().uri().allow('').default(''),
-  // The egress proxy's key version as pinned in the encryption service (`egress` row of service_keys).
+  // The egress proxy's key version.
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
   // Claw calling as a user (/internal/claw/user/...). The backend mints a token for an agent run with
@@ -896,9 +890,8 @@ const envSchema = Joi.object({
   ORCHESTRATOR_CONCURRENCY: Joi.string()
     .pattern(/^([1-9]\d*|(live|live-files|backfill|backfill-files)=[1-9]\d*(,(live|live-files|backfill|backfill-files)=[1-9]\d*)*)$/)
     .empty(''),
-  // The Vespa encryption gateway's pinned transit key version at the encryption service (its
-  // `vespa-gateway` row of service_keys): documents carrying storage ciphertext are re-encrypted to it before they are
-  // written. Unset, such a document is not written.
+  // The Vespa gateway's key version: documents carrying sealed values are re-sealed to it before they are written.
+  // Unset, such a document is not written.
   VESPA_GATEWAY_TRANSIT_KEY_VERSION: Joi.number().integer().min(1).empty(''),
   // Jobs one Vespa worker runs at once; raise it on the backfill worker.
   VESPA_WORKER_CONCURRENCY: Joi.number().integer().min(1).empty('').default(1),
@@ -938,9 +931,8 @@ const envSchema = Joi.object({
   CONNECT_RETRY_MAX_DELAY_MS: Joi.number().integer().min(1).empty('').default(30_000),
 }).unknown();
 
-// Build-time defaults (env-override.ts, replaced by the private build) fill only variables the pod
-// leaves unset. This is what the private pipeline used to inject here; with envDefaultOverrides in
-// this file it skips that patch.
+// Build-time defaults (env-override.ts, which a deployment's build may replace) fill only variables the pod
+// leaves unset.
 for (const [k, v] of Object.entries(envDefaultOverrides)) if (process.env[k] === undefined) process.env[k] = String(v);
 
 const { error, value: envVars } = envSchema.validate({ ...process.env, ...getKmsSecrets() });

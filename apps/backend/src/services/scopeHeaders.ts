@@ -16,6 +16,10 @@
  *    record the call is for (`parent`): `target.parent`, else the running job's, else the workspace being
  *    provisioned (`explicit`) or the org (org-wide calls). A call with none of these throws: pass `parent`.
  *
+ * `noUserToken` calls (writes to the search index) never send a user's access token, from 2 or forwarded in 1, when
+ * a token can be signed here for a record (`target.parent`, else the running job's): they go to 3. With no record to
+ * name, or where nothing can be signed, they send what any other call would.
+ *
  * A call with no token to send throws.
  */
 import { currentRequest, currentWorkspaceId, getContextOrNull } from '@/database/tenant/context';
@@ -49,6 +53,11 @@ export type ScopeTarget = {
    * here. Default: the running job's parent; then the workspace for `explicit` calls, the org for org-wide ones.
    */
   parent?: Parent;
+  /**
+   * The call never sends a user's access token (the request's, or one forwarded by an internal hop) when a token can
+   * be signed here for `parent` or the running job's parent: it is signed instead. With neither, it is sent as before.
+   */
+  noUserToken?: boolean;
 };
 
 /** The target, for an error message (ids only). */
@@ -96,6 +105,10 @@ function planScopeToken(target: ScopeTarget): Plan | undefined {
   const canMint = canMintScopeTokens();
   const orgOnly = target.orgId !== undefined && !target.workspaceId;
   const signed = Boolean(target.explicit || orgOnly || target.workspaceAccessId);
+  // A user's access token gives way to a token signed here, for a call that asks so and names (or runs for) a record
+  // in a known workspace.
+  const signWorkspace = target.explicit ? target.workspaceId : (currentWorkspaceId() ?? target.workspaceId);
+  const userTokenBarred = Boolean(target.noUserToken && canMint && signWorkspace && (target.parent ?? currentJobParent()));
   // 1. A forwarded token, of either kind. Provisioning, org-wide and workspace-login calls are signed for
   //    what they name where the key is.
   const forwarded = canMint && signed ? undefined : currentJobScopeToken();
@@ -104,15 +117,21 @@ function planScopeToken(target: ScopeTarget): Plan | undefined {
     if (target.workspaceId && wid && wid !== target.workspaceId) {
       throw new ScopeTokenError(`The call names workspace ${target.workspaceId}, the forwarded token is for ${wid}`);
     }
-    // An access token names no record: it goes as is. A scope token goes as is only for its own record.
+    // An access token names no record: it goes as is, unless the call bars it (then signed in 3). A scope token goes as
+    // is only for its own record.
     const child = target.parent;
-    if (!child || isAccessToken(forwarded)) return { token: forwarded };
-    const own = scopeTokenParent(forwarded);
-    if (own && formatParent(own) === formatParent(child)) return { token: forwarded };
-    return canMint ? { token: signedForChild(forwarded, child) } : { derive: { from: forwarded, parent: child } };
+    if (isAccessToken(forwarded)) {
+      if (!userTokenBarred) return { token: forwarded };
+    } else if (!child) {
+      return { token: forwarded };
+    } else {
+      const own = scopeTokenParent(forwarded);
+      if (own && formatParent(own) === formatParent(child)) return { token: forwarded };
+      return canMint ? { token: signedForChild(forwarded, child) } : { derive: { from: forwarded, parent: child } };
+    }
   }
   // 2. The request's own user token, for the request's workspace and with time left; anything else is signed below.
-  const userToken = signed ? undefined : currentRequest()?.authToken;
+  const userToken = signed || userTokenBarred ? undefined : currentRequest()?.authToken;
   if (userToken && !expiresSoon(userToken)) {
     const tokenWorkspace = scopeTokenWorkspace(userToken);
     const context = currentWorkspaceId();

@@ -13,20 +13,23 @@ import { runWithScopeParent } from '@/services/scopeContext';
  * session, so scope is opened explicitly before the ingest writes (tickets, conversations,
  * messages) run.
  */
-export function ingestExternalSource(
+export async function ingestExternalSource(
   workspaceId: string,
   ...args: Parameters<typeof externalSourceCore.ingest>
 ): ReturnType<typeof externalSourceCore.ingest> {
+  const source = args[3];
+  // What is ingested is for the source it came in on: with no source there is no record to run it for, so it is
+  // refused (callers answer an unknown source before getting here).
+  if (!source) {
+    throw new Error('External source ingest: no source to ingest for');
+  }
   return asService(
     ['EmailChannelPreference', 'User', 'Ticket', 'Conversation', 'Message', 'Channel'],
     'external source ingest: unauthenticated webhook, workspace resolved from the source row itself',
     'external-source-ingest',
     workspaceId,
-    // No user token: what is ingested is for the source it came in on, when that is known.
-    () => {
-      const source = args[3];
-      return source ? runWithScopeParent({ kind: 'source', id: source.id }, () => externalSourceCore.ingest(...args)) : externalSourceCore.ingest(...args);
-    },
+    // No user token: everything it writes is for the source.
+    () => runWithScopeParent({ kind: 'source', id: source.id }, () => externalSourceCore.ingest(...args)),
   );
 }
 

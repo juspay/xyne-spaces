@@ -15,7 +15,7 @@ jest.mock('@/services/deriveScopeToken', () => ({ deriveScopeToken: jest.fn(), c
 
 import { mintScopeToken, ScopeTokenError, SCOPE_TOKEN_HEADER } from '@/services/encryption/scopeToken';
 import { ed25519KeyFromSeed, signEdJws } from '@/services/edJws';
-import { runWithJobScope } from '@/services/scopeContext';
+import { runWithJobScope, runWithScopeParent } from '@/services/scopeContext';
 import { cachedDerivedScopeToken, deriveScopeToken } from '@/services/deriveScopeToken';
 import { scopeHeadersFor, scopeHeadersForAsync, scopeTokenFor, scopeTokenForAsync } from './scopeHeaders';
 
@@ -103,5 +103,37 @@ describe('in a job, a call for another record than its token', () => {
   it("forwards an internal hop's access token as is: it names no record", () => {
     const access = accessToken(nowSeconds() + 3600);
     expect(runWithJobScope({ token: access, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws1', parent: conv('c2') }))).toBe(access);
+  });
+});
+
+describe('a call that bars user tokens (noUserToken)', () => {
+  beforeEach(() => {
+    context.workspaceId = 'ws1';
+    context.userId = 'u1';
+    context.request = { authToken: accessToken(nowSeconds() + 3600) };
+  });
+
+  it("in a request, is signed for the record it names, or the scope's, instead of sending the request's token", () => {
+    expect(claimsOf(scopeTokenFor({ workspaceId: 'ws1', parent: conv('c1'), noUserToken: true })!)).toEqual({ wid: 'ws1', sub: 'user:u1', parent: 'conversation:c1' });
+    const scoped = runWithScopeParent(conv('c2'), () => scopeTokenFor({ workspaceId: 'ws1', noUserToken: true }))!;
+    expect(claimsOf(scoped)).toMatchObject({ wid: 'ws1', parent: 'conversation:c2' });
+  });
+
+  it("with no record to name, or nothing to sign with, sends the request's token as before", () => {
+    const token = context.request!.authToken;
+    expect(scopeTokenFor({ workspaceId: 'ws1', noUserToken: true })).toBe(token);
+    mockConfig.internal.tokenSigningKey = '';
+    expect(scopeTokenFor({ workspaceId: 'ws1', parent: conv('c1'), noUserToken: true })).toBe(token);
+  });
+
+  it("in a job, forwards the job's scope token, but signs instead of forwarding an internal hop's access token", () => {
+    context.request = undefined;
+    const job = mintScopeToken({ wid: 'ws1', sub: 'job:q', parent: conv('c1') });
+    expect(runWithJobScope({ token: job, queue: 'q', parent: conv('c1') }, () => scopeTokenFor({ workspaceId: 'ws1', noUserToken: true }))).toBe(job);
+    const access = accessToken(nowSeconds() + 3600);
+    const signed = runWithJobScope({ token: access, queue: 'http', parent: conv('c1') }, () => scopeTokenFor({ workspaceId: 'ws1', noUserToken: true }))!;
+    expect(claimsOf(signed)).toEqual({ wid: 'ws1', sub: 'user:u1', parent: 'conversation:c1' });
+    // without the option, the hop's token goes as is
+    expect(runWithJobScope({ token: access, queue: 'http', parent: conv('c1') }, () => scopeTokenFor({ workspaceId: 'ws1' }))).toBe(access);
   });
 });
