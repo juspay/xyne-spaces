@@ -62,6 +62,7 @@ describe('flowPrUtils', () => {
     assert.equal(labelFor('github', 'https://github.com@evil.test/a'), 'Open evil.test');
     assert.equal(labelFor('github', 'https://github.com.evil.test/a'), 'Open github.com.evil.test');
     assert.equal(labelFor('bitbucket', 'https://git.acme.test/pr/1'), 'Open git.acme.test');
+    assert.equal(labelFor('other', 'https://evil.test/a'), 'Open evil.test');
     assert.equal(labelFor('github', 'not a link'), 'Open pull request');
     assert.equal(labelFor('github', 'javascript:alert(1)'), 'Open pull request');
   });

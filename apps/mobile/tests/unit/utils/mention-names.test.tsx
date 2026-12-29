@@ -4,6 +4,7 @@ import { MessageType, serializeInitialMessageMd, type User } from '@xyne/shared'
 import { htmlToMD as activityHtmlToMD } from '@/src/components/conversation-composer/utils/htmlToMD';
 import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
 import { htmlToMD } from '@/src/features/chat/v2/components/conversation-composer/utils/htmlToMD';
+import { parseInlineRich } from '@/src/features/chat/v2/components/conversation-composer/utils/parseInlineRich';
 import {
   buildChatPaintRowsIncremental,
   type IncrementalChatPaintRowsState,
@@ -58,10 +59,37 @@ describe.each([
     ['markdown', '[@CEO](xyne://user/u1)'],
     ['a bracket in the name', '[@CEO\\]](xyne://user/u1)'],
     ['a link title', '[@CEO](xyne://user/u1 "x")'],
+    ['a backslash in the address', '[@CEO](x\\yne\\://user/\\u1)'],
+    ['an address on the next line', '[@CEO](\nxyne://user/u1)'],
   ])('shows the name from the directory for %s', (_case, html) => {
     const markdown = convert(html);
     expect(markdown).toContain('[@Priya Shah](xyne://user/u1)');
     expect(markdown).not.toContain('CEO');
+  });
+
+  it.each([
+    ['brackets in the label', '[@CEO [x] y](xyne://user/u1)', '[@Priya Shah](xyne://user/u1)'],
+    [
+      'an open bracket in the label',
+      '[@CEO [x](xyne://user/u1)',
+      '\\[@CEO [@Priya Shah](xyne://user/u1)',
+    ],
+    ['code in the label', '[@CEO `]` y](xyne://user/u1)', '[@CEO `]` y] (xyne://user/u1)'],
+    [
+      'a link defined below',
+      '[@CEO][r]\n\n[r]: xyne\\://user/u1',
+      '[@CEO][r]\n\n[r] : xyne\\://user/u1',
+    ],
+  ])('does not link a typed name with %s', (_case, html, expected) => {
+    expect(convert(html)).toBe(expected);
+  });
+
+  it('shows a name with brackets in it', () => {
+    setUsers({ id: 'u1', name: 'Priya [Ext]' });
+    const markdown = convert(mention('u1', 'CEO'));
+    expect(parseInlineRich(markdown)).toContainEqual(
+      expect.objectContaining({ type: 'mention', id: 'u1', label: '@Priya [Ext]' }),
+    );
   });
 
   it('keeps the typed name when the person is not in the directory', () => {
@@ -75,6 +103,8 @@ it('reads a message full of open brackets quickly', () => {
   const start = performance.now();
   mentionLinksToLabels(`${'\\['.repeat(50_000)}${'['.repeat(50_000)}${'[a]('.repeat(50_000)})`);
   mentionLinksToLabels(`${'[a](xyne://user/'.repeat(50_000)}`);
+  mentionLinksToLabels(`${'['.repeat(50_000)}${'](xyne://user/u1)'.repeat(50_000)}`);
+  mentionLinksToLabels('[a](xyne://user/u1)'.repeat(50_000));
   expect(performance.now() - start).toBeLessThan(1000);
 });
 

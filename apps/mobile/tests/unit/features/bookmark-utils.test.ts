@@ -350,9 +350,9 @@ describe('bookmarkPreview', () => {
     assert.equal(bookmarkPreview(undefined, true, 'Secret'), 'Message unavailable');
   });
 
-  it('keeps the reminder copy while the message loads and once it is there', () => {
+  it('shows the reminder copy only while the message loads', () => {
     assert.equal(bookmarkPreview(undefined, false, 'Copy'), 'Copy');
-    assert.equal(bookmarkPreview(message, true, 'Copy'), 'Copy');
+    assert.equal(bookmarkPreview(message, true, 'Message unavailable'), 'Now');
     assert.equal(bookmarkPreview(message, true, undefined), 'Now');
   });
 });

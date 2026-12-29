@@ -53,10 +53,11 @@ it.each([
   ['everyone', '<p><span data-mention-type="channel">@channel</span> hello</p>', '@channel hello'],
   ['a link', '<p><a href="xyne://user/u1">@Priya</a> hello</p>', '@Priya hello'],
   ['plain text', '[@Priya](xyne://user/u1) hello', '@Priya hello'],
+  ['a backslash in the address', '[@Priya](xyne\\://user/u1) hello', '@Priya hello'],
   [
     'a link in a link',
     '[a [b](xyne://user/u1)](xyne://user/u1) hello',
-    '[a b] (xyne://user/u1) hello',
+    '\\[a b] (xyne://user/u1) hello',
   ],
   [
     'a link defined below',
@@ -79,3 +80,10 @@ it.each([EmailType.REPLY, EmailType.REPLY_ALL, EmailType.COMPOSE])(
     expect(shown(PILL, type)).toBe('Hi [@Priya](xyne://user/u1)');
   },
 );
+
+it('shows a mention in the mail quoted under a reply as plain text', () => {
+  const quote = `<br><div class="gmail_quote gmail_quote_container"><blockquote class="gmail_quote">${PILL}</blockquote></div>`;
+  const markdown = shown(PILL + quote, EmailType.REPLY);
+  expect(markdown?.match(/xyne:/g)).toHaveLength(1);
+  expect(markdown).toMatch(/^Hi \[@Priya\]\(xyne:\/\/user\/u1\)\n\n[^[]*Hi @Priya$/);
+});
