@@ -138,6 +138,26 @@ const withMtlsDependencyProvider = config => {
   });
 };
 
+/** Calls keepRepliesInMemoryOnly first thing at launch, before anything opens a connection. */
+const withRepliesInMemoryOnly = config => {
+  return withAppDelegate(config, config => {
+    const call = 'MtlsHTTPRequestHandler.keepRepliesInMemoryOnly()';
+    const { contents } = config.modResults;
+    if (contents.includes(call)) return config;
+
+    config.modResults.contents = contents.replace(
+      /didFinishLaunchingWithOptions[^{]*\{\n/,
+      launch => `${launch}    ${call}\n`,
+    );
+    if (config.modResults.contents === contents) {
+      throw new Error(
+        '[with-certificate-module-ios] Could not find didFinishLaunchingWithOptions in AppDelegate.',
+      );
+    }
+    return config;
+  });
+};
+
 const withWebViewBridgeHeaderImport = config => {
   return withDangerousMod(config, [
     'ios',
@@ -265,6 +285,7 @@ module.exports = config => {
     withCertificateModuleFiles,
     withCertificateModuleXcode,
     withMtlsDependencyProvider,
+    withRepliesInMemoryOnly,
     withWebViewBridgeHeaderImport,
     withKeychainEntitlements,
     withLocalhostATSExceptions,

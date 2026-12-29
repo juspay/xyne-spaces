@@ -21,6 +21,18 @@ class MtlsHTTPRequestHandler: NSObject, RCTURLRequestHandler, RCTInvalidating {
     "MtlsHTTPRequestHandler"
   }
 
+  /// iOS saves server replies, with the login token used to fetch them, in a readable file. Keeps them
+  /// in memory instead and deletes that file. Call before the first request.
+  static func keepRepliesInMemoryOnly() {
+    URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 0)
+
+    guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+          let bundleId = Bundle.main.bundleIdentifier else { return }
+    for name in ["Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData"] {
+      try? FileManager.default.removeItem(at: caches.appendingPathComponent("\(bundleId)/\(name)"))
+    }
+  }
+
   func invalidate() {
     // Each request ends its own session, so there is nothing to invalidate
   }
