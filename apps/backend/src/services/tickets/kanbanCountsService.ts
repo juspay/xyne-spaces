@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
+import { ContractError } from '@/framework/api';
 import { FormFieldType } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { comparableFormValue, formEntityValueTextHash } from '@/utils/formEntityValueHash';
@@ -11,6 +12,9 @@ import {
   type KanbanGroupBy,
   type KanbanTicketQueryContext,
 } from './kanbanQueryBuilder';
+
+/** Tickets the grouped-row fallback (a form field group or filter) may count; above it the request is refused. */
+const MAX_FALLBACK_TICKETS = 10_000;
 
 export const TICKET_ENTITY_TYPE = 'TICKET';
 export const NO_VALUE_GROUP = 'No Value';
@@ -413,13 +417,19 @@ export const getKanbanCounts = async (
     'id' | 'assignedTo' | 'createdBy' | 'stageName' | 'statusV2' | 'priority' | 'merchantId'
   >;
 
+  // One row per ticket: capped, so a wide view grouped by a form field never loads a whole workspace.
   const tickets = (await db.ticket.groupBy({
     by: fallbackFields,
     where,
+    orderBy: { id: 'asc' },
+    take: MAX_FALLBACK_TICKETS + 1,
     _count: {
       _all: true,
     },
   })) as unknown as KanbanCountGroupedRow[];
+  if (tickets.length > MAX_FALLBACK_TICKETS) {
+    throw new ContractError(400, { error: 'Too many tickets to group by this field. Narrow your filters.' });
+  }
 
   const formFieldIds = new Set<string>(dynamicFieldIds);
   if (isFormFieldGroup(groupBy)) {

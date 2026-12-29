@@ -59,6 +59,17 @@ export interface DriveImportProgress {
 }
 
 const progressKey = (sessionId: string): string => `drive-import:${sessionId}`;
+const activeKey = (userId: string): string => `drive-import:active:${userId}`;
+
+/** One import per person at a time: false when one of theirs is still running (an hour at most, if its pod died). */
+export async function claimDriveImport(userId: string, sessionId: string): Promise<boolean> {
+  return redisService.set(activeKey(userId), sessionId, PROGRESS_TTL_SECONDS, true);
+}
+
+/** Frees the person's import slot, once their import is done or did not start. */
+export async function releaseDriveImport(userId: string): Promise<void> {
+  await redisService.del(activeKey(userId));
+}
 
 export async function writeDriveImportProgress(
   sessionId: string,
@@ -291,6 +302,7 @@ export async function processDriveImportJob(data: DriveImportJobData): Promise<v
   } finally {
     progress.done = true;
     await writeDriveImportProgress(sessionId, progress);
+    await releaseDriveImport(userId);
     // All files exist now — allow the completion notification, and cover the case where
     // the last file already finished ingesting while imports were still marked active.
     await clearCollectionImportActive(collectionId);
