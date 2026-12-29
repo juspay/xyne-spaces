@@ -29,7 +29,6 @@ export type CompletedNotificationHeaderResolve = Readonly<{
   threadId: string | null;
   notificationId: string | null;
   notificationType: string | null;
-  metadata: string | null;
 }>;
 
 export type BeginNotificationHeaderResolveInput = Readonly<{
@@ -39,7 +38,6 @@ export type BeginNotificationHeaderResolveInput = Readonly<{
   nativeAnchor: NativeAnchor;
   notificationId?: string | null;
   notificationType?: string | null;
-  metadata?: string | null;
 }>;
 
 export type ObserveNotificationHeaderResolveInput = Readonly<{
@@ -63,7 +61,6 @@ type PendingNotificationHeaderResolve = {
   target: NotificationHeaderResolveTarget;
   notificationId: string | null;
   notificationType: string | null;
-  metadata: string | null;
   headerStatus: NotificationHeaderTitleStatus;
   channelPresentInVisibleChannels: boolean;
   visibleChannelListPublished: boolean;
@@ -136,7 +133,6 @@ function toCompleted(
     threadId: state.target.threadId ?? null,
     notificationId: state.notificationId,
     notificationType: state.notificationType,
-    metadata: state.metadata,
   };
 }
 
@@ -258,7 +254,6 @@ export function beginNotificationHeaderResolve(
     target: input.target,
     notificationId: input.notificationId ?? null,
     notificationType: input.notificationType ?? null,
-    metadata: input.metadata ?? null,
     headerStatus: 'pending',
     channelPresentInVisibleChannels: false,
     visibleChannelListPublished: false,

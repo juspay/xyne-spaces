@@ -15,17 +15,15 @@ function readNonEmptyString(value: unknown): string | undefined {
 /** FCM identity for header-resolve logs. Uses the server notification id, not the tray grouping slot. */
 function fcmLogFieldsFromMessage(
   message: ParsedMessage,
-): Pick<ChatRouteTarget, 'notificationId' | 'notificationType' | 'metadata'> {
+): Pick<ChatRouteTarget, 'notificationId' | 'notificationType'> {
   const notificationId =
     readNonEmptyString(message.backendNotificationId) ??
     readNonEmptyString(message.rawData['notificationId']);
   const notificationType =
     readNonEmptyString(message.type) ?? readNonEmptyString(message.rawData['type']);
-  const metadata = readNonEmptyString(message.rawData['metadata']);
   return {
     ...(notificationId ? { notificationId } : {}),
     ...(notificationType ? { notificationType } : {}),
-    ...(metadata ? { metadata } : {}),
   };
 }
 
