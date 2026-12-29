@@ -25,6 +25,21 @@ type EmailBodyProps = {
 const isSentFromDesk = (type: string | null): boolean =>
   type === EmailType.REPLY || type === EmailType.REPLY_ALL || type === EmailType.COMPOSE;
 
+/** Where the earlier mail starts that the server adds under a Gmail reply. */
+const QUOTED_MAIL = /<(?:div|blockquote)\b[^>]*\bgmail_quote\b/i;
+
+/** Mentions stay only in what was written at the desk: anyone can write one into a mail to us. */
+const emailMarkdown = (body: string, type: string | null): string => {
+  const quoteStart = body.search(QUOTED_MAIL);
+  const ownLength = !isSentFromDesk(type) ? 0 : quoteStart < 0 ? body.length : quoteStart;
+  return [
+    emailHtmlToMarkdown(body.slice(0, ownLength)),
+    mentionLinksToLabels(emailHtmlToMarkdown(body.slice(ownLength))),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+};
+
 const customEmojiMapCache = new WeakMap<object, Map<string, { id: string; name: string }>>();
 
 function catalogToCustomEmojiMap(
@@ -56,11 +71,7 @@ export const EmailBody = memo(function EmailBody({ body, type }: EmailBodyProps)
   const tableBorder = useCSSVariable('--color-border') as string;
 
   const markdown = useMemo(() => {
-    const markdownWithMentions = emailHtmlToMarkdown(body ?? '');
-    // Anyone can write a mention of a colleague into a mail from outside.
-    const converted = isSentFromDesk(type)
-      ? markdownWithMentions
-      : mentionLinksToLabels(markdownWithMentions);
+    const converted = emailMarkdown(body ?? '', type);
     if (!converted || customEmojis.data.length === 0) return converted;
     return replaceEmojiShortcodesWithMarkdown(converted, {
       customEmojis: catalogToCustomEmojiMap(customEmojis.data),
