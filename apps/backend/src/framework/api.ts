@@ -248,7 +248,10 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
  */
 const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
   session: 'default',
-  sdk: 'default',
+  // Not 'none' in effect: the SDK API's own steps (api/sdk/handler.ts sdkRouteSteps) count every SDK
+  // request under `sdk` and a write under `sdkWrite` too, after its login. A product route's own named
+  // limit still applies to its SDK copy.
+  sdk: 'none',
   'claw-user': 'claw',
   'claw-session': 'claw',
   app: 'app',

@@ -13,6 +13,7 @@ import multer from 'multer';
 import { ZodError } from 'zod';
 import type { SdkRouteSteps } from '@/framework/api';
 import { AppError } from '@/middleware/errorHandler';
+import { rateLimitOnce } from '@/middleware/rateLimiters';
 import { REQUEST_ID_HEADER, type ApiErrorBody } from './errors';
 import { logger } from '@/utils/logger';
 import type { CustomRequest } from '@/types/express';
@@ -234,12 +235,16 @@ export const routeErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
 
 /**
  * The SDK API's steps for one of its routes (framework SdkRouteSteps): the request id and call log,
- * refusals in the envelope, and the route's own checks before its contract's and its answer's shape.
+ * refusals in the envelope, the caller's rate limits (every request under `sdk`, a `write` under
+ * `sdkWrite` too, each once per request; after the login, so counted per user), and the route's own
+ * checks before its contract's and its answer's shape.
  */
-export function sdkRouteSteps(own: { before?: readonly RequestHandler[]; unwrap?: (body: unknown) => unknown } = {}): SdkRouteSteps {
+export function sdkRouteSteps(
+  own: { before?: readonly RequestHandler[]; unwrap?: (body: unknown) => unknown; write?: boolean } = {},
+): SdkRouteSteps {
   return {
     start: [requestId, callLog, refusalsInEnvelope],
-    before: own.before ?? [],
+    before: [rateLimitOnce('sdk'), ...(own.write ? [rateLimitOnce('sdkWrite')] : []), ...(own.before ?? [])],
     ...(own.unwrap ? { unwrap: own.unwrap } : {}),
     errors: routeErrorHandler,
   };

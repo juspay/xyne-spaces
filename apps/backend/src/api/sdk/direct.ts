@@ -818,7 +818,20 @@ function ownChecks(route: DirectRoute): RequestHandler {
 
 /** The SDK steps of a route in ROUTES: its own checks and its answer's shape. */
 function stepsOf(route: DirectRoute) {
-  return sdkRouteSteps({ before: [ownChecks(route)], ...(route.unwrap ? { unwrap: route.unwrap } : {}) });
+  return sdkRouteSteps({
+    before: [ownChecks(route)],
+    write: isSdkWrite(route.typed.contract, route.method.toUpperCase()),
+    ...(route.unwrap ? { unwrap: route.unwrap } : {}),
+  });
+}
+
+/**
+ * Whether a request to an SDK address writes, so it counts under the `sdkWrite` rate limit too:
+ * any method but GET, except the SDK API's own reads sent as POST (`/query`, `/channels-desk/tickets`).
+ */
+function isSdkWrite(contract: AnyRouteContract, method: string): boolean {
+  if (method === 'GET' || method === 'HEAD') return false;
+  return contract !== sdkApi.query && contract !== sdkApi.channelsDesk.tickets;
 }
 
 /** Whether `contract` is one of the SDK API's own routes (`sdkApi`), not a product route. */
@@ -834,7 +847,7 @@ export function mountSdkRoutes(sdkRoutes: ImplementedApi): void {
   const own = new Map(ROUTES.filter((route) => isSdkApiRoute(route.typed.contract)).map((route) => [route.typed.contract, route]));
   mountSdkApi(sdkRoutes, (contract) => {
     const route = own.get(contract);
-    return route ? stepsOf(route) : sdkRouteSteps();
+    return route ? stepsOf(route) : sdkRouteSteps({ write: isSdkWrite(contract, contract.method) });
   });
   for (const route of ROUTES) {
     if (isSdkApiRoute(route.typed.contract)) continue;

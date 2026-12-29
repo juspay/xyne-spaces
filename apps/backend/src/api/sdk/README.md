@@ -60,9 +60,25 @@ route's login step (framework/api.ts `build`, login `sdk`).
 
 Either way every check of `authMiddleware.authenticate` runs: the JWT, a revoked
 session, a user removed from the workspace or org, the email-domain policy. An
-app guest token (aud `xyne-spaces-token`) as Bearer is resolved separately, as
-before. Cross-origin browsers are served only from the CORS allow-list
+app guest token (aud `xyne-spaces-token`) as Bearer is refused for now, before it
+is verified: 403 `forbidden`, reason `guest_token_not_accepted`
+(`middleware/sdkAuth.ts`, `GUEST_TOKENS_ACCEPTED`). A guest has no session to
+register a transit key for, so it can neither read nor write encrypted fields.
+Cross-origin browsers are served only from the CORS allow-list
 (`CORS_ORIGIN`, plus `FRONTEND_URL`).
+
+### Rate limits
+
+Every SDK request counts, per user, under the `sdk` row of
+`middleware/rateLimiters.ts` (300 a minute); a write (any method but GET, except
+`POST /query` and `POST /channels-desk/tickets`) also counts under `sdkWrite`
+(60 a minute). Both are counted in Redis, apart from the user's dashboard
+traffic, and always enforced: over either, the answer is 429 `rate_limited` in
+the SDK envelope. They run in the SDK's own route steps (`handler.ts`
+`sdkRouteSteps`), after the login, and once per request: an operation id that
+runs a direct route from `/query` or `/mutate` is not counted twice. A product
+route's own named limit (`ai`, `officeConversion`, …) still applies to its SDK
+copy. The SSO device flow keeps its own per-IP limits.
 
 ### Authorization
 
@@ -517,15 +533,9 @@ No dedicated signing key, no client registry, no callback URLs.
 
 | | Why |
 |---|---|
-| **Rate limiting** | Planned for a later version. A half-kept control is worse than none |
 | **Idempotency keys** | Removed with the OAuth surface. Retries are the caller's concern |
 | **OAuth / scopes** | The Zero ACL is the authorization boundary; see above |
 | **mTLS** | Removed from the SDK. Terminate client certificates at the gateway |
-
-Rate limiting will need its own Redis keyspace when it lands.
-`services/zeroRateLimiter` is not suitable: it is a fixed-window counter whose
-buckets are shared with zero-cache traffic, so a user browsing the app would
-spend their own API budget.
 
 ---
 

@@ -223,6 +223,11 @@ export const RATE_LIMITS = {
     enforce: true,
     message: () => ({ error: 'rate_limited', message: 'Too many refresh requests. Please try again later.' }),
   },
+  // The public SDK API (/api/sdk/v3), per user and kept apart from the user's dashboard traffic: every
+  // request counts under `sdk`, a write under `sdkWrite` too (api/sdk/handler.ts sdkRouteSteps). The SDK
+  // API answers a refusal in its own envelope (429 `rate_limited`), so `message` is not what it sends.
+  sdk: { max: 300, windowSec: 60, by: 'user', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
+  sdkWrite: { max: 60, windowSec: 60, by: 'user', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
   transitRegister: { max: 30, windowSec: 60, by: 'login', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
   transitVerify: { max: 20, windowSec: 60, by: 'login', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
 } as const satisfies Record<string, RateLimitRow>;
@@ -388,4 +393,23 @@ export function rateLimitStep(name: RateLimitName): RequestHandler {
   });
   steps.set(name, limiter);
   return limiter;
+}
+
+/** The rows each request has been counted under, so a request runs each limiter once. */
+const counted = new WeakMap<Request, Set<RateLimitName>>();
+
+/**
+ * `rateLimitStep(name)`, counted once per request: an SDK API route run from inside another
+ * (`/query` or `/mutate` with an operation id that resolves to a direct route, framework/api.ts
+ * runSdkRoute) passes through its steps again and is not counted twice.
+ */
+export function rateLimitOnce(name: RateLimitName): RequestHandler {
+  const step = rateLimitStep(name);
+  return (req, res, next) => {
+    const seen = counted.get(req) ?? new Set<RateLimitName>();
+    if (seen.has(name)) return next();
+    seen.add(name);
+    counted.set(req, seen);
+    return step(req, res, next);
+  };
 }
