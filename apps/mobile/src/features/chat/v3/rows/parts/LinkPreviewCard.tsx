@@ -1,9 +1,9 @@
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { ExternalLink, Play } from 'lucide-react-native';
+import { ExternalLink } from 'lucide-react-native';
 import { memo, useMemo, type ReactElement } from 'react';
 import { Linking, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 
+import { LinkPreviewThumbnail } from '@/src/components/chat/link-preview-thumbnail';
 import { navigateToCallDeepLinkIfApplicable } from '@/src/utils/callDeepLink';
 import { navigateToMessageDeepLinkIfApplicable } from '@/src/utils/messageDeepLink';
 import { isSafeExternalUrl } from '@/src/utils/webViewSecurity';
@@ -103,22 +103,11 @@ function LinkPreviewCardView({
         className='m-2 shrink-0 overflow-hidden rounded-md bg-muted'
         style={{ width: 64, height: 48 }}
       >
-        {thumbnailUri ? (
-          <Image
-            source={{ uri: thumbnailUri }}
-            style={{ width: 64, height: 48 }}
-            cachePolicy='memory-disk'
-            contentFit='cover'
-            recyclingKey={thumbnailUri}
-          />
-        ) : null}
-        {youtubeVideoId ? (
-          <View className='absolute inset-0 items-center justify-center bg-black/10'>
-            <View className='h-6 w-6 items-center justify-center rounded-full bg-black/60'>
-              <Play size={11} color='#fff' fill='#fff' />
-            </View>
-          </View>
-        ) : null}
+        <LinkPreviewThumbnail
+          uri={thumbnailUri}
+          isVideo={youtubeVideoId !== null}
+          iconColor={mutedColor}
+        />
       </View>
     </Pressable>
   );

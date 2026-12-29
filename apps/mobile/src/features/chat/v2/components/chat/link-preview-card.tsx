@@ -1,9 +1,9 @@
-import { Image } from 'expo-image';
 import { memo, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
-import { ExternalLink, Play } from 'lucide-react-native';
+import { ExternalLink } from 'lucide-react-native';
 import { router } from 'expo-router';
 
+import { LinkPreviewThumbnail } from '@/src/components/chat/link-preview-thumbnail';
 import type { LinkPreview } from '@/src/features/chat/v2/paint/chatPaint.types';
 import { apiPost } from '@/src/services/apiClient';
 import { navigateToCallDeepLinkIfApplicable } from '@/src/utils/callDeepLink';
@@ -220,24 +220,11 @@ const LinkPreviewCardComponent = ({
         className='m-2 shrink-0 overflow-hidden rounded-[6px] bg-muted'
         style={{ width: 64, height: 48 }}
       >
-        {thumbnailUri ? (
-          <Image
-            source={{ uri: thumbnailUri }}
-            // Explicit pixel size (not %) lets expo-image downsample the full-res OG
-            // image to the 64×48 box instead of uploading a huge bitmap as a texture.
-            style={{ width: 64, height: 48 }}
-            cachePolicy='memory-disk'
-            contentFit='cover'
-            recyclingKey={thumbnailUri}
-          />
-        ) : null}
-        {youtubeVideoId ? (
-          <View className='absolute inset-0 items-center justify-center bg-black/10'>
-            <View className='h-6 w-6 items-center justify-center rounded-full bg-black/60'>
-              <Play size={11} color='#fff' fill='#fff' />
-            </View>
-          </View>
-        ) : null}
+        <LinkPreviewThumbnail
+          uri={thumbnailUri}
+          isVideo={youtubeVideoId !== null}
+          iconColor={mutedForeground}
+        />
       </View>
     </Pressable>
   );
