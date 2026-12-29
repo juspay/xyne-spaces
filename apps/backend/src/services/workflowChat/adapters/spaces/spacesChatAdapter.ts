@@ -3,13 +3,14 @@ import type { FlowDefinition } from '@xyne/shared';
 import type { Attachment } from '@xyne/workflow-sdk/common';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
 import { findOrCreateConversation, updateConversation } from '@/apps/core/conversationUtils';
-import { flowMessageContent } from '@/apps/core/ephemeralDelivery';
 import type { ChatActionResponse } from '@/apps/types';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { fileDiscussion } from '@/sdlc/entityLinkService';
 import { assertChannelMembershipOf } from '@/utils/channelMembership';
+import { flowMessageContent } from '@/utils/contentUtils';
 import { escapeHtml } from '@/utils/htmlEscape';
+import { persistence } from '@/workflowsV2/runtime';
 import type { XyneCtx } from '@/workflowsV2/types';
 import { chatInputSchema } from '../../core/types';
 import type { ChatInput, ChatMessage, ChatPlace, ChatThread } from '../../core/types';
@@ -24,7 +25,17 @@ export async function findRunThread(executionId: string): Promise<ChatThread | n
   const run = await repositories.workflowExecutions.findById(executionId);
   const chat = run?.context ? JSON.parse(run.context).trigger?.chat : undefined;
   const { data: input } = chatInputSchema.safeParse(chat);
-  return run && input ? { ...input, workspaceId: run.workspaceId } : null;
+  if (!run || !input) {
+    return null;
+  }
+  // The thread comes with the run's input, so whoever started the run must be allowed to post there.
+  const userId = await persistence.startedBy(executionId);
+  if (!userId) {
+    return null;
+  }
+  const { workspaceId } = run;
+  const refusal = await spacesChatAdapter.postRefusal({ userId, workspaceId }, input);
+  return refusal ? null : { ...input, workspaceId };
 }
 
 function messageHtml({ title, fields }: ChatMessage): string {
@@ -93,7 +104,7 @@ class SpacesChatAdapter {
   }
 
   async postWorkflowCard(
-    { executionId, stepName }: { executionId: string; stepName: string },
+    { executionId, stepName, stepType }: { executionId: string; stepName: string; stepType: string },
     conversationId: string,
     card: WorkflowCard,
     fallbackText?: string,
@@ -109,20 +120,27 @@ class SpacesChatAdapter {
       return this.postAsBot(thread, flow);
     }
     const message = await repositories.messages.findById(messageId);
-    const botUserId = await getAutomationsBotUserId(thread.workspaceId);
-    if (message?.conversationId !== conversationId || message.senderId !== botUserId) {
-      throw new Error(`Message ${messageId} is not a card of this thread`);
+    const isOwn = await persistence.postedMessage(executionId, stepType, messageId);
+    if (message?.conversationId !== conversationId || !isOwn) {
+      throw new Error(`Message ${messageId} is not a card this run posted in this thread`);
     }
     return updateConversation(messageId, flowMessageContent(flow, WORKFLOW_APP_ID));
   }
 
-  async assertCanPost(
+  async assertCanPost(ctx: XyneCtx, place: ChatPlace): Promise<void> {
+    const refusal = await this.postRefusal(ctx, place);
+    if (refusal) {
+      throw new Error(refusal);
+    }
+  }
+
+  async postRefusal(
     { userId, workspaceId }: XyneCtx,
     { channelId, conversationId }: ChatPlace
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const access = await assertChannelMembershipOf({ id: userId, workspaceId }, channelId);
     if (!access.ok) {
-      throw new Error(access.error);
+      return access.error;
     }
     if (conversationId) {
       const thread = await repositories.conversations.findByIdAndWorkspace(
@@ -130,9 +148,10 @@ class SpacesChatAdapter {
         workspaceId
       );
       if (thread?.channelId !== channelId) {
-        throw new Error('This thread is not in this channel.');
+        return 'This thread is not in this channel.';
       }
     }
+    return undefined;
   }
 }
 

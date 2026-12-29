@@ -12,22 +12,16 @@
  * and in the recipient's browser.
  */
 import crypto from 'node:crypto';
-import { MessageType, flowFallbackLabel } from '@xyne/shared';
-import type { FlowDefinition, MessageDelivery } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
+import type { MessageDelivery } from '@xyne/shared';
 import type { FieldFacts, UnreadableString } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { redisService } from '@/services/redisService';
 import { openForSocket } from '@/services/websocketService';
-import { isAlphanumericId, encodeHtmlAttr } from '@/utils/contentUtils';
+import { isAlphanumericId } from '@/utils/contentUtils';
 import { buildBotFlow, flowCheck } from './botMessageContent';
 import { ContentFormat } from '../types';
 import { mintFlowToken } from './flowToken';
-
-export function flowMessageContent(flow: FlowDefinition, appId: string): string {
-  const escapedJSON = JSON.stringify(flow).replace(/&/g, '\\u0026').replace(/"/g, '&quot;');
-  const fallback = encodeHtmlAttr(flowFallbackLabel(flow));
-  return `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId)}" data-flow-id="${encodeHtmlAttr(flow.screenId)}">${fallback}</div>`;
-}
 
 export interface EphemeralDeliveryArgs {
   /** Already resolved by the caller — this function does no channel lookup. */

@@ -922,6 +922,20 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     });
   }
 
+  /** The person who started a run; none for a webhook, a schedule or an event. */
+  async startedBy(executionId: string): Promise<string | undefined> {
+    const entries = await this.listAuditEntries(executionId);
+    return entries.find(({ kind }) => kind === 'run_started')?.actor?.userId;
+  }
+
+  /** Whether a run's own step of this type posted the message. */
+  async postedMessage(executionId: string, stepType: string, messageId: string): Promise<boolean> {
+    return (await this.getStepRows(executionId)).some(({ data }) => {
+      const step = JSON.parse(data ?? '{}') as { type?: string; output?: { messageId?: string } };
+      return step.type === stepType && step.output?.messageId === messageId;
+    });
+  }
+
   async findFailedStep(executionId: string): Promise<FailedStep | undefined> {
     const isTopLevel = (stepName: string): boolean => leafStepId(stepName) === stepName;
     const step = (await this.getStepRows(executionId)).filter(

@@ -1,8 +1,9 @@
 import type { AppActionResponse } from '@xyne/shared';
 import { z } from 'zod';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
-import { deliverEphemeralMessage, flowMessageContent } from '@/apps/core/ephemeralDelivery';
+import { deliverEphemeralMessage } from '@/apps/core/ephemeralDelivery';
 import { repositories } from '@/database/repositories';
+import { flowMessageContent } from '@/utils/contentUtils';
 import { logger } from '@/utils/logger';
 import type { XyneCtx } from '@/workflowsV2/types';
 import { commandPlaceSchema } from '../../core/types';

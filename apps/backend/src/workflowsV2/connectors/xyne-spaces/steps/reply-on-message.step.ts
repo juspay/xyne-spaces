@@ -67,7 +67,7 @@ export class ReplyOnMessageStep extends BaseActionStep<
     const content = await sealedText(config.content, { workspaceId, field: 'content' });
     if (config.flowJSON) {
       const readableText = typeof content === 'string' ? content : undefined;
-      const card = await spacesChatAdapter.postWorkflowCard(ctx.runtime, conversation.conversationId, config.flowJSON, readableText, config.messageId as string | undefined);
+      const card = await spacesChatAdapter.postWorkflowCard({ ...ctx.runtime, stepType: this.type }, conversation.conversationId, config.flowJSON, readableText, config.messageId as string | undefined);
       if (card) return { messageId: card.messageId, conversationId: card.conversationId, channelId: conversation.channelId };
     }
     const senderId = await getAutomationsBotUserId(workspaceOf(ctx, this.type));

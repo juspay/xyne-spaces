@@ -2,6 +2,7 @@ import { BuiltinTriggerType, WorkflowStatus } from '@xyne/workflow-sdk';
 import type { WorkflowRecord } from '@xyne/workflow-sdk';
 import { validateTriggerPayload } from '@xyne/workflow-sdk/common';
 import type { Attachment } from '@xyne/workflow-sdk/common';
+import { redisService } from '@/services/redisService';
 import { mayUseAttachment } from '@/workflowsV2/attachmentAccess';
 import { copyRunLinks, linkAttachments } from '@/workflowsV2/attachmentRecords';
 import { persistence, workflowRuntime } from '@/workflowsV2/runtime';
@@ -25,6 +26,7 @@ async function usableHandles(ctx: XyneCtx, files: readonly Attachment[]): Promis
   return handles;
 }
 
+const RERUN_CLAIM_SECONDS = 60;
 const PAGE_SIZE = 100;
 
 function toChatWorkflow(
@@ -132,6 +134,7 @@ class WorkflowChatService {
   }
 
   async rerun(ctx: XyneCtx, thread: ChatThread, executionId: string): Promise<void> {
+    await spacesChatAdapter.assertCanPost(ctx, thread);
     const failed = await persistence.findFailedStep(executionId);
     if (!failed) {
       throw new Error('This run has no failed step to start again from.');
@@ -140,7 +143,16 @@ class WorkflowChatService {
     if (history.some(({ kind }) => kind === 'run_rerun')) {
       throw new Error('This run was already run again.');
     }
-    const newId = await workflowRuntime.rerunFromStep(ctx, executionId, failed.stepName);
+    const claim = `workflow-chat:rerun:${executionId}`;
+    if (!(await redisService.set(claim, ctx.userId, RERUN_CLAIM_SECONDS, true))) {
+      throw new Error('This run is already being run again.');
+    }
+    const newId = await workflowRuntime
+      .rerunFromStep(ctx, executionId, failed.stepName)
+      .catch(async (error: unknown) => {
+        await redisService.del(claim);
+        throw error;
+      });
     await copyRunLinks(executionId, newId);
     await spacesChatAdapter.postAsBot(
       thread,
