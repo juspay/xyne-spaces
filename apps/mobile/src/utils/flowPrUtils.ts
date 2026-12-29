@@ -97,15 +97,14 @@ const PROVIDER_HOSTS: Record<PrProvider, string | null> = {
 
 /** The card picks both the provider and the link, so a link to any other site shows its real host. */
 const prOpenLabel = (provider: PrProvider, url: string | undefined): string => {
-  const providerHost = PROVIDER_HOSTS[provider];
-  if (!providerHost || !url) return prProviderOpenLabel(provider);
+  if (!url) return prProviderOpenLabel(provider);
   let host = '';
   try {
     ({ host } = new URL(url));
   } catch {
     // Not a link: the plain label below.
   }
-  if (host === providerHost) return prProviderOpenLabel(provider);
+  if (host === PROVIDER_HOSTS[provider]) return prProviderOpenLabel(provider);
   return host ? `Open ${host}` : prProviderOpenLabel('other');
 };
 
