@@ -365,6 +365,8 @@ export const DeskReportPanel: React.FC<DeskReportPanelProps> = ({
                 {/* Its scripts stop under full-page search, as leaving the page stopped them. */}
                 <UnmountWhenCovered fallback={<div className='h-full w-full flex-1' />}>
                   <iframe
+                    // The latest report's URL never changes, so a new report needs a new iframe.
+                    key={report.generatedAt}
                     title='Desk report'
                     src={report.url ? `${BASE_URL}${report.url}` : undefined}
                     sandbox='allow-scripts'
