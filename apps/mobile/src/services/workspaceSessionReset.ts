@@ -5,7 +5,7 @@ import {
   stateMachineActor,
 } from '@xyne/shared/machines';
 import { getSyncStorage } from '@xyne/shared/platform';
-import { replaceDrafts } from '@/src/components/input-composer/utils/drafts';
+import { discardNewDmDrafts, replaceDrafts } from '@/src/components/input-composer/utils/drafts';
 import { clearDismissedTwinDrafts } from '@/src/features/drafts-sent/twin-draft-dismissed';
 import { mmkvStorageAdapter } from './mmkvStorageAdapter';
 import { getStorageMember, setStorageMember, type StorageMember } from './registerSyncStorage';
@@ -117,6 +117,7 @@ export function switchStorageMember(next: StorageMember): void {
   setStorageMember(null);
   replaceDrafts(drafts ?? {});
   setStorageMember(next);
+  discardNewDmDrafts();
 }
 
 export async function dropWorkspaceDatabases(): Promise<void> {

@@ -51,6 +51,7 @@ import {
   getConversationInputMinimumHeight,
 } from '@/src/components/input-composer/conversation-input';
 import type { ChatInputSendPayload } from '@/src/components/input-composer/input-composer.types';
+import { discardDraft } from '@/src/components/input-composer/utils/drafts';
 import { getChatKeyboardStickyOffset } from '@/src/features/chat/v2/chatKeyboardConfig';
 import { plainTextToHtml } from '@/src/utils/plainTextToHtml';
 import { rawHtmlTransformer } from '@/src/utils/rawHtmlTransformer';
@@ -462,6 +463,14 @@ const CreateDmDrawerSheet = ({
   }, []);
 
   const draftId = useMemo(() => uuidv4(), []);
+  // The box saves what is typed under this one-off id, which nothing opens again: drop it once the
+  // drawer is gone, sent or not. A tick later, so it comes after the box's own save as it closes.
+  useEffect(
+    () => (): void => {
+      setTimeout(() => discardDraft(draftId), 0);
+    },
+    [draftId],
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUsers, setSelectedUsers] = useState<SelectedUser[]>([]);

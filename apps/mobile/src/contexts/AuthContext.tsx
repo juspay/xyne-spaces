@@ -79,6 +79,7 @@ import { clearProfilePictureCache } from '../hooks/useProfilePictureUri';
 import { deleteCacheDirectory } from '../utils/mtlsDiskCache';
 import { clearWebsiteData } from '../utils/mtlsWebView';
 import { clearRecordingMediaCache } from '../services/recordingMediaCache';
+import { discardNewDmDrafts } from '../components/input-composer/utils/drafts';
 import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
 import { queryClient } from '../services/queryClient';
@@ -722,6 +723,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     const operation = getAuthOperation();
     try {
       logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'initialization_start' });
+      // Unsent text from new DMs that earlier versions, or a closed app, left behind.
+      discardNewDmDrafts();
 
       // Restored from a backup or moved to a new phone: the cookie jar (and its `xs`)
       // belongs to the original install's session. Refreshing it here would leave two
