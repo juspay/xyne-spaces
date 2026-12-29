@@ -18,6 +18,8 @@ export const DIAG_MMKV_ID = 'lotus-diag';
 
 export const diagMmkv = createMMKV({ id: DIAG_MMKV_ID });
 
+const USER_CACHE_KEY = '@lotus_user_cache';
+
 const STORE_KEY = 'lotus_cache_key_v1';
 /** Background work after a restart reads the stores too, so the key is there from the first unlock. */
 const STORE_KEY_OPTIONS: SecureStore.SecureStoreOptions = {
@@ -118,3 +120,14 @@ export const handoffMmkv =
   Platform.OS === 'ios'
     ? createMMKV({ id: HANDOFF_MMKV_ID, mode: 'multi-process' })
     : openEncrypted(HANDOFF_MMKV_ID, 'multi-process');
+
+// Older versions kept the profile where the iPhone's extension can read it. Moved here and not by
+// importSharedMmkvCache, which waits for the app to be open.
+try {
+  if (storeKey && handoffMmkv.contains(USER_CACHE_KEY)) {
+    copyMmkvValue(handoffMmkv, cacheMmkv, USER_CACHE_KEY);
+    handoffMmkv.remove(USER_CACHE_KEY);
+  }
+} catch {
+  // The disk is full: on the next start.
+}

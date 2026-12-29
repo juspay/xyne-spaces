@@ -5,7 +5,6 @@
  */
 export const HANDOFF_EXACT_KEYS = [
   '@lotus_user_id',
-  '@lotus_user_cache',
   'xyne-global:userId',
   'xyne-global:schemaVersion',
   'xyne-global:workspaceId',
