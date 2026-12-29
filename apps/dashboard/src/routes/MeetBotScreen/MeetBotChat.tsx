@@ -273,7 +273,7 @@ export function MeetBotComposer({
 export function MeetBotAIChat(): ReactElement {
   return (
     <AIScreen
-      basePath='meet-bot'
+      basePath='oats'
       sidebar={null}
       emptyState={send => <MeetBotLanding onSend={send} />}
     />

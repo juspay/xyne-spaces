@@ -91,8 +91,10 @@ const EMPTY_LABEL_SUGGESTIONS: string[] = [];
 
 export default function CallDetailScreen({
   backLabel = 'Calls Home',
+  backTo = '..',
 }: {
   backLabel?: string;
+  backTo?: string | undefined;
 } = {}): ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
@@ -565,14 +567,13 @@ export default function CallDetailScreen({
           )}
         >
           <div className='mx-auto w-full max-w-[884px] px-4 pt-6 pb-24'>
-            {/* Same pinned breadcrumb row as RecordingDetailV2Screen. */}
             <div className='sticky top-0 z-20 -mx-4 -mt-6 flex items-center justify-between gap-3 bg-background px-4 pb-3 pt-6'>
               <nav aria-label='Breadcrumb' className='min-w-0'>
                 <ol className='flex items-center gap-1.5 text-sm'>
                   <li>
                     <button
                       type='button'
-                      onClick={() => void navigate('..')}
+                      onClick={() => void navigate(backTo)}
                       className='flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground duration-300'
                       data-track-category='CallDetail'
                       data-track-name='breadcrumb-calls'

@@ -58,9 +58,9 @@ export function SparkleMark({
 }
 
 /**
- * "Ask about this meeting" box under a Meet Bot call. The question goes straight to Ask AI.
+ * "Ask about this meeting" box under a Xyne Oats call. The question goes straight to Ask AI.
  * ponytail: no inline answer tray; it had only sample answers. Bring it back (see f6f1c33c0a)
- * when Meet Bot can answer from the call itself.
+ * when Xyne Oats can answer from the call itself.
  */
 export function MeetingAskTray({ call }: { call: AskableCall }): ReactElement | null {
   const askOpen = useSelector(xyneAIActor, state => !state.matches('closed'));

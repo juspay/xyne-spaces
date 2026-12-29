@@ -705,7 +705,7 @@ export function SessionHistory({
 
 /**
  * What a chat row does: open, delete, rename, pin, move to a project. Shared by Ask AI's
- * sidebar and Meet Bot's chat list; spread the result into `SessionHistory`.
+ * sidebar and Xyne Oats's chat list; spread the result into `SessionHistory`.
  */
 export function useSessionRowActions({
   activeSessionId,

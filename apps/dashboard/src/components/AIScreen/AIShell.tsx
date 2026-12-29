@@ -327,7 +327,7 @@ export function AIShell({
   // last — a two-panel layout onto a three-panel tree — then recomputes, fires
   // onLayoutChanged, and churns. Memoized because a fresh array on every render
   // re-initializes useDefaultLayout and reproduces the same churn.
-  // `sidebar={null}`: the host screen keeps its own sidebar (Meet Bot), so this shell has none.
+  // `sidebar={null}`: the host screen keeps its own sidebar (Xyne Oats), so this shell has none.
   const hasSidebar = sidebar !== null;
   const panelIds = useMemo(
     () => [

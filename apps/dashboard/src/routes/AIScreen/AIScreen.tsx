@@ -228,7 +228,7 @@ const AIScreen = ({ basePath = 'ai', sidebar, emptyState }: AIScreenProps = {}):
   // and the Library/daily-brief handoff navigates to the thread URL directly.
   const [activeSessionId, setActiveSessionId] = useState(() => sessionFromUrl);
   // The remembered chat view and session are /ai's (its handoffs read them). An embedding
-  // screen (Meet Bot) neither reads nor writes them, so its `chat/new` is always its landing.
+  // screen (Xyne Oats) neither reads nor writes them, so its `chat/new` is always its landing.
   const ownsAIStorage = basePath === 'ai';
   const [showChatView, setShowChatView] = useState(() =>
     sessionFromUrl ? true : ownsAIStorage && sessionStorage.getItem(AI_SHOW_CHAT_VIEW_KEY) === '1',

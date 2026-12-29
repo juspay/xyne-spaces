@@ -6,19 +6,15 @@ import { Button } from '../../components/ui/Button/Button';
 import { useV2SessionsList } from '../../hooks/useAskAISessionsV2';
 import { cn } from '../../utils/classNames';
 
-// The meetings' section label, so both halves of the sidebar share one heading style.
 const CHATS_LABEL =
   'mb-0.5 flex h-7 items-center gap-1.5 px-3 text-xs font-medium tracking-[0.48px] text-sidebar-foreground transition-colors';
 const LABEL_ICON = 'shrink-0 text-muted-foreground';
 
-/** The chat open in the main panel, from `meet-bot/chat/:sessionId`. */
+/** The chat open in the main panel, from `oats/chat/:sessionId`. */
 const useActiveChatId = (): string | undefined =>
-  /\/meet-bot\/chat\/([^/]+)/.exec(useLocation().pathname)?.[1];
+  /\/oats\/chat\/([^/]+)/.exec(useLocation().pathname)?.[1];
 
-/**
- * The sidebar's chat history: Ask AI's own sessions, rows and row actions, as Ask AI's agent
- * (the one Meet Bot chats with). Like ChatGPT and Claude: newest first, pinned above.
- */
+/** Ask AI's own sessions, rows and row actions, as Ask AI's agent (the one Xyne Oats chats with). */
 export function MeetBotChatHistory(): ReactElement {
   const navigate = useNavigate();
   const [open, setOpen] = useState(true);
@@ -55,7 +51,6 @@ export function MeetBotChatHistory(): ReactElement {
           >
             <ChatChatting size={14} aria-hidden='true' className={LABEL_ICON} />
             Chats
-            {/* Shown on hover or when closed, like ChatGPT's section toggles. */}
             <ChevronBigDown
               size={12}
               aria-hidden

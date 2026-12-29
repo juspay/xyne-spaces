@@ -1,7 +1,15 @@
 import { Suspense, useRef, useState, type ComponentType, type ReactElement } from 'react';
-import { useNavigate, useOutlet } from 'react-router-dom';
+import { useLocation, useNavigate, useOutlet } from 'react-router-dom';
 import { useSelector } from '@xstate/react';
-import { CalendarEvent, ChatPlus, SidebarMenu, type PikaIconProps } from '@xyne/icons';
+import {
+  CalendarEvent,
+  ChatPlus,
+  ClockDefault,
+  HomeDefault,
+  ListCheck,
+  SidebarMenu,
+  type PikaIconProps,
+} from '@xyne/icons';
 import { isAIOnboardingActive } from '../../contexts/AIOnboardingContext';
 import { xyneCalendarActor } from '../../machines/xyneCalendarMachine';
 import {
@@ -17,7 +25,6 @@ import { usePlatform } from '../../hooks/usePlatform';
 import { cn } from '../../utils/classNames';
 import { useMeetNotetakerEnabled } from '../CallHistoryScreen/MeetNotetakerDialog';
 import { AddToMeeting } from './AddToMeeting';
-import { MeetingsList } from './MeetingsList';
 import { LockedAgentContext } from '../../hooks/useSelectedAgent';
 import { MeetBotChatHistory } from './MeetBotChatHistory';
 
@@ -102,6 +109,12 @@ const MeetBotSidebar = ({
   onNewChat: () => void;
 }): ReactElement => {
   const { isMobile } = usePlatform();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const page = (path: string): { pressed: boolean; onClick: () => void } => ({
+    pressed: pathname.endsWith(`/oats/${path}`),
+    onClick: () => void navigate(path),
+  });
   const notetakerEnabled = useMeetNotetakerEnabled();
   const calendarOpen = useSelector(xyneCalendarActor, state => state.matches('open'));
   const toggleCalendar = (): void => {
@@ -117,7 +130,7 @@ const MeetBotSidebar = ({
       <div className='flex min-h-0 flex-1 flex-col gap-3 border-t border-sidebar-border-muted px-3 pb-12 pt-3 sm:pb-3'>
         <div className='flex shrink-0 items-center justify-between gap-2 px-3 py-1'>
           <h2 className='truncate text-base font-bold leading-7 tracking-[-0.32px] text-sidebar-accent-foreground'>
-            Meet Bot
+            Xyne Oats
           </h2>
           <IconButton
             icon={SidebarMenu}
@@ -129,6 +142,14 @@ const MeetBotSidebar = ({
           />
         </div>
         <nav className='flex shrink-0 flex-col gap-1'>
+          <SidebarAction icon={HomeDefault} label='Home' trackName='open-home' {...page('home')} />
+          <SidebarAction
+            icon={ClockDefault}
+            label='Past calls'
+            trackName='open-past-calls'
+            {...page('past-calls')}
+          />
+          <SidebarAction icon={ListCheck} label='Tasks' trackName='open-tasks' {...page('tasks')} />
           <SidebarAction
             icon={ChatPlus}
             label='New chat'
@@ -144,9 +165,9 @@ const MeetBotSidebar = ({
           />
           {notetakerEnabled && <AddToMeeting />}
         </nav>
-        <MeetingsList>
+        <div className='no-scrollbar min-h-0 flex-1 overflow-y-auto'>
           <MeetBotChatHistory />
-        </MeetingsList>
+        </div>
       </div>
     </div>
   );
@@ -190,7 +211,7 @@ export default function MeetBotScreen(): ReactElement {
             collapsedSize={0}
             onResize={(size: PanelSize) => setCollapsed(size.inPixels === 0)}
           >
-            <aside id='meet-bot-sidebar' aria-label='Meet Bot sidebar' className='h-full w-full'>
+            <aside id='meet-bot-sidebar' aria-label='Xyne Oats sidebar' className='h-full w-full'>
               <MeetBotSidebar onToggleCollapse={toggleSidebar} onNewChat={newChat} />
             </aside>
           </Panel>
