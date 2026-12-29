@@ -82,24 +82,26 @@ const LoadingState = ({ label = 'Loading preview...' }: { label?: string }): Rea
   </View>
 );
 
-const ErrorState = ({
+export const ErrorState = ({
   message,
   onRetry,
 }: {
   message: string;
-  onRetry: () => void;
+  onRetry?: () => void;
 }): ReactElement => (
   <View className='flex-1 items-center justify-center bg-black px-8'>
     <FileText size={44} color='#ef4444' strokeWidth={1.7} />
     <Text className='mt-4 text-center text-base font-semibold text-white'>Preview failed</Text>
     <Text className='mt-2 text-center text-sm text-white/65'>{message}</Text>
-    <Pressable
-      onPress={onRetry}
-      className='mt-5 flex-row items-center gap-2 rounded-full bg-white/10 px-4 py-2'
-    >
-      <RotateCcw size={16} color='#fff' />
-      <Text className='text-sm font-medium text-white'>Try again</Text>
-    </Pressable>
+    {onRetry ? (
+      <Pressable
+        onPress={onRetry}
+        className='mt-5 flex-row items-center gap-2 rounded-full bg-white/10 px-4 py-2'
+      >
+        <RotateCcw size={16} color='#fff' />
+        <Text className='text-sm font-medium text-white'>Try again</Text>
+      </Pressable>
+    ) : null}
   </View>
 );
 
