@@ -37,6 +37,7 @@ const WorkflowScreen = (): ReactElement => {
           search={search}
           onNavigate={navigate}
           onToast={notify}
+          templates
         />
       </WorkflowUIProvider>
     </div>

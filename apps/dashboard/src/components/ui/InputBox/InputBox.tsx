@@ -1409,7 +1409,8 @@ export const InputBox = forwardRef<InputBoxHandle, InputBoxProps>(
             editor.commands.setContent('');
             setContent('');
             editor.commands.focus();
-            void onCommandSelect(matchedCmd, cmdText);
+            const draftFileIds = allAttachments.map(({ attachmentId }) => attachmentId);
+            void onCommandSelect(matchedCmd, cmdText, draftFileIds);
             return;
           }
         }

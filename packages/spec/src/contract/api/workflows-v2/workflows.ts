@@ -42,12 +42,15 @@ export const workflowAction = z.enum([
   'folder:share',
   'workflow:create',
   'folder:create',
+  'template:create',
   'execution:read',
   'execution:approve',
   'execution:rerun',
   'execution:cancel',
   'credential:read',
   'credential:manage',
+  'template:read',
+  'template:manage',
 ]);
 
 /** The workspace a workflow or folder belongs to (set from the session at create, never from the body). */
@@ -191,6 +194,32 @@ const triggerDraftRecord = z.object({
  * backend has it split before the package stores it (workflowsV2/encryption/workflowForm.ts).
  */
 const triggerDraftBody = z.object({ name: z.string().nullable(), data: unreadableJson(workflowDefined) });
+
+/** One thing a template asks for (the package's `TemplateVariable`). */
+const templateVariable = z.object({
+  /** Where the answer goes: `steps.0.config.<key>`, `trigger.config.<key>` or `vars.<key>`. */
+  path: z.string(),
+  rule: z.enum(['required', 'default', 'optional']),
+  key: z.string(),
+  /** The type of the step, trigger or workflow variable it belongs to. */
+  type: z.string(),
+  /** The author's value, for others to start from. */
+  suggested: z.unknown().optional(),
+  /** The JSON Schema of the field it stands for. */
+  schema: z.record(z.string(), z.unknown()),
+});
+
+/** A workflow others can make their own from (the package's `TemplateView`). */
+const workflowTemplate = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  variables: z.array(templateVariable),
+  layout: z.string(),
+  permittedActions: z.array(workflowAction).optional(),
+});
+
+const templateParams = z.object({ id: z.string() });
 
 /** `/workflows-v2`: workflow definitions and folders. Key order is the mount order. */
 export const workflows = route('', {
@@ -441,5 +470,49 @@ export const workflows = route('', {
       workflows: z.array(z.object({ id: z.string(), folderId: z.string() })).nullish(),
     }),
     response: z.object({ moved: z.number() }),
+  },
+  /** The workspace's workflow templates, newest first. */
+  listTemplates: {
+    method: 'GET',
+    path: '/templates',
+    response: z.object({ templates: z.array(workflowTemplate) }),
+  },
+  /** Make a template of a workflow from the fields in `variables`, or replace one (`templateId`; its author or an approver). The caller must be able to edit the workflow, else 403. 201 with it; 400, 404. */
+  saveTemplate: {
+    method: 'POST',
+    path: '/templates',
+    body: z.object({
+      workflowId: z.string(),
+      templateId: z.string().optional(),
+      name: z.string(),
+      description: z.string().nullish(),
+      variables: z.array(templateVariable.pick({ path: true, rule: true })),
+      layout: z.string(),
+    }),
+    response: z.object({ template: workflowTemplate }),
+  },
+  /** Delete a template (its author or an approver, else 403). Workflows made from it stay. 404. */
+  deleteTemplate: {
+    method: 'DELETE',
+    path: '/templates/:id',
+    params: templateParams,
+    response: z.object({ deleted: z.literal(true) }),
+  },
+  /**
+   * Make a workflow from a template, in a folder the caller may create in (else 403). 201: live, awaiting
+   * review, or a draft, with the paths still to fill in (`missing`) or what is wrong (`problems`). 400 for an
+   * answer that does not fit its field or was not asked for, with nothing made. 404.
+   */
+  useTemplate: {
+    method: 'POST',
+    path: '/templates/:id/use',
+    params: templateParams,
+    body: z.object({ name: z.string(), folderId: z.string(), answers: workflowDefined.optional() }),
+    response: z.object({
+      workflowId: z.string(),
+      status: z.string(),
+      missing: z.array(z.string()),
+      problems: z.array(z.string()),
+    }),
   },
 });

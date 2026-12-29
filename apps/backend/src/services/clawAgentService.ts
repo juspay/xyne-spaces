@@ -28,6 +28,7 @@ import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
 import type { CmdkAnswerContext } from '@/services/cmdkAnswer/context';
+import type { AgentAttachment } from '@/automations/services/agent-attachment.service';
 import { externalBody, isEgressGatewayOn, sendExternal, type UnreadableText } from '@/services/encryption/egress';
 import { holdsUnreadable, unreadableTextValue } from '@/services/llm/unreadablePrompt';
 
@@ -359,6 +360,7 @@ export interface S2SRunAgentRequest {
   ticketIds?: string[];
   webSearchEnabled?: boolean;
   context?: string;
+  attachments?: AgentAttachment[];
   workspaceId?: string;
   executionProfile?: 'sdlc';
   sdlcContext?: Record<string, unknown>;
@@ -2579,6 +2581,7 @@ async function dispatchClawAgent(
     ...(req.conversationId ? { conversationId: req.conversationId } : {}),
     ...(req.channelId ? { channelId: req.channelId } : {}),
     ...(req.context ? { context: req.context } : {}),
+    ...(req.attachments?.length ? { attachments: req.attachments } : {}),
     workspaceId,
     ...(req.executionProfile ? { executionProfile: req.executionProfile } : {}),
     ...(req.sdlcContext ? { sdlcContext: req.sdlcContext } : {}),

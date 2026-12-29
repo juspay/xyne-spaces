@@ -13,6 +13,10 @@ import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader } from '@/claw/botNote';
 import { mintRunAgentToken, postAgentFlowAction } from '@/claw/events';
 import { clawUserTokenHeader } from '@/services/clawUserToken';
+import { getFrontendUrl } from '@/utils/publicUrls';
+import { WORKFLOW_APP_ID } from '@/services/workflowChat/adapters/spaces/cards';
+import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
+import { handleWorkflowClick } from '@/services/workflowChat/adapters/spaces/spacesChatHandlers';
 import {
   validateActionRequest,
   validateFlowDefinition,
@@ -193,7 +197,14 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     // Serialize exactly once: the HMAC must cover the same bytes fetch sends.
     const body = JSON.stringify(appPayload);
     let appResponse: globalThis.Response;
-    if (agent) {
+    if (userId && appId === WORKFLOW_APP_ID) {
+      // Anyone can write a message that looks like a card; only the bot's own may act for whoever clicks.
+      if (card && card.senderId !== (await getAutomationsBotUserId(workspaceId))) {
+        throw flowError(403, 'INVALID_REQUEST', 'Not a card posted by a workflow');
+      }
+      const click = { actionId, values, cardData: outboundFlowJSON.data, frontendUrl: getFrontendUrl(input) };
+      appResponse = Response.json(await handleWorkflowClick({ userId, workspaceId }, click));
+    } else if (agent) {
       logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
       // The clicking user's Claw user token: an approved write then runs as them, as their runs' calls do.
       // The bot note for the answer (claw/botNote.ts), for a stored card the agent's own bot posted.

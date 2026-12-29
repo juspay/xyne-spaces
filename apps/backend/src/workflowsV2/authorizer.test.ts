@@ -8,9 +8,10 @@ jest.mock(
   () => ({
     WORKFLOW_ACTIONS: ['workflow:read', 'workflow:update', 'workflow:delete', 'workflow:activate', 'workflow:approve', 'workflow:run', 'workflow:share'],
     FOLDER_ACTIONS: ['folder:read', 'folder:update', 'folder:delete', 'folder:share'],
-    CONTAINER_ACTIONS: ['workflow:create', 'folder:create'],
+    CONTAINER_ACTIONS: ['workflow:create', 'folder:create', 'template:create'],
     EXECUTION_ACTIONS: ['execution:read', 'execution:approve', 'execution:rerun', 'execution:cancel'],
     CREDENTIAL_ACTIONS: ['credential:read', 'credential:manage'],
+    TEMPLATE_ACTIONS: ['template:read', 'template:manage'],
   }),
   { virtual: true },
 );
@@ -311,6 +312,15 @@ describe('XyneWorkflowAuthorizer', () => {
       // An admin's workflow list stays narrowed: being an admin is about credentials and approval only.
       await expect(authorizer.visibleFilter(as('admin_stranger'), 'workflow')).resolves.toMatchObject({ unrestricted: false });
     });
+  });
+
+  it('lets the author of a template and workspace admins manage it, and the rest of its workspace use it', async () => {
+    const template = (workspaceId: string) =>
+      ({ type: 'template', id: 't1', record: { attributes: { workspaceId, createdByUserId: 'editor' } } }) as unknown as ResourceRef;
+    await expect(authorizer.permissions(as('editor'), template('ws_a'))).resolves.toEqual(['template:read', 'template:manage']);
+    await expect(authorizer.permissions(as('admin_stranger'), template('ws_a'))).resolves.toEqual(['template:read', 'template:manage']);
+    await expect(authorizer.permissions(as('viewer'), template('ws_a'))).resolves.toEqual(['template:read']);
+    await expect(authorizer.permissions(as('editor'), template('ws_b'))).resolves.toEqual([]);
   });
 
   it('decides a mixed page in one batch', async () => {

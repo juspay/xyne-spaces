@@ -9,6 +9,7 @@ import { sendToApp } from '@/apps/core/sendToApp';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { logger } from '@/utils/logger';
 import { SsrfBlockedError } from '@/utils/ssrfGuard';
+import { findSystemCommand } from '@/apps/core/systemCommands';
 import { appCommandRepository, internal } from '../dashboard.helpers';
 
 /** GET /app-management/channel/:channelId/commands: commands or shortcuts available in a channel (shortcuts carry appName). */
@@ -153,12 +154,31 @@ export const dispatchChannelCommand = controller(
   { invalidRequest: (issues) => new ContractError(400, { error: 'Validation error', details: issues }) },
   async (input) => {
     const { channelId } = input.params;
-    const { commandName, conversationId, messageId } = input.body;
+    const { commandName, conversationId, messageId, draftFileIds, discussionOwner } = input.body;
     const commandType = input.body.commandType as CommandType;
     const text = input.body.text ?? input.body.messageText ?? '';
     const userId = input.user?.id ?? null;
 
     try {
+      const runSystemCommand = commandType === CommandType.COMMAND ? findSystemCommand(commandName) : undefined;
+      if (userId && runSystemCommand) {
+        const place = { channelId, conversationId: conversationId ?? undefined, draftFileIds, discussionOwner };
+        const workspaceId = input.user!.workspaceId;
+        await runSystemCommand({ userId, workspaceId }, place).catch((error) =>
+          sendErrorNotice({
+            channelId,
+            conversationId,
+            userId,
+            appUserId: userId,
+            commandType,
+            identifier: commandName,
+            reason: error instanceof Error ? error.message : String(error),
+            workspaceId,
+          }),
+        );
+        return { message: 'Command dispatched' as const };
+      }
+
       const match = await appCommandRepository.findCommandWithInstalledApp(
         channelId,
         commandName,
