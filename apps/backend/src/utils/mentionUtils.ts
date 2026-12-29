@@ -46,6 +46,14 @@ export interface SpecialMentions {
 }
 
 /**
+ * The opening `<span ...>` tags of `content` that match `attribute`. Each tag is read on its own: the scan
+ * is linear in the content, where one pattern over the whole text backtracks (a long message took cubic time).
+ */
+function spanTags(content: string, attribute: RegExp): string[] {
+  return (content.match(/<span\b[^<>]*>/gi) ?? []).filter((tag) => attribute.test(tag));
+}
+
+/**
  * Extract mentions from message content
  * Handles both zero-width space delimited mentions and HTML span mentions
  */
@@ -70,12 +78,7 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
 
   // Method 1: Extract from HTML span elements with data-user-id attribute
   // Matches both TipTap format (double quotes) and BlockKit-parsed format (single quotes)
-  const spanTagRegex = /<span\b[^>]*\bdata-user-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi;
-  let spanMatch;
-
-  while ((spanMatch = spanTagRegex.exec(content)) !== null) {
-    const spanTag = spanMatch[0];
-    
+  for (const spanTag of spanTags(content, /\bdata-user-id=["'][^"']+["']/i)) {
     const userIdMatch = spanTag.match(/data-user-id=["']([^"']+)["']/i);
     const usernameMatch = spanTag.match(/data-username=["']([^"']+)["']/i);
     const userEmailMatch = spanTag.match(/data-user-email=["']([^"']*)["']/i);
@@ -168,8 +171,7 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
  */
 export function hasMentions(content: string): boolean {
   // Check for HTML span mentions (TipTap format) - handle attributes in any order
-  const spanMentionRegex = /<span[^>]*class="[^"]*chat-input-mention[^"]*"[^>]*>/;
-  if (spanMentionRegex.test(content)) {
+  if (spanTags(content, /\bclass="[^"]*chat-input-mention/).length > 0) {
     return true;
   }
 
@@ -209,12 +211,7 @@ export async function extractGroupMentionsFromContent(
   // Method 1: Extract from HTML span elements with data-group-id attribute
   // Matches both TipTap format (double quotes, class="chat-input-group-mention")
   // and BlockKit-parsed format (single quotes, data-mention data-mention-type='group')
-  const spanTagRegex = /<span\b[^>]*\bdata-group-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi;
-  let spanMatch;
-
-  while ((spanMatch = spanTagRegex.exec(content)) !== null) {
-    const spanTag = spanMatch[0];
-    
+  for (const spanTag of spanTags(content, /\bdata-group-id=["'][^"']+["']/i)) {
     const groupIdMatch = spanTag.match(/data-group-id=["']([^"']+)["']/i);
     const groupNameMatch = spanTag.match(/data-group-name=["']([^"']+)["']/i);
     const memberCountMatch = spanTag.match(/data-member-count=["']([^"']*)["']/i);
@@ -531,8 +528,7 @@ export async function extractAllUsersForNotificationFromDerived(
  */
 export function hasGroupMentions(content: string): boolean {
   // Check for HTML span group mentions - handle attributes in any order
-  const spanGroupMentionRegex = /<span[^>]*class="[^"]*chat-input-group-mention[^"]*"[^>]*>/;
-  if (spanGroupMentionRegex.test(content)) {
+  if (spanTags(content, /\bclass="[^"]*chat-input-group-mention/).length > 0) {
     return true;
   }
 
