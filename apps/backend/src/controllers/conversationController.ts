@@ -778,6 +778,7 @@ export class ConversationController {
         role: input.user!.role!,
         memberId: input.user!.memberId!,
         orgRole: input.user!.orgRole!,
+        sid: input.user!.sid,
       });
       handler
         .onInsert({
@@ -1078,6 +1079,7 @@ export class ConversationController {
       role: user.role!,
       memberId: user.memberId!,
       orgRole: user.orgRole!,
+      sid: user.sid,
     });
     handler
       .onInsert({

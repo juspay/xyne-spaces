@@ -259,6 +259,7 @@ class WebSocketService {
             (socket as any).user = req.user;
             (socket as any).authToken = req.authToken;
             (socket as any).authSessionId = req.user.sid;
+            (socket as any).orgMemberId = req.user.memberId;
             // The token's workspace: socket handlers run with no request context, so every DB check
             // they make is scoped to it (see bypassAcl/websocketServices).
             (socket as any).workspaceId = req.user.workspaceId;
@@ -390,7 +391,9 @@ class WebSocketService {
     if (socket.authSessionId) {
       const authSessionId = socket.authSessionId;
       socket.join(this.authSessionRoom(authSessionId));
-      if (await authSessionService.isSessionRevoked(authSessionId)) {
+      // The handshake set these from the verified token.
+      const owner = { sub: userId, workspaceId: socket.workspaceId!, memberId: socket.orgMemberId! };
+      if (await authSessionService.isSessionRevoked(authSessionId, owner)) {
         logger.warn(`🔌 [CONNECT] Auth session ${authSessionId} was revoked during the handshake; disconnecting socket ${socket.id}`);
         socket.disconnect(true);
         // Nothing was set up yet; release the queued handlers, which see the socket is gone.

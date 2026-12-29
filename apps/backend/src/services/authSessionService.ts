@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from 'crypto';
+import type { Request } from 'express';
 import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
+import { runInRequestContext } from '@/database/tenant/context';
 import { findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin, findWorkspaceLoginsOfSessions } from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
@@ -15,6 +17,7 @@ import {
   type RevokedAuthSessions,
 } from '@/bypassAcl/transactions/authSessionStore';
 import { getEncryptionProvider } from '@/services/encryption';
+import type { JwtPayload } from '@/services/jwtService';
 import { redisService } from '@/services/redisService';
 import { YSweetHttpError, ysweetCloseSessions } from '@/utils/ysweetUtils';
 import { logger as baseLogger } from '../utils/logger';
@@ -204,6 +207,9 @@ export const deviceCookieOptions = (req: CookieRequest) => {
     sameSite: isMobileNative ? ('none' as const) : ('strict' as const),
   };
 };
+
+/** The user a verified token names. */
+type SessionOwner = Pick<JwtPayload, 'sub' | 'workspaceId' | 'memberId'>;
 
 export class AuthSessionService {
   // Path-scoped so the refresh token never travels on ordinary API calls.
@@ -579,16 +585,25 @@ export class AuthSessionService {
     }
   }
 
-  /** True when the sid was logged out within the last access-token lifetime. Fails open on Redis errors. */
-  async isSessionRevoked(sessionId: string): Promise<boolean> {
+  /**
+   * True when the sid was logged out within the last access-token lifetime. When Redis fails, asks
+   * the database whether `owner` (from the verified token) still has the session, as that user: no
+   * request user is set yet. Fails open only when both fail.
+   */
+  async isSessionRevoked(sessionId: string, owner: SessionOwner): Promise<boolean> {
     try {
       return (await redisService.get(`${REVOKED_SESSION_KEY_PREFIX}${sessionId}`)) !== null;
     } catch (error) {
-      logger.error('[AUTH-SESSION] Failed to read revoked auth session', {
+      logger.error('[AUTH-SESSION] Failed to read revoked auth session; checking the database', {
         sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return false;
+      const { sub: id, workspaceId, memberId } = owner;
+      const asOwner = { user: { id, workspaceId, memberId } } as unknown as Request;
+      return runInRequestContext(asOwner, async () => await this.findActiveById(sessionId, memberId)).then(
+        session => session === null,
+        () => false,
+      );
     }
   }
 }

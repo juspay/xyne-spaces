@@ -9,6 +9,7 @@ import {
   hashPassword,
   validatePasswordComplexity,
   generateSixDigitCode,
+  isClientPasswordHash,
   verifyEmailPassword,
   DUMMY_PASSWORD_HASH,
 } from '../utils/passwordUtils';
@@ -179,6 +180,16 @@ export class EmailAuthController {
       // Password is correct — clear the counters so a later network/DB failure doesn't
       // leave the user locked out.
       await attempt.succeed();
+
+      // A password still stored in the old form (plain SHA-256) is replaced through the reset flow,
+      // which saves the new one with scrypt.
+      if (storedHash && isClientPasswordHash(storedHash)) {
+        logger.warn(`${tag()} Email login rejected (reason=password_reset_required)`);
+        throw new ContractError(403, {
+          error: 'password_reset_required',
+          message: 'Please set a new password to continue. Use "Forgot password" on the sign-in screen.',
+        });
+      }
 
       // 3. Find user's active workspace(s)
       const workspaceUsers = await findLoginMemberWorkspacesData(orgMember.memberId);

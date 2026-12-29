@@ -2348,7 +2348,13 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         ? (await db.user.findMany({ where: { id: { in: userIds }, userType: UserType.AGENT }, select: { id: true } })).map(u => u.id)
         : [];
       const token = person && agentIds.length > 0
-        ? mintClawUserToken({ sub: payload.userId, workspaceId: person.workspaceId, memberId: person.memberId })
+        ? mintClawUserToken({
+          sub: payload.userId,
+          workspaceId: person.workspaceId,
+          memberId: person.memberId,
+          // Only the sender's own login: the agent stops when they log out of it.
+          ...(this.ctx.sid && this.ctx.userID === payload.userId ? { sid: this.ctx.sid } : {}),
+        })
         : undefined;
       if (!token) {
         await handleEventSubscriptionsForUsers(event, userIds);

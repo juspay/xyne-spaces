@@ -1285,7 +1285,7 @@ export class AuthV2Controller {
             message: 'Pending auth data not found or expired'
           });
         }
-        if (jwtRead.payload.sid && (await authSessionService.isSessionRevoked(jwtRead.payload.sid))) {
+        if (jwtRead.payload.sid && (await authSessionService.isSessionRevoked(jwtRead.payload.sid, jwtRead.payload))) {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=session_logged_out)`);
           throw new ContractError(401, {
             error: 'Unauthorized',
