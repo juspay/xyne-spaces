@@ -22,7 +22,7 @@ class MtlsHTTPRequestHandler: NSObject, RCTURLRequestHandler, RCTInvalidating {
   }
 
   func invalidate() {
-    // Per-request sessions are retained by their delegates; nothing to invalidate
+    // Each request ends its own session, so there is nothing to invalidate
   }
 
   func canHandle(_ request: URLRequest) -> Bool {
