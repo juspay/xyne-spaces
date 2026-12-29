@@ -144,6 +144,17 @@ export class ScheduleCallController {
     throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
   }
 
+  /** Posting call updates into a channel takes being in it. Skips values already checked or already stored. */
+  private async assertInUpdatesChannel(
+    updatesChannel: string | null | undefined,
+    userId: string,
+    ...alreadyOk: Array<string | null | undefined>
+  ): Promise<void> {
+    if (!updatesChannel || alreadyOk.includes(updatesChannel)) return;
+    if (await repositories.channelParticipants.isParticipant(updatesChannel, userId)) return;
+    throw new ContractError(403, { success: false, error: 'Join the updates channel to post call updates there' });
+  }
+
   /** Hand-picked invitees must be users of the caller's workspace. Call before creating anything. */
   private async assertInviteesInWorkspace(targetUserIds: string[] | undefined, user: AuthenticatedUser): Promise<void> {
     if (!targetUserIds?.length) return;
@@ -333,7 +344,9 @@ export class ScheduleCallController {
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
       if (channelId) {
         await this.assertInCallChannel(channelId, userId);
-      } else {
+      }
+      await this.assertInUpdatesChannel(callUpdatesChannel, userId, channelId);
+      if (!channelId) {
         // No channel supplied → direct group call, create a GROUP_DM for the participants
         // (the organizer's self-DM for a guest-only series).
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
@@ -466,7 +479,9 @@ export class ScheduleCallController {
 
       if (channelId) {
         await this.assertInCallChannel(channelId, userId);
-      } else {
+      }
+      await this.assertInUpdatesChannel(callUpdatesChannel, userId, channelId);
+      if (!channelId) {
         if (conversationId && !targetUserIds?.length) {
           throw new ContractError(400, { success: false, error: 'channelId is required for a thread-linked call' });
         }
@@ -696,6 +711,9 @@ export class ScheduleCallController {
       let newCallUpdatesChannel: string | null | undefined; // undefined = don't touch
 
       if (modeChanged) {
+        if (call.createdByUserId === userId) {
+          await this.assertInUpdatesChannel(reqCallUpdatesChannel, userId, reqChannelId, call.callUpdatesChannel);
+        }
         // Resolve the call's channel — frontend owns scope, backend does NO scopeType inspection.
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
@@ -1031,6 +1049,9 @@ export class ScheduleCallController {
       let newCallUpdatesChannel: string | null | undefined; // undefined = don't touch
 
       if (seriesModeChanged) {
+        if (series.organizerId === userId) {
+          await this.assertInUpdatesChannel(reqCallUpdatesChannel, userId, reqChannelId, series.callUpdatesChannel);
+        }
         // Resolve the series' channel — frontend owns scope, backend does NO scopeType inspection.
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied

@@ -8,7 +8,7 @@ import { controller } from '@/framework/api';
 /** POST /calls/:callId/update: edit a SCHEDULED call (title, time, participants). */
 export const updateScheduledCall = controller(
   api.calls.call.update,
-  { invalidRequest: invalidEditRequest },
+  { rateLimit: 'callInvite', invalidRequest: invalidEditRequest },
   ({ params, body, user }) => scheduleCallController.updateCall(user!, params.callId, body),
 );
 

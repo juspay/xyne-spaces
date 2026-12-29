@@ -10,7 +10,6 @@ import { isValidUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
-import { webhookLimiter } from '@/middleware/rateLimiters';
 import { decrypt } from '@/services/encryptionService';
 import { z } from 'zod';
 import { isInstallWebhookHostAllowed, isInternalMappedHost } from '../../../apps/core/appUrlResolver';
@@ -392,7 +391,7 @@ async function buildTestVariables(params: {
  */
 export const testFetchConfig = controller(
   api.appManagement.installed.fetchConfigTest,
-  { checks: xyneApps(AccessType.WRITE), rateLimit: webhookLimiter },
+  { checks: xyneApps(AccessType.WRITE), rateLimit: 'webhook' },
   async (input) => {
     try {
       const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');

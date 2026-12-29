@@ -1,10 +1,10 @@
 import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
 import { UnreadableString, vespaLabeledTextTemplate } from '@xyne/spec';
 import { config } from '@/config/env';
-import { getEncryptionProvider } from '@/services/encryption/provider';
+import { getEncryptionProvider, ProviderRequestError } from '@/services/encryption/provider';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { composeIndexValues } from '@/services/encryption/unreadableBuilder';
-import type { CanvasIndexChunksResult, ExtractFileInput } from '@/services/encryption/types';
+import type { CanvasIndexChunksResult, ExtractFileInput, ExtractFileResult } from '@/services/encryption/types';
 import type { ProcessingResult } from '@/services/fileProcessor/types';
 import { getStorageService } from '@/services/storage';
 import { SafeStorageService } from '@/services/storage/safeStorageService';
@@ -21,6 +21,9 @@ import { TextStrategy } from '@/zero/vespa-injection/strategies/TextStrategy';
  */
 
 const MAX_INDEXABLE_OBJECT_BYTES = 100 * 1024 * 1024;
+/** How often an extraction is tried again while the encryption service or the transformer is down (a restarting pod). */
+const EXTRACT_RETRIES = 3;
+const EXTRACT_RETRY_DELAY_MS = 10_000;
 
 type ObjectSizeReader = { headObject(path: string): Promise<{ size?: number } | null> };
 
@@ -81,8 +84,22 @@ async function extractBehindEncryption(
   if (file.profile) {
     request.profile = file.profile;
   }
-  const { size, ...result } = await getEncryptionProvider().extractFile(request);
+  const { size, ...result } = await extractWithRetry(request);
   return { result: result as ProcessingResult, size };
+}
+
+/** A 4xx is the file's fault and is not tried again; no answer or a 5xx is, EXTRACT_RETRIES times. */
+async function extractWithRetry(request: ExtractFileInput): Promise<ExtractFileResult> {
+  for (let retries = 0; ; retries++) {
+    try {
+      return await getEncryptionProvider().extractFile(request);
+    } catch (error) {
+      const unavailable = error instanceof ProviderRequestError && (error.status === undefined || error.status >= 500);
+      if (!unavailable || retries === EXTRACT_RETRIES) throw error;
+      logger.warn('[FileContent] Extraction unavailable, trying again', { status: error.status });
+      await new Promise((resolve) => setTimeout(resolve, EXTRACT_RETRY_DELAY_MS));
+    }
+  }
 }
 
 /** Without encryption only: the file processor is loaded here, so the orchestrator never loads it (it reads the database). */

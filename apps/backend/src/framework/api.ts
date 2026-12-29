@@ -37,6 +37,7 @@ import {
 } from '@xyne/spec';
 import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
+import { rateLimitStep, type RateLimitName } from '@/middleware/rateLimiters';
 import { authenticateSdk } from '@/middleware/sdkAuth';
 import { internalServiceAuth } from '@/middleware/internalServiceAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
@@ -241,6 +242,28 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   guest: [guestGatewayCaller],
   public: [] };
 
+/**
+ * The limit a route gets when it names none, by its login. Our own services are left out ('none')
+ * because one caller stands for everybody (the canvas server alone makes about 1,600 calls a
+ * minute). Being a full Record, a new kind of login does not compile until someone picks its limit.
+ */
+const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
+  session: 'default',
+  sdk: 'default',
+  'claw-user': 'claw',
+  'claw-session': 'claw',
+  app: 'app',
+  'slack-app': 'app',
+  guest: 'public',
+  public: 'public',
+  s2s: 'none',
+  'transcription-agent': 'none',
+  'internal-service': 'none',
+  'sam-service': 'none',
+  'ysweet-token': 'none',
+  'claw-service': 'none',
+};
+
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */
 export type InvalidRequest = (issues: z.core.$ZodIssue[]) => ContractError;
 
@@ -415,10 +438,11 @@ export type ControllerOptions<_C, A extends AccessChecks> = {
   /** Upload parsing (multer): the only step allowed to fill the body before it is checked. */
   upload?: RequestHandler;
   /**
-   * Rate limiting (an express-rate-limit limiter, as the Express route had): it runs right after
-   * the login, so a limiter keyed by user sees the user.
+   * Rate limiting: the name of a row in RATE_LIMITS (middleware/rateLimiters.ts). It runs right
+   * after the login, so a limit keyed by user sees the user. Without one the route gets its
+   * login's default; 'none' switches it off and needs a comment at the route saying why.
    */
-  rateLimit?: RequestHandler;
+  rateLimit?: RateLimitName | 'none';
   /**
    * The body is kept as the exact bytes sent (a Buffer in the input's `rawBody`) instead of being
    * parsed: for webhooks that check a signature over the body. Such a contract has no `body`.
@@ -458,7 +482,7 @@ type RouteImpl = {
   auth: MountAuth;
   workspaceScoped?: boolean;
   upload?: RequestHandler;
-  rateLimit?: RequestHandler;
+  rateLimit?: RateLimitName | 'none';
   rawBody?: { limit?: string };
   keepRawBody?: { jsonLimit: string; urlencodedLimit: string };
   bodyLimit?: string;
@@ -1235,6 +1259,7 @@ function behindTransitProxy(path: string, auth: MountAuth): boolean {
  */
 function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleName: string | undefined = nameOf(contract)): MountedRoute<C> {
   const auth = impl.auth;
+  const rateLimitName = impl.rateLimit ?? DEFAULT_RATE_LIMIT[auth];
   const steps = encryptionSteps(contract, auth, ruleName);
   if (impl.keepRawBody && (impl.rawBody || impl.bodyLimit)) {
     throw new Error(`[api] ${contract.key}: keepRawBody parses the body itself; it cannot be combined with rawBody or bodyLimit`);
@@ -1262,7 +1287,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
         : auth === 'session' && CLAW_SESSION_ROUTES.has(contract)
           ? SESSION_OR_CLAW
           : AUTH_STEPS[auth]),
-    ...(impl.rateLimit ? [impl.rateLimit] : []),
+    ...(rateLimitName === 'none' ? [] : [rateLimitStep(rateLimitName)]),
     ...(impl.workspaceScoped ? [typedRouteWorkspaceScope(contract.key)] : []),
     ...(impl.upload ? [impl.upload] : []),
     ...(impl.sdk?.before ?? []),
@@ -1353,20 +1378,6 @@ function mountClawUser(contract: AnyRouteContract, impl: RouteImpl): void {
   // The copy follows the Claw app route's rule by its name, under the `claw` tag (manifestTagOf), as the encryption service does.
   clawUserRouter[method](path, ...build(copy, { ...impl, auth: 'claw-user' }, nameOf(contract)).handlers);
 }
-
-/**
- * express-rate-limit's `handler` for a typed route's limiter: the limiter's own 429 answer, unless
- * the request's other caller set `res.locals.onRateLimited` (the SDK API, which answers in its
- * own error envelope).
- */
-export const rateLimitRefusal = (_req: Request, res: Response, next: NextFunction, options: { statusCode: number; message: unknown }): void => {
-  const onRateLimited = (res.locals as { onRateLimited?: (next: NextFunction) => void }).onRateLimited;
-  if (onRateLimited) {
-    onRateLimited(next);
-    return;
-  }
-  res.status(options.statusCode).send(options.message);
-};
 
 // ─── Controllers and the routes file ────────────────────────────────────────────
 

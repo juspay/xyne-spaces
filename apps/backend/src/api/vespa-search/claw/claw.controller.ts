@@ -79,7 +79,6 @@ import {
   type BrainScope,
 } from '@/services/vespaSearch/clawBrain';
 import { db } from '@/database/client';
-import { brainBuildLimiter, brainReadLimiter } from '@/middleware/rateLimiters';
 import { readBrainFile } from '@/services/brain/brainFileRead';
 import { askedPageId, digestsIn } from '@/services/brain/brainPageIds';
 import { generatedSectionsOf } from '@/services/brain/brainGenerated';
@@ -214,7 +213,7 @@ async function vespaAnswer<T>(work: () => Promise<T>): Promise<T> {
  * re-encrypts for Claw. cmd+K's searches never set it, and keep hashed values.
  */
 const runVespa = (request: VespaRequest, workspaceId: string) =>
-  vespaClient.search<unknown>(request.payload, { privateQuery: true, encryptedSummaries: true, workspaceId });
+  vespaClient.search<unknown>(request.payload, { encryptedSummaries: true, workspaceId });
 
 /** What the answer may hold, from the deployment and the caller: see AnswerPolicy. */
 const policyFor = (source: string, principal: Principal, transitCaller: TransitCaller) => ({
@@ -234,7 +233,7 @@ const logShape = (route: string, hits: number, shaper: { foreign: number; trunca
 /** POST /vespaSearch/claw/areas/search: one structured search over a search area. */
 export const clawAreaSearch = controller(
   api.vespaSearch.claw.areaSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -249,7 +248,7 @@ export const clawAreaSearch = controller(
 /** POST /vespaSearch/claw/areas/corpus-scan: per-term counts over time buckets, and the scope's totals. */
 export const clawCorpusScan = controller(
   api.vespaSearch.claw.corpusScan,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawScan', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -276,7 +275,7 @@ export const clawCorpusScan = controller(
 /** POST /vespaSearch/claw/areas/evidence-pack: per-term counts, then the earliest hits of each non-empty cell. */
 export const clawEvidencePack = controller(
   api.vespaSearch.claw.evidencePack,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawScan', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -357,7 +356,7 @@ function kbPolicyFor(principal: Principal, transitCaller: TransitCaller) {
 /** POST /vespaSearch/claw/kb/search: KB files matching a query, each with its best chunks. */
 export const clawKbSearch = controller(
   api.vespaSearch.claw.kbSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -371,7 +370,7 @@ export const clawKbSearch = controller(
 /** POST /vespaSearch/claw/kb/doc-search: one KB file's chunks that best match a query. */
 export const clawKbDocSearch = controller(
   api.vespaSearch.claw.kbDocSearch,
-  { encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { rateLimit: 'clawSearch', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = principalOf(user);
@@ -515,7 +514,7 @@ function withGenerated<T extends { page: Hit }>(read: T, generated: Awaited<Retu
 /** POST /vespaSearch/claw/brain/search: pages (and on the first page sources), the top pages opened. */
 export const clawBrainSearch = controller(
   api.vespaSearch.claw.brainSearch,
-  { ...brainAsk, rateLimit: brainReadLimiter, invalidRequest: invalidVespaRequest },
+  { ...brainAsk, rateLimit: 'brainRead', invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       if (!hasText(body.keywords) && !hasSearchFilters(body)) {
@@ -562,7 +561,7 @@ export const clawBrainSearch = controller(
 /** POST /vespaSearch/claw/brain/page/read: one page in full, with what links to it. */
 export const clawBrainPage = controller(
   api.vespaSearch.claw.brainPage,
-  { ...brainAsk, rateLimit: brainReadLimiter, invalidRequest: invalidVespaRequest },
+  { ...brainAsk, rateLimit: 'brainRead', invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller, derived }) =>
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, body.scope);
@@ -587,7 +586,7 @@ export const clawBrainPage = controller(
  */
 export const clawBrainTitles = controller(
   api.vespaSearch.claw.brainTitles,
-  { ...brainAsk, rateLimit: brainReadLimiter, encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { ...brainAsk, rateLimit: 'brainRead', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, body.scope);
@@ -600,7 +599,7 @@ export const clawBrainTitles = controller(
 /** GET /vespaSearch/claw/brain/source?sourceId=&from=&to=: the chunks covering those lines of one raw source. */
 export const clawBrainSource = controller(
   api.vespaSearch.claw.brainSource,
-  { ...brainAsk, rateLimit: brainReadLimiter, encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { ...brainAsk, rateLimit: 'brainRead', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ query, user, transitCaller }) =>
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, query.scope);
@@ -618,7 +617,7 @@ export const clawBrainSource = controller(
 /** GET /vespaSearch/claw/brain/folders: the caller's brain folders. */
 export const clawBrainFolders = controller(
   api.vespaSearch.claw.brainFolders,
-  { ...brainAsk, rateLimit: brainReadLimiter, encryptAnswer: true, invalidRequest: invalidVespaRequest },
+  { ...brainAsk, rateLimit: 'brainRead', encryptAnswer: true, invalidRequest: invalidVespaRequest },
   async ({ query, user, transitCaller }) =>
     vespaAnswer(async () => {
       // No query string: no query object.
@@ -673,13 +672,13 @@ async function brainWrite<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** POST /vespaSearch/claw/brain/build/claim */
-export const clawBrainBuildClaim = controller(api.vespaSearch.claw.brainBuildClaim, { ...brainAsk, rateLimit: brainBuildLimiter, encryptAnswer: true }, async (ctx) => {
+export const clawBrainBuildClaim = controller(api.vespaSearch.claw.brainBuildClaim, { ...brainAsk, rateLimit: 'brainBuild', encryptAnswer: true }, async (ctx) => {
   const p = brainWriterOf(ctx);
   return { success: true as const, ...(await claimBuild(p.userId, p.workspaceId)) };
 });
 
 /** POST /vespaSearch/claw/brain/build/finish */
-export const clawBrainBuildFinish = controller(api.vespaSearch.claw.brainBuildFinish, { ...brainAsk, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainBuildFinish = controller(api.vespaSearch.claw.brainBuildFinish, { ...brainAsk, rateLimit: 'brainBuild' }, async (ctx) => {
   const { body } = ctx;
   const p = brainWriterOf(ctx);
   const { waiting } = await finishBuild(p.userId, p.workspaceId, body.runId, body.ok, body.reason);
@@ -689,7 +688,7 @@ export const clawBrainBuildFinish = controller(api.vespaSearch.claw.brainBuildFi
 /** POST /vespaSearch/claw/brain/tasks/search: the caller's tasks, each with its whole file, for find-task. */
 export const clawBrainTaskSearch = controller(
   api.vespaSearch.claw.brainTaskSearch,
-  { ...brainAsk, rateLimit: brainReadLimiter, invalidRequest: invalidVespaRequest },
+  { ...brainAsk, rateLimit: 'brainRead', invalidRequest: invalidVespaRequest },
   async ({ body, user, transitCaller, derived }) =>
     vespaAnswer(async () => {
       const principal = await brainPrincipalOf(user, 'calls');
@@ -704,7 +703,7 @@ export const clawBrainTaskSearch = controller(
 );
 
 /** POST /vespaSearch/claw/brain/task: one task file (sealed), with the version check. */
-export const clawBrainTaskWrite = controller(api.vespaSearch.claw.brainTaskWrite, { ...brainFileWrite, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainTaskWrite = controller(api.vespaSearch.claw.brainTaskWrite, { ...brainFileWrite, rateLimit: 'brainBuild' }, async (ctx) => {
   const owner = brainWriterOf(ctx);
   const { taskId, file, taskText, ticket, fields, baseVersion } = ctx.body;
   const digests = ctx.derived?.fields;
@@ -726,7 +725,7 @@ export const clawBrainTaskWrite = controller(api.vespaSearch.claw.brainTaskWrite
 });
 
 /** POST /vespaSearch/claw/brain/tasks/id: the id of a new task. */
-export const clawBrainTaskId = controller(api.vespaSearch.claw.brainTaskId, { ...brainAsk, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainTaskId = controller(api.vespaSearch.claw.brainTaskId, { ...brainAsk, rateLimit: 'brainBuild' }, async (ctx) => {
   const owner = brainWriterOf(ctx);
   const digest = ctx.derived?.fields.task?.brainTaskDigest;
   if (!digest) throw new ContractError(400, { error: 'task is a source id, then the task\'s text on the next line' });
@@ -734,13 +733,13 @@ export const clawBrainTaskId = controller(api.vespaSearch.claw.brainTaskId, { ..
 });
 
 /** POST /vespaSearch/claw/brain/tasks/versions */
-export const clawBrainTaskVersions = controller(api.vespaSearch.claw.brainTaskVersions, { ...brainAsk, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainTaskVersions = controller(api.vespaSearch.claw.brainTaskVersions, { ...brainAsk, rateLimit: 'brainBuild' }, async (ctx) => {
   const owner = brainWriterOf(ctx);
   return { success: true as const, tasks: await taskVersions(owner.userId, owner.workspaceId, ctx.body.taskIds) };
 });
 
 /** POST /vespaSearch/claw/brain/build/item: one item of the running batch is done or failed. */
-export const clawBrainBuildItem = controller(api.vespaSearch.claw.brainBuildItem, { ...brainAsk, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainBuildItem = controller(api.vespaSearch.claw.brainBuildItem, { ...brainAsk, rateLimit: 'brainBuild' }, async (ctx) => {
   const owner = brainWriterOf(ctx);
   const { runId, itemId, ok, reason } = ctx.body;
   return brainWrite(async () => {
@@ -750,14 +749,14 @@ export const clawBrainBuildItem = controller(api.vespaSearch.claw.brainBuildItem
 });
 
 /** POST /vespaSearch/claw/brain/pages/check: the build's check step across the caller's pages. */
-export const clawBrainPagesCheck = controller(api.vespaSearch.claw.brainPagesCheck, { ...brainAsk, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainPagesCheck = controller(api.vespaSearch.claw.brainPagesCheck, { ...brainAsk, rateLimit: 'brainBuild' }, async (ctx) => {
   const owner = brainWriterOf(ctx);
   const result = await checkBrainPages(owner.userId, owner.workspaceId, ctx.body.pages && (ctx.derived?.fields.pages?.brainRefs ?? []));
   return { success: true as const, ...result };
 });
 
 /** POST /vespaSearch/claw/brain/source/call */
-export const clawBrainCallSource = controller(api.vespaSearch.claw.brainCallSource, { rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainCallSource = controller(api.vespaSearch.claw.brainCallSource, { rateLimit: 'brainBuild' }, async (ctx) => {
   const { body } = ctx;
   const p = brainWriterOf(ctx);
   return brainWrite(async () => ({
@@ -767,7 +766,7 @@ export const clawBrainCallSource = controller(api.vespaSearch.claw.brainCallSour
 });
 
 /** POST /vespaSearch/claw/brain/page */
-export const clawBrainPageWrite = controller(api.vespaSearch.claw.brainPageWrite, { ...brainFileWrite, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainPageWrite = controller(api.vespaSearch.claw.brainPageWrite, { ...brainFileWrite, rateLimit: 'brainBuild' }, async (ctx) => {
   const { body } = ctx;
   const digests = ctx.derived?.fields;
   const p = brainWriterOf(ctx);
@@ -800,13 +799,13 @@ export const clawBrainPageWrite = controller(api.vespaSearch.claw.brainPageWrite
 });
 
 /** POST /vespaSearch/claw/brain/file/read: a page or task as saved, with its version, to change it. */
-export const clawBrainFileRead = controller(api.vespaSearch.claw.brainFileRead, { ...brainAsk, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainFileRead = controller(api.vespaSearch.claw.brainFileRead, { ...brainAsk, rateLimit: 'brainBuild' }, async (ctx) => {
   const p = brainWriterOf(ctx);
   return brainWrite(async () => ({ success: true as const, ...(await readBrainFile(p.userId, p.workspaceId, ctx.derived?.fields.id?.brainRefs?.[0] ?? '')) }));
 });
 
 /** POST /vespaSearch/claw/brain/pages/versions */
-export const clawBrainPageVersions = controller(api.vespaSearch.claw.brainPageVersions, { ...brainAsk, rateLimit: brainBuildLimiter }, async (ctx) => {
+export const clawBrainPageVersions = controller(api.vespaSearch.claw.brainPageVersions, { ...brainAsk, rateLimit: 'brainBuild' }, async (ctx) => {
   const p = brainWriterOf(ctx);
   return { success: true as const, pages: await pageVersions(p.userId, p.workspaceId, (ctx.derived?.fields.pages?.brainRefs ?? []).slice(0, 200)) };
 });

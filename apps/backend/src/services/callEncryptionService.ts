@@ -1,4 +1,4 @@
-import { createCipheriv, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, type KeyObject } from 'crypto';
+import { createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync } from 'crypto';
 import { CallStatus, CallType, type CallEncryptionCredentials } from '@xyne/shared';
 import { config } from '@/config/env';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
@@ -33,11 +33,6 @@ import type { DbCall } from '@/database/db';
 
 const KEY_INFO_PREFIX = 'xyne-call-e2ee:v';
 const KEY_LENGTH_BYTES = 32;
-/** HKDF info for the key that wraps a call key on its way to the transcription agent. */
-const AGENT_SEAL_INFO = 'xyne-agent-call-key:v1';
-
-/** A call key encrypted to one agent job's X25519 public key (all fields base64). */
-export type SealedCallKey = { ephemeralPublicKey: string; nonce: string; ciphertext: string };
 /** Activated rows written before versions existed. */
 const LEGACY_KEY_VERSION = 1;
 /** Pinned version meaning "keyed by the encryption service" (derived versions start at 1). */
@@ -49,19 +44,12 @@ const TRANSIT_CIPHERTEXT_PREFIX = 'ENC:v1|tk-';
 type KeyedCall = Pick<DbCall, 'id' | 'externalId' | 'metadata' | 'status' | 'workspaceId'>;
 
 /**
- * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the key
- * pinned in the encryption service for the Meet bot (Xyne Automatic), which names the version it
- * holds; the service only accepts versions ops pinned, so the bot can roll keys one pod at a time. Guests have neither, so they are refused one for now.
+ * Whom a service-issued call key is encrypted to: a signed-in user's session key. Guests have
+ * none, so they are refused one for now.
  */
-type KeyRecipient =
-  | { authToken: string | undefined }
-  | { meetBotKeyVersion: number | undefined };
+type KeyRecipient = { authToken: string | undefined };
 
 const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
-  if ('meetBotKeyVersion' in recipient) {
-    if (recipient.meetBotKeyVersion === undefined) throw new Error('The Meet bot has no transit key for a service-issued call key');
-    return { proxyClient: { role: 'meet-bot', version: recipient.meetBotKeyVersion } };
-  }
   if (!recipient.authToken) throw new Error('A service-issued call key needs a signed-in recipient');
   return { authToken: recipient.authToken };
 };
@@ -112,27 +100,12 @@ class CallEncryptionService {
    * call this). Rows written before this shipped have no state and run unencrypted, so
    * in-flight calls survive a deploy.
    *
-   * A HEADLESS recording is encrypted only when its client says it joins encrypted
-   * (`clientSupportsEncryption`: the dashboard and mobile recorders, not older builds that
-   * would publish plaintext into it) and its key comes from the encryption service. Its other
-   * participant, the agent, holds the key already (sealed to its job).
+   * A HEADLESS recording is encrypted only when its key comes from the encryption service. Its
+   * other participant, the agent, holds the key already (sealed to its job).
    */
-  stateForNewCall(params: { callType: CallType; clientSupportsEncryption?: boolean }): CallEncryptionState | undefined {
+  stateForNewCall(params: { callType: CallType }): CallEncryptionState | undefined {
     if (params.callType !== CallType.HEADLESS) return { enabled: true };
-    const encryptable = config.livekit.e2eeKeySource === 'encryption-service';
-    return params.clientSupportsEncryption === true && encryptable ? { enabled: true } : undefined;
-  }
-
-  /**
-   * The Meet bot's call (its carrier) is always end-to-end encrypted: the bot publishes the
-   * meeting's audio with the call key, so LiveKit forwards ciphertext it can't read. Only the bot
-   * (role `meet-bot`) and the transcription agent get the key; a bot that can't get it doesn't join.
-   * The key version is pinned now, not at the first join: the bot's code writes the carrier's
-   * metadata back whole, so a version pinned later could be lost to a concurrent write, and
-   * the bot and the agent would then key the call differently.
-   */
-  stateForMeetBotCall(): CallEncryptionState {
-    return { enabled: true, keyVersion: this.currentKeyVersion() };
+    return config.livekit.e2eeKeySource === 'encryption-service' ? { enabled: true } : undefined;
   }
 
   /**
@@ -181,20 +154,6 @@ class CallEncryptionService {
   }
 
   /**
-   * Same, for the Meet bot: a service-issued key comes back encrypted to the bot's own pinned
-   * key (role `meet-bot`), a derived one in clear for the caller to seal to the
-   * bot's one-time key.
-   */
-  async credentialsForMeetBot(
-    call: KeyedCall,
-    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
-    meetBotKeyVersion: number | undefined,
-  ): Promise<CallEncryptionCredentials | undefined> {
-    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
-    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { meetBotKeyVersion });
-  }
-
-  /**
    * Whether the encryption service keys this call, settling it as a first join does. Only then can
    * it open the call for the split transcription pipeline: it does not know keys the backend derives.
    */
@@ -227,48 +186,17 @@ class CallEncryptionService {
     return this.credentials(call, state.keyVersion ?? this.currentKeyVersion(), { authToken });
   }
 
-  /**
-   * Encrypts a call key to the agent job's one-time X25519 public key, so the key
-   * never crosses the in-cluster hop in clear. X25519 -> HKDF-SHA256 -> AES-256-GCM,
-   * with the room name as AAD so a sealed key can't be replayed for another call.
-   */
   /** A raw 32-byte X25519 key that isn't a small-order point (those force an all-zero secret). */
   isUsableAgentPublicKey(agentPublicKeyB64: string): boolean {
     try {
-      this.agreeWithAgent(agentPublicKeyB64, generateKeyPairSync('x25519').privateKey);
-      return true;
+      const raw = Buffer.from(agentPublicKeyB64, 'base64');
+      if (raw.length !== 32) return false;
+      const publicKey = createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: raw.toString('base64url') }, format: 'jwk' });
+      const shared = diffieHellman({ privateKey: generateKeyPairSync('x25519').privateKey, publicKey });
+      return shared.some((byte) => byte !== 0);
     } catch {
       return false;
     }
-  }
-
-  private agreeWithAgent(agentPublicKeyB64: string, privateKey: KeyObject): Buffer {
-    const agentRaw = Buffer.from(agentPublicKeyB64, 'base64');
-    if (agentRaw.length !== 32) throw new Error('agent public key must be 32 bytes (raw X25519)');
-    const agentPublicKey = createPublicKey({
-      key: { kty: 'OKP', crv: 'X25519', x: agentRaw.toString('base64url') },
-      format: 'jwk',
-    });
-    const shared = diffieHellman({ privateKey, publicKey: agentPublicKey });
-    if (shared.every((byte) => byte === 0)) throw new Error('agent public key is a small-order point');
-    return shared;
-  }
-
-  sealKeyForAgent(roomName: string, key: string | undefined, agentPublicKeyB64: string): SealedCallKey {
-    if (!key) throw new Error('Only a derived call key can be sealed for the agent');
-    const ephemeral = generateKeyPairSync('x25519');
-    const shared = this.agreeWithAgent(agentPublicKeyB64, ephemeral.privateKey);
-    const wrapKey = Buffer.from(hkdfSync('sha256', shared, Buffer.alloc(0), Buffer.from(AGENT_SEAL_INFO, 'utf8'), 32));
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', wrapKey, nonce);
-    cipher.setAAD(Buffer.from(roomName, 'utf8'));
-    const ciphertext = Buffer.concat([cipher.update(key, 'utf8'), cipher.final(), cipher.getAuthTag()]);
-    const ephemeralX = ephemeral.publicKey.export({ format: 'jwk' }).x as string;
-    return {
-      ephemeralPublicKey: Buffer.from(ephemeralX, 'base64url').toString('base64'),
-      nonce: nonce.toString('base64'),
-      ciphertext: ciphertext.toString('base64'),
-    };
   }
 
   private async credentials(
@@ -290,7 +218,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'meetBotKeyVersion' in recipient ? 'meet-bot' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }

@@ -354,9 +354,6 @@ export class CallRepository {
       where: {
         status: CallStatus.PENDING,
         createdAt: { lt: createdBefore },
-        // The Meet bot's carrier stays PENDING, with no room, while the bot waits in a
-        // meeting's lobby (minutes); meetBotService closes the ones its bot lost.
-        callOrigin: { not: CallOrigin.MEET_BOT },
       },
       take,
     });
@@ -403,9 +400,6 @@ export class CallRepository {
     const result = await DatabaseClient.getInstance().call.findMany({
       where: {
         status: CallStatus.ACTIVE,
-        // A Meet someone sent the bot to by link has no LiveKit room of its own (the bot's
-        // carrier call carries the audio); meetBotService ends it with the bot's session.
-        callOrigin: { not: CallOrigin.MEET_LINK },
       },
       take,
     });
@@ -1874,11 +1868,12 @@ export class CallRepository {
   async createLobbyRequest(params: {
     callId: string;
     displayName: string;
+    guestPublicKey?: string;
   }): Promise<CallParticipant> {
-    const { callId, displayName } = params;
+    const { callId, displayName, guestPublicKey } = params;
     const id = uuidv4();
     const workspaceId = await this.getCallWorkspaceId(callId);
-    const participant = await createLobbyRequestTx(id, callId, workspaceId, displayName);
+    const participant = await createLobbyRequestTx(id, callId, workspaceId, displayName, guestPublicKey);
     queueCallVespaFeed(participant.callId, { source: CallVespaFeedSource.CallRepositoryCreateLobbyRequest });
     return participant;
   }

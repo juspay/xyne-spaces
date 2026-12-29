@@ -15,6 +15,8 @@ import { useDomSearch } from './search';
  */
 const PAGE_WIDTH = 816;
 
+const SAFE_LINK_PROTOCOLS = ['http:', 'https:', 'mailto:', 'tel:'];
+
 export const DocxViewer: React.FC<BaseViewerProps> = ({ source, searchable }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -105,10 +107,14 @@ export const DocxViewer: React.FC<BaseViewerProps> = ({ source, searchable }) =>
         className: 'docx',
         inWrapper: false,
         breakPages: true,
+        renderAltChunks: false,
       });
 
       // After rendering, remove any inline width constraints and make it responsive
       if (containerRef.current) {
+        containerRef.current.querySelectorAll('a').forEach(link => {
+          if (!SAFE_LINK_PROTOCOLS.includes(link.protocol)) link.removeAttribute('href');
+        });
         makeResponsive(containerRef.current, isMobile);
       }
     } catch (e) {

@@ -8,7 +8,6 @@ import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalend
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { redisService } from '@/services/redisService';
-import { webhookLimiter } from '@/middleware/rateLimiters';
 
 /**
  * Google Calendar's and Microsoft Graph's calendar push notifications (routes/calendarWebhooks.ts
@@ -33,7 +32,7 @@ const accepted = (reply: Reply) => text(reply, 202, 'text/html; charset=utf-8', 
 // ============================================================================
 
 /** POST /calendar/webhooks/microsoft-calendar */
-export const microsoftCalendarWebhook = controller(api.calendar.webhooks.microsoftCalendar, { rateLimit: webhookLimiter, bodyLimit: '100kb' }, async (input, reply) => {
+export const microsoftCalendarWebhook = controller(api.calendar.webhooks.microsoftCalendar, { rateLimit: 'webhook', bodyLimit: '100kb' }, async (input, reply) => {
   const validationToken = input.query.validationToken;
   if (validationToken) {
     logger.info(`${MICROSOFT_TAG} Webhook validation (POST)`);
@@ -215,7 +214,7 @@ async function shouldEnqueueGoogleSyncImmediately(channelId: string): Promise<bo
  * POST /calendar/webhooks/google-calendar. Answered as a stream: its refusals are plain-text 4xx
  * and 500 answers, and it acknowledges with 200 `OK` before enqueueing the sync, as before.
  */
-export const googleCalendarWebhook = controller(api.calendar.webhooks.googleCalendar, { rateLimit: webhookLimiter, bodyLimit: '100kb' }, async (input) =>
+export const googleCalendarWebhook = controller(api.calendar.webhooks.googleCalendar, { rateLimit: 'webhook', bodyLimit: '100kb' }, async (input) =>
   stream(async (res) => {
       logger.info(`${GOOGLE_TAG} [DEBUG] Webhook HIT`, {
         ip: input.ip,

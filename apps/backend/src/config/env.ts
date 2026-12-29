@@ -570,14 +570,6 @@ const envSchema = Joi.object({
   // two Meet scopes to "Connect Google Calendar": the Google Cloud project must have the
   // Meet REST API enabled and both scopes on its OAuth consent screen first.
   GOOGLE_MEET_TRANSCRIPTS_ENABLED: Joi.boolean().default(false),
-  // The Xyne Automatic Meet bot (apps/meet-bot). With MEET_BOT_URL set, meeting transcripts
-  // come from the bot joining the Meet instead of from the Meet REST API (services/meetBotService.ts).
-  MEET_BOT_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
-  // Shared with the bot both ways (its MEET_BOT_API_KEY). Required with MEET_BOT_URL.
-  MEET_BOT_API_KEY: Joi.string()
-    .allow('')
-    .default('')
-    .when('MEET_BOT_URL', { is: Joi.string().min(1), then: Joi.string().min(32).required() }),
   VESPA_QUEUE_NAMES: Joi.string().default('vespa-ingestion,vespa-files'),
   // 8083, not 8080: y-sweet owns 8080, so docker-compose.dev.yml publishes Vespa's feed port on 8083.
   VESPA_FEED_URL: Joi.string().uri().default('http://127.0.0.1:8083'),
@@ -649,6 +641,11 @@ const envSchema = Joi.object({
   // Egress proxy (Squid) every deployed stack routes outbound internet calls through.
   // safeWebhookFetch sends through it when set; empty = direct, pinned connection (local dev).
   HTTPS_PROXY: Joi.string().allow('').default(''),
+  // The only hosts a workflow HTTP step may call through HTTPS_PROXY (comma-separated:
+  // `api.example.com`, `*.example.com` for its subdomains, `host:port`). The SDK refuses any
+  // other host, on every redirect too, before it reaches the proxy. Set it to the proxy's own
+  // whitelist. Empty = the proxy alone decides. Unused without HTTPS_PROXY.
+  WORKFLOW_EGRESS_ALLOWED_HOSTS: Joi.string().allow('').default(''),
   // Optional forward-proxy for the link-preview outbound fetch. When set, the preview
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
@@ -922,6 +919,8 @@ const envSchema = Joi.object({
   ZERO_UPSTREAM_DB: Joi.string().allow('').default(''),
   ZERO_MAX_REQUESTS: Joi.number().integer().empty('').default(300),
   ZERO_REQUEST_WINDOW: Joi.number().integer().empty('').default(60),
+  // true: the new rate limits (middleware/rateLimiters.ts) block. false: they only log, and only the earlier limits block.
+  NEW_RATE_LIMIT_ENFORCE: Joi.boolean().empty('').default(false),
   ALERT_BLACKLISTED_LABELS: Joi.string().allow('').default(''),
   SNS_BLACKLISTED_LABELS: Joi.string().allow('').default(''),
   NOTIFICATION_TRACE_USER_IDS: Joi.string().allow('').default(''),
@@ -1054,6 +1053,7 @@ export const config = {
   rateLimit: {
     windowMs: envVars.RATE_LIMIT_WINDOW_MS,
     max: envVars.RATE_LIMIT_MAX_REQUESTS,
+    enforceNew: envVars.NEW_RATE_LIMIT_ENFORCE as boolean,
   },
   logging: {
     level: envVars.LOG_LEVEL,
@@ -1583,12 +1583,6 @@ export const config = {
   meetTranscripts: {
     enabled: envVars.GOOGLE_MEET_TRANSCRIPTS_ENABLED as boolean,
   },
-  meetBot: {
-    /** The bot is the source of Meet transcripts when its URL is set; else the Meet REST API is. */
-    enabled: !!envVars.MEET_BOT_URL,
-    url: (envVars.MEET_BOT_URL as string).replace(/\/+$/, ''),
-    apiKey: envVars.MEET_BOT_API_KEY as string,
-  },
   email: {
     clientId: envVars.GOOGLE_CLIENT_ID as string,
     clientSecret: envVars.GOOGLE_CLIENT_SECRET as string,
@@ -1648,6 +1642,7 @@ export const config = {
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
     egressProxyUrl: (envVars.HTTPS_PROXY as string).trim(),
+    workflowEgressAllowedHosts: (envVars.WORKFLOW_EGRESS_ALLOWED_HOSTS as string).trim(),
   },
   linkPreview: {
     // Optional forward-proxy for the link-preview fetch.

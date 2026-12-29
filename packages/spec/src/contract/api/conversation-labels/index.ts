@@ -35,6 +35,7 @@ const unreadCountsFilters = z.object({
         dateRange: z.object({ start: z.number().optional(), end: z.number().optional() }).optional(),
       }),
     )
+    .max(20)
     .optional(),
 });
 

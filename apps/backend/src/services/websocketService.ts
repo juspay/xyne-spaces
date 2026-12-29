@@ -412,12 +412,14 @@ class WebSocketService {
 
     socket.join(`user:${userId}`);
 
-    // Observe-only: log (once per window) when a socket exceeds the candidate
-    // inbound-event budget, but never drop events. Enforcement is deferred.
+    // Inbound-event budget of one socket. Over it, the first event of a window writes one log line.
+    // With NEW_RATE_LIMIT_ENFORCE=true its events are then refused until the window ends, and the
+    // client is told once how long to wait: a refused subscribe is lost, so it reconnects after that.
+    // (An error passed to next() stays on the server; socket.io does not send it to the client.)
     let evtCount = 0;
     let evtWindowStart = Date.now();
     let evtWindowLogged = false;
-    const SOCKET_EVT_OBSERVE_THRESHOLD = 300;
+    const SOCKET_EVT_LIMIT = 300;
     const SOCKET_EVT_WINDOW_MS = 10_000;
     socket.use((_packet, next) => {
       const now = Date.now();
@@ -426,11 +428,20 @@ class WebSocketService {
         evtCount = 0;
         evtWindowLogged = false;
       }
-      if (++evtCount > SOCKET_EVT_OBSERVE_THRESHOLD && !evtWindowLogged) {
+      if (++evtCount <= SOCKET_EVT_LIMIT) return next();
+
+      const enforce = config.rateLimit.enforceNew;
+      if (!evtWindowLogged) {
         evtWindowLogged = true;
-        logger.warn(`[WS-EVT-OBSERVE] Socket ${socket.id} (user ${userId}) exceeded ${SOCKET_EVT_OBSERVE_THRESHOLD} events in ${SOCKET_EVT_WINDOW_MS}ms (not enforced)`);
+        const message = `[WS-EVT-OBSERVE] Socket ${socket.id} (user ${userId}) exceeded ${SOCKET_EVT_LIMIT} events in ${SOCKET_EVT_WINDOW_MS}ms (${enforce ? 'enforced' : 'not enforced'})`;
+        if (enforce) {
+          logger.error(message);
+          this.gate.sendRateLimited(socket, evtWindowStart + SOCKET_EVT_WINDOW_MS - now);
+        } else {
+          logger.warn(message);
+        }
       }
-      next();
+      next(enforce ? new Error('rate_limited') : undefined);
     });
 
     // Debug: Check connections after adding

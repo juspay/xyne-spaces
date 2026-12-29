@@ -13,7 +13,6 @@ import type { DeliveryOutcome, RouteDefinition, RouteResponse } from '@xyne/work
 import type { ConversationStreamEvent, Turn } from '@xyne/workflow-sdk/conversational-flow';
 import { appPermission } from '@/apps/access';
 import { type AccessCheck, type CheckInput, ContractError, controller, type InvalidRequest, type Reply, stream, type StreamAnswer } from '@/framework/api';
-import { appWorkflowLimiter } from '@/middleware/rateLimiters';
 import { requirePermission } from '@/middleware/requirePermission';
 import { workflowAttachmentUpload } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
@@ -84,7 +83,7 @@ const invalidRequest: InvalidRequest = (issues) =>
   new ContractError(400, { error: issues.map((issue) => `${issue.path.join('.') || 'request'}: ${issue.message}`).join('; ') });
 
 /** What every route here runs: the limiter as the Express mount had it, and its refusal shape. */
-const common = { rateLimit: appWorkflowLimiter, invalidRequest };
+const common = { rateLimit: 'appWorkflow' as const, invalidRequest };
 
 /**
  * The workflow `find` names must be in the bot's workspace and attached to its install; else 404
