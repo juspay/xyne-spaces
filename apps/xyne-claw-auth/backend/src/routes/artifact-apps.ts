@@ -1366,8 +1366,10 @@ const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promi
   });
   stream.pipe(res);
 };
-artifactAppsRouter.get("/:id/payload", guard({ who: ["user"], params: { id: artifactApp.view } }), getAppPayload);
+// Disabled (Artifact apps): no app's code is served, so a page still open from before can't load one.
+// artifactAppsRouter.get("/:id/payload", guard({ who: ["user"], params: { id: artifactApp.view } }), getAppPayload);
 
 artifactAppsInternalRouter.post("/:id/publish", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.own } }), publishApp);
 artifactAppsInternalRouter.get("/:id", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.view } }), getApp);
-artifactAppsInternalRouter.get("/:id/payload", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.view } }), getAppPayload);
+// Disabled (Artifact apps): no app's code is served, so a page still open from before can't load one.
+// artifactAppsInternalRouter.get("/:id/payload", requireAgentRun, guard({ who: ["run"], params: { id: artifactApp.view } }), getAppPayload);

@@ -56,7 +56,8 @@ import { approvalRetryRouter } from "../routes/approval-retry.js";
 import { agentWarmRouter } from "../routes/agent-warm.js";
 import { artifactAppsInternalRouter, artifactAppsRouter } from "../routes/artifact-apps.js";
 import { designSystemsRouter } from "../routes/design-systems.js";
-import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
+// Disabled (Artifact apps)
+// import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // Disabled (Storage SDK)
 // import { artifactAppStorageRouter } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
@@ -190,7 +191,8 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/agent-warm`, requireAuth, agentWarmRouter);
   app.use(`${BASE}/artifact-apps`, requireAuth, artifactAppsRouter);
   app.use(`${BASE}/design-systems`, requireAuth, designSystemsRouter);
-  app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
+  // Disabled (Artifact apps): the agent runs an app starts as its viewer.
+  // app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
   // Disabled (Storage SDK): POST /artifact-app-storage/query, /put and /delete
   // app.use(`${BASE}/artifact-app-storage`, requireAuth, artifactAppStorageRouter);
   app.use(`${BASE}/design-shares`, requireAuth, designSharesRouter);
