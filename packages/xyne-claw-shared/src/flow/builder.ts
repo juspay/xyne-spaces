@@ -558,7 +558,7 @@ export function buildJobRescheduleFlow(params: JobRescheduleFlowParams): FlowDef
     .addText('summary', [
       `*Now:* ${fromWords}`,
       `*New:* ${toWords}`,
-      paused ? 'The job is paused and stays paused.' : null,
+      paused ? 'The job is paused. Changing its time does not start it.' : null,
     ].filter(Boolean).join('\n'))
     .addDivider('d2')
     .addRow('actions', [

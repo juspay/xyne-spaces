@@ -11,6 +11,7 @@ describe("a job's time in words", () => {
     ["0 9 1 * *", "At 09:00 AM, on day 1 of the month, IST (`0 9 1 * *`)"],
     // cronstrue would say something else than the scheduler does.
     ["0 9 * * 1/2", "`0 9 * * 1/2` (IST)"],
+    ["0 9 * * MON/2", "`0 9 * * MON/2` (IST)"],
     ["0 9 1-7 * 1", "`0 9 1-7 * 1` (IST)"],
     ["0 9 1 * 1", "`0 9 1 * 1` (IST)"],
     ["@daily", "`@daily` (IST)"],

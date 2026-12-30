@@ -374,9 +374,9 @@ describe("a card with another time for a scheduled job", async () => {
     const past = new Date(Date.now() - 1000);
     const from = new Date(Date.now() + 60_000);
     Object.assign(m.job!, { type: "once", cronExpression: null, nextRunAt: from });
-    expect((await approve(card({ from: from.toISOString(), to: past.toISOString() }))).finalMessage).toContain("already passed");
+    expect((await approve(card({ from: from.toISOString(), to: past.toISOString() }))).finalMessage).toContain("has passed");
     m.job!["nextRunAt"] = past;
-    expect((await approve(card({ from: past.toISOString(), to: from.toISOString() }))).finalMessage).toContain("already started");
+    expect((await approve(card({ from: past.toISOString(), to: from.toISOString() }))).finalMessage).toContain("old time has come");
     expect(m.enqueue).not.toHaveBeenCalled();
   });
 
@@ -399,6 +399,12 @@ describe("a card with another time for a scheduled job", async () => {
     const data = card();
     for (const answer of await Promise.all([approve(data), approve(data)])) expect(answer.finalMessage).toContain("new time");
     expect(m.job).toMatchObject({ cronExpression: "0 10 * * *" });
+  });
+
+  it("clicked twice at once, doesn't say it moved when it couldn't be queued", async () => {
+    m.enqueue.mockRejectedValueOnce(new Error("redis")).mockRejectedValueOnce(new Error("redis"));
+    const data = card();
+    for (const answer of await Promise.all([approve(data), approve(data)])) expect(answer).toMatchObject({ type: "error" });
   });
 
   it("can be approved again when the new time couldn't be queued", async () => {

@@ -1156,7 +1156,7 @@ router.post("/:id/reschedule", guard({ who: ["run"], params: { id: job.own } }),
   const from = timeOf(row);
   const [fromWords, toWords] = [timeInWords(row.type, from), timeInWords(row.type, to)];
   // As the card would show them.
-  if (toWords === fromWords) throw badRequest("The job already runs at that time");
+  if (toWords === fromWords) throw badRequest("The job already runs at that time, to the minute");
 
   // In the Spaces thread the agent was asked in, in the job's workspace (its bot posts the card). A twin
   // speaks for its person there, so its card goes to them alone, as does one asked for anywhere else.
@@ -1199,7 +1199,7 @@ function newTime(type: string, { cronExpression, runAt }: { cronExpression?: unk
   const at = typeof runAt === "string" && /T.*(Z|[+-]\d{2}:\d{2})$/i.test(runAt) ? new Date(runAt) : null;
   if (!at || isNaN(at.getTime())) throw badRequest("This is a one-time job: pass runAt, a date and time with its offset (e.g. '2026-05-26T19:30:00+05:30')");
   const delay = at.getTime() - Date.now();
-  if (delay < MIN_ONCE_DELAY_MS) throw badRequest("runAt must be in the future");
+  if (delay < MIN_ONCE_DELAY_MS) throw badRequest("runAt must be at least 5 seconds in the future");
   if (delay > MAX_ONCE_DELAY_MS) throw badRequest("A one-time job can be at most 89 days away");
   return at.toISOString();
 }
