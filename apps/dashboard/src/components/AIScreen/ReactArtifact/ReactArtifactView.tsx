@@ -42,6 +42,7 @@ import { useArtifactContextBridge } from './useArtifactContextBridge';
 import { useArtifactSurfaceBridge } from './useArtifactSurfaceBridge';
 import { ArtifactSurfaceHealth, type ArtifactSurfaceHealthState } from './ArtifactSurfaceHealth';
 import type { XyneAppContext } from './artifactData.constants';
+import { appFrameKey, appFrameUrl } from './appFrameUrl';
 import { useColorScheme, useDocumentVisible } from '../../ArtifactSurfaces/environment';
 import { ArtifactSavedIndicator } from './ArtifactSavedIndicator';
 import { ArtifactBootOverlay } from './ArtifactBootOverlay';
@@ -104,7 +105,7 @@ const SANDPACK_SURFACE_CSS = `
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; payload: ReactArtifactPayload };
+  | { status: 'ready'; payload: ReactArtifactPayload; frameUrl: string };
 
 /** Inline height, chosen to match how a long code block sits in the thread:
  *  tall enough for a real UI, short enough that the reply stays scannable. */
@@ -123,6 +124,7 @@ const INLINE_HEIGHT = 420;
 const ArtifactSandpack = memo(
   ({
     payload,
+    frameUrl,
     theme,
     refreshRef,
     canWrite,
@@ -138,6 +140,7 @@ const ArtifactSandpack = memo(
     isOverlayApp,
   }: {
     payload: ReactArtifactPayload;
+    frameUrl: string;
     theme: 'light' | 'dark';
     canWrite: boolean;
     canInvokeAgents: boolean;
@@ -223,9 +226,16 @@ const ArtifactSandpack = memo(
       }),
       [payload],
     );
+    const options = useMemo(() => ({ bundlerURL: frameUrl }), [frameUrl]);
 
     return (
-      <SandpackProvider template='react-ts' theme={theme} files={files} customSetup={customSetup}>
+      <SandpackProvider
+        template='react-ts'
+        theme={theme}
+        files={files}
+        customSetup={customSetup}
+        options={options}
+      >
         <SandpackLayout>
           {/* Sandpack's error overlay is replaced by ArtifactErrorOverlay below,
               which shows the same failure with a way to act on it. */}
@@ -342,9 +352,9 @@ export const ReactArtifactView = ({
         ? loadSavedArtifactPayload(savedAppId, versionId)
         : loadArtifactPayload({ attachmentId });
 
-    load
-      .then(payload => {
-        if (!cancelled) setState({ status: 'ready', payload });
+    Promise.all([load, appFrameUrl(appFrameKey({ savedAppId, attachmentId }))])
+      .then(([payload, frameUrl]) => {
+        if (!cancelled) setState({ status: 'ready', payload, frameUrl });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -390,6 +400,7 @@ export const ReactArtifactView = ({
         <style>{SANDPACK_SURFACE_CSS}</style>
         <ArtifactSandpack
           payload={state.payload}
+          frameUrl={state.frameUrl}
           theme={theme}
           refreshRef={refreshRef}
           contextRef={contextRef}
@@ -432,7 +443,7 @@ export const ReactArtifactView = ({
     );
   }
 
-  const { payload } = state;
+  const { payload, frameUrl } = state;
 
   return (
     <div className={shellClass} data-testid='react-artifact'>
@@ -617,6 +628,7 @@ export const ReactArtifactView = ({
         <UnmountWhenCovered fallback={<div className='h-full w-full bg-background' />}>
           <ArtifactSandpack
             payload={payload}
+            frameUrl={frameUrl}
             theme={theme}
             refreshRef={refreshRef}
             contextRef={contextRef}

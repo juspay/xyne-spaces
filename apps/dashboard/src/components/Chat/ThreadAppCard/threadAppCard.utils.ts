@@ -67,3 +67,6 @@ export function threadAppMeta(link: ThreadAppLink, state: ThreadAppCardState): s
   if (state.kind !== 'ready') return `App · Version ${link.versionNumber}`;
   return `${state.published ? 'Published' : 'App'} · Version ${state.versionNumber}`;
 }
+
+export const isPersonClick = (event: { nativeEvent: Event }): boolean =>
+  event.nativeEvent.isTrusted;
