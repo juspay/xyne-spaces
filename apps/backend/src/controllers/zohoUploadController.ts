@@ -22,6 +22,7 @@ import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
+import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { decrypt } from '@/services/encryptionService';
@@ -94,6 +95,7 @@ type Uploader = (ctx: UploadContext) => Promise<UploadOutcome>;
 
 export class ZohoUploadController {
   private channelExternalSourceResolver = new ChannelExternalSourceResolver();
+  private externalSourceRepo = new ExternalSourceRepository();
   private channelRepo = new ChannelRepository();
   private conversationRepo = new ConversationRepository();
   private channelParticipantRepo = new ChannelParticipantRepository();
@@ -140,7 +142,13 @@ export class ZohoUploadController {
         throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
-      const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
+      // The resolver finds mailboxes only (what an email is sent from); a Slack or app desk's
+      // reply stages its files here too.
+      const externalSource =
+        (await this.channelExternalSourceResolver.resolveForChannel(channel.id)) ??
+        (await this.externalSourceRepo.findChannelSource(channel.id, {
+          sourceTypes: [ExternalSourcePlatform.SLACK_DESK, ExternalSourcePlatform.APP_DESK],
+        }));
       if (!externalSource) throw new ContractError(404, { error: 'External source not found' });
 
       const uploader = this.uploaders[externalSource.sourceType];
