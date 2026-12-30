@@ -17,11 +17,10 @@
  */
 import Bull from 'bull';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { runWithJobWorkspace } from '@/database/tenant/jobWorkspace';
+import { JobWorkspaceError, runWithJobWorkspace } from '@/database/tenant/jobWorkspace';
 import { canMintScopeTokens, canVerifyScopeTokens, mintScopeToken, scopeTokenWorkspace, verifyScopeToken } from '@/services/encryption/scopeToken';
 import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
 import { scopeCompat } from '@/utils/scopeCompat';
-import { logger } from '@/utils/logger';
 
 /** Where a job's token travels in its data. */
 export const JOB_SCOPE_FIELD = '__scope';
@@ -125,6 +124,20 @@ export function adoptedScope(queue: string, token: string | undefined, at: strin
   return { token, queue, workspaceId: claims.wid };
 }
 
+/**
+ * The workspace work sent with `scope` is done in: the token's. `named` is what the work itself names (an index job's or
+ * item's `workspaceId`, a search's X-Workspace-Id); naming another workspace than the token is refused.
+ * SCOPE-COMPAT: it goes on in the token's workspace.
+ */
+export function scopedWorkspace(scope: RunScope, named: string | undefined, at: string): string | undefined {
+  const pin = scope.workspaceId;
+  if (pin && named && named !== pin) {
+    // SCOPE-COMPAT: the token's workspace is used.
+    scopeCompat('job-other-workspace', scope.queue, () => new JobWorkspaceError({ queue: scope.queue, workspaceId: pin }, named, at));
+  }
+  return pin ?? named;
+}
+
 /** Runs `fn` in the job's scope: its token for internal calls, its workspace as the one its DB access is for. */
 export function runInJobScope<T>({ workspaceId, ...scope }: RunScope, fn: () => T): T {
   return runWithJobScope(scope, () => runWithJobWorkspace(workspaceId ? { queue: scope.queue, workspaceId } : undefined, fn));
@@ -192,8 +205,9 @@ export function installJobScopeHooks(): void {
     if (typeof args[last] === 'function') {
       args[last] = wrapHandler(this, args[last] as Handler);
     } else if (typeof args[last] === 'string') {
-      // A sandboxed processor file runs in its own process: its jobs' tokens never reach its calls.
-      logger.warn('[SCOPE] sandboxed Bull processor: its jobs run without their scope token', { queue: this.name });
+      // A sandboxed processor file runs in its own process, where its jobs' tokens never reach: refused when the
+      // queue is set up.
+      throw new JobScopeRefused(`Queue ${this.name} registers a sandboxed processor file: its jobs would run without their scope token`);
     }
     return process.apply(this, args);
   };

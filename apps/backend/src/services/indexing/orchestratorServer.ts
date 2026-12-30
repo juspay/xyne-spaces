@@ -18,9 +18,7 @@ import { appSchema, VESPA_SCHEMAS, type VespaSchema } from '@/vespa/src/types';
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
 import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { buildIndexItemInWorkspace, writeIndexItemInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
-import { adoptedScope, runInJobScope, type RunScope } from '@/queues/jobScopeHooks';
-import { scopeCompat } from '@/utils/scopeCompat';
-import { JobWorkspaceError } from '@/database/tenant/jobWorkspace';
+import { adoptedScope, runInJobScope, scopedWorkspace, type RunScope } from '@/queues/jobScopeHooks';
 import { documentBuildDeps } from './documentBuild';
 import { BRAIN_SCHEMAS } from './brainSchemas';
 
@@ -122,20 +120,6 @@ async function writeItem(crud: CRUDService, vespa: VespaClient, item: WriteItem)
   } catch (error) {
     return { ok: false, error: errorText(error) };
   }
-}
-
-/**
- * The workspace work sent with `scope` is done in: the token's. `named` is what the work itself names (an item's
- * `workspaceId`, a search's X-Workspace-Id); naming another workspace than the token is refused.
- * SCOPE-COMPAT: it goes on in the token's workspace.
- */
-function scopedWorkspace(scope: RunScope, named: string | undefined, at: string): string | undefined {
-  const pin = scope.workspaceId;
-  if (pin && named && named !== pin) {
-    // SCOPE-COMPAT: the token's workspace is used.
-    scopeCompat('job-other-workspace', 'orchestrator', () => new JobWorkspaceError({ queue: 'orchestrator', workspaceId: pin }, named, at));
-  }
-  return pin ?? named;
 }
 
 /**

@@ -89,6 +89,15 @@ apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonC
 apps/backend/src|pg|module|zero/server.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache is the one place that connects directly.
 apps/backend/src|pg-pool|module||A pg pool skips Prisma, its ACL and the unreadable layer. Use db from database/.
 apps/backend/src|postgres|module||A postgres connection skips Prisma, its ACL and the unreadable layer. Use db from database/.
+apps/backend/src|runWithJobScope|name|services/scopeContext.ts:1,queues/jobScopeHooks.ts:1,middleware/adoptScopeToken.ts:1|A scope token is attached to running work only once it is verified: queued jobs and the orchestrator's items through queues/jobScopeHooks.ts (adoptedScope, runInJobScope), an internal hop through middleware/adoptScopeToken.ts. Use runInJobScope with an adoptedScope.
+apps/backend/src|runWithJobWorkspace|name|database/tenant/jobWorkspace.ts:1,queues/jobScopeHooks.ts:1|A job's workspace pin is set only by queues/jobScopeHooks.ts, from its verified token; nothing else sets or clears it.
+apps/backend/src|adoptedScope|name|queues/jobScopeHooks.ts:2,services/indexing/orchestratorServer.ts:2,services/indexing/orchestratorHost.ts:1|Verifies the token work was sent with. Bull jobs are covered by the hooks; the orchestrator's items, searches and lane jobs are the other places work arrives with a token. A new one needs the owners' review.
+apps/backend/src|runInJobScope|name|queues/jobScopeHooks.ts:3,services/indexing/orchestratorServer.ts:2,services/indexing/orchestratorHost.ts:1|Runs work in its verified token's scope and workspace pin; see adoptedScope.
+apps/backend/src|JOB_SCOPE_FIELD|name|queues/jobScopeHooks.ts:6|The token travels in the job's data under this field, written and read only by queues/jobScopeHooks.ts: a handler never reads it, a producer never sets it.
+apps/backend/src|__scope|name||The job's token field (JOB_SCOPE_FIELD) is written and read only by queues/jobScopeHooks.ts.
+apps/backend/src|bullmq|module||Queues are Bull (bull): queues/jobScopeHooks.ts wraps Bull's add and process so every job carries and runs in its scope token; a bullmq queue would skip that.
+apps/backend/src|(node:)?worker_threads|module|services/heicRenditionPool.ts:2|A worker thread has no tenant context and no scope token: only the HEIC decode pool, which gets bytes and gives bytes back, runs on one.
+apps/backend/src|(node:)?child_process|module|utils/ffmpeg.ts:1,common/pdf/pdfProcessor.ts:1,services/officeConversionService.ts:1,services/localIosPush.ts:1|A child process has no tenant context and no scope token: only the media and document tools (ffmpeg, pdf, office conversion, the local push helper) run as one, on bytes alone.
 packages/shared/src|openFor[A-Z][A-Za-z]*|name||Shared (client) code never holds an UnreadableString, so it never opens one.
 packages/transform/src|openFor[A-Z][A-Za-z]*|name||Transform gets the unreadable inputs as plain strings: the backend opens them at its doors before they arrive.
 packages/spec/src|openFor[A-Z][A-Za-z]*|name|core/unreadable-string.ts:5,index.ts:1|The doors are defined in core/unreadable-string.ts; no other spec helper may open a value on the backend's behalf.
@@ -282,6 +291,79 @@ if [ -n "$decrypt_calls" ]; then
   echo "The transit decrypt route was removed (it answered plaintext to the backend); nothing may call it:"
   echo "$decrypt_calls"
   failed=1
+fi
+
+# Bull runs a processor given as a file path in a child process (a sandboxed processor): the queue hooks never see its
+# jobs, so their tokens and workspace pins are lost. queues/jobScopeHooks.ts refuses one when the queue is set up;
+# this catches the literal forms before that.
+SANDBOXED=$(find "$REPO_ROOT/apps/backend/src" -name '*.ts' -type f | grep -Ev "$EXCLUDED_RE" \
+  | xargs grep -nE "\.process\([^()]*(['\"\`][^'\"\`]*['\"\`]|path\.[a-zA-Z]+\([^)]*\)|__dirname[^,)]*|require\.resolve\([^)]*\)|new URL\([^)]*\)|fileURLToPath\([^)]*\))[ \t]*\)" 2>/dev/null || true)
+# A call whose last argument is a string or a path and that closes on the line. A job name as the first argument is
+# followed by a handler, so such a call ends with a function (or does not close on the line).
+if [ -n "$SANDBOXED" ]; then
+  failed=1
+  echo -e "${RED}❌ Unreadable boundary guard: a Bull processor is given as a file (a sandboxed processor)${RESET}"
+  echo ""
+  echo "$SANDBOXED" | sed 's/^/    /'
+  echo ""
+  echo "  A sandboxed processor runs in a child process the scope token and workspace pin never reach."
+  echo "  Register the handler as a function: queue.process(name, concurrency, async (job) => ...)."
+  echo ""
+fi
+
+# Every process that touches queues installs the hooks before any queue module: the import is the first thing each
+# entry point loads after its profiler or secrets.
+ENTRY_MISSING=""
+for entry in index.ts worker.ts; do
+  file="$REPO_ROOT/apps/backend/src/$entry"
+  first=$(grep -nE "^import[ \t]" "$file" | grep -vE "profiling" | head -1)
+  case "$first" in
+    *"'@/queues/jobScopeHooks'"*) ;;
+    *) ENTRY_MISSING="${ENTRY_MISSING}apps/backend/src/${entry}: first import is ${first#*:}"$'\n' ;;
+  esac
+done
+if ! grep -qE "await import\('\./queues/jobScopeHooks\.js'\)" "$REPO_ROOT/apps/backend/src/orchestrator.ts"; then
+  ENTRY_MISSING="${ENTRY_MISSING}apps/backend/src/orchestrator.ts: does not import ./queues/jobScopeHooks.js before the orchestrator server"$'\n'
+fi
+if [ -n "$ENTRY_MISSING" ]; then
+  failed=1
+  echo -e "${RED}❌ Unreadable boundary guard: a process entry point loads queue code before the queue hooks${RESET}"
+  echo ""
+  echo "$ENTRY_MISSING" | sed '/^$/d' | sed 's/^/    /'
+  echo ""
+  echo "  queues/jobScopeHooks.ts wraps Bull's add and process when it is imported. A queue registered before that"
+  echo "  runs its jobs without their scope token. Import it first (index.ts, worker.ts) or before the server (orchestrator.ts)."
+  echo ""
+fi
+
+# Every SCOPE-COMPAT fallback is one scopeCompat(...) call with a known guard and a SCOPE-COMPAT comment on it or the two
+# lines above, so the fallbacks can be found and deleted together once tokens are enforced.
+GUARDS=$(awk '/^export type ScopeGuard =/{on=1; next} on && /^[ \t]*\|/{ if (match($0, /\x27[a-z-]+\x27/)) printf "%s ", substr($0, RSTART+1, RLENGTH-2) } on && /;/{on=0}' "$REPO_ROOT/apps/backend/src/utils/scopeCompat.ts")
+COMPAT_BAD=""
+while IFS= read -r file; do
+  rel="${file#"$REPO_ROOT"/}"
+  h=$(awk -v rel="$rel" -v guards=" $GUARDS" '
+    { lines[NR] = $0 }
+    /scopeCompat\(/ && !/^[ \t]*(\/\/|\*|\/\*)/ && !/function scopeCompat|import / {
+      marked = 0
+      for (i = NR; i >= NR - 2 && i >= 1; i--) if (lines[i] ~ /SCOPE-COMPAT/) marked = 1
+      if (!marked) printf "%s:%d: scopeCompat call without a SCOPE-COMPAT comment on it or the two lines above\n", rel, NR
+      if (match($0, /scopeCompat\([ \t]*\x27[a-z-]+\x27/)) {
+        g = substr($0, RSTART, RLENGTH); sub(/scopeCompat\([ \t]*\x27/, "", g); sub(/\x27$/, "", g)
+        if (index(guards, " " g " ") == 0) printf "%s:%d: guard %s is not in ScopeGuard (utils/scopeCompat.ts)\n", rel, NR, g
+      } else printf "%s:%d: scopeCompat is called with a guard that is not a literal\n", rel, NR
+    }' "$file")
+  [ -n "$h" ] && COMPAT_BAD="${COMPAT_BAD}${h}"$'\n'
+done < <(find "$REPO_ROOT/apps/backend/src" -name '*.ts' -type f | grep -Ev "$EXCLUDED_RE" | grep -v "utils/scopeCompat.ts")
+if [ -n "$COMPAT_BAD" ]; then
+  failed=1
+  echo -e "${RED}❌ Unreadable boundary guard: a scope token fallback is not marked${RESET}"
+  echo ""
+  echo "$COMPAT_BAD" | sed '/^$/d' | sed 's/^/    /'
+  echo ""
+  echo "  Every fallback for a missing or refused scope token calls scopeCompat with a guard from ScopeGuard and carries"
+  echo "  a SCOPE-COMPAT comment, so all of them are found when tokens are enforced (utils/scopeCompat.ts)."
+  echo ""
 fi
 
 if [ "$failed" -ne 0 ]; then

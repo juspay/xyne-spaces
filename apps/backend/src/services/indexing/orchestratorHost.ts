@@ -36,7 +36,7 @@ import { indexDeleteSkipReason } from '@/bypassAcl/indexDeleteServices';
 import { processIndexJobInWorkspace, setIndexJobStatusInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
 import { documentBuildDeps } from './documentBuild';
 import vespaClient from '@/vespa/client';
-import { runWithJobScope } from '@/services/scopeContext';
+import { adoptedScope, runInJobScope, scopedWorkspace } from '@/queues/jobScopeHooks';
 import { jobScopeToken } from '@/queues/jobScopeHooks';
 import { buildInOrchestrator, buildsInOrchestrator, orchestratorWrites } from './orchestratorClient';
 
@@ -229,12 +229,15 @@ export function startIndexingOrchestrator(): void {
     lanes,
     concurrency: laneConcurrency(),
     logError: logOrchestratorError,
-    // Each job runs in its own workspace, as the Vespa worker's jobs do (processVespaJobInWorkspace): the same
-    // pipeline as `run`, with its reads scoped.
-    // It also runs with the scope token it was queued with, so its calls to other services carry it.
-    runJob: ((_run: () => Promise<unknown>, job: IndexJob) =>
-      runWithJobScope({ token: job.scope, queue: 'orchestrator-lane' }, () =>
-        processIndexJobInWorkspace(job, deps))) as OrchestratorOptions['runJob'],
+    // Each job runs in the workspace of the scope token it was queued with, as a Bull job does: the token is verified
+    // first, its workspace is the one the job's reads are scoped to, and its calls to other services carry it.
+    runJob: ((_run: () => Promise<unknown>, job: IndexJob) => {
+      const at = `${job.jobType} ${job.schema}/${job.docId}`;
+      const scope = adoptedScope('orchestrator-lane', job.scope, at);
+      if (!scope) return processIndexJobInWorkspace(job, deps);
+      const workspaceId = scopedWorkspace(scope, job.workspaceId, at) ?? job.workspaceId;
+      return runInJobScope(scope, () => processIndexJobInWorkspace({ ...job, workspaceId }, deps));
+    }) as OrchestratorOptions['runJob'],
   };
   orchestrator = startOrchestrator(deps, options);
   logStarted(lanes);
