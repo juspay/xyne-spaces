@@ -152,8 +152,8 @@ const SANDBOX_SIGNING_KEYS = [
 
 /**
  * Copies the sandbox keystore settings from the loaded `.env.<variant>` into
- * android/gradle.properties, like withAndroidReleaseSigning does for `LOTUS_RELEASE_*`. A value
- * from the env file replaces the stored one; keys the env file leaves unset are kept.
+ * android/gradle.properties. A value from the env file replaces the stored one; keys the env file
+ * leaves unset are kept.
  */
 function withSandboxSigningProperties(config) {
   return withGradleProperties(config, cfg => {
