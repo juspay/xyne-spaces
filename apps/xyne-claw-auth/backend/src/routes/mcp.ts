@@ -77,7 +77,7 @@ import { spacesBot } from "../surfaces/spaces/client.js";
 import { spacesDbAvailable } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
 import { runAs } from "../acl/principal.js";
-import { agentPrincipal, storedRunPrincipal } from "../acl/identity.js";
+import { activeOrgOfUser, agentPrincipal, storedRunPrincipal } from "../acl/identity.js";
 import { ownSubagent } from "../acl/policies/runtime.js";
 
 const log = createLogger("mcp");
@@ -108,8 +108,7 @@ async function resolveSessionAgentOrgId(userId: string, spacesAppId: string | un
     const agent = await prisma.agent.findUnique({ where: { spacesAppId }, select: { orgId: true } });
     return agent?.orgId;
   }
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
-  return user?.orgId;
+  return activeOrgOfUser(userId);
 }
 
 type SessionAgentToolsContext = {
@@ -1591,6 +1590,10 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
     const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId, req.params.sessionId);
+    if (!sessionAgentOrgId && !isAgentRunUser(userId)) {
+      res.status(403).json({ success: false, error: "This run's person or agent is no longer in the run's org" });
+      return;
+    }
     const sessionAgentTools = await loadSessionAgentToolsContext(userId, agentSlug, spacesAppId, sessionAgentOrgId, req.params.sessionId);
     const { serverType: requestedServerType, tool, params, permission, subagentId, argsWithheld, needsApproval } = req.body as {
       serverType?: string;

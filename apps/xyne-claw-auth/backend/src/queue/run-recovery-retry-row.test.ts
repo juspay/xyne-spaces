@@ -50,6 +50,11 @@ vi.mock("../repositories/index.js", () => ({
   },
 }));
 
+vi.mock("../acl/identity.js", async (original) => ({
+  ...(await original<object>()),
+  userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId: userId === "left-user" ? undefined : orgId }),
+}));
+
 const { agentRunRepository } = await import("../repositories/index.js");
 const { initRunRecoveryWorker, registerRunRecovery } = await import("./run-recovery-worker.js");
 const { readNote, signNote } = await import("../lib/session-note.js");
@@ -121,6 +126,16 @@ describe("a recovery retry of a run that was stopped", () => {
     m.row = { status: "running" }; // only interrupted, then lost
     await retry();
     expect(m.dispatched).toHaveLength(1);
+  });
+});
+
+describe("a recovery job of a person no longer in the run's org", () => {
+  it.each(["dispatch", "watchdog"])("ends the recovery on its %s, starting nothing", async (type) => {
+    const state = stateOf("root-1");
+    keep("root-1", { ...state, dispatchPayload: { ...state.dispatchPayload, userId: "left-user" } });
+    await m.processor!({ data: { type, rootSessionId: "root-1", sessionId: "root-1", reason: "no heartbeat" } });
+    expect(m.dispatched).toEqual([]);
+    expect(stateOf("root-1")).toMatchObject({ status: "exhausted", retryScheduled: false });
   });
 });
 

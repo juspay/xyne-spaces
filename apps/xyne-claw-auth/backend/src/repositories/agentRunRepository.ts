@@ -1234,7 +1234,8 @@ export const agentRunRepository = {
   /**
    * Cross-user run listing for a single agent. Powers the get-agent-runs
    * system tool — lets any agent ask "show me runs of pr-rules-miner this
-   * week" without needing admin permissions. Joins to users for email +
+   * week" without needing admin permissions: the requester's own runs, and
+   * everyone else's that used no personal connection. Joins to users for email +
    * name so the tool result is human-readable.
    *
    * Returns a lightweight projection on purpose — agent reasoning over a
@@ -1245,12 +1246,14 @@ export const agentRunRepository = {
   listByAgentSlug: async (
     slug: string,
     orgId: string,
+    requesterIds: string[],
     opts?: { since?: Date; limit?: number; status?: string },
   ) => {
     const rows = await prisma.agentRun.findMany({
       where: {
         orgId,
         agentSlug: slug,
+        OR: [userIdFilter(requesterIds), { usedUserToken: false }],
         ...(opts?.status ? { status: opts.status } : {}),
         ...(opts?.since ? { startedAt: { gte: opts.since } } : {}),
       },

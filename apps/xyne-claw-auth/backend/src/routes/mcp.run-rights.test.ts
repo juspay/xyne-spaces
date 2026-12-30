@@ -12,13 +12,14 @@ const m = vi.hoisted(() => ({
   readAs: undefined as unknown,
   session: null as Record<string, unknown> | null,
   runRow: null as Record<string, unknown> | null,
+  inOrg: true,
 }));
 
 vi.mock("../logger.js", async (importOriginal) => ({ ...(await importOriginal<object>()), createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../db.js", () => {
   const none = { findUnique: async () => null, findFirst: async () => null, findMany: async () => [] };
   const models: Record<string, object> = {
-    user: { ...none, findUnique: async () => ({ orgId: "org-1" }) },
+    user: { ...none, findUnique: async () => (m.inOrg ? { orgId: "org-1" } : null) },
     agent: {
       ...none,
       findUnique: async ({ where }: { where: { orgId_slug?: { orgId: string } } }) => {
@@ -68,6 +69,7 @@ beforeEach(() => {
   m.agent = agentWith({ tools: { custom: ["webfetch"] } });
   m.session = { triggerSource: "chat" };
   m.runRow = null;
+  m.inOrg = true;
 });
 
 describe("/mcp/call", () => {
@@ -80,6 +82,11 @@ describe("/mcp/call", () => {
     expect((await post("/:sessionId/mcp/call", fetchPage)).status).toBe(403);
     m.agent = null;
     expect((await post("/:sessionId/mcp/call", fetchPage)).status).toBe(403);
+  });
+
+  it("runs nothing once the run's person is no longer in the org, and says why", async () => {
+    m.inOrg = false;
+    expect(await post("/:sessionId/mcp/call", fetchPage)).toMatchObject({ status: 403, body: { error: expect.stringContaining("no longer in the run's org") } });
   });
 
   it("finds the agent of its own run without a Spaces app by the run's row", async () => {

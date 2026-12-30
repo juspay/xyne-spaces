@@ -21,8 +21,8 @@ import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
 import { runToolLimitOf, type RunToolLimit } from "xyne-claw-shared";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
-import { runAs, type Principal } from "../acl/principal.js";
-import { agentPrincipal, userPrincipal } from "../acl/identity.js";
+import { isPersonInOrg, runAs, type Principal } from "../acl/principal.js";
+import { agentPrincipal, userPrincipal, userPrincipalIn } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { runErrorClass } from "../lib/run-error-class.js";
 import { readNote, signNote } from "../lib/session-note.js";
@@ -944,6 +944,11 @@ async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | n
 async function processRecoveryJob(job: Job<RunRecoveryJobData>, token?: string): Promise<void> {
   const state = await loadState(job.data.rootSessionId);
   const principal = state ? await recoveryPrincipal(state) : null;
+  const { userId, orgId } = state?.dispatchPayload ?? {};
+  if (state?.status === "running" && principal && userId && orgId && !isPersonInOrg(principal)) {
+    // Its person has left the org: the run is ended, in the org it was in, and not started again.
+    return runAs(await userPrincipalIn(userId, orgId), () => markExhausted(state, "the run's person is not in its org"));
+  }
   const running: RunningJob = { jobId: job.id };
   await runningJob.run(running, () => (principal ? runAs(principal, () => processRecoveryJobAs(job)) : processRecoveryJobAs(job)));
   running.jobId = undefined;

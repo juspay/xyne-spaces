@@ -1,6 +1,6 @@
 /**
- * The org a principal gets (identity.ts): the person's or agent's own, only while it is ACTIVE. An
- * archived or deleted org gives none, so nothing it owns is reachable.
+ * The org a principal gets (identity.ts): the person's or agent's own, only while it is ACTIVE and,
+ * for a person, while they are a current member. Otherwise none, so nothing it owns is reachable.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +25,7 @@ function orgIs(status: string): void {
   state.tables = {
     Organization: [org],
     User: [{ id: "u1", orgId: "org-1", org }],
+    OrgMember: [{ id: "m1", userId: "u1", orgId: "org-1", leftAt: null }],
     Agent: [{ id: "ag-1", slug: "helper", spacesAppId: "app-1", orgId: "org-1", org }],
     AgentRun: [
       { id: "r1", sessionId: "s-person", userId: "u1", orgId: "org-1", agentSlug: "helper", workspaceId: "ws-1" },
@@ -67,5 +68,41 @@ describe.each(["ARCHIVED", "DELETED"])("an org that is %s", (status) => {
     expect(await runPrincipal(token("agent"))).toMatchObject({ kind: "run", orgId: undefined });
     expect(await storedRunPrincipal("s-person")).toMatchObject({ kind: "run", orgId: undefined });
     expect(await storedRunPrincipal("s-agent")).toBeUndefined();
+  });
+});
+
+describe("a person's membership", () => {
+  const orgsOfU1 = async () => [
+    await activeOrgOfUser("u1"),
+    ...(await Promise.all([userPrincipal("u1", undefined), userPrincipal("u1", "org-1"), runPrincipal(token("u1") as never), storedRunPrincipal("s-person")]))
+      .map((p) => (p as { orgId?: string }).orgId),
+  ];
+  beforeEach(() => orgIs("ACTIVE"));
+
+  it("gives no org once they left, also to a caller that names the org, and gives it back when they rejoin", async () => {
+    const [member] = state.tables["OrgMember"]!;
+    member!["leftAt"] = new Date();
+    state.tables["OrgMember"]!.push({ id: "m9", userId: "u9", orgId: "org-1", leftAt: null }); // someone else still is
+    expect(await orgsOfU1()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    // Their agents keep running as themselves.
+    expect(await runPrincipal(token("agent") as never)).toMatchObject({ orgId: "org-1" });
+    member!["leftAt"] = null;
+    expect(await orgsOfU1()).toEqual(["org-1", "org-1", "org-1", "org-1", "org-1"]);
+  });
+
+  it("gives no org to a person with no membership row, or with one in another org only", async () => {
+    state.tables["OrgMember"] = [];
+    expect(await activeOrgOfUser("u1")).toBeUndefined();
+    state.tables["Organization"]!.push({ id: "org-2", status: "ACTIVE" });
+    state.tables["OrgMember"] = [{ id: "m2", userId: "u1", orgId: "org-2", leftAt: null }];
+    expect(await activeOrgOfUser("u1")).toBeUndefined();
+    expect(await userPrincipal("u1", "org-2")).toMatchObject({ orgId: undefined });
+  });
+
+  it("is their own org's only, for a person in more than one org", async () => {
+    state.tables["Organization"]!.push({ id: "org-2", status: "ACTIVE" });
+    state.tables["OrgMember"]!.push({ id: "m2", userId: "u1", orgId: "org-2", leftAt: null });
+    expect(await userPrincipal("u1", undefined)).toMatchObject({ orgId: "org-1" });
+    expect(await userPrincipal("u1", "org-2")).toMatchObject({ orgId: undefined });
   });
 });

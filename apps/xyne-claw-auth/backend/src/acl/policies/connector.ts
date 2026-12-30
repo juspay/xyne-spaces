@@ -26,6 +26,12 @@ export async function visibleById(p: Principal, id: string): Promise<boolean> {
   return !!server && isVisibleInOrg(server, p.orgId);
 }
 
+/** The connector of this type, unless it is another org's custom one: null, like a type that doesn't exist. */
+export async function serverInOrg(type: string, orgId: string) {
+  const server = await prisma.mcpServer.findUnique({ where: { type }, include: { custom: { select: { orgId: true } } } });
+  return server?.custom && server.custom.orgId !== orgId ? null : server;
+}
+
 /** The custom connector, if it's their org's; else null. */
 async function customOf(p: Principal, id: string) {
   if (!isPersonInOrg(p)) return null;

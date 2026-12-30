@@ -7,6 +7,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ obtain: vi.fn(), upsert: vi.fn(), pinned: vi.fn() }));
 const server = { id: "srv-1", type: "asana", name: "Asana", enabled: true, isOauth: false, custom: null };
+const servers: Record<string, unknown> = {
+  "org2-crm": { ...server, id: "srv-2", type: "org2-crm", custom: { orgId: "org-2", status: "approved" } },
+  "org1-crm": { ...server, id: "srv-3", type: "org1-crm", custom: { orgId: "org-1", status: "pending" } },
+};
 const pass = vi.hoisted(() => (_req: unknown, _res: unknown, next: () => void) => next());
 
 vi.mock("../acl/guard.js", async (original) => ({ ...(await original<object>()), guard: () => pass }));
@@ -30,7 +34,7 @@ vi.mock("../db.js", () => {
       agent: { findUnique: async () => ({ orgId: "org-1" }) },
       subagentDefinition: { findUnique: async () => ({ orgId: "org-1" }) },
       organization: { findUnique: async () => ({ id: "org-1" }) },
-      mcpServer: { findUnique: async () => server },
+      mcpServer: { findUnique: async ({ where }: { where: { type?: string } }) => (where.type === "unknown" ? null : servers[where.type ?? ""] ?? server) },
       userMcpConnection: rows,
       agentMcpConnection: rows,
       subagentMcpConnection: rows,
@@ -62,9 +66,9 @@ const { default: subagentsRouter } = await import("./subagents.js");
 const { adminRouter } = await import("./admin.js");
 
 type Body = Record<string, unknown>;
-function call(router: Router, method: string, url: string, body: Body = {}): Promise<{ status: number; body: Body }> {
+function call(router: Router, method: string, url: string, body: Body = {}, headers: Record<string, string> = {}): Promise<{ status: number; body: Body }> {
   return new Promise((resolve, reject) => {
-    const req = { method, url, originalUrl: url, path: url.split("?")[0], query: Object.fromEntries(new URL(url, "http://x").searchParams), params: {}, body, headers: { "x-user-id": "user-1", "x-org-id": "org-1" } };
+    const req = { method, url, originalUrl: url, path: url.split("?")[0], query: Object.fromEntries(new URL(url, "http://x").searchParams), params: {}, body, headers: { "x-user-id": "user-1", "x-org-id": "org-1", ...headers } };
     const res = { statusCode: 200, setHeader: () => res, status(c: number) { res.statusCode = c; return res; }, json(b: Body) { resolve({ status: res.statusCode, body: b }); return res; } };
     router(req as unknown as Request, res as unknown as Response, (err?: unknown) => reject(err ?? new Error(`no route ${method} ${url}`)));
   });
@@ -123,4 +127,24 @@ describe.each(routes)("$name connection", ({ router, url, ask, save, body, agent
 it.each(routes.slice(0, 3))("lists $name connections without Spaces", async ({ router, url }) => {
   await call(router, "GET", url);
   expect(m.pinned.mock.calls[0]![0]).toMatchObject({ where: { mcpServer: { type: { notIn: ["xyne-spaces", "xyne-spaces-app-tools"] } } } });
+});
+
+describe.each(routes.slice(1, 3))("$name connection to a connector outside the org", ({ router, url }) => {
+  const answers = (type: string) => Promise.all([
+    call(router, "GET", `${url}/intake?mcpServerType=${type}`),
+    call(router, "POST", url, { mcpServerType: type, box }),
+    call(router, "DELETE", `${url}/${type}/default`),
+    ...(router === agentsRouter ? [call(router, "GET", `${url}/${type}/default/health`, {}, { "x-claw-device-signature": "sig" })] : []),
+  ].map((answer) => answer.catch((err: { status?: number; message?: string }) => ({ status: err.status, body: { error: err.message } }))));
+
+  it("answers as for a type that doesn't exist", async () => {
+    const said = JSON.stringify(await answers("org2-crm")).replaceAll("org2-crm", "unknown");
+    expect(JSON.parse(said)).toEqual(await answers("unknown"));
+    expect((await answers("org2-crm")).map((a) => a.status)).toEqual((await answers("org2-crm")).map(() => 404));
+    expect(m.obtain).not.toHaveBeenCalled();
+  });
+
+  it("still opens for the org's own pending connector", async () => {
+    expect((await call(router, "GET", `${url}/intake?mcpServerType=org1-crm`)).status).toBe(200);
+  });
 });
