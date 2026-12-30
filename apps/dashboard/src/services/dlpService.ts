@@ -272,7 +272,8 @@ const postAccessRequest = async (
     const response = await apiInstance.post<AccessRequestAnswer>('/dlp/access-requests', {
       entityType: parsed.originType,
       entityId: parsed.originId,
-      token,
+      // A list of one, the same shape the reveal call sends.
+      tokens: [token],
       ...extra,
     });
     return response.data;
