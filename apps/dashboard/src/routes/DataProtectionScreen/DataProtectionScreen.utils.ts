@@ -55,6 +55,7 @@ const REVOKE_REASONS: Record<string, string> = {
   REMOVED_FROM_WORKSPACE: 'The person left or was deactivated',
   MENTION_REMOVED: 'The mention was removed from the thread',
   GROUP_DELETED: 'The user group was deleted',
+  EXPIRED: 'The end date passed',
 };
 export const revokeReasonLabel = (reason: string | null): string =>
   reason ? (REVOKE_REASONS[reason] ?? reason) : '';
@@ -111,6 +112,27 @@ export const formatDateTime = (value: string): string => {
   return Number.isNaN(date.getTime())
     ? ''
     : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+};
+
+const two = (value: number): string => String(value).padStart(2, '0');
+
+/** Today as a date input's value (`YYYY-MM-DD`), in the viewer's time zone. */
+export const todayAsDay = (now: Date = new Date()): string =>
+  `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+
+/**
+ * A date input's value (`YYYY-MM-DD`) as the end date of an access: the last moment of that day in
+ * the viewer's time zone, as an ISO date-time. Undefined for no date or a date that is not one.
+ */
+export const expiryFromDay = (day: string): string | undefined => {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!parts) {
+    return undefined;
+  }
+  const date = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), 23, 59, 59, 999);
+  return Number.isNaN(date.getTime()) || date.getDate() !== Number(parts[3])
+    ? undefined
+    : date.toISOString();
 };
 
 export const formatAge = (seconds: number): string => {

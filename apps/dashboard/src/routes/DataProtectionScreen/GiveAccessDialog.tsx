@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../components/ui/Button/Button';
 import { Combobox } from '../../components/ui/Combobox/Combobox';
 import { Dialog } from '../../components/ui/Dialog/Dialog';
+import Input from '../../components/ui/Input';
 import {
   Select,
   SelectContent,
@@ -29,9 +30,11 @@ import { matchesUserQuery } from '../../utils/userDisplayName';
 import { SearchUserGroups } from '../../components/ui/SearchUserGroups/SearchUserGroups';
 import {
   SCOPE_LABELS,
+  expiryFromDay,
   pickerInputAction,
   pickerSelectionAfter,
   scopeWarning,
+  todayAsDay,
 } from './DataProtectionScreen.utils';
 import type { DlpNames, NamedOption } from './useDlpNames';
 
@@ -125,7 +128,7 @@ const isPiiType = (value: string): value is DlpGrantPiiType =>
 const SAVE_ERRORS: Record<string, string> = {
   GRANT_EXISTS: 'This access already exists',
   ALREADY_DECIDED: 'Someone already decided this request',
-  OWN_REQUEST: 'You cannot approve your own request',
+  INVALID_EXPIRY: 'The end date must be in the future',
   SUBJECT_NOT_ELIGIBLE: 'This person can no longer be given access',
   SCOPE_DOES_NOT_COVER: 'This scope would not let them see the value they asked for',
 };
@@ -152,6 +155,9 @@ export function GiveAccessDialog({
   const [piiType, setPiiType] = useState<DlpGrantPiiType>(
     request && isPiiType(request.piiType) ? request.piiType : 'ALL',
   );
+  // Optional end date (`YYYY-MM-DD`); empty = until revoked.
+  const [untilDay, setUntilDay] = useState('');
+  const untilId = useId();
   const [saving, setSaving] = useState(false);
   const [userQuery, setUserQuery] = useState('');
   // The people offered: those matching the typed text, at most USER_OPTIONS_SHOWN. The shared
@@ -203,9 +209,15 @@ export function GiveAccessDialog({
 
   const save = async (): Promise<void> => {
     setSaving(true);
+    const expiresAt = expiryFromDay(untilDay);
     try {
       if (request) {
-        await approveDlpAccessRequest(request.id, { scopeType, scopeId: targetId, piiType });
+        await approveDlpAccessRequest(request.id, {
+          scopeType,
+          scopeId: targetId,
+          piiType,
+          ...(expiresAt && { expiresAt }),
+        });
         toast.success('Request approved');
       } else {
         await createDlpGrant({
@@ -214,10 +226,12 @@ export function GiveAccessDialog({
           scopeType,
           scopeId: targetId,
           piiType,
+          ...(expiresAt && { expiresAt }),
         });
         toast.success('Access given');
         setSubjectId('');
         setScopeId('');
+        setUntilDay('');
       }
       onCreated();
       onOpenChange(false);
@@ -371,6 +385,23 @@ export function GiveAccessDialog({
               ))}
             </SelectContent>
           </Select>
+        </div>
+
+        <div className='flex flex-col gap-1.5'>
+          <label htmlFor={untilId} className='text-sm font-medium text-foreground'>
+            Until <span className='font-normal text-muted-foreground'>(optional)</span>
+          </label>
+          <Input
+            id={untilId}
+            type='date'
+            min={todayAsDay()}
+            value={untilDay}
+            onChange={(event): void => setUntilDay(event.target.value)}
+          />
+          <p className='text-xs text-muted-foreground'>
+            The access ends at the end of this day. Leave it empty to keep the access until someone
+            revokes it.
+          </p>
         </div>
 
         <div className='flex justify-end gap-2 pt-1'>
