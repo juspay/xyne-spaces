@@ -61,9 +61,8 @@ function delay(ms: number): Promise<void> {
 }
 
 /**
- * Deliver a terminal result to an external integrator. This intentionally does
- * not know about the internal claw/auth S2S key: x-s2s-key, when present, is
- * exclusively the caller-provided callback secret.
+ * Deliver a terminal result to an external integrator, signed with the secret they
+ * gave for it (api.ts callbackSignature).
  */
 export async function sendExternalResultCallback(
   callback: { url: string; secret?: string },
@@ -105,7 +104,7 @@ export async function sendExternalResultCallback(
       if (!outcome.retryable || isLastAttempt) return "failed";
     } else {
       // api.ts deliberately returns no error detail here — the underlying fetch
-      // error can carry request headers, and those include callbackSecret.
+      // error can carry request headers, and those hold the signature.
       log.warn(`[external-callback] network failure session=${payload.sessionId} attempt=${attempt} retry=${!isLastAttempt}`);
       if (isLastAttempt) return "failed";
     }

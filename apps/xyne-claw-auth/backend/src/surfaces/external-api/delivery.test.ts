@@ -85,7 +85,7 @@ describe("external result delivery", () => {
     vi.unstubAllGlobals();
   });
 
-  it("signs the exact raw body with the caller secret and never sends an internal key", async () => {
+  it("signs the time and the exact raw body with the caller secret, and sends no secret", async () => {
     const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -99,11 +99,12 @@ describe("external result delivery", () => {
     const rawBody = init.body as string;
     const headers = init.headers as Record<string, string>;
     expect(JSON.parse(rawBody)).toEqual({ sessionId: "session-1", status: "completed", result: "done" });
-    expect(headers["x-s2s-key"]).toBe("caller-secret");
-    expect(headers["x-s2s-key"]).not.toBe("internal-claw-auth-key");
+    const timestamp = headers["x-claw-timestamp"]!;
+    expect(Math.abs(Date.now() / 1000 - Number(timestamp))).toBeLessThan(5);
     expect(headers["x-claw-signature"]).toBe(
-      `sha256=${createHmac("sha256", "caller-secret").update(rawBody).digest("hex")}`,
+      `sha256=${createHmac("sha256", "caller-secret").update(`${timestamp}.${rawBody}`).digest("hex")}`,
     );
+    expect(JSON.stringify(init)).not.toMatch(/caller-secret|internal-claw-auth-key|x-s2s-key/);
   });
 
   it("decrypts the stored secret in the result-endpoint adapter before forwarding", async () => {
@@ -120,8 +121,10 @@ describe("external result delivery", () => {
 
     const init = fetchMock.mock.calls[0]![1] as RequestInit;
     const headers = init.headers as Record<string, string>;
-    expect(headers["x-s2s-key"]).toBe("stored-caller-secret");
-    expect(JSON.stringify(init)).not.toContain("internal-claw-auth-key");
+    expect(headers["x-claw-signature"]).toBe(
+      `sha256=${createHmac("sha256", "stored-caller-secret").update(`${headers["x-claw-timestamp"]}.${init.body as string}`).digest("hex")}`,
+    );
+    expect(JSON.stringify(init)).not.toMatch(/stored-caller-secret|internal-claw-auth-key/);
   });
 
   it("retries a 500 once and then succeeds", async () => {
