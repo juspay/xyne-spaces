@@ -110,6 +110,21 @@ describe("Spaces reads stay in the room", () => {
     expect((await call("spaces-tickets", { ticketId: "T-1" })).allow).toBe(false);
   });
 
+  it("passes a ticket call on with the one checked id, or none", async () => {
+    scopes.set("ticket:T-2", { channelId: ROOM, workspaceId: "w1", isPublic: false });
+    expect(await call("spaces-tickets", { ticketId: " ", xyneId: "T-2" })).toEqual({ allow: true, params: { ticketId: "T-2" } });
+    expect(await call("spaces-tickets", { ticketId: "", xyneId: null, status: "TODO" })).toEqual({ allow: true, params: { status: "TODO", channelId: ROOM } });
+    expect((await call("spaces-tickets", { ticketId: ["T-1"] })).allow).toBe(false);
+    expect((await call("spaces-tickets", { ticketId: "T-2", xyneId: ["T-1"] })).allow).toBe(false);
+  });
+
+  it("lists a ticket's attachments only for a ticket of the room or a public channel", async () => {
+    scopes.set("ticket:T-2", { channelId: ROOM, workspaceId: "w1", isPublic: false });
+    const list = (entityId?: unknown) => call("spaces-thread-attachments", { conversationId: "in-room", ...(entityId === undefined ? {} : { entityId }) });
+    for (const id of [undefined, "", "T-2"]) expect((await list(id)).allow, String(id)).toBe(true);
+    for (const id of ["T-1", "unknown", ["T-1"]]) expect((await list(id)).allow, String(id)).toBe(false);
+  });
+
   it("refuses Spaces tools that read beyond what they name", async () => {
     expect((await call("spaces-canvases", { search: "payouts" })).allow).toBe(false);
     expect((await call("spaces-my-items")).allow).toBe(false);

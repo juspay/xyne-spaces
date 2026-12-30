@@ -549,6 +549,16 @@ const runAgentSlug = (req: Request): string => {
   return typeof slug === "string" && slug ? slug : "assistant";
 };
 
+/** The turn's own settings, taken from the body; the rest is the stored agent's. */
+const TURN_CONFIG_KEYS = [
+  "webSearchEnabled", "deepResearchEnabled", "answerScope", "answerContext",
+  "SPACES_CONVERSATION_ID", "SPACES_CANVAS_ID", "SPACES_CANVAS_VIEW_ACCESS_ID",
+];
+function turnConfig(sent: unknown): Record<string, unknown> {
+  if (!sent || typeof sent !== "object" || Array.isArray(sent)) return {};
+  return Object.fromEntries(Object.entries(sent).filter(([key]) => TURN_CONFIG_KEYS.includes(key)));
+}
+
 // A person's own turn only: Spaces calls with the user's delegation token (clawAgentService.ts),
 // so no service caller names a user here.
 publicRouter.post(
@@ -596,8 +606,6 @@ publicRouter.post(
       attachedContext,
       attachments: sentAttachments,
       contextFiles,
-      providerConfigs,
-      subagentProviders,
       researchContext,
       webSearchEnabled,
       /** Per-message provider fast mode (Spaces composer ⚡ toggle). Overrides
@@ -913,7 +921,7 @@ publicRouter.post(
       personalDispatch?.providerConfigs ??
       (resolvedProviders && Object.keys(resolvedProviders.providerConfigs).length > 0
         ? resolvedProviders.providerConfigs
-        : (providerConfigs as Record<string, unknown> | undefined));
+        : undefined);
     const resolvedProviderOrder =
       personalDispatch?.providerOrder ??
       (resolvedProviders && resolvedProviders.providerOrder.length > 0
@@ -1507,17 +1515,8 @@ publicRouter.post(
     const aiScreenInstructions = withAiScreenPresentationInstructions(
       typeof additionalInstructions === "string" ? additionalInstructions : undefined,
     );
-    const incomingAgentConfig = agentConfig && typeof agentConfig === "object" && !Array.isArray(agentConfig)
-      ? agentConfig as Record<string, unknown>
-      : {};
-    const {
-      sdlcRepository: _untrustedSdlcRepository,
-      sdlcContext: _untrustedSdlcContext,
-      requireSdlcRepository: _untrustedSdlcRequirement,
-      ...safeIncomingAgentConfig
-    } = incomingAgentConfig;
     const enrichedAgentConfig: Record<string, unknown> = {
-      ...safeIncomingAgentConfig,
+      ...turnConfig(agentConfig),
       ...(sdlcContext ? { sdlcContext } : {}),
       followUpConversationHistory: buildFollowUpConversationHistory(
         existingMessageRows.map((message) => ({
@@ -1641,7 +1640,6 @@ publicRouter.post(
       contextFiles,
       ...(resolvedProviderConfigs && Object.keys(resolvedProviderConfigs).length > 0 ? { providerConfigs: resolvedProviderConfigs } : {}),
       ...(resolvedProviderOrder ? { providerOrder: resolvedProviderOrder } : {}),
-      subagentProviders,
       researchContext,
       webSearchEnabled,
       agentConfig: withAiScreenPresentationTools(

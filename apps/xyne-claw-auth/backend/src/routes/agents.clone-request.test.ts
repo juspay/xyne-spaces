@@ -55,11 +55,12 @@ for (const path of [
 vi.doMock("../lib/data-plane.js", () => m.stub({ storeText: m.store }));
 vi.doMock("../lib/audit.js", () => m.stub({ writeAuditLog: m.audit }));
 
+const updateMany = vi.fn(async () => ({ count: 1 }));
 const upsert = vi.fn(async ({ create }: { create: Record<string, unknown> }) => create);
 vi.doMock("../db.js", () => ({
   prisma: {
     agent: { findUnique: async () => ({ id: "callee", ownerUserId: "user-a" }) },
-    agentDelegationGrant: { findUnique: async () => ({ status: "pending" }), upsert },
+    agentDelegationGrant: { findUnique: async () => null, upsert, updateMany },
   },
 }));
 
@@ -121,5 +122,23 @@ describe("delegation grant approval", () => {
     await runAs(person(userId, [...ids]), () => post(req as never, res as never, vi.fn()));
     expect(res.status).toHaveBeenCalledWith(201);
     expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ status }) }));
+  });
+});
+
+describe("delegation request decision", () => {
+  it.each([
+    ["the owner, under any of their ids", ["user-a", "spaces-alias-a"], "spaces-alias-a", true, 200],
+    ["an admin who isn't the owner, approving", ["admin"], "user-a", true, 403],
+    ["an admin who isn't the owner, declining", ["admin"], "user-a", false, 200],
+    ["an admin, for an agent with no owner", ["admin"], null, true, 200],
+  ] as const)("%s", async (_who, ids, ownerUserId, approve, status) => {
+    updateMany.mockClear();
+    const route = agentsRouter.stack.find((layer) => layer.route?.path === "/:slug/delegation-requests/:grantId/decision");
+    const decide = route!.route!.stack.at(-1)!.handle;
+    const req = { agentContext: { agent: { ...m.agent, ownerUserId } }, headers: { "x-user-id": ids[0] }, params: { grantId: "g1" }, body: { approve } };
+    const res = { statusCode: 200, status(code: number) { this.statusCode = code; return this; }, json: vi.fn() };
+    await runAs(person(ids[0], [...ids]), () => decide(req as never, res as never, vi.fn()));
+    expect(res.statusCode).toBe(status);
+    expect(updateMany).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
   });
 });
