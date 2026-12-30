@@ -174,10 +174,23 @@ export function isStorageCiphertext(value: unknown): value is string {
  */
 export function storedOf(value: unknown): string | null {
   if (value instanceof UnreadableString) {
-    const inner = openForEncryptionService(value);
+    const inner = innerOf(value);
     return isStorageCiphertext(inner) ? inner : null;
   }
   return isStorageCiphertext(value) ? value : null;
+}
+
+const innerOf = (value: UnreadableString): string => openForEncryptionService(value);
+
+/**
+ * An agent's text as a run's saved data holds it: storage ciphertext, or with encryption off the
+ * text itself. Throws for anything else, so readable text is never saved while encryption is on.
+ */
+export function savedTextOf(value: UnreadableString): string {
+  const inner = innerOf(value);
+  if (inner !== '' && workflowTransitRequired() && !isStorageCiphertext(inner))
+    throw new WorkflowTransitError("an agent's result must be stored ciphertext");
+  return inner;
 }
 
 /**

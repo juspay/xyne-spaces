@@ -45,6 +45,7 @@ import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
 import { authenticateClawService, authenticateService } from '@/claw/serviceAuth';
 import { typedRouteGuestCallWorkspace, typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
+import { clawTransitLane } from '@/claw/agentApps';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
 import { recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
@@ -197,6 +198,9 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   `x-service-assertion`, bound to the request's method and path (authenticateClawService,
  *   claw/serviceAuth.ts; 401 `{ error: 'Unauthorized' }`, 503 `{ error: 'Service unavailable' }`
  *   when the replay check cannot run). Sets req.clawService, no user.
+ * - `claw-result`: claw-auth, as `claw-service`, bringing a run's result that Claw's data plane
+ *   encrypted on its lane (clawResultLane). No user: the route's access check finds the run and
+ *   names its workspace.
  * - `guest`: someone without an account (the call lobby's guests), through the ingress transit
  *   proxy, which encrypts their requests and decrypts their answers as it does for bots
  *   (guestGatewayCaller). No user: the route checks the guest itself (lobby cookie).
@@ -224,6 +228,20 @@ function guestGatewayCaller(req: Request, _res: Response, next: NextFunction): v
   next();
 }
 
+/**
+ * The lane of a `claw-result` call: Claw's data plane encrypted its fields. Without one the call is
+ * refused while encryption is on.
+ */
+function clawResultLane(req: Request, res: Response, next: NextFunction): void {
+  const lane = clawTransitLane(req);
+  if (lane) req.proxyClient = lane;
+  else if (config.enc.enableDbEncryption) {
+    res.status(400).json({ error: 'Bad request', code: 'CLAW_LANE_REQUIRED' });
+    return;
+  }
+  next();
+}
+
 /** The `session` routes claw-auth may also call for a signed-in user (the spec's clawSessionRoutes). */
 const CLAW_SESSION_ROUTES: ReadonlySet<AnyRouteContract> = new Set<AnyRouteContract>(clawSessionRoutes);
 /** Their login: the session cookie, or claw-auth's assertion with the user's Claw session token. */
@@ -239,6 +257,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
+  'claw-result': [authenticateClawService as RequestHandler, clawResultLane],
   'claw-session': [authenticateClawService as RequestHandler, authMiddleware.authenticateClawSession as RequestHandler],
   guest: [guestGatewayCaller],
   public: [] };
@@ -263,6 +282,7 @@ const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
   'sam-service': 'none',
   'ysweet-token': 'none',
   'claw-service': 'none',
+  'claw-result': 'none',
 };
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */
@@ -963,7 +983,7 @@ const defOf = (schema: unknown): ZodDef | undefined => (schema as { _zod?: { def
  * and the manifest keeps their rules (skipTransform ones too) under `apps`.
  */
 function manifestTagOf(auth: MountAuth): 'apps' | 'claw' | 'default' {
-  if (auth === 'claw-user') return 'claw';
+  if (auth === 'claw-user' || auth === 'claw-result') return 'claw';
   return viaTransitProxy(auth) ? 'apps' : 'default';
 }
 
@@ -1083,7 +1103,7 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
   const encryption = encryptionContractOf(contract);
   return encryptedRoute(encryption, {
     operation: name,
-    resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
+    resolveWorkspaceId: auth === 'guest' || auth === 'claw-result' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
     serviceLogin: serviceLogin(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),

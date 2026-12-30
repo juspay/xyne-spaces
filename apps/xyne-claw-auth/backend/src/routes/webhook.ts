@@ -141,6 +141,7 @@ import {
   clearPlanLastTodos,
 } from "../lib/session-context.js";
 import { emitAgentWorkingSignal } from "../surfaces/spaces/client.js";
+import { postSpacesResult, spacesResultRoute } from "../lib/spaces-result.js";
 import { emitAgentProgressDone, emitAgentProgressWorking } from "../surfaces/spaces/agent-progress.js";
 import { isProactivityRun } from "../agent-proactivity/tool-policy.js";
 import { systemNote } from "../lib/notice-format.js";
@@ -1937,7 +1938,7 @@ class QueuedApprovalAsked extends Error {}
 /** Queued automations that will never run: tell their callers, which wait for a result. */
 export async function failQueuedAutomations(messages: readonly QueuedMessage[], error: string): Promise<void> {
   for (const m of messages) {
-    if (m.resultForwardUrl) await forwardResult(m.resultForwardUrl, { status: "failed", error }, "");
+    if (m.resultForwardUrl) await forwardResult(m.resultForwardUrl, { status: "failed", error }, "", m.orgId ? { agent: { slug: m.agentSlug, orgId: m.orgId } } : {});
   }
 }
 
@@ -2237,7 +2238,7 @@ setAutomationRunDispatcher(async (run) => {
   if (typeof callbackSecretEnc === "string") {
     await sendStoredExternalResultCallback({ url: callbackUrl, encryptedSecret: callbackSecretEnc }, { sessionId: run.sessionId, status: "failed", result: "", error });
   } else {
-    await forwardResult(callbackUrl, { sessionId: run.sessionId, status: "failed", error }, "");
+    await forwardResult(callbackUrl, { sessionId: run.sessionId, status: "failed", error }, "", run.orgId ? { agent: { slug: run.agentSlug, orgId: run.orgId } } : {});
   }
 });
 
@@ -2859,6 +2860,8 @@ export async function forwardResult(
     toolsUsed?: string[];
   },
   result: string,
+  /** `stored`: the answer in markers, for a route that takes it encrypted; `agent`: whose run it is, when no run row says so. */
+  { stored, agent }: { stored?: string | undefined; agent?: { slug: string; orgId: string } | undefined } = {},
 ): Promise<void> {
   // The Spaces automation RUN_AGENT executor (backend/src/automations/steps/
   // run-agent.step.ts) reads the forwarded `result` field, runs JSON.parse on it
@@ -2900,6 +2903,17 @@ export async function forwardResult(
   };
   if (!forwardToInternal && !isAllowedExternalCallbackUrl(url)) {
     forwardFailure("refused_origin", "target origin is neither internal nor an allowed external callback — result DROPPED");
+    return;
+  }
+  const encryptedRoute = spacesResultRoute(url);
+  if (encryptedRoute) {
+    try {
+      const { sessionId, status, error, toolsUsed, attachments } = payload;
+      const res = await postSpacesResult(encryptedRoute, { sessionId, status, error, toolsUsed, result: stored ?? result, files: attachments?.length ?? 0 }, agent);
+      if (!res.ok) forwardFailure(`http_${res.status}`, "delivery rejected by Spaces");
+    } catch (err) {
+      forwardFailure("not_sent", errMsg(err));
+    }
     return;
   }
   const files = await openFiles(payload.attachments, forwardToInternal && !isOwnUrl(url) ? MAX_CALLBACK_BYTES : MAX_OPENED_BYTES);
@@ -3947,7 +3961,10 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     if (payload.emptyReason === "provider_capacity" && !forwardText.trim()) {
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
-    await forwardResult(ctx.resultForwardUrl, payload, forwardText);
+    const storedText = stored.pendingResponses?.length
+      ? stored.pendingResponses.map((pr) => pr.message).join("\n\n")
+      : stripWorkingNote(stored.result ?? "");
+    await forwardResult(ctx.resultForwardUrl, payload, forwardText, { stored: storedText });
     if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
     return;
   }

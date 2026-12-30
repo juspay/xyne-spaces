@@ -6,6 +6,8 @@ import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
 import { resumeWorkflowClawCallback } from '@/bypassAcl/workflowOperations';
 import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
+import type { UnreadableString } from '@xyne/spec';
+import { savedTextOf } from '@/workflowsV2/encryption/workflowTransit';
 import { workflowAgentRuns } from './agent-runs';
 
 /**
@@ -34,8 +36,9 @@ import { workflowAgentRuns } from './agent-runs';
  */
 export async function handleWorkflowClawCallback(
   params: { executionId: string },
-  query: { runId?: string; nodePath?: unknown; attempt?: unknown; turn?: unknown; workspaceId?: string; userId?: string },
-  body: unknown,
+  query: { runId?: string; nodePath?: unknown; attempt?: unknown; turn?: unknown; userId?: string },
+  body: WorkflowAgentResult,
+  workspaceId: string,
 ): Promise<{ success: true; ignored?: string }> {
   const { executionId } = params;
   const { runId } = query;
@@ -43,7 +46,7 @@ export async function handleWorkflowClawCallback(
   const attempt = Number(query.attempt);
   // Which turn of a step's conversation this answers, when the step keeps one.
   const turn = typeof query.turn === 'string' ? Number(query.turn) : undefined;
-  const payload = (body ?? {}) as Record<string, unknown>;
+  const payload = savedResult(body);
 
   if (!nodePath || !Number.isInteger(attempt)) {
     throw new ContractError(400, { success: false, error: 'missing nodePath or attempt' });
@@ -60,9 +63,9 @@ export async function handleWorkflowClawCallback(
     // Resolve which tenant to become BEFORE opening a scope. `db` scopes every
     // read to the ambient workspace, and a callback arrives with nothing but an
     // id — the same ordering constraint the worker has.
-    const execution = await findExecution(executionId, query.workspaceId, query.userId);
+    const execution = await findExecution(executionId, workspaceId, query.userId);
 
-    if (!execution) {
+    if (!execution || execution.workspaceId !== workspaceId) {
       // Not ours, or deleted mid-run. Both are legitimate; 404 so claw stops
       // retrying against a run that no longer exists.
       logger.info(
@@ -87,6 +90,40 @@ export async function handleWorkflowClawCallback(
     );
     throw new ContractError(500, { success: false, error: 'failed to resume execution' });
   }
+}
+
+/** The callback's body (spec `clawRunResult`): its texts encrypted for the run's workspace. */
+export type WorkflowAgentResult = {
+  status?: string;
+  result?: UnreadableString;
+  resultJson?: Record<string, unknown>;
+  error?: UnreadableString;
+};
+
+/** The result as the run's saved data holds it. */
+function savedResult({ status, result, resultJson, error }: WorkflowAgentResult): Record<string, unknown> {
+  return {
+    ...(status !== undefined ? { status } : {}),
+    ...(resultJson ? { result: resultJson } : result ? { result: savedTextOf(result) } : {}),
+    ...(error ? { error: savedTextOf(error) } : {}),
+  };
+}
+
+/**
+ * The workspace of the run this callback answers, recorded when it was dispatched: its texts are
+ * stored under that workspace's key. 410 for a run that isn't waiting (answered already, too old, or unknown).
+ */
+export async function waitingWorkflowRun(input: { params: unknown; query: unknown }): Promise<{ workspaceId: string }> {
+  // Both checked against the route's contract before this runs.
+  const params = input.params as { executionId: string };
+  const query = input.query as { runId?: string; nodePath?: unknown };
+  const nodePath = typeof query.nodePath === 'string' ? query.nodePath : '';
+  const workspaceId = query.runId && nodePath ? await workflowAgentRuns.workspaceOf(query.runId, params.executionId, nodePath) : null;
+  if (!workspaceId) {
+    logger.warn(`[workflows] claw-callback refused: not a run waiting for execution=${params.executionId} hasRunId=${String(!!query.runId)}`);
+    throw new ContractError(410, { success: false, error: 'not a waiting run' });
+  }
+  return { workspaceId };
 }
 
 /**

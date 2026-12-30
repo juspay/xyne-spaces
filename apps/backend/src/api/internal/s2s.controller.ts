@@ -5,7 +5,7 @@ import { ContractError, controller } from '@/framework/api';
 import { getEncryptionProvider } from '@/services/encryption';
 // import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService'; (disabled callback)
 import { logger } from '@/utils/logger';
-// import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback'; (disabled callback)
+import { handleWorkflowClawCallback, waitingWorkflowRun } from '@/workflowsV2/agents/callback';
 import { clawService, clawSignedBody } from './clawService';
 import {
   checkConversationAccessForNamedUser,
@@ -95,11 +95,12 @@ export const internalConversationAccess = controller(api.internal.conversationAc
 //   handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId }, body),
 // );
 
-// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
-// /** POST /internal/workflows-v2/claw-callback/:executionId?runId=&nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
-// export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, clawOptions, async ({ params, query, body }) =>
-//   handleWorkflowClawCallback(params, query, body),
-// );
+/** POST /internal/workflows-v2/claw-callback/:executionId?runId=&nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
+export const internalWorkflowClawCallback = controller(
+  api.internal.workflowClawCallback,
+  { checks: { run: waitingWorkflowRun } },
+  async ({ params, query, body, access }) => handleWorkflowClawCallback(params, query, body, access.run.workspaceId),
+);
 
 // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
 // /** POST /internal/call-ai/claw-callback/:runKey: Claw's terminal result for a call AI run. */

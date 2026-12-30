@@ -30,6 +30,18 @@ export function dispatchedClawRuns(keyPrefix: string) {
       await save(runId, target);
       return runId;
     },
+    /** `register`, with the workspace the run belongs to (`workspaceOf`). */
+    async registerIn(workspaceId: string, ...target: string[]): Promise<string> {
+      const runId = randomUUID();
+      await redisService.set(`${key(runId)}:workspace`, workspaceId, RUN_TTL_SECONDS);
+      await save(runId, target);
+      return runId;
+    },
+    /** The workspace recorded for a run that waits for this target's result; null for any other. */
+    async workspaceOf(runId: string, ...target: string[]): Promise<string | null> {
+      if ((await redisService.get(key(runId))) !== JSON.stringify(target)) return null;
+      return redisService.get(`${key(runId)}:workspace`);
+    },
     /** Whether this run was dispatched for this target and has no result yet. */
     async isPending(runId: string, ...target: string[]): Promise<boolean> {
       return (await redisService.get(key(runId))) === JSON.stringify(target);

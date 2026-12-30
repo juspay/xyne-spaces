@@ -973,6 +973,34 @@ export async function spacesBotCall(input: {
   return call("/v1/spaces/bot", body, SpacesBotReply, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken }, input.timeoutMs ?? SPACES_BOT_TIMEOUT_MS);
 }
 
+const SpacesResultReply = z.object({ body: z.record(z.string(), z.unknown()) });
+
+/**
+ * A run's result as its Spaces route takes it (POST /v1/spaces/result): the data plane fills the
+ * body's markers from `runId`, encrypts its texts by `manifest` and answers the body to post there.
+ * `json`: the step asked for a JSON answer.
+ */
+export async function sealSpacesResult(input: {
+  agent: { id: string; orgId: string };
+  workspace: string;
+  path: string;
+  manifest: string;
+  body: Record<string, unknown>;
+  runId?: string | undefined;
+  json: boolean;
+}): Promise<Record<string, unknown>> {
+  const { agent, runId, ...rest } = input;
+  const scopeToken = mintEncryptionScopeToken({
+    sessionId: `spaces-result-${randomUUID()}`,
+    orgId: agent.orgId,
+    userId: "agent",
+    agentId: agent.id,
+    ops: runId ? ["encrypt", "decrypt"] : ["encrypt"],
+    ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS,
+  });
+  return (await call("/v1/spaces/result", { ...rest, ...(runId ? { runId } : {}) }, SpacesResultReply, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken }, SPACES_BOT_TIMEOUT_MS)).body;
+}
+
 const ToolDescriptorShape = z.object({
   name: z.string(),
   description: z.string().catch(""),

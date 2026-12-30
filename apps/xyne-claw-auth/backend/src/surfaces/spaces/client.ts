@@ -137,9 +137,21 @@ async function clawManifest(fresh = false): Promise<string> {
   return token;
 }
 
+/** `send` with the manifest; once more with a fresh one when the data plane or Spaces says it is stale. */
+export async function withClawManifest<T>(send: (manifest: string) => Promise<T>): Promise<T> {
+  try {
+    return await send(await clawManifest());
+  } catch (err) {
+    // Stale, no longer opening (a lane key rotated) or cached before this route had a rule.
+    const refetch = err instanceof DataPlaneError && ((err.status === 409 && err.reason === "stale-manifest") || err.reason === "manifest-unavailable" || err.reason === "manifest-has-no-rule");
+    if (!refetch) throw err;
+    return send(await clawManifest(true));
+  }
+}
+
 async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, markers: boolean): Promise<BotFacts> {
   const body = Object.fromEntries(Object.entries(input.body).filter(([k, v]) => !TOKEN_FIELDS.has(k) && v !== undefined));
-  const send = async (fresh: boolean) =>
+  const reply = await withClawManifest(async (manifest) =>
     spacesBotCall({
       agentId: bot.clawAgentId,
       // Asked for each time: a large upload can outlive most of a token's minutes.
@@ -148,19 +160,10 @@ async function planeBotCall(route: BotRoute, input: BotInput, bot: BotRef, marke
       body,
       files: input.files?.map(planeFile),
       runId: input.runId ?? undefined,
-      manifest: await clawManifest(fresh),
+      manifest,
       markers,
       ...(input.files?.some((f) => f.file) ? { timeoutMs: SPACES_FILE_TIMEOUT_MS } : input.quick ? { timeoutMs: QUICK_TIMEOUT_MS } : {}),
-    });
-  let reply;
-  try {
-    reply = await send(false);
-  } catch (err) {
-    // Stale, no longer opening (a lane key rotated) or cached before this route had a rule: fetch the manifest again, once.
-    const refetch = err instanceof DataPlaneError && ((err.status === 409 && err.reason === "stale-manifest") || err.reason === "manifest-unavailable" || err.reason === "manifest-has-no-rule");
-    if (!refetch) throw err;
-    reply = await send(true);
-  }
+    }));
   if (reply.status >= 200 && reply.status < 300) return (reply.facts ?? {}) as BotFacts;
   // Only Spaces' code comes back, never its message (it can echo input).
   if (reply.error?.flowSchemaRejected) throw new SpacesApiError(reply.status, `Spaces app API ${reply.status}: Invalid flowJSON`);
