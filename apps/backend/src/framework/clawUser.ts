@@ -4,6 +4,7 @@ import { UserStatus } from '@xyne/shared';
 import { loadTokenUserAndOrgMemberData } from '@/bypassAcl/requestAuthServices';
 import { config } from '@/config/env';
 import { openedClawDoor } from '@/middleware/encryptedRoute';
+import { authSessionService } from '@/services/authSessionService';
 import { clawUserTokenClaims } from '@/services/clawUserToken';
 import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { logger } from '@/utils/logger';
@@ -108,7 +109,13 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
         orgRole: orgMember.role,
         memberId: claims.memberId,
         authProvider: user.authProvider,
+        // An agent run started from this call ends with the same login.
+        ...(claims.sid ? { sid: claims.sid } : {}),
       };
+      // Asked of the database, as the user just set: the Redis logout mark expires long before this token.
+      if (claims.sid && !(await authSessionService.findActiveById(claims.sid, claims.memberId))) {
+        return refuse(res, 'session logged out', req);
+      }
       // The Claw key that opened the door: the call's later encryption steps (and its answer) name it.
       req.proxyClient = { role: 'claw', version: opened.version };
       next();

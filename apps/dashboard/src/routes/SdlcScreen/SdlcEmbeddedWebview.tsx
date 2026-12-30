@@ -88,7 +88,7 @@ export function SdlcEmbeddedWebview(): ReactElement | null {
       ),
     [shownView],
   );
-  // Another tab shown: Xyne AI, waiting for the browser, looks again.
+  // Another tab shown: what follows the shown page looks again.
   const shownKey = pages.find(page => page.visible && !page.parked)?.key ?? null;
   useEffect(() => sdlcWebviewChanged(), [shownKey]);
 

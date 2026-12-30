@@ -60,7 +60,9 @@ export function mapStoredPaths(paths: StoredPaths, column: string, value: unknow
  * A rule by key name, for JSON with no fixed shape (a workflow run's data: any step's input and
  * output, a trigger's payload). A text stays plaintext when the key it is under is listed, at any
  * depth; an array's items are under the array's key. Every other text is encrypted, and so is all
- * text below a `sealedUnder` key (a payload from outside, whose keys mean nothing here).
+ * text below a `sealedUnder` key (a payload from outside, whose keys mean nothing here). Keys are
+ * never encrypted one by one, so below a `sealedUnder` key an object with a key that is not a name
+ * (`isNameKey`: an email, a sentence, an id used as a key) is encrypted whole, as one text.
  */
 export type StoredJsonKeyRule = {
   readonly plainKeys: ReadonlySet<string>;
@@ -74,6 +76,16 @@ export type StoredJsonKeyRule = {
    */
   readonly plainKeysUnder?: ReadonlyMap<string, ReadonlySet<string>>;
 };
+
+/**
+ * Whether `key` is a name a program gave (`status`, `ticket_id`, `content-type`): a letter, `_` or
+ * `$`, then letters, digits, `_`, `$` or `-`, at most 64 in all. Anything else may be what someone
+ * wrote, or an id, used as a key. The encryption service and the transit gateway keep the same rule:
+ * change it there too.
+ */
+export function isNameKey(key: string): boolean {
+  return /^[A-Za-z_$][A-Za-z0-9_$-]{0,63}$/.test(key);
+}
 
 /** Whether `key`, in an object at `path`, is plaintext by the rule's `plainKeysUnder`. */
 function isPlainKeyAt(rule: StoredJsonKeyRule, path: string, key: string): boolean {
@@ -92,28 +104,45 @@ function isPlainKey(rule: StoredJsonKeyRule, key: string): boolean {
 /**
  * `value` (parsed JSON) with `fn` applied to each text `rule` does not leave plaintext, in document
  * order. What changed is copied, the input is untouched, and an unchanged value is returned as it is.
+ * An object below a `sealedUnder` key with a key that is not a name is given to `fn` whole, as
+ * `wholeText` writes it (JSON by default), with no key.
  */
-export function mapUnreadableTextByKey(rule: StoredJsonKeyRule, value: unknown, fn: (text: string, key: string | undefined) => unknown): unknown {
-  return visitByKey(value, undefined, '', false, rule, fn);
+export function mapUnreadableTextByKey(
+  rule: StoredJsonKeyRule,
+  value: unknown,
+  fn: (text: string, key: string | undefined) => unknown,
+  wholeText: (object: Record<string, unknown>) => string = (object) => JSON.stringify(object),
+): unknown {
+  return visitByKey(value, undefined, '', false, rule, fn, wholeText);
 }
 
 /** `path`: the keys the value sits under, joined with dots (an array adds nothing). */
-function visitByKey(value: unknown, key: string | undefined, path: string, sealed: boolean, rule: StoredJsonKeyRule, fn: (text: string, key: string | undefined) => unknown): unknown {
+function visitByKey(
+  value: unknown,
+  key: string | undefined,
+  path: string,
+  sealed: boolean,
+  rule: StoredJsonKeyRule,
+  fn: (text: string, key: string | undefined) => unknown,
+  wholeText: (object: Record<string, unknown>) => string,
+): unknown {
   if (typeof value === 'string') return !sealed && key !== undefined && isPlainKey(rule, key) ? value : fn(value, sealed ? undefined : key);
   if (Array.isArray(value)) {
     let out: unknown[] | undefined;
     value.forEach((item, index) => {
-      const mapped = visitByKey(item, key, path, sealed, rule, fn);
+      const mapped = visitByKey(item, key, path, sealed, rule, fn, wholeText);
       if (mapped !== item) (out ??= [...value])[index] = mapped;
     });
     return out ?? value;
   }
   if (!isPlainObject(value)) return value;
+  // Keys are not encrypted one by one: an outside object keyed by what someone wrote is one text.
+  if (sealed && Object.keys(value).some((name) => !isNameKey(name))) return fn(wholeText(value), undefined);
   let out: Record<string, unknown> | undefined;
   for (const [name, item] of Object.entries(value)) {
     // A text this object's place makes plaintext is left as it is; an object or array under the key is not.
     if (typeof item === 'string' && !sealed && isPlainKeyAt(rule, path, name)) continue;
-    const mapped = visitByKey(item, name, path ? `${path}.${name}` : name, sealed || rule.sealedUnder.has(name), rule, fn);
+    const mapped = visitByKey(item, name, path ? `${path}.${name}` : name, sealed || rule.sealedUnder.has(name), rule, fn, wholeText);
     if (mapped !== item) Object.defineProperty((out ??= { ...value }), name, { value: mapped, enumerable: true, configurable: true, writable: true });
   }
   return out ?? value;

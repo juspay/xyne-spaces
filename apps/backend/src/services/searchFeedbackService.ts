@@ -3,8 +3,9 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { CacConfigService } from '@/services/cacConfigService';
 import { UserRepository } from '@/database/repositories/users';
-import { sanitizeForLog } from '@/git-providers/github/apis';
+import { sanitizeForLog } from '@/utils/sanitizeForLog';
 import { processSlackIncoming } from '@/bypassAcl/appServices';
+import { runWithScopeParent } from '@/services/scopeContext';
 import type { WebhookContext } from '@/apps/controllers/incomingWebhookController';
 import {
   buildSearchFeedbackText,
@@ -190,7 +191,9 @@ export class SearchFeedbackService {
         return { send: (): void => undefined };
       },
     };
-    await processSlackIncoming(context as WebhookContext, res as unknown as Response);
+    // Posted in the feedback channel's workspace, not the request's: the post is for that channel.
+    await runWithScopeParent({ kind: 'channel', id: context.channelId }, () =>
+      processSlackIncoming(context as WebhookContext, res as unknown as Response));
 
     if (status !== 200) {
       logger.error('[SearchFeedback] Feedback post was rejected', {

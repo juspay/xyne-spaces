@@ -12,9 +12,13 @@
  *
  * For non-HTTP entry points (workers, cron, sockets) with no `req`, open a scope
  * through bypassAcl/base.ts (inWorkspace, asService, asSystem).
+ *
+ * Inside a Bull job, every scope opened here must be for the job's own workspace (its token's `wid`,
+ * tenant/jobWorkspace.ts), unless it is opened inside an asSystem block.
  */
 import { AsyncLocalStorage } from 'async_hooks';
 import type { Request, Response, NextFunction } from 'express';
+import { currentJobWorkspace, JobWorkspaceError } from './jobWorkspace';
 
 /**
  * Who is asking. Exactly one per context, ordered by privilege.
@@ -59,10 +63,28 @@ export type TenantCtx = {
 export const SYSTEM_USER_ID = 'system';
 export const SYSTEM_WORKSPACE_ID = 'system';
 
-/** An explicit context may carry the HTTP request it was opened inside (see runInWorkspace). */
-type CtxSource = { kind: 'explicit'; ctx: TenantCtx; req?: Request } | { kind: 'request'; req: Request };
+/**
+ * An explicit context may carry the HTTP request it was opened inside (see runInWorkspace).
+ * `crossWorkspace` marks an asSystem block and every scope opened inside it: there a job may open
+ * another workspace's scope.
+ */
+type CtxSource = ({ kind: 'explicit'; ctx: TenantCtx; req?: Request } | { kind: 'request'; req: Request }) & { crossWorkspace?: true };
 
 const storage = new AsyncLocalStorage<CtxSource>();
+
+/**
+ * Inside a Bull job, refuses a scope for another workspace than the job's, unless the scope is opened
+ * inside an asSystem block (`outer` crosses workspaces). Outside jobs, and in a job with no workspace
+ * pin (an org-wide token), it does nothing.
+ */
+function checkJobWorkspace(workspaceId: string, outer: CtxSource | undefined, opener: string): void {
+  const pin = currentJobWorkspace();
+  if (!pin || workspaceId === pin.workspaceId || outer?.crossWorkspace) return;
+  throw new JobWorkspaceError(pin, workspaceId, opener);
+}
+
+/** A scope opened inside an asSystem block keeps its mark, so what it calls may cross workspaces too. */
+const keepCrossWorkspace = (outer: CtxSource | undefined): { crossWorkspace?: true } => (outer?.crossWorkspace ? { crossWorkspace: true } : {});
 
 /** Marks a request whose route works FOR the workspace (see `markRequestInWorkspace`). */
 const WORKSPACE_SCOPED = Symbol('workspaceScoped');
@@ -72,6 +94,8 @@ function resolve(source: CtxSource | undefined): TenantCtx | null {
   if (source.kind === 'explicit') return source.ctx;
   const user = source.req.user;
   if (!user?.id || !user?.workspaceId) return null;
+  // The request's user resolves lazily, so its workspace is checked against a job's here.
+  checkJobWorkspace(user.workspaceId, source, 'a request context');
   // A route marked with markRequestInWorkspace works FOR the workspace: workspace scope only.
   const inWorkspace = (source.req as unknown as Record<symbol, boolean>)[WORKSPACE_SCOPED] === true;
   return {
@@ -150,7 +174,9 @@ export function currentWorkspaceScope(): WorkspaceScope | null {
  * inWorkspace (the validator fences this call).
  */
 export function runInWorkspace<T>(scope: WorkspaceScope, fn: () => T): T {
-  const req = storage.getStore()?.req;
+  const outer = storage.getStore();
+  checkJobWorkspace(scope.workspaceId, outer, 'inWorkspace');
+  const req = outer?.req;
   const auditUserId = scope.auditUserId === undefined ? scope.userId : scope.auditUserId;
   const ctx: TenantCtx = {
     userId: scope.userId,
@@ -158,7 +184,7 @@ export function runInWorkspace<T>(scope: WorkspaceScope, fn: () => T): T {
     actor: 'service',
     ...(auditUserId ? { auditUserId } : {}),
   };
-  return storage.run({ kind: 'explicit', ctx, ...(req ? { req } : {}) }, fn);
+  return storage.run({ kind: 'explicit', ctx, ...(req ? { req } : {}), ...keepCrossWorkspace(outer) }, fn);
 }
 
 /**
@@ -169,16 +195,19 @@ export function runInWorkspace<T>(scope: WorkspaceScope, fn: () => T): T {
  * resolved without the ACL that would have rejected them.
  */
 export function runAsServiceActor<T>(userId: string, workspaceId: string, fn: () => T): T {
-  return storage.run({ kind: 'explicit', ctx: { userId, workspaceId, actor: 'service' } }, fn);
+  const outer = storage.getStore();
+  checkJobWorkspace(workspaceId, outer, 'asService');
+  return storage.run({ kind: 'explicit', ctx: { userId, workspaceId, actor: 'service' }, ...keepCrossWorkspace(outer) }, fn);
 }
 
 /**
  * Cross-workspace scope. Takes no workspace on purpose: one would be ignored by
- * enforcement but still visible to `getContextOrNull()` readers.
+ * enforcement but still visible to `getContextOrNull()` readers. Inside a job, scopes opened
+ * within it may name another workspace than the job's.
  */
 export function runAsSystem<T>(fn: () => T): T {
   return storage.run(
-    { kind: 'explicit', ctx: { userId: SYSTEM_USER_ID, workspaceId: SYSTEM_WORKSPACE_ID, actor: 'system' } },
+    { kind: 'explicit', ctx: { userId: SYSTEM_USER_ID, workspaceId: SYSTEM_WORKSPACE_ID, actor: 'system' }, crossWorkspace: true },
     fn,
   );
 }
@@ -201,7 +230,7 @@ export function tenantScopeMiddleware(req: Request, _res: Response, next: NextFu
  * a multer storage engine, which busboy calls from socket data events.
  */
 export function runInRequestContext<T>(req: Request, fn: () => T): T {
-  return storage.run({ kind: 'request', req }, fn);
+  return storage.run({ kind: 'request', req, ...keepCrossWorkspace(storage.getStore()) }, fn);
 }
 
 /**

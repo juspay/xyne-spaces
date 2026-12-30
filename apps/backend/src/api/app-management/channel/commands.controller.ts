@@ -5,12 +5,11 @@ import { ConversationParticipation, MessageType } from '@xyne/shared';
 import { CommandAccessibility, CommandType } from '@/database/repositories/appCommandRepository';
 import { db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
-import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
+import { sendToApp } from '@/apps/core/sendToApp';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
-import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
-import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
-import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
+import { SsrfBlockedError } from '@/utils/ssrfGuard';
+import { findSystemCommand } from '@/apps/core/systemCommands';
 import { appCommandRepository, internal } from '../dashboard.helpers';
 
 /** GET /app-management/channel/:channelId/commands: commands or shortcuts available in a channel (shortcuts carry appName). */
@@ -155,12 +154,31 @@ export const dispatchChannelCommand = controller(
   { invalidRequest: (issues) => new ContractError(400, { error: 'Validation error', details: issues }) },
   async (input) => {
     const { channelId } = input.params;
-    const { commandName, conversationId, messageId } = input.body;
+    const { commandName, conversationId, messageId, draftFileIds, discussionOwner } = input.body;
     const commandType = input.body.commandType as CommandType;
     const text = input.body.text ?? input.body.messageText ?? '';
     const userId = input.user?.id ?? null;
 
     try {
+      const runSystemCommand = commandType === CommandType.COMMAND ? findSystemCommand(commandName) : undefined;
+      if (userId && runSystemCommand) {
+        const place = { channelId, conversationId: conversationId ?? undefined, draftFileIds, discussionOwner };
+        const workspaceId = input.user!.workspaceId;
+        await runSystemCommand({ userId, workspaceId }, place).catch((error) =>
+          sendErrorNotice({
+            channelId,
+            conversationId,
+            userId,
+            appUserId: userId,
+            commandType,
+            identifier: commandName,
+            reason: error instanceof Error ? error.message : String(error),
+            workspaceId,
+          }),
+        );
+        return { message: 'Command dispatched' as const };
+      }
+
       const match = await appCommandRepository.findCommandWithInstalledApp(
         channelId,
         commandName,
@@ -282,65 +300,26 @@ export const dispatchChannelCommand = controller(
         eventType,
       });
 
-      // Resolve INTERNAL apps to their in-cluster pod URL; EXTERNAL apps go through the SSRF guard.
-      const dispatchHeaders: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Xyne-Event': eventType,
-      };
-      let dispatchUrl: string;
-      let dispatchIsInternal = false;
-      try {
-        const prepared = await prepareAppWebhookDispatch(match.webhookUrl, dispatchHeaders);
-        dispatchUrl = prepared.url;
-        dispatchIsInternal = prepared.isInternal;
-      } catch (err) {
-        if (err instanceof SsrfBlockedError) {
-          logger.warn('[COMMAND-DISPATCH] Blocked SSRF-unsafe webhook URL', {
-            appId: match.appId,
-            reason: err.message,
-          });
-        } else {
-          logger.error('[COMMAND-DISPATCH] Could not resolve app webhook URL', {
-            appId: match.appId,
-            error: err,
-          });
-        }
-        throw new Error('App webhook URL is not allowed');
-      }
-
-      // Internal = trusted-config pod URL (plain client); external = user-supplied,
-      // so validate + pin the connection (rebinding-safe).
-      // Sealed values go out as the values they hold (externalBody): ciphertext the egress gateway
-      // opens, or the text when nothing is encrypted. With the gateway on, external apps get the
-      // command through it (as app events do, eventSubscriptionUtils); in-cluster apps stay direct.
+      // Signed, and sent by the route the app needs (apps/core/sendToApp.ts).
       let appStatus: number;
-      let errorBody = '';
-      if (isEgressGatewayOn() && !dispatchIsInternal) {
-        const app = await db.apps.findUnique({ where: { id: match.appId }, select: { signingSecret: true } });
-        if (!app?.signingSecret) throw new Error('App has no signing secret');
-        const delivered = await sendExternal({
-          target: { type: 'webhook', url: dispatchUrl, signingSecret: decrypt(app.signingSecret) },
-          direct: { url: dispatchUrl, headers: dispatchHeaders },
-          body: payload,
+      let errorBody: string;
+      try {
+        ({ status: appStatus, errorBody } = await sendToApp({
+          appId: match.appId,
+          webhookUrl: match.webhookUrl,
+          event: eventType,
+          payload,
           workspaceId,
           timeoutMs: 30_000,
           operation: 'app-command-dispatch',
+        }));
+      } catch (err) {
+        if (!(err instanceof SsrfBlockedError)) throw err;
+        logger.warn('[COMMAND-DISPATCH] Blocked SSRF-unsafe webhook URL', {
+          appId: match.appId,
+          reason: err.message,
         });
-        // The app's answer comes back encrypted for the backend's lane: only its status is read.
-        appStatus = delivered.status;
-      } else {
-        const dispatchInit: RequestInit = {
-          method: 'POST',
-          headers: dispatchHeaders,
-          body: externalBody(payload),
-          redirect: 'manual',
-          signal: AbortSignal.timeout(30_000),
-        };
-        const appResponse = dispatchIsInternal
-          ? await fetch(dispatchUrl, dispatchInit)
-          : await safeWebhookFetch(dispatchUrl, dispatchInit);
-        appStatus = appResponse.status;
-        if (!appResponse.ok) errorBody = await appResponse.text().catch(() => 'unknown error');
+        throw new Error('App webhook URL is not allowed');
       }
 
       if (appStatus < 200 || appStatus >= 300) {

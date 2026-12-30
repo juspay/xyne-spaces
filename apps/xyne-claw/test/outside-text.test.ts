@@ -35,7 +35,7 @@ describe("which results hold text from outside", () => {
   const part = (slug: string) => outsidePart({ ...tools.get(slug)!, name: slug });
 
   it("web, mail, file, page, sandbox and other agents' results do", () => {
-    for (const slug of ["web-search", "google-gmail-read", "google-drive-read", "microsoft-outlook-read", "microsoft-teams-messages", "query-codebase", "open-url", "page-read", "app-snapshot", "sandbox-run", "sandbox-read-file", "sandbox-pw-snapshot", "container-run", "load-cli-session", "read-app-file"])
+    for (const slug of ["web-search", "google-gmail-read", "google-drive-read", "microsoft-outlook-read", "microsoft-teams-messages", "query-codebase", "open-url", "sandbox-run", "sandbox-read-file", "sandbox-pw-snapshot", "container-run", "load-cli-session"])
       expect([slug, part(slug)]).toEqual([slug, "whole"]);
   });
 

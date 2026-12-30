@@ -87,7 +87,7 @@ describe("listToolsForRun container tools", () => {
     const names = specs.map((s) => s.toolName);
     for (const slug of CONTAINER_TOOLS) expect(names).toContain(slug);
     expect(names).toContain("deliver-files");
-    expect(names).toContain("page-open-file");
+    expect(names).not.toContain("page-open-file");
   });
 
   it("omits the container tools for a plain local sandbox run", async () => {

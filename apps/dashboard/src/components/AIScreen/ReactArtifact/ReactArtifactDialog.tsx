@@ -1,6 +1,8 @@
 import type { ReactElement } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ReactArtifactView } from './ReactArtifactView';
+// Disabled (Artifact apps)
+// import { ReactArtifactView } from './ReactArtifactView';
+import { ReactArtifactView } from './ReactArtifactDisabled';
 import type { ReactArtifactRef } from './ReactArtifact.types';
 
 /**

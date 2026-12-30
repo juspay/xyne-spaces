@@ -83,7 +83,7 @@ import { createLogger } from "../logger.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
-import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, shareGrantsWithBot, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { hiddenToolSources } from "./tools.js";
 const log = createLogger("agents");
@@ -1096,6 +1096,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     }
 
     const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
+    if (nextKbScope !== null || knowledgeBase !== undefined) await shareGrantsWithBot(clawSessionToken(req), existing.id);
 
     // Refresh the routing index so discovery reflects this edit. Best-effort:
     // a failure here must not fail the config write.
@@ -2888,6 +2889,7 @@ router.post("/:slug/register-in-spaces", guard({ who: ["user"], params: { slug: 
       res.status(502).json({ success: false, error: "Spaces installed the app but not as a Claw agent" });
       return;
     }
+    await shareGrantsWithBot(clawSessionToken(req), agent.id);
     log.info(
       `[agents] ${req.params.slug} added to Spaces workspace ${workspaceId} app=${appId} granted=${granted.length} skipped=${skipped.join(",") || "none"}`,
     );

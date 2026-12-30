@@ -9,11 +9,12 @@ import type {
   ValidatedCredential,
   VcsProviderAdapter,
 } from './types';
-import { createHash } from 'crypto';
 import type { FieldFacts, GatewayAnswerName } from '@xyne/spec';
 import { VcsProviderError } from './types';
-import { sendExternal } from '@/services/encryption/egress';
+import type { UnreadableString } from '@xyne/spec';
+import { sendExternal, unreadableText } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
+import { runWithScopeParent } from '@/services/scopeContext';
 // import { defaultGitRunner, listFirstParentHistoryWithGit, type GitRunner } from './gitHistory';
 
 const API_URL = 'https://api.github.com';
@@ -51,14 +52,16 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
    */
   constructor(
     private readonly workspaceId?: string,
-    repositoryLists?: Map<string, { at: number; repositories: ParsedRepository[] }>
+    repositoryLists?: Map<string, { at: number; repositories: ParsedRepository[] }>,
+    /** The stored credential (its ExternalSource row) whose token the calls send, if any. */
+    private readonly sourceId?: string
   ) {
     this.repositoryLists = repositoryLists ?? new Map();
   }
 
-  /** This adapter for one workspace's calls; the repository listing cache is shared. */
-  forWorkspace(workspaceId: string): GitHubVcsAdapter {
-    return new GitHubVcsAdapter(workspaceId, this.repositoryLists);
+  /** This adapter for one workspace's calls, and the stored credential sent; the listing cache is shared. */
+  forWorkspace(workspaceId: string, sourceId?: string): GitHubVcsAdapter {
+    return new GitHubVcsAdapter(workspaceId, this.repositoryLists, sourceId);
   }
 
   parseRepositoryUrl(raw: string): ParsedRepository {
@@ -116,7 +119,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     };
   }
 
-  async validateCredential(token: string): Promise<ValidatedCredential> {
+  async validateCredential(token: UnreadableString): Promise<ValidatedCredential> {
     const { body, facts } = await this.call('/user', token, { answer: 'githubUser' });
     const id = (body as { id?: unknown } | null)?.id;
     const login = fact(facts, 'login', 'resourceName') ?? '';
@@ -137,7 +140,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
   }
 
   // Display only, never a gate. With per_page=1 the Link header's last page is the total.
-  async repositoryReach(token: string): Promise<RepositoryReach> {
+  async repositoryReach(token: UnreadableString): Promise<RepositoryReach> {
     try {
       const { body, headers, facts } = await this.call('/user/repos?per_page=1', token, { answer: 'githubRepos', wrap: asRepos });
       const lastPage = /[?&]page=(\d+)>; rel="last"/.exec(headers.link || '');
@@ -151,9 +154,8 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     }
   }
 
-  async searchRepositories(token: string, query: string, limit: number): Promise<ParsedRepository[]> {
-    const key = createHash('sha256').update(token).digest('hex');
-    let cached = this.repositoryLists.get(key);
+  async searchRepositories(token: UnreadableString, query: string, limit: number, cacheKey: string): Promise<ParsedRepository[]> {
+    let cached = this.repositoryLists.get(cacheKey);
     if (!cached || Date.now() - cached.at > REPOSITORY_LIST_TTL_MS) {
       const repositories: ParsedRepository[] = [];
       // Capped at the first 500 repositories by recent push.
@@ -173,7 +175,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
         if (count < 100) break;
       }
       cached = { at: Date.now(), repositories };
-      this.repositoryLists.set(key, cached);
+      this.repositoryLists.set(cacheKey, cached);
     }
     const needle = query.trim().toLowerCase();
     return cached.repositories
@@ -184,7 +186,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
   async inspectRepository(input: {
     repository: ParsedRepository;
     baseBranch?: string;
-    token?: string;
+    token?: UnreadableString;
   }): Promise<RepositoryInspection> {
     const { repository, token } = input;
     const { body: repoBody, facts } = await this.call(
@@ -253,7 +255,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     };
   }
 
-  async createPullRequest(token: string, input: PullRequestInput): Promise<PullRequestResult> {
+  async createPullRequest(token: UnreadableString, input: PullRequestInput): Promise<PullRequestResult> {
     const { body, facts } = await this.call(
       `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}/pulls`,
       token,
@@ -288,7 +290,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
   }
 
   async inspectPullRequest(
-    token: string,
+    token: UnreadableString,
     repository: ParsedRepository,
     number: number
   ): Promise<PullRequestInspection> {
@@ -318,7 +320,7 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
   }
 
   async resolveBranchHead(
-    token: string | undefined,
+    token: UnreadableString | undefined,
     repository: ParsedRepository,
     branch: string
   ): Promise<string> {
@@ -382,12 +384,12 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
    */
   private async call(
     path: string,
-    token: string | undefined,
+    token: UnreadableString | undefined,
     options: { method?: 'GET' | 'POST'; body?: unknown; answer?: GatewayAnswerName; wrap?: (body: unknown) => unknown } = {}
   ): Promise<{ body: unknown; headers: Record<string, string>; facts: Record<string, FieldFacts> }> {
     let response;
     try {
-      response = await sendExternal({
+      response = await this.asSource(() => sendExternal({
         direct: {
           url: `${API_URL}${path}`,
           method: options.method ?? 'GET',
@@ -395,14 +397,16 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
             Accept: 'application/vnd.github+json',
             'X-GitHub-Api-Version': API_VERSION,
             'User-Agent': 'xyne-spaces-sdlc',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(token ? { Authorization: unreadableText`Bearer ${token}` } : {}),
           },
         },
         // A GET sends none; the seal takes JSON.
         body: options.body ?? {},
+        // Whose keys open the sealed token.
+        ...(this.workspaceId ? { workspaceId: this.workspaceId } : {}),
         timeoutMs: 20_000,
         operation: 'github-sdlc',
-      });
+      }));
     } catch {
       throw new VcsProviderError(
         'GITHUB_UNAVAILABLE',
@@ -420,6 +424,11 @@ export class GitHubVcsAdapter implements VcsProviderAdapter {
     const body = options.wrap ? options.wrap(response.body) : response.body;
     const facts = await gatewayAnswerFacts(options.answer, { ...response, body }, this.workspaceId ?? '');
     return { body: response.body, headers, facts };
+  }
+
+  /** Runs `fn` with the stored credential's source as the record its call is for. */
+  private asSource<T>(fn: () => Promise<T>): Promise<T> {
+    return this.sourceId ? runWithScopeParent({ kind: 'source', id: this.sourceId }, fn) : fn();
   }
 
   private responseError(status: number, headers: Record<string, string>): VcsProviderError {

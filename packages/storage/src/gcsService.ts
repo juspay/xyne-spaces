@@ -82,7 +82,6 @@ export class GCSService {
       const filePath = this.generateFilePath(options);
 
       logger.info(`Uploading file to GCS: ${filePath}`, {
-        filename: options.filename,
         contentType: options.contentType,
         size: buffer.length,
         scopeType: options.scopeType,
@@ -150,7 +149,6 @@ export class GCSService {
       let totalBytes = 0;
 
       logger.info(`Streaming file upload to GCS: ${filePath}`, {
-        filename: options.filename,
         contentType: options.contentType,
         scopeType: options.scopeType,
         scopeId: options.scopeId,

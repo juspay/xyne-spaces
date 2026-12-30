@@ -1,6 +1,7 @@
 import { Prisma, CallParticipant } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { InvitationResponse, MeetingStatus, CallType, CallOrigin, CallStatus, MessageArtifactStatus, RingStatus, MessageType, TagMethod, type CallRingNotification } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { normalizeEmailList } from '@/utils/email';
 import { refreshCallParticipantPreview } from '@/utils/callParticipantCountUtils';
 import { DatabaseClient } from '@/database/client';
@@ -260,7 +261,7 @@ export function handleRoomFinishedTx(callExternalId: string, endedAt: Date, self
     return { shouldEndCall, messageUpdated, call };
   });
 }
-export function createLobbyRequestTx(id: string, callId: string, workspaceId: string, displayName: string) {
+export function createLobbyRequestTx(id: string, callId: string, workspaceId: string, displayName: string, guestPublicKey?: string) {
   return transaction(['CallParticipant'], 'createLobbyRequest: external lobby request participant creation must commit atomically; tx is not ACL-wrapped', DatabaseClient.getInstance(), async (tx) => {
     const participant = await tx.callParticipant.create({
       data: {
@@ -274,6 +275,7 @@ export function createLobbyRequestTx(id: string, callId: string, workspaceId: st
         isExternal: true,
         displayName,
         meetingStatus: MeetingStatus.PENDING,
+        ...(guestPublicKey && { metadata: { guestPublicKey } }),
       },
     });
     return participant;
@@ -583,7 +585,7 @@ export function createCallWithParticipantsAndMessageTx(callId: string, roomName:
   });
 }
 
-export function updateScheduledCallTx(db: Db, title: string | undefined, startsAt: Date | undefined, endsAt: Date | undefined, channelId: string | undefined, metadata: Record<string, unknown> | undefined, callUpdatesChannel: string | null | undefined, callId: string, removeUserIds: string[] | undefined, addUserIds: string[] | undefined, invitedByUserId: string | undefined, externalInvitees: string[] | undefined, summaryTemplateId?: string | null, ringNotification?: CallRingNotification | null) {
+export function updateScheduledCallTx(db: Db, title: UnreadableString | undefined, startsAt: Date | undefined, endsAt: Date | undefined, channelId: string | undefined, metadata: Record<string, unknown> | undefined, callUpdatesChannel: string | null | undefined, callId: string, removeUserIds: string[] | undefined, addUserIds: string[] | undefined, invitedByUserId: string | undefined, externalInvitees: string[] | undefined, summaryTemplateId?: string | null, ringNotification?: CallRingNotification | null) {
   return transaction(['Call', 'CallParticipant'], 'updateScheduledCall: scheduled call update with participant add, remove and preview refresh must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const updateData: Record<string, unknown> = { updatedAt: new Date() };
     if (title !== undefined) updateData.title = title;

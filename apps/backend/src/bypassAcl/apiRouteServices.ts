@@ -57,6 +57,7 @@ import { isCalendarOAuthStateBoundToUser } from '@/services/calendarOAuthFlow';
 import type { CalendarOAuthState } from '@/services/calendarOAuthStateService';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
+import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { driveOAuthStateService, type DriveOAuthState } from '@/services/driveOAuthStateService';
 import { persistDriveOAuthCredentials } from '@/services/driveTokenService';
 import { redisService } from '@/services/redisService';
@@ -73,6 +74,7 @@ import { emailFetchQueue } from '@/queues/emailFetchQueue';
 import { logger } from '@/utils/logger';
 import { fieldNames } from '@/utils/redact';
 import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
+import { holdForStarter } from '@/services/connectApproval';
 import { appendQueryToReturnPath, buildReturnPathOrSupportPath, buildSupportPath, postOAuthRedirect } from '@/integrations/routes/urlHelpers';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
@@ -98,6 +100,7 @@ import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
 import { syncReactionCopy } from '@/services/reactionService';
 import { createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { buildRouteRequest, packageRoute, routeFailure, sendRouteResponse } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
 
@@ -136,7 +139,8 @@ export type AppIncomingWebhookKind = 'sentinel' | 'sns' | 'pingdom' | 'gcp' | 'h
  */
 export function answerAppIncomingWebhook(kind: AppIncomingWebhookKind, label: string, res: Response, context: WebhookContext): Promise<void> {
   const { workspaceId } = context;
-  return asService(APP_WEBHOOK_TABLES, `app webhook (${label}): runs in the workspace named in the webhook URL`, 'app-webhook', workspaceId, async () => {
+  // No user token: what the webhook posts is for the webhook's channel.
+  return runWithScopeParent({ kind: 'channel', id: context.channelId }, () => asService(APP_WEBHOOK_TABLES, `app webhook (${label}): runs in the workspace named in the webhook URL`, 'app-webhook', workspaceId, async () => {
     switch (kind) {
       case 'sentinel':
         return await processSentinelIncoming(context, res);
@@ -185,7 +189,7 @@ export function answerAppIncomingWebhook(kind: AppIncomingWebhookKind, label: st
         await processSlackIncoming(context, res);
         return;
     }
-  });
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -303,16 +307,19 @@ export function triggerAutomationWebhookInWorkspace(params: {
       // Unauthenticated webhook — no HTTP session to derive the tenant from, so open
       // a tenant scope explicitly off the workflow's workspaceId. This stamps
       // workspaceId onto the execution rows (and the downstream job's step writes).
-      const execution = await createAutomationExecutionForWebhook({
-        workspaceId: workflow.workspaceId,
-        workflowId: workflow.id,
-        initialContext,
+      // No user token: the run and its queued job are for this automation.
+      const execution = await runWithScopeParent({ kind: 'workflow', id: workflow.id }, async () => {
+        const created = await createAutomationExecutionForWebhook({
+          workspaceId: workflow.workspaceId,
+          workflowId: workflow.id,
+          initialContext,
+        });
+        await automationQueue.enqueueRun(
+          { executionId: created.id },
+          metadata.priority ? { priority: 1 } : {}
+        );
+        return created;
       });
-
-      await automationQueue.enqueueRun(
-        { executionId: execution.id },
-        metadata.priority ? { priority: 1 } : {}
-      );
       logger.info(`[webhook-trigger] automation=${workflow.id} execution=${execution.id} accepted`);
 
       return { executionId: execution.id };
@@ -478,6 +485,8 @@ export async function handleDriveGoogleOAuthCallbackInStateWorkspace(
 ) {
   const stateParam = input.query.state ?? '';
   const peeked = stateParam ? await driveOAuthStateService.peek(stateParam) : null;
+  const held = await holdForStarter(input, '/drive/oauth/google/callback', { userId: peeked?.ownerUserId, workspaceId: peeked?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'User'],
     'drive oauth callback: store the Drive credentials, in the workspace that started it',
@@ -567,6 +576,8 @@ export async function handleSlackUserOAuthCallbackInStateWorkspace(
   } catch {
     state = null;
   }
+  const held = await holdForStarter(input, '/integrations/slack-user/callback', { userId: state?.userId, workspaceId: state?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'UserExternalToken', 'User'],
     'slack user oauth callback: connect the Slack user, in the workspace that started it',
@@ -744,6 +755,8 @@ export async function handleMicrosoftDeskOAuthCallbackInPendingWorkspace(
     (pendingFields?.channelId
       ? await resolveWorkspaceIdFromModel(db, 'channel', { id: pendingFields.channelId }).catch(() => null)
       : null);
+  const held = await holdForStarter(input, '/integrations/microsoft/callback', { userId: pendingFields?.userId, workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'UserExternalToken', 'Channel', 'ChannelParticipant', 'User'],
     'microsoft integration oauth callback: connect the mailbox, in the workspace that started it',
@@ -1190,6 +1203,8 @@ export async function handleFacebookOAuthCallbackInStateWorkspace(
 ) {
   const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
   const state = stateKey ? await facebookOAuthStateService.peek(stateKey) : null;
+  const held = await holdForStarter(input, '/integrations/social-media/facebook/oauth/callback', { userId: state?.userId, workspaceId: state?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'Channel', 'ChannelParticipant'],
     'facebook oauth callback: connect the page, in the workspace that started it',
@@ -1451,6 +1466,8 @@ export async function handleInstagramOAuthCallbackInStateWorkspace(
 ) {
   const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
   const state = stateKey ? await instagramOAuthStateService.peek(stateKey) : null;
+  const held = await holdForStarter(input, '/integrations/social-media/instagram/oauth/callback', { userId: state?.userId, workspaceId: state?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'Channel', 'ChannelParticipant'],
     'instagram oauth callback: connect the account, in the workspace that started it',
@@ -1800,6 +1817,8 @@ export async function handleXOAuthCallbackInStateWorkspace(
 ) {
   const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
   const state = stateKey ? await xOAuthStateService.peek(stateKey) : null;
+  const held = await holdForStarter(input, '/integrations/social-media/x/oauth/callback', { userId: state?.userId, workspaceId: state?.workspaceId });
+  if (held) return held;
   return inWorkspace(
     ['ExternalSource', 'Channel', 'ChannelParticipant', 'User'],
     'x oauth callback: connect the account, in the workspace that started it',
@@ -2140,7 +2159,8 @@ export async function answerWorkflowWebhookInWorkflowWorkspace(
 ): Promise<StreamAnswer> {
   const workspaceId = await resolveWorkspaceIdFromModel(db, 'workflow', { id: workflowId }).catch(() => null);
   if (!workspaceId) throw new ContractError(404, { error: 'Webhook not found' });
-  return await asService(WORKFLOW_WEBHOOK_TABLES, 'workflow webhook: in the workspace of the workflow named in the URL', 'workflow-webhook', workspaceId, async () => {
+  // No user token: what the webhook starts is for the workflow it names.
+  return await runWithScopeParent({ kind: 'workflow', id: workflowId }, () => asService(WORKFLOW_WEBHOOK_TABLES, 'workflow webhook: in the workspace of the workflow named in the URL', 'workflow-webhook', workspaceId, async () => {
     const route: RouteDefinition<XyneCtx> = packageRoute(key);
     let response: RouteResponse;
     try {
@@ -2154,7 +2174,7 @@ export async function answerWorkflowWebhookInWorkflowWorkspace(
       throw new ContractError(failure.status, failure.body);
     }
     return stream((res) => sendRouteResponse(res, response, route.path, 'download'));
-  });
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -2394,4 +2414,23 @@ export function findWorkspacesWithInstagramUserData(igUserId: string): Promise<s
     'instagram-data-deletion',
     async () => await findActiveInstagramSourcesByIgUser(igUserId),
   );
+}
+
+/**
+ * Microsoft calendar push: queues the subscribed source's incremental sync from the source's workspace (the sync
+ * job is for the source, and is queued only from the workspace it is in). The webhook has no context of its own.
+ */
+export function queueMicrosoftCalendarSyncFromWebhook(workspaceId: string, sourceId: string): Promise<void> {
+  return asService([], 'microsoft calendar push: queue the source sync from its workspace', 'microsoft-calendar-webhook', workspaceId, async () =>
+    await microsoftCalendarSyncQueue.enqueueIncrementalSync(sourceId));
+}
+
+/** Google calendar push: as above, for a Google channel's source; `options` as enqueueIncrementalSync takes them. */
+export function queueGoogleCalendarSyncFromWebhook(
+  workspaceId: string,
+  sourceId: string,
+  options?: Parameters<typeof googleCalendarSyncQueue.enqueueIncrementalSync>[1],
+): Promise<void> {
+  return asService([], 'google calendar push: queue the source sync from its workspace', 'google-calendar-webhook', workspaceId, async () =>
+    await googleCalendarSyncQueue.enqueueIncrementalSync(sourceId, options));
 }

@@ -146,11 +146,19 @@ export const zeroPushFallback = controller(api.zero.pushFallback, async (input) 
   }
 });
 
+/** The most queries one fallback request may carry. The apps send one, and a few when a notification opens a chat. */
+const MAX_FALLBACK_QUERIES = 20;
+
 /** POST /zero/query-fallback: queries answered directly in fallback mode. */
 export const zeroQueryFallback = controller(api.zero.queryFallback, async (input) => {
   try {
+    const { queries } = (input.body ?? {}) as { queries?: unknown };
+    if (Array.isArray(queries) && queries.length > MAX_FALLBACK_QUERIES) {
+      throw new ContractError(400, { error: 'too_many_queries', message: `At most ${MAX_FALLBACK_QUERIES} queries per request` });
+    }
     return (await handleQueriesFallback(webRequestFor(input))) as ZeroAnswer;
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('Fallback query error', error);
     throw internalError(error);
   }

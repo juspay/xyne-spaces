@@ -25,23 +25,26 @@ const RESOURCES: { name: string; description: string }[] = [
   { name: 'messages', description: 'Messages, reactions, drafts and scheduled sends.' },
   { name: 'tickets', description: 'Tickets, sub-tickets, tags, references and approvals.' },
   { name: 'canvases', description: 'Canvases: content, sharing, comments, versions, folders.' },
-  {
-    name: 'claw',
-    description:
-      'Xyne Claw: build agents, subagents and skills, stream or poll runs, memory, chat and schedules.',
-  },
+  // Coming in 0.5.0: Claw.
+  // {
+  //   name: 'claw',
+  //   description:
+  //     'Xyne Claw: build agents, subagents and skills, stream or poll runs, memory, chat and schedules.',
+  // },
 ];
 
 export function SdkDoc(): ReactElement {
   const baseUrl = spacesBaseUrl();
 
   const quickStart = `import { createClient } from '@xyne/spaces-sdk';
+import { terminalCodePrompt } from '@xyne/spaces-sdk/node';
 
 const sdk = createClient({ baseUrl: '${baseUrl}' });
 
 // The first time only: prints a link and a short code; the user approves in the browser.
+// Spaces may then email a 6-digit code, which the terminal asks for.
 if (!(await sdk.credentials.isSignedIn())) {
-  await sdk.credentials.login({ openBrowser: true });
+  await sdk.credentials.login({ openBrowser: true, onVerificationCode: terminalCodePrompt() });
 }
 
 const me = await sdk.users.me();
@@ -89,10 +92,9 @@ console.log(\`Signed in as \${me.email}\`);`;
               example: 'await sdk.tickets.assign(ticketId, userId);',
             },
             {
-              title: 'AI agents on demand',
-              body: 'Stream a Xyne Claw agent’s answer as it is written, no extra credentials.',
-              example:
-                "for await (const e of sdk.claw.runStream({ agent: 'assistant', task: '…' })) {}",
+              title: 'Living documents',
+              body: 'Create and update canvases from markdown: reports, release notes, runbooks.',
+              example: 'await sdk.canvases.createFromMarkdown({ title, markdown });',
             },
           ]}
         />
@@ -103,9 +105,9 @@ console.log(\`Signed in as \${me.email}\`);`;
           <Step n={1} title='Install from npm'>
             <CodeBlock code='pnpm add @xyne/spaces-sdk' trackName='Spaces SDK: copy install' />
             <Text>
-              Version 0.3.3 or later: it speaks Spaces API v3, which encrypts what your app reads
-              and sends between it and Spaces, and keeps the sign-in in the computer&apos;s
-              credential store. Versions before 0.3 use an API that is switched off.
+              Version 0.4.0 or later: it encrypts what your app reads and sends between it and
+              Spaces, and can verify a new sign-in with the code Spaces emails, which earlier
+              versions cannot. Versions before 0.3 use an API that is switched off.
             </Text>
           </Step>
           <Step n={2} title='Sign the user in with Xyne SSO'>
@@ -115,6 +117,15 @@ console.log(\`Signed in as \${me.email}\`);`;
               Spaces URL is filled in below.
             </Text>
             <CodeBlock code={quickStart} trackName='Spaces SDK: copy quick start' />
+            <Text>
+              Where Spaces requires it, each new sign-in is verified with a 6-digit code emailed to
+              the user; without a way to ask for it, requests fail with{' '}
+              <InlineCode>verification_required</InlineCode>. A process with no terminal can use{' '}
+              <InlineCode>browserCodePrompt()</InlineCode>, which opens a one-time page on the
+              computer. If the code is not entered, the sign-in stays saved, and{' '}
+              <InlineCode>sdk.credentials.verifyKey()</InlineCode> asks again without signing in
+              again.
+            </Text>
           </Step>
           <Step n={3} title='The sign-in keeps itself'>
             <Text>

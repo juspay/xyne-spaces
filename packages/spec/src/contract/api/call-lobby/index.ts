@@ -2,6 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { derive } from '../../../core/extractors.js';
+import { guestCallKeyBox, p256PublicKey } from '../calls/credentials.js';
 
 // ── Public call lobby (/call-lobby): external (guest) participants of a call ──
 //
@@ -69,7 +70,7 @@ export const callLobby = route('/call-lobby', {
     path: '/:externalId/request',
     params: externalIdParams,
     // The handler checks displayName itself (400 `{ error }`).
-    body: z.object({ displayName: z.unknown().optional() }),
+    body: z.object({ displayName: z.unknown().optional(), publicKey: p256PublicKey.optional() }),
     response: z.object({
       skipApproval: z.boolean().optional(),
       participantId: z.string().optional(),
@@ -96,7 +97,7 @@ export const callLobby = route('/call-lobby', {
       callType: z.string(),
       participantId: z.string(),
       encryption: z
-        .object({ key: z.string().optional(), encryptedKey: z.string().optional() })
+        .object({ key: z.string().optional(), encryptedKey: z.string().optional(), keyBox: guestCallKeyBox.optional() })
         .optional(),
     }),
     cookies: [guestCookie],

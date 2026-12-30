@@ -11,6 +11,7 @@ import {
   type CallRingNotification,
 } from '@xyne/shared';
 import { logger, Event } from '../../utils/logger';
+import type { GuestCallKeyBox } from '../../utils/guestCallKeyBox';
 
 // ============================================================================
 // TYPES
@@ -519,6 +520,20 @@ export class CallService {
       }
       throw error;
     }
+  }
+
+  /** Store the call key locked to a lobby guest's public key, before admitting them. */
+  async setGuestKeyBox(
+    callId: string,
+    participantId: string,
+    guestPublicKey: string,
+    keyBox: GuestCallKeyBox,
+  ): Promise<void> {
+    await apiInstance.post(`/calls/${callId}/guest-key-box`, {
+      participantId,
+      guestPublicKey,
+      keyBox,
+    });
   }
 
   /** Remove a participant from the call. */

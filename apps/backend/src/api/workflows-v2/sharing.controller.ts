@@ -20,7 +20,10 @@ import {
   readCredentialHosts,
   setCredentialHosts,
 } from '@/workflowsV2/credentialHosts';
-import { CredentialHostsError } from '@/workflowsV2/encryption/sealedCredential';
+import {
+  CredentialHostsError,
+  CredentialSecretNeededError,
+} from '@/workflowsV2/encryption/sealedCredential';
 import { ctxOf } from '@/workflowsV2/router';
 import { workflowRuntime } from '@/workflowsV2/runtime';
 import type { XyneCtx } from '@/workflowsV2/types';
@@ -224,9 +227,9 @@ export const workflowsSharingGetCredentialHosts = controller(
     try {
       const ctx = sessionCtx(user);
       const actions = await permittedActions(ctx, WorkflowResourceType.Credential, params.id);
-      const hosts = await readCredentialHosts(ctx.workspaceId, params.id);
-      if (hosts === null) throw new ContractError(404, { error: 'Not found' });
-      return { hosts, canChange: actions.includes('credential:manage') };
+      const stored = await readCredentialHosts(ctx.workspaceId, params.id);
+      if (stored === null) throw new ContractError(404, { error: 'Not found' });
+      return { ...stored, canChange: actions.includes('credential:manage') };
     } catch (error) {
       internal(error, 'getCredentialHosts');
     }
@@ -244,7 +247,9 @@ export const workflowsSharingSetCredentialHosts = controller(
       if (!actions.includes('credential:manage')) {
         throw new ContractError(403, { error: 'You do not have permission to change this' });
       }
-      const hosts = await setCredentialHosts(ctx.workspaceId, params.id, body.hosts);
+      const hosts = await setCredentialHosts(ctx.workspaceId, params.id, body.hosts, {
+        secrets: body.secrets,
+      });
       if (hosts === null) throw new ContractError(404, { error: 'Not found' });
       logger.info(
         `[workflows] ${ctx.userId} set the hosts of credential ${params.id} (${hosts.length})`
@@ -256,6 +261,9 @@ export const workflowsSharingSetCredentialHosts = controller(
       }
       if (error instanceof CredentialChangedError) {
         throw new ContractError(409, { error: error.message });
+      }
+      if (error instanceof CredentialSecretNeededError) {
+        throw new ContractError(400, { error: error.message });
       }
       internal(error, 'setCredentialHosts');
     }

@@ -1,6 +1,7 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { derive } from '../../../../core/extractors.js';
+import { unreadableJson, unreadableString } from '../../../../core/unreadable-string.js';
 import { TicketPriority, TicketStatusV2 } from '../../../enums.js';
 
 /**
@@ -30,7 +31,9 @@ function listBySenderChannelIds(query: Record<string, unknown>): string[] {
 const dateish = z.union([z.date(), z.string()]);
 
 // ─── Ticket writes (bot token): the bodies TicketController checked, moved here. Plain text: the
-// ticket fields are stored as sent (the description is sealed at rest by the database layer).
+// ticket fields are stored as sent (the description is encrypted at rest by the database layer),
+// except `textFields`: the text (STRING) custom fields as one UnreadableString JSON object, name to text.
+// Every other custom field type is in dynamicFields.
 
 /** createTicket's body. */
 const createTicketBody = z
@@ -49,6 +52,7 @@ const createTicketBody = z
     eta: z.string().datetime({ message: 'ETA must be a valid ISO 8601 date string' }).optional(),
     ticketType: z.string().trim().optional(),
     dynamicFields: z.record(z.string(), z.unknown()).optional(),
+    textFields: unreadableString().optional(),
   })
   .refine((data) => !!data.channelId || !!data.channelName, { message: 'Either channelId or channelName is required', path: ['channelId'] })
   .refine((data) => !data.eta || new Date(data.eta) > new Date(), { message: 'ETA must be a future date', path: ['eta'] });
@@ -75,6 +79,7 @@ const updateTicketBody = z
     isArchived: z.boolean().optional(),
     tags: z.array(z.string().trim().min(1, 'Tags cannot be empty')).optional(),
     dynamicFields: z.record(z.string(), z.unknown()).optional(),
+    textFields: unreadableString().optional(),
   })
   .refine((data) => !!data.channelId || !!data.channelName || !!data.conversationId, {
     message: 'Either channelId, channelName, or conversationId is required',
@@ -97,7 +102,8 @@ const updateTicketBody = z
         data.assignedUserGroupAlias ||
         data.isArchived !== undefined ||
         data.tags ||
-        data.dynamicFields
+        data.dynamicFields ||
+        data.textFields
       ),
     { message: 'At least one field to update is required', path: ['assigneeId'] },
   )
@@ -127,18 +133,19 @@ const createEmailTicketBody = z.object({
 
 /**
  * appDeskInbound's body, JSON or multipart (`files`; `thumbnails` are accepted and ignored).
- * `additionalFormFields` may come as a JSON string (multipart): the handler parses it, and a string
- * that is not JSON drops the fields with a validation error in the answer instead of a 400.
+ * `subject`, `body` and the form values are sealed: the handler decides on facts.
+ * A multipart `additionalFormFields` that is not a JSON object answers a validation error, not a 400.
  */
 const appDeskInboundBody = z.object({
   channelId: z.string().min(1, 'channelId is required').trim(),
   threadId: z.string().min(1, 'threadId is required').trim(),
   externalId: z.string().min(1).trim().optional(),
-  subject: z.string().min(1, 'subject is required').trim(),
-  body: z.string().trim().optional(),
+  subject: unreadableString(z.string().trim().min(1, 'subject is required')),
+  body: unreadableString(z.string().trim()).optional(),
   senderName: z.string().trim().optional(),
   senderEmail: z.string().email('senderEmail must be a valid email when provided').trim().optional(),
-  additionalFormFields: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  // The whole object, sealed as one JSON string (JSON and multipart alike).
+  additionalFormFields: unreadableJson(z.record(z.string(), z.unknown())).optional(),
   timestamp: z.string().datetime({ offset: true, message: 'timestamp must be an ISO 8601 timestamp' }).optional(),
   assignedToEmail: z.string().email('Invalid email format').trim().optional(),
   assignedUserGroupAlias: z.string().trim().optional(),
@@ -310,6 +317,7 @@ export const ticket = route('/ticket', {
     method: 'POST',
     path: '/createTicket',
     body: createTicketBody,
+    sourceToDerived: { textFields: {} },
     response: z.object({
       eventType: z.string(),
       ticketId: z.string(),
@@ -339,6 +347,11 @@ export const ticket = route('/ticket', {
     method: 'POST',
     path: '/appDeskInbound',
     body: appDeskInboundBody,
+    sourceToDerived: {
+      subject: { subjectPriority: derive.subjectPriority },
+      body: { meetLinks: derive.meetLinks },
+      additionalFormFields: {},
+    },
     response: z.object({
       ticketId: z.string().optional(),
       xyneId: z.string().optional(),
@@ -353,6 +366,7 @@ export const ticket = route('/ticket', {
     method: 'POST',
     path: '/updateTicket',
     body: updateTicketBody,
+    sourceToDerived: { textFields: {} },
     response: z.object({ success: z.literal(true) }),
   },
   /** POST /apps/ticket/updateFormField: one custom form field of a ticket, by field name. */

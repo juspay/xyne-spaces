@@ -386,6 +386,7 @@ export const workflowsV2Schema = route("/schema", {
       values: z.array(z.string()).nullish(),
       workflowId: z.string().nullish(),
       folderId: z.string().nullish(),
+      template: z.object({ id: z.string(), path: z.string(), answers: z.record(z.string(), z.unknown()) }).nullish(),
     }),
     response: fieldOptionsPage,
   },
@@ -441,12 +442,15 @@ export const workflowAction = z.enum([
   "folder:share",
   "workflow:create",
   "folder:create",
+  "template:create",
   "execution:read",
   "execution:approve",
   "execution:rerun",
   "execution:cancel",
   "credential:read",
   "credential:manage",
+  "template:read",
+  "template:manage",
 ]);
 
 /** The package's CredentialListItem: the summary, its scope, and what the caller may do with it. */

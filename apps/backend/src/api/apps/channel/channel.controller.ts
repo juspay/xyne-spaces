@@ -32,7 +32,7 @@ function requireBot(user: AuthenticatedUser | undefined): AuthenticatedUser & { 
 }
 
 /** POST /apps/channel/openDm: the bot's DM with a user of its own workspace. */
-export const openDm = controller(api.apps.channel.openDm, { checks: { permission: appPermission('im:write') } }, async (input) => {
+export const openDm = controller(api.apps.channel.openDm, { checks: { permission: appPermission('im:write') }, parent: 'none' }, async (input) => {
   const bot = input.user;
   const workspaceId = bot?.workspaceId; // tenant from the verified token, never the body
   if (!bot || !workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
@@ -60,7 +60,7 @@ async function findChannel(channelId: string | undefined, channelName: string | 
 }
 
 /** POST /apps/channel/info */
-export const channelInfo = controller(api.apps.channel.info, { checks: { permission: appPermission('channels:read'), channel: botChannel({ allowDm: false }) } }, async (input) => {
+export const channelInfo = controller(api.apps.channel.info, { checks: { permission: appPermission('channels:read'), channel: botChannel({ allowDm: false }) }, parent: { kind: 'channel', from: 'access.channel.channelId' } }, async (input) => {
   try {
     const channel = await findChannel(input.body.channelId, input.body.channelName);
     return {
@@ -83,7 +83,7 @@ export const channelInfo = controller(api.apps.channel.info, { checks: { permiss
 });
 
 /** POST /apps/channel/deskChannelConfig: the channel's EmailChannelPreference. */
-export const deskChannelConfig = controller(api.apps.channel.deskChannelConfig, { checks: { permission: appPermission('desk:read'), channel: botChannel({ allowDm: false }) } }, async (input) => {
+export const deskChannelConfig = controller(api.apps.channel.deskChannelConfig, { checks: { permission: appPermission('desk:read'), channel: botChannel({ allowDm: false }) }, parent: { kind: 'channel', from: 'access.channel.channelId' } }, async (input) => {
   try {
     const channel = await findChannel(input.body.channelId, input.body.channelName);
     const config = await new EmailChannelPreferenceRepository().findByChannelId(channel.id);
@@ -96,7 +96,7 @@ export const deskChannelConfig = controller(api.apps.channel.deskChannelConfig, 
 });
 
 /** GET /apps/channel/list: cursor pagination, optional exact name filter. */
-export const listChannels = controller(api.apps.channel.list, { checks: { permission: appPermission('channels:read') } }, async (input) => {
+export const listChannels = controller(api.apps.channel.list, { checks: { permission: appPermission('channels:read') }, parent: 'none' }, async (input) => {
   const { limit, cursor, joined, projectId, scopeType, name } = input.query;
   // Tenant comes from the verified app token, never from the query string.
   const bot = requireBot(input.user);
@@ -187,7 +187,7 @@ async function announceAdded(bot: AuthenticatedUser, channelId: string, added: A
  * POST /apps/channel/update: set the fields of a channel the bot is in, put it on the app's
  * Channels desk or take it off, and add people (with updateRoles, also set existing roles).
  */
-export const updateChannel = controller(api.apps.channel.update, { checks: { permission: appPermission('channels:write') } }, async (input) => {
+export const updateChannel = controller(api.apps.channel.update, { checks: { permission: appPermission('channels:write') }, parent: { kind: 'channel', from: 'body.channelId' } }, async (input) => {
   const bot = requireBot(input.user);
   const { channelId, fields, desk, updateRoles } = input.body;
   const adminEmails = [...new Set(input.body.adminEmails)];
@@ -279,7 +279,7 @@ function createRefusal(error: ContractError): ContractError | undefined {
  * it to guests) with the given admins and members, and optionally a project, channel fields and
  * the app's Channels desk. The channel itself is the dashboard's create (api.channels.create).
  */
-export const createChannel = controller(api.apps.channel.create, { checks: { permission: appPermission('channels:write') } }, async (input, reply) => {
+export const createChannel = controller(api.apps.channel.create, { checks: { permission: appPermission('channels:write') }, parent: 'none' }, async (input, reply) => {
   const bot = requireBot(input.user);
   const body = input.body;
   const app = { installedAppId: input.app?.installedAppId ?? '', botUserId: bot.id, workspaceId: bot.workspaceId };

@@ -30,7 +30,6 @@ import { findFormEntityValues } from '@/database/repositories/formEntityValueRep
 import {
   Project,
   CollectionItem,
-  Apps,
 } from '@prisma/client';
 import { transformUserToVespa } from '@/services/vespaTransformers';
 import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
@@ -46,7 +45,7 @@ import { config } from '@/config/env';
 import { TextStrategy } from '../strategies/TextStrategy';
 import { buildFormFieldGramEntries, buildFormFields, type TicketDynamicFieldRow } from './form-fields';
 import { DESK_EMAIL_SOURCE_TYPE } from '@/tags';
-import type { DbCall, DbCanvas, DbChannel, DbEmail as Email, DbMessage, DbTicket, DbUser } from '@/database/db';
+import type { DbApps, DbCall, DbCanvas, DbChannel, DbEmail as Email, DbMessage, DbTicket, DbUser } from '@/database/db';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { applyFileContent, type FileContentSource, type FileParts, type LabeledLine } from '@/services/indexing/fileContent';
 
@@ -561,7 +560,7 @@ export const mapProject = async (args: InsertValue<ProjectsSchema>, workspaceId?
  * name + description are embedded inside Vespa at feed time; creator/org fields are
  * lexical-only.
  */
-export const mapApp = async (args: Apps): Promise<VespaAppDocument> => {
+export const mapApp = async (args: DbApps): Promise<VespaAppDocument> => {
   const [creator, org] = await Promise.all([
     db.user.findUnique({
       where: { id: args.createdBy },
@@ -880,6 +879,24 @@ export const mapCollectionParts = async (
 }
 
 /**
+ * Who may find a knowledge-base file besides its owner (matched by ownerId): the visibility of its root collection and
+ * the users with a permission on it. Null when the root collection is gone.
+ */
+export const computeCollectionFileAccess = async (
+  item: { rootCollectionId: string },
+): Promise<{ isPrivate: boolean; permissions: string[] } | null> => {
+  const root = await db.collection.findUnique({
+    where: { id: item.rootCollectionId },
+    select: { isPrivate: true, permissions: { select: { userId: true } } },
+  });
+  if (!root) return null;
+  return {
+    isPrivate: root.isPrivate,
+    permissions: root.permissions.map(p => p.userId).filter((id): id is string => id !== null),
+  };
+};
+
+/**
  * Compute the flattened `permissions` (user IDs) for a canvas: the direct-user shares
  * plus the expanded members of every channel and user-group the canvas is shared to.
  *
@@ -889,15 +906,6 @@ export const mapCollectionParts = async (
  * ownerId/isPrivate). Kept fresh by re-feeding on share changes and by field-scoped
  * updates when channel/group membership changes (see the side-effect fan-out).
  */
-/** The access list of a knowledge-base file: the users with a permission on its root collection (the owner is matched by ownerId). */
-export const computeCollectionFilePermissions = async (item: { rootCollectionId: string }): Promise<string[]> => {
-  const rows = await db.collectionPermission.findMany({
-    where: { collectionId: item.rootCollectionId },
-    select: { userId: true },
-  });
-  return rows.map(row => row.userId).filter((id): id is string => id !== null);
-};
-
 export const computeCanvasPermissions = async (canvasId: string): Promise<string[]> =>
   expandSharePrincipals(await db.canvasParticipant.findMany({ where: { canvasId } }));
 
@@ -1631,7 +1639,7 @@ export const mapBySchema = async (
       case mailSchema:
         return mapEmail(args as unknown as Email, workspaceId, orgId);
       case appSchema:
-        return mapApp(args as Apps);
+        return mapApp(args as DbApps);
       default:
         throw new Error(`Unknown schema: ${schemaName}`);
     }
@@ -1685,7 +1693,7 @@ export const fetchDataBySchema = async (
   schema: VespaSchema,
   docId: string,
   app?: SubApp
-): Promise<DbChannel | DbMessage | Project | DbTicket | Email | RCAWithRelations | DbCanvas | DbCall | CollectionItem | Apps | DbUser | null> => {
+): Promise<DbChannel | DbMessage | Project | DbTicket | Email | RCAWithRelations | DbCanvas | DbCall | CollectionItem | DbApps | DbUser | null> => {
   switch (schema) {
     case userSchema:
       return await db.user.findUnique({

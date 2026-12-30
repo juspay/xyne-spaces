@@ -314,6 +314,23 @@ describe("a mention that waited", () => {
     expect(kept.retry.recordingRefs).toEqual(recordingRefs);
   });
 
+  it("keeps its tool limit when it waits again, and for the run its sender approves again", async () => {
+    const runToolLimit = { subagents: [], direct: [], custom: ["web-search"], callableAgents: [], skills: [], collections: [], allKnowledge: false };
+    m.queue = [mention({ runToolLimit })];
+    await drain();
+    expect(m.dispatched[0]!.body["agentConfig"]).toEqual({ runToolLimit });
+    expect(read("sealed:session:sess-new").runToolLimit).toEqual(runToolLimit);
+    // Its session was in use: it waits again, still limited.
+    const locked = { sessionId: "sess-new", conversationId: THREAD, agentSlug: "helper", status: "failed" as const, error: "session_locked" };
+    await handleRunResult(locked, { ...locked });
+    expect(m.queue).toEqual([expect.objectContaining({ eventId: "lock:sess-new", runToolLimit })]);
+    m.queue = [mention({ runToolLimit })];
+    m.startAnswer = { ok: false, status: 403, error: "approval-required" };
+    await drain();
+    const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
+    expect(kept.retry.runToolLimit).toEqual(runToolLimit);
+  });
+
   it("starts as the sender's own message only when it was queued as one", async () => {
     m.queue = [mention({ startedByPerson: true })];
     await drain();

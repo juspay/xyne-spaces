@@ -3,7 +3,10 @@ import { channelService } from '@/services/channelService';
 import { DatabaseClient, db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
-import { emailHasOnlyRemovedUserRows } from './serviceLayerServices';
+import { UserStatus, UserType, type OrgRole, type WorkspaceRole } from '@xyne/shared';
+import { toEnterpriseOrgRole } from '@/utils/enterpriseOrgRole';
+import { escapeLike } from '@/utils/sameEmail';
+import { isLegacyProviderUserId } from './transactions/legacyIdentityMigration';
 import { asSystem, asService } from './base';
 
 // Built on first use: services/userService().ts imports bypassAcl modules that import this one, so a
@@ -123,36 +126,176 @@ export function switchWorkspaceData(
   );
 }
 
+const withOrg = { organization: { select: { orgId: true, name: true } } } as const;
+
 /** Login/forgot/reset: the org member for an email. Runs before login, so there is no workspace or org to scope by. */
 export function findOrgMemberForLogin(email: string) {
   return asSystem(['OrgMember'], 'pre-login: org-member lookup by the email being signed in with', async () =>
-    await db.orgMember.findUnique({ where: { email }, include: { organization: { select: { name: true } } } }));
+    await db.orgMember.findUnique({ where: { email }, include: withOrg }));
 }
-/** The mTLS service's view of a person: their org member, or null once they left the org or are inactive in every workspace. */
-export async function findActiveOrgMember(email: string) {
-  const member = await findOrgMemberForLogin(email);
-  if (!member || member.leftAt || (await emailHasOnlyRemovedUserRows(email))) return null;
-  return member;
-}
-/** Emails that left or were deactivated since `since` and are still not active anywhere. */
-export async function findEmailsDeactivatedSince(since: Date): Promise<string[]> {
-  const rows = await asSystem(['User', 'OrgMember'], 'mTLS service poll: people deactivated in any workspace, or removed from their org', async () => [
-    ...(await db.user.findMany({ where: { leftAt: { gte: since } }, select: { email: true } })),
-    ...(await db.orgMember.findMany({ where: { leftAt: { gte: since } }, select: { email: true } })),
-  ]);
-  const deactivated: string[] = [];
-  for (const email of new Set(rows.map(row => row.email.toLowerCase()))) {
-    if (!(await findActiveOrgMember(email))) deactivated.push(email);
+/** Not escaped: Prisma sends LOWER(...) IN (...) for this one, not ILIKE. */
+const anyCase = (emails: string[]) => ({ in: emails, mode: 'insensitive' as const });
+/** isOrgApproved null reads as approved. */
+const openInvite = { acceptedAt: null, OR: [{ isOrgApproved: null }, { isOrgApproved: true }] };
+/** Invites that can be accepted now. Revoking one sets its expiredAt. */
+const liveInvite = () => ({ ...openInvite, expiredAt: { gt: new Date() } });
+
+function groupByEmail<T extends { email: string }>(rows: T[]): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const email = row.email.toLowerCase();
+    groups.set(email, [...(groups.get(email) ?? []), row]);
   }
-  return deactivated;
+  return groups;
+}
+
+type OrgMemberRow = NonNullable<Awaited<ReturnType<typeof findOrgMemberForLogin>>>;
+
+/**
+ * Who is active: not removed from the org, nor from every workspace. A removed person is active again while they
+ * have a live invite newer than the removal, with the org and role of that invite. A person whose membership came
+ * with an invite that ended before they joined is not active. Call inside asSystem.
+ */
+async function resolveMembers(members: OrgMemberRow[]) {
+  const email = anyCase(members.map(member => member.email));
+  // Invites first: if one is accepted between the two reads, the person must not look inactive.
+  const invites = await db.invitation.findMany({
+    where: { email, ...openInvite },
+    select: { email: true, role: true, invitedAt: true, expiredAt: true, organization: withOrg.organization, workspace: { select: withOrg } },
+    orderBy: { invitedAt: 'desc' },
+  });
+  // A bot or app row can have a person's email. It must not keep them active.
+  const users = await db.user.findMany({
+    where: { email, userType: UserType.USER },
+    select: { email: true, name: true, displayName: true, providerUserId: true, status: true, leftAt: true, createdAt: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  const usersByEmail = groupByEmail(users);
+  const invitesByEmail = groupByEmail(invites);
+
+  return members.map(member => {
+    const rows = usersByEmail.get(member.email.toLowerCase()) ?? [];
+    const activeRow = rows.find(row => row.status === UserStatus.ACTIVE && !row.leftAt);
+    const nameRow = activeRow ?? rows[0];
+    const person = { ...member, name: nameRow?.displayName || nameRow?.name || undefined, users: rows, isReinvited: false };
+    const removedEverywhere = rows.length > 0 && !activeRow;
+    const ownInvites = invitesByEmail.get(member.email.toLowerCase()) ?? [];
+    const live = ownInvites.filter(({ expiredAt }) => expiredAt && expiredAt > new Date());
+    if (!member.leftAt && !removedEverywhere) {
+      // Approving an invite creates the membership, so its joinedAt is within the invite's time.
+      const inviteEnded = rows.length === 0 && live.length === 0 &&
+        ownInvites.some(({ invitedAt, expiredAt }) => expiredAt && invitedAt <= member.joinedAt && member.joinedAt <= expiredAt);
+      return { ...person, isActive: !inviteEnded };
+    }
+
+    // The Slack import creates rows as INACTIVE, without leftAt. Not updatedAt: signing in changes it.
+    const removals = removedEverywhere ? rows.map(row => row.leftAt ?? row.createdAt) : [];
+    const removedAt = Math.max(...[...removals, ...(member.leftAt ? [member.leftAt] : [])].map(Number));
+    const invite = live.find(({ invitedAt }) => Number(invitedAt) > removedAt);
+    const organization = invite?.organization ?? invite?.workspace?.organization;
+    if (!invite || !organization) return { ...person, isActive: false };
+    const role: string = toEnterpriseOrgRole(invite.role as WorkspaceRole);
+    return { ...person, orgId: organization.orgId, organization, role, isActive: true, isReinvited: true };
+  });
+}
+
+/**
+ * The mTLS service's view of a person: their org membership, active or not (see resolveMembers), or null.
+ * In any letter case: some members are stored with capitals, and "not active" revokes their certificates.
+ */
+export async function findOrgMemberForMtls(email: string) {
+  const members = await asSystem(['OrgMember', 'User', 'Invitation'], 'mTLS service: is this org member active in any workspace, or invited again', async () =>
+    await resolveMembers(await db.orgMember.findMany({ where: { email: anyCase([email]) }, include: withOrg, orderBy: { joinedAt: 'asc' } })));
+  const active = members.filter(member => member.isActive);
+  const candidates = active.length > 0 ? active : members;
+  return candidates.find(member => member.email === email) ?? candidates[0] ?? null;
+}
+
+export async function findActiveOrgMember(email: string) {
+  const member = await findOrgMemberForMtls(email);
+  return member?.isActive ? member : null;
+}
+
+/**
+ * What login decides (migrateLegacyIdentity, then the provider-mismatch check), without its write. Google's `sub` is
+ * the same for every client. Microsoft's is per app, so Microsoft works only if mTLS uses the Spaces client id.
+ */
+export function checkLoginIdentity(
+  users: { providerUserId: string }[],
+  providerUserId: string,
+  emailVerified: boolean,
+): 'ok' | 'email_not_verified' | 'provider_mismatch' {
+  if (!emailVerified) return 'email_not_verified';
+  const known = users.some(user => user.providerUserId === providerUserId) || users.every(user => isLegacyProviderUserId(user.providerUserId));
+  return known ? 'ok' : 'provider_mismatch';
+}
+
+/** People who left or were deactivated since `since` and are still not active anywhere. No memberId: only user rows. */
+export function findDeactivatedSince(since: Date): Promise<{ email: string; memberId?: string }[]> {
+  return asSystem(['User', 'OrgMember', 'Invitation'], 'mTLS service poll: people deactivated in any workspace, or removed from their org', async () => {
+    const rows = [
+      ...(await db.user.findMany({ where: { leftAt: { gte: since } }, select: { email: true } })),
+      ...(await db.orgMember.findMany({ where: { leftAt: { gte: since } }, select: { email: true } })),
+      // A person who was active only through an invite stops being active when it ends, and no leftAt says so.
+      ...(await db.invitation.findMany({ where: { acceptedAt: null, expiredAt: { gte: since, lte: new Date() } }, select: { email: true } })),
+    ];
+    const emails = [...new Set(rows.map(row => row.email.toLowerCase()))];
+    const members = groupByEmail(await resolveMembers(await db.orgMember.findMany({ where: { email: anyCase(emails) }, include: withOrg })));
+    return emails.flatMap(email => {
+      const own = members.get(email) ?? [];
+      if (own.some(member => member.isActive)) return [];
+      return own.length > 0 ? own.map(({ memberId }) => ({ email, memberId })) : [{ email }];
+    });
+  });
+}
+
+/** One page of an org's people for the mTLS admin page, by email. Those who left are included, bots are not. */
+export function listOrgMembers({ orgId, search, role, memberId, page, limit }: {
+  orgId: string; search?: string; role?: OrgRole[]; memberId?: string; page: number; limit: number;
+}) {
+  return asSystem(['OrgMember', 'User', 'Invitation'], 'mTLS service admin page: the people of one org, no user context on a service route', async () => {
+    // The invites of one person are enough when only that person is asked for.
+    const own = memberId ? await db.orgMember.findMany({ where: { memberId }, select: { email: true } }) : undefined;
+    // Their row still has the org and role from before the removal, so these people are matched by the invite's.
+    const invited = await db.invitation.findMany({ where: { ...liveInvite(), email: own && anyCase(own.map(member => member.email)) }, select: { email: true }, distinct: ['email'] });
+    const reinvited = (await resolveMembers(await db.orgMember.findMany({
+      where: { email: anyCase(invited.map(invite => invite.email)) },
+      include: withOrg,
+    }))).filter(member => member.isReinvited);
+    const contains = search ? { contains: escapeLike(search), mode: 'insensitive' as const } : undefined;
+
+    const where = {
+      AND: [
+        {
+          OR: [
+            { orgId, role: { in: role }, memberId: { notIn: reinvited.map(member => member.memberId) } },
+            { memberId: { in: reinvited.filter(m => m.orgId === orgId && (!role || role.includes(m.role as OrgRole))).map(m => m.memberId) } },
+          ],
+        },
+        // Placeholders of the Slack import (slackUserResolver): nobody can sign in as one.
+        { NOT: { email: { endsWith: '@migrated.invalid' } } },
+        // A person can also own app and bot rows. A bot has no USER row.
+        { OR: [{ users: { none: {} } }, { users: { some: { userType: UserType.USER } } }] },
+        ...(memberId ? [{ memberId }] : []),
+        ...(contains
+          ? [{ OR: [{ email: contains }, { users: { some: { userType: UserType.USER, OR: [{ name: contains }, { displayName: contains }] } } }] }]
+          : []),
+      ],
+    };
+    const [total, members] = await Promise.all([
+      db.orgMember.count({ where }),
+      db.orgMember.findMany({ where, include: withOrg, orderBy: { email: 'asc' }, skip: (page - 1) * limit, take: limit }),
+    ]);
+    return { total, members: await resolveMembers(members) };
+  });
 }
 /** Login/reset: the password hash of the org member found by email, before any workspace is chosen. */
 export function getLoginPasswordHash(memberId: string) {
   return asSystem(['OrgMemberCredential'], 'pre-login: password-hash lookup for the org member found by email', async () =>
     await getPasswordHash(memberId));
 }
-/** Reset password: store the new hash for the org member verified by the reset code, before login. */
+/** Reset password and login: store the hash for the org member verified by the reset code or the password, before a workspace is chosen. */
 export function setLoginPasswordHash(...args: Parameters<typeof setPasswordHash>) {
-  return asSystem(['OrgMemberCredential'], 'password reset: store the new hash for the member verified by the reset code', async () =>
+  return asSystem(['OrgMemberCredential'], 'password reset or login: store the hash for the member verified by the reset code or the password', async () =>
     await setPasswordHash(...args));
 }

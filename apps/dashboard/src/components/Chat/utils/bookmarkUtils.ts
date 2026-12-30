@@ -1,12 +1,6 @@
-import {
-  isUndecryptableMessage,
-  UNDECRYPTABLE_MESSAGE_TEXT,
-} from '../../../utils/undecryptableMessage';
-
 export type ReminderStatus = 'PENDING' | 'SENT' | 'DISMISSED';
 
 export interface ReminderNotificationContext {
-  messagePreview?: string | undefined;
   conversationId?: string | undefined;
   initialMessageId?: string | undefined;
   channelId?: string | undefined;
@@ -129,7 +123,6 @@ const parseReminderContext = (contextData: unknown): ReminderNotificationContext
     return undefined;
   }
 
-  const messagePreview = pickString(contextData, 'messagePreview');
   const conversationId = pickString(contextData, 'conversationId');
   const initialMessageId = pickString(contextData, 'initialMessageId');
   const channelId = pickString(contextData, 'channelId');
@@ -138,7 +131,6 @@ const parseReminderContext = (contextData: unknown): ReminderNotificationContext
   const senderName = pickString(contextData, 'senderName');
 
   const context: ReminderNotificationContext = {
-    ...(messagePreview && { messagePreview }),
     ...(conversationId && { conversationId }),
     ...(initialMessageId && { initialMessageId }),
     ...(channelId && { channelId }),
@@ -250,31 +242,6 @@ export const upsertReminderMetadataWithContext = (
   };
 
   return nextMetadata;
-};
-
-export const createReminderMessagePreview = (content: string | undefined): string | undefined => {
-  if (!content) {
-    return undefined;
-  }
-
-  if (isUndecryptableMessage(content)) {
-    return UNDECRYPTABLE_MESSAGE_TEXT;
-  }
-
-  if (typeof DOMParser === 'undefined') {
-    return undefined;
-  }
-
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(content, 'text/html');
-  const plainText = doc.body.textContent?.trim().replace(/\s+/g, ' ');
-
-  if (!plainText) {
-    return undefined;
-  }
-
-  const trimmed = plainText.slice(0, 80);
-  return plainText.length > 80 ? `${trimmed}...` : trimmed;
 };
 
 export const removeReminderMetadata = (metadata: unknown): BookmarkMetadata => {

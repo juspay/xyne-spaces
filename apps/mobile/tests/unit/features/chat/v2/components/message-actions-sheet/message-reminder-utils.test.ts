@@ -11,7 +11,6 @@ import {
 } from '@/src/features/chat/v2/components/message-actions-sheet/message-reminder-utils';
 
 const baseContext: ReminderMetadataContext = {
-  messagePreview: 'hello',
   conversationId: 'conv-1',
   initialMessageId: 'msg-1',
   channelId: 'chan-1',
@@ -27,7 +26,7 @@ describe('reminder-utils / upsertReminderMetadataWithContext', () => {
     assert.equal(reminder['enabled'], true);
     assert.equal(reminder['status'], 'PENDING');
     assert.equal(reminder['remindAt'], new Date(remindAtMs).toISOString());
-    assert.equal(reminder['messagePreview'], 'hello');
+    assert.equal(reminder['messagePreview'], undefined);
     assert.equal(typeof reminder['createdAt'], 'string');
     assert.equal(typeof reminder['updatedAt'], 'string');
   });

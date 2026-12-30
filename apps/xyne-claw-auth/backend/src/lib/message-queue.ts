@@ -31,6 +31,7 @@
 import { redisService } from "../redis.js";
 import { errMsg } from "./errors.js";
 import { createLogger } from "../logger.js";
+import type { RunToolLimit } from "xyne-claw-shared";
 import { twinScopedKey } from "./twin-scope.js";
 import type { CardClick } from "./transit.js";
 import type { SpacesHistoryRequest } from "./data-plane.js";
@@ -163,6 +164,8 @@ export interface QueuedMessage {
   /** Suppress the normal "queued" notice when another control path already
    *  posts a better acknowledgement. */
   suppressQueuedNotice?: boolean;
+  /** The run's tool limit (xyne-claw-shared run-tool-limit.ts), carried so a run that starts again keeps it. */
+  runToolLimit?: RunToolLimit;
   /** epoch ms when enqueued */
   ts: number;
 }

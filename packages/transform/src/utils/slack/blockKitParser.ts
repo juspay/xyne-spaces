@@ -6,6 +6,7 @@
  */
 
 import { escapeForSlackWithMarkdown, escapeForSlack } from '@clearfeed-ai/slack-to-html';
+import { sanitizeMessageContent } from '../sanitize.js';
 import { parseMrkdwnBlocks, encodeAnglesInsideLinkUrls } from './mrkdwn.js';
 
 /**
@@ -95,7 +96,7 @@ export class SlackBlockKitParser {
   }
 
   /**
-   * Main entry point - parses a Slack Block Kit message to HTML
+   * Main entry point - parses a Slack Block Kit message to HTML, sanitized for storage
    */
   parse(message: SlackBlockKitMessage): string {
     const parts: string[] = [];
@@ -118,7 +119,7 @@ export class SlackBlockKitParser {
       parts.push(this.parseAttachments(message.attachments));
     }
 
-    return parts.join('');
+    return sanitizeMessageContent(parts.join(''));
   }
 
   /**
@@ -285,7 +286,7 @@ export class SlackBlockKitParser {
       ? `<div style="font-weight: 600; margin-bottom: 0.5rem;">${this.formatText(block.title)}</div>`
       : '';
     const src = block.slack_file?.id
-      ? `/api/attachments/${block.slack_file.id}/download`
+      ? `/api/attachments/${encodeURIComponent(block.slack_file.id)}/download`
       : block.image_url;
     return `<div class="image-block" style="${STYLES.blockMargin}">
       ${titleHtml}
@@ -352,7 +353,7 @@ export class SlackBlockKitParser {
     const text = this.formatText(button.text);
     const style = this.getButtonStyle(button.style);
     const tag = button.url ? 'a' : 'button';
-    const attrs = button.url ? `href="${button.url}" target="_blank" rel="noopener noreferrer"` : 'disabled';
+    const attrs = button.url ? `href="${this.safeUrl(button.url)}" target="_blank" rel="noopener noreferrer"` : 'disabled';
 
     return `<${tag} ${attrs} style="${style}">${text}</${tag}>`;
   }
@@ -511,13 +512,13 @@ export class SlackBlockKitParser {
       case 'emoji':
         return safeEscapeForSlackWithMarkdown(`:${element.name}:`, this.warn);
       case 'user':
-        return `<@${element.user_id}>`;
+        return `<@${this.escapeHtml(element.user_id)}>`;
       case 'usergroup':
-        return `<!subteam^${element.usergroup_id}>`;
+        return `<!subteam^${this.escapeHtml(element.usergroup_id)}>`;
       case 'channel':
-        return `<span style="color: #2563eb;">#${element.channel_id}</span>`;
+        return `<span style="color: #2563eb;">#${this.escapeHtml(element.channel_id)}</span>`;
       case 'broadcast':
-        return `<!${element.range}>`;
+        return `<!${this.escapeHtml(element.range)}>`;
       default:
         return '';
     }
@@ -527,7 +528,7 @@ export class SlackBlockKitParser {
    * Parse rich text text element with styling
    */
   private parseRichTextText(element: SlackRichTextTextElement, isPreformatted = false): string {
-    let text = isPreformatted ? element.text : escapeForSlack(element.text);
+    let text = isPreformatted ? this.escapeHtml(element.text) : escapeForSlack(element.text);
 
     if (!element.style) {
       return text.replace(/\n/g, '<br/>');
@@ -617,18 +618,28 @@ export class SlackBlockKitParser {
   }
 
   /**
+   * `url` escaped for an attribute when it is http, https, mailto or a path on our origin; '#' for anything else
+   */
+  private safeUrl(url: string | undefined): string {
+    const value = (url ?? '').trim();
+    return /^(?:https?:|mailto:|\/(?![/\\]))/i.test(value) ? this.escapeHtml(value) : '#';
+  }
+
+  /**
    * Create a link element
    */
   private createLink(href: string, content: string, style?: string): string {
     const styleAttr = style ? ` style="${style}"` : '';
-    return `<a href="${href}" target="_blank" rel="noopener noreferrer"${styleAttr}>${content}</a>`;
+    return `<a href="${this.safeUrl(href)}" target="_blank" rel="noopener noreferrer"${styleAttr}>${content}</a>`;
   }
 
   /**
-   * Create an image element
+   * Create an image element; none when `src` is not a safe address
    */
-  private createImg(src: string, alt: string, style: string): string {
-    return `<img src="${src}" alt="${this.escapeHtml(alt)}" style="${style}" />`;
+  private createImg(src: string | undefined, alt: string | undefined, style: string): string {
+    const url = this.safeUrl(src);
+    if (url === '#') return '';
+    return `<img src="${url}" alt="${this.escapeHtml(alt ?? '')}" style="${style}" />`;
   }
 
   /**

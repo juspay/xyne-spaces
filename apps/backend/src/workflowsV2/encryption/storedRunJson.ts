@@ -8,7 +8,9 @@
  * outside. Which keys those are is the client manifest's RUN_JSON rule `workflowRun`
  * (encryption manifest.json), served with the request rules: the one place the list is written,
  * changed only by a new manifest version. Nothing here adds to it. Text below a payload key (an
- * HTTP body) is all encrypted: its keys are someone else's.
+ * HTTP body) is all encrypted: its keys are someone else's, and an object there with a key that is
+ * not a name (an email, a sentence, an id) is encrypted whole (`wholeObjectText`), since a key is
+ * never encrypted on its own.
  *
  * Nothing is opened here. The worker reads the data back as stored, with the ciphertext inside: it
  * carries such a value to a step, which hands it to the encryption service (sealedInput.ts). Text
@@ -19,11 +21,13 @@ import { type StoredJsonKeyRule, mapUnreadableTextByKey } from '@xyne/spec';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { RunJsonRule } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
+import { WORKFLOWS_SCOPE } from '../constants';
 import {
   URL_CLOSE,
   URL_OPEN,
   holdsEmbeddedSealed,
   joinSealedTexts,
+  markSealed,
   urlPieceCiphertext,
 } from './embeddedSealed';
 import { encryptWorkspaceTexts, workflowTransitRequired } from './workflowTransit';
@@ -266,6 +270,16 @@ const toSeal = (text: string, key?: string): boolean =>
   !isSealedJsonText(text) &&
   !(key !== undefined && addressPlainKeys.has(key) && isSplitUrl(text));
 
+/**
+ * An outside object keyed by written text, as the one text it is stored as: its JSON, each value
+ * already sealed marked (embeddedSealed.ts), so the encryption service joins them into one
+ * ciphertext rather than sealing ciphertext again.
+ */
+const wholeObjectText = (object: Record<string, unknown>): string =>
+  JSON.stringify(object, (_key, inner: unknown) =>
+    typeof inner === 'string' && isCiphertextValue(inner) ? markSealed(inner) : inner
+  );
+
 /** Whether run data is stored encrypted: whenever stored data is (DB encryption on). */
 export function runDataEncrypted(): boolean {
   return workflowTransitRequired();
@@ -290,10 +304,15 @@ export async function sealRunJson<T extends string | null | undefined>(
     throw new Error('workflow run data to store is not JSON');
   }
   const texts: string[] = [];
-  mapUnreadableTextByKey(keyRule, value, (text, key) => {
-    if (toSeal(text, key)) texts.push(text);
-    return text;
-  });
+  mapUnreadableTextByKey(
+    keyRule,
+    value,
+    (text, key) => {
+      if (toSeal(text, key)) texts.push(text);
+      return text;
+    },
+    wholeObjectText
+  );
   if (texts.length === 0) return json;
   // Plain text is encrypted; text the engine put sealed values into (embeddedSealed.ts) is joined
   // into one ciphertext by the encryption service, which is the only one to read its parts.
@@ -308,18 +327,22 @@ export async function sealRunJson<T extends string | null | undefined>(
     );
   let [sealedAt, joinedAt] = [0, 0];
   return JSON.stringify(
-    mapUnreadableTextByKey(keyRule, value, (text, key) =>
-      !toSeal(text, key)
-        ? text
-        : holdsEmbeddedSealed(text)
-          ? joined[joinedAt++]
-          : sealed[sealedAt++]
+    mapUnreadableTextByKey(
+      keyRule,
+      value,
+      (text, key) =>
+        !toSeal(text, key)
+          ? text
+          : holdsEmbeddedSealed(text)
+            ? joined[joinedAt++]
+            : sealed[sealedAt++],
+      wholeObjectText
     )
   );
 }
 
 type StepMethods = { type?: unknown; execute?: unknown; onResume?: unknown };
-type StepContext = { runtime?: { attributes?: unknown } };
+type StepContext = { runtime?: { attributes?: unknown; executionId?: unknown } };
 
 /**
  * Seals a step's output when the step finishes, not only when the run is next saved.
@@ -334,11 +357,45 @@ type StepContext = { runtime?: { attributes?: unknown } };
  *
  * The step's work is done by the time its output is sealed (a message posted, a call made), so a
  * sealing failure never fails the step: that would make the engine run it again and repeat the
- * work. Sealing is retried; if it still fails, the output is kept as the step returned it (this
- * worker made it, so it holds nothing the worker had not), and the run's next save seals it.
+ * work. Sealing is retried; if it still fails, the step keeps its output (the run's next save
+ * seals it) and the run is stopped (`stopUnsealedRun`): no later step may read the readable output
+ * and send it on. The run is marked cancelled with the reason, which the engine checks before each
+ * top-level step; a later step of it inside a branch, in this worker, fails before it does anything.
  */
 /** Pauses between attempts to seal a step's output. */
 const SEAL_OUTPUT_RETRY_MS = [200, 1000, 3000];
+
+/** Runs stopped here because a step's output could not be sealed, kept for an hour. */
+const unsealedRuns = new Set<string>();
+const UNSEALED_RUN_KEPT_MS = 60 * 60 * 1000;
+export const UNSEALED_RUN_REASON =
+  "a step's output could not be encrypted, so the run was stopped before any later step could use it";
+
+/** Stops `executionId` after a step's output could not be sealed. A failure to stop is logged: the in-process stop still holds. */
+async function stopUnsealedRun(executionId: string, workspaceId: string): Promise<void> {
+  unsealedRuns.add(executionId);
+  setTimeout(() => unsealedRuns.delete(executionId), UNSEALED_RUN_KEPT_MS).unref?.();
+  try {
+    // Loaded here, not at the top: this module is imported by code (sealedCredential.ts, settings)
+    // that otherwise never opens the database. As updateExecutionStatus (adapters/persistence.ts).
+    const { db } = await import('@/database/client');
+    const updated = await db.workflowExecution.updateMany({
+      where: { id: executionId, ...WORKFLOWS_SCOPE },
+      data: { status: 'CANCELLED' },
+    });
+    if (updated.count === 0) return;
+    await db.workflowExecutionState.updateMany({
+      where: { workflowExecutionId: executionId },
+      data: { endReason: UNSEALED_RUN_REASON },
+    });
+  } catch (error) {
+    logger.error('[workflows] could not mark a run stopped after its step output was not sealed', {
+      executionId,
+      workspaceId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
 
 /** `json` sealed, trying again on failure; null when every attempt failed. */
 async function sealOutputWithRetry(
@@ -353,7 +410,7 @@ async function sealOutputWithRetry(
       if (attempt >= SEAL_OUTPUT_RETRY_MS.length) {
         // The reason only: never the output.
         logger.error(
-          "[workflows] could not seal a step's output; kept as returned, the run's next save seals it",
+          "[workflows] could not seal a step's output; the run is stopped, its next save seals it",
           { stepType, workspaceId, error: error instanceof Error ? error.message : String(error) }
         );
         return null;
@@ -370,11 +427,13 @@ export function sealStepOutputs(steps: ReadonlyArray<object>): void {
       const original = step[method];
       if (typeof original !== 'function') continue;
       step[method] = async function (this: unknown, ...args: unknown[]): Promise<unknown> {
+        // The step context is the last argument of both methods.
+        const runtime = (args[args.length - 1] as StepContext | undefined)?.runtime;
+        const executionId = typeof runtime?.executionId === 'string' ? runtime.executionId : null;
+        if (executionId && unsealedRuns.has(executionId)) throw new Error(UNSEALED_RUN_REASON);
         const output: unknown = await original.apply(this, args);
         if (!output || typeof output !== 'object') return output;
-        // The step context is the last argument of both methods.
-        const attributes = (args[args.length - 1] as StepContext | undefined)?.runtime
-          ?.attributes as { workspaceId?: unknown } | undefined;
+        const attributes = runtime?.attributes as { workspaceId?: unknown } | undefined;
         if (typeof attributes?.workspaceId !== 'string' || !attributes.workspaceId) {
           throw new Error(
             `[${String(step.type)}] workflow has no workspace to seal the step's output under`
@@ -382,7 +441,11 @@ export function sealStepOutputs(steps: ReadonlyArray<object>): void {
         }
         const json = JSON.stringify(output);
         const sealed = await sealOutputWithRetry(json, attributes.workspaceId, String(step.type));
-        return sealed === null || sealed === json ? output : (JSON.parse(sealed) as unknown);
+        if (sealed === null) {
+          if (executionId) await stopUnsealedRun(executionId, attributes.workspaceId);
+          return output;
+        }
+        return sealed === json ? output : (JSON.parse(sealed) as unknown);
       };
     }
   }

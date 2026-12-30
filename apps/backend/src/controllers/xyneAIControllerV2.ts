@@ -60,6 +60,7 @@ import {
   buildSdlcAskAiContext,
   resolveSdlcAskAiSelectedArtifact,
 } from '@/sdlc/sdlcAskAiContext';
+import { setSafeDownloadHeaders } from '@/utils/safeAttachmentDownload';
 
 const emptyToUndefined = (val: unknown) => (val === '' ? undefined : val);
 
@@ -1643,10 +1644,11 @@ export class XyneAIControllerV2 {
 
     try {
       const result = await downloadClawAttachment({ headers: input.headers, userId }, attachmentId);
-      reply.header('Content-Type', result.contentType);
-      if (result.contentDisposition) {
-        reply.header('Content-Disposition', result.contentDisposition);
-      }
+      const encodedName = /filename="([^"]*)"/.exec(result.contentDisposition ?? '')?.[1];
+      setSafeDownloadHeaders(reply, {
+        mimetype: result.contentType,
+        filename: encodedName ? decodeURIComponent(encodedName) : 'download',
+      });
       if (result.contentLength) {
         reply.header('Content-Length', result.contentLength);
       }

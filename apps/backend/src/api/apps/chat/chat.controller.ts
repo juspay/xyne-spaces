@@ -16,6 +16,7 @@ export const postMessage = controller(
   api.apps.chat.postMessage,
   {
     checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: true }) },
+    parent: { kind: 'channel', from: 'access.channel.channelId' },
   },
   async ({ body, derived, user, app, access }, reply) => {
     reply.status(201);
@@ -42,6 +43,7 @@ export const postEphemeral = controller(
   api.apps.chat.postEphemeral,
   {
     checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) },
+    parent: { kind: 'channel', from: 'access.channel.channelId' },
   },
   async ({ body, derived, user, app }, reply) => {
     reply.status(201);
@@ -62,6 +64,7 @@ export const updateMessage = controller(
   api.apps.chat.updateMessage,
   {
     checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) },
+    parent: { kind: 'message', from: 'body.messageId' },
   },
   async ({ body, derived, user, app }) =>
     chat.editMessage({
@@ -78,15 +81,18 @@ export const updateMessage = controller(
 /** Ids only: no encryption contract. Only the app's own BOT messages (removeMessage). */
 export const deleteMessage = controller(
   api.apps.chat.deleteMessage,
-  { checks: { permission: appPermission('chat:delete'), channel: botChannel({ allowDm: false }) } },
+  { checks: { permission: appPermission('chat:delete'), channel: botChannel({ allowDm: false }) }, parent: { kind: 'message', from: 'body.messageId' } },
   async ({ body, user }) => chat.removeMessage({ body, userId: user?.id }),
 );
 
 /** "Agent is working" signal, Redis pub/sub only. Not encrypted (decided 2026-11-25). */
 export const agentProgress = controller(
   api.apps.chat.agentProgress,
-  { checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) } },
-  async ({ body, user }) => chat.publishAgentProgress({ body, userId: user!.id }),
+  {
+    checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) },
+    parent: { kind: 'conversation', from: 'body.conversationId' },
+  },
+  async ({ body, user }) => chat.publishAgentProgress({ body, userId: user!.id, workspaceId: user!.workspaceId! }),
 );
 
 // ─── Reads of stored messages (bot token) ──────────────────────────────────────
@@ -94,14 +100,14 @@ export const agentProgress = controller(
 
 const readChecks = { permission: appPermission('channels:read'), channel: botChannel({ allowDm: false, source: 'query' }) };
 
-export const channelHistory = controller(api.apps.chat.channelHistory, { checks: readChecks }, ({ query, access }) =>
+export const channelHistory = controller(api.apps.chat.channelHistory, { checks: readChecks, parent: { kind: 'channel', from: 'access.channel.channelId' } }, ({ query, access }) =>
   chat.channelHistory({ channelId: access.channel.channelId, limit: query.limit, cursor: query.cursor }),
 );
 
-export const conversationReplies = controller(api.apps.chat.conversationReplies, { checks: readChecks }, ({ query, access }) =>
+export const conversationReplies = controller(api.apps.chat.conversationReplies, { checks: readChecks, parent: { kind: 'conversation', from: 'query.conversationId' } }, ({ query, access }) =>
   chat.conversationReplies({ channelId: access.channel.channelId, conversationId: query.conversationId, limit: query.limit, cursor: query.cursor }),
 );
 
-export const conversationAttachments = controller(api.apps.chat.conversationAttachments, { checks: readChecks }, ({ query }) =>
+export const conversationAttachments = controller(api.apps.chat.conversationAttachments, { checks: readChecks, parent: { kind: 'conversation', from: 'query.conversationId' } }, ({ query }) =>
   chat.conversationAttachments(query.conversationId),
 );

@@ -6,10 +6,6 @@ const WRITE_OPERATIONS = ['create', 'createMany', 'update', 'updateMany', 'delet
 
 type LoggableData = Record<string, unknown> | Record<string, unknown>[] | null | undefined;
 
-type LogIdentifiers = {
-  email: string;
-  userId: string;
-};
 
 function maskToken(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -34,7 +30,7 @@ function maskSensitiveFields(data: LoggableData): LoggableData {
 
 /**
  * Setup logging middleware for UserSession model operations.
- * Logs CREATE, CREATE_MANY, UPDATE, DELETE operations with requestId, userId, email, and masked token values.
+ * Logs CREATE, CREATE_MANY, UPDATE, DELETE operations with requestId, userId and masked token values (no email).
  */
 export function setupUserSessionLogging(prisma: PrismaClient, enabled: boolean = true): void {
   if (!enabled) return;
@@ -52,27 +48,12 @@ export function setupUserSessionLogging(prisma: PrismaClient, enabled: boolean =
     const operation = params.action.toUpperCase();
     const result = await next(params);
     const affectedRows = getAffectedRows(params.action, result);
-    const identifiers = await resolveLogIdentifiers(prisma, params.args?.data, params.args?.where, result, context?.emailId);
+    const userId = resolveUserId(params.args?.data, params.args?.where, result);
 
     if (params.action === 'delete' || params.action === 'deleteMany') {
-      logDeleteOperation(
-        requestId,
-        identifiers.email,
-        operation,
-        params.args?.where,
-        affectedRows,
-        identifiers.userId,
-      );
+      logDeleteOperation(requestId, operation, params.args?.where, affectedRows, userId);
     } else if (params.args?.data) {
-      logDataOperation(
-        requestId,
-        identifiers.email,
-        operation,
-        params.args.data,
-        params.args.where,
-        affectedRows,
-        identifiers.userId,
-      );
+      logDataOperation(requestId, operation, params.args.data, params.args.where, affectedRows, userId);
     }
 
     return result;
@@ -111,37 +92,12 @@ function getFirstDataRow(data: LoggableData): Record<string, unknown> | undefine
   return data;
 }
 
-async function resolveLogIdentifiers(
-  prisma: PrismaClient,
-  data: LoggableData,
-  where: Record<string, unknown> | undefined,
-  result: unknown,
-  contextEmail?: string,
-): Promise<LogIdentifiers> {
-  const firstDataRow = getFirstDataRow(data);
-
-  const userId =
-    getStringField(firstDataRow, 'userId') ||
-    getStringField(where, 'userId') ||
-    getStringField(result, 'userId') ||
-    'unknown';
-
-  let email = contextEmail || getStringField((result as { user?: unknown } | undefined)?.user, 'email') || 'unknown';
-
-  if (email === 'unknown' && userId !== 'unknown') {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { email: true },
-    });
-    email = user?.email || 'unknown';
-  }
-
-  return { email, userId };
+function resolveUserId(data: LoggableData, where: Record<string, unknown> | undefined, result: unknown): string {
+  return getStringField(getFirstDataRow(data), 'userId') || getStringField(where, 'userId') || getStringField(result, 'userId') || 'unknown';
 }
 
 function logDeleteOperation(
   requestId: string,
-  email: string,
   operation: string,
   where: Record<string, unknown> = {},
   affectedRows: number | 'unknown' = 'unknown',
@@ -151,7 +107,6 @@ function logDeleteOperation(
     module: 'UserSessionLogging',
     timestamp: new Date().toISOString(),
     requestId,
-    email,
     operation,
     model: 'UserSession',
     userId,
@@ -162,7 +117,6 @@ function logDeleteOperation(
 
 function logDataOperation(
   requestId: string,
-  email: string,
   operation: string,
   data: LoggableData,
   where: Record<string, unknown> = {},
@@ -175,7 +129,6 @@ function logDataOperation(
     module: 'UserSessionLogging',
     timestamp: new Date().toISOString(),
     requestId,
-    email,
     operation,
     model: 'UserSession',
     userId,

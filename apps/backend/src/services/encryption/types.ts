@@ -65,10 +65,9 @@ export type TransitKeyDevice = { platform?: string; userAgent?: string; ip?: str
 /**
  * `POST /internal/transit/register-key`: the encryption service checks the client's proof of
  * possession and, unless the key is already the workspace login's (`wsa`, else the session), emails a code (TRANSIT_KEY_OTP_MODE).
- * The session, member and the address the code goes to come from `authToken`.
+ * The session, member and the address the code goes to come from the request's access token (`x-scope-token`).
  */
 export type RegisterTransitKeyInput = {
-  authToken: string;
   /** Base64 P-256 point being registered. */
   clientKey: string;
   /** Proof of possession, opaque here. */
@@ -222,13 +221,24 @@ export type LivekitOperation =
   /** Answers `{ signedBodySha256 }`: the SHA-256 (base64) of the body LiveKit signed this webhook token for; null when LiveKit did not sign it. */
   | { type: 'verify-webhook'; token: string };
 
+/** What to do with an app's signing secret (see services/encryption/appSecret.ts). */
+export type AppSecretOperation =
+  | { operation: 'sign-webhook' }
+  | { operation: 'sign-request'; method: string; host: string; pathWithQuery: string; installedAppId: string; channelId: string; bodyHash: string }
+  | { operation: 'sign-token'; appId: string; userId: string }
+  | { operation: 'verify-token'; token: string };
+
+export type AppSecretAnswer = { signature?: string; timestamp?: number; token?: string; payload?: unknown };
+
 /** What a LiveKit operation other than `api` answers. */
 export type LivekitAnswer = { token?: string; signedBodySha256?: string | null };
 
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
-  | { type: 'webhook'; url: string; signingSecret: string }
+  | { type: 'webhook'; url: string; signingSecret: string; secretWorkspaceId?: string }
+  /** Work with an app's sealed signing secret, answered by the encryption service (answerAppSecret); nothing is sent. */
+  | ({ type: 'app-secret'; secret: string; secretWorkspaceId: string } & AppSecretOperation)
   /**
    * Every AI (LLM) call: `baseUrl` + `path` with `apiKey` as the bearer token when given (an org's
    * own LiteLLM credential; for now the backend sends them, later the encryption service holds
@@ -238,6 +248,8 @@ export type SealEventTarget =
   | { type: 'ai-call'; path: string; baseUrl?: string; apiKey?: string; timeoutSecs?: number }
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
+  /** Slack's upload address for one file: the egress proxy sends it the file streamed beside the seal (uploadSlackFile). */
+  | { type: 'slack-file'; url: string }
   /**
    * LiveKit work with our LiveKit API key pair, given as KMS ciphertext (base64) that only the encryption
    * service opens. The transformer signs with it (livekitToken, livekitWebhook); the pair is in no seal. An `api`
@@ -268,6 +280,8 @@ export type SealEventTarget =
       replyAsText?: boolean;
       /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
       rawBody?: boolean;
+      /** A GET whose answer comes back only as a file for storage: Gmail's attachment field, or the whole download. */
+      replyFile?: { field: string } | { whole: true };
     }
   /** Graph sendMail / Gmail upload send with the user's token; `body` is the provider message (MIME for Gmail). */
   | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string };
@@ -307,6 +321,8 @@ export type SealEventInput = {
    * a user typed is never taken for a placeholder.
    */
   transcript?: { callId: string; sealed: string; nonce: string };
+  /** The call is for no workspace and no user, and carries no scope token (ScopeTarget.noScope). */
+  noScope?: boolean;
 };
 
 /**
@@ -388,26 +404,33 @@ export type TransitKeyOwner =
   // Legacy (token without wsa): remove once every access token carries it.
   | { sessionId: string };
 
-/** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */
+/** A workspace login (`auth_session_workspace_access` row, the JWT `wsa`) and the workspace it is of. */
+export interface TransitKeyLogin {
+  workspaceAccessId: string;
+  workspaceId: string;
+}
+
+/**
+ * Whom a transit operation is for. By default the user of the request it is made in: their access token goes
+ * in `x-scope-token` (services/scopeHeaders.ts), and names the login whose registered key is used.
+ */
 export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
-   * a call (`recording` row of service_keys), the transcription agent (`transcription` row of service_keys),
-   * the voice agent, Xyne Colleague (`voice-agent` row of service_keys), Claw's data plane for a
-   * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
-   * recipient of index documents (`vespa-gateway` row of service_keys; `transformResponse`, and
-   * `transformRequest` with operation vespaGateway.twins for the twins it seals back), or the
-   * workflow worker (its sealed writes only: `transformRequest` with the workflow.seal rule).
-   * The encryption service then uses its apps server keys and the key pinned for this role and
-   * version, and refuses an `authToken` alongside it.
+   * a call, the transcription agent, the voice agent, Xyne Colleague, Claw's data plane for a
+   * Claw agent's token that asks (claw/agentApps.ts), the Vespa encryption gateway as the
+   * recipient of index documents (`transformResponse`, and `transformRequest` with operation
+   * vespaGateway.twins for the twins it seals back), or the workflow worker (its sealed writes
+   * only: `transformRequest` with the workflow.seal rule). Its pinned key is used instead of a login's.
    */
   proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'claw' | 'vespa-gateway' | 'workflow'; version: number };
-  authToken?: string;
   /**
-   * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
-   * token, which the socket keeps using after the token's lifetime.
+   * The answer is for another login than the request's user, e.g. a websocket push to one socket's
+   * login: it goes in the scope token signed for the call (`wsa`), never in the body.
    */
-  allowExpiredAuthToken?: boolean;
+  recipient?: { workspaceAccessId: string };
+  /** The call is for no workspace and no user, and carries no scope token (ScopeTarget.noScope). */
+  noScope?: boolean;
 };
 
 /**
@@ -431,7 +454,7 @@ export type GenerateKeyInput = {
  */
 export type WrappedKey = { wrappedKey: string };
 
-/** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the `authToken` session's key; `null`: the canvas has none. */
+/** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the request user's login key; `null`: the canvas has none. */
 export type OpenCanvasContentKeyResult = { wrappedKey: string | null };
 
 /** `role`: whose pinned key the grant is sealed to (the ingress proxy, or claw-auth); `version`: the ingress proxy's key version. */
@@ -446,7 +469,6 @@ export type OpenCanvasContentKeyInput = {
   create: boolean;
   /** With `create`: the workspace's org, so Enc can make the workspace canvas DEK when it is missing. */
   orgId?: string;
-  authToken: string;
 };
 
 /** envelope of a canvas content blob (a version is a copy of one), sealed with CanvasContentKey. */
@@ -687,15 +709,15 @@ export interface EncryptionProvider {
   /** Registration with proof of possession; a key not yet the workspace login's needs an emailed code. */
   registerTransitKey(input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult>;
   /** The code for a challenge, sealed by the client with the key being verified. */
-  verifyTransitKey(input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult>;
-  /** A new code for a challenge, to the token's address; the old one stops working. */
-  resendTransitKeyCode(input: { authToken: string; challengeId: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
+  verifyTransitKey(input: { challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult>;
+  /** A new code for a challenge, to the caller's address; the old one stops working. */
+  resendTransitKeyCode(input: { challengeId: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
   /** Drops a challenge whose email could not be delivered. */
-  discardTransitKeyChallenge(input: { authToken: string; challengeId: string }): Promise<void>;
+  discardTransitKeyChallenge(input: { challengeId: string }): Promise<void>;
   /** The transit public key registered for `owner`; `undefined` when none. */
   transitClientKey(owner: TransitKeyOwner): Promise<string | undefined>;
-  /** Forget the transit keys registered for these workspace logins and auth sessions (they were revoked). */
-  deleteTransitClientKeys(ids: { workspaceAccessIds: string[] }): Promise<void>;
+  /** Forget the transit keys registered for these workspace logins (they were revoked). */
+  deleteTransitClientKeys(input: { logins: TransitKeyLogin[] }): Promise<void>;
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
   // decryptBatch(values: string[]): Promise<string[]>;
@@ -758,6 +780,8 @@ export interface EncryptionProvider {
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
   /** A `livekit` target's token or webhook check: answered by the encryption service, nothing is sealed or sent. */
   answerLivekit(input: SealEventInput): Promise<LivekitAnswer>;
+  /** A seal-event `app-secret` target's answer. */
+  answerAppSecret(input: SealEventInput): Promise<AppSecretAnswer>;
   /**
    * Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to
@@ -796,16 +820,19 @@ export interface EncryptionProvider {
   splitWorkflowForm(input: { entityId: string; value: string }): Promise<Record<string, unknown>>;
   /**
    * A workflow credential's secret values sealed with the hosts they may be sent to
-   * (`POST /internal/encryption/server/seal-workflow-credential`): each value stored under the
-   * workspace's key, or a credential sealed before, comes back sealed with `hosts`, in order. Only
-   * seal-event opens one, for a request's header to one of those hosts. `hosts` comes back as
-   * stored (lowercased, without repeats); a value already sealed with them comes back as it is.
+   * (`POST /internal/encryption/server/seal-workflow-credential`), each in order. `secrets`: as a
+   * user typed them, sealed with any hosts. `values`: sealed before, sealed again with hosts no
+   * wider than their own (one already sealed with them comes back as it is); a host a value does
+   * not have is refused (403 `ENC_CREDENTIAL_HOSTS_WIDER`), so adding one takes the secret again.
+   * Only seal-event opens one, for a request's header to one of those hosts. `hosts` comes back as
+   * stored (lowercased, without repeats). Only the backend API may ask, not a worker.
    */
   sealWorkflowCredential(input: {
     entityId: string;
     hosts: readonly string[];
-    values: readonly string[];
-  }): Promise<{ hosts: string[]; values: string[] }>;
+    values?: readonly string[];
+    secrets?: readonly string[];
+  }): Promise<{ hosts: string[]; values: string[]; secrets: string[] }>;
   /**
    * Storage ciphertext (ENC:v1|<dekId>|…) in `body` comes back as transit ciphertext
    * (ENC:v1|tk-…|…) for the client of `caller`, and plaintext configured fields are
@@ -821,8 +848,8 @@ export interface EncryptionProvider {
    */
   generateKey(input: GenerateKeyInput): Promise<WrappedKey>;
   /**
-   * the canvas's CanvasContentKey, transit-encrypted to the browser session of
-   * `authToken`. The backend can't open it.
+   * the canvas's CanvasContentKey, transit-encrypted to the browser session of the
+   * request's user. The backend can't open it.
    */
   openCanvasContentKey(input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult>;
   /**

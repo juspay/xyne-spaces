@@ -1,6 +1,9 @@
 import { route } from '../../../../core/api-route.js';
+import { derive } from '../../../../core/extractors.js';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CallRingNotification, MeetingStatus, RecordingType, RingStatus } from '../../../enums.js';
+import { guestCallKeyBox, p256PublicKey } from '../credentials.js';
 import { recordingEmailContext, recordingSendEmail, recordingSharing } from '../recordings/index.js';
 import { callChatMessage } from '../chat/index.js';
 import { callExternalInvitees, callTargetUserIds } from '../schedule/index.js';
@@ -12,6 +15,11 @@ const callParams = z.object({ callId: z.string().min(1) });
 const done = z.object({ success: z.literal(true) });
 const date = z.union([z.date(), z.string()]);
 const rows = z.array(z.record(z.string(), z.unknown()));
+
+/** The facts of a call edit's UnreadableString title: emptiness and length checks, and its digest to tell whether it changed. */
+export const callTitleEditFacts = {
+  title: { textIsEmpty: derive.textIsEmpty, textLength: derive.textLength, textDigest: derive.textDigest },
+};
 
 /** `/calls/:callId/...` (after every literal `/calls/...` route). Key order is the mount order. */
 export const call = route('', {
@@ -25,7 +33,7 @@ export const call = route('', {
     params: callParams,
     body: z
       .object({
-        title: z.string().min(1, 'Title is required').max(200).optional(),
+        title: unreadableString().optional(),
         startsAt: z
           .number()
           .refine((val) => val > Date.now(), 'startsAt must be in the future')
@@ -42,6 +50,7 @@ export const call = route('', {
         ringNotification: z.enum(CallRingNotification).nullable().optional(),
       })
       .refine((data) => !data.startsAt || !data.endsAt || data.startsAt < data.endsAt, 'endsAt must be after startsAt'),
+    sourceToDerived: callTitleEditFacts,
     response: done,
   },
   /** Cancel a SCHEDULED call (organizer only); `notifyParticipantsByEmail=true` also emails the invitees. */
@@ -285,6 +294,14 @@ export const call = route('', {
     path: '/:callId/remove-participant',
     params: callParams,
     body: z.object({ participantUserId: z.string().min(1) }),
+    response: done,
+  },
+  /** Whoever admits a lobby guest stores the call key locked to `guestPublicKey` (409 if the guest's key has changed). */
+  guestKeyBox: {
+    method: 'POST',
+    path: '/:callId/guest-key-box',
+    params: callParams,
+    body: z.object({ participantId: z.string().min(1), guestPublicKey: p256PublicKey, keyBox: guestCallKeyBox }),
     response: done,
   },
 });

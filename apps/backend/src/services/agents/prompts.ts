@@ -74,16 +74,16 @@ Rules:
 /**
  * Build user prompt for title generation
  *
- * @param description - The ticket description to generate a title from
+ * @param description - The ticket description (plain or an UnreadableString, opened only at the egress gateway)
  * @param maxLength - Maximum length of the title (default: 100)
- * @returns Formatted user prompt
+ * @returns The user prompt as parts
  */
-export function buildTitleGeneratorUserPrompt(description: string, maxLength: number = 100): string {
+export function buildTitleGeneratorUserPromptParts(description: UnreadablePart, maxLength: number = 100): UnreadableText {
   const ticketTypeOptions = ClassifiableTicketTypes.join(', ');
-  return `
+  return unreadableText`
 Generate a concise title and classify the ticket type for this ticket description.
 
-Max length: ${maxLength} characters
+Max length: ${String(maxLength)} characters
 
 ---
 DESCRIPTION:

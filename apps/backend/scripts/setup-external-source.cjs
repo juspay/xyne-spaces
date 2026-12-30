@@ -147,8 +147,8 @@ function validateEnv() {
   try {
     JSON.parse(process.env.CREDENTIALS);
   } catch (e) {
+    // The value is a credential: never printed.
     console.error('ERROR: CREDENTIALS must be valid JSON');
-    console.error(`Got: ${process.env.CREDENTIALS}`);
     process.exit(1);
   }
 }

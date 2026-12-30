@@ -3,6 +3,7 @@ import { asSystem, transaction } from '../base';
 import { db } from '@/database/client';
 import type { AuthSessionStatus } from '@/services/authSessionService';
 import type { DbTx } from '@/database/db';
+import type { TransitKeyLogin } from '@/services/encryption/types';
 
 
 /**
@@ -28,13 +29,13 @@ export interface ReplaceActiveAuthSessionInput {
   workspaceId: string;
 }
 
-/** Auth sessions a revoke just deleted, with every workspace access row they had. */
+/** Auth sessions a revoke just deleted, with every workspace access row (login) they had. */
 export interface RevokedAuthSessions {
   sessionIds: string[];
-  workspaceAccessIds: string[];
+  logins: TransitKeyLogin[];
 }
 
-const noneRevoked = (): RevokedAuthSessions => ({ sessionIds: [], workspaceAccessIds: [] });
+const noneRevoked = (): RevokedAuthSessions => ({ sessionIds: [], logins: [] });
 
 /**
  * Delete the device's active auth session and create its replacement, with its first
@@ -123,12 +124,15 @@ async function revokeMatchingAuthSessions(
 ): Promise<RevokedAuthSessions> {
   const active = await tx.authSession.findMany({
     where: { ...where, status: activeStatus },
-    select: { id: true, workspaceAccess: { select: { id: true } } },
+    select: { id: true, workspaceAccess: { select: { id: true, workspaceId: true } } },
   });
   if (active.length === 0) return noneRevoked();
   const ids = active.map(row => row.id);
   await deleteAuthSessions(tx, ids);
-  return { sessionIds: ids, workspaceAccessIds: active.flatMap(row => row.workspaceAccess.map(access => access.id)) };
+  return {
+    sessionIds: ids,
+    logins: active.flatMap(row => row.workspaceAccess.map(access => ({ workspaceAccessId: access.id, workspaceId: access.workspaceId }))),
+  };
 }
 
 /**
@@ -180,7 +184,11 @@ export function revokeWorkspaceAccessForOrgMemberTx(orgMemberId: string, workspa
       const ids = rows.map(row => row.id);
       if (ids.length > 0) await tx.authSessionWorkspaceAccess.deleteMany({ where: { id: { in: ids } } });
       // The sessions stay live, so `sessionIds` names none; `enteredSessionIds` are the ones that had entered.
-      return { sessionIds: [], workspaceAccessIds: ids, enteredSessionIds: [...new Set(rows.map(row => row.authSessionId))] };
+      return {
+        sessionIds: [],
+        logins: ids.map(workspaceAccessId => ({ workspaceAccessId, workspaceId })),
+        enteredSessionIds: [...new Set(rows.map(row => row.authSessionId))],
+      };
     },
   );
 }

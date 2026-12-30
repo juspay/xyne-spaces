@@ -144,12 +144,16 @@ type RouteSpec<
 /**
  * `sourceToDerived` is required when the body has `unreadableString()` fields: one entry per encrypted field
  * (`{}` when nothing is derived from it), and no other key (a key that is not an encrypted field
- * of the body is a type error). Leaving it out would also leave the route without its encryption
- * steps, so it is a type error too. A body without encrypted fields may leave it out.
+ * of the body is a type error; a nested path is checked by routeSpecProblems). Leaving it out
+ * would also leave the route without its encryption steps, so it is a type error too. A body
+ * without encrypted fields may leave it out.
  */
 type FactsSpec<Body extends z.ZodType | undefined, F> = [UnreadableKeys<Body>] extends [never]
-  ? { sourceToDerived?: F & { readonly [K in Exclude<keyof F, UnreadableKeys<Body>>]: never } }
-  : { sourceToDerived: F & { readonly [K in Exclude<keyof F, UnreadableKeys<Body>>]: never } };
+  ? { sourceToDerived?: F & { readonly [K in Exclude<keyof F, UnreadableKeys<Body> | NestedPath>]: never } }
+  : { sourceToDerived: F & { readonly [K in Exclude<keyof F, UnreadableKeys<Body> | NestedPath>]: never } };
+
+/** A nested field's path (`a.b`, `items[].text`): checked against the body by routeSpecProblems, not by type. */
+type NestedPath = `${string}.${string}`;
 
 /** The shape of an object body schema (also when refined), else undefined. */
 function bodyShape(body: unknown): Record<string, unknown> | undefined {
@@ -437,13 +441,13 @@ export function route<const Pre extends string, const T extends RouteEntries>(
 
 /**
  * The login a route needs: a session, a Xyne App's bot token (also the Claw app routes), a
- * Slack-compatible bot token, another Xyne service (S2S key, the transcription agent, the internal
- * service secret, the SAM service's Basic key, the y-sweet server token, claw-auth's signed service
+ * Slack-compatible bot token, another Xyne service (S2S key, the transcription agent, the mTLS
+ * service's signed service assertion, the SAM service's Basic key, the y-sweet server token, claw-auth's signed service
  * assertion), claw-auth calling for a signed-in user (`claw-session`: its assertion and the Claw
  * session token the user's browser gave it), a guest without an account who comes through the
  * ingress transit proxy, or none.
  */
-export type RouteAuth = 'session' | 'app' | 'slack-app' | 's2s' | 'transcription-agent' | 'internal-service' | 'sam-service' | 'ysweet-token' | 'claw-service' | 'claw-session' | 'guest' | 'public';
+export type RouteAuth = 'session' | 'app' | 'slack-app' | 's2s' | 'transcription-agent' | 'mtls-service' | 'sam-service' | 'ysweet-token' | 'claw-service' | 'claw-session' | 'guest' | 'public';
 
 /**
  * One login per route of `T`, in the shape of the API tree: a route's own login, or one login for

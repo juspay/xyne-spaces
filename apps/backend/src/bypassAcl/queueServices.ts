@@ -1,4 +1,4 @@
-import { AuthProvider, EmailType, RotationInterval, TicketStatusV2, UserStatus, UserType } from '@xyne/shared';
+import { AuthProvider, EmailType, RotationInterval, TicketStatusV2, UserStatus } from '@xyne/shared';
 import { asService, inWorkspace } from '@/bypassAcl/base';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import {
@@ -7,7 +7,6 @@ import {
   storeGoogleCalendarEventsAsCalls,
   storeMicrosoftCalendarEventsAsCalls,
 } from '@/bypassAcl/workspace/calendarSync';
-import { config } from '@/config/env';
 import { DatabaseClient, db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
@@ -28,7 +27,9 @@ import {
 } from '@/services/googleCalendarApi';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { GoogleService, type GmailSourceRow } from '@/services/googleService';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { classifyAndTagThread } from '@/services/messageClassification';
+import { personalizationSyncWorker } from '@/workers/personalizationSyncWorker';
 import {
   fetchAllMicrosoftEventsForBaseline,
   fetchMicrosoftDeltaChanges,
@@ -398,12 +399,8 @@ async function googlePerformManualSync(sourceId: string): Promise<void> {
   future.setDate(future.getDate() + CALENDAR_SYNC_LOOKAHEAD_DAYS);
 
   try {
-    const { events, truncated } = await fetchGoogleEventsInRange(
-      credentials.accessToken,
-      user.workspaceId,
-      now,
-      future,
-      MAX_CALENDAR_EVENTS_PER_SYNC
+    const { events, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchGoogleEventsInRange(credentials.accessToken, user.workspaceId, now, future, MAX_CALENDAR_EVENTS_PER_SYNC),
     );
 
     const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -465,10 +462,8 @@ async function googlePerformIncrementalSync(
       userId,
     });
 
-    const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
-      credentials.accessToken,
-      user.workspaceId,
-      MAX_CALENDAR_EVENTS_PER_SYNC
+    const { events, nextSyncToken, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchAllGoogleEventsForBaseline(credentials.accessToken, user.workspaceId, MAX_CALENDAR_EVENTS_PER_SYNC),
     );
 
     const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -502,10 +497,12 @@ async function googlePerformIncrementalSync(
 
   try {
     const syncToken = jobData.syncToken ?? subscription.lastSyncCursor;
-    const result = await fetchGoogleIncrementalChanges(credentials.accessToken, user.workspaceId, syncToken, {
-      maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
-      pageToken: jobData.pageToken,
-    });
+    const result = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+      fetchGoogleIncrementalChanges(credentials.accessToken, user.workspaceId, syncToken, {
+        maxEvents: MAX_CALENDAR_EVENTS_PER_SYNC,
+        pageToken: jobData.pageToken,
+      }),
+    );
 
     if (result.needsFullSync) {
       logger.warn(`${GOOGLE_CALENDAR_TAG} syncToken expired, re-establishing baseline for user ${user.email}`, {
@@ -513,10 +510,8 @@ async function googlePerformIncrementalSync(
         userId,
       });
 
-      const { events, nextSyncToken, truncated } = await fetchAllGoogleEventsForBaseline(
-        credentials.accessToken,
-        user.workspaceId,
-        MAX_CALENDAR_EVENTS_PER_SYNC
+      const { events, nextSyncToken, truncated } = await runWithScopeParent({ kind: 'source', id: sourceId }, () =>
+        fetchAllGoogleEventsForBaseline(credentials.accessToken, user.workspaceId, MAX_CALENDAR_EVENTS_PER_SYNC),
       );
 
       const reconciledEvents = await reconcileGoogleCalendarCallLinks(
@@ -917,6 +912,17 @@ export function runMicrosoftCalendarIncrementalSyncJob(
   });
 }
 
+/** Personalization sync job: one user's pending signals into their Vespa document, in the user's workspace. */
+export function syncPersonalizationOfUserInWorkspace(userId: string, workspaceId: string): Promise<void> {
+  return asService(
+    [],
+    "personalization sync: one user's pending signals, in the user's workspace",
+    'personalization-sync',
+    workspaceId,
+    async () => await personalizationSyncWorker.syncUser(userId),
+  );
+}
+
 /**
  * Moved from queues/messageClassificationQueue.ts. Message classification: classify and tag one
  * thread, in its workspace (the job has no ambient tenant context).
@@ -1173,43 +1179,5 @@ export function findCallByExternalIdInWorkspace(callId: string, workspaceId: str
     'transcript-ready-queue',
     workspaceId,
     async () => await repositories.calls.findByExternalId(callId),
-  );
-}
-
-export type HintNameRows = [Array<{ name: string | null }>, Array<{ name: string | null }>];
-
-/** Bot users, then active human users on our own domain, within whatever scope the caller has open. */
-export async function queryHintNameRows(): Promise<HintNameRows> {
-  const db = DatabaseClient.getInstance();
-  return await Promise.all([
-    db.user.findMany({
-      where: { userType: UserType.BOT },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-    db.user.findMany({
-      where: {
-        status: UserStatus.ACTIVE,
-        userType: { not: UserType.BOT },
-        ...(config.orgEmailDomain
-          ? { email: { endsWith: `@${config.orgEmailDomain}`, mode: 'insensitive' as const } }
-          : {}),
-      },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-  ]);
-}
-
-/**
- * Moved from queues/warmUserRegistryQueue.ts. Warm user registry: STT hint names (bots, active
- * org-domain users), read one workspace at a time.
- */
-export function queryHintNameRowsAcrossWorkspaces(): Promise<HintNameRows[]> {
-  return forEachWorkspace(
-    ['User'],
-    'warm user registry: STT hint names (bots, active org-domain users), one workspace at a time',
-    'warm-user-registry',
-    queryHintNameRows,
   );
 }

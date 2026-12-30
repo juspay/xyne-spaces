@@ -1,6 +1,11 @@
 import { CollectionRole, IngestionStatus } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import type { Db, DbCollection } from '@/database/db';
+import { vespaQueue } from '@/queues/vespaQueue';
+import { recordAccessRefreshFailure } from '@/services/otel/vespaMetrics';
+import { logger } from '@/utils/logger';
+import { fileSchema, SubApp } from '@/vespa/src/types';
+import { ACCESS_FIELDS } from '@/zero/vespa-injection/core/accessUpdate';
 
 /**
  * Centralised collection-permission logic.
@@ -83,7 +88,7 @@ async function getUserChannelIds(db: Db, userId: string): Promise<string[]> {
 export async function resolveCollectionAccess(
     userId: string,
     collection: Pick<DbCollection, 'ownerId' | 'isPrivate'> & {
-        permissions?: Array<{ userId: string | null; userGroupId: string | null; channelId?: string | null; role: CollectionRole }>;
+        permissions?: Array<{ userId: string | null; userGroupId: string | null; channelId?: string | null; role: string }>;
     },
     options?: { userGroupIds?: string[]; userChannelIds?: string[] }
 ): Promise<ResolvedRoleResult> {
@@ -99,11 +104,12 @@ export async function resolveCollectionAccess(
 
     let role: CollectionRole | null = null;
     for (const p of collection.permissions ?? []) {
-        if (p.userId === userId) role = maxRole(role, p.role);
-        if (p.userGroupId && groupSet.has(p.userGroupId)) role = maxRole(role, p.role);
+        const granted = p.role as CollectionRole;
+        if (p.userId === userId) role = maxRole(role, granted);
+        if (p.userGroupId && groupSet.has(p.userGroupId)) role = maxRole(role, granted);
         // Channel grants are always stored as VIEWER (enforced in
         // grantPermission), so this can never elevate anyone above VIEWER.
-        if (p.channelId && channelSet.has(p.channelId)) role = maxRole(role, p.role);
+        if (p.channelId && channelSet.has(p.channelId)) role = maxRole(role, granted);
     }
 
     if (!role && !collection.isPrivate) {
@@ -218,7 +224,7 @@ export async function listAccessibleRootCollections(
     for (const row of rows) {
         const { role } = await resolveCollectionAccess(
             userId,
-            { ownerId: row.ownerId, isPrivate: row.isPrivate, permissions: row.permissions as Array<{ userId: string | null; userGroupId: string | null; channelId: string | null; role: CollectionRole }> },
+            { ownerId: row.ownerId, isPrivate: row.isPrivate, permissions: row.permissions },
             { userGroupIds, userChannelIds }
         );
         if (!role) continue;
@@ -307,4 +313,52 @@ export async function expandCollectionTrees(
     }
 
     return roots.map(r => nodeById.get(r.id)!);
+}
+
+/** Most refresh jobs queued at once, so a large collection does not flood the queue in one burst. */
+const ACCESS_ENQUEUE_CONCURRENCY = 25;
+
+/**
+ * Brings a root collection's sharing and visibility onto its files' Vespa documents, after either changed. Each file
+ * carries its own copy, so a field-scoped update is queued per file; the file worker reads both from the root
+ * collection's rows and writes only those fields, without the file's content. Search follows once the jobs have run.
+ */
+export async function syncCollectionAccessToVespa(collectionId: string, label: string): Promise<void> {
+    const db = DatabaseClient.getInstance();
+    try {
+        const collection = await db.collection.findUnique({
+            where: { id: collectionId },
+            select: { workspaceId: true },
+        });
+        if (!collection) return;
+        const files = await db.collectionItem.findMany({
+            where: { rootCollectionId: collectionId, isLatest: true, deletedAt: null },
+            select: { fileId: true },
+        });
+        let failed = 0;
+        for (let i = 0; i < files.length; i += ACCESS_ENQUEUE_CONCURRENCY) {
+            const chunk = files.slice(i, i + ACCESS_ENQUEUE_CONCURRENCY);
+            const queued = await Promise.allSettled(
+                chunk.map(file =>
+                    vespaQueue.addJob({
+                        schema: fileSchema,
+                        jobType: 'update',
+                        docId: file.fileId,
+                        app: SubApp.COLLECTIONS,
+                        fields: [...ACCESS_FIELDS],
+                        workspaceId: collection.workspaceId,
+                    }),
+                ),
+            );
+            failed += queued.filter(result => result.status === 'rejected').length;
+        }
+        if (failed > 0) {
+            recordAccessRefreshFailure('enqueue', failed);
+            logger.error(`[${label}] Could not queue the Vespa access refresh of ${failed} of ${files.length} files in collection ${collectionId}: search keeps their old access`);
+        }
+        logger.info(`[${label}] Queued the Vespa access refresh of ${files.length - failed} files in collection ${collectionId}`);
+    } catch (error) {
+        recordAccessRefreshFailure('enqueue');
+        logger.error(`[${label}] Failed to queue the Vespa access refresh for collection ${collectionId}:`, error);
+    }
 }

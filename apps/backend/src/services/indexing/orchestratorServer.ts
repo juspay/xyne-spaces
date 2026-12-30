@@ -2,7 +2,6 @@ import type { Server } from 'node:http';
 import { isCiphertextValue } from '@xyne/shared';
 import { createDefaultConfig } from '@xyne/vespa-ts';
 import {
-  buildDocument,
   parseCallers,
   serveOrchestrator,
   type BuildDeps,
@@ -16,12 +15,13 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import VespaClient from '@/vespa/src/client/vespaClient';
 import { CRUDService } from '@/vespa/src/services/crudService';
-import { appSchema, VESPA_SCHEMAS, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import { appSchema, VESPA_SCHEMAS, type VespaSchema } from '@/vespa/src/types';
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
 import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { buildIndexItemInWorkspace, writeIndexItemInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
+import { runWithJobScope } from '@/services/scopeContext';
 import { documentBuildDeps } from './documentBuild';
 import { BRAIN_SCHEMAS } from './brainSchemas';
-import { decodeRow } from './wireRow';
 
 /**
  * The orchestrator, in the indexing network (src/orchestrator.ts): the one way into Vespa. The
@@ -112,16 +112,7 @@ async function writeItem(crud: CRUDService, vespa: VespaClient, item: WriteItem)
       return { ok: true };
     }
     if (isOfAnotherWorkspace(item.fields, item)) return { ok: false, error: `${schema}: the document is not of the workspace it is written for` };
-    const fields = await sealForVespaGateway(item.fields ?? {}, { workspaceId: item.workspaceId });
-    let result;
-    if (item.op === 'put') {
-      const document = { ...fields, docId: item.docId } as unknown as InsertDocument;
-      [result] = await crud.insert([document], schema, { workspaceId: item.workspaceId });
-    } else {
-      const update = { docId: item.docId, fields, workspaceId: item.workspaceId };
-      const options = item.create ? { create: true } : undefined;
-      [result] = await crud.update([update], schema, options);
-    }
+    const result = await writeIndexItemInWorkspace(crud, item, schema);
     if (!result?.success) {
       return { ok: false, error: (result?.error ?? 'not written').slice(0, ERROR_CHARS) };
     }
@@ -134,8 +125,7 @@ async function writeItem(crud: CRUDService, vespa: VespaClient, item: WriteItem)
 /** Builds a fetched row into its document and writes it, as the worker would in one network. */
 async function buildItem(deps: BuildDeps, item: BuildItem): Promise<IndexItemResult> {
   try {
-    const row = decodeRow(item.row) as DocFields;
-    await buildDocument(item.job, row, deps);
+    await buildIndexItemInWorkspace(item, deps);
     return { ok: true };
   } catch (error) {
     return { ok: false, error: errorText(error) };
@@ -183,8 +173,14 @@ export function startOrchestratorServer(): Server {
 
   const buildDeps = documentBuildDeps(crud);
 
+  // Each item runs with the scope token it was sent with (one push can hold several workspaces' rows): the calls it
+  // makes to other services carry that token, and this process never signs one.
   function index(items: IndexItem[]): Promise<IndexItemResult[]> {
-    return Promise.all(items.map(item => (item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, vespa, item))));
+    return Promise.all(
+      items.map(item =>
+        runWithJobScope({ token: item.scope, queue: 'orchestrator' }, () =>
+          item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, vespa, item))),
+    );
   }
 
   function get(schema: string, docId: string): Promise<unknown> {
@@ -194,8 +190,13 @@ export function startOrchestratorServer(): Server {
     return crud.getDocument(docId, schema);
   }
 
-  function search(request: object, { encryptedSummaries, workspaceId }: { encryptedSummaries: boolean; workspaceId?: string }): Promise<unknown> {
-    return vespa.searchDirect(request, { encryptedSummaries, workspaceId });
+  // A search runs with the scope token it was sent with, like an index item.
+  function search(
+    request: object,
+    { encryptedSummaries, workspaceId, scope }: { encryptedSummaries: boolean; workspaceId?: string; scope?: string },
+  ): Promise<unknown> {
+    return runWithJobScope({ token: scope, queue: 'orchestrator' }, () =>
+      vespa.searchDirect(request, { encryptedSummaries, workspaceId }));
   }
 
   function logError(message: string, error: unknown): void {

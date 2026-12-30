@@ -113,12 +113,12 @@ class SlackService {
   async sendCanvasMentionNotifications(
     emails: string[],
     senderName: string,
-    canvasTitle: string,
     url: string
   ): Promise<void> {
     if (!this.client || emails.length === 0) return;
 
-    const message = `You were mentioned by ${senderName} in canvas "${canvasTitle}": <${url}|View in xyne-spaces>`;
+    // The canvas title is an UnreadableString: it never goes to Slack.
+    const message = `You were mentioned by ${senderName} in a canvas: <${url}|View in xyne-spaces>`;
 
     await Promise.allSettled(
       emails.map((email) =>

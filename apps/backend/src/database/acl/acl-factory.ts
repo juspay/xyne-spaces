@@ -107,6 +107,7 @@ import {
   UserWorkloadMappingsACL,
   WorkflowExecutionsACL,
   WorkflowsACL,
+  WorkflowTemplatesACL,
   WorkflowStepsACL,
   WorkspaceOrganizationsACL,
   WorkspacesACL,
@@ -560,6 +561,8 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'workflowFolder':
       return new BaseQueryACL(ctx, prisma)
+    case 'workflowTemplate':
+      return new WorkflowTemplatesACL(ctx, prisma)
     case 'workflowTriggerDraft':
       return new BaseQueryACL(ctx, prisma)
     case 'workflowResourcePermission':

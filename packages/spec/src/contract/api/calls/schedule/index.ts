@@ -1,4 +1,6 @@
 import { route } from '../../../../core/api-route.js';
+import { derive } from '../../../../core/extractors.js';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CallRingNotification } from '../../../enums.js';
 
@@ -29,7 +31,8 @@ export const schedule = route('/schedule', {
     path: '',
     body: z
       .object({
-        title: z.string().min(1, 'Title is required'),
+        /** UnreadableString (Call.title): the handler checks it is not empty on facts. */
+        title: unreadableString(),
         startsAt: z.number().refine((val) => val > Date.now(), 'startsAt must be in the future'),
         endsAt: z.number(),
         channelId: z.string().optional(),
@@ -62,6 +65,7 @@ export const schedule = route('/schedule', {
         (data) => data.externalInviteDelivery !== 'conversation_reply' || !!data.conversationId,
         'conversationId is required when externalInviteDelivery is conversation_reply',
       ),
+    sourceToDerived: { title: { textIsEmpty: derive.textIsEmpty } },
     response: z.object({
       success: z.literal(true),
       callId: z.string(),

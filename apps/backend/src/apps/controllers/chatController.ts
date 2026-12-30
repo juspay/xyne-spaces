@@ -15,6 +15,7 @@ import { openForSocket } from '@/services/websocketService';
 import { ContentFormat, type ChatActionResponse } from '../types';
 import { isAlphanumericId } from '@/utils/contentUtils';
 import { redisService } from '@/services/redisService';
+import { agentProgressDoneKey, agentProgressKey } from '@/services/agentProgressService';
 
 // The checked body: the typed route hands over its fields branded as ciphertext (RouteBody).
 type AppsChatPostMessageBody = RouteBody<typeof api.apps.chat.postMessage>;
@@ -402,6 +403,8 @@ export class ChatController {
     body: AppsChatAgentProgressBody;
     /** The agent's spacesAppUserId, from the verified app token. */
     userId: string;
+    /** The agent's workspace, from the same token. */
+    workspaceId: string;
   }): Promise<AppsChatAgentProgressResponse> => {
     try {
       const { conversationId, channelId, agentSlug, agentName, toolLabel, status, triggeredByUserId, sessionId } = input.body;
@@ -410,7 +413,7 @@ export class ChatController {
       // Resolve channelId if only conversationId was given — dashboard subscribes on channel.
       const resolvedChannelId = await resolveChannelId(channelId, conversationId);
 
-      const stateKey = `agent_progress:conversation:${conversationId}`;
+      const stateKey = agentProgressKey(input.workspaceId, conversationId);
       const stateTtlSeconds = 10 * 60;
       // Session-scoped done marker. The terminal `done` and a late tool-label
       // `working` arrive as separate webhook requests and can race across the
@@ -420,7 +423,7 @@ export class ChatController {
       // always dropped, while a brand-new run (new sessionId) is never suppressed —
       // unlike a time-window guard, which both misfires on slow stragglers and
       // wrongly eats the early `working` of an immediate re-run.
-      const doneSessionKey = sessionId ? `agent_progress_done_session:${sessionId}` : null;
+      const doneSessionKey = sessionId ? agentProgressDoneKey(input.workspaceId, sessionId) : null;
       const doneSessionTtlSeconds = 120;
 
       if (status !== 'done' && doneSessionKey && (await redisService.get(doneSessionKey))) {

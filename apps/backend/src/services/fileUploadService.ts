@@ -45,6 +45,24 @@ function getExistingStoragePath(file: Express.Multer.File): string | undefined {
 }
 
 /**
+ * Queues the renditions of attachment rows just saved (call it once the row is written: a rendition job is for its
+ * attachment's row, and one queued before the row exists is refused). HEIC images get their WebP renditions; videos
+ * their compatible rendition when VIDEO_RENDITION_ON_UPLOAD is on, else on the first /stream?variant=compat request.
+ * A row with no id is left to its first read, which makes the rendition then.
+ */
+export function enqueueRenditions(attachments: ReadonlyArray<{ id?: string; url: string; mimetype: string }>): void {
+  for (const { id, url, mimetype } of attachments) {
+    if (!id) continue;
+    if (mimetype === 'image/heic') {
+      void heicRenditionQueue.enqueueRenditions({ storagePath: url, attachmentId: id });
+    }
+    if (config.videoRenditionOnUpload && mimetype.startsWith('video/')) {
+      void videoRenditionQueue.enqueue({ storagePath: url, attachmentId: id });
+    }
+  }
+}
+
+/**
  * Upload files to GCS without creating database records
  * This function only handles file upload and returns file information
  * @param files - Array of files to upload
@@ -80,6 +98,8 @@ export async function uploadFiles(
       const attachmentId: string | undefined = existingStoragePath
         ? file.attachmentId
         : options.rowIds?.[fileIndex] ?? randomUUID();
+      // The caller's values in a log line: on one line, so a newline in them cannot forge another entry.
+      const loggedId = String(attachmentId).replace(/[\r\n]/g, ' ');
 
       // The multipart Content-Type is the browser's extension-based guess —
       // wrong for HEIC on Chrome/Linux (application/octet-stream) and for
@@ -93,7 +113,7 @@ export async function uploadFiles(
 
       if (!filePath) {
         if (!file.buffer || file.buffer.length === 0) {
-          throw new Error(`No file content found for ${file.originalname}`);
+          throw new Error(`No file content found for attachment ${attachmentId}`);
         }
 
         // Named after the row; the original filename stays on the row only (as after the migration).
@@ -111,17 +131,7 @@ export async function uploadFiles(
       }
 
       if (!filePath) {
-        throw new Error(`Storage path missing after upload for ${file.originalname}`);
-      }
-
-      if (effectiveMimeType === 'image/heic') {
-        void heicRenditionQueue.enqueueRenditions({ storagePath: filePath });
-      }
-
-      // Eager compatible-video rendition (opt-in). Without it the rendition is
-      // generated on the first /stream?variant=compat request instead.
-      if (config.videoRenditionOnUpload && effectiveMimeType.startsWith('video/')) {
-        void videoRenditionQueue.enqueue({ storagePath: filePath });
+        throw new Error(`Storage path missing after upload for attachment ${attachmentId}`);
       }
 
       // Handle thumbnail for video and document files (frontend-generated)
@@ -147,7 +157,7 @@ export async function uploadFiles(
 
           if (frontendThumbnail) {
             try {
-              logger.info(`Using frontend-generated thumbnail (index ${metadata.thumbnailIndex}) for video: ${file.originalname}`);
+              logger.info(`Using frontend-generated thumbnail (index ${Number(metadata.thumbnailIndex)}) for attachment ${loggedId}`);
 
               const existingThumbnailPath = getExistingStoragePath(frontendThumbnail);
               if (existingThumbnailPath) {
@@ -165,23 +175,23 @@ export async function uploadFiles(
                 });
                 thumbnailUrl = thumbnailUpload.path;
               } else {
-                logger.warn(`Thumbnail file has no stream/buffer for ${file.originalname}`);
+                logger.warn(`Thumbnail file has no stream/buffer for attachment ${loggedId}`);
               }
 
               if (thumbnailUrl) {
-                logger.info(`Frontend thumbnail uploaded successfully: ${thumbnailUrl}`);
+                logger.info(`Frontend thumbnail uploaded successfully for attachment ${loggedId}`);
               }
             } catch (error) {
-              logger.error(`Failed to upload frontend thumbnail for ${file.originalname}:`, error);
+              logger.error(`Failed to upload frontend thumbnail for attachment ${loggedId}:`, error);
               // Continue without thumbnail
             }
           } else {
-            logger.warn(`Thumbnail index ${metadata.thumbnailIndex} not found in thumbnailFiles array for ${file.originalname}`);
+            logger.warn(`Thumbnail index ${Number(metadata.thumbnailIndex)} not found in thumbnailFiles array for attachment ${loggedId}`);
           }
         } else if (metadata && !metadata.hasThumbnail) {
-          logger.info(`No thumbnail expected for video: ${file.originalname} (per metadata)`);
+          logger.info(`No thumbnail expected for attachment ${loggedId} (per metadata)`);
         } else {
-          logger.warn(`No metadata found for file at index ${fileIndex}: ${file.originalname}`);
+          logger.warn(`No metadata found for file at index ${fileIndex} (attachment ${loggedId})`);
         }
       }
 
@@ -210,11 +220,15 @@ export async function uploadFiles(
         }
       };
 
-      logger.info(`File uploaded successfully: ${file.originalname} -> ${uploadedFile.fileUrl}`);
+      logger.info('File uploaded successfully', {
+        attachmentId,
+        size: uploadedFile.fileSize,
+        mimeType: fileMimeType,
+      });
       return uploadedFile;
       
     } catch (error) {
-      logger.error(`Error uploading file ${file.originalname}:`, error);
+      logger.error(`Error uploading file at index ${fileIndex} (${file.size} bytes, ${String(file.mimetype).replace(/[\r\n]/g, ' ')}):`, error);
       throw error;
     }
   });

@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import type {
   TicketBoardCandidate,
@@ -11,7 +12,7 @@ import {
 
 class TicketBoardService {
   async suggestBoard(
-    ticket: { title: string; description: string },
+    ticket: { title: UnreadableString; description?: UnreadableString },
     candidates: TicketBoardCandidate[],
     context: TicketBoardContext,
   ): Promise<TicketBoardAnalysis> {

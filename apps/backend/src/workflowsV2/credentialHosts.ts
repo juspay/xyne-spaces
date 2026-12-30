@@ -4,16 +4,20 @@
  * The list is set by whoever can manage the credential (api/workflows-v2/sharing.controller.ts)
  * and sealed into the secret itself (encryption/sealedCredential.ts), which is what the encryption
  * service enforces: the column is the readable copy the UI shows. A change of hosts seals the
- * secret again; nothing here reads it.
+ * secret again; nothing here reads it. Fewer hosts reseal the stored secret; a host it does not
+ * have takes the secret again, as the user types it (`secrets`), never the stored one.
  */
 import {
   type AuthSpecificValues,
   type CredentialAuthType,
+  validateCredentialValues,
 } from '@xyne/workflow-sdk';
 import { db } from '@/database/client';
 import {
+  CredentialHostsError,
   credentialDataToStore,
   credentialHosts,
+  resealedSecretFields,
   storedCredentialValues,
 } from './encryption/sealedCredential';
 
@@ -24,27 +28,32 @@ export class CredentialChangedError extends Error {
   }
 }
 
-/** The credential's hosts, or null when there is no such credential in the workspace. */
+/**
+ * The credential's hosts, and the secret fields to enter again to add one (none when its hosts are
+ * not sealed); null when there is no such credential in the workspace.
+ */
 export async function readCredentialHosts(
   workspaceId: string,
   name: string
-): Promise<string[] | null> {
+): Promise<{ hosts: string[]; secretFields: { key: string; label: string }[] } | null> {
   const row = await db.workflowCredential.findUnique({
     where: { workspaceId_name: { workspaceId, name } },
-    select: { allowedHosts: true },
+    select: { allowedHosts: true, authType: true },
   });
-  return row ? row.allowedHosts : null;
+  return row ? { hosts: row.allowedHosts, secretFields: resealedSecretFields(row.authType) } : null;
 }
 
 /**
  * The credential's secret sealed with `hosts` (and the readable copy kept with it), as long as
- * nobody replaced its values meanwhile. `hosts` as stored; null when there is no such credential.
+ * nobody replaced its values meanwhile. `secrets`: its secret fields as the user typed them again,
+ * which adding a host needs (else `CredentialSecretNeededError`). `hosts` as stored; null when
+ * there is no such credential.
  */
 export async function setCredentialHosts(
   workspaceId: string,
   name: string,
   raw: readonly string[],
-  options: { keepUpdatedAt?: boolean } = {}
+  options: { keepUpdatedAt?: boolean; secrets?: Readonly<Record<string, string>> } = {}
 ): Promise<string[] | null> {
   const hosts = credentialHosts(raw);
   const row = await db.workflowCredential.findUnique({
@@ -52,11 +61,32 @@ export async function setCredentialHosts(
     select: { id: true, authType: true, data: true, updatedAt: true },
   });
   if (!row) return null;
+  const values = storedCredentialValues(row.data) as Record<string, unknown>;
+  const labels = new Map(resealedSecretFields(row.authType).map(({ key, label }) => [key, label]));
+  const typed = Object.entries(options.secrets ?? {});
+  for (const [key, secret] of typed) {
+    const label = labels.get(key);
+    if (!label) throw new CredentialHostsError(`"${key}" is not a secret of this credential`);
+    if (!secret.trim())
+      throw new CredentialHostsError(`Enter the credential's ${label} to add a host`);
+    values[key] = secret;
+  }
+  // A secret typed here meets the same rules as one saved with the credential (no line break in a
+  // header value, …). The error names no value.
+  if (typed.length > 0) {
+    try {
+      validateCredentialValues(row.authType as CredentialAuthType, values);
+    } catch {
+      throw new CredentialHostsError('The secret entered is not a valid value for this credential');
+    }
+  }
   const data = await credentialDataToStore(
     row.authType as CredentialAuthType,
-    storedCredentialValues(row.data) as AuthSpecificValues,
+    values as AuthSpecificValues,
     workspaceId,
-    hosts
+    hosts,
+    // What was typed here is sealed as typed, whatever it looks like; the rest is the row's own.
+    typed.map(([key]) => key)
   );
   const { count } = await db.workflowCredential.updateMany({
     where: { id: row.id, workspaceId, data: row.data },

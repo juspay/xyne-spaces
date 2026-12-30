@@ -10,7 +10,6 @@ export interface LogContext {
   zeroClientId?: string;
   zeroClientGroupId?: string;
   clientSessionId?: string;
-  emailId?: string;
   appVersion?: string;
 }
 
@@ -30,13 +29,35 @@ const REDACTED = '[REDACTED]';
 const MAX_LIBRARY_STACK_FRAMES = 3;
 const SAFE_ERROR_FIELDS = ['code', 'status', 'statusCode', 'errno', 'syscall'] as const;
 
+// A secret's name (`token`, `access_token`, `"clientSecret"`, `x-api-key`, …) with the value after it, and an email
+// address (its domain is kept). Each starts only where a run of name characters starts (the lookbehinds), so a long
+// run is scanned once, not once per position in it: with `\b`, 80 KB of `a-a-a…` took seconds.
+const SECRET_PAIR = /(["']?)(?<![\w-])([\w-]*(?:authorization|token|password|passwd|secret|api[_-]?key|cookie))\1\s*[:=]\s*(["']?)[^\s,;"'&]+\3/gi;
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g;
+// A key whose value is a secret, whatever it holds.
+const SECRET_KEY = /(?:authorization|token|password|passwd|secret|api[_-]?key|cookie)$/i;
+const REDACT_DEPTH = 6;
+
 const redact = (value: string): string =>
   value
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-    .replace(
-      /\b(authorization|token|password|secret|api[_-]?key)\s*[:=]\s*[^\s,;]+/gi,
-      '$1=[REDACTED]'
-    );
+    .replace(SECRET_PAIR, '$1$2$1=[REDACTED]')
+    .replace(EMAIL, '[REDACTED]@$1');
+
+/** `value` with `redact` applied to every string in it, and a secret-named key's value masked; Errors are left to normalizeErrors. */
+const redactDeep = (value: unknown, depth = 0): unknown => {
+  if (typeof value === 'string') return redact(value);
+  if (!value || typeof value !== 'object' || value instanceof Error || depth >= REDACT_DEPTH) return value;
+  if (Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof Date) return value;
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item, depth + 1));
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    out[key] = SECRET_KEY.test(key) && (typeof item === 'string' || typeof item === 'number') ? REDACTED : redactDeep(item, depth + 1);
+  }
+  return out;
+};
 
 const isLibraryStackFrame = (line: string): boolean =>
   /(?:[/\\]node_modules[/\\]|\bnode:[^)\s]+|\bat (?:async )?internal[/\\])/.test(line);
@@ -174,9 +195,21 @@ const redactUnreadableValues = winston.format((info) => {
   return info;
 });
 
+// The message and every metadata string pass through `redact`; a secret-named field is masked whole.
+const redactSecretText = winston.format((info) => {
+  const record = info as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key === 'level' || key === 'timestamp') continue;
+    const item = record[key];
+    record[key] = key !== 'message' && SECRET_KEY.test(key) && (typeof item === 'string' || typeof item === 'number') ? REDACTED : redactDeep(item);
+  }
+  return info;
+});
+
 // Runs once at call time, before winston-transport's per-transport clone drops Error fields.
 const sharedFormat = winston.format.combine(
   redactUnreadableValues(),
+  redactSecretText(),
   winston.format.timestamp(),
   winston.format.errors({ stack: true }),
   normalizeErrors(),

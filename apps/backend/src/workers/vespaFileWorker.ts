@@ -9,6 +9,8 @@ import {
 	processVespaFileJobInWorkspace,
 	updateVespaFileCollectionItemStatus,
 } from '@/bypassAcl/workerServices';
+import { recordAccessRefreshFailure } from '@/services/otel/vespaMetrics';
+import { isAccessUpdate } from '@/zero/vespa-injection/core/accessUpdate';
 
 export class VespaFileWorker {
 	private queue: Bull.Queue<VespaJob> | null = null;
@@ -119,6 +121,8 @@ export class VespaFileWorker {
 			if (job.attemptsMade >= (job.opts.attempts || 3)) {
 				if (job.data.jobType === 'feed') {
 					await updateVespaFileCollectionItemStatus(job.data.docId, job.data.app, IngestionStatus.FAILED);
+				} else if (isAccessUpdate(job.data)) {
+					recordAccessRefreshFailure('job');
 				}
 				logger.warn(
 					`[VESPA_FILE_WORKER] Job ${job.id} (${job.data.schema}/${job.data.docId}) failed after ${job.attemptsMade} attempts: ${err.message}`

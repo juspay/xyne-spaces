@@ -17,10 +17,9 @@
 import crypto from 'node:crypto';
 import type { DbExternalSource } from '@/database/db';
 import { db } from '@/database/client';
-import { ingestExternalSource } from '@/bypassAcl/webhookIngestServices';
+import { ingestExternalSource, listActiveXSourcesInEveryWorkspace } from '@/bypassAcl/webhookIngestServices';
 import { acquireLeadership, releaseLock, renewLock, type LockHandle } from '@/utils/distributedLock';
 import { logger } from '@/utils/logger';
-import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { XApiError, isXCreditsDepleted, isXRateLimited, xApiClient, xAppKey } from './client';
 import { X_API_BASE } from './constants';
 import { fromActivityEvent, unwrapActivityEvent } from './normalizer';
@@ -78,11 +77,8 @@ export const xAppFingerprint = (app: XAppCredentials) =>
 
 /** Active X sources grouped by the tenant app they belong to. */
 export async function loadXAppGroups(): Promise<XAppGroup[]> {
-  const sources = await db.externalSource.findMany({
-    where: { sourceType: ExternalSourcePlatform.X, isActive: true },
-    select: { id: true, credentials: true, channelId: true },
-    orderBy: { createdAt: 'asc' },
-  });
+  // Every workspace's: an app's accounts can be in any of them.
+  const sources = await listActiveXSourcesInEveryWorkspace();
   const groups = new Map<string, XAppGroup>();
   for (const source of sources) {
     let creds;

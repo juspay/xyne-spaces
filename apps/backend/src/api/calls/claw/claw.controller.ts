@@ -161,12 +161,12 @@ async function withDisplayName(user: AuthenticatedUser | undefined): Promise<Aut
 
 /** POST /calls/claw/initiate: CallController.initiate. */
 export const clawInitiateCall = controller(api.calls.claw.initiate, async ({ body, user }, reply) =>
-  callController.initiate({ body, user: await withDisplayName(user), authToken: undefined }, (name, value) => reply.header(name, value)),
+  callController.initiate({ body, user: await withDisplayName(user), signedIn: false }, (name, value) => reply.header(name, value)),
 );
 
 /** POST /calls/claw/join: CallController.join, workspace-scoped as /calls/join is. */
 export const clawJoinCall = controller(api.calls.claw.join, { workspaceScoped: true }, async ({ body, user }, reply) =>
-  callController.join({ body, user: await withDisplayName(user), authToken: undefined }, (name, value) => reply.header(name, value)),
+  callController.join({ body, user: await withDisplayName(user), signedIn: false }, (name, value) => reply.header(name, value)),
 );
 
 /** POST /calls/claw/:callId/leave: the legacy leave answer. */
