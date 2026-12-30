@@ -217,6 +217,10 @@ const UserThreads = lazy(() => import('../components/Chat/UserThreads/UserThread
 const UnreadsInbox = lazy(() => import('../components/Chat/UnreadsInbox/UnreadsInbox'));
 const NotFoundScreen = lazy(() => import('./NotFoundScreen/NotFoundScreen'));
 const CallsRoute = lazy(() => import('./CallsRoute/CallsRoute'));
+const CallAuditScreen = lazy(() => import('./CallAuditScreen/CallAuditScreen'));
+const DeskAuditForm = lazy(() => import('./CallAuditScreen/DeskAuditForm'));
+const DeskAudits = lazy(() => import('./CallAuditScreen/DeskAudits'));
+const AuditResults = lazy(() => import('./CallAuditScreen/AuditResults'));
 const CallsAdminScreen = lazy(() => import('./CallsAdminScreen/CallsAdminScreen'));
 const CallDetailScreen = lazy(() => import('./CallDetailScreen/CallDetailScreen'));
 const RecordingsRoute = lazy(() => import('./RecordingsRoute/RecordingsRoute'));
@@ -1807,6 +1811,19 @@ export const router = createBrowserRouter([
                     <CallsAdminScreen />
                   </ToolbarProtectedRoute>
                 ),
+              },
+              {
+                path: 'call-audit',
+                element: (
+                  <ResourceProtectedRoute resourceName='SUPPORT' minAccess='READ'>
+                    <CallAuditScreen />
+                  </ResourceProtectedRoute>
+                ),
+                children: [
+                  { index: true, element: <DeskAuditForm /> },
+                  { path: 'results', element: <DeskAudits /> },
+                  { path: 'results/:runId', element: <AuditResults /> },
+                ],
               },
               {
                 path: 'calls/:callId/:callType',

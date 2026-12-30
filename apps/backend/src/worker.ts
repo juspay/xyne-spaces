@@ -62,6 +62,7 @@ import { tagGenerationPipeline, registerDeskEmailTags, DESK_EMAIL_SOURCE_TYPE, e
 import { emitTagGenerated } from '@/automations/triggers/tag-generated.trigger';
 import { socialMediaSyncWorker } from '@/workers/socialMediaSyncWorker';
 import { workflowsWorker } from '@/workers/workflowsWorker';
+import { callAuditQueue } from '@/queues/callAuditQueue';
 import { conversationalFlowWorker } from '@/workers/conversationalFlowWorker';
 // import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
 // import { heicRenditionQueue } from '@/queues/heicRenditionQueue';
@@ -195,6 +196,8 @@ class WorkerService {
       if (workflowsEnabled) {
         logger.info('Starting workflows worker...');
         await workflowsWorker.start();
+        // Checks the calls of the "Audit calls" step while its workflow waits.
+        callAuditQueue.startConsumer();
       }
 
       if (appConfig.workflows.conversationalFlow.workerEnabled) {
@@ -531,6 +534,7 @@ class WorkerService {
       }
 
       if (workflowsEnabled) {
+        await callAuditQueue.close()
         await workflowsWorker.stop()
         const { shutdownWorkflows } = await import('@/workflowsV2/runtime')
         await shutdownWorkflows()

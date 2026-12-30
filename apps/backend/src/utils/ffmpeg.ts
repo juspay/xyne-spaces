@@ -170,3 +170,41 @@ export async function transcodeToCompatMp4(
     timeoutMs,
   });
 }
+
+interface AudioDecodeOptions {
+  sampleRate: number;
+  maxSeconds: number;
+  timeoutMs: number;
+  /** One channel, with all of them mixed, instead of one or two as in the source. */
+  mono?: boolean;
+}
+
+/**
+ * Any audio as a 16-bit file of one or two channels: WAV, or FLAC for the same samples in about half the
+ * size. Reads no further than `maxSeconds`.
+ */
+export async function decodeAudio(
+  inputPath: string,
+  outputPath: string,
+  format: 'wav' | 'flac',
+  { sampleRate, maxSeconds, timeoutMs, mono }: AudioDecodeOptions,
+): Promise<void> {
+  await runMediaBinary(
+    'ffmpeg',
+    [
+      '-nostdin', '-y',
+      '-protocol_whitelist', 'file',
+      '-i', inputPath,
+      '-t', String(maxSeconds),
+      '-map', '0:a:0',
+      '-af', `aformat=channel_layouts=${mono ? 'mono' : 'mono|stereo'}`,
+      '-ar', String(sampleRate),
+      '-c:a', format === 'wav' ? 'pcm_s16le' : 'flac',
+      '-sample_fmt', 's16',
+      '-fflags', '+bitexact', '-flags:a', '+bitexact',
+      '-f', format,
+      outputPath,
+    ],
+    { timeoutMs },
+  );
+}

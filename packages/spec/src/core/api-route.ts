@@ -437,6 +437,13 @@ export function route<const Pre extends string, const T extends RouteEntries>(
   return defineRouter(prefix, built as RouteTable) as unknown as Prefixed<Pre, RouteEntriesBuilt<T>>;
 }
 
+/**
+ * A schema under a name of its own (`interface CallSchema extends Named<typeof call> {}`). The type of
+ * the whole API then refers to it by that name wherever it is nested, instead of spelling it out each
+ * time: the compiler refuses a type whose text passes a million characters (TS7056).
+ */
+export type Named<T> = T;
+
 // ─── The login each route needs (the API's auth map) ────────────────────────────
 
 /**

@@ -3439,6 +3439,110 @@ export const brainPageTable = table("brain_pages")
   })
   .primaryKey("id");
 
+export const callAuditRuleBookTable = table("call_audit_rule_books")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    name: string(),
+    description: string().optional(),
+    createdBy: string(),
+    archivedAt: number().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditRuleTable = table("call_audit_rules")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    ruleBookId: string(),
+    name: string(),
+    content: string(),
+    part: string(),
+    position: number(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditRunTable = table("call_audit_runs")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    deskId: string(),
+    ruleBookId: string(),
+    callCount: number(),
+    requestedBy: string(),
+    createdAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditRecordingTable = table("call_audit_recordings")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    deskId: string(),
+    fileName: string(),
+    storageKey: string(),
+    sizeBytes: number(),
+    uploadedBy: string(),
+    deletedAt: number().optional(),
+    createdAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditTable = table("call_audits")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    ruleBookId: string(),
+    method: string(),
+    callId: string().optional(),
+    recordingId: string().optional(),
+    agentSide: string(),
+    status: string(),
+    error: string().optional(),
+    workflowExecutionId: string(),
+    workflowStepName: string(),
+    position: number(),
+    startedAt: number().optional(),
+    finishedAt: number().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditResultTable = table("call_audit_results")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    auditId: string(),
+    ruleId: string(),
+    ruleName: string(),
+    ruleContent: string(),
+    rulePart: string(),
+    position: number(),
+    result: string(),
+    probability: number().optional(),
+    createdAt: number(),
+    updatedAt: number(),
+  })
+  .primaryKey("id");
+
+export const callAuditMomentTable = table("call_audit_moments")
+  .columns({
+    id: string(),
+    workspaceId: string(),
+    resultId: string(),
+    startSeconds: number(),
+    endSeconds: number(),
+    speaker: string().optional(),
+    quote: string().optional(),
+    createdAt: number(),
+  })
+  .primaryKey("id");
+
 
 // Define relationships
 
@@ -5634,6 +5738,51 @@ export const entityAliasTableRelationships = relationships(entityAliasTable, ({ 
   })
 }));
 
+export const callAuditRuleBookTableRelationships = relationships(callAuditRuleBookTable, ({ many }) => ({
+  rules: many({
+    sourceField: ["id"],
+    destField: ["ruleBookId"],
+    destSchema: callAuditRuleTable,
+  })
+}));
+
+export const callAuditRuleTableRelationships = relationships(callAuditRuleTable, ({ one }) => ({
+  ruleBook: one({
+    sourceField: ["ruleBookId"],
+    destField: ["id"],
+    destSchema: callAuditRuleBookTable,
+  })
+}));
+
+export const callAuditTableRelationships = relationships(callAuditTable, ({ many }) => ({
+  results: many({
+    sourceField: ["id"],
+    destField: ["auditId"],
+    destSchema: callAuditResultTable,
+  })
+}));
+
+export const callAuditResultTableRelationships = relationships(callAuditResultTable, ({ one, many }) => ({
+  audit: one({
+    sourceField: ["auditId"],
+    destField: ["id"],
+    destSchema: callAuditTable,
+  }),
+  moments: many({
+    sourceField: ["id"],
+    destField: ["resultId"],
+    destSchema: callAuditMomentTable,
+  })
+}));
+
+export const callAuditMomentTableRelationships = relationships(callAuditMomentTable, ({ one }) => ({
+  result: one({
+    sourceField: ["resultId"],
+    destField: ["id"],
+    destSchema: callAuditResultTable,
+  })
+}));
+
 // Define schema
 
 export const schema = createSchema(
@@ -5841,6 +5990,13 @@ export const schema = createSchema(
       clawUserBindingTable,
       brainInboxItemTable,
       brainPageTable,
+      callAuditRuleBookTable,
+      callAuditRuleTable,
+      callAuditRunTable,
+      callAuditRecordingTable,
+      callAuditTable,
+      callAuditResultTable,
+      callAuditMomentTable,
     ],
     relationships: [
       agentTableRelationships,
@@ -5967,6 +6123,11 @@ export const schema = createSchema(
       doclingAsyncPartTableRelationships,
       entityTableRelationships,
       entityAliasTableRelationships,
+      callAuditRuleBookTableRelationships,
+      callAuditRuleTableRelationships,
+      callAuditTableRelationships,
+      callAuditResultTableRelationships,
+      callAuditMomentTableRelationships,
     ],
   }
 );
@@ -6175,3 +6336,10 @@ export type AgentProactivityXorQuestion = Row<typeof schema.tables.agent_proacti
 export type ClawUserBinding = Row<typeof schema.tables.claw_user_bindings>;
 export type BrainInboxItem = Row<typeof schema.tables.brain_inbox>;
 export type BrainPage = Row<typeof schema.tables.brain_pages>;
+export type CallAuditRuleBook = Row<typeof schema.tables.call_audit_rule_books>;
+export type CallAuditRule = Row<typeof schema.tables.call_audit_rules>;
+export type CallAuditRun = Row<typeof schema.tables.call_audit_runs>;
+export type CallAuditRecording = Row<typeof schema.tables.call_audit_recordings>;
+export type CallAudit = Row<typeof schema.tables.call_audits>;
+export type CallAuditResult = Row<typeof schema.tables.call_audit_results>;
+export type CallAuditMoment = Row<typeof schema.tables.call_audit_moments>;

@@ -89,6 +89,13 @@ export type DbAgentToolsMapping<A = object> = DbRow<'AgentToolsMapping', A>;
 export type DbAgent<A = object> = DbRow<'Agent', A>;
 export type DbBrainPage<A = object> = DbRow<'BrainPage', A>;
 export type DbCall<A = object> = DbRow<'Call', A>;
+// No sealed column of its own; its rules include is sealed.
+export type DbCallAuditRuleBook<A = object> = DbRow<'CallAuditRuleBook', A>;
+export type DbCallAuditRule<A = object> = DbRow<'CallAuditRule', A>;
+// No sealed column of its own; its results include is sealed.
+export type DbCallAudit<A = object> = DbRow<'CallAudit', A>;
+export type DbCallAuditResult<A = object> = DbRow<'CallAuditResult', A>;
+export type DbCallAuditMoment<A = object> = DbRow<'CallAuditMoment', A>;
 export type DbCallMessage<A = object> = DbRow<'CallMessage', A>;
 export type DbCanvas<A = object> = DbRow<'Canvas', A>;
 export type DbCanvasComment<A = object> = DbRow<'CanvasComment', A>;
@@ -138,7 +145,8 @@ export type DbWorkspace<A = object> = DbRow<'Workspace', A>;
 
 /** Every model with unreadable columns has its name above: a model added to UNREADABLE_PRISMA_COLUMNS without one fails here. */
 type Named = {
-  AgentToolsMapping: DbAgentToolsMapping; Apps: DbApps; BrainPage: DbBrainPage; Call: DbCall; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
+  AgentToolsMapping: DbAgentToolsMapping; Apps: DbApps; BrainPage: DbBrainPage; Call: DbCall; CallAuditRuleBook: DbCallAuditRuleBook; CallAuditRule: DbCallAuditRule;
+  CallAudit: DbCallAudit; CallAuditResult: DbCallAuditResult; CallAuditMoment: DbCallAuditMoment; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
   Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; Recap: DbRecap; SurfaceNudge: DbSurfaceNudge; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
   Email: DbEmail; EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature; FormEntityValues: DbFormEntityValues;

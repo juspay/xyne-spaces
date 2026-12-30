@@ -13,6 +13,7 @@ import { BRAIN_UPLOAD_MAX_BYTES, uploadProblem } from '@xyne/brain-core';
 import { AttachmentUploadStatus, isHeicBuffer } from '@xyne/shared';
 import type { RequestHandler } from 'express';
 import { findBrainRoot } from '@/services/brain/brainCollection';
+import { UPLOAD_LIMITS, discardStoredRecording, recordingKind, storeRecording } from '@/services/callAudit/recordings';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import { workflowStorage } from '@/workflowsV2/adapters/storage';
 import { uploadAttachmentStream } from '../services/attachmentNaming';
@@ -943,6 +944,42 @@ export const workflowAttachmentUpload = multer({
   fileFilter: uploadFileFilter,
   limits: { fileSize: WORKFLOW_ATTACHMENT_MAX_BYTES, files: 10 },
 });
+
+/**
+ * Streaming storage for the recordings of the Call Audit page (services/callAudit/recordings.ts). Who
+ * may upload is decided before this reads the file (api/call-audit/call-audit.controller.ts).
+ */
+const callRecordingStorage: multer.StorageEngine = {
+  _handleFile(req, file, cb) {
+    void (async () => {
+      const workspaceId = req.user?.workspaceId;
+      const kind = recordingKind(file.originalname);
+      if (!workspaceId || !kind) throw new AppError('Not a recording', 400);
+      const store = (body: Readable) => storeRecording(workspaceId, kind, body);
+      // A client-encrypted file can't be read here, so it is stored unscreened, as on the other upload paths.
+      const stored = isClientFileEncryption(req)
+        ? await store(file.stream)
+        : await uploadScreened(file.stream, file.originalname, file.mimetype, store);
+      cb(null, { path: stored.path, size: stored.size });
+    })().catch((error: unknown) => cb(error as Error));
+  },
+
+  _removeFile(_req, file, cb) {
+    // Multer calls this when the request fails once the file is stored: one over the size limit is cut off and ends here.
+    if (!file.path) {
+      cb(null);
+      return;
+    }
+    void discardStoredRecording(file.path).then(() => cb(null));
+  },
+};
+
+/** One recording (multipart field `file`). Any other file is passed over, not stored: the controller says what can be uploaded. */
+export const callRecordingUpload: RequestHandler = multer({
+  storage: inRequestContext(callRecordingStorage),
+  fileFilter: (_req, file, cb) => cb(null, recordingKind(file.originalname) !== null),
+  limits: { fileSize: UPLOAD_LIMITS.maxBytes, files: 1 },
+}).single('file');
 
 export const collectionUpload = multer({
   storage: makeCollectionStreamingStorage('collectionId'),

@@ -1,5 +1,5 @@
 // import { Request } from 'express';
-import { ChannelRole, UserStatus, meetsDeskInsightsAccess } from '@xyne/shared';
+import { ChannelRole, UserStatus, meetsDeskInsightsAccess, type ChannelType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
@@ -92,6 +92,29 @@ export async function listDeskManagerUserIds(channelId: string): Promise<string[
     select: { id: true },
   });
   return active.map((user) => user.id);
+}
+
+/** The active desks of `type` this user manages (the rule of listDeskManagerUserIds), by name. */
+export async function listManagedDesks(
+  userId: string,
+  workspaceId: string,
+  type: ChannelType,
+): Promise<{ id: string; name: string }[]> {
+  const owned = await db.emailChannelPreference.findMany({ where: { ownerUserId: userId }, select: { channelId: true } });
+  return db.channel.findMany({
+    where: {
+      workspaceId,
+      type,
+      isArchived: false,
+      OR: [
+        { createdBy: userId },
+        { id: { in: owned.map((desk) => desk.channelId) } },
+        { participants: { some: { userId, role: ChannelRole.ADMIN } } },
+      ],
+    },
+    select: { id: true, name: true },
+    orderBy: [{ name: 'asc' }, { id: 'asc' }],
+  });
 }
 
 /**

@@ -898,6 +898,7 @@ export enum WorkflowEventType {
   CRON = 'CRON',
   EVENT = 'EVENT',
   WEBHOOK_V2 = 'WEBHOOK_V2',
+  CALL_AUDIT_REQUESTED = 'CALL_AUDIT_REQUESTED',
 }
 
 // @ts-ignore TS1294

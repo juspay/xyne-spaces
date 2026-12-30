@@ -15,6 +15,10 @@ const agentToolsMapping = ['specialDescription'] as const;
 /** The Brain's page index: the written text derive passes on to compose (a page's name, title, one-liner, a task's text and ticket, the people it shows). */
 const brainPage = ['pageSlug', 'title', 'oneLiner', 'taskText', 'ownerLabel', 'taskForLabel', 'ticketKey'] as const;
 const call = ['title', 'aiSummary', 'description'] as const;
+/** A call audit rule: what it says. Its short name stays readable (lists, results). */
+const callAuditRule = ['content'] as const;
+const callAuditResult = ['ruleContent'] as const;
+const callAuditMoment = ['quote'] as const;
 const callMessage = ['message'] as const;
 const canvas = ['title'] as const;
 const canvasComment = ['body'] as const;
@@ -117,6 +121,9 @@ export const UNREADABLE_PRISMA_COLUMNS = {
   Apps: apps,
   BrainPage: brainPage,
   Call: call,
+  CallAuditRule: callAuditRule,
+  CallAuditResult: callAuditResult,
+  CallAuditMoment: callAuditMoment,
   CallMessage: callMessage,
   Canvas: canvas,
   CanvasComment: canvasComment,

@@ -407,6 +407,11 @@ const envSchema = Joi.object({
     otherwise: Joi.string().allow('').default(''),
   }),
   XOR_MODEL: Joi.string().default('xor-latest'),
+  // Voice Decision Studio, which checks calls for the "Audit calls" workflow step
+  // (services/callAudit/decisionStudio): its address up to and with /v1/decision, and a key for it.
+  // Unset => the step can't be used.
+  DECISION_STUDIO_URL: Joi.string().uri().allow('').default(''),
+  DECISION_STUDIO_API_KEY: Joi.string().allow('').default(''),
   // The engine that answers typed decision questions live (services/decision): xor or jev. The
   // LLM is only ever asked to compare: the features gate on probabilities it does not give.
   DECISION_ENGINE: Joi.string().valid('xor', 'jev').default('xor'),
@@ -1364,6 +1369,10 @@ export const config = {
     apiKey: envVars.XOR_API_KEY,
     url: envVars.XOR_URL,
     model: envVars.XOR_MODEL,
+  },
+  decisionStudio: {
+    url: envVars.DECISION_STUDIO_URL as string,
+    apiKey: envVars.DECISION_STUDIO_API_KEY as string,
   },
   decisionEngine: envVars.DECISION_ENGINE as 'xor' | 'jev',
   decisionEval: {

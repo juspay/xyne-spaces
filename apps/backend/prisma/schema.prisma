@@ -5861,3 +5861,154 @@ model BrainPage {
   @@map("brain_pages")
   @@schema("non_zero")
 }
+
+/// A named set of rules that a call audit checks calls against, shared by the whole workspace.
+/// Deleting one in the app only archives it, so an audit that used it can still name it.
+/// Server-only (non_zero).
+model CallAuditRuleBook {
+  id          String    @id @default(cuid())
+  workspaceId String // denormalized tenant key (stamped on insert)
+  name        String
+  description String?
+  createdBy   String // users.id
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt // also the version a save is checked against
+
+  rules CallAuditRule[]
+
+  @@index([workspaceId])
+  @@map("call_audit_rule_books")
+  @@schema("non_zero")
+}
+
+/// One rule of a rule book, in plain words. It belongs to that book only. Server-only (non_zero).
+model CallAuditRule {
+  id          String   @id @default(cuid())
+  workspaceId String // denormalized tenant key (stamped on insert)
+  ruleBookId  String
+  name        String // short label shown in lists
+  content     String // sealed: what must or must not happen on the call
+  part        String   @default("any") // the part of the call it is about: any | start | end (services/callAudit/sortRules)
+  position    Int // place in the book, from 0
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ruleBook CallAuditRuleBook @relation(fields: [ruleBookId], references: [id], onDelete: Cascade)
+
+  @@index([ruleBookId, position])
+  @@map("call_audit_rules")
+  @@schema("non_zero")
+}
+
+/// One press of "Run audit" on the Call Audit page, kept for its results: also a run that ends before
+/// it checks a call has a row. The calls it checks are the call_audits of the same workflow run.
+/// Server-only (non_zero).
+model CallAuditRun {
+  id          String   @id // workflow_executions.id
+  workspaceId String // denormalized tenant key (stamped on insert)
+  deskId      String // channels.id: whoever manages this desk sees the results
+  ruleBookId  String // call_audit_rule_books.id, as picked on the page
+  callCount   Int // calls given to the run
+  requestedBy String // users.id
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, deskId, createdAt])
+  @@map("call_audit_runs")
+  @@schema("non_zero")
+}
+
+/// A recording uploaded on the Call Audit page, to be audited like the desk's own calls. Whoever manages
+/// its desk may audit, play and delete it. Its bytes are in the object store under `storageKey`. Deleting
+/// removes them and keeps the row, so the results of its audits still say which file they are about.
+/// Server-only (non_zero).
+model CallAuditRecording {
+  id          String    @id @default(cuid())
+  workspaceId String // denormalized tenant key (stamped on insert)
+  deskId      String // channels.id
+  fileName    String // as it was uploaded
+  storageKey  String // the file in the object store
+  sizeBytes   Int
+  uploadedBy  String // users.id
+  deletedAt   DateTime? // when its file was removed
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId, deskId, createdAt])
+  @@map("call_audit_recordings")
+  @@schema("non_zero")
+}
+
+/// One audit of one recorded call: a method checks it against every rule of a rule book. A
+/// workflow step starts one for each of its calls and waits for all of them; the call audit queue
+/// runs them. Server-only (non_zero).
+model CallAudit {
+  id                  String    @id @default(cuid())
+  workspaceId         String // denormalized tenant key (stamped on insert)
+  ruleBookId          String // call_audit_rule_books.id
+  method              String // which method checks it (services/callAudit/methods)
+  // The call is one of these: a desk call, or a recording uploaded on the Call Audit page
+  callId              String? // emails.id; its recording stays at the phone provider
+  recordingId         String? // call_audit_recordings.id
+  agentSide           String // left | right
+  status              String    @default("pending") // pending | running | done | failed
+  error               String? // why it failed, in words for the user
+  workflowExecutionId String // the run that waits for it
+  workflowStepName    String // the step in that run (its node path)
+  position            Int // place among the step's calls, from 0
+  startedAt           DateTime?
+  finishedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  results CallAuditResult[]
+
+  // A step that runs again finds its audits instead of starting them a second time.
+  @@unique([workflowExecutionId, workflowStepName, position])
+  @@index([workspaceId, createdAt])
+  @@index([status])
+  @@index([recordingId])
+  @@map("call_audits")
+  @@schema("non_zero")
+}
+
+/// What an audit found for one rule. It keeps the rule as it was checked, so the result still
+/// makes sense after the rule book changes. Server-only (non_zero).
+model CallAuditResult {
+  id          String   @id @default(cuid())
+  workspaceId String // denormalized tenant key (stamped on insert)
+  auditId     String
+  ruleId      String // call_audit_rules.id
+  ruleName    String
+  ruleContent String // sealed
+  rulePart    String
+  position    Int // place in the book, from 0
+  result      String   @default("unchecked") // broken | not_broken | unchecked
+  probability Float? // that the rule was broken, 0 to 1; null when it wasn't
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  audit   CallAudit         @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  moments CallAuditMoment[]
+
+  @@index([auditId, position])
+  @@map("call_audit_results")
+  @@schema("non_zero")
+}
+
+/// A place in the call that shows a rule was broken. Server-only (non_zero).
+model CallAuditMoment {
+  id           String   @id @default(cuid())
+  workspaceId  String // denormalized tenant key (stamped on insert)
+  resultId     String
+  startSeconds Float
+  endSeconds   Float
+  speaker      String? // agent | customer; null for a silence, or when it isn't known who speaks
+  quote        String? // sealed: what was said; null when no words are given
+  createdAt    DateTime @default(now())
+
+  result CallAuditResult @relation(fields: [resultId], references: [id], onDelete: Cascade)
+
+  @@index([resultId, startSeconds])
+  @@map("call_audit_moments")
+  @@schema("non_zero")
+}
