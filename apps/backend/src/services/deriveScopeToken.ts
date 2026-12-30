@@ -44,7 +44,7 @@ export function cachedDerivedScopeToken(runningToken: string, parent: Parent, { 
  * for a worker, which holds no signing key, queuing a job for (or calling a service about) another record than its
  * own. The backend checks that `parent` is in the running token's workspace; a `gone` parent's row may also be
  * missing (the token is for the running token's workspace). Called with the internal service key
- * (`x-s2s-key`, INTERNAL_S2S_KEY) at INTERNAL_BACKEND_URL (default: BACKEND_URL). Answers are cached, and concurrent calls for the same token and
+ * (`x-s2s-key`, INTERNAL_S2S_KEY) at BACKEND_URL. Answers are cached, and concurrent calls for the same token and
  * parent share one request. Throws when the backend refuses or cannot be reached (nothing is cached then).
  */
 export function deriveScopeToken(runningToken: string, parent: Parent, { gone }: DeriveOptions = {}): Promise<string> {
@@ -70,7 +70,7 @@ export function clearDerivedScopeTokens(): void {
 }
 
 async function requestDerivedToken(runningToken: string, parent: Parent, gone?: boolean): Promise<string> {
-  const url = `${config.internalBackendUrl.replace(/\/$/, '')}${DERIVE_SCOPE_TOKEN_PATH}`;
+  const url = `${config.backendUrl.replace(/\/$/, '')}${DERIVE_SCOPE_TOKEN_PATH}`;
   const response = await fetch(url, {
     method: 'POST',
     headers: {
