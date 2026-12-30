@@ -387,6 +387,20 @@ describe("a card with another time for a scheduled job", async () => {
     expect(m.enqueue).not.toHaveBeenCalled();
   });
 
+  it("isn't reported as moved when the old run can't be taken out of the queue", async () => {
+    const [from, to] = [new Date(Date.now() + 3_600_000), new Date(Date.now() + 7_200_000)];
+    Object.assign(m.job!, { type: "once", cronExpression: null, nextRunAt: from, bullJobId: "once-job-1" });
+    m.cancel.mockRejectedValueOnce(new Error("locked"));
+    expect(await approve(card({ from: from.toISOString(), to: to.toISOString() }))).toMatchObject({ type: "error" });
+    expect(m.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("clicked twice at once, moves and says so both times", async () => {
+    const data = card();
+    for (const answer of await Promise.all([approve(data), approve(data)])) expect(answer.finalMessage).toContain("new time");
+    expect(m.job).toMatchObject({ cronExpression: "0 10 * * *" });
+  });
+
   it("can be approved again when the new time couldn't be queued", async () => {
     m.enqueue.mockRejectedValueOnce(new Error("redis"));
     const data = card();

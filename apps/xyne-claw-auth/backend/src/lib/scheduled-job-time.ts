@@ -5,11 +5,7 @@
  */
 import cronstrue from "cronstrue";
 import { prisma } from "../db.js";
-import { createLogger } from "../logger.js";
 import { cancelJob, enqueueCronJob, enqueueDelayedJob, type ScheduledJobData } from "../queue/scheduled-jobs-queue.js";
-import { errMsg } from "./errors.js";
-
-const log = createLogger("scheduled-job-time");
 
 /** The soonest a one-time job can be moved to, from now. */
 export const MIN_ONCE_DELAY_MS = 5_000;
@@ -25,10 +21,12 @@ interface JobTime {
 /** A job's time as a card carries it: its cron, or the ISO time of its one run. */
 export const timeOf = (job: JobTime): string => (job.type === "cron" ? job.cronExpression : job.nextRunAt?.toISOString()) ?? "";
 
-/** That time in words, with its time zone. */
+/** That time in words, to the minute, with its time zone. */
 export function timeInWords(type: string, time: string): string {
   if (type !== "cron") return time ? ist(new Date(time)) : "not set";
   try {
+    // cronstrue and the scheduler read `1/2` (a start and a step) differently: no words for it.
+    if (/(^|[\s,])\d+\//.test(time)) return `\`${time}\` (IST)`;
     return `${cronstrue.toString(time)}, IST (\`${time}\`)`;
   } catch {
     return `\`${time}\` (IST)`;
@@ -54,10 +52,8 @@ export async function queueAtSavedTime(job: JobTime & {
     if (!job.bullSchedulerId) await prisma.scheduledJob.update({ where: { id: job.id }, data: { bullSchedulerId } });
     return;
   }
-  // Best effort: the old entry may have run or been cleaned up already.
-  if (job.bullJobId) {
-    await cancelJob(job.bullJobId).catch((err) => log.warn(`Failed to cancel old bullJob ${job.bullJobId} for ${job.id}: ${errMsg(err)}`));
-  }
+  // Fails when that entry is running. It has to be gone: the queue ignores a second one with its id.
+  if (job.bullJobId) await cancelJob(job.bullJobId);
   const bullJobId = await enqueueDelayedJob(data, Math.max(0, job.nextRunAt!.getTime() - Date.now()));
   await prisma.scheduledJob.update({ where: { id: job.id }, data: { bullJobId } });
 }
@@ -85,7 +81,11 @@ export async function moveJob(id: string, from: string, to: string): Promise<str
     where: { id, status: job.status, ...(once ? { nextRunAt: job.nextRunAt } : { cronExpression: job.cronExpression }) },
     data: time,
   });
-  if (!count) return changed;
+  if (!count) {
+    // Another click of this card may have moved it just now.
+    const moved = await prisma.scheduledJob.findUnique({ where: { id } });
+    return moved && timeOf(moved) === to ? null : changed;
+  }
   if (job.status === "active") await queueAtSavedTime({ ...job, ...time });
   return null;
 }

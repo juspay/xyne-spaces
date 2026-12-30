@@ -618,7 +618,7 @@ describe("POST /:id/reschedule", () => {
   beforeEach(() => {
     Object.assign(jobs()[0]!, { workspaceId: "ws-1", nextRunAt: null });
     state.tables["AgentRun"] = [
-      { id: "ar-ask", sessionId: "sess-ask", userId: "user-a", orgId: ORG1, agentSlug: "helper", triggerSource: "spaces", channelId: "chan-ask", conversationId: "chat-ask" },
+      { id: "ar-ask", sessionId: "sess-ask", userId: "user-a", orgId: ORG1, agentSlug: "helper", triggerSource: "spaces", workspaceId: "ws-1", channelId: "chan-ask", conversationId: "chat-ask" },
     ];
   });
 
@@ -634,8 +634,8 @@ describe("POST /:id/reschedule", () => {
     expect(jobs()[0]).toMatchObject({ status: "active", cronExpression: "0 9 * * *" });
   });
 
-  it("asks in a direct message when the run isn't in a Spaces thread", async () => {
-    state.tables["AgentRun"]![0]!["triggerSource"] = "chat";
+  it.each([{ triggerSource: "chat" }, { workspaceId: "ws-2" }])("asks in a direct message when the run isn't in a Spaces thread of the job's workspace: %o", async (other) => {
+    Object.assign(state.tables["AgentRun"]![0]!, other);
     expect((await ask({ cronExpression: "0 10 * * *" })).body["data"]).toMatchObject({ card: "dm" });
     expect(state.cards[0]).toMatchObject({ channelId: "dm-1" });
     expect(state.cards[0]!["conversationId"]).toBeUndefined();
@@ -645,8 +645,9 @@ describe("POST /:id/reschedule", () => {
     for (const body of [{}, { cronExpression: "nope" }, { cronExpression: "*/5 * * * *" }, { cronExpression: "0 9 * * *" }, { runAt: later(1) }]) {
       expect((await ask(body)).status, JSON.stringify(body)).toBe(400);
     }
-    Object.assign(jobs()[0]!, { type: "once", cronExpression: null, nextRunAt: new Date(later(2)) });
-    for (const body of [{ cronExpression: "0 10 * * *" }, { runAt: later(-1) }, { runAt: later(90) }, { runAt: "2099-01-01T10:00:00" }]) {
+    Object.assign(jobs()[0]!, { type: "once", cronExpression: null, nextRunAt: new Date("2099-01-01T10:00:10Z") });
+    // Its own time is far off, so only what is wrong with the new one can refuse it.
+    for (const body of [{ cronExpression: "0 10 * * *" }, { runAt: later(-1) }, { runAt: later(90) }, { runAt: later(3).slice(0, -1) }]) {
       expect((await ask(body)).status, JSON.stringify(body)).toBe(400);
     }
     expect(state.cards).toEqual([]);
@@ -655,8 +656,8 @@ describe("POST /:id/reschedule", () => {
 
   it("is for a run of the job's own agent and person, and a job that is active or paused", async () => {
     const body = { cronExpression: "0 10 * * *" };
-    for (const p of [run("global-bot"), run("helper", "user-b"), run("helper", "agent"), A, M]) expect((await ask(body, p)).status).toBeGreaterThanOrEqual(401);
-    expect((await call(run(), "PATCH", "/job-a", body)).status).toBeGreaterThanOrEqual(401);
+    for (const p of [run("global-bot"), run("helper", "user-b"), run("helper", "agent"), A, M]) expect([403, 404]).toContain((await ask(body, p)).status);
+    expect([403, 404]).toContain((await call(run(), "PATCH", "/job-a", body)).status);
     for (const status of ["pending_approval", "cancelled", "completed"]) {
       jobs()[0]!["status"] = status;
       expect((await ask(body)).status, status).toBe(400);
