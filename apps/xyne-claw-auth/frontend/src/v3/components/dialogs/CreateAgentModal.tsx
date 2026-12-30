@@ -143,9 +143,10 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
     }
   }, [w.step, w.availableTools, u]);
 
-  // Asked for once: both lists are empty where the Research Agent isn't set up.
+  // Asked for once each time the step opens: both lists are empty where the Research Agent isn't set up.
   const researchAgentOptionsAsked = useRef(false);
   useEffect(() => {
+    if (w.step !== 2) researchAgentOptionsAsked.current = false;
     if (w.step !== 2 || researchAgentOptionsAsked.current) return;
     researchAgentOptionsAsked.current = true;
     u({ researchAgentOptionsLoading: true });
