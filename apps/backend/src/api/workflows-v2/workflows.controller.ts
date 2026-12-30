@@ -14,6 +14,8 @@ import type {
   ValidationResult,
   WorkflowRecord,
   WorkflowRuntime,
+  WorkflowVersionRecord,
+  WorkflowVersionSummary,
   TemplateView,
 } from '@xyne/workflow-sdk';
 import { ContractError, controller, type InvalidRequest, type Reply } from '@/framework/api';
@@ -38,14 +40,16 @@ import type { XyneCtx } from '@/workflowsV2/types';
 // the package: an SDK bump that changes one fails the build, not the answer (shapeAnswer would
 // otherwise strip a new field, or refuse the answer as a contract violation).
 // Exact (an optional field one side lacks is a difference too), once `readonly` and intersections
-// are flattened away: they change nothing on the wire.
+// are flattened away: they change nothing on the wire. A package enum is its string values on the wire.
 type Plain<T> = T extends Date
   ? T
-  : T extends readonly (infer U)[]
-    ? Plain<U>[]
-    : T extends object
-      ? { -readonly [K in keyof T]: Plain<T[K]> }
-      : T;
+  : T extends string
+    ? `${T}`
+    : T extends readonly (infer U)[]
+      ? Plain<U>[]
+      : T extends object
+        ? { -readonly [K in keyof T]: Plain<T[K]> }
+        : T;
 type Same<A, B> = (<T>() => T extends Plain<A> ? 1 : 2) extends <T>() => T extends Plain<B> ? 1 : 2 ? true : false;
 
 const contracts = api.workflowsV2.workflows;
@@ -78,6 +82,10 @@ const contractIsThePackage: {
   moveWorkflow: Same<NonNullable<MoveBatchBody['workflows']>[number], MoveBatchInput['workflows'][number]>;
   listMyTriggerDrafts: Same<Out<'listMyTriggerDrafts'>, { drafts: Awaited<ReturnType<Runtime['listMyTriggerDrafts']>> }>;
   listTriggerDrafts: Same<Out<'listTriggerDrafts'>, { drafts: TriggerDraftRecord[] }>;
+  listVersions: Same<Out<'listVersions'>, { versions: WorkflowVersionSummary[]; nextCursor?: string }>;
+  getVersion: Same<Out<'getVersion'>, WorkflowVersionRecord>;
+  publish: Same<Out<'publish'>, WorkflowRecord>;
+  submit: Same<Out<'submit'>, WorkflowRecord>;
   template: Same<Out<'listTemplates'>['templates'][number], TemplateView>;
   useTemplate: Same<Out<'useTemplate'>, UseTemplateResult>;
 } = {
@@ -98,6 +106,10 @@ const contractIsThePackage: {
   moveWorkflow: true,
   listMyTriggerDrafts: true,
   listTriggerDrafts: true,
+  listVersions: true,
+  getVersion: true,
+  publish: true,
+  submit: true,
   template: true,
   useTemplate: true,
 };
@@ -119,6 +131,10 @@ const KEYS = {
   reject: 'POST /workflows/:id/reject',
   trigger: 'POST /workflows/:id/trigger',
   delete: 'DELETE /workflows/:id',
+  listVersions: 'GET /workflows/:id/versions',
+  getVersion: 'GET /workflows/:id/versions/:version',
+  publish: 'POST /workflows/:id/publish',
+  submit: 'POST /workflows/:id/submit',
   listFolders: 'GET /folders',
   getFolder: 'GET /folders/:id',
   capabilities: 'GET /capabilities',
@@ -240,8 +256,8 @@ export const validateWorkflow = controller(contracts.validate, { ...common }, as
 );
 
 /** GET /workflows-v2/workflows/:id: one workflow, with what the caller may do with it. */
-export const getWorkflow = controller(contracts.get, { ...common }, async ({ params, body, headers, user }, reply) =>
-  answer<Out<'get'>>('get', { params, query: undefined, body, headers, user }, reply),
+export const getWorkflow = controller(contracts.get, { ...common }, async ({ params, query, body, headers, user }, reply) =>
+  answer<Out<'get'>>('get', { params, query, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows: create a workflow (201). */
@@ -275,13 +291,35 @@ export const rejectWorkflow = controller(contracts.reject, { ...common }, async 
 );
 
 /** POST /workflows-v2/workflows/:id/trigger: run a workflow by hand (201 `{ executionId }`). */
-export const triggerWorkflowManually = controller(contracts.trigger, common, async ({ params, body, headers, user }, reply) =>
-  answer<Out<'trigger'>>('trigger', { params, query: undefined, body: await runForm(body.input, ctxOf(user).workspaceId), headers, user }, reply),
+export const triggerWorkflowManually = controller(contracts.trigger, common, async ({ params, query, body, headers, user }, reply) =>
+  answer<Out<'trigger'>>('trigger', { params, query, body: await runForm(body.input, ctxOf(user).workspaceId), headers, user }, reply),
 );
 
 /** DELETE /workflows-v2/workflows/:id: delete a workflow (archived; its runs are kept). */
 export const deleteWorkflow = controller(contracts.delete, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'delete'>>('delete', { params, query: undefined, body, headers, user }, reply),
+);
+
+// ── Versions ──
+
+/** GET /workflows-v2/workflows/:id/versions: a workflow's versions, newest first. */
+export const listWorkflowVersions = controller(contracts.listVersions, { ...common }, async ({ params, query, body, headers, user }, reply) =>
+  answer<Out<'listVersions'>>('listVersions', { params, query, body, headers, user }, reply),
+);
+
+/** GET /workflows-v2/workflows/:id/versions/:version: one version, with its definition. */
+export const getWorkflowVersion = controller(contracts.getVersion, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'getVersion'>>('getVersion', { params, query: undefined, body, headers, user }, reply),
+);
+
+/** POST /workflows-v2/workflows/:id/submit: send the editable version to a reviewer. */
+export const submitWorkflowDraft = controller(contracts.submit, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'submit'>>('submit', { params, query: undefined, body, headers, user }, reply),
+);
+
+/** POST /workflows-v2/workflows/:id/publish: make the editable version the live one. */
+export const publishWorkflow = controller(contracts.publish, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'publish'>>('publish', { params, query: undefined, body, headers, user }, reply),
 );
 
 // ── Folders ──
@@ -349,8 +387,8 @@ export const deleteTriggerDraft = controller(contracts.deleteTriggerDraft, { ...
 );
 
 /** POST /workflows-v2/workflows/:id/trigger-drafts/:draftId/run: run one of the caller's drafts (201 `{ executionId }`). */
-export const runTriggerDraft = controller(contracts.runTriggerDraft, { ...common }, async ({ params, body, headers, user }, reply) =>
-  answer<Out<'runTriggerDraft'>>('runTriggerDraft', { params, query: undefined, body, headers, user }, reply),
+export const runTriggerDraft = controller(contracts.runTriggerDraft, { ...common }, async ({ params, query, body, headers, user }, reply) =>
+  answer<Out<'runTriggerDraft'>>('runTriggerDraft', { params, query, body, headers, user }, reply),
 );
 
 // ── Templates (the workspace's) ──

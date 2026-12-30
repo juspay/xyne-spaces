@@ -565,6 +565,8 @@ export class ACLFactory {
       return new WorkflowTemplatesACL(ctx, prisma)
     case 'workflowTriggerDraft':
       return new BaseQueryACL(ctx, prisma)
+    case 'workflowVersion':
+      return new BaseQueryACL(ctx, prisma)
     case 'workflowResourcePermission':
       return new BaseQueryACL(ctx, prisma)
     case 'workflowAuditEntry':

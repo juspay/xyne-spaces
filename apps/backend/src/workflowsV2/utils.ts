@@ -11,14 +11,19 @@ import type {
   TemplateVariable,
   TriggerDraftRecord,
   WorkflowRecord,
+  WorkflowVersionEvent,
+  WorkflowVersionRecord,
+  WorkflowVersionSummary,
 } from '@xyne/workflow-sdk';
-import { GateCategory, parseAuditKindData } from '@xyne/workflow-sdk';
+import { GateCategory, parseAuditKindData, VersionStatus } from '@xyne/workflow-sdk';
 import type {
+  Prisma,
   Workflow,
   WorkflowAuditEntry,
   WorkflowFolder,
   WorkflowTemplate,
   WorkflowTriggerDraft,
+  WorkflowVersion,
 } from '@prisma/client';
 import { DEFAULT_FOLDER_ID } from './constants';
 import type { XyneResourceAttrs } from './types';
@@ -148,10 +153,22 @@ export const readNameFromMetadata = (metadata: string | null): string | null => 
   }
 };
 
-export const toWorkflowRecord = (row: Workflow): WorkflowRecord => ({
+/**
+ * What a workflow is read with: its live version. The number and the definition come from that one
+ * row, never from a pointer on the workflow: read apart, a publish in between would mismatch them.
+ */
+export const WITH_LIVE_VERSION = {
+  versions: { where: { status: VersionStatus.ACTIVE }, take: 1 },
+} as const satisfies Prisma.WorkflowInclude;
+
+type WithVersions = { versions: readonly Pick<WorkflowVersion, 'version' | 'status' | 'config'>[] };
+const liveOf = (row: WithVersions) => row.versions.find(({ status }) => status === VersionStatus.ACTIVE);
+
+export const toWorkflowRecord = (row: Workflow & WithVersions): WorkflowRecord => ({
   id: row.id,
   status: row.status,
-  config: row.context,
+  config: liveOf(row)?.config ?? null,
+  liveVersion: liveOf(row)?.version ?? null,
   metadata: row.metadata,
   eventType: row.eventType,
   summary: row.summary,
@@ -163,6 +180,23 @@ export const toWorkflowRecord = (row: Workflow): WorkflowRecord => ({
     isPublic: row.isPublic,
     workflowId: row.id,
   } satisfies XyneResourceAttrs,
+});
+
+export const toVersionSummary = (
+  row: Omit<WorkflowVersion, 'workspaceId' | 'config' | 'updatedAt'>
+): WorkflowVersionSummary => ({
+  workflowId: row.workflowId,
+  version: row.version,
+  status: row.status as VersionStatus,
+  title: row.title,
+  publishedAt: row.publishedAt,
+  events: JSON.parse(row.events) as WorkflowVersionEvent[],
+  revision: row.revision,
+});
+
+export const toVersionRecord = (row: Omit<WorkflowVersion, 'workspaceId' | 'updatedAt'>): WorkflowVersionRecord => ({
+  ...toVersionSummary(row),
+  config: row.config,
 });
 
 export const toFolderRecord = (row: WorkflowFolder): FolderRecord => ({
@@ -214,8 +248,8 @@ export const toExecutionRecord = (
     tag: string;
   },
   workflowMetadata: string | null,
-  /** The scheduling columns from the run's state row, for a run that waited. */
-  scheduling?: SchedulingColumns | null
+  /** What the run's state row adds: its workflow version, and the scheduling of a run that waited. */
+  state?: StateColumns | null
 ): ExecutionRecord => ({
   id: row.id,
   workflowId: row.workflowId,
@@ -225,9 +259,16 @@ export const toExecutionRecord = (
   ...(row.tag === 'rerun' && row.parentWorkflowExecutionId
     ? { sourceExecutionId: row.parentWorkflowExecutionId }
     : {}),
-  ...schedulingFacts(scheduling),
+  ...schedulingFacts(state),
+  ...(state && state.workflowVersion !== null ? { workflowVersion: state.workflowVersion } : {}),
+  ...(state?.testConfig ? { testConfig: state.testConfig } : {}),
   workflowName: readNameFromMetadata(workflowMetadata) ?? row.workflowId,
 });
+
+interface StateColumns extends SchedulingColumns {
+  workflowVersion: number | null;
+  testConfig?: string | null;
+}
 
 interface SchedulingColumns {
   fireAt: Date | null;

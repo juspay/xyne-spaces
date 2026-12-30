@@ -10,7 +10,7 @@ generator client {
 
 generator zero {
   provider      = "prisma-generator-zero"
-  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowTemplate", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "WorkflowAttachment", "WorkflowAttachmentLink", "AgentConversationShare", "OrgMemberCredential"]
+  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowTemplate", "WorkflowVersion", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "WorkflowAttachment", "WorkflowAttachmentLink", "AgentConversationShare", "OrgMemberCredential"]
 }
 
 datasource db {
@@ -478,6 +478,7 @@ model Workflow {
   triggerDrafts      WorkflowTriggerDraft[]
   credentialAccess   WorkflowCredentialAccess[]
   attachmentLinks    WorkflowAttachmentLink[]
+  versions           WorkflowVersion[]
 
   @@index([ticketId])
   @@index([ticketId, createdAt, id])
@@ -547,6 +548,8 @@ model WorkflowExecutionState {
   fireAt              DateTime?
   origin              String?
   endReason           String?
+  workflowVersion     Int? // SDK runs: the WorkflowVersion it is on; null until a scheduled one starts
+  testConfig          String? // SDK runs: a test of an unpublished version keeps its own copy of the definition
 
   workflowExecution WorkflowExecution @relation(fields: [workflowExecutionId], references: [id], onDelete: Cascade)
 
@@ -799,6 +802,29 @@ model WorkflowTriggerDraft {
   @@index([workspaceId, userId, modifiedAt(sort: Desc)])
   @@index([workflowId, userId, modifiedAt(sort: Desc)])
   @@map("workflow_trigger_drafts")
+  @@schema("workflow")
+}
+
+/// One version of a workflow's definition (@xyne/workflow-sdk WorkflowVersion), and the only place an SDK workflow's
+/// definition is stored: `workflows.context` is not read or written for them. Two partial unique indexes, which Prisma
+/// cannot express, keep one ACTIVE and one editable version per workflow (see the migration that adds the table).
+model WorkflowVersion {
+  workspaceId String // denormalized tenant key (the workflow's)
+  workflowId  String
+  version     Int // 1, 2, 3, ... per workflow
+  status      String // ACTIVE (live), ARCHIVED (was live), or editable: DRAFT, PENDING_APPROVAL, REJECTED
+  title       String? // what its author called it when publishing
+  config      String // JSON: the definition
+  publishedAt DateTime? // null until it went live
+  events      String // JSON: who submitted, decided on and published it, oldest first (WorkflowVersionEvent[])
+  revision    Int // raised by every write, so nothing is published that changed after it was read
+  updatedAt   DateTime @updatedAt
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([workflowId, version])
+  @@index([workspaceId, status])
+  @@map("workflow_versions")
   @@schema("workflow")
 }
 

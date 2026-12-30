@@ -158,8 +158,8 @@ if (runDataEncrypted()) logger.info("[workflows] run data is stored encrypted, b
  * (authorizer.ts) before it goes live, unless that person turns it on themselves. These are the
  * steps that reach outside the workspace (every GitHub and Bitbucket step, read or write), or
  * run arbitrary code.
- * While such a workflow is live, the SDK refuses edits to it: it is switched off, edited, and
- * approved again. Everything else still goes live on save.
+ * While such a workflow is live, its edits wait in a draft version, which its author submits and
+ * the same people approve; the live version runs on. Anything else its author publishes.
  */
 const REVIEWED = ApprovalRequirement.REQUIRED;
 const APPROVAL_POLICY = {

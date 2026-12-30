@@ -11,6 +11,7 @@ import {
   type AuthSpecificValues,
   type CredentialAuthType,
   validateCredentialValues,
+  VersionStatus,
 } from '@xyne/workflow-sdk';
 import { db } from '@/database/client';
 import {
@@ -114,9 +115,10 @@ function stepHost(type: unknown, config: Record<string, unknown>): string | null
  */
 export async function hostsInUse(workspaceId: string): Promise<Map<string, Set<string>>> {
   const used = new Map<string, Set<string>>();
-  const rows = await db.workflow.findMany({
-    where: { workspaceId, workflowType: 'Workflow' },
-    select: { context: true },
+  // Of what runs or may next: a replaced version sends nothing new.
+  const rows = await db.workflowVersion.findMany({
+    where: { workspaceId, status: { not: VersionStatus.ARCHIVED } },
+    select: { config: true },
   });
   const walk = (node: unknown): void => {
     if (node === null || typeof node !== 'object') return;
@@ -137,9 +139,8 @@ export async function hostsInUse(workspaceId: string): Promise<Map<string, Set<s
     Object.values(record).forEach(walk);
   };
   for (const row of rows) {
-    if (!row.context) continue;
     try {
-      walk(JSON.parse(row.context));
+      walk(JSON.parse(row.config));
     } catch {
       // Not JSON: it names no step.
     }

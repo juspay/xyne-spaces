@@ -14,6 +14,7 @@
  *   step_records     -> workflow.workflow_steps       (node-paths in `stepName`)
  *   folders          -> workflow.workflow_folders
  *   credentials      -> workflow.workflow_credentials
+ *   versions         -> workflow.workflow_versions  (a run's own is on its execution_states row)
  *   trigger_drafts   -> workflow.workflow_trigger_drafts (owner-scoped by XyneFilter.userId)
  *
  * Tenant scoping is belt-and-braces. `db` already ANDs `{ workspaceId }` onto every
@@ -57,9 +58,13 @@ import type {
   WorkflowConfig,
   WorkflowContext,
   WorkflowRecord,
+  PendingWorkflowRecord,
+  WorkflowVersionEvent,
+  WorkflowVersionRecord,
+  WorkflowVersionSummary,
 } from '@xyne/workflow-sdk';
 import { ExecutionStatus, GateCategory } from '@xyne/workflow-sdk';
-import { validateCredentialAuth, validateCredentialValues, WorkflowStatus } from '@xyne/workflow-sdk';
+import { isEditableVersion, validateCredentialAuth, validateCredentialValues, VersionStatus, WorkflowStatus } from '@xyne/workflow-sdk';
 import type { ApprovalAnalyticsResult } from '@xyne/workflow-sdk/client';
 import type { ResumePayload } from '@xyne/workflow-sdk/common';
 import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
@@ -102,14 +107,19 @@ import {
   toAuditEntry,
   toStepRecord,
   toTriggerDraftRecord,
+  toVersionRecord,
+  toVersionSummary,
   toWorkflowRecord,
+  WITH_LIVE_VERSION,
 } from '../utils';
 import {
   createCredentialWithOwnerTx,
   createExecutionTx,
   createFolderWithOwnerTx,
   createWorkflowWithOwnerTx,
-  updateWorkflowWithAssigneesTx,
+  publishVersionTx,
+  saveDraftVersionTx,
+  setVersionStatusTx,
   replaceCredentialAccessTx,
 } from '@/bypassAcl/transactions/adaptersPersistence';
 import { sealRunJson } from '../encryption/storedRunJson';
@@ -142,6 +152,17 @@ const TEMPLATE_WITHOUT_CONFIG = {
   layout: true,
   createdBy: true,
 } as const satisfies Prisma.WorkflowTemplateSelect;
+
+/** All of a version but its config, which can be large. */
+const VERSION_WITHOUT_CONFIG = {
+  workflowId: true,
+  version: true,
+  status: true,
+  title: true,
+  publishedAt: true,
+  events: true,
+  revision: true,
+} as const satisfies Prisma.WorkflowVersionSelect;
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
 
@@ -322,9 +343,16 @@ interface FailedStep {
 export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> {
   // ── Workflow definitions ───────────────────────────────────────────────────
 
-  async getWorkflow(id: string): Promise<WorkflowRecord | null> {
-    const row = await db.workflow.findFirst({ where: { id, ...WORKFLOWS_SCOPE } });
-    return row ? toWorkflowRecord(row) : null;
+  async getWorkflow(id: string, opts?: { editable?: boolean }): Promise<WorkflowRecord | null> {
+    const row = await db.workflow.findFirst({
+      where: { id, ...WORKFLOWS_SCOPE },
+      // The live one and the editable one: all that are not replaced.
+      include: opts?.editable ? { versions: { where: { status: { not: VersionStatus.ARCHIVED } } } } : WITH_LIVE_VERSION,
+    });
+    if (!row) return null;
+    if (!opts?.editable) return toWorkflowRecord(row);
+    const editable = row.versions.find(({ status }) => isEditableVersion(status));
+    return { ...toWorkflowRecord(row), editable: editable ? toVersionRecord(editable) : null };
   }
 
   async listWorkflows(
@@ -339,6 +367,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         ...(page.folderId !== undefined ? { folderId: page.folderId } : {}),
         ...(seek ? seekTimeDesc(seek) : {}),
       },
+      include: WITH_LIVE_VERSION,
       // The tuple the cursor is built from, and the shape of the
       // (workflowType, createdAt desc, id) index.
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -354,40 +383,35 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   }
 
   /**
-   * Workflows awaiting review, newest submission first.
+   * Workflows awaiting review, latest submission first: read from the versions that wait, whose
+   * last write was their submission.
    *
-   * Keyset-paged on the row id via Prisma's own `cursor`, rather than the
-   * timestamp cursor `listExecutions` uses: two workflows submitted in the same
-   * millisecond are entirely ordinary (a batch, a script), and a `lt` on the
-   * timestamp would drop one of them. A row that silently never appears is a
-   * bad outcome for a run list and a worse one for a review queue.
-   *
-   * `updatedAt` is the sort key because a workflow enters PENDING_APPROVAL by a
-   * status write — so it is when this was submitted, not when it was authored.
+   * Keyset-paged on the row's own key via Prisma's `cursor`, not on the timestamp: two submitted in
+   * the same millisecond are ordinary (a batch, a script), and a `lt` would drop one of them.
    */
-  async listPendingWorkflows(
-    filter: XyneFilter,
-    params: { limit?: number; cursor?: string },
-  ): Promise<{ items: WorkflowRecord[]; nextCursor?: string }> {
-    const limit = params.limit;
-    const rows = await db.workflow.findMany({
+  async listPendingWorkflows(filter: XyneFilter, params: CursorPage): Promise<Paged<PendingWorkflowRecord>> {
+    const [afterWorkflow, afterVersion] = (params.cursor !== undefined && decodeSeek(params.cursor)) || [];
+    const rows = await db.workflowVersion.findMany({
       where: {
-        ...(await visibleWorkflowsWhere(filter)),
-        status: WorkflowStatus.PENDING_APPROVAL,
+        workspaceId: filter.workspaceId,
+        status: VersionStatus.PENDING_APPROVAL,
+        workflow: { AND: [await visibleWorkflowsWhere(filter), NOT_ARCHIVED] },
       },
-      // `id` breaks ties, which is what makes the cursor stable.
-      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-      ...(params.cursor !== undefined ? { cursor: { id: params.cursor }, skip: 1 } : {}),
+      include: { workflow: { include: WITH_LIVE_VERSION } },
+      // `workflowId` breaks ties, which is what makes the cursor stable.
+      orderBy: [{ updatedAt: 'desc' }, { workflowId: 'desc' }],
+      ...(afterWorkflow !== undefined
+        ? { cursor: { workflowId_version: { workflowId: afterWorkflow, version: Number(afterVersion) } }, skip: 1 }
+        : {}),
       // One extra row answers "is there another page?" without a second count.
-      ...(limit !== undefined ? { take: limit + 1 } : {}),
+      take: params.limit + 1,
     });
 
-    const hasMore = limit !== undefined && rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
-    const items = page.map(toWorkflowRecord);
-    const last = page[page.length - 1];
-
-    return hasMore && last ? { items, nextCursor: last.id } : { items };
+    const hasMore = rows.length > params.limit;
+    const page = hasMore ? rows.slice(0, params.limit) : rows;
+    const items = page.map(({ workflow, ...version }) => ({ ...toWorkflowRecord(workflow), editable: toVersionRecord(version) }));
+    const last = page.at(-1);
+    return hasMore && last ? { items, nextCursor: encodeSeek([last.workflowId, String(last.version)]) } : { items };
   }
 
   /**
@@ -497,6 +521,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         workflowId: true,
         createdAt: true,
         workflow: { select: { metadata: true, isPublic: true } },
+        workflowExecutionState: { select: { workflowVersion: true } },
         workflowSteps: {
           where: APPROVER_GATE_STEPS,
           select: { stepName: true, status: true, stepExecutorType: true },
@@ -515,21 +540,27 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         : [];
     });
 
-    // One config read and parse per workflow, not per run.
-    const workflowIdsInQueue = [...new Set(gated.map(({ execution }) => execution.workflowId))];
-    const configRows = await db.workflow.findMany({
-      where: { id: { in: workflowIdsInQueue }, workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE },
-      select: { id: true, context: true },
+    // Titles as the version each run is on names them; one read and parse per version, not per run.
+    const versionKey = (workflowId: string, version: number | null | undefined) => `${workflowId}:${String(version)}`;
+    const onVersions = new Map(
+      gated.flatMap(({ execution: { workflowId, workflowExecutionState } }) => {
+        const version = workflowExecutionState?.workflowVersion;
+        return version == null ? [] : [[versionKey(workflowId, version), { workflowId, version }] as const];
+      }),
+    );
+    const configRows = await db.workflowVersion.findMany({
+      where: { workspaceId: filter.workspaceId, OR: [...onVersions.values()] },
+      select: { workflowId: true, version: true, config: true },
     });
     const parsedConfigs = new Map(
-      configRows.map((row) => [row.id, parseConfigOrNull(row.context)] as const),
+      configRows.map((row) => [versionKey(row.workflowId, row.version), parseConfigOrNull(row.config)] as const),
     );
 
     const rows: PendingApprovalRow[] = [];
     for (const { execution, stepName } of gated) {
       const metadata = execution.workflow?.metadata ?? null;
       const displayName = leafStepId(stepName);
-      const parsed = parsedConfigs.get(execution.workflowId);
+      const parsed = parsedConfigs.get(versionKey(execution.workflowId, execution.workflowExecutionState?.workflowVersion));
       const title = parsed ? findStepTitle(parsed, displayName) : null;
       const workflowName = readNameFromMetadata(metadata);
       const tags = readTagsFromMetadata(metadata);
@@ -717,13 +748,12 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         ...(data.id ? { id: data.id } : {}),
         workflowType: WORKFLOWS_TYPE,
         status: data.status,
-        context: data.config,
         metadata: data.metadata,
         eventType: triggerTypeToEventType(data.eventType),
         summary: data.summary ?? null,
         folderId: data.folderId,
         workflowName: readNameFromMetadata(data.metadata),
-    }, collectStepAssignees(data.config));
+    }, data.config, collectStepAssignees(data.config));
     return row.id;
   }
 
@@ -732,6 +762,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     data: {
       status?: string;
       config?: string;
+      withdrawn?: WorkflowVersionEvent;
       metadata?: string;
       eventType?: string;
       summary?: string | null;
@@ -740,7 +771,6 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   ): Promise<void> {
     const patch: Prisma.WorkflowUpdateManyMutationInput = {};
     if (data.status !== undefined) patch.status = data.status;
-    if (data.config !== undefined) patch.context = data.config;
     // Same enum constraint and fallback as createWorkflow — see the note there.
     if (data.eventType !== undefined) patch.eventType = triggerTypeToEventType(data.eventType);
     if (data.summary !== undefined) patch.summary = data.summary;
@@ -753,11 +783,54 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     // updateMany, not update: it lets the WORKFLOWS_SCOPE narrowing ride along, so an id
     // belonging to an automation can never be mutated through this adapter.
     if (data.config !== undefined) {
-      // A new definition may name different step approvers: both change in one transaction.
-      await updateWorkflowWithAssigneesTx(id, WORKFLOWS_SCOPE, patch, collectStepAssignees(data.config));
+      const draft = { config: data.config, ...(data.withdrawn ? { withdrawn: data.withdrawn } : {}) };
+      await saveDraftVersionTx(id, WORKFLOWS_SCOPE, patch, draft, collectStepAssignees(data.config));
       return;
     }
     await db.workflow.updateMany({ where: { id, ...WORKFLOWS_SCOPE }, data: patch });
+  }
+
+  // ── Versions ───────────────────────────────────────────────────────────────
+
+  async listVersions(workflowId: string, page: CursorPage): Promise<Paged<WorkflowVersionSummary>> {
+    const before = page.cursor !== undefined ? Number(decodeSeek(page.cursor)?.[0]) : undefined;
+    // A cursor that names no version is a caller's mistake: page one again would hide it.
+    if (before !== undefined && !Number.isInteger(before)) return { items: [] };
+    const rows = await db.workflowVersion.findMany({
+      where: { workflowId, ...(before !== undefined ? { version: { lt: before } } : {}) },
+      select: VERSION_WITHOUT_CONFIG,
+      orderBy: { version: 'desc' },
+      take: page.limit + 1,
+    });
+
+    const hasMore = rows.length > page.limit;
+    const items = (hasMore ? rows.slice(0, page.limit) : rows).map(toVersionSummary);
+    const last = hasMore ? items.at(-1) : undefined;
+    return last ? { items, nextCursor: encodeSeek([String(last.version)]) } : { items };
+  }
+
+  async getVersion(workflowId: string, version: number): Promise<WorkflowVersionRecord | null> {
+    const row = await db.workflowVersion.findUnique({ where: { workflowId_version: { workflowId, version } } });
+    return row ? toVersionRecord(row) : null;
+  }
+
+  async setVersionStatus(
+    workflowId: string,
+    version: number,
+    revision: number,
+    change: Parameters<PersistenceAdapter<XyneFilter>['setVersionStatus']>[3],
+  ): Promise<boolean> {
+    return setVersionStatusTx(workflowId, WORKFLOWS_SCOPE, version, revision, change);
+  }
+
+  async publishVersion(
+    workflowId: string,
+    version: number,
+    revision: number,
+    { eventType, status, ...change }: Parameters<PersistenceAdapter<XyneFilter>['publishVersion']>[3],
+  ): Promise<boolean> {
+    const patch = { eventType: triggerTypeToEventType(eventType), ...(status !== undefined ? { status } : {}) };
+    return publishVersionTx(workflowId, WORKFLOWS_SCOPE, version, revision, { ...change, patch }, collectStepAssignees);
   }
 
   // ── Folders ────────────────────────────────────────────────────────────────
@@ -902,6 +975,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     sourceExecutionId?: string;
     fireAt?: Date;
     origin?: ExecutionOrigin;
+    workflowVersion?: number | null;
+    testConfig?: string;
     attributes: ResourceAttributes<'workflow'>;
   }): Promise<string> {
     const workspaceId = requireWorkspaceId(data.attributes, 'createExecution');
@@ -956,7 +1031,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: { id: executionId, ...WORKFLOWS_SCOPE },
       include: {
         workflow: { select: { metadata: true } },
-        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true } },
+        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true, workflowVersion: true, testConfig: true } },
       },
     });
     if (!row) return null;
@@ -997,7 +1072,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       },
       include: {
         workflow: { select: { metadata: true } },
-        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true } },
+        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true, workflowVersion: true } },
       },
       orderBy: { createdAt: 'desc' },
       // One extra row is the cheapest way to answer "is there another page?".
@@ -1040,6 +1115,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       pausePath?: string;
       pauseType?: ExecutionPauseType;
       attributes: ResourceAttributes<'workflow'>;
+      /** Given once, when a scheduled run starts; absent leaves the stored one. */
+      workflowVersion?: number;
     },
   ): Promise<void> {
     const workspaceId = requireWorkspaceId(data.attributes, 'persistState');
@@ -1048,6 +1125,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       pausePath: data.pausePath ?? null,
       pauseType: data.pauseType ?? null,
       ...(data.currentStepIndex !== undefined ? { currentStepIndex: data.currentStepIndex } : {}),
+      ...(data.workflowVersion !== undefined ? { workflowVersion: data.workflowVersion } : {}),
     };
     await db.workflowExecutionState.upsert({
       where: { workflowExecutionId: executionId },
@@ -1477,7 +1555,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   async listMyTriggerDrafts(filter: XyneFilter): Promise<TriggerDraftWithWorkflow[]> {
     const rows = await db.workflowTriggerDraft.findMany({
       where: ownLiveDrafts(filter),
-      include: { workflow: true },
+      include: { workflow: { include: WITH_LIVE_VERSION } },
       orderBy: { modifiedAt: 'desc' },
     });
     return rows.map(({ workflow, ...draft }) => ({

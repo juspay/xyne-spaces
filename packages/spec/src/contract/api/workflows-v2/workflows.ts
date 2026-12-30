@@ -63,6 +63,53 @@ export const resourceAttributes = z.object({
   workflowId: z.string().optional(),
 });
 
+// `events` and `editable` are typed by name, not by their schema: they are in most answers here, and
+// written out each time they take the API's type past what the compiler will write out (TS7056).
+
+/** One step of a version's way to being live (the package's `WorkflowVersionEvent`). */
+export interface WorkflowVersionEvent {
+  kind: 'submitted' | 'withdrawn' | 'approved' | 'rejected' | 'published';
+  /** Epoch milliseconds. */
+  at: number;
+  actor: { userId: string } | null;
+  reason?: string | undefined;
+}
+const workflowVersionEvents: z.ZodType<WorkflowVersionEvent[]> = z.array(
+  z.object({
+    kind: z.enum(['submitted', 'withdrawn', 'approved', 'rejected', 'published']),
+    at: z.number(),
+    actor: z.object({ userId: z.string() }).nullable(),
+    reason: z.string().optional(),
+  }),
+);
+
+/** Where a version stands: live, was live, or one of the three that can still change. */
+const versionStatus = z.enum(['DRAFT', 'PENDING_APPROVAL', 'REJECTED', 'ACTIVE', 'ARCHIVED']);
+
+/** One version of a workflow, without its definition (the package's `WorkflowVersionSummary`). */
+const workflowVersionSummary = z.object({
+  workflowId: z.string(),
+  /** 1, 2, 3, ... */
+  version: z.number(),
+  status: versionStatus,
+  /** What its author called it when publishing. */
+  title: z.string().nullable(),
+  /** Null until it went live. */
+  publishedAt: z.date().nullable(),
+  /** Who submitted, decided on and published it, oldest first. */
+  events: workflowVersionEvents,
+  /** Raised by every write to it. */
+  revision: z.number(),
+});
+const workflowVersion = workflowVersionSummary.extend({ config: z.string() });
+
+/** The version that can still change (the package's `EditableVersion`). */
+export interface EditableVersion extends z.output<typeof workflowVersion> {
+  /** The caller cannot publish it: it is submitted for approval instead. */
+  needsApproval?: boolean | undefined;
+}
+const editableVersion: z.ZodType<EditableVersion> = workflowVersion.extend({ needsApproval: z.boolean().optional() });
+
 /** A workflow definition as stored (the package's `WorkflowRecord`). */
 export const workflowRecord = z.object({
   id: z.string(),
@@ -83,7 +130,15 @@ export const workflowRecord = z.object({
   /** What the caller may do with it; set on reads (list rows and the single read). */
   permittedActions: z.array(workflowAction).optional(),
   attributes: resourceAttributes.optional(),
+  /** The version that runs, whose definition is `config`; null until one is published. */
+  liveVersion: z.number().nullable(),
+  /** The version that can still change, or null: on a save, and on the single read with `editable=1`. */
+  editable: editableVersion.nullable().optional(),
 });
+
+/** `workflowRecord`, for the answers that are just that: by name, for the same reason (TS7056). */
+export interface WorkflowRecordAnswer extends z.output<typeof workflowRecord> {}
+const workflowAnswer: z.ZodType<WorkflowRecordAnswer> = workflowRecord;
 
 /** One workflow, with what the caller may do with it. */
 export const workflowWithActions = workflowRecord.extend({ permittedActions: z.array(workflowAction) });
@@ -113,6 +168,10 @@ export const pendingWorkflow = z.object({
   triggerType: z.string(),
   /** The component types that require the review. */
   gatedBy: z.array(z.string()),
+  /** The version that waits. */
+  version: z.number(),
+  /** The one that runs meanwhile; null when none was published yet. */
+  liveVersion: z.number().nullable(),
   /** When it entered review. */
   submittedAt: z.date(),
   /** Approve is offered only with `workflow:approve`. */
@@ -172,8 +231,11 @@ export const workflowConfig = z.looseObject({
 const metadata = workflowDefined;
 
 const page = { limit: z.string().optional(), cursor: z.string().optional() };
+/** `draft=1` on a call that starts a run: the workflow's editable version, not the live one. */
+export const draftRun = { draft: z.string().optional() };
 const workflowParams = z.object({ id: z.string() });
 const folderParams = z.object({ id: z.string() });
+const versionParams = z.object({ id: z.string(), version: z.string() });
 const triggerDraftParams = z.object({ id: z.string(), draftId: z.string() });
 
 /** A manual run's form saved half-filled (the package's `TriggerDraftRecord`); only its owner sees it. */
@@ -274,6 +336,8 @@ export const workflows = route('', {
     method: 'GET',
     path: '/workflows/:id',
     params: workflowParams,
+    /** `editable=1`: with the version that can still change. */
+    query: z.object({ editable: z.string().optional() }),
     response: workflowWithActions,
   },
   /**
@@ -291,12 +355,12 @@ export const workflows = route('', {
       metadata: metadata.nullish(),
       summary: z.string().nullish(),
     }),
-    response: workflowRecord,
+    response: workflowAnswer,
   },
   /**
    * Change a workflow: its name, definition, metadata (merged), summary (null clears it), or folder
-   * (a move). Null or absent leaves a field as it is (but `summary`). 404, 400 (e.g. editing an
-   * active workflow whose new definition needs review).
+   * (a move). Null or absent leaves a field as it is (but `summary`). A definition goes into the
+   * editable version; `publish` makes it live. 404, 400.
    */
   update: {
     method: 'PUT',
@@ -309,7 +373,7 @@ export const workflows = route('', {
       summary: z.string().nullish(),
       folderId: z.string().nullish(),
     }),
-    response: workflowRecord,
+    response: workflowAnswer,
   },
   /** Turn a workflow on: live, or sent for review when its components require one. 400 when it cannot be. */
   activate: {
@@ -326,8 +390,8 @@ export const workflows = route('', {
     response: z.object({ deactivated: z.literal(true) }),
   },
   /**
-   * Approve a workflow awaiting review: it goes live (the caller needs `workflow:approve`).
-   * `configFingerprint` names the definition the reviewer saw; 400 when it changed since.
+   * Approve a workflow's submitted version: it goes live (the caller needs `workflow:approve`).
+   * `configFingerprint` names the definition the reviewer saw; 409 when it changed since.
    */
   approve: {
     method: 'POST',
@@ -336,21 +400,27 @@ export const workflows = route('', {
     body: z.object({ configFingerprint: z.string().nullish() }),
     response: z.object({ approved: z.literal(true) }),
   },
-  /** Decline a workflow awaiting review (REJECTED until it is edited). */
+  /**
+   * Decline a workflow's submitted version: it goes back to its author with the `reason` (REJECTED
+   * until it is edited), and what is live keeps running.
+   */
   reject: {
     method: 'POST',
     path: '/workflows/:id/reject',
     params: workflowParams,
+    body: z.object({ reason: z.string().max(2000).nullish() }),
     response: z.object({ rejected: z.literal(true) }),
   },
   /**
-   * Run a workflow by hand with the payload (`input`; none is `{}`). 201 `{ executionId }`; 404,
+   * Run a workflow by hand with the payload (`input`; none is `{}`): its live version, or with
+   * `draft=1` its editable one, for someone who may edit it. 201 `{ executionId }`; 404,
    * 409 (a run name someone typed is taken), 400.
    */
   trigger: {
     method: 'POST',
     path: '/workflows/:id/trigger',
     params: workflowParams,
+    query: z.object(draftRun),
     /**
      * The run's input: its shape is the workflow's trigger form, known only at runtime, so the
      * browser seals it whole as `input`, and the backend has it split before the package runs it
@@ -366,6 +436,43 @@ export const workflows = route('', {
     path: '/workflows/:id',
     params: workflowParams,
     response: z.object({ deleted: z.literal(true) }),
+  },
+  /**
+   * Send the editable version to a reviewer; the live one keeps running. 404; 409 when it changed
+   * meanwhile; 400 when there is none, it already waits, needs no approval, or could not go live.
+   */
+  submit: {
+    method: 'POST',
+    path: '/workflows/:id/submit',
+    params: workflowParams,
+    body: z.object({ title: z.string().max(200).nullish() }),
+    response: workflowAnswer,
+  },
+  /**
+   * Make the editable version the live one, under an optional title; the first turns the workflow
+   * on. 404; 409 when it changed meanwhile; 400 when there is none, it could not go live, or it needs an approval the caller cannot give (`submit` it instead).
+   */
+  publish: {
+    method: 'POST',
+    path: '/workflows/:id/publish',
+    params: workflowParams,
+    body: z.object({ title: z.string().max(200).nullish() }),
+    response: workflowAnswer,
+  },
+  /** A workflow's versions, newest first, a page at a time, without their definitions. 404. */
+  listVersions: {
+    method: 'GET',
+    path: '/workflows/:id/versions',
+    params: workflowParams,
+    query: z.object(page),
+    response: z.object({ versions: z.array(workflowVersionSummary), nextCursor: z.string().optional() }),
+  },
+  /** One version, with its definition (`config`, JSON text). 404; 400 when `version` is not a positive whole number. */
+  getVersion: {
+    method: 'GET',
+    path: '/workflows/:id/versions/:version',
+    params: versionParams,
+    response: workflowVersion,
   },
   /** Every draft the caller owns, across workflows they may still run, newest first (Home's Drafts list). */
   listMyTriggerDrafts: {
@@ -413,6 +520,7 @@ export const workflows = route('', {
     method: 'POST',
     path: '/workflows/:id/trigger-drafts/:draftId/run',
     params: triggerDraftParams,
+    query: z.object(draftRun),
     response: z.object({ executionId: z.string() }),
   },
   /** The folders the caller may see, a page at a time. */
