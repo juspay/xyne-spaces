@@ -869,7 +869,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
     if (!agent || deletingAgent) return;
     setDeletingAgent(true);
     try {
-      await deleteAgent(agent.slug, userId);
+      await deleteAgent(agent, userId);
       showSnackbar({ variant: "success", title: `${agent.name} deleted` });
       navigate("/v3/agents");
     } catch (err) {
@@ -960,14 +960,14 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
       setAdminBusy(action);
       try {
         if (action === "promote") {
-          await promoteAgent(agent.slug, userId);
+          await promoteAgent(agent, userId);
           setAgent({ ...agent, scope: "global" });
           showSnackbar({
             variant: "success",
             title: `${agent.name} promoted to global`,
           });
         } else {
-          await demoteAgent(agent.slug, userId);
+          await demoteAgent(agent, userId);
           setAgent({ ...agent, scope: "personal" });
           showSnackbar({
             variant: "success",

@@ -87,7 +87,7 @@ export function SubagentsPageV3({ userId }: SubagentsPageV3Props) {
       if (value) {
         await enableSubagent(subagent.name);
       } else {
-        await disableSubagent(subagent.name, userId);
+        await disableSubagent(subagent, userId);
       }
       showSnackbar({
         variant: "success",
@@ -110,7 +110,7 @@ export function SubagentsPageV3({ userId }: SubagentsPageV3Props) {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await deleteSubagent(deleteTarget.name, userId);
+      await deleteSubagent(deleteTarget, userId);
       setDeleteTarget(null);
       showSnackbar({
         variant: "success",

@@ -168,7 +168,7 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
       if (transferring) return;
       setTransferring(true);
       try {
-        await transferAgentOwnership(agent.slug, userId, { userId: target.userId, email: target.user.email });
+        await transferAgentOwnership(agent, userId, { userId: target.userId, email: target.user.email });
         showSnackbar({
           variant: "success",
           title: `${target.user.name} is now the owner`,
@@ -199,7 +199,7 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
     if (!target || adding) return;
     setAdding(true);
     try {
-      await addAgentShare(agent.slug, userId, target, newRole);
+      await addAgentShare(agent, userId, { userId: target, email: selected?.email ?? target }, newRole);
       showSnackbar({ variant: "success", title: "Contributor added" });
       setQuery("");
       setSelected(null);

@@ -601,6 +601,9 @@ export async function setClawConnectionDelegation(
   );
 }
 
+/** An agent or skill as the page shows it: an approval names both its id and its handle. */
+export type ClawHandle = { readonly id: string; readonly slug: string };
+
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
 export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
 

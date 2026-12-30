@@ -601,7 +601,7 @@ export function AdminPageV3({ userId }: Props) {
   const confirmPromote = async () => {
     if (!promoteTarget) return;
     try {
-      await promoteAgent(promoteTarget.slug, userId);
+      await promoteAgent(promoteTarget, userId);
       showSnackbar({ variant: "success", title: `${promoteTarget.name} promoted` });
       load();
     } catch (err) {
@@ -617,7 +617,7 @@ export function AdminPageV3({ userId }: Props) {
   const confirmDemote = async () => {
     if (!demoteTarget) return;
     try {
-      await demoteAgent(demoteTarget.slug, userId);
+      await demoteAgent(demoteTarget, userId);
       showSnackbar({ variant: "success", title: `${demoteTarget.name} demoted` });
       load();
     } catch (err) {
@@ -633,7 +633,7 @@ export function AdminPageV3({ userId }: Props) {
   const confirmDeleteAgent = async () => {
     if (!deleteAgentTarget) return;
     try {
-      await deleteAgent(deleteAgentTarget.slug, userId);
+      await deleteAgent(deleteAgentTarget, userId);
       showSnackbar({ variant: "success", title: `${deleteAgentTarget.name} deleted` });
       load();
     } catch (err) {

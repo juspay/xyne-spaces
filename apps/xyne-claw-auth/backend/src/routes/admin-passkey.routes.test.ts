@@ -33,6 +33,8 @@ const m = vi.hoisted(() => {
     fails: "",
     /** Whether the caller is an admin of the org, besides an agent admin. */
     orgAdmin: true,
+    /** Whether the agent's guard let the caller in as an admin, not as its contributor. */
+    isAdmin: true,
   };
   const failing = (arg = "") => { if (state.fails && arg.includes(state.fails)) throw new Error("database down"); };
   /** A model or repository: `find…` answers the row in state.rows, anything that changes is written down. */
@@ -57,7 +59,7 @@ const { state } = m;
 
 vi.mock("../db.js", () => ({ prisma: m.tables() }));
 vi.mock("../repositories/index.js", () => m.stub(Object.fromEntries(
-  ["agentRepository", "agentRequestRepository", "skillRepository", "userRoleRepository", "sharedProviderCredentialRepository", "agentProviderCredentialsRepository", "subagentDefinitionRepository", "subagentShareRepository", "designSystemRepository"].map((name) => [name, m.table(name)]),
+  ["agentRepository", "agentRequestRepository", "skillRepository", "userRoleRepository", "sharedProviderCredentialRepository", "agentProviderCredentialsRepository", "subagentDefinitionRepository", "subagentShareRepository", "agentShareRepository", "designSystemRepository"].map((name) => [name, m.table(name)]),
 )));
 vi.mock("../repositories/localHarnessRepository.js", () => m.stub({ localHarnessRepository: m.table("localHarnessRepository") }));
 vi.mock("../middleware/agent-acl.js", () => m.stub({
@@ -148,7 +150,7 @@ async function call(router: unknown, route: string, { params = {}, body = {}, qu
   if (!layer?.route) throw new Error(`no route ${route}`);
   state.approval = approval;
   const proof = { challenge: "Y2hhbA", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
-  const req = { method, params, body, query, agentContext: { agent: state.rows["agentRepository"] }, headers: approval ? { "x-claw-admin-passkey": Buffer.from(JSON.stringify(proof)).toString("base64url") } : {} } as unknown as Request;
+  const req = { method, params, body, query, agentContext: { agent: state.rows["agentRepository"], isAdmin: state.isAdmin }, headers: approval ? { "x-claw-admin-passkey": Buffer.from(JSON.stringify(proof)).toString("base64url") } : {} } as unknown as Request;
   return new Promise((resolve) => {
     let status = 200;
     const res = {
@@ -173,6 +175,7 @@ const org = (action: string, target: string): Approval => ({ action, target });
 const agentAdmin = (action: string, target: string): Approval => ({ action, target, role: "agent-admin" });
 
 const THEIRS = { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", ownerUserId: "user-2" };
+const LOOP = { id: "loop-1", name: "tidy", orgId: "org-1", createdByUserId: "user-2", skills: [], subagents: [], updatedAt: new Date() };
 const GLOBAL_SKILL = { id: "skill-1", orgId: "org-1", slug: "report", scope: "global", ownerUserId: "user-2", content: "" };
 const CLONE = { id: "req-1", orgId: "org-1", status: "pending", requestType: "clone", agentId: "agent-1", requesterId: "user-3", count: 1 };
 
@@ -194,34 +197,37 @@ const CASES: Case[] = [
   ["turn on someone's twin with a backfill", adminDigitalTwinRouter, "POST /users/:userId/enable", { params: twin, body: { backfill: window } }, org("digital-twin-enable", `user-2 ${window.from} ${window.to}`), { user: { id: "user-2" } }],
   ["turn off someone's twin", adminDigitalTwinRouter, "POST /users/:userId/disable", { params: twin }, org("digital-twin-disable", "user-2"), { user: { id: "user-2" } }],
   ["backfill someone's twin", adminDigitalTwinRouter, "POST /users/:userId/backfill", { params: twin, body: { backfill: window } }, org("digital-twin-backfill", `user-2 ${window.from} ${window.to}`), { user: { id: "user-2" } }],
-  ["approve a request for an agent", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global agent helper"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "agent", agentId: "agent-1" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
-  ["approve a request for a skill", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global skill report"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "skill", skillId: "skill-1" }, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report" } }],
-  ["add another person's agent to an agent's shared key", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2", "agent-3"] } }, org("shared-key-share", `helper codex 2 ${sha256("agent-2\nagent-3")}`), { agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
+  ["approve a request for an agent", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global agent agent-1 helper"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "agent", agentId: "agent-1" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
+  ["approve a request for a skill", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global skill skill-1 report"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "skill", skillId: "skill-1" }, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report" } }],
+  ["add another person's agent to an agent's shared key", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2", "agent-3"] } }, org("shared-key-share", `agent-1 helper codex 2 ${sha256("agent-2\nagent-3")}`), { agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
   ["add another person's agent to one's own shared key", settingsRouter, "POST /provider-credentials/:provider/share", { params: { provider: "codex" }, body: { agentIds: ["agent-2"] } }, agentAdmin("shared-key-share", `own codex 1 ${sha256("agent-2")}`), { user: { orgId: "org-1" }, userProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" } }],
-  ["delete another person's agent", agentsRouter, "DELETE /:slug", { params: { slug: "helper" } }, agentAdmin("agent-delete", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", ownerUserId: "user-2" } }],
-  ["turn off another person's skill that everyone uses", skillsRouter, "PUT /:slug", { params: { slug: "report" }, body: { enabled: false } }, agentAdmin("skill-edit", `report ${sha256('{"enabled":false}')}`), { skillRepository: GLOBAL_SKILL }],
-  ["change its files", skillsRouter, "PUT /:slug/files", { params: { slug: "report" }, body: { files: [{ relativePath: "a.txt", content: "A" }] } }, agentAdmin("skill-files", `report ${sha256('[{"relativePath":"a.txt","content":"A"}]')}`), { skillRepository: GLOBAL_SKILL }],
-  ["delete another person's skill", skillsRouter, "DELETE /:slug", { params: { slug: "report" } }, agentAdmin("skill-delete", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", ownerUserId: "user-2" } }],
+  ["delete another person's agent", agentsRouter, "DELETE /:slug", { params: { slug: "helper" } }, agentAdmin("agent-delete", "agent-1 helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", ownerUserId: "user-2" } }],
+  ["turn off another person's skill that everyone uses", skillsRouter, "PUT /:slug", { params: { slug: "report" }, body: { enabled: false } }, agentAdmin("skill-edit", `skill-1 report ${sha256('{"enabled":false}')}`), { skillRepository: GLOBAL_SKILL }],
+  ["change its files", skillsRouter, "PUT /:slug/files", { params: { slug: "report" }, body: { files: [{ relativePath: "a.txt", content: "A" }] } }, agentAdmin("skill-files", `skill-1 report ${sha256('[{"relativePath":"a.txt","content":"A"}]')}`), { skillRepository: GLOBAL_SKILL }],
+  ["delete another person's skill", skillsRouter, "DELETE /:slug", { params: { slug: "report" } }, agentAdmin("skill-delete", "skill-1 report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", ownerUserId: "user-2" } }],
   ["change another person's connector", serversRouter, "POST /", { body: CONNECTOR }, org("mcp-connector-edit", "acme"), { mcpServer: { id: "server-1", type: "acme", custom: { orgId: "org-1", ownerUserId: "user-2", updatedAt: new Date() } } }],
-  ["promote an agent", agentsRouter, "POST /:slug/promote", { params: { slug: "helper" } }, agentAdmin("agent-promote", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "personal", skills: [], tools: [] } }],
-  ["demote an agent", agentsRouter, "POST /:slug/demote", { params: { slug: "helper" } }, agentAdmin("agent-demote", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "global", skills: [], tools: [] } }],
-  ["promote a skill", skillsRouter, "POST /:slug/promote", { params: { slug: "report" } }, agentAdmin("skill-promote", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "personal" } }],
-  ["demote a skill", skillsRouter, "POST /:slug/demote", { params: { slug: "report" } }, agentAdmin("skill-demote", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "global" } }],
-  ["update a skill everyone uses", skillsRouter, "POST /skill-update-requests/:requestId/approve", { params: { requestId: "req-1" }, body: { deviceSignature: "sig" } }, agentAdmin("skill-update-approve", "report t_0123456789abcdef01234567@9"), { agentRequestRepository: PROPOSED, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "global" } }],
+  ["promote an agent", agentsRouter, "POST /:slug/promote", { params: { slug: "helper" } }, agentAdmin("agent-promote", "agent-1 helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "personal", skills: [], tools: [] } }],
+  ["demote an agent", agentsRouter, "POST /:slug/demote", { params: { slug: "helper" } }, agentAdmin("agent-demote", "agent-1 helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "global", skills: [], tools: [] } }],
+  ["promote a skill", skillsRouter, "POST /:slug/promote", { params: { slug: "report" } }, agentAdmin("skill-promote", "skill-1 report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "personal" } }],
+  ["demote a skill", skillsRouter, "POST /:slug/demote", { params: { slug: "report" } }, agentAdmin("skill-demote", "skill-1 report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "global" } }],
+  ["update a skill everyone uses", skillsRouter, "POST /skill-update-requests/:requestId/approve", { params: { requestId: "req-1" }, body: { deviceSignature: "sig" } }, agentAdmin("skill-update-approve", "skill-1 report t_0123456789abcdef01234567@9"), { agentRequestRepository: PROPOSED, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "global" } }],
   ["delete another person's connector", serversRouter, "DELETE /:id", { params: { id: "server-1" } }, org("mcp-connector-delete", "acme"), { mcpServer: { id: "server-1", type: "acme", custom: { orgId: "org-1", ownerUserId: "user-2" } } }],
-  ["choose the daily brief's agent", dailyBriefRouter, "PUT /settings", { body: { agentSlug: "helper" } }, agentAdmin("daily-brief-agent", "helper"), { agent: { slug: "helper", enabled: true } }],
-  ["hand another person's agent to someone", agentsRouter, "POST /:slug/transfer-ownership", { params: { slug: "helper" }, body: { newOwnerUserId: "user-3" } }, agentAdmin("agent-transfer", "helper user-3"), { agentRepository: THEIRS }],
-  ["approve a copy of another person's agent", agentsRouter, "POST /clone-requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("clone-approve", "helper user-3"), { agentRequestRepository: CLONE, agentRepository: THEIRS }],
-  ["use another person's shared key for one's own agent", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"] } }, org("shared-key-share", `helper codex 1 ${sha256("agent-2")}`), { agentRepository: THEIRS, agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "admin-1" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "admin-1" } }],
+  ["choose the daily brief's agent", dailyBriefRouter, "PUT /settings", { body: { agentSlug: "helper" } }, agentAdmin("daily-brief-agent", "agent-1 helper"), { agent: { id: "agent-1", slug: "helper", enabled: true } }],
+  ["hand another person's agent to someone", agentsRouter, "POST /:slug/transfer-ownership", { params: { slug: "helper" }, body: { newOwnerUserId: "user-3" } }, agentAdmin("agent-transfer", "agent-1 helper user-3"), { agentRepository: THEIRS }],
+  ["approve a copy of another person's agent", agentsRouter, "POST /clone-requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("clone-approve", "agent-1 helper user-3"), { agentRequestRepository: CLONE, agentRepository: THEIRS }],
+  ["use another person's shared key for one's own agent", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"] } }, org("shared-key-share", `agent-1 helper codex 1 ${sha256("agent-2")}`), { agentRepository: THEIRS, agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "admin-1" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "admin-1" } }],
   ["take another person's agent off a shared key", agentsRouter, "DELETE /:slug/provider-credentials/:provider", { params: { slug: "helper", provider: "codex" } }, agentAdmin("shared-key-unbind", "key-1 agent-1"), { agentRepository: THEIRS, agentProviderCredentialsRepository: { sharedCredentialId: "key-1" } }],
-  ["delete another person's subagent", subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, agentAdmin("subagent-delete", "digger"), { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "user-2" } }],
-  ["delete another person's loop command", loopCommandsRouter, "DELETE /:id", { params: { id: "loop-1" } }, agentAdmin("loop-command-delete", "tidy"), { loopCommandDefinition: { id: "loop-1", name: "tidy", createdByUserId: "user-2" } }],
+  ["delete another person's subagent", subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, agentAdmin("subagent-delete", "sub-1 digger"), { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "user-2" } }],
+  ["make someone an editor of another person's agent", agentsRouter, "POST /:slug/shares", { params: { slug: "helper" }, body: { userId: "user-3", role: "EDITOR" } }, agentAdmin("agent-share", "agent-1 helper user-3 EDITOR"), { agentRepository: THEIRS }],
+  ["publish another person's loop command", loopCommandsRouter, "POST /:id/publish", { params: { id: "loop-1" }, body: { published: true } }, agentAdmin("loop-command-publish", "loop-1 tidy"), { loopCommandDefinition: LOOP }],
+  ["unpublish another person's loop command", loopCommandsRouter, "POST /:id/publish", { params: { id: "loop-1" }, body: { published: false } }, agentAdmin("loop-command-unpublish", "loop-1 tidy"), { loopCommandDefinition: LOOP }],
+  ["delete another person's loop command", loopCommandsRouter, "DELETE /:id", { params: { id: "loop-1" } }, agentAdmin("loop-command-delete", "loop-1 tidy"), { loopCommandDefinition: { id: "loop-1", name: "tidy", createdByUserId: "user-2" } }],
   ["delete another person's design system", designSystemsRouter, "DELETE /:id", { params: { id: "ds-1" } }, agentAdmin("design-system-delete", "ds-1"), { designSystemRepository: { id: "ds-1", name: "Brand", createdBy: "user-2" } }],
   ["change the local harness mode", localHarnessRouter, "PUT /workspace-settings", { body: { mode: "all" } }, org("local-harness-mode", "all")],
 ];
 
 beforeEach(() => {
-  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set(), audited: [], fails: "", orgAdmin: true });
+  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set(), audited: [], fails: "", orgAdmin: true, isAdmin: true });
 });
 
 describe("an admin's change", () => {
@@ -313,7 +319,7 @@ describe("what an approval isn't asked for, or doesn't cover", () => {
     const common = { agentRepository: own, user: { orgId: "org-1" }, sharedProviderCredentialRepository: SHARED_KEY, agentProviderCredentials: key, userProviderCredentials: key };
     const bound = () => state.writes.filter((w) => w === "agentProviderCredentialsRepository.bindShared").length;
     for (const [router, route, from, approval] of [
-      [agentsRouter, "POST /:slug/provider-credentials/:provider/share", 1, org("shared-key-share", `helper codex 1 ${sha256("agent-2")}`)],
+      [agentsRouter, "POST /:slug/provider-credentials/:provider/share", 1, org("shared-key-share", `agent-1 helper codex 1 ${sha256("agent-2")}`)],
       [settingsRouter, "POST /provider-credentials/:provider/share", 0, agentAdmin("shared-key-share", `own codex 1 ${sha256("agent-2")}`)],
     ] as const) {
       state.writes = [];
@@ -341,6 +347,16 @@ describe("what an approval isn't asked for, or doesn't cover", () => {
     state.rows = { agentRepository: THEIRS };
     expect((await call(agentsRouter, "POST /:slug/transfer-ownership", { params: { slug: "helper" }, body: { newOwnerUserId: "user-3", keepPreviousOwnerAsEditor: false } })).status).toBe(400);
     expect(state.asked).toEqual([]);
+  });
+
+  it("an approval names the agent, not only its handle: one given for the agent that had it before is refused", async () => {
+    state.rows = { agentRepository: { ...THEIRS, id: "agent-9" } };
+    for (const [route, action] of [["DELETE /:slug", "agent-delete"], ["POST /:slug/transfer-ownership", "agent-transfer"], ["POST /:slug/shares", "agent-share"]] as const) {
+      const more = { "agent-delete": "", "agent-transfer": " user-3", "agent-share": " user-3 EDITOR" }[action];
+      const sent = { params: { slug: "helper" }, body: { newOwnerUserId: "user-3", userId: "user-3", role: "EDITOR" } };
+      expect(await call(agentsRouter, route, sent, agentAdmin(action, `agent-1 helper${more}`))).toMatchObject({ status: 403, body: { error: "challenge-wrong-action" } });
+    }
+    expect(state.writes).toEqual([]);
   });
 
   it("a card in Spaces lets only the owner approve a copy", async () => {
@@ -427,6 +443,15 @@ describe("what needs no passkey here", () => {
     await free(subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "admin-1" } });
     await free(loopCommandsRouter, "DELETE /:id", { params: { id: "loop-1" } }, { loopCommandDefinition: { id: "loop-1", name: "tidy", createdByUserId: "admin-1" } });
     await free(designSystemsRouter, "DELETE /:id", { params: { id: "ds-1" } }, { designSystemRepository: { id: "ds-1", name: "Brand", createdBy: "admin-1" } });
+  });
+
+  it("the owner or a contributor sharing an agent, anyone allowed taking a share away, and publishing one's own loop command", async () => {
+    const share = { params: { slug: "helper", userId: "user-3" }, body: { userId: "user-3", role: "EDITOR" } };
+    await free(agentsRouter, "POST /:slug/shares", share, { agentRepository: { ...THEIRS, ownerUserId: "admin-1" } });
+    await free(agentsRouter, "DELETE /:slug/shares/:userId", share, { agentRepository: THEIRS });
+    state.isAdmin = false;
+    await free(agentsRouter, "POST /:slug/shares", share, { agentRepository: { ...THEIRS, scope: "global" } });
+    for (const published of [true, false]) await free(loopCommandsRouter, "POST /:id/publish", { params: { id: "loop-1" }, body: { published } }, { loopCommandDefinition: { ...LOOP, createdByUserId: "admin-1" } });
   });
 
   it("editing one's own skill that everyone uses, or another person's that only they use", async () => {

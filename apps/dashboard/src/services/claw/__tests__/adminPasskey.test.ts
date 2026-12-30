@@ -38,11 +38,12 @@ const { ClawApiError, clawErrorText, isPasskeyCancelled } = await import('../cla
 const { approveAgentRequest, promoteAgent } = await import('../clawAdminService');
 const { addClawOrganizationMembers, updateClawOrganizationMemberRole } =
   await import('../clawOrgService');
-const { approveCloneRequest, deleteClawAgent, transferClawAgentOwnership } =
+const { addClawAgentShare, approveCloneRequest, deleteClawAgent, transferClawAgentOwnership } =
   await import('../clawAuthAgentsService');
 const { updateSkill } = await import('../clawSkillsService');
 const { disableClawSubagent } = await import('../clawSubagentsService');
 
+const HELPER = { id: 'agent-1', slug: 'helper' };
 const needsPasskey = (): Error => new ClawApiError(403, 'admin-passkey-required');
 const member = (role: OrgMemberRow['role']): OrgMemberRow => ({
   userId: 'user-2',
@@ -60,12 +61,12 @@ beforeEach(() => {
 
 it('asks for the passkey only once claw-auth says the change needs it, and says what it is for', async () => {
   mocks.request.mockRejectedValueOnce(needsPasskey()).mockResolvedValue({});
-  await promoteAgent('admin-1', 'helper');
+  await promoteAgent('admin-1', HELPER);
   expect(mocks.agentAdminPasskey).toHaveBeenCalledWith(
     expect.anything(),
     'org-1',
     'agent-promote',
-    'helper',
+    'agent-1 helper',
   );
   expect(mocks.loading).toHaveBeenCalledWith(
     expect.any(String),
@@ -79,7 +80,7 @@ it('asks for the passkey only once claw-auth says the change needs it, and says 
 
 it('asks nothing when claw-auth refuses the change for another reason', async () => {
   mocks.request.mockRejectedValue(new ClawApiError(400, 'Agent is already global'));
-  await expect(promoteAgent('admin-1', 'helper')).rejects.toThrow('Agent is already global');
+  await expect(promoteAgent('admin-1', HELPER)).rejects.toThrow('Agent is already global');
   expect(mocks.agentAdminPasskey).not.toHaveBeenCalled();
 });
 
@@ -89,6 +90,7 @@ it('approves the request the admin was shown', async () => {
     id: 'req-1',
     requestType: 'push_to_global',
     targetType: 'agent',
+    agentId: 'agent-1',
     agentSlug: 'helper',
   } as AgentRequestItem;
   await approveAgentRequest('admin-1', asked);
@@ -96,7 +98,7 @@ it('approves the request the admin was shown', async () => {
     expect.anything(),
     'org-1',
     'request-approve',
-    'push_to_global agent helper',
+    'push_to_global agent agent-1 helper',
   );
 });
 
@@ -187,7 +189,7 @@ it('adds several admins with one prompt, after asking whether all may be added',
 it('does not call an outage a missing permission', async () => {
   mocks.request.mockRejectedValueOnce(needsPasskey());
   mocks.agentAdminPasskey.mockRejectedValue(new HttpError(502, 'Device service unavailable'));
-  const failed = await promoteAgent('admin-1', 'helper').catch((err: unknown) => err);
+  const failed = await promoteAgent('admin-1', HELPER).catch((err: unknown) => err);
   expect(clawErrorText(failed, 'Failed')).toBe("Couldn't reach Claw. Try again.");
 });
 
@@ -210,9 +212,15 @@ it("stops when claw-auth names other people than the page's", async () => {
 it.each<[string, () => Promise<unknown>, string, string]>([
   [
     'to hand an agent over',
-    () => transferClawAgentOwnership('helper', 'admin-1', { userId: 'user-2', name: 'Two' }),
+    () => transferClawAgentOwnership(HELPER, 'admin-1', { userId: 'user-2', name: 'Two' }),
     'agent-transfer',
-    'helper user-2',
+    'agent-1 helper user-2',
+  ],
+  [
+    'to make someone an editor',
+    () => addClawAgentShare(HELPER, 'admin-1', { id: 'user-2', name: 'Two' }, 'EDITOR'),
+    'agent-share',
+    'agent-1 helper user-2 EDITOR',
   ],
   [
     'to approve a copy',
@@ -220,6 +228,7 @@ it.each<[string, () => Promise<unknown>, string, string]>([
       approveCloneRequest(
         {
           id: 'req-1',
+          agentId: 'agent-1',
           agentSlug: 'helper',
           requesterId: 'user-2',
           requestType: 'clone',
@@ -229,20 +238,25 @@ it.each<[string, () => Promise<unknown>, string, string]>([
         'admin-1',
       ),
     'clone-approve',
-    'helper user-2',
+    'agent-1 helper user-2',
   ],
   [
     'to turn off a skill',
-    () => updateSkill('report', { enabled: false }, 'admin-1'),
+    () => updateSkill({ id: 'skill-1', slug: 'report' }, { enabled: false }, 'admin-1'),
     'skill-edit',
-    `report ${await contentTarget({ enabled: false })}`,
+    `skill-1 report ${await contentTarget({ enabled: false })}`,
   ],
-  ['to delete an agent', () => deleteClawAgent('helper', 'admin-1'), 'agent-delete', 'helper'],
+  [
+    'to delete an agent',
+    () => deleteClawAgent(HELPER, 'admin-1'),
+    'agent-delete',
+    'agent-1 helper',
+  ],
   [
     'to turn off a subagent',
-    () => disableClawSubagent('digger', 'admin-1'),
+    () => disableClawSubagent({ id: 'sub-1', name: 'digger' }, 'admin-1'),
     'subagent-delete',
-    'digger',
+    'sub-1 digger',
   ],
 ])("asks %s that is another person's", async (_name, change, action, target) => {
   mocks.request.mockRejectedValueOnce(needsPasskey()).mockResolvedValue(null);

@@ -27,6 +27,7 @@ import { clawErrorText } from '@/services/claw/clawRequest';
 import { listClawAuthAgents } from '@/services/claw/clawAuthAgentsService';
 import { demoteAgent, promoteAgent } from '@/services/claw/clawAdminService';
 import { deleteClawAgent } from '@/services/claw/clawAuthAgentsService';
+import type { ClawHandle } from '@/services/claw/clawDevice';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import type { SlackAgentStatus } from '@/services/claw/clawSlackTypes';
 import type { AdminOrgScope } from '@/services/claw/clawAdminTypes';
@@ -241,7 +242,7 @@ export function AgentsTab({
   };
 
   const promote = useMutation({
-    mutationFn: (slug: string) => promoteAgent(userId, slug),
+    mutationFn: (agent: ClawHandle) => promoteAgent(userId, agent),
     onSuccess: () => {
       toast.success('Agent promoted to global');
       refresh();
@@ -250,7 +251,7 @@ export function AgentsTab({
   });
 
   const demote = useMutation({
-    mutationFn: (slug: string) => demoteAgent(userId, slug),
+    mutationFn: (agent: ClawHandle) => demoteAgent(userId, agent),
     onSuccess: () => {
       toast.success('Agent demoted');
       refresh();
@@ -259,7 +260,7 @@ export function AgentsTab({
   });
 
   const remove = useMutation({
-    mutationFn: (slug: string) => deleteClawAgent(slug, userId),
+    mutationFn: (agent: ClawHandle) => deleteClawAgent(agent, userId),
     onSuccess: () => {
       toast.success('Agent deleted');
       setDeleteTarget(null);
@@ -409,7 +410,7 @@ export function AgentsTab({
             {iconAction(
               'Demote',
               <UserArrowDown className='size-4' />,
-              () => demote.mutate(agent.slug),
+              () => demote.mutate(agent),
               { showLabel: true },
             )}
             {slack.byAgentId[agent.id]?.manifestStale &&
@@ -456,7 +457,7 @@ export function AgentsTab({
             {iconAction(
               'Promote',
               <UserArrowUp className='size-4' />,
-              () => promote.mutate(agent.slug),
+              () => promote.mutate(agent),
               { showLabel: true },
             )}
             {slack.byAgentId[agent.id]?.manifestStale &&
@@ -535,7 +536,7 @@ export function AgentsTab({
         danger
         loading={remove.isPending}
         onConfirm={() => {
-          if (deleteTarget) remove.mutate(deleteTarget.slug);
+          if (deleteTarget) remove.mutate(deleteTarget);
         }}
       />
     </div>

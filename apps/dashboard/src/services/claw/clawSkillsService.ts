@@ -1,6 +1,7 @@
 import { clawApiRequest } from './clawRequest';
 import {
   contentTarget,
+  handleTarget,
   removedFileTexts,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
 import {
@@ -8,6 +9,7 @@ import {
   clawTextDeleteSignature,
   sealedClawCreate,
   withSealedClawTexts,
+  type ClawHandle,
 } from './clawDevice';
 import type { Skill, SkillFileMeta } from './clawSkillsTypes';
 
@@ -63,10 +65,11 @@ export function getSkillFile(slug: string, fileId: string): Promise<SkillFileCon
  * another person's skill that everyone uses approves it with their passkey, as with its files.
  */
 export async function updateSkill(
-  slug: string,
+  skill: ClawHandle,
   payload: { name?: string; description?: string; content?: string; enabled?: boolean },
   userId: string,
 ): Promise<Skill> {
+  const { slug } = skill;
   const { name, description, content, enabled } = await withSealedClawTexts(payload, {
     content: ['skill-body', { skillSlug: slug }],
   });
@@ -79,7 +82,7 @@ export async function updateSkill(
     {
       role: 'agent-admin',
       action: 'skill-edit',
-      target: `${slug} ${await contentTarget(body)}`,
+      target: `${handleTarget(skill)} ${await contentTarget(body)}`,
       words: `${change} the skill ${slug}, which everyone can use`,
     },
     `/skills/${encodeURIComponent(slug)}`,
@@ -88,16 +91,16 @@ export async function updateSkill(
 }
 
 /** Deletes a skill. An agent admin deleting another person's approves it with their passkey. */
-export async function deleteSkill(slug: string, userId: string): Promise<void> {
+export async function deleteSkill(skill: ClawHandle, userId: string): Promise<void> {
   await clawAdminRequest(
     userId,
     {
       role: 'agent-admin',
       action: 'skill-delete',
-      target: slug,
-      words: `delete the skill ${slug}`,
+      target: handleTarget(skill),
+      words: `delete the skill ${skill.slug}`,
     },
-    `/skills/${encodeURIComponent(slug)}`,
+    `/skills/${encodeURIComponent(skill.slug)}`,
     { method: 'DELETE' },
   );
 }
@@ -108,10 +111,11 @@ export async function deleteSkill(slug: string, userId: string): Promise<void> {
  * skill's `content`.
  */
 export async function replaceSkillFiles(
-  slug: string,
+  skill: ClawHandle,
   files: Array<{ relativePath: string; content: string; contentType?: string }>,
   userId: string,
 ): Promise<void> {
+  const { slug } = skill;
   // Every file is a stored text, sealed here: a binary one as its base64.
   const sealed = await Promise.all(
     files.map(file =>
@@ -129,7 +133,7 @@ export async function replaceSkillFiles(
     {
       role: 'agent-admin',
       action: 'skill-files',
-      target: `${slug} ${await contentTarget(sealed)}`,
+      target: `${handleTarget(skill)} ${await contentTarget(sealed)}`,
       words: `replace the files of the skill ${slug}, which everyone can use`,
     },
     `/skills/${encodeURIComponent(slug)}/files`,

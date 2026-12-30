@@ -31,10 +31,10 @@ export function SubagentsTab({ userId, isAgentAdmin }: SubagentsTabProps) {
 
   useEffect(() => { void reload(); }, [reload]);
 
-  const remove = async (name: string) => {
-    if (!confirm(`Disable subagent "${name}"?`)) return;
+  const remove = async (subagent: SubagentDef) => {
+    if (!confirm(`Disable subagent "${subagent.name}"?`)) return;
     try {
-      await deleteSubagent(name, userId);
+      await deleteSubagent(subagent, userId);
       await reload();
     } catch (err) {
       alert(err instanceof Error ? err.message : "Could not disable the subagent");
@@ -76,7 +76,7 @@ export function SubagentsTab({ userId, isAgentAdmin }: SubagentsTabProps) {
             key={row.name}
             row={row}
             canEdit={canEdit}
-            onDelete={() => remove(row.name)}
+            onDelete={() => remove(row)}
             onEnable={() => enable(row.name)}
           />
         );

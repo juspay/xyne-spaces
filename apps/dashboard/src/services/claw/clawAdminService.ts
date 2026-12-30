@@ -17,8 +17,10 @@ import {
   clawTextActivateSignature,
   credentialPlace,
   withSealedClawTexts,
+  type ClawHandle,
   type ConnectorRef,
 } from './clawDevice';
+import { handleTarget } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { connectorApprovalTarget } from '../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
 import type {
   AdminAccessFlags,
@@ -87,12 +89,16 @@ export async function getClawAgentBySlug(
 export async function approveAgentRequest(userId: string, asked: AgentRequestItem): Promise<void> {
   const what =
     asked.targetType === 'skill' ? `skill ${asked.skillSlug}` : `agent ${asked.agentSlug}`;
+  const target =
+    asked.targetType === 'skill'
+      ? `skill ${asked.skillId} ${asked.skillSlug}`
+      : `agent ${asked.agentId} ${asked.agentSlug}`;
   await clawAdminRequest(
     userId,
     {
       role: 'agent-admin',
       action: 'request-approve',
-      target: `${asked.requestType} ${what}`,
+      target: `${asked.requestType} ${target}`,
       words:
         asked.requestType === 'push_to_global'
           ? `make the ${what} available to everyone`
@@ -113,7 +119,7 @@ export async function resolveSkillUpdateRequest(
   asked: AgentRequestItem,
   decision: 'approve' | 'reject',
 ): Promise<void> {
-  const { proposedTextKey, skillSlug } = asked;
+  const { proposedTextKey, skillId, skillSlug } = asked;
   const init = async (): Promise<RequestInit> => {
     const deviceSignature = proposedTextKey
       ? await clawTextActivateSignature(
@@ -128,7 +134,7 @@ export async function resolveSkillUpdateRequest(
     {
       role: 'agent-admin',
       action: 'skill-update-approve',
-      target: `${skillSlug} ${proposedTextKey}`,
+      target: `${skillId} ${skillSlug} ${proposedTextKey}`,
       words: `update the skill ${skillSlug} for everyone`,
     },
     `/skills/skill-update-requests/${encodeURIComponent(asked.id)}/${decision}`,
@@ -336,30 +342,30 @@ export async function deleteMcpGlobalCredentials(userId: string, type: string): 
   );
 }
 
-export async function promoteAgent(userId: string, slug: string): Promise<void> {
+export async function promoteAgent(userId: string, agent: ClawHandle): Promise<void> {
   await clawAdminRequest(
     userId,
     {
       role: 'agent-admin',
       action: 'agent-promote',
-      target: slug,
-      words: `make the agent ${slug} available to everyone`,
+      target: handleTarget(agent),
+      words: `make the agent ${agent.slug} available to everyone`,
     },
-    `/agents/${encodeURIComponent(slug)}/promote`,
+    `/agents/${encodeURIComponent(agent.slug)}/promote`,
     { method: 'POST' },
   );
 }
 
-export async function demoteAgent(userId: string, slug: string): Promise<void> {
+export async function demoteAgent(userId: string, agent: ClawHandle): Promise<void> {
   await clawAdminRequest(
     userId,
     {
       role: 'agent-admin',
       action: 'agent-demote',
-      target: slug,
-      words: `make the agent ${slug} personal again`,
+      target: handleTarget(agent),
+      words: `make the agent ${agent.slug} personal again`,
     },
-    `/agents/${encodeURIComponent(slug)}/demote`,
+    `/agents/${encodeURIComponent(agent.slug)}/demote`,
     { method: 'POST' },
   );
 }

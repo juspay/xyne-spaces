@@ -933,7 +933,7 @@ export async function resolveAgentDraft(
       await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: request.requesterId });
     } catch (err) {
       // An agent with no prompt would only hold its name: removed, so the approval can be tried again.
-      await agentRepository.delete(draft.slug, request.orgId).catch(() => {});
+      await agentRepository.deleteById(created.id).catch(() => {});
       if (put) await deleteTexts(actor, [put.id]).catch(() => {});
       throw err;
     }

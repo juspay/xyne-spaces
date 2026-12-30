@@ -384,13 +384,13 @@ export function AgentSlideOver({
     setAdminBusy(action);
     try {
       if (action === "promote") {
-        await promoteAgent(agent.slug, userId);
+        await promoteAgent(agent, userId);
         showSnackbar({ variant: "success", title: `${agent.name} promoted to global` });
       } else if (action === "demote") {
-        await demoteAgent(agent.slug, userId);
+        await demoteAgent(agent, userId);
         showSnackbar({ variant: "success", title: `${agent.name} demoted to personal` });
       } else {
-        await deleteAgent(agent.slug, userId);
+        await deleteAgent(agent, userId);
         showSnackbar({ variant: "success", title: `${agent.name} deleted` });
         onClose();
       }

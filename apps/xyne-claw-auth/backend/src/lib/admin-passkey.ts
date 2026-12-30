@@ -31,6 +31,9 @@ export const LIST_CONCURRENCY = 5;
 export const listTarget = (ids: readonly string[]): string =>
   `${ids.length} ${crypto.createHash("sha256").update([...ids].sort().join("\n")).digest("hex")}`;
 
+/** What an approval calls something with a handle: its id too, since a handle can move to another one. */
+export const handleTarget = ({ id, slug }: { id: string; slug: string }): string => `${id} ${slug}`;
+
 /** One approval of exactly this content of a request, by its SHA-256 (browser/device.ts contentTarget). */
 export const contentTarget = (content: unknown): string => crypto.createHash("sha256").update(JSON.stringify(content) ?? "").digest("hex");
 

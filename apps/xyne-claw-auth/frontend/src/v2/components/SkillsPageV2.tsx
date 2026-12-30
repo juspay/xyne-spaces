@@ -156,7 +156,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
     if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
     setDeletingSkill(skill.slug);
     try {
-      await deleteSkill(skill.slug, userId);
+      await deleteSkill(skill, userId);
       load();
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to delete skill");

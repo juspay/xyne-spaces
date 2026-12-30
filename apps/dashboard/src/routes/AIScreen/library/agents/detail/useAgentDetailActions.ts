@@ -95,7 +95,7 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
     if (!agent || !userId || deleting) return;
     setDeleting(true);
     try {
-      await deleteClawAgent(agent.slug, userId);
+      await deleteClawAgent(agent, userId);
       refreshLists();
       toast.success(`${agent.name} deleted`);
       void navigate(`${libraryPath}?tab=agents`);
@@ -148,8 +148,8 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
     setModerating(action);
     const scope = action === 'promote' ? 'global' : 'personal';
     try {
-      if (action === 'promote') await promoteAgent(userId, agent.slug);
-      else await demoteAgent(userId, agent.slug);
+      if (action === 'promote') await promoteAgent(userId, agent);
+      else await demoteAgent(userId, agent);
       queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, scope });
       refreshLists();
       void queryClient.invalidateQueries({ queryKey: clawAgentDetailKey(agent.slug) });

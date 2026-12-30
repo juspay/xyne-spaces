@@ -311,19 +311,19 @@ export function AdminPage({ userId }: Props) {
     }
   };
 
-  const handlePromote = async (slug: string) => {
-    if (!confirm(`Promote "${slug}" to global?`)) return;
-    try { await promoteAgent(slug, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Promote failed"); }
+  const handlePromote = async (agent: AgentLight) => {
+    if (!confirm(`Promote "${agent.slug}" to global?`)) return;
+    try { await promoteAgent(agent, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Promote failed"); }
   };
 
-  const handleDemote = async (slug: string) => {
-    if (!confirm(`Demote "${slug}" to personal?`)) return;
-    try { await demoteAgent(slug, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Demote failed"); }
+  const handleDemote = async (agent: AgentLight) => {
+    if (!confirm(`Demote "${agent.slug}" to personal?`)) return;
+    try { await demoteAgent(agent, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Demote failed"); }
   };
 
   const handleDelete = async (agent: AgentLight) => {
     if (!confirm(`Delete "${agent.name}"? This cannot be undone.`)) return;
-    try { await deleteAgent(agent.slug, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Delete failed"); }
+    try { await deleteAgent(agent, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Delete failed"); }
   };
 
   const handleViewAgent = useCallback(async (slug: string) => {
@@ -793,7 +793,7 @@ export function AdminPage({ userId }: Props) {
                           <ImageIcon size={14} /> Upload Photo
                         </button>
                       )}
-                      <button onClick={() => handleDemote(a.slug)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-orange-400 hover:bg-zinc-800" title="Demote to personal">
+                      <button onClick={() => handleDemote(a)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-orange-400 hover:bg-zinc-800" title="Demote to personal">
                         <ArrowDownCircle size={14} /> Demote
                       </button>
                       <button onClick={() => handleDelete(a)} className="rounded p-1 text-zinc-600 hover:bg-red-950 hover:text-red-400" title="Delete">
@@ -848,7 +848,7 @@ export function AdminPage({ userId }: Props) {
                           <ImageIcon size={14} /> Upload Photo
                         </button>
                       )}
-                      <button onClick={() => handlePromote(a.slug)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-green-400 hover:bg-zinc-800" title="Promote to global">
+                      <button onClick={() => handlePromote(a)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-green-400 hover:bg-zinc-800" title="Promote to global">
                         <ArrowUpCircle size={14} /> Promote
                       </button>
                       <button onClick={() => handleDelete(a)} className="rounded p-1 text-zinc-600 hover:bg-red-950 hover:text-red-400" title="Delete">
