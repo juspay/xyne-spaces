@@ -24,7 +24,7 @@
     "node": ">=18.17.0"
   },
   "dependencies": {
-    "fast-xml-parser": "5.10.1",
+    "fast-xml-parser": "5.12.1",
     "jszip": "3.10.1",
     "pdfjs-dist": "6.2.108",
     "xlsx": "npm:@e965/xlsx@0.20.3"
