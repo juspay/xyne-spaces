@@ -26,6 +26,9 @@ out
 **/.env.*.local
 **/.env
 
+# The Meet bot's local sign-in key
+apps/meet-bot/sso
+
 # IDE
 .vscode
 .idea

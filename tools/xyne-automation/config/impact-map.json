@@ -43,6 +43,8 @@
     "LICENSE",
     ".github/ISSUE_TEMPLATE/**",
     "apps/mobile/**",
+    "apps/meet-bot/**",
+    "apps/meet-bot-runner/**",
     "apps/electron/**",
     "apps/site/**",
     "apps/public-web/**",

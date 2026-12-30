@@ -25,7 +25,7 @@ export const transcriptionAgent = route('/transcription-agent', {
   },
   /**
    * The transcript file is uploaded (optional boolean `hasTranscript`): processes it. A sealed
-   * transcript comes with `sealed: { path, identifiedPath?, wrappedKey, stats }`: where the
+   * transcript comes with `sealed: { path, identifiedPath?, stats }`: where the
    * sealed object is, and its counts (no content).
    */
   transcriptReady: {

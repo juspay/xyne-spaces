@@ -149,7 +149,7 @@ func TestASpeechSentAgainIsNotCaptionedTwiceAndEachLineHasItsTime(t *testing.T) 
 	)
 	enc, captions := encryption(t)
 	tr := testTrack(newServices(service{}, service{}, gw, enc))
-	tr.hear(time.Second, 0)
+	tr.said(time.Second, 0)
 	atMs := tr.arrived(0).UnixMilli()
 
 	tr.forward(chunk{Stream: "s1", Seq: 0, Sealed: "c0"})

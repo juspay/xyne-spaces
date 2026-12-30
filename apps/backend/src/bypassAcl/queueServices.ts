@@ -29,6 +29,7 @@ import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchServic
 import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { runWithScopeParent } from '@/services/scopeContext';
 import { classifyAndTagThread } from '@/services/messageClassification';
+import { meetBotService } from '@/services/meetBotService';
 import { personalizationSyncWorker } from '@/workers/personalizationSyncWorker';
 import {
   fetchAllMicrosoftEventsForBaseline,
@@ -921,6 +922,19 @@ export function syncPersonalizationOfUserInWorkspace(userId: string, workspaceId
     workspaceId,
     async () => await personalizationSyncWorker.syncUser(userId),
   );
+}
+
+/**
+ * Moved from queues/meetBotQueue.ts. Meet bot sweep: auto-join starting meets and sweep lost bots,
+ * one workspace at a time.
+ */
+export function runMeetBotPassAcrossWorkspaces(): Promise<void> {
+  return forEachWorkspace(
+    ['Call', 'CallParticipant', 'User', 'UserPreference'],
+    'meet bot sweep: auto-join starting meets and sweep lost bots, one workspace at a time',
+    'meet-bot-queue',
+    async () => await meetBotService.runOnce(),
+  ).then(() => undefined);
 }
 
 /**

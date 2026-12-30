@@ -1,6 +1,7 @@
 import { defineAuth, defineRouteNames, route } from '../../core/api-route.js';
 import { auth } from './auth/index.js';
 import { claw } from './claw/index.js';
+import { meetBot } from './meet-bot/index.js';
 import { orgMembers } from './org-members/index.js';
 import { scopeToken } from './scope-token/index.js';
 import { transcriptionAgent } from './transcription-agent/index.js';
@@ -16,6 +17,7 @@ export const internalApi = route('/internal', {
   orgMembers,
   auth,
   ysweet,
+  meetBot,
   claw,
   scopeToken,
 });
@@ -26,6 +28,8 @@ export const internalAuth = defineAuth(internalApi, {
   orgMembers: 'mtls-service',
   auth: 'mtls-service',
   ysweet: 'ysweet-token',
+  // The bot's key and the session's callback token: the controllers' access check (meetBotSession).
+  meetBot: { status: 'public', relay: 'public' },
   // Checks the Claw key header itself; the answer is encrypted to that key.
   claw: { clientManifest: 'public' },
   // The backend's workers, with the internal service key (INTERNAL_S2S_KEY).
