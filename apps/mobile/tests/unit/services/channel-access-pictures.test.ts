@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 
 import {
   channelAccessScope,
-  hasLostChannels,
+  listLostChannels,
   nextSeenChannels,
 } from '../../../src/utils/channelAccess';
 
@@ -20,15 +20,15 @@ const SCOPE = channelAccessScope('ws-1', 'user-1');
 describe('losing a channel', () => {
   it('is noticed when a channel seen before is missing', () => {
     const seen = { scope: SCOPE, ids: ['a', 'b'] };
-    assert.equal(hasLostChannels(seen, SCOPE, ['a']), true);
-    assert.equal(hasLostChannels(seen, SCOPE, ['a', 'b', 'c']), false);
-    assert.equal(hasLostChannels(seen, SCOPE, ['b', 'a']), false);
+    assert.deepEqual(listLostChannels(seen, SCOPE, ['a']), ['b']);
+    assert.deepEqual(listLostChannels(seen, SCOPE, ['a', 'b', 'c']), []);
+    assert.deepEqual(listLostChannels(seen, SCOPE, ['b', 'a']), []);
   });
 
   it('is assumed when nothing was noted for this account and workspace', () => {
-    assert.equal(hasLostChannels(null, SCOPE, ['a']), true);
-    assert.equal(hasLostChannels({ scope: 'ws-2:user-1', ids: [] }, SCOPE, ['a']), true);
-    assert.equal(hasLostChannels({ scope: SCOPE } as never, SCOPE, ['a']), true);
+    assert.deepEqual(listLostChannels(null, SCOPE, ['a']), null);
+    assert.deepEqual(listLostChannels({ scope: 'ws-2:user-1', ids: [] }, SCOPE, ['a']), null);
+    assert.deepEqual(listLostChannels({ scope: SCOPE } as never, SCOPE, ['a']), null);
   });
 
   it('keeps a sorted list, written only when it changes', () => {
@@ -53,13 +53,13 @@ describe('losing a channel', () => {
     ]) {
       assert.ok(watch.includes(clear), clear);
     }
-    assert.match(watch, /if \(lost\) void clearChannelPictures\(\)/);
+    assert.match(watch, /if \(!lost \|\| lost\.length > 0\) void clearChannelPictures\(\)/);
   });
 
   it('looks at saved chats only once they are loaded', () => {
     assert.match(
       read('src/providers/InitialStateLoader.tsx'),
-      /if \(hasQueryCacheHydrated\) void forgetUnreadableChats\(zero, channelIds, hasLostChannel\)/,
+      /if \(hasQueryCacheHydrated\) void forgetUnreadableChats\(zero, channelIds, lostChannelIds\)/,
     );
   });
 

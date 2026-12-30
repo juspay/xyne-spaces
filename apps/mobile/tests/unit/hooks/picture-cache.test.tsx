@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 const mockStorage = new Map<string, string>();
 const mockGetString = jest.fn((key: string) => mockStorage.get(key) ?? null);
 const mockFolders = new Set<string>();
+const mockOpened = new Map<string, string[]>();
 const mockDeleteAsync = jest.fn((_uri: string): Promise<void> => Promise.resolve());
 const mockMultiRemove = jest.fn((_keys: string[]): Promise<void> => Promise.resolve());
 let mockWorkspaceId: string | null;
@@ -13,8 +14,21 @@ jest.mock('expo-file-system', () => ({
   File: function File(uri: string) {
     return { uri };
   },
-  Directory: function Directory(_root: string, name: string) {
-    return { exists: mockFolders.has(name) };
+  Directory: function Directory(root: string, name?: string) {
+    if (name) return { exists: mockFolders.has(name) };
+    const names = mockOpened.get(root) ?? [];
+    return {
+      exists: mockOpened.has(root),
+      list: () =>
+        names.map(file => ({
+          name: file,
+          delete: () =>
+            mockOpened.set(
+              root,
+              (mockOpened.get(root) ?? []).filter(n => n !== file),
+            ),
+        })),
+    };
   },
 }));
 jest.mock('expo-file-system/legacy', () => ({
@@ -47,6 +61,7 @@ jest.mock('uuid', () => {
 
 import {
   clearMtlsAttachmentCache,
+  deleteOpenedAttachment,
   pictureCacheFile,
   removeUnscopedPictures,
 } from '@/src/hooks/useMtlsAttachmentFile';
@@ -94,6 +109,18 @@ describe('where pictures are kept', () => {
     mockGeneration += 1;
     mockWorkspaceId = null;
     expect(pathOf()).toBeUndefined();
+  });
+});
+
+describe('an opened file', () => {
+  it('is deleted by its attachment, whatever its name', async () => {
+    signIn('user-a', 'ws-1');
+    const nonce = pathOf()?.split('/')[7];
+    const folder = `file:///cache/attachments/user-a/ws-1/${nonce}/g${mockGeneration}`;
+    mockOpened.set(folder, ['pic-plan.pdf', 'pic2-plan.pdf']);
+    deleteOpenedAttachment('pic');
+    expect(mockOpened.get(folder)).toEqual(['pic2-plan.pdf']);
+    expect(() => deleteOpenedAttachment('../x')).not.toThrow();
   });
 });
 

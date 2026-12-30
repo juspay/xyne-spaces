@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { normalizeLogFields } from '@/src/observability/logging/normalizeLogFields';
+import { redactLogFields } from '@/src/observability/logging/redactLogFields';
 import { readErrorField } from '@/src/observability/zero/zeroLogFields';
 import { ServerWordedError } from '@/src/services/http/request-errors';
 
@@ -38,5 +39,23 @@ describe('errors in logs', () => {
       masked("You can't edit a board that isn't yours"),
       "You can't edit a board that isn't yours",
     );
+  });
+
+  it('masks what any other error quotes, as an error and as text', () => {
+    const error = new Error("Channel 'Merger plans' not found");
+    const fields = redactLogFields(
+      normalizeLogFields({ error, errorMessage: error.message, reason: "it's late, isn't it" }),
+    );
+    assert.doesNotMatch(JSON.stringify(fields), /Merger/);
+    assert.equal(fields['errorMessage'], 'Channel […] not found');
+    assert.equal(fields['reason'], "it's late, isn't it");
+    const { message, stack } = fields['error'] as Record<string, unknown>;
+    assert.equal(message, 'Channel […] not found');
+    assert.match(String(stack), /\n\s+at .*serverWordedErrors\.test/);
+  });
+
+  it('keeps the name in an error of the JavaScript engine', () => {
+    const text = "Cannot read property 'id' of undefined";
+    assert.equal(logged(new TypeError(text))['message'], text);
   });
 });

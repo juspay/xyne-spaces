@@ -22,7 +22,7 @@ describe('activity snapshot', () => {
     for (const tab of ['all', 'replies'] as const) {
       persistActivitySnapshot('u1', 'w1', tab, [row('a', 1), row('b', 2)], null, false);
     }
-    removeFromActivitySnapshots('u1', 'w1', new Set(['a']));
+    removeFromActivitySnapshots('u1', 'w1', ({ id }) => id === 'a');
 
     expect(savedIds('all')).toEqual(['b']);
     expect(savedIds('replies')).toEqual(['b']);
