@@ -1678,6 +1678,7 @@ function buildCallLaunchGuardSource(androidPackage) {
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.util.Log
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -1757,7 +1758,7 @@ object CallLaunchGuard {
       return false
     } ?: return true
 
-    val isCallLaunch = CALL_TRIGGER_EXTRAS.any { extras.containsKey(it) }
+    val isCallLaunch = hasCallTrigger(extras, 0)
     if (!isCallLaunch) return true
 
     val presented = extras.getString(EXTRA_LAUNCH_PROOF)
@@ -1767,8 +1768,39 @@ object CallLaunchGuard {
       Log.w(TAG, "Ignoring call extras from an untrusted launch intent")
       CALL_EXTRAS.forEach(intent::removeExtra)
       intent.removeExtra(EXTRA_LAUNCH_PROOF)
+      // The same keys inside the wrappers LotusLaunchIntentModule copies up to the top.
+      for (key in WRAPPER_KEYS) {
+        val nested = extras.getBundle(key) ?: continue
+        intent.putExtra(key, withoutCallExtras(nested, 1))
+      }
     }
     return trusted
+  }
+
+  // Expo/FCM wrappers LotusLaunchIntentModule.writeExtras reads into the top level, to its depth.
+  private val WRAPPER_KEYS = listOf("data", "payload")
+  private const val MAX_WRAPPER_DEPTH = 3
+
+  private fun hasCallTrigger(bundle: Bundle, depth: Int): Boolean {
+    if (CALL_TRIGGER_EXTRAS.any { bundle.containsKey(it) }) return true
+    if (depth >= MAX_WRAPPER_DEPTH) return false
+    return WRAPPER_KEYS.any { key ->
+      val nested = bundle.getBundle(key)
+      nested != null && hasCallTrigger(nested, depth + 1)
+    }
+  }
+
+  private fun withoutCallExtras(bundle: Bundle, depth: Int): Bundle {
+    val copy = Bundle(bundle)
+    CALL_EXTRAS.forEach(copy::remove)
+    copy.remove(EXTRA_LAUNCH_PROOF)
+    if (depth < MAX_WRAPPER_DEPTH) {
+      for (key in WRAPPER_KEYS) {
+        val nested = copy.getBundle(key) ?: continue
+        copy.putBundle(key, withoutCallExtras(nested, depth + 1))
+      }
+    }
+    return copy
   }
 }
 `;

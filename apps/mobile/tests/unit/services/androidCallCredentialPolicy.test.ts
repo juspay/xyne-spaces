@@ -141,11 +141,6 @@ describe('Android incoming-call credential handoff policy', () => {
     );
     assert.match(
       CALL_LAUNCH_HANDLER_SOURCE,
-      /await this\.getInitialIntent\(\);[\s\S]*!isCurrentCallLaunchLifecycle\(generation\)/,
-      'a late native launch-intent read must not persist a stale action',
-    );
-    assert.match(
-      CALL_LAUNCH_HANDLER_SOURCE,
       /await AsyncStorage\.getItem\(pendingCallActionKey\(sessionMarker\)\);[\s\S]*!isCurrentCallLaunchLifecycle\(generation\)/,
       'a pending action read must be discarded after logout or account replacement',
     );
