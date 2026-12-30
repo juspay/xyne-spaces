@@ -215,9 +215,6 @@ const envSchema = Joi.object({
   SYNC_DM_CONCURRENCY: Joi.number().integer().min(1).default(3), // Max DMs/group-DMs migrated in parallel (/sync-dm)
   SYNC_DM_LOG_CHANNEL: Joi.string().allow('').default(''), // Default Slack channel for /sync-dm updates; per-workspace override via MIGRATION_SLACK_BOT_CONFIGS[].syncDmLogChannelId
   // Zoho Integration
-  // SAM Service Configuration
-  SAM_BASE_URL: Joi.string().uri().default(''),
-  SAM_API_KEY: Joi.string().allow('').default(''),
   // LiveKit Configuration
   // The development key pair ships in LiveKit's own published sample config, so a
   // deployment that keeps it signs room tokens anyone can mint. Empty stays valid:
@@ -1292,10 +1289,6 @@ export const config = {
   },
   slackMigrationNotificationsEnabled: envVars.SLACK_MIGRATION_NOTIFICATIONS_ENABLED,
   migrationSlackBotConfigs: envVars.MIGRATION_SLACK_BOT_CONFIGS as string,
-  sam: {
-    baseUrl: envVars.SAM_BASE_URL,
-    apiKey: envVars.SAM_API_KEY,
-  },
   livekit: {
     // Ciphertext, only passed on, with the egress gateway; the plain pair without it (sendLivekit).
     apiKey: envVars.LIVEKIT_API_KEY,

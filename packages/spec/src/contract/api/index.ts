@@ -62,7 +62,6 @@ import { analyticsQuery } from './analytics-query/index.js';
 import { xyneAi } from './xyne-ai/index.js';
 import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
-import { meet } from './meet/index.js';
 import { attachments } from './attachments/index.js';
 import { tts } from './tts/index.js';
 import { ticketReports } from './ticket-reports/index.js';
@@ -180,7 +179,6 @@ export const api = route('', {
   vespaSearch,
   memory,
   canvas,
-  meet,
   externalSourceSync,
   sdlc,
   internal,
@@ -589,7 +587,6 @@ export const auth = defineAuth(api, {
   searchMetrics: 'session',
   merchants: 'session',
   tickets: { claw: 'app', kanban: 'session', flowRunExport: 'session', workflowMetrics: 'session', actions: 'session', create: 'session', update: 'session', emails: 'session', releaseReport: 'session', canvas: 'session' },
-  meet: 'sam-service',
   // The ingest webhook is called by the providers: no login; the source's own check (ingestSourceAuth) runs instead.
   externalSourceSync: { sources: 'session', refetch: 'session', ingestCheck: 'public', ingest: 'public' },
   memory: {

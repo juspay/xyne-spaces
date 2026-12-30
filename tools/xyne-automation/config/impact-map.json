@@ -515,7 +515,6 @@
         "apps/backend/src/api/calls/**",
         "apps/backend/src/api/call-lobby/**",
         "apps/backend/src/api/livekit/**",
-        "apps/backend/src/api/meet/**",
         "apps/backend/src/services/call*.ts",
         "apps/backend/src/services/callAi/**",
         "apps/backend/src/services/liveKitService.ts",
@@ -523,7 +522,6 @@
         "apps/backend/src/services/xyneCallService.ts",
         "apps/backend/src/services/recurringCallService.ts",
         "apps/backend/src/services/externalCallTokenService.ts",
-        "apps/backend/src/services/meetLinkService.ts",
         "docker/Dockerfile.livekit",
         "livekit-server/**"
       ],

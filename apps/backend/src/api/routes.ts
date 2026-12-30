@@ -2012,9 +2012,6 @@ export const routes = implement(api, {
     releaseReport: { publish: releaseReportPublish },
     canvas: { fromThread: canvasFromThread },
   },
-  meet: {
-    // callback: meetCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
-  },
   conversations: {
     claw: {
       threads: clawUserThreads,
