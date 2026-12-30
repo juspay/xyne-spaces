@@ -46,7 +46,8 @@ export const revealDlpToken = async (token: string): Promise<DlpRevealResult> =>
     if (status === 429) {
       return { status: 'rate_limited' };
     }
-    if (status === 403) {
+    // No signed-in session to seal the value to: asking for access would not help.
+    if (status === 403 && dlpErrorCode(error) !== 'SESSION_REQUIRED') {
       return { status: 'denied' };
     }
     return { status: 'unavailable' };
