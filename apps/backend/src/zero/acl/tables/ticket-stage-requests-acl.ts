@@ -53,10 +53,20 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
     if (args.stageId !== undefined) await assertStageInWorkspace(args.stageId, this.ctx.workspaceId, tx);
   }
 
+  // A request is for a stage of the ticket's own board.
+  private async verifyStageOnTicketBoard(ticketId: string, stageId: string, tx: Transaction<Schema>): Promise<void> {
+    const ticket = await tx.run(zql.tickets.where('id', ticketId).one());
+    const stage = await tx.run(zql.stages.where('id', stageId).one());
+    if (!ticket || !stage || stage.boardId !== ticket.boardId) {
+      throw new MutationACLError('Ticket stage request failed: stage not found on this board', 'ticket_stage_requests');
+    }
+  }
+
   async canInsert(args: InsertValue<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
     await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
     await this.verifyActorAndStage(args, tx);
+    await this.verifyStageOnTicketBoard(args.ticketId, args.stageId, tx);
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'ticket_stage_requests');
     await this.verifyTicketAccess(args.ticketId, tx);
   }
@@ -75,6 +85,9 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
     if (args.ticketId !== undefined) {
       await this.verifyTicketAccess(args.ticketId, tx);
     }
+    if (args.ticketId !== undefined || args.stageId !== undefined) {
+      await this.verifyStageOnTicketBoard(args.ticketId ?? row.ticketId, args.stageId ?? row.stageId, tx);
+    }
   }
 
   async canDelete(args: DeleteID<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
@@ -90,6 +103,7 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
     await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
     await this.verifyActorAndStage(args, tx);
+    await this.verifyStageOnTicketBoard(args.ticketId, args.stageId, tx);
     // On an existing row, require the stored row to belong to the caller's workspace
     // (mirrors canUpdate); on a new row, enforce the caller's workspace.
     const existing = await tx.run(zql.ticket_stage_requests.where('id', args.id).one());

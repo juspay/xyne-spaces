@@ -1,7 +1,8 @@
 import type { DeleteID, InsertValue, Transaction, UpdateValue, UpsertValue } from '@rocicorp/zero';
-import { Schema } from '@xyne/shared';
+import { CollectionRole, Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, type TableSchema } from '../core/types';
+import { resolveCollectionPermissionRole } from '../core/collection-role';
 import { assertWorkspaceMatch } from '../core/workspace-match';
 import { zql } from '../../queries';
 import { getUserInWorkspaceOrThrow } from './users-acl';
@@ -35,6 +36,14 @@ export class CollectionPermissionsACL extends BaseACL<'collection_permissions'> 
       throw new MutationACLError('Collection permission delete failed: permission does not exist', 'collection_permissions');
     }
     assertWorkspaceMatch(this.ctx, row.workspaceId, 'collection_permissions');
+    // Only an owner of the permission's own collection may remove it.
+    const collection = await tx.run(zql.collections.where('id', row.collectionId).one());
+    if (
+      collection?.ownerId !== this.ctx.userID &&
+      (await resolveCollectionPermissionRole(tx, row.collectionId, this.ctx.userID)) !== CollectionRole.OWNER
+    ) {
+      throw new MutationACLError('Collection permission delete failed: only an owner can revoke permissions', 'collection_permissions');
+    }
   }
 
   async canUpsert(_args: UpsertValue<TableSchema<'collection_permissions'>>, _tx: Transaction<Schema>): Promise<void> {

@@ -9,9 +9,13 @@ import { zql } from '../../queries';
 
 export class EmailReadsACL extends BaseACL<'email_reads'> {
 
-  async canInsert(args: InsertValue<TableSchema<'email_reads'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canInsert(args: InsertValue<TableSchema<'email_reads'>>, tx: Transaction<Schema>): Promise<void> {
     if (args.userId !== this.ctx.userID) {
       throw new MutationACLError('Email read insert failed: you can only mark emails read for yourself', 'email_reads');
+    }
+    const ticket = await tx.run(zql.tickets.where('id', args.ticketId).one());
+    if (!ticket || ticket.workspaceId !== this.ctx.workspaceId) {
+      throw new MutationACLError('Email read insert failed: ticket not found in this workspace', 'email_reads');
     }
   }
 
