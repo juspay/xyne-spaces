@@ -13,8 +13,8 @@ import { validateGeneratedTags } from './validate';
  *
  * Logs and drops the result — it is never persisted and never awaited.
  *
- * Gated by CAC `shadow_tag_generation_enabled` (whether the call happens) and
- * `shadow_tag_generation_log_enabled` (whether answers are logged), both default false.
+ * Gated by env `SHADOW_TAG_GENERATION_ENABLED` (whether the call happens) and
+ * `SHADOW_TAG_GENERATION_LOG_ENABLED` (whether answers are logged), both default false.
  */
 
 const SHADOW_TIMEOUT_MS = 30_000;
