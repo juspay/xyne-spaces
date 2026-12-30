@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/juspay/xyne-spaces/apps/call-agent-backend/agent"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -135,7 +136,7 @@ func (t *track) listen(ctx context.Context, gone <-chan struct{}) {
 		err := t.send(ctx, last)
 		if err != nil {
 			slog.Warn("media_stream_lost", "call_id", t.call.id, "error", err)
-			sleep(ctx, retryAfter)
+			agent.Sleep(ctx, retryAfter)
 		}
 		if last && (err == nil || ctx.Err() != nil) {
 			return

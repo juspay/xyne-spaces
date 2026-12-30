@@ -15,6 +15,11 @@ pub fn opened(key: &[u8; 32], sealed: &[u8], aad: &[u8]) -> Vec<u8> {
     open(key, sealed, aad).unwrap()
 }
 
+/// Whether `sealed` opens under `key` with `aad`.
+pub fn opens(key: &[u8; 32], sealed: &[u8], aad: &[u8]) -> bool {
+    open(key, sealed, aad).is_ok()
+}
+
 /// Encrypts Opus packets as a LiveKit client with this shared key does.
 pub fn seal_frame(secret: &str) -> impl Fn(&[u8]) -> Vec<u8> {
     let key = CallKey::new(secret);

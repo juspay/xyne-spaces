@@ -85,6 +85,21 @@ export interface SdlcResourceChangedEvent {
   kind: string;
 }
 
+/** Whose dispatch: the transcriber's, or the keyless Xyne Colleague's, whose /session answers differently. */
+export type AgentDispatchRole = 'transcription' | 'colleague';
+
+/** An `agent-dispatch:<id>` record: the room alone (the transcriber's), or `{ role, room }`. */
+export function parseAgentDispatch(value: string | null): { role: AgentDispatchRole; room: string } | null {
+  if (value === null) return null;
+  if (!value.startsWith('{')) return { role: 'transcription', room: value };
+  try {
+    const { role, room } = JSON.parse(value) as { role?: unknown; room?: unknown };
+    return role === 'colleague' && typeof room === 'string' ? { role, room } : null;
+  } catch {
+    return null;
+  }
+}
+
 class RedisService {
   private redis: Redis | null = null;
   private publisher: Redis | null = null;
@@ -341,29 +356,36 @@ class RedisService {
     return this.redis.get(`ozonetel:call-ticket:${workspaceId}:${callId}`);
   }
 
-  /** Every agent dispatch the backend creates, so /session only answers for real ones. */
-  async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number): Promise<void> {
+  /**
+   * Every agent dispatch the backend creates, so /session only answers for real ones, and for the
+   * agent it was made for (`role`), in one key that can't disagree with itself. The transcriber's
+   * record is the room name alone, as before; any other agent's is `{ role, room }`.
+   */
+  async recordAgentDispatch(dispatchId: string, roomName: string, ttlSeconds: number, role: AgentDispatchRole = 'transcription'): Promise<void> {
     if (!this.redis) throw new Error('Redis not initialized');
-    await this.redis.set(`agent-dispatch:${dispatchId}`, roomName, 'EX', ttlSeconds);
+    const record = role === 'transcription' ? roomName : JSON.stringify({ role, room: roomName });
+    await this.redis.set(`agent-dispatch:${dispatchId}`, record, 'EX', ttlSeconds);
   }
 
   /**
-   * Binds a dispatch recorded for `roomName` to the first agent public key that claims it.
-   * A retry with the same key gets the same answer, so a lost response doesn't strand the
-   * agent. A request naming another room never binds it, so it can't lock the agent out.
+   * Binds a dispatch recorded for `roomName` to the first agent public key that claims it, and
+   * says which agent it was made for. A retry with the same key gets the same answer, so a lost
+   * response doesn't strand the agent. A request naming another room never binds it, so it can't
+   * lock the agent out; a record naming an agent this backend doesn't know is `unknown`.
    */
   async claimAgentDispatch(
     dispatchId: string,
     roomName: string,
     agentPublicKey: string,
     ttlSeconds: number,
-  ): Promise<'claimed_by_caller' | 'unknown' | 'claimed'> {
+  ): Promise<{ claim: 'claimed_by_caller' | 'unknown' | 'claimed'; role?: AgentDispatchRole }> {
     if (!this.redis) throw new Error('Redis not initialized');
-    const room = await this.redis.get(`agent-dispatch:${dispatchId}`);
-    if (room !== roomName) return 'unknown';
+    const record = parseAgentDispatch(await this.redis.get(`agent-dispatch:${dispatchId}`));
+    if (!record || record.room !== roomName) return { claim: 'unknown' };
     const claimKey = `agent-dispatch-claim:${dispatchId}`;
     await this.redis.set(claimKey, agentPublicKey, 'EX', ttlSeconds, 'NX');
-    return (await this.redis.get(claimKey)) === agentPublicKey ? 'claimed_by_caller' : 'claimed';
+    const claim = (await this.redis.get(claimKey)) === agentPublicKey ? 'claimed_by_caller' : 'claimed';
+    return { claim, role: record.role };
   }
 
   // Session subscription management

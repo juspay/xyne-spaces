@@ -2,7 +2,7 @@
 
 use crate::audio::{Packet, cut, decode, samples_between, shift, wav};
 use crate::crypto::{CallKey, b64, random_id, seal, unb64};
-use crate::speech::{self, Range, State, WARM_UP};
+use crate::speech::{self, Profile, Range, State, WARM_UP};
 use crate::vad::Silero;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,9 @@ pub struct Chunk {
     pub fallback: Option<String>,
 }
 
+/// Speech found: its RTP timestamps and its 16 kHz samples.
+pub type Found = Vec<(Range, Vec<i16>)>;
+
 /// The speech being streamed.
 struct Live {
     start: u32,
@@ -76,6 +79,7 @@ struct Live {
 }
 
 pub struct Track {
+    profile: &'static Profile,
     key: Arc<CallKey>,
     call_id: String,
     stream: bool,
@@ -89,9 +93,18 @@ pub struct Track {
 impl Track {
     pub fn new(call_id: &str, key: Arc<CallKey>, stream: bool) -> Self {
         Self {
+            stream,
+            ..Self::with(&speech::TRANSCRIBE, call_id, key)
+        }
+    }
+
+    /// A track whose speech is cut by `profile`'s rules (Xyne Colleague's turns: `speech::TURN`).
+    pub fn with(profile: &'static Profile, call_id: &str, key: Arc<CallKey>) -> Self {
+        Self {
+            profile,
             key,
             call_id: call_id.into(),
-            stream,
+            stream: false,
             hints: Vec::new(),
             packets: Vec::new(),
             state: None,
@@ -109,22 +122,13 @@ impl Track {
             self.hints = hints;
         }
         let last = audio.frames.last().map_or(0, |f| f.ts);
-        for Frame { seq, ts, payload } in audio.frames {
-            match self.key.open_frame(&unb64(&payload)?) {
-                Ok(opus) => self.packets.push(Packet { seq, ts, opus }),
-                Err(e) => tracing::debug!(error = %e, "frame_dropped"),
-            }
-        }
-        let Some(first) = self.packets.first() else {
+        let Some((state, found)) = self.listen(silero, audio.frames, audio.end)? else {
             return Ok(Heard {
                 speech: Vec::new(),
                 chunks: Vec::new(),
                 keep: last,
             });
         };
-        let mut state = self.state.take().unwrap_or_else(|| State::at(first.ts));
-        let new = decode(&self.packets[self.before(state.resume())..])?;
-        let found = speech::find(silero, &mut state, &new, audio.end)?;
         let (mut speech, mut chunks) = (Vec::new(), Vec::new());
         if self.stream {
             for range in &found {
@@ -150,14 +154,73 @@ impl Track {
                 .map(|range| self.utterance(gateway_key, range))
                 .collect::<Result<_>>()?;
         }
-        let keep = state.keep();
-        self.packets.drain(..self.before(keep));
-        self.state = Some(state);
+        let keep = self.settle(state);
         Ok(Heard {
             speech,
             chunks,
             keep,
         })
+    }
+
+    /// Xyne Colleague's hearing: the speech `frames` finish, as raw samples, and the first RTP
+    /// timestamp still needed.
+    pub fn speech(
+        &mut self,
+        silero: &mut Silero,
+        frames: Vec<Frame>,
+        end: bool,
+    ) -> Result<(Found, u32)> {
+        let last = frames.last().map_or(0, |f| f.ts);
+        let Some((state, found)) = self.listen(silero, frames, end)? else {
+            return Ok((Vec::new(), last));
+        };
+        let found = found
+            .into_iter()
+            .map(|range| -> Result<_> {
+                let pcm = cut(&decode(&self.packets[..self.before(range.end)])?, &range);
+                Ok((range, pcm))
+            })
+            .collect::<Result<_>>()?;
+        Ok((found, self.settle(state)))
+    }
+
+    /// Speech is going on now.
+    pub fn speaking(&self) -> bool {
+        self.state.as_ref().is_some_and(State::speaking)
+    }
+
+    /// Takes in `frames` (those that do not open are dropped) and finds the speech they finish:
+    /// the state to put back with `settle`, and the speech. `None` before any frame has opened.
+    fn listen(
+        &mut self,
+        silero: &mut Silero,
+        frames: Vec<Frame>,
+        end: bool,
+    ) -> Result<Option<(State, Vec<Range>)>> {
+        for Frame { seq, ts, payload } in frames {
+            match self.key.open_frame(&unb64(&payload)?) {
+                Ok(opus) => self.packets.push(Packet { seq, ts, opus }),
+                Err(e) => tracing::debug!(error = %e, "frame_dropped"),
+            }
+        }
+        let Some(first) = self.packets.first() else {
+            return Ok(None);
+        };
+        let mut state = self
+            .state
+            .take()
+            .unwrap_or_else(|| State::with(self.profile, first.ts));
+        let new = decode(&self.packets[self.before(state.resume())..])?;
+        let found = speech::find(silero, &mut state, &new, end)?;
+        Ok(Some((state, found)))
+    }
+
+    /// Puts `state` back and drops the frames no later speech needs: returns where they start.
+    fn settle(&mut self, state: State) -> u32 {
+        let keep = state.keep();
+        self.packets.drain(..self.before(keep));
+        self.state = Some(state);
+        keep
     }
 
     fn utterance(&self, gateway_key: &[u8; 32], range: &Range) -> Result<Utterance> {

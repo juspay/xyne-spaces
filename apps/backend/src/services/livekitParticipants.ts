@@ -2,9 +2,9 @@
 // it is cheap to load (liveKitService re-exports it).
 import type { ParticipantInfo } from 'livekit-server-sdk';
 import { ParticipantInfo_Kind } from '@livekit/protocol';
-import { isVoiceAgentIdentity } from '@xyne/shared';
+import { isXyneColleagueIdentity, isVoiceAgentIdentity } from '@xyne/shared';
 
-export { isVoiceAgentIdentity };
+export { isXyneColleagueIdentity, isVoiceAgentIdentity };
 
 export function isAgentParticipant(participant: ParticipantInfo): boolean {
   return participant.kind === ParticipantInfo_Kind.AGENT || participant.identity.startsWith('agent-');

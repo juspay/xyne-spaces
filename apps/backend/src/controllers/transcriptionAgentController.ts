@@ -11,6 +11,7 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import { colleagueVoicePrompt } from '@/services/xyneColleagueVoice';
 // import { CallController } from './callController';
 
 /**
@@ -168,7 +169,7 @@ class TranscriptionAgentController {
       }
 
       const { dispatchId, publicKey } = parsed.data;
-      const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
+      const { claim, role } = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
       if (claim !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
         // so the agent retries it briefly; `claimed` by another key is final.
@@ -176,6 +177,10 @@ class TranscriptionAgentController {
         return { status: 403, body: { success: false, error: 'Dispatch not recognised', reason: `dispatch_${claim}` } };
       }
 
+      // The kind recorded at dispatch decides, never the caller.
+      if (role === 'colleague') {
+        return await this.colleagueSessionAnswer(call, dispatchId);
+      }
       return await this.sessionAnswer(call, dispatchId);
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
@@ -202,6 +207,32 @@ class TranscriptionAgentController {
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
       return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };
+    }
+  }
+
+  /**
+   * The keyless Xyne Colleague's session: relayed, and opened by neither side of it. Its grant
+   * lasts 4 hours; a colleague still in a call then leaves, and is dispatched again like any call
+   * agent that left (livekitWebhookController), with a session of its own.
+   */
+  private async colleagueSessionAnswer(call: DbCall, dispatchId: string): Promise<AgentAnswer> {
+    const callId = call.externalId;
+    if (!(await callEncryptionService.isServiceKeyedForJoin(call, pinCallEncryptionKeyVersion))) {
+      logger.error(`[${callId}] agent_call_session_refused | reason=not_service_keyed, role=colleague, dispatch_id=${dispatchId}`);
+      return { status: 409, body: { success: false, error: 'The keyless colleague needs a call keyed by the encryption service', reason: 'not_service_keyed' } };
+    }
+    try {
+      const session = await getEncryptionProvider().openColleagueSession({
+        workspaceId: call.workspaceId,
+        callId,
+        prompt: await colleagueVoicePrompt(),
+        proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      });
+      logger.info(`[${callId}] agent_call_session_issued | recipient=colleague, dispatch_id=${dispatchId}`);
+      return { status: 200, body: { success: true, encrypted: true, ...session } };
+    } catch (error) {
+      logger.error(`[${callId}] agent_call_session_failed | reason=colleague_session, dispatch_id=${dispatchId}`, error);
+      return { status: 503, body: { success: false, error: 'Colleague session unavailable' } };
     }
   }
 }
