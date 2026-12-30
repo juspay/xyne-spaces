@@ -37,6 +37,7 @@ import { stripHtml } from '../../../components/xyne-desk/EmailComposer/helpers';
 import { useDeskContacts } from '../../../hooks/useDeskContacts';
 import { useUsers } from '../../../hooks/useUsers';
 import { markdownToHtml } from '../../../utils/clipboardUtils';
+import { withoutRemoteLoads } from '../../../utils/sanitizer';
 import {
   recordingEmailService,
   type RecordingEmailAttachmentKind,
@@ -92,8 +93,12 @@ const attachmentIcon = (kind: RecordingEmailAttachmentKind): ReactElement => {
 const summaryHtmlForEmail = async (recording: EmailDraftSource): Promise<string> => {
   const rawSummary = recording.aiSummary?.replace(/\[clf-\d+\]/gi, '').trim();
   if (!rawSummary) return '';
-  if (recording.aiSummaryFormat === 'html') return DOMPurify.sanitize(rawSummary);
-  return markdownToHtml(rawSummary);
+  const html =
+    recording.aiSummaryFormat === 'html'
+      ? DOMPurify.sanitize(rawSummary)
+      : await markdownToHtml(rawSummary);
+  // This goes into the editor and out by mail; a summary needs no remote image.
+  return withoutRemoteLoads(html);
 };
 
 const buildInitialEmailBody = async (

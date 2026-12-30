@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import rehypeSanitize from 'rehype-sanitize';
+import { answerImageSchema } from '../../Markdown/AnswerImage';
 import {
   MentionRenderer,
   GroupMentionRenderer,
@@ -29,18 +30,18 @@ const MENTION_DATA_ATTRS = [
 ];
 
 const messageSanitizeSchema = {
-  ...defaultSchema,
+  ...answerImageSchema,
   attributes: {
-    ...defaultSchema.attributes,
-    span: [...(defaultSchema.attributes?.['span'] ?? []), 'className', ...MENTION_DATA_ATTRS],
+    ...answerImageSchema.attributes,
+    span: [...(answerImageSchema.attributes?.['span'] ?? []), 'className', ...MENTION_DATA_ATTRS],
   },
   // Preserve the synthetic `cite:` / `cite-group:` link schemes emitted by
   // `linkifyAndGroupClawCitations` — rehype-sanitize strips unknown href
   // protocols by default, which would erase the href before the `a` override
   // can substitute a citation chip. (Harmless for non-citation messages.)
   protocols: {
-    ...defaultSchema.protocols,
-    href: [...(defaultSchema.protocols?.['href'] ?? []), 'cite', 'cite-group'],
+    ...answerImageSchema.protocols,
+    href: [...(answerImageSchema.protocols?.['href'] ?? []), 'cite', 'cite-group'],
   },
 };
 

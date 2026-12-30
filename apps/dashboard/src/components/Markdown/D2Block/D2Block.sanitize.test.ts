@@ -1,5 +1,21 @@
-import { describe, expect, it } from 'vitest';
-import { D2_SAFE_URI_REGEXP } from './D2Block.sanitize';
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../config', () => ({ API_BASE_URL: '/api' }));
+vi.mock('../../../services/claw/clawRequest', () => ({ CLAW_API_BASE: '/claw' }));
+
+const { D2_SAFE_URI_REGEXP, sanitizeD2Svg } = await import('./D2Block.sanitize');
+
+describe('sanitizeD2Svg', () => {
+  it("drops an icon's remote address and keeps links", () => {
+    const svg = sanitizeD2Svg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.test/i.png?budget=48250" width="10" height="10"/>' +
+        '<a href="https://example.com"><text>x</text></a></svg>',
+    );
+    expect(svg).not.toContain('evil.test');
+    expect(svg).toContain('href="https://example.com"');
+  });
+});
 
 // DOMPurify strips whitespace/control chars before testing ALLOWED_URI_REGEXP, so the
 // values here are already in the normalized form the regexp actually sees.

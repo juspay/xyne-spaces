@@ -399,7 +399,7 @@ export const AILandingHero = ({ renderInput, className }: AILandingHeroProps): R
                         // eslint-disable-next-line @typescript-eslint/naming-convention
                         __html: DOMPurify.sanitize(
                           point.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>'),
-                          { ALLOWED_TAGS: ['strong'] },
+                          { ALLOWED_TAGS: ['strong'], ALLOWED_ATTR: [] },
                         ),
                       }}
                     />

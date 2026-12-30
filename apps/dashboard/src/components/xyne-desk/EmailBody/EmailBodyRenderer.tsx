@@ -6,6 +6,9 @@ import {
   attachmentViewerActor,
   type AttachmentRef,
 } from '../../../machines/attachmentViewerMachine';
+import { API_BASE_URL } from '../../../config';
+import { CLAW_API_BASE } from '../../../services/claw/clawRequest';
+import { isOwnImageSrc } from '../../Markdown/AnswerImage';
 import { preprocessEmailHtml } from './preprocessEmailHtml';
 import { collapseQuotedHistory } from './collapseQuotedHistory';
 import { useCidImageResolver } from './useCidImageResolver';
@@ -58,20 +61,30 @@ const getEmailBodyPurifier = (): DOMPurifyInstance => {
   return emailBodyPurifier;
 };
 
-const isRemoteUrl = (value: string): boolean => {
-  const trimmed = value.trim().toLowerCase();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('cid:')) return false;
-  if (trimmed.startsWith('data:')) return false;
-  return (
-    trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('//')
-  );
+const isRemoteUrl = (value: string): boolean => value.trim() !== '' && !isOwnImageSrc(value);
+
+const cssLoadsRemote = (css: string): boolean => {
+  // Escapes and comments can spell url() in ways a plain match misses.
+  const plain = css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\(?:([0-9a-f]{1,6})\s?|([\s\S]))/gi, (_m, hex: string | undefined, char: string) =>
+      hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : char,
+    );
+  if (/@import/i.test(plain)) return true;
+  const targets = [...plain.matchAll(/url\(\s*["']?([^"')]*)/gi)];
+  // image-set() also takes its addresses as bare strings.
+  if (/image-set\(/i.test(plain)) targets.push(...plain.matchAll(/["']([^"']*)/g));
+  return targets.some(match => isRemoteUrl(match[1] ?? ''));
 };
 
-const blockRemoteImages = (root: HTMLElement): number => {
-  const images = root.querySelectorAll('img[src]');
+/** One `;`-separated declaration, not splitting inside quotes or parentheses (data: URLs). */
+const CSS_DECLARATION =
+  /(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:"[^"]*"|'[^']*'|[^)"'])*\)|\\.|[^;"'(\\]|["'(\\])+/g;
+
+/** Takes out everything that would be fetched from another site as soon as the mail renders. */
+const blockRemoteContent = (root: HTMLElement): number => {
   let blockedCount = 0;
-  images.forEach(img => {
+  root.querySelectorAll('img[src]').forEach(img => {
     const src = img.getAttribute('src') || '';
     if (isRemoteUrl(src)) {
       img.setAttribute('data-blocked-src', src);
@@ -80,16 +93,51 @@ const blockRemoteImages = (root: HTMLElement): number => {
       blockedCount += 1;
     }
   });
-  const elementsWithBg = root.querySelectorAll('[style*="background"]');
-  elementsWithBg.forEach(el => {
-    const style = el.getAttribute('style') || '';
-    const urlMatch = style.match(/url\((['"]?)([^'")]+)\1\)/i);
-    if (urlMatch && urlMatch[2] && isRemoteUrl(urlMatch[2])) {
-      const cleaned = style.replace(/background(-image)?\s*:\s*url\([^)]+\)\s*;?/gi, '');
-      el.setAttribute('style', cleaned);
-    }
+  // img srcset, svg, input, embed and link never get past the purifier.
+  for (const [selector, attribute] of [
+    ['video, audio, source, track', 'src'],
+    ['video', 'poster'],
+    ['[background]', 'background'],
+  ] as const) {
+    root.querySelectorAll(selector).forEach(el => {
+      if (!isRemoteUrl(el.getAttribute(attribute) ?? '')) return;
+      el.removeAttribute(attribute);
+      blockedCount += 1;
+    });
+  }
+  root.querySelectorAll('[style]').forEach(el => {
+    const declarations = (el.getAttribute('style') ?? '').match(CSS_DECLARATION) ?? [];
+    const kept = declarations.filter(declaration => !cssLoadsRemote(declaration));
+    if (kept.length === declarations.length) return;
+    el.setAttribute('style', kept.join(';'));
+    blockedCount += 1;
+  });
+  root.querySelectorAll('style').forEach(sheet => {
+    if (!cssLoadsRemote(sheet.textContent ?? '')) return;
+    sheet.remove();
+    blockedCount += 1;
   });
   return blockedCount;
+};
+
+/**
+ * The frame's content policy, which holds even where the rewriting above misses something.
+ * Origins are spelled out rather than trusting what 'self' means inside srcdoc.
+ */
+const emailPolicy = (showRemoteImages: boolean): string => {
+  const own = [window.location.origin, API_BASE_URL, CLAW_API_BASE]
+    .map(base => new URL(base, window.location.origin).origin)
+    .filter(origin => origin !== 'null');
+  const remote = showRemoteImages ? ['https:', 'http:'] : [];
+  return [
+    "default-src 'none'",
+    "style-src 'unsafe-inline'",
+    'font-src data:',
+    ['img-src data: blob:', ...new Set(own), ...remote].join(' '),
+    ['media-src data: blob:', ...remote].join(' '),
+    "form-action 'none'",
+    "base-uri 'none'",
+  ].join('; ');
 };
 
 const IFRAME_STYLES = `
@@ -335,14 +383,16 @@ interface BuiltDoc {
   hasBlockedImages: boolean;
 }
 
-const buildIframeSrcdoc = (
+export const buildIframeSrcdoc = (
   rawBody: string,
   showRemoteImages: boolean,
   rewriteCidRefs: (html: string) => string,
 ): BuiltDoc => {
+  const policy = `<meta http-equiv="Content-Security-Policy" content="${emailPolicy(showRemoteImages)}">`;
+
   if (!rawBody || !rawBody.trim()) {
     return {
-      srcdoc: `<!doctype html><html><head><style>${IFRAME_STYLES}</style></head><body><p style="color:#5f6368;font-style:italic;">No content</p></body></html>`,
+      srcdoc: `<!doctype html><html><head>${policy}<style>${IFRAME_STYLES}</style></head><body><p style="color:#5f6368;font-style:italic;">No content</p></body></html>`,
       hasBlockedImages: false,
     };
   }
@@ -361,7 +411,7 @@ const buildIframeSrcdoc = (
   const root = doc.getElementById('root');
   if (!root) {
     return {
-      srcdoc: `<!doctype html><html><head><style>${IFRAME_STYLES}</style></head><body>${cidResolved}</body></html>`,
+      srcdoc: `<!doctype html><html><head>${policy}<style>${IFRAME_STYLES}</style></head><body>${cidResolved}</body></html>`,
       hasBlockedImages: false,
     };
   }
@@ -372,13 +422,14 @@ const buildIframeSrcdoc = (
 
   let blockedCount = 0;
   if (!showRemoteImages) {
-    blockedCount = blockRemoteImages(root);
+    blockedCount = blockRemoteContent(root);
   }
 
   const finalBody = root.innerHTML;
   const srcdoc = `<!doctype html>
 <html>
 <head>
+${policy}
 <meta charset="utf-8">
 <meta name="color-scheme" content="light">
 <base target="_blank">

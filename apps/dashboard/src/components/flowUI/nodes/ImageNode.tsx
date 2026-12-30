@@ -6,6 +6,7 @@ import { useClipboard } from '../../../hooks/useClipboard';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { attachmentViewerActor } from '../../../machines/attachmentViewerMachine';
+import { isOwnImageSrc, RemoteImageLink } from '../../Markdown/AnswerImage';
 
 interface ImageNodeProps {
   node: FlowComponent;
@@ -104,8 +105,11 @@ export const ImageNode: React.FC<ImageNodeProps> = ({ node }) => {
     });
   };
 
-  const displaySrc = imageBlobUrl ?? src;
+  // Our own images only: a card's remote image would load with no click (AnswerImage).
+  const remote = !xyne_file_id && !!src && !isOwnImageSrc(src);
+  const displaySrc = imageBlobUrl ?? (isOwnImageSrc(src) ? src : undefined);
 
+  if (remote) return <RemoteImageLink src={src} alt={alt} />;
   if (!displaySrc || errored) {
     return (
       <div

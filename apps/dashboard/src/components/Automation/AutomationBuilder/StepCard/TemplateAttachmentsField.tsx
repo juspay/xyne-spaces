@@ -28,6 +28,7 @@ import {
 import { VariablePicker } from '../VariablePicker/VariablePicker';
 import type { VariablePickerSource } from '../VariablePicker/VariablePicker.types';
 import { inlineAuthenticatedImages } from '../../../../utils/inlineAuthenticatedImages';
+import { framedHtml } from '../../../../utils/framedHtml';
 
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -524,7 +525,7 @@ function HtmlTemplatePreview({ content }: { content: string }): React.ReactEleme
     const timer = setTimeout(() => {
       const sanitized = DOMPurify.sanitize(content, { WHOLE_DOCUMENT: true });
       void inlineAuthenticatedImages(sanitized).then(({ html }) => {
-        if (!cancelled) setDoc(html);
+        if (!cancelled) setDoc(framedHtml(html, { scripts: false }));
       });
     }, 300);
     return () => {
