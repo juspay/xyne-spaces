@@ -80,6 +80,7 @@ import { deleteCacheDirectory } from '../utils/mtlsDiskCache';
 import { clearWebsiteData } from '../utils/mtlsWebView';
 import { clearRecordingMediaCache } from '../services/recordingMediaCache';
 import { clearDeskPaintCaches } from '../services/deskPaintCaches';
+import { SEEN_CHANNELS_KEY } from '../services/channelAccessWatch';
 import { discardNewDmDrafts } from '../components/input-composer/utils/drafts';
 import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
@@ -596,7 +597,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         },
         {
           stage: 'delete_mmkv_user_id',
-          run: (): void => deleteKeys([USER_ID_KEY, ATTACHMENT_CACHE_NONCE_KEY]),
+          run: (): void => deleteKeys([USER_ID_KEY, ATTACHMENT_CACHE_NONCE_KEY, SEEN_CHANNELS_KEY]),
         },
         {
           stage: 'delete_mmkv_user_cache',
@@ -1865,7 +1866,13 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           },
           {
             stage: 'clear_shared_auth_identity_before_remote_logout',
-            run: (): void => deleteKeys([USER_ID_KEY, USER_CACHE_KEY, ATTACHMENT_CACHE_NONCE_KEY]),
+            run: (): void =>
+              deleteKeys([
+                USER_ID_KEY,
+                USER_CACHE_KEY,
+                ATTACHMENT_CACHE_NONCE_KEY,
+                SEEN_CHANNELS_KEY,
+              ]),
           },
           {
             stage: 'delete_protected_auth_token_before_remote_logout',
