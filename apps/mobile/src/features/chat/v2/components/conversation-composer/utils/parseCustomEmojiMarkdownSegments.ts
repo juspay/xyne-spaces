@@ -1,5 +1,5 @@
 const CUSTOM_EMOJI_SEGMENT_REGEX =
-  /(?:\u2060)?!\[:([^:\]]*):\]\((file:\/\/[^)]*\/emojis\/([^/.)]+)[^)]*)\)|xemoji:([^:]+):([^:]*):emojix/g;
+  /(?:\u2060)?!\[:([^:\]]*):\]\((?=[^()]*\))(file:\/\/[^()]*\/emojis\/([^/.()]+)[^()]*)\)|xemoji:([^:]+):([^:]*):emojix/g;
 
 export type CustomEmojiMarkdownSegment =
   | { type: 'markdown'; markdown: string }
@@ -15,7 +15,10 @@ function decodeEmojiName(encodedName: string): string {
 
 export function hasCustomEmojiInMarkdown(markdown: string): boolean {
   if (!markdown) return false;
-  return /xemoji:[^:]+:[^:]*:emojix/.test(markdown) || /file:\/\/[^)]*\/emojis\//.test(markdown);
+  return (
+    /xemoji:[^:]+:[^:]*:emojix/.test(markdown) ||
+    /file:\/\/(?:(?!file:\/\/)[^)])*\/emojis\//.test(markdown)
+  );
 }
 
 /**
@@ -29,7 +32,7 @@ function trimMarkdownAtEmojiBoundary(markdown: string, side: 'beforeEmoji' | 'af
   if (!markdown) return markdown;
 
   if (side === 'beforeEmoji') {
-    return markdown.replace(/\n+$/, '').replace(/[ \t]{2,}$/, ' ');
+    return markdown.replace(/(?<!\n)\n+$/, '').replace(/(?<![ \t])[ \t]{2,}$/, ' ');
   }
 
   return markdown.replace(/^\n+/, '').replace(/^[ \t]{2,}/, ' ');

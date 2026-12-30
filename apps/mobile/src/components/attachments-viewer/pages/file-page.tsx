@@ -3,6 +3,7 @@ import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Platform,
   Pressable,
   ScrollView,
@@ -81,24 +82,26 @@ const LoadingState = ({ label = 'Loading preview...' }: { label?: string }): Rea
   </View>
 );
 
-const ErrorState = ({
+export const ErrorState = ({
   message,
   onRetry,
 }: {
   message: string;
-  onRetry: () => void;
+  onRetry?: () => void;
 }): ReactElement => (
   <View className='flex-1 items-center justify-center bg-black px-8'>
     <FileText size={44} color='#ef4444' strokeWidth={1.7} />
     <Text className='mt-4 text-center text-base font-semibold text-white'>Preview failed</Text>
     <Text className='mt-2 text-center text-sm text-white/65'>{message}</Text>
-    <Pressable
-      onPress={onRetry}
-      className='mt-5 flex-row items-center gap-2 rounded-full bg-white/10 px-4 py-2'
-    >
-      <RotateCcw size={16} color='#fff' />
-      <Text className='text-sm font-medium text-white'>Try again</Text>
-    </Pressable>
+    {onRetry ? (
+      <Pressable
+        onPress={onRetry}
+        className='mt-5 flex-row items-center gap-2 rounded-full bg-white/10 px-4 py-2'
+      >
+        <RotateCcw size={16} color='#fff' />
+        <Text className='text-sm font-medium text-white'>Try again</Text>
+      </Pressable>
+    ) : null}
   </View>
 );
 
@@ -169,28 +172,61 @@ const UnsupportedState = ({
   );
 };
 
+/** One Text with a very long line in it blocks the app while it is laid out. */
+const LONG_LINE_PARTS = /[^]{1,2000}/gu;
+
+type TextLine = { number: number | null; text: string };
+
+const toTextLines = (text: string): TextLine[] =>
+  text.split(/\r?\n/).flatMap<TextLine>((line, index) => {
+    const parts = line.length > 2000 ? (line.match(LONG_LINE_PARTS) ?? []) : [line];
+    return parts.map((part, partIndex) => ({
+      number: partIndex === 0 ? index + 1 : null,
+      text: part,
+    }));
+  });
+
 const TextViewer = ({ text, isCode }: { text: string; isCode?: boolean }): ReactElement => {
-  const lines = useMemo(() => text.split(/\r?\n/), [text]);
+  const lines = useMemo(() => toTextLines(text), [text]);
 
   return (
-    <ScrollView className='flex-1 bg-[#111315]' contentContainerStyle={{ padding: 16 }}>
-      {lines.map((line, index) => (
-        <View key={`${index}-${line}`} className='flex-row'>
-          <Text className='w-11 text-right text-xs text-white/30'>{index + 1}</Text>
+    <FlatList
+      data={lines}
+      keyExtractor={(_, index) => String(index)}
+      initialNumToRender={40}
+      style={{ flex: 1, backgroundColor: '#111315' }}
+      contentContainerStyle={{ padding: 16 }}
+      renderItem={({ item }) => (
+        <View className='flex-row'>
+          <Text className='w-11 text-right text-xs text-white/30'>{item.number}</Text>
           <Text
             className='ml-3 flex-1 text-xs leading-5 text-white/85'
             style={{ fontFamily: isCode ? 'Menlo' : undefined }}
           >
-            {line.length > 0 ? line : ' '}
+            {item.text.length > 0 ? item.text : ' '}
           </Text>
         </View>
-      ))}
-    </ScrollView>
+      )}
+    />
   );
 };
 
+/** Every cell shown is drawn at once, so a preview stops here. */
+const MAX_CSV_CELLS = 5000;
+const MAX_CSV_COLUMNS = 50;
+const MAX_CSV_CELL_LENGTH = 500;
+
 const CsvViewer = ({ text }: { text: string }): ReactElement => {
   const rows = useMemo(() => parseCsvRows(text), [text]);
+  const columnCount = rows.reduce((widest, row) => Math.max(widest, row.length), 1);
+  const shownRows = rows.slice(
+    0,
+    Math.floor(MAX_CSV_CELLS / Math.min(columnCount, MAX_CSV_COLUMNS)),
+  );
+  const cut = [
+    shownRows.length < rows.length ? `${shownRows.length} of ${rows.length} rows` : '',
+    columnCount > MAX_CSV_COLUMNS ? `${MAX_CSV_COLUMNS} of ${columnCount} columns` : '',
+  ].filter(Boolean);
 
   if (rows.length === 0) {
     return (
@@ -202,21 +238,25 @@ const CsvViewer = ({ text }: { text: string }): ReactElement => {
 
   return (
     <ScrollView className='flex-1 bg-[#111315]'>
+      {cut.length > 0 ? (
+        <Text className='px-4 pt-4 text-xs text-white/55'>
+          Showing the first {cut.join(' and ')}. Use the download button to get the whole file.
+        </Text>
+      ) : null}
       <ScrollView horizontal contentContainerStyle={{ padding: 16 }}>
         <View className='border border-white/15'>
-          {rows.map((row, rowIndex) => (
-            <View
-              key={`${rowIndex}-${row.join('|')}`}
-              className={rowIndex === 0 ? 'flex-row bg-white/10' : 'flex-row'}
-            >
-              {row.map((cell, cellIndex) => (
+          {shownRows.map((row, rowIndex) => (
+            <View key={rowIndex} className={rowIndex === 0 ? 'flex-row bg-white/10' : 'flex-row'}>
+              {row.slice(0, MAX_CSV_COLUMNS).map((cell, cellIndex) => (
                 <View
                   key={`${rowIndex}-${cellIndex}`}
                   className='border-b border-r border-white/15 px-3 py-2'
                   style={{ minWidth: 120 }}
                 >
                   <Text className='text-xs text-white/85' numberOfLines={2}>
-                    {cell}
+                    {cell.length > MAX_CSV_CELL_LENGTH
+                      ? `${cell.slice(0, MAX_CSV_CELL_LENGTH)}…`
+                      : cell}
                   </Text>
                 </View>
               ))}
@@ -420,7 +460,14 @@ const DocumentFilePage = ({ attachment }: FilePageProps): ReactElement => {
     return <PdfViewer uri={uri} attachment={attachment} />;
   }
 
-  return <UnsupportedState attachment={attachment} />;
+  return (
+    <UnsupportedState
+      attachment={attachment}
+      {...(readText
+        ? { message: 'This file is too large to preview here. Open it with an app or download it.' }
+        : {})}
+    />
+  );
 };
 
 export const FilePage = ({ attachment }: FilePageProps): ReactElement => {

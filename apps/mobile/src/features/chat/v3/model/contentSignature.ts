@@ -1,3 +1,4 @@
+import { mentionedDirectoryNames } from '@/src/utils/mentionNames';
 import type { ChannelKind, ConversationInput } from './conversationInput';
 import { callPreviewFromMetadata } from './callPreview';
 import { nonParticipantPreviewFromMetadata } from './nonParticipant';
@@ -103,6 +104,9 @@ export const contentSignature = (
     input.markdown,
     input.html,
     input.storedHtml ?? input.html,
+    mentionedDirectoryNames(
+      [input.html, input.parentMarkdown, input.forwardedSource?.originalHtml].join(' '),
+    ),
     input.reactionsMd ?? '',
     input.isDeleted ? '1' : '0',
     input.isVisibleToCurrentUser ? '1' : '0',

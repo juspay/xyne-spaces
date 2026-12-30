@@ -149,6 +149,39 @@ describe('FlowJSON mobile normalization', () => {
     assert.deepEqual(parseFlowJsonDefinitions(malformed), []);
   });
 
+  it('turns card values that cannot become text into harmless ones', () => {
+    const markdownOf = (component: Record<string, unknown>): string => {
+      const [flow] = parseFlowJsonDefinitions(
+        toFlowHtml({ version: '2.0', screenId: 'unsafe', components: [component] }),
+      );
+      assert.ok(flow);
+      return flowDefinitionToMarkdown(flow);
+    };
+
+    assert.equal(
+      markdownOf({
+        type: 'table',
+        props: { rows: [['a', { toString: 1 }, [{ toString: null }]]] },
+      }),
+      '| a | [object Object] | [object Object] |',
+    );
+    assert.equal(
+      markdownOf({ type: 'text', props: { content: '😀 <userid:\ud83d>' } }),
+      '😀 [@\ufffd](xyne://user/%EF%BF%BD)',
+    );
+  });
+
+  it('rejects a card nested deeper than any real one', () => {
+    const nested = (levels: number): string => {
+      let component: Record<string, unknown> = { type: 'text', props: { content: 'deep' } };
+      for (let i = 0; i < levels; i += 1) component = { type: 'stack', children: [component] };
+      return toFlowHtml({ version: '2.0', screenId: 'nested', components: [component] });
+    };
+
+    assert.equal(isFlowJsonHtml(nested(20)), true);
+    assert.equal(isFlowJsonHtml(nested(200)), false);
+  });
+
   it('normalizes raw Flow mention tokens before native Markdown sees them', () => {
     const markdown = normalizeFlowTextToMarkdown('<userid:user-1> :alert: *important*', {
       userNames: new Map([['user-1', 'Deepanshu Kumar']]),
@@ -181,6 +214,50 @@ describe('flowDefinitionToMarkdown mention resolution', () => {
       },
     ],
   };
+
+  it('shows the live name for a mention written as a link', () => {
+    const userNames = new Map([['user-1', 'Live Name']]);
+    for (const address of ['xyne://user/user-1', '\nxyne://user/user-1']) {
+      assert.equal(
+        normalizeFlowTextToMarkdown(`[@CEO](${address})`, { userNames }),
+        '[@Live Name](xyne://user/user-1)',
+      );
+    }
+    assert.equal(
+      normalizeFlowTextToMarkdown('[@Ravi](xyne://user/user-2)', { userNames }),
+      '[@Ravi](xyne://user/user-2)',
+    );
+  });
+
+  it('shows the live name in the text of every kind of card', () => {
+    const typed = '[@CEO](xyne://user/user-1)';
+    const props = {
+      title: typed,
+      name: typed,
+      desc: typed,
+      description: typed,
+      status: 'created',
+      questions: [{ id: 'q', question: typed, options: [{ label: typed, value: 'a' }] }],
+      data: [{ label: typed, value: 1 }],
+      connectors: [{ serverType: 'x', name: typed }],
+    };
+    for (const type of [
+      'pr',
+      'ticket',
+      'chart',
+      'call_schedule',
+      'diff',
+      'user_question',
+      'mcp_suggest',
+    ]) {
+      const markdown = flowDefinitionToMarkdown(
+        { title: typed, components: [{ type, props }] },
+        { userNames: new Map([['user-1', 'Live Name']]) },
+      );
+      assert.ok(markdown.includes('[@Live Name](xyne://user/user-1)'), type);
+      assert.equal(markdown.includes('CEO'), false, type);
+    }
+  });
 
   it('falls back to raw user ID when no identity options are provided', () => {
     const markdown = flowDefinitionToMarkdown(definition);

@@ -648,24 +648,6 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
     return URL(fileURLWithPath: path)
   }
 
-  private static func isLoopbackHost(_ host: String) -> Bool {
-    host == "localhost" || host == "127.0.0.1" || host == "::1"
-  }
-
-  fileprivate static func isApprovedDownloadURL(_ url: URL) -> Bool {
-    guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-      return false
-    }
-    if url.user != nil || url.password != nil {
-      return false
-    }
-    let host = (url.host ?? "").lowercased()
-    if isLoopbackHost(host) {
-      return true
-    }
-    return scheme == "https"
-  }
-
   fileprivate static func sameDownloadOrigin(_ left: URL, _ right: URL) -> Bool {
     left.scheme?.lowercased() == right.scheme?.lowercased()
       && left.host?.lowercased() == right.host?.lowercased()
@@ -1523,7 +1505,6 @@ private final class MtlsFileDownloadController: NSObject, URLSessionDelegate, UR
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
     guard let redirectURL = request.url,
-          CertificateModule.isApprovedDownloadURL(redirectURL),
           Self.isSameOrigin(originURL, redirectURL),
           MtlsTransportPolicy.isApprovedHTTPURL(redirectURL.absoluteString) else {
       NSLog("[MtlsFileDownloadController] Rejecting redirect outside the approved origin")

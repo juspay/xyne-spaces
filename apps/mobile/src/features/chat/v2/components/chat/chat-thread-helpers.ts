@@ -5,6 +5,7 @@ import type { ConversationItem } from '@/src/features/chat/v2/components/convers
 import type { MediaPreviewRequest } from '@/src/features/chat/v2/media/mediaPreviewCache';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import type { ChatPaintRowBuildSignature } from '@/src/features/chat/v2/paint/buildChatPaintRows';
+import { isLargeImage } from '@/src/hooks/attachmentCachePolicy';
 
 export type ThreadPaintItem = {
   message: MessageItem;
@@ -278,6 +279,8 @@ export const withoutThreadReplyChrome = (row: ChatPaintRow): ChatPaintRow => {
 export const getThreadMediaPreviewRequest = (row: ChatPaintRow): MediaPreviewRequest | null => {
   const media = row.mediaPlaceholder;
   if (!media?.previewAttachmentId || !media.previewAttachmentKind) return null;
+  const preview = media.attachments.find(({ id }) => id === media.previewAttachmentId);
+  if (media.previewAttachmentKind === 'image' && isLargeImage(preview?.size)) return null;
   return {
     attachmentId: media.previewAttachmentId,
     kind: media.previewAttachmentKind,

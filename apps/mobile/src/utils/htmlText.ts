@@ -25,10 +25,14 @@ export const HTML_TAG = /<[^>]+>/g;
 export const HTML_TAG_OR_EMPTY = /<[^>]*>/g;
 
 /** Removes every HTML tag, including tags reassembled by a previous removal. */
-export function stripHtmlTags(html: string, tagPattern: RegExp = HTML_TAG): string {
+export function stripHtmlTags(
+  html: string,
+  tagPattern: RegExp = HTML_TAG,
+  replacement = '',
+): string {
   // No tag can start after the last `>`; searching there is slow for a run of `<`.
   const end = html.lastIndexOf('>') + 1;
-  return replaceUntilStable(html.slice(0, end), tagPattern) + html.slice(end);
+  return replaceUntilStable(html.slice(0, end), tagPattern, replacement) + html.slice(end);
 }
 
 /** Wraps the trimmed content of each `<tag>…</tag>` in a Markdown marker. */
@@ -64,7 +68,7 @@ export function capHtmlRuns(html: string): string {
 
 const MAX_BROKEN_TAGS = 20;
 const MAX_QUOTES_IN_TAG = 100;
-const MAX_TAG_DEPTH = 300;
+export const MAX_TAG_DEPTH = 300;
 /** Characters the converters may read again. */
 const MAX_COST = 10_000_000;
 const ATTRIBUTE_LENGTH = 20;

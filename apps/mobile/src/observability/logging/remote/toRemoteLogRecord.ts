@@ -5,7 +5,6 @@ import {
   type RemoteLogLevel,
   type RemoteLogRecord,
 } from './RemoteLogRecord';
-import { getRemoteOnlyLogFields } from './remoteOnlyLogFields';
 
 const REMOTE_LEVEL_BY_LOG_LEVEL: Readonly<Record<LogLevel, RemoteLogLevel>> = {
   debug: 'DEBUG',
@@ -17,7 +16,6 @@ const REMOTE_LEVEL_BY_LOG_LEVEL: Readonly<Record<LogLevel, RemoteLogLevel>> = {
 export function toRemoteLogRecord(entry: LogEntry): RemoteLogRecord {
   return {
     ...entry.fields,
-    ...(getRemoteOnlyLogFields(entry) ?? {}),
     schemaVersion: REMOTE_LOG_SCHEMA_VERSION,
     timestamp: entry.timestamp,
     level: REMOTE_LEVEL_BY_LOG_LEVEL[entry.level],

@@ -140,6 +140,17 @@ describe('convertHtmlListsToMarkdown', () => {
     assert.doesNotMatch(markdown, /- literal|- inline/);
   });
 
+  it('keeps the text of tags nested too deep to read as a tree', () => {
+    // None of these count as deep nesting in `isUnsafeToConvert`, which runs first.
+    for (const tag of ['< x>', '<x><!--</x>-->', '<b-x></b>', '<x "></x>">']) {
+      const markdown = convertHtmlListsToMarkdown(
+        `<ul><li>item</li></ul>${tag.repeat(5000)}deep text`,
+      );
+      assert.match(markdown, /- item/);
+      assert.match(markdown, /deep text/);
+    }
+  });
+
   it('uses a fast path when the input has no list tags', () => {
     const html = '<p>Plain message</p><strong>without lists</strong>';
     assert.equal(convertHtmlListsToMarkdown(html), html);

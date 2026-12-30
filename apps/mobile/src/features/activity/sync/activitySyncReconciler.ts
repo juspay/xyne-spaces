@@ -58,6 +58,8 @@ type ReconcileActivityFirstPageArgs = ReconcileUnreadActivitiesArgs & {
 };
 
 export type ActivityFirstPageReconcileResult = {
+  /** The first page as the server sent it, before any row is hidden. */
+  rawPage: readonly ActivityWithRelated[];
   rows: ActivityWithRelated[];
   nextCursor: ActivityCursor | null;
   hasMore: boolean;
@@ -151,6 +153,7 @@ export const reconcileActivityFirstPage = ({
     if (visibleRows.length === 0 && hasMore && nextCursor) {
       const displayPage = await resolveDisplayPage(rawPage, nextCursor, hasMore);
       return {
+        rawPage,
         rows: displayPage.rows,
         nextCursor: displayPage.nextCursor,
         hasMore: displayPage.hasMore,
@@ -160,6 +163,7 @@ export const reconcileActivityFirstPage = ({
     }
 
     return {
+      rawPage,
       rows: visibleRows,
       nextCursor,
       hasMore,

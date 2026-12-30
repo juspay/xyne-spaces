@@ -13,6 +13,7 @@ import type { StartableLogTransport } from './LogTransport';
 import {
   calculateRetryDelayMs,
   DEFAULT_REMOTE_LOG_RETRY_POLICY,
+  isPermanentRefusal,
   isRetryableRemoteLogError,
   validateRemoteLogRetryPolicy,
   type RemoteLogRetryPolicy,
@@ -205,7 +206,9 @@ export class RemoteLogTransport implements StartableLogTransport {
       try {
         await this.sendBatchWithRetry(entries);
       } catch (error: unknown) {
-        this.queue.restoreBatch(entries);
+        if (!isPermanentRefusal(error)) {
+          this.queue.restoreBatch(entries);
+        }
         throw error;
       }
 

@@ -3,6 +3,9 @@ import { render, screen } from '@testing-library/react-native';
 import type { ReactElement, ReactNode } from 'react';
 
 jest.mock('uuid', () => ({ v7: (): string => 'test-session-id' }));
+jest.mock('@/src/machines/stateMachine', () => ({
+  stateMachineActor: { getSnapshot: () => ({ context: { users: [] } }) },
+}));
 jest.mock('@xyne/shared', () => ({ isCiphertextValue: (): boolean => false }));
 
 import { ConversationList } from '@/src/features/chat/v3/list/ConversationList';

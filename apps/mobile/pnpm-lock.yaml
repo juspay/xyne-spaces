@@ -107,7 +107,7 @@ patchedDependencies:
     hash: b081d66e00d63d8e999ef33acfeafb67c394b5e25373369e7c490341783040c3
     path: patches/react-native-notify-kit+10.5.0.patch
   react-native-webview@14.0.1:
-    hash: 9fd741e0e4504f4f707db656e6eaeed0b7edecfb879cbf6db1c6a3ccd08dc10d
+    hash: 31aece2b8eb4ea98f531809a475eba0fba57edb2b05b67ea51583c358f3d4349
     path: patches/react-native-webview+14.0.1.patch
   uniwind@1.10.1:
     hash: 61a6b1c4051b3b2fbf02df7a4918c9c271791d9861afcbb80b50c41391d8ebcc
@@ -422,7 +422,7 @@ importers:
         version: 0.21.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react-native-webview:
         specifier: 14.0.1
-        version: 14.0.1(patch_hash=9fd741e0e4504f4f707db656e6eaeed0b7edecfb879cbf6db1c6a3ccd08dc10d)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
+        version: 14.0.1(patch_hash=31aece2b8eb4ea98f531809a475eba0fba57edb2b05b67ea51583c358f3d4349)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
       react-native-worklets:
         specifier: 0.14.1
         version: 0.14.1(@babel/core@7.29.7)(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
@@ -15541,7 +15541,7 @@ snapshots:
       '@expo/metro-runtime': 57.0.16(@expo/log-box@58.0.16)(expo@58.1.1)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
       react-dom: 19.3.0(react@19.3.0)
       react-native-web: 0.21.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
-      react-native-webview: 14.0.1(patch_hash=9fd741e0e4504f4f707db656e6eaeed0b7edecfb879cbf6db1c6a3ccd08dc10d)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
+      react-native-webview: 14.0.1(patch_hash=31aece2b8eb4ea98f531809a475eba0fba57edb2b05b67ea51583c358f3d4349)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
     transitivePeerDependencies:
       - '@babel/core'
       - bufferutil
@@ -18292,7 +18292,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  react-native-webview@14.0.1(patch_hash=9fd741e0e4504f4f707db656e6eaeed0b7edecfb879cbf6db1c6a3ccd08dc10d)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0):
+  react-native-webview@14.0.1(patch_hash=31aece2b8eb4ea98f531809a475eba0fba57edb2b05b67ea51583c358f3d4349)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0):
     dependencies:
       escape-string-regexp: 4.0.0
       invariant: 2.2.4

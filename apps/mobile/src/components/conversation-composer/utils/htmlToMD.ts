@@ -12,6 +12,7 @@ import {
   groupMentionLabelFromSpan,
   userMentionLabelFromSpan,
 } from '@/src/utils/mentionHtmlToMarkdown';
+import { labelUserMentionsFromDirectory } from '@/src/utils/mentionNames';
 import { flowDefinitionToMarkdown, parseFlowJsonParts } from '@/src/utils/flowJsonMarkdown';
 import { buildMarkdownCodeBlock } from '@/src/utils/markdownCodeFence';
 import { markdownLinksToLabels } from '@/src/utils/markdownNativePreparation';
@@ -389,7 +390,8 @@ const htmlToMDInternal = (html: string, selfUserId?: string): HtmlToMDResult => 
   return { markdown: md.trim(), hasSelfMention };
 };
 
-export const htmlToMD = (html: string): string => htmlToMDInternal(html).markdown;
+export const htmlToMD = (html: string): string =>
+  labelUserMentionsFromDirectory(htmlToMDInternal(html).markdown);
 
 export const htmlToMDWithSelfMention = (html: string, selfUserId?: string): HtmlToMDResult =>
   htmlToMDInternal(html, selfUserId);

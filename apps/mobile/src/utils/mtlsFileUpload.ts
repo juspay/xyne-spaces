@@ -52,6 +52,13 @@ export interface MtlsUploadResponse {
   headers: Record<string, string>;
 }
 
+type NativeFormDataPart = {
+  uri?: string;
+  name?: string;
+  fieldName: string;
+  headers: Record<string, string>;
+};
+
 /**
  * Build a FormData object from fields, files, and optional thumbnails.
  * React Native FormData requires { uri, type, name } objects for files.
@@ -96,6 +103,23 @@ function buildFormData(
       }
     }
   }
+
+  // Without certificates iOS sends React Native's own parts, whose percent-encoded names the
+  // server would keep ("a%20b.pdf"). Characters that would break the header, or slashes, where the
+  // server would cut the name, become "_".
+  const native = formData as FormData & { getParts: () => NativeFormDataPart[] };
+  const getParts = native.getParts.bind(native);
+  native.getParts = (): NativeFormDataPart[] => {
+    const parts = getParts();
+    for (const part of parts) {
+      if (!part.uri || !part.name) continue;
+      // eslint-disable-next-line no-control-regex
+      const name = part.name.replace(/[\x00-\x1f\x7f"\\/]/g, '_');
+      part.headers['content-disposition'] =
+        `form-data; name="${part.fieldName}"; filename="${name}"`;
+    }
+    return parts;
+  };
 
   return formData;
 }

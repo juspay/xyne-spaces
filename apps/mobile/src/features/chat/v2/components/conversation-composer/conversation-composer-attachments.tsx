@@ -6,12 +6,14 @@ import { useCSSVariable } from 'uniwind';
 import { useRouter } from 'expo-router';
 import { useConversationComposer } from './conversation-composer-context';
 import type { ConversationItem } from './conversation-composer.types';
-import { useMtlsImage } from '@/src/hooks/useMtlsImage';
+import { isLargeImage } from '@/src/hooks/attachmentCachePolicy';
+import { useListImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
 import { getAttachmentMediaKind } from '@/src/components/attachments-viewer/utils/file-viewer';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
 import { FileAttachmentCard } from '@/src/components/chat/file-attachment-card';
+import { formatFileSize } from '@/src/components/chat/message/message-attachments.utils';
 import { cn } from '@/src/utils/cn';
 import {
   ATTACHMENT_GRID_GAP,
@@ -42,9 +44,12 @@ const Cell = ({
   const mediaKind = getAttachmentMediaKind(attachment.mimetype, attachment.originalFilename);
   const isImage = mediaKind === 'image';
   const isVideo = mediaKind === 'video';
-  const { uri: imageUri, error: imageError } = useMtlsImage(isImage ? attachment.id : undefined, {
-    enabled: allowMediaHydration,
-  });
+  const {
+    uri: imageUri,
+    error: imageError,
+    isWaiting,
+    load,
+  } = useListImage(isImage ? attachment.id : undefined, attachment.size, allowMediaHydration);
   const { uri: thumbUri, error: thumbError } = useMtlsThumbnail(
     isVideo ? attachment.id : undefined,
     { enabled: allowMediaHydration },
@@ -52,6 +57,7 @@ const Cell = ({
   const previewUri = useMediaPreviewUri(
     isImage || isVideo ? attachment.id : null,
     isVideo ? 'video' : isImage ? 'image' : null,
+    !isImage || !isLargeImage(attachment.size),
   );
   const uri = isImage ? (imageUri ?? previewUri) : isVideo ? (thumbUri ?? previewUri) : null;
   const fetchError = isImage ? imageError : isVideo ? thumbError : null;
@@ -62,9 +68,14 @@ const Cell = ({
   const duration = (attachment.metadata as { duration?: number } | null | undefined)?.duration;
   const showDuration = isVideo && typeof duration === 'number' && duration > 0 && !hasFailed;
 
+  const handlePress = (): void => {
+    load();
+    onPress?.();
+  };
+
   return (
     <Pressable
-      onPress={hasFailed ? undefined : onPress}
+      onPress={hasFailed ? undefined : handlePress}
       disabled={hasFailed}
       className='flex-1 bg-muted rounded overflow-hidden'
       style={({ pressed }) => (pressed && !hasFailed ? { opacity: 0.85 } : null)}
@@ -86,6 +97,14 @@ const Cell = ({
             }
           }}
         />
+      )}
+      {isWaiting && !uri && (
+        <View className='absolute inset-0 items-center justify-center px-2'>
+          <ImageIcon size={28} color={mutedForeground} strokeWidth={1.5} />
+          <Text className='mt-1.5 text-[11px] text-muted-foreground text-center' numberOfLines={1}>
+            {formatFileSize(attachment.size)}
+          </Text>
+        </View>
       )}
       {hasFailed && (
         <View className='absolute inset-0 items-center justify-center px-2'>

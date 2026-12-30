@@ -16,6 +16,7 @@ import {
   streamLiveConversation,
   streamXyneAI,
 } from '../api/xyneAIStream';
+import { getAskAIErrorInfo } from '../model/askAIError';
 import {
   activePath,
   isBranched,
@@ -81,7 +82,7 @@ function outcomeOf(error: unknown): StreamOutcome {
     api: API,
     status: httpStatus,
     error: error instanceof Error ? error.message : String(error),
-    body: error instanceof EventStreamHttpError ? error.body.slice(0, 500) : undefined,
+    bodyLength: error instanceof EventStreamHttpError ? error.body.length : undefined,
   });
   return { kind: 'failed', httpStatus };
 }
@@ -218,7 +219,8 @@ export function useXyneAIChat(options: XyneAIRequestOptions): XyneAIChat {
               logger.error(Event.API_CALL_FAILED, {
                 api: API,
                 status: event.httpStatus,
-                error: event.message,
+                code: getAskAIErrorInfo(event.message, event.httpStatus).code,
+                messageLength: event.message?.length,
               });
             }
             batch.push(event);

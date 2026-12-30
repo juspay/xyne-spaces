@@ -16,7 +16,7 @@ import {
  */
 const CUSTOM_EMOJI_MARKERS: readonly RegExp[] = [
   /xemoji:[^:]+:[^:]*:emojix/,
-  /file:\/\/[^)]*\/emojis\//,
+  /file:\/\/(?:(?!file:\/\/)[^)])*\/emojis\//,
 ];
 
 /**
@@ -147,6 +147,8 @@ const parseLinkAt = (s: string, start: number): { node: InlineNode; end: number 
       i += 2;
       continue;
     }
+    // The link starts at the last open bracket; the ones before it are text.
+    if (s[i] === '[') return null;
     label += s[i];
     i += 1;
   }
@@ -197,7 +199,8 @@ const indexOfDelimiter = (s: string, delimiter: string, from: number): number =>
  */
 const BARE_URL_AT_START = /^https?:\/\/[^\s<>()]+/;
 /** Trailing sentence punctuation that should not be swallowed into the URL. */
-const TRAILING_URL_PUNCTUATION = /[.,;:!?]+$/;
+// The lookbehind starts each run once; without it a long run is read again from every mark.
+const TRAILING_URL_PUNCTUATION = /(?<![.,;:!?])[.,;:!?]+$/;
 const ARCHIVE_URL_WITH_SUFFIX_PATTERN =
   /^(https?:\/\/[^/\s<>()]+\/archives\/[A-Z0-9]+\/p\d{16})([A-Z][^\s<>()]*)$/;
 const IDENTIFIER_UNDERSCORE_PATTERN = /[A-Za-z0-9]_[A-Za-z0-9]/;
@@ -305,7 +308,7 @@ export const parseInlineRich = (markdown: string): InlineNode[] => {
     // Detect bare URLs before emphasis parsing so `_` inside a URL is not treated
     // as `_em_` (which leaked stray underscores / italics) and so the URL renders
     // in the link color like the paint-preview path. Only `http(s)://...` matches.
-    if (c === 'h') {
+    if (s.startsWith('http', i)) {
       const urlMatch = BARE_URL_AT_START.exec(s.slice(i));
       if (urlMatch) {
         const { url, suffix, trailing } = splitBareUrlCandidate(urlMatch[0]);

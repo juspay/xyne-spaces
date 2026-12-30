@@ -51,6 +51,22 @@ describe('flowPrUtils', () => {
     assert.ok(!viewModel.url?.endsWith('\\'));
   });
 
+  it('names the real site when the link does not go to the provider', () => {
+    const labelFor = (provider: string, url: string): string | undefined =>
+      createPrCardViewModel({
+        type: 'pr',
+        props: { status: 'created', title: 'fix', provider, url },
+      })?.openProviderLabel;
+
+    assert.equal(labelFor('github', 'https://github.com/a/b/pull/1'), 'Open in GitHub');
+    assert.equal(labelFor('github', 'https://github.com@evil.test/a'), 'Open evil.test');
+    assert.equal(labelFor('github', 'https://github.com.evil.test/a'), 'Open github.com.evil.test');
+    assert.equal(labelFor('bitbucket', 'https://git.acme.test/pr/1'), 'Open git.acme.test');
+    assert.equal(labelFor('other', 'https://evil.test/a'), 'Open evil.test');
+    assert.equal(labelFor('github', 'not a link'), 'Open pull request');
+    assert.equal(labelFor('github', 'javascript:alert(1)'), 'Open pull request');
+  });
+
   it('keeps already-clean PR urls untouched', () => {
     const viewModel = createPrCardViewModel(samplePr);
     assert.equal(viewModel?.url, 'https://github.com/juspay/xyne-spaces-private/pull/257');

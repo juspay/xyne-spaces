@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import * as WebBrowser from 'expo-web-browser';
 import { Pencil } from 'lucide-react-native';
@@ -30,6 +30,19 @@ import { SubagentBrowseRow, type SubagentListEntry } from './flow-agent-subagent
 import type { DraftAgentEditor } from './utils/useDraftAgentEditor';
 import type { AgentPreviewPanel } from './flow-agent-preview-parts';
 import { DetailCard, EmptyLine, ListCard, Row, Section } from './flow-agent-preview-parts';
+
+// The sender picks both the link and its name, so show the real site before opening it.
+const confirmConnect = (authUrl: string): void => {
+  Alert.alert('Open this site?', new URL(authUrl).host, [
+    { text: 'Cancel', style: 'cancel' },
+    {
+      text: 'Open',
+      onPress: (): void => {
+        void WebBrowser.openBrowserAsync(authUrl).catch(() => {});
+      },
+    },
+  ]);
+};
 
 type AgentPreviewMainProps = {
   viewModel: AgentCardViewModel;
@@ -133,9 +146,7 @@ export const AgentPreviewMain = ({
             <Pressable
               key={link.serverType}
               accessibilityRole='link'
-              onPress={() => {
-                void WebBrowser.openBrowserAsync(link.authUrl).catch(() => {});
-              }}
+              onPress={() => confirmConnect(link.authUrl)}
             >
               <Text className='text-xs font-semibold text-foreground underline'>
                 Connect {link.displayName}

@@ -6,7 +6,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
-import { createChartViewModel } from '@/src/utils/flowChartUtils';
+import { createChartViewModel, type ChartViewModel } from '@/src/utils/flowChartUtils';
 
 import { useConversationComposer } from './conversation-composer-context';
 import { FlowCardBody } from './flow-card';
@@ -14,6 +14,19 @@ import { FlowChartBody } from './flow-chart-body';
 
 const CHART_HEIGHT_PX = 220;
 const CHART_PREVIEW_HEIGHT_PX = 420;
+/** The most points the server allows in a card; drawing thousands freezes the app. */
+const MAX_CHART_POINTS = 200;
+
+const limitChart = (chart: ChartViewModel): { viewModel: ChartViewModel; total: number } =>
+  chart.kind === 'line' || chart.kind === 'area'
+    ? {
+        viewModel: { ...chart, series: chart.series.slice(0, MAX_CHART_POINTS) },
+        total: chart.series.length,
+      }
+    : {
+        viewModel: { ...chart, points: chart.points.slice(0, MAX_CHART_POINTS) },
+        total: chart.points.length,
+      };
 
 type FlowChartMessageProps = {
   component: FlowComponentLike;
@@ -33,8 +46,9 @@ const FlowChartMessageComponent = ({
   const cardColor = useCSSVariable('--color-chat-card') as string;
   const [expanded, setExpanded] = useState(false);
 
-  const viewModel = createChartViewModel(component);
-  if (!viewModel) return null;
+  const chart = createChartViewModel(component);
+  if (!chart) return null;
+  const { viewModel, total } = limitChart(chart);
 
   const expandTitle = viewModel.caption ?? 'Chart';
 
@@ -92,6 +106,11 @@ const FlowChartMessageComponent = ({
             borderColor={borderColor}
             cardColor={cardColor}
           />
+          {total > MAX_CHART_POINTS ? (
+            <Text className='px-1.5 pt-2 text-xs text-muted-text'>
+              Showing the first {MAX_CHART_POINTS} of {total} points
+            </Text>
+          ) : null}
         </View>
 
         {viewModel.caption ? (

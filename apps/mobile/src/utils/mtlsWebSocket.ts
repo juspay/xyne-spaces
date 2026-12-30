@@ -442,16 +442,19 @@ export function installMtlsWebSocketInterceptor(): void {
   if (
     interceptorInstalled ||
     (Platform.OS !== 'android' && Platform.OS !== 'ios') ||
-    !MtlsSocketModule ||
     typeof ORIGINAL_WEBSOCKET !== 'function'
   ) {
     return;
   }
 
-  const emitter = new NativeEventEmitter(NativeModules['MtlsSocketModule']);
-  nativeEventSubscription = emitter.addListener(EVENT_NAME, payload => {
-    NativeMtlsWebSocketRegistry.dispatch(payload as NativeSocketEvent);
-  });
+  // Without the native module the interceptor still goes in, so a socket to our own servers
+  // fails instead of connecting without the device certificate.
+  if (MtlsSocketModule) {
+    const emitter = new NativeEventEmitter(NativeModules['MtlsSocketModule']);
+    nativeEventSubscription = emitter.addListener(EVENT_NAME, payload => {
+      NativeMtlsWebSocketRegistry.dispatch(payload as NativeSocketEvent);
+    });
+  }
   if (Platform.OS === 'ios') {
     appStateSubscription = AppState.addEventListener('change', handleMtlsSocketAppStateChange);
   }

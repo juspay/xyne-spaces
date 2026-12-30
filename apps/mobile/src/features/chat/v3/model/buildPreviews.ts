@@ -29,9 +29,7 @@ const parentSegments = (markdown: string): PreviewSegment[] => {
 
 export const buildParentPreview = (input: ConversationInput): ParentPreview | null => {
   if (!input.parentConversationId || !input.parentMarkdown) return null;
-  const markdown = input.parentMarkdown.includes('<')
-    ? htmlToMD(input.parentMarkdown)
-    : input.parentMarkdown;
+  const markdown = htmlToMD(input.parentMarkdown);
   const segments = parentSegments(markdown);
   return {
     conversationId: input.parentConversationId,

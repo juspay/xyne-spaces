@@ -13,12 +13,14 @@ import { useCSSVariable } from 'uniwind';
 
 import { OPACITY, cssVar } from '@/src/design-system';
 
+import { formatFileSize } from '@/src/components/chat/message/message-attachments.utils';
 import { formatAttachmentDuration } from '@/src/features/chat/v2/components/conversation-composer/attachment-layout';
 import {
   invalidateMediaPreview,
   useMediaPreviewUri,
 } from '@/src/features/chat/v2/media/mediaPreviewCache';
-import { useMtlsImage } from '@/src/hooks/useMtlsImage';
+import { isLargeImage } from '@/src/hooks/attachmentCachePolicy';
+import { useListImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { withAlpha } from '@/src/utils/color';
 
@@ -42,6 +44,7 @@ export type PhotoGridItem = {
   id: string;
   kind: 'image' | 'video';
   metadata: unknown;
+  size: number;
 };
 
 type PhotoGridProps = {
@@ -175,18 +178,26 @@ const PhotoGridCell = memo(function PhotoGridCell({
     [backdrop],
   );
   const isVideo = item.kind === 'video';
-  const { uri: imageUri, error: imageError } = useMtlsImage(isVideo ? undefined : item.id, {
-    enabled: hydrate,
-  });
+  const {
+    uri: imageUri,
+    error: imageError,
+    isWaiting,
+    load,
+  } = useListImage(isVideo ? undefined : item.id, item.size, hydrate);
   const { uri: posterUri, error: posterError } = useMtlsThumbnail(isVideo ? item.id : undefined, {
     enabled: hydrate,
   });
-  const previewUri = useMediaPreviewUri(item.id, item.kind);
+  const previewUri = useMediaPreviewUri(item.id, item.kind, isVideo || !isLargeImage(item.size));
   const { durationSeconds, thumbUri } = mediaMetadata(item.metadata);
   const uri = (isVideo ? posterUri : imageUri) ?? previewUri ?? thumbUri;
   const hasFailed = !uri && !!(isVideo ? posterError : imageError);
 
-  const handlePress = useCallback((): void => onOpen(item.id), [item.id, onOpen]);
+  const waitingSize = isWaiting && !uri ? formatFileSize(item.size) : null;
+
+  const handlePress = useCallback((): void => {
+    load();
+    onOpen(item.id);
+  }, [item.id, load, onOpen]);
   const handleError = useCallback((): void => {
     if (previewUri && uri === previewUri) invalidateMediaPreview(item.id, item.kind, previewUri);
   }, [item.id, item.kind, previewUri, uri]);
@@ -208,6 +219,7 @@ const PhotoGridCell = memo(function PhotoGridCell({
   const label =
     (total > 1 ? `Open ${noun} ${position} of ${total}` : `Open ${noun}`) +
     (length ? `, ${length}` : '') +
+    (waitingSize ? `, ${waitingSize}` : '') +
     (overflowCount > 0 ? `, and ${overflowCount} more` : '');
 
   return (
@@ -228,13 +240,18 @@ const PhotoGridCell = memo(function PhotoGridCell({
           recyclingKey={item.id}
           onError={handleError}
         />
-      ) : hasFailed ? (
+      ) : hasFailed || waitingSize ? (
         <View style={styles.centre}>
           {isVideo ? (
             <Video size={PHOTO_PLACEHOLDER_ICON_SIZE} color={muted} strokeWidth={1.5} />
           ) : (
             <ImageIcon size={PHOTO_PLACEHOLDER_ICON_SIZE} color={muted} strokeWidth={1.5} />
           )}
+          {waitingSize ? (
+            <Text className='text-body-xs' style={{ color: muted }}>
+              {waitingSize}
+            </Text>
+          ) : null}
         </View>
       ) : null}
       <View pointerEvents='none' className='border-spaces-foreground' style={styles.edge} />

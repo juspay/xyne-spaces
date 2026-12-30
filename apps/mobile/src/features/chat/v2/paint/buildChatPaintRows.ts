@@ -24,6 +24,7 @@ import {
   getParentMessagePreviewMarkdown,
   stripMarkdownForPreview,
 } from '@/src/features/chat/v2/components/conversation-composer/utils/htmlToMD';
+import { mentionedDirectoryNames } from '@/src/utils/mentionNames';
 import {
   MENTION_BROADCAST_SCHEME,
   MENTION_USER_SCHEME,
@@ -82,7 +83,7 @@ import {
   SPECIAL_SYSTEM_ROW_ESTIMATED_HEIGHT,
   estimateChatPaintRowHeight,
 } from './chatPaintSizing';
-import { decodeBasicEntities, replaceUntilStable } from '@/src/utils/htmlText';
+import { decodeBasicEntities, HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
 import { parseInitialMessageMdCached } from './initialMessageCache';
 
 type BuildChatPaintRowsArgs = {
@@ -219,6 +220,8 @@ export const computeConversationPaintSignature = (
     hashString(conversation.replies_md),
     hashString(conversation.parent_message_md),
     linkPreviewMdHash,
+    hashString(mentionedDirectoryNames(conversation.initial_message_md)),
+    hashString(mentionedDirectoryNames(conversation.parent_message_md)),
     getAttachmentSignature(conversation),
   ].join('~');
 };
@@ -227,7 +230,7 @@ const collapseHorizontalWhitespace = (value: string): string => value.replace(/[
 
 const stripToPlainText = (value: string): string =>
   collapseHorizontalWhitespace(
-    decodeBasicEntities(replaceUntilStable(value.replace(/<br\s*\/?>/gi, '\n'), /<[^>]*>/g, ' ')),
+    decodeBasicEntities(stripHtmlTags(value.replace(/<br\s*\/?>/gi, '\n'), HTML_TAG_OR_EMPTY, ' ')),
   ).trim();
 
 const stripInlineMarkdownFormatting = (value: string): string => stripMarkdownForPreview(value);
@@ -235,15 +238,16 @@ const stripInlineMarkdownFormatting = (value: string): string => stripMarkdownFo
 const inlinePlainText = (value: string): string =>
   collapseHorizontalWhitespace(
     stripInlineMarkdownFormatting(
-      value
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<[^>]*>/g, ' ')
-        .replace(/&nbsp;/gi, ' '),
+      stripHtmlTags(value.replace(/<br\s*\/?>/gi, '\n'), HTML_TAG_OR_EMPTY, ' ').replace(
+        /&nbsp;/gi,
+        ' ',
+      ),
     ),
   );
 
 const BARE_URL_PATTERN = /https?:\/\/[^\s<>()]+/g;
-const URL_TRAILING_PUNCTUATION_PATTERN = /[.,!?;:]+$/;
+// The lookbehind starts each run once; without it a long run is read again from every mark.
+const URL_TRAILING_PUNCTUATION_PATTERN = /(?<![.,!?;:])[.,!?;:]+$/;
 const ARCHIVE_URL_WITH_SUFFIX_PATTERN =
   /^(https?:\/\/[^/\s<>()]+\/archives\/[A-Z0-9]+\/p\d{16})([A-Z][^\s<>()]*)$/;
 

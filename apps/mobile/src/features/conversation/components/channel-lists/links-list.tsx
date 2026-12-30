@@ -32,7 +32,7 @@ function hostOf(url: string): string {
 
 /**
  * The conversation's links, newest first, in cards by month.
- * Each is its letter or icon, its title, what it says about itself, and the
+ * Each is its letter, its title, what it says about itself, and the
  * address to tap.
  */
 export function LinksList({ channelId }: ListPageProps): ReactElement {
@@ -78,7 +78,7 @@ const LinkLine = memo(function LinkLine({
         : 'Shared with you';
   return (
     <ListLine
-      leading={<LetterTile text={title} imageUri={link.favicon} recyclingKey={link.id} />}
+      leading={<LetterTile text={title} />}
       title={title}
       strong
       alignTop

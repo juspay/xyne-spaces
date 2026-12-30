@@ -434,7 +434,7 @@ serviceName:="xynespaces-native" AND event:="zero_query_complete" AND skewed:fal
 Import either JSON from [`grafana/`](./grafana/) via **Dashboards → New →
 Import**. Pick the same VictoriaMetrics datasource used for
 `zero_query_latency_milliseconds_count`. The journeys dashboard also asks for
-VictoriaLogs (emails are not metric attributes).
+VictoriaLogs (user ids are not metric attributes).
 
 | File                                                                               | Title                             | Contents                                                             |
 | ---------------------------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------- |

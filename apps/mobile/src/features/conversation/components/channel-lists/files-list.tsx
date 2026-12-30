@@ -16,7 +16,7 @@ import {
   white,
 } from '@/src/design-system';
 import { withAlpha } from '@/src/utils/color';
-import { useMtlsImage } from '@/src/hooks/useMtlsImage';
+import { useListImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { useQuery } from '@/src/hooks/useQuery';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
@@ -210,7 +210,7 @@ function Picture({ uri, id }: { uri: string; id: string }): ReactElement {
 }
 
 function ImageThumb({ file }: { file: Attachment }): ReactElement {
-  const { uri } = useMtlsImage(file.id);
+  const { uri } = useListImage(file.id, file.size);
   return uri ? <Picture uri={uri} id={file.id} /> : <TypeTile file={file} />;
 }
 

@@ -12,6 +12,7 @@ import { createPrCardViewModel } from '@/src/utils/flowPrUtils';
 import { createUserQuestionViewModel } from '@/src/utils/flowUserQuestionUtils';
 import { showMessageToast } from '@/src/utils/toast';
 import {
+  labelFlowMentions,
   type FlowComponentLike,
   type FlowDefinitionLike,
   type FlowTextNormalizationOptions,
@@ -116,7 +117,9 @@ export const renderFlowSpecializedComponent = (
           component={component}
           containerStyle={inheritedContainerStyle}
           recyclingKey={`${model.conversationId}:${componentKey}`}
-          renderMarkdown={(markdown, childKey) => renderMarkdown(markdown, childKey)}
+          renderMarkdown={(markdown, childKey) =>
+            renderMarkdown(labelFlowMentions(markdown, normalizationOptions), childKey)
+          }
         />
       </View>
     ) : null;
@@ -154,6 +157,7 @@ export const renderFlowSpecializedComponent = (
   if (componentType === 'agent') {
     const viewModel = createAgentCardViewModel(component, activeFlow, context.normalizeText, {
       currentUserId: model.viewerId,
+      canPressButtons: context.canPressButtons,
     });
     if (!viewModel) return null;
     const buttons = viewModel.showActions

@@ -22,6 +22,7 @@ import {
   userQuestionComponentToMarkdown,
   userQuestionFlowToMarkdown,
 } from './flowUserQuestionUtils';
+import { labelUserMentions } from './mentionHtmlToMarkdown';
 import { normalizeMarkdownListIndentation } from './markdownListNormalization';
 import { sanitizeFlowUrl } from './flowUrlUtils';
 import {
@@ -153,6 +154,20 @@ const isFlowDefinitionLike = (value: unknown): value is FlowDefinitionLike =>
   (value['state'] === undefined ||
     (isRecord(value['state']) &&
       (value['state']['values'] === undefined || isRecord(value['state']['values']))));
+
+const MAX_FLOW_DEPTH = 100;
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+const isTooDeep = (value: unknown, depth = 0): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  (depth > MAX_FLOW_DEPTH || Object.values(value).some(child => isTooDeep(child, depth + 1)));
+
+/** Removes what is valid JSON but throws once a card turns it into text or a link. */
+const toSafeFlowValue = (key: string, value: unknown): unknown => {
+  if (key === 'toString') return undefined;
+  return typeof value === 'string' ? value.replace(LONE_SURROGATE, '\ufffd') : value;
+};
 
 const getMapValue = <T>(
   map: ReadonlyMap<string, T> | Record<string, T> | undefined,
@@ -378,16 +393,23 @@ export const replaceEmojiShortcodesWithMarkdown = (
   return normalizeOutsideCode(text, value => normalizeEmojiShortcodes(value, options));
 };
 
+/** Labels each user mention with that person's own name, not the one the card has. */
+export const labelFlowMentions = (
+  markdown: string,
+  options: FlowTextNormalizationOptions,
+): string => labelUserMentions(markdown, id => getMapValue(options.userNames, id));
+
 export const normalizeFlowTextToMarkdown = (
   text: string,
   options: FlowTextNormalizationOptions = {},
 ): string => {
   if (!text) return '';
-  return normalizeOutsideCode(text, value => {
+  const markdown = normalizeOutsideCode(text, value => {
     const links = convertAngleLinksToMarkdown(value);
     const mentions = normalizeMentionTokens(links, options);
     return normalizeEmojiShortcodes(normalizeMessageFormatting(mentions), options);
   });
+  return labelFlowMentions(markdown, options);
 };
 
 const getPlanTodoMarkdown = (
@@ -680,11 +702,15 @@ export const flowDefinitionToMarkdown = (
   }
 
   if (isUserQuestionFlow(definition)) {
-    return normalizeMarkdownListIndentation(userQuestionFlowToMarkdown(definition, options));
+    return normalizeMarkdownListIndentation(
+      labelFlowMentions(userQuestionFlowToMarkdown(definition, options), options),
+    );
   }
 
   if (isMcpSuggestFlow(definition)) {
-    return normalizeMarkdownListIndentation(mcpSuggestFlowToMarkdown(definition, options));
+    return normalizeMarkdownListIndentation(
+      labelFlowMentions(mcpSuggestFlowToMarkdown(definition, options), options),
+    );
   }
 
   return normalizeMarkdownListIndentation(
@@ -692,7 +718,7 @@ export const flowDefinitionToMarkdown = (
       typeof definition.title === 'string'
         ? normalizeFlowTextToMarkdown(definition.title, options)
         : '',
-      flowComponentsToMarkdown(definition.components, options),
+      labelFlowMentions(flowComponentsToMarkdown(definition.components, options), options),
     ]
       .filter(Boolean)
       .join('\n\n'),
@@ -707,8 +733,9 @@ export const flowComponentTextToMarkdown = (
 const parseFlowDefinition = (escaped: string): FlowDefinitionLike | null => {
   if (!escaped) return null;
   try {
-    const parsed: unknown = JSON.parse(decodeEntitySet(escaped, FLOW_JSON_ENTITIES));
-    return isFlowDefinitionLike(parsed) ? parsed : null;
+    const json = decodeEntitySet(escaped, FLOW_JSON_ENTITIES);
+    const parsed: unknown = JSON.parse(json, toSafeFlowValue);
+    return !isTooDeep(parsed) && isFlowDefinitionLike(parsed) ? parsed : null;
   } catch {
     return null;
   }

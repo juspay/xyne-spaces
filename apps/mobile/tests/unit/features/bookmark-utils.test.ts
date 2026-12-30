@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { BookmarkEntityType, ChannelScopeType, type Bookmark } from '@xyne/shared';
 import {
+  bookmarkPreview,
   readReminderRecord,
   getCompletionTimestamp,
   isMessageBookmark,
@@ -327,5 +328,31 @@ describe('resolveBookmarkChatOpenTarget', () => {
 
     assert.equal(target?.threadId, 'thread-1');
     assert.equal(target?.createdAt, 50);
+  });
+});
+
+describe('bookmarkPreview', () => {
+  const message = {
+    messageId: 'msg-1',
+    conversationId: 'conversation-1',
+    senderId: 'user-2',
+    content: '<p>Now</p>',
+    createdAt: 1_000,
+    hasAttachment: false,
+    isDeleted: false,
+  };
+
+  it('hides the reminder copy once the message is deleted or cannot be read', () => {
+    assert.equal(
+      bookmarkPreview({ ...message, isDeleted: true }, true, 'Secret'),
+      'Message deleted',
+    );
+    assert.equal(bookmarkPreview(undefined, true, 'Secret'), 'Message unavailable');
+  });
+
+  it('shows the reminder copy only while the message loads', () => {
+    assert.equal(bookmarkPreview(undefined, false, 'Copy'), 'Copy');
+    assert.equal(bookmarkPreview(message, true, 'Message unavailable'), 'Now');
+    assert.equal(bookmarkPreview(message, true, undefined), 'Now');
   });
 });
