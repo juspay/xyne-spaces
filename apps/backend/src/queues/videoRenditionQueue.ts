@@ -5,12 +5,17 @@ import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { storageService } from '@/services/storage';
 import { generateVideoRendition } from '@/services/videoRenditionService';
+import { currentWorkspaceId } from '@/database/tenant/context';
 
 const QUEUE_NAME = 'video-renditions';
 const JOB_NAME = 'generate-video-rendition';
 
 export type VideoRenditionJob = {
   storagePath: string;
+  /** The attachment whose file it is: the record the job is for (queues/registry.ts). */
+  attachmentId: string;
+  /** The workspace the file was uploaded in; the queuing context's when the caller does not name one. */
+  workspaceId?: string;
 };
 
 /**
@@ -84,7 +89,8 @@ class VideoRenditionQueue {
     try {
       if (!this.isInitialized) await this.initialize();
       if (!this.queue) return false;
-      const queued = await this.queue.add(JOB_NAME, job, {
+      const workspaceId = job.workspaceId ?? currentWorkspaceId() ?? undefined;
+      const queued = await this.queue.add(JOB_NAME, { ...job, workspaceId }, {
         jobId: renditionJobId(job.storagePath),
       });
       if (

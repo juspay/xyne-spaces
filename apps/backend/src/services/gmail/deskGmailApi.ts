@@ -14,6 +14,7 @@ import { answerFact, gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/servi
 export { answerItems } from '@/services/callAi/gatewayLlm';
 import { refreshGoogleAccessToken } from '@/services/googleOAuth';
 import { ExternalSourceRepository, sealedOAuthTokenColumns } from '@/database/repositories/externalSourceRepository';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { logger } from '@/utils/logger';
 
 const TAG = '[DeskGmailApi]';
@@ -85,10 +86,15 @@ async function errorOf(call: GmailCall, response: ExternalResponse): Promise<Gma
   return new GmailApiError(call.operation, response.status, answerFact(facts, 'error.status', 'externalId'), reasons);
 }
 
+/** Runs `fn` with the mailbox's source as the record its calls are for, once the source is stored. */
+function forMailbox<T>(mailbox: DeskGmailMailbox, fn: () => Promise<T>): Promise<T> {
+  return mailbox.sourceId ? runWithScopeParent({ kind: 'source', id: mailbox.sourceId }, fn) : fn();
+}
+
 async function send(mailbox: DeskGmailMailbox, call: GmailCall, accessToken: UnreadableString): Promise<ExternalResponse> {
   const url = urlOf(call);
   const method = call.method ?? 'GET';
-  return sendExternal({
+  return forMailbox(mailbox, () => sendExternal({
     direct: { url, method, headers: { Authorization: unreadableText`Bearer ${accessToken}` } },
     // A GET sends none; the seal takes JSON (as googleMeetApi).
     body: call.body ?? {},
@@ -97,13 +103,14 @@ async function send(mailbox: DeskGmailMailbox, call: GmailCall, accessToken: Unr
     workspaceId: mailbox.workspaceId,
     timeoutMs: GMAIL_TIMEOUT_MS,
     operation: `gmail.${call.operation}`,
-  });
+  }));
 }
 
 /** A new access token for the mailbox, through the gateway, stored sealed when the source exists. */
 async function refreshed(mailbox: DeskGmailMailbox): Promise<UnreadableString> {
   if (!mailbox.refreshToken) throw new GmailApiError('token refresh', 401, 'NO_REFRESH_TOKEN');
-  const tokens = await refreshGoogleAccessToken(mailbox.refreshToken, mailbox.workspaceId);
+  const refreshToken = mailbox.refreshToken;
+  const tokens = await forMailbox(mailbox, () => refreshGoogleAccessToken(refreshToken, mailbox.workspaceId));
   if (!tokens.accessToken) throw new GmailApiError('token refresh', 401, 'NO_ACCESS_TOKEN');
   mailbox.accessToken = tokens.accessToken;
   if (tokens.refreshToken) mailbox.refreshToken = tokens.refreshToken;

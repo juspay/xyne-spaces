@@ -64,11 +64,12 @@ import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { ContractError, controller, file, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 
-/** What the call routes read from the request: the raw body, the caller, and the session token. */
+/** What the call routes read from the request: the raw body, the caller, and whether it has a session access token. */
 export type CallRequestInput = {
   body: Record<string, any>;
   user: AuthenticatedUser | undefined;
-  authToken: string | undefined;
+  /** The request carries the user's access token (x-scope-token): a service-issued key can be encrypted to their login. */
+  signedIn: boolean;
 };
 
 /**
@@ -396,7 +397,7 @@ export class CallController {
         const headlessEncryption = await callEncryptionService.credentialsForState(
           { externalId: callExternalId, workspaceId: input.user!.workspaceId! },
           headlessE2ee,
-          input.authToken,
+          input.signedIn,
         );
         if (headlessEncryption) setHeader('Cache-Control', 'no-store');
         return {
@@ -557,7 +558,7 @@ export class CallController {
           });
 
           // Return credentials for existing call
-          const existingEncryption = await callEncryptionService.credentialsForJoin(existingCall, pinCallEncryptionKeyVersion, input.authToken);
+          const existingEncryption = await callEncryptionService.credentialsForJoin(existingCall, pinCallEncryptionKeyVersion, input.signedIn);
           if (existingEncryption) setHeader('Cache-Control', 'no-store');
           return {
               success: true,
@@ -769,7 +770,7 @@ export class CallController {
       const newCallEncryption = await callEncryptionService.credentialsForState(
         { externalId: callExternalId, workspaceId: callWorkspaceId },
         e2eeState,
-        input.authToken,
+        input.signedIn,
       );
       if (newCallEncryption) setHeader('Cache-Control', 'no-store');
       return {
@@ -1037,7 +1038,7 @@ export class CallController {
       });
 
       // Return credentials - participant record will be handled by webhook
-      const encryption = await callEncryptionService.credentialsForJoin(call, pinCallEncryptionKeyVersion, input.authToken);
+      const encryption = await callEncryptionService.credentialsForJoin(call, pinCallEncryptionKeyVersion, input.signedIn);
       if (encryption) setHeader('Cache-Control', 'no-store');
       return {
           success: true,

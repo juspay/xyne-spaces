@@ -10,7 +10,7 @@ import { Context, schema, setConnectQueryEnabledCanvas, getConnectQueryEnabledCa
 import { AuthData, createMutators } from './mutators';
 import { queries } from './queries';
 import { scopeQueryToTenant } from './tenant-scope';
-import jwt from 'jsonwebtoken';
+import { jwtService } from '@/services/jwtService';
 import { logger } from '@/utils/logger';
 import { getConnectAclMode, getConnectQueryMode, getZeroMutationLatency, getZeroMutationOperations, getZeroQueryLatency, getZeroQueryOperations } from '@/services/otel';
 import {
@@ -108,23 +108,14 @@ export async function extractAuthDataFromJWT(encodedJWT?: string): Promise<AuthD
   }
 
   try {
-    const secret = config.jwt.secret;
-    if (!secret) {
-      throw new Error('JWT_SECRET environment variable is required');
-    }
-
-    const decoded = jwt.verify(encodedJWT, secret, {
-      algorithms: ['HS256'],
-      issuer: 'xyne',
-      audience: 'xyne-user',
-    }) as AuthData & { iat?: number };
-
-    const forceLogoutBefore = config.jwt.forceLogoutBefore;
-    if (forceLogoutBefore && decoded.iat && decoded.iat < forceLogoutBefore) {
-      logger.warn('JWT rejected: issued before force logout timestamp', {
-        iat: decoded.iat,
-        forceLogoutBefore,
-      });
+    // The session's access token: EdDSA, signed with the access-token key. jwtService.verifyToken also takes
+    // an HS256 one from before the switch until those have expired (see JwtService.verifyLegacy), and refuses
+    // a token issued before FORCE_LOGOUT_BEFORE.
+    let decoded: AuthData & { iat?: number };
+    try {
+      decoded = jwtService.verifyToken(encodedJWT) as unknown as AuthData & { iat?: number };
+    } catch (error) {
+      logger.warn('JWT rejected', { error: error instanceof Error ? error.message : String(error) });
       return undefined;
     }
 
