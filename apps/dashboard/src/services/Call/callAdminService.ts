@@ -96,8 +96,9 @@ const PAGE_SIZE = 50;
 export async function listAdminCalls(
   filters: CallAdminCallFilters,
 ): Promise<CallAdminPage<CallAdminCallRow>> {
-  const response = await apiInstance.get<CallAdminPage<CallAdminCallRow>>('/calls/admin/calls', {
-    params: { limit: PAGE_SIZE, ...filters },
+  const response = await apiInstance.post<CallAdminPage<CallAdminCallRow>>('/calls/admin/calls', {
+    limit: PAGE_SIZE,
+    ...filters,
   });
   return response.data;
 }
@@ -105,9 +106,13 @@ export async function listAdminCalls(
 export async function listAdminSeries(
   filters: CallAdminSeriesFilters,
 ): Promise<CallAdminPage<CallAdminSeriesRow>> {
-  const response = await apiInstance.get<CallAdminPage<CallAdminSeriesRow>>('/calls/admin/series', {
-    params: { limit: PAGE_SIZE, ...filters },
-  });
+  const response = await apiInstance.post<CallAdminPage<CallAdminSeriesRow>>(
+    '/calls/admin/series',
+    {
+      limit: PAGE_SIZE,
+      ...filters,
+    },
+  );
   return response.data;
 }
 

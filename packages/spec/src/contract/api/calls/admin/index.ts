@@ -37,8 +37,8 @@ const seriesRow = z.object({
   allowedActions: z.array(z.string()),
 });
 
-// The handlers parse the query and body themselves (their 400 is `{ success: false, error }`),
-// so these only name the fields.
+// The handlers parse the body themselves (their 400 is `{ success: false, error }`),
+// so these only name the fields. The lists are POSTs to keep `search` out of the URL.
 const listPaging = {
   scope: z.unknown().optional(),
   limit: z.unknown().optional(),
@@ -53,9 +53,9 @@ const ok = z.object({ success: z.literal(true) });
 /** `/calls/admin`: the calls admin panel. Key order is the mount order. */
 export const callsAdmin = route('/admin', {
   listCalls: {
-    method: 'GET',
+    method: 'POST',
     path: '/calls',
-    query: z.object({
+    body: z.object({
       ...listPaging,
       type: z.unknown().optional(),
       summaryStatus: z.unknown().optional(),
@@ -64,9 +64,9 @@ export const callsAdmin = route('/admin', {
     response: z.object({ success: z.literal(true), rows: z.array(callRow), nextCursor: z.string().nullable() }),
   },
   listSeries: {
-    method: 'GET',
+    method: 'POST',
     path: '/series',
-    query: z.object(listPaging),
+    body: z.object(listPaging),
     response: z.object({ success: z.literal(true), rows: z.array(seriesRow), nextCursor: z.string().nullable() }),
   },
   cancelSeries: {
