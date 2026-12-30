@@ -1,4 +1,3 @@
-import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync } from 'expo-crypto';
 import { apiGet, apiPost, isMtlsRequestError } from './apiClient';
 import {
   setSessionEndedHandler,
@@ -257,23 +256,6 @@ interface PasswordActionResponse {
   message?: string;
   error?: string;
 }
-
-/** `POST /v2/auth/email/register` — the code is emailed, never returned in the body. */
-interface EmailRegisterResponse {
-  success: boolean;
-  email?: string;
-  message?: string;
-  error?: string;
-}
-
-/**
- * `POST /v2/auth/email/verify`.
- *
- * Shares the shape of `EmailLoginResponse` because the backend deliberately returns the same
- * payload as the OAuth callback — an empty `workspaces` array when a `workspaceId` was supplied,
- * so the client falls through to the join flow.
- */
-type EmailVerifyResponse = EmailLoginResponse;
 
 interface WorkspaceCompletionResponse {
   success: boolean;
@@ -848,138 +830,6 @@ export async function authenticateWithEmail(
     profile,
     ...(userExistsButRemoved ? { userExistsButRemoved } : {}),
   };
-}
-
-/**
- * Client-side password digest for registration.
- *
- * `POST /v2/auth/email/register` requires `hashedPassword` and rejects anything that is not a
- * lowercase SHA-256 hex string (`isClientPasswordHash` in the backend's `passwordUtils.ts`).
- * This mirrors the dashboard's `hashPasswordForAuth` exactly so both clients produce the same
- * credential for the same password.
- *
- * Note the asymmetry: only *register* takes a hash. `email/login` and `email/reset-password`
- * take the plaintext password and hash it server-side — do not pass this value to those.
- */
-async function hashPasswordForAuth(password: string): Promise<string> {
-  return (
-    await digestStringAsync(CryptoDigestAlgorithm.SHA256, password, {
-      encoding: CryptoEncoding.HEX,
-    })
-  ).toLowerCase();
-}
-
-/**
- * Starts email registration: emails a 6-digit code and stores the pending credential server-side.
- *
- * The backend answers 200 with the same generic message whether or not the address is already
- * registered, so this deliberately cannot be used to probe for existing accounts. Completion
- * happens in `verifyEmailRegistration`.
- *
- * `workspaceId` scopes the registration to a community; when supplied, `verify` returns an empty
- * `workspaces` array so the caller falls through to the join flow.
- *
- * Rate-limited server-side to one request per email per 60s (429).
- */
-export async function registerWithEmail(input: {
-  email: string;
-  password: string;
-  name: string;
-  workspaceId?: string;
-}): Promise<string> {
-  const email = input.email.trim().toLowerCase();
-  const name = input.name.trim();
-
-  if (!email || !input.password || !name) {
-    throw new Error('Name, email, and password are required');
-  }
-
-  const { data } = await postAuthJson<EmailRegisterResponse>('/v2/auth/email/register', {
-    email,
-    name,
-    hashedPassword: await hashPasswordForAuth(input.password),
-    ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-  });
-
-  if (!data.success) {
-    throw new ServerWordedError(data.message || data.error || 'Registration failed');
-  }
-
-  return data.message || 'Enter the verification code we sent to your email.';
-}
-
-/** Re-sends the registration code. Subject to the same 60s server-side rate limit (429). */
-export async function resendRegistrationCode(email: string): Promise<string> {
-  const normalizedEmail = email.trim().toLowerCase();
-  if (!normalizedEmail) {
-    throw new Error('Email is required');
-  }
-
-  const { data } = await postAuthJson<PasswordActionResponse>('/v2/auth/email/resend-code', {
-    email: normalizedEmail,
-  });
-
-  return data.message || 'A new verification code has been sent.';
-}
-
-/**
- * Completes registration with the emailed code.
- *
- * On success the backend sets the `xyne_pending_auth` pending-auth cookie — the same cookie the
- * OAuth callback issues — which is what lets `joinCommunityWorkspace()` authenticate immediately
- * afterwards without a separate sign-in. That cookie is short-lived (10 minutes, single-use), so
- * the caller should complete the join promptly.
- *
- * The response mirrors the OAuth callback, so it is resolved through the shared
- * `resolveMobileAuthExchangeResult` and can be handed straight to `applyAuthenticationResult`.
- */
-export async function verifyEmailRegistration(input: {
-  email: string;
-  code: string;
-}): Promise<EmailAuthResult> {
-  const email = input.email.trim().toLowerCase();
-  const code = input.code.trim();
-
-  if (!email || !code) {
-    throw new Error('Email and verification code are required');
-  }
-
-  const { data, headers } = await postAuthJson<EmailVerifyResponse>('/v2/auth/email/verify', {
-    email,
-    code,
-  });
-
-  if (!data.success) {
-    throw new ServerWordedError(data.message || data.error || 'Verification failed');
-  }
-
-  await injectCookiesFromResponse(API_ORIGIN, headers);
-
-  return resolveMobileAuthExchangeResult(
-    {
-      success: data.success,
-      ...(data.user ? { user: data.user } : {}),
-      ...(data.workspaces ? { workspaces: data.workspaces } : {}),
-      ...(data.userExistsButRemoved !== undefined
-        ? { userExistsButRemoved: data.userExistsButRemoved }
-        : {}),
-      // Registration verification is the one email endpoint that reports a domain conflict — the
-      // backend runs the same org-domain check the OAuth callback does when no workspaceId was sent.
-      ...(data.domainConflictError ? { domainConflictError: data.domainConflictError } : {}),
-      ...(data.publicEmailDomainError
-        ? { publicEmailDomainError: data.publicEmailDomainError }
-        : {}),
-      ...(data.enterpriseJoinOrgName ? { enterpriseJoinOrgName: data.enterpriseJoinOrgName } : {}),
-      ...(data.enterpriseJoinWorkspaces
-        ? { enterpriseJoinWorkspaces: data.enterpriseJoinWorkspaces }
-        : {}),
-    },
-    {
-      email: data.pendingUserData?.email || email,
-      name: data.pendingUserData?.name || email.split('@')[0] || email,
-      ...(data.pendingUserData?.picture ? { photo: data.pendingUserData.picture } : {}),
-    },
-  );
 }
 
 export async function requestPasswordResetCode(email: string): Promise<string> {

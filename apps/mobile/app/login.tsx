@@ -754,5 +754,5 @@ const LoginScreen = (): ReactElement => {
   );
 };
 
-// The community app has its own login (sign-up, community join); the main app keeps this one.
+// The community app has its own login (community join); the main app keeps this one.
 export default IS_COMMUNITY_APP ? CommunityLoginScreen : LoginScreen;

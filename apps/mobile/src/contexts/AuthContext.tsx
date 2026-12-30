@@ -23,15 +23,12 @@ import {
   joinCommunityWorkspace,
   refreshAuthSession,
   loginToWorkspace,
-  registerWithEmail,
   requestEnterpriseWorkspaceJoin,
-  resendRegistrationCode,
   signOutUser,
   subscribeToSessionEnded,
   subscribeToSessionRefreshed,
   switchToWorkspace,
   User,
-  verifyEmailRegistration,
   WorkspaceSummary,
 } from '../services/AuthServices';
 import { ServerWordedError } from '../services/http/request-errors';
@@ -44,7 +41,6 @@ import { CommunityJoinResultStatus } from '../services/CommunityServices';
 import {
   clearPendingCommunityWorkspace,
   confirmPendingCommunityWorkspace,
-  getPendingCommunityWorkspace,
   setCommunityLandingChannelId,
 } from '../services/communityIntent';
 import { requestMicrosoftAuthorizationCode } from '../services/microsoftOAuth';
@@ -421,9 +417,6 @@ interface AuthContextType {
   signIn: () => Promise<void>;
   signInWithMicrosoft: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signUpWithEmail: (input: { email: string; password: string; name: string }) => Promise<string>;
-  confirmEmailSignUp: (email: string, code: string) => Promise<void>;
-  resendSignUpCode: (email: string) => Promise<string>;
   selectWorkspace: (workspaceId: string) => Promise<void>;
   switchWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspace: (workspaceName: string) => Promise<void>;
@@ -1510,56 +1503,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
   };
 
-  /**
-   * Starts email sign-up. Returns the message to show above the code entry field.
-   *
-   * The pending community selection is forwarded as `workspaceId` so the backend scopes the
-   * registration to it; `confirmEmailSignUp` then completes the join.
-   */
-  const signUpWithEmail = async (input: {
-    email: string;
-    password: string;
-    name: string;
-  }): Promise<string> => {
-    setIsLoading(true);
-    try {
-      logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'signup_start', provider: 'email' });
-      const pendingCommunity = getPendingCommunityWorkspace();
-      return await registerWithEmail({
-        ...input,
-        ...(pendingCommunity ? { workspaceId: pendingCommunity.id } : {}),
-      });
-    } catch (error: unknown) {
-      logger.error(Event.LOTUS_LOGIN_FAILED, { reason: 'email_registration_failed', error });
-      throw error;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  /**
-   * Completes email sign-up with the emailed code.
-   *
-   * Verification leaves a pending-auth cookie behind, so this reuses `applyAuthenticationResult` —
-   * the same path as every other provider — which picks up any pending community selection and
-   * finishes the join without a second sign-in.
-   */
-  const confirmEmailSignUp = async (email: string, code: string): Promise<void> => {
-    setIsLoading(true);
-    try {
-      setGoogleUser(null);
-      const authResponse = await verifyEmailRegistration({ email, code });
-      await applyAuthenticationResult('email', authResponse);
-    } catch (error: unknown) {
-      logger.error(Event.LOTUS_LOGIN_FAILED, { reason: 'email_verification_failed', error });
-      throw error;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const resendSignUpCode = async (email: string): Promise<string> => resendRegistrationCode(email);
-
   const selectWorkspace = async (workspaceId: string): Promise<void> => {
     const operation = beginAuthOperation();
     const generation = getAuthSessionGeneration();
@@ -2051,9 +1994,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         signIn,
         signInWithMicrosoft,
         signInWithEmail,
-        signUpWithEmail,
-        confirmEmailSignUp,
-        resendSignUpCode,
         selectWorkspace,
         switchWorkspace,
         createWorkspace,
