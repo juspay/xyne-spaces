@@ -13,7 +13,7 @@ import { unifiedBotUserService } from '@/bots/unified/index.js';
 import { pubSubWatchService } from '@/pubsub/index';
 import { WORKFLOWS_SCOPE } from '@/workflowsV2/constants';
 import { restoreWorkspaceCronSchedules } from '@/workflowsV2/cronRecovery';
-import { toWorkflowRecord } from '@/workflowsV2/utils';
+import { toWorkflowRecord, WITH_LIVE_VERSION } from '@/workflowsV2/utils';
 import { automationWorker } from '@/automations/queue/automation.worker';
 import type { AutomationJobData } from '@/automations/queue/automation.queue';
 import { tagGenerationPipeline } from '@/tags/pipeline';
@@ -343,11 +343,11 @@ export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGeneration
 export async function restoreCronSchedulesInEveryWorkspaceData(): Promise<void> {
   try {
     const perWorkspace = await forEachWorkspace(
-      ['Workflow'],
+      ['Workflow', 'WorkflowVersion'],
       'cold-start cron recovery: ACTIVE workflows and their schedules, one workspace at a time',
       'workflows-cron-recovery',
       async (workspaceId) => {
-        const rows = await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } });
+        const rows = await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' }, include: WITH_LIVE_VERSION });
         return await restoreWorkspaceCronSchedules(rows.map(toWorkflowRecord), workspaceId);
       },
     );
