@@ -36,8 +36,7 @@ import { replaceSkillFiles } from "../lib/api";
 import { withAdminRequestAlert } from "../lib/admin-request-notice";
 import { openStoredTexts } from "../lib/transit";
 
-function SkillCard({ userId, skill, canDelete, canEdit, canRequestGlobal, deletingSkill, savingSkill, onDelete, onSave, onRequestGlobal }: {
-  userId: string;
+function SkillCard({ skill, canDelete, canEdit, canRequestGlobal, deletingSkill, savingSkill, onDelete, onSave, onRequestGlobal }: {
   skill: Skill; canDelete: boolean; canEdit: boolean; canRequestGlobal: boolean;
   deletingSkill: string | null;
   savingSkill: string | null;
@@ -150,7 +149,7 @@ function SkillCard({ userId, skill, canDelete, canEdit, canRequestGlobal, deleti
               <p className="mt-2 text-xs text-zinc-600">{skill.content.length} chars</p>
             </>
           )}
-          {!editing && <SkillFilesPanel skill={skill} canEdit={canEdit} userId={userId} />}
+          {!editing && <SkillFilesPanel skill={skill} canEdit={canEdit} />}
         </div>
       )}
     </div>
@@ -528,7 +527,6 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                           newSkillFiles.map(({ relativePath, content, contentType }) => ({
                             relativePath, content, ...(contentType ? { contentType } : {}),
                           })),
-                          userId,
                         );
                       } catch (err) {
                         // Skill row already exists; surface the upload error
@@ -568,16 +566,16 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                   <h3 className="mb-2 text-sm font-medium text-zinc-400">My Skills</h3>
                   <div className="space-y-2">
                     {skills.filter((s) => isCurrentUser(s.ownerUserId)).map((skill) => (
-                      <SkillCard key={skill.id} userId={userId} skill={skill} canDelete canEdit canRequestGlobal={skill.scope !== "global"} deletingSkill={deletingSkill} savingSkill={editingSkill}
+                      <SkillCard key={skill.id} skill={skill} canDelete canEdit canRequestGlobal={skill.scope !== "global"} deletingSkill={deletingSkill} savingSkill={editingSkill}
                         onDelete={async () => {
                           if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                           setDeletingSkill(skill.slug);
-                          try { await deleteSkill(skill, userId); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
+                          try { await deleteSkill(skill); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
                           finally { setDeletingSkill(null); }
                         }}
                         onSave={async (patch) => {
                           setEditingSkill(skill.slug);
-                          try { await updateSkill(skill, patch, userId); loadSkills(); return true; }
+                          try { await updateSkill(skill, patch); loadSkills(); return true; }
                           catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); return false; }
                           finally { setEditingSkill(null); }
                         }}
@@ -598,16 +596,16 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                     {skills.filter((s) => s.scope === "global").map((skill) => {
                       const canManage = isCurrentUser(skill.ownerUserId) || !!isAgentAdmin;
                       return (
-                        <SkillCard key={skill.id} userId={userId} skill={skill} canDelete={canManage} canEdit={canManage} canRequestGlobal={false} deletingSkill={deletingSkill} savingSkill={editingSkill}
+                        <SkillCard key={skill.id} skill={skill} canDelete={canManage} canEdit={canManage} canRequestGlobal={false} deletingSkill={deletingSkill} savingSkill={editingSkill}
                           onDelete={async () => {
                             if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                             setDeletingSkill(skill.slug);
-                            try { await deleteSkill(skill, userId); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
+                            try { await deleteSkill(skill); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
                             finally { setDeletingSkill(null); }
                           }}
                           onSave={async (patch) => {
                             setEditingSkill(skill.slug);
-                            try { await updateSkill(skill, patch, userId); loadSkills(); return true; }
+                            try { await updateSkill(skill, patch); loadSkills(); return true; }
                             catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); return false; }
                             finally { setEditingSkill(null); }
                           }}

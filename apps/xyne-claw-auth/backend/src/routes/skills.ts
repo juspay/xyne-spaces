@@ -364,7 +364,7 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }
     res.json({ success: true });
   } catch (err: unknown) {
     if (err instanceof HttpError) {
-      res.status(err.status).json({ success: false, error: err.message });
+      res.status(err.status).json({ success: false, error: err.message, ...err.extra });
       return;
     }
     if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {

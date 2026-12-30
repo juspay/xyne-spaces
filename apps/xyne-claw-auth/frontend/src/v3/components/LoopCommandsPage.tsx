@@ -125,7 +125,7 @@ function Chips({ options, selected, onToggle }: { options: Array<{ id: string; l
   );
 }
 
-export function LoopCommandsPage({ userId }: { userId: string }) {
+export function LoopCommandsPage() {
   const navigate = useNavigate();
   const { show: showSnackbar } = useSnackbar();
   const [catalogue, setCatalogue] = useState<LoopTemplateCatalogue | null>(null);
@@ -197,7 +197,7 @@ export function LoopCommandsPage({ userId }: { userId: string }) {
 
   const publish = async (row: LoopCommandRow, published: boolean) => {
     try {
-      await publishLoopCommand(row, published, userId);
+      await publishLoopCommand(row, published);
       showSnackbar({ variant: "success", title: published ? `/${row.name} is now available to your org` : `/${row.name} is a draft again` });
       await load();
     } catch (err) {
@@ -207,7 +207,7 @@ export function LoopCommandsPage({ userId }: { userId: string }) {
 
   const remove = async (row: LoopCommandRow) => {
     try {
-      await deleteLoopCommand(row, userId);
+      await deleteLoopCommand(row);
       await load();
     } catch (err) {
       showSnackbar({ variant: "error", title: "Delete failed", description: err instanceof Error ? err.message : undefined });

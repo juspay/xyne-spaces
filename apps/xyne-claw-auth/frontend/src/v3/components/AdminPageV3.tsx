@@ -45,8 +45,8 @@ import { SealedText } from "./DevicesCard";
 import {
   listAdminRoles,
   checkIsOrgAdmin,
-  grantSearchEvalAccess,
-  revokeSearchEvalAccess,
+  grantAdmin,
+  revokeAdmin,
   listAuditLogsPaged,
   listAgents,
   promoteAgent,
@@ -568,7 +568,7 @@ export function AdminPageV3({ userId }: Props) {
   const handleGrantSearchEval = async () => {
     if (!newSearchEvalUserId.trim()) return;
     try {
-      await grantSearchEvalAccess(userId, newSearchEvalUserId.trim());
+      await grantAdmin(userId, newSearchEvalUserId.trim(), "SEARCH_EVAL_ACCESS");
       showSnackbar({ variant: "success", title: "Search Eval access granted" });
       setNewSearchEvalUserId("");
       void loadRoles();
@@ -583,7 +583,7 @@ export function AdminPageV3({ userId }: Props) {
   const confirmRevokeSearchEval = async () => {
     if (!revokeSearchEvalTarget) return;
     try {
-      await revokeSearchEvalAccess(userId, { userId: revokeSearchEvalTarget.userId, email: revokeSearchEvalTarget.user.email });
+      await revokeAdmin(userId, revokeSearchEvalTarget.userId, "SEARCH_EVAL_ACCESS");
       showSnackbar({ variant: "success", title: "Search Eval access revoked" });
       void loadRoles();
     } catch (err) {

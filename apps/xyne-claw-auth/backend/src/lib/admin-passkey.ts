@@ -10,6 +10,7 @@
  */
 import crypto from "node:crypto";
 import type { Request } from "express";
+import { prisma } from "../db.js";
 import { DataPlaneError, deviceCall } from "./data-plane.js";
 import { badRequest, HttpError } from "./http.js";
 import { PasskeyProof } from "./passkey-proof.js";
@@ -34,7 +35,7 @@ export const listTarget = (ids: readonly string[]): string =>
 /** What an approval calls something with a handle: its id too, since a handle can move to another one. */
 export const handleTarget = ({ id, slug }: { id: string; slug: string }): string => `${id} ${slug}`;
 
-/** One approval of exactly this content of a request, by its SHA-256 (browser/device.ts contentTarget). */
+/** One approval of exactly this content of a request, by its SHA-256 (browser/admin-approval.ts contentTarget). */
 export const contentTarget = (content: unknown): string => crypto.createHash("sha256").update(JSON.stringify(content) ?? "").digest("hex");
 
 /** The list a request sends in `field`: ids, each once and at most MAX_LIST. */
@@ -49,11 +50,19 @@ export function listOf(body: unknown, field: string): string[] {
 
 export const ADMIN_PASSKEY_HEADER = "x-claw-admin-passkey";
 
+/** The people `target` names by id, of the caller's own org, for the admin to read next to the id. */
+async function namesIn(target: string, orgId: string | undefined): Promise<Record<string, string>> {
+  if (!orgId) return {};
+  const people = await prisma.user.findMany({ where: { orgId, id: { in: target.split(" ") } }, select: { id: true, name: true, email: true } });
+  return Object.fromEntries(people.map(({ id, name, email }) => [id, name ? `${name} (${email})` : email]));
+}
+
 /**
  * Throws 403 unless the request carries the admin's passkey approval of `action` on `target`.
  * Call it after the route's own checks and before the change: the browser first sends the request
- * without an approval, and asks for the passkey only when this is what refuses it. `target` is
- * what the browser shows the admin (e.g. the person and their new role), in one line.
+ * without an approval, and this answer says what to approve. The browser makes `target` itself from
+ * its request and shows the admin the same in words (browser/admin-approval.ts CHANGES): a new action
+ * is added there too. One line, naming exactly what changes (e.g. the person and their new role).
  */
 export async function requireAdminPasskey(req: Request, action: string, target: string, role: AdminActionRole = "org-admin"): Promise<void> {
   const user = verifiedUser(req);
@@ -65,7 +74,7 @@ export async function requireAdminPasskey(req: Request, action: string, target: 
   } catch {
     proof = undefined;
   }
-  if (!proof) throw new HttpError(403, "admin-passkey-required");
+  if (!proof) throw new HttpError(403, "admin-passkey-required", undefined, { action, target, role, names: await namesIn(target, user.orgId) });
   try {
     await deviceCall("admin-confirm", { orgId: user.orgId ?? "-", userId: user.userId }, { ...proof, action, target, ...(role === "agent-admin" ? { role } : {}) });
   } catch (err) {

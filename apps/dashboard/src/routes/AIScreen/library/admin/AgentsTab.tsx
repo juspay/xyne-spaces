@@ -25,9 +25,7 @@ import {
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { listClawAuthAgents } from '@/services/claw/clawAuthAgentsService';
-import { demoteAgent, promoteAgent } from '@/services/claw/clawAdminService';
-import { deleteClawAgent } from '@/services/claw/clawAuthAgentsService';
-import type { ClawHandle } from '@/services/claw/clawDevice';
+import { deleteAgent, demoteAgent, promoteAgent } from '@/services/claw/clawAdminService';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import type { SlackAgentStatus } from '@/services/claw/clawSlackTypes';
 import type { AdminOrgScope } from '@/services/claw/clawAdminTypes';
@@ -242,7 +240,7 @@ export function AgentsTab({
   };
 
   const promote = useMutation({
-    mutationFn: (agent: ClawHandle) => promoteAgent(userId, agent),
+    mutationFn: (agent: Agent) => promoteAgent(userId, agent),
     onSuccess: () => {
       toast.success('Agent promoted to global');
       refresh();
@@ -251,7 +249,7 @@ export function AgentsTab({
   });
 
   const demote = useMutation({
-    mutationFn: (agent: ClawHandle) => demoteAgent(userId, agent),
+    mutationFn: (agent: Agent) => demoteAgent(userId, agent),
     onSuccess: () => {
       toast.success('Agent demoted');
       refresh();
@@ -260,7 +258,7 @@ export function AgentsTab({
   });
 
   const remove = useMutation({
-    mutationFn: (agent: ClawHandle) => deleteClawAgent(agent, userId),
+    mutationFn: (agent: Agent) => deleteAgent(userId, agent),
     onSuccess: () => {
       toast.success('Agent deleted');
       setDeleteTarget(null);

@@ -402,7 +402,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
     setShareBusy(true);
     setShareErr(null);
     try {
-      const { results } = await shareAgentProviderCredential(userId, agent, shareProvider, {
+      const { results } = await shareAgentProviderCredential(agent, shareProvider, {
         name: shareName.trim() || undefined,
         agents: (shareAgents ?? []).filter((a) => shareSelected.has(a.id)),
       });
@@ -684,7 +684,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
     if (!confirm(`Remove ${provider} credentials from this agent? Users who run the agent without their own ${provider} key will fall back to the platform default.`)) return;
     try {
       const { deleteAgentProviderCredential } = await import("../../../../lib/api");
-      await deleteAgentProviderCredential(userId, agent, cred);
+      await deleteAgentProviderCredential(agent, cred);
       await reload();
     } catch (err) {
       showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Failed to remove credential" });

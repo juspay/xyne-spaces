@@ -15,7 +15,6 @@ import {
   type AdminDigitalTwinBackfillWindow,
   type AdminDigitalTwinUser,
   type AdminDigitalTwinUsersPage,
-  ApiError,
 } from "../../lib/api";
 import { PageLayout } from "./ui/PageLayout";
 import { PageHeader } from "./ui/PageHeader";
@@ -177,9 +176,9 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
     const [only] = users;
     if (!only) return;
     if (users.length === 1) {
-      if (kind === "disable") await adminDisableDigitalTwinForUser(userId, only);
-      else if (kind === "enable") await adminEnableDigitalTwinForUser(userId, only, window);
-      else if (window) await adminStartDigitalTwinBackfillForUser(userId, only, window);
+      if (kind === "disable") await adminDisableDigitalTwinForUser(userId, only.id);
+      else if (kind === "enable") await adminEnableDigitalTwinForUser(userId, only.id, window);
+      else if (window) await adminStartDigitalTwinBackfillForUser(userId, only.id, window);
     }
     const results = users.length === 1 ? [{ id: only.id, ok: true }] : await adminChangeDigitalTwins(userId, kind, users, window);
     const failed = results.filter((r) => !r.ok);
@@ -241,7 +240,7 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
     const target = disableTarget;
     setSaving(true);
     try {
-      await adminDisableDigitalTwinForUser(userId, target);
+      await adminDisableDigitalTwinForUser(userId, target.id);
       showSnackbar({ variant: "success", title: `${target.name}'s Digital Twin disabled` });
       setDisableTarget(null);
       await load(true);

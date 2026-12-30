@@ -69,18 +69,6 @@ export const PASSKEY_SETUP_FAILURES = {
   "vouch-wrong-person": "This Claw account is linked to a different Spaces person. Ask your admin.",
 } as const;
 
-/**
- * An admin's change that needs their passkey (claw-auth lib/admin-passkey.ts): whose action it is,
- * what is approved, and `words`, the same for the admin to read ("make asha@x.com an owner").
- */
-export type AdminAction = { role: "org-admin" | "agent-admin"; action: string; target: string; words: string };
-
-/** What an approval calls something with a handle: its id too, since a handle can move to another one. */
-export const handleTarget = ({ id, slug }: { id: string; slug: string }): string => `${id} ${slug}`;
-
-/** One approval of exactly what a request sends: the SHA-256 of its JSON. */
-export const contentTarget = (content: unknown): Promise<string> => sha256Hex(JSON.stringify(content));
-
 /** One approval of an admin's change to several people or things: how many, and the SHA-256 of their sorted ids, one per line. */
 export async function listTarget(ids: readonly string[]): Promise<string> {
   return `${ids.length} ${await sha256Hex([...ids].sort().join("\n"))}`;
@@ -91,28 +79,6 @@ export const MAX_APPROVED_LIST = 100;
 
 /** What happened to each person of an approved list. */
 export type ListResult = { id: string; ok: boolean; error?: string };
-
-/** Why an admin's change wasn't approved with their passkey, in words. */
-export const ADMIN_ACTION_FAILURES: Readonly<Record<string, string>> = {
-  ...PASSKEY_SETUP_FAILURES,
-  "admin-passkey-required": "This change needs your passkey. Reload the page and try again.",
-  "admin-passkey-invalid": "Your passkey didn't approve this change. Try again.",
-  "unknown-credential": "Your passkey didn't approve this change. Try again.",
-  "user-not-verified": "Your passkey didn't approve this change. Try again.",
-  "browser-session-required": "This change needs your passkey. Open Claw in your browser to make it.",
-  "not-an-org-admin": "Only an org admin can do this.",
-  "passkey-cancelled": "The passkey prompt was closed, so nothing was changed.",
-  "passkeys-unsupported": "This change needs your passkey, which can't be used here. Open this page in Chrome, Safari or Edge.",
-  "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
-  "no-passkey": "Add a passkey in Settings → Devices first.",
-  "challenge-unknown": "The approval ran out. Try again.",
-  "approval-revoked": "Your passkeys were reset. Set one up and try again.",
-  "last-admin": "The organization needs at least one admin.",
-  "too-many-admins": "The organization can't have more admins. Remove one first.",
-  "challenge-not-bound": "This changed since you opened it. Reload the page and review it again.",
-  "challenge-not-yours": "This changed since you opened it. Reload the page and review it again.",
-  "challenge-wrong-action": "This changed since you opened it. Reload the page and review it again.",
-};
 
 /** This browser's device as kept in IndexedDB. */
 const StoredDevice = z.object({ id: z.string(), privateKey: CryptoKeySchema, expiresAt: z.number() });

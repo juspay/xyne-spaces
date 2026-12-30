@@ -1,11 +1,6 @@
 import { clawApiRequest } from './clawRequest';
+import { removedFileTexts } from '../../../../../packages/xyne-claw-shared/browser/device';
 import {
-  contentTarget,
-  handleTarget,
-  removedFileTexts,
-} from '../../../../../packages/xyne-claw-shared/browser/device';
-import {
-  clawAdminRequest,
   clawTextDeleteSignature,
   sealedClawCreate,
   withSealedClawTexts,
@@ -61,48 +56,31 @@ export function getSkillFile(slug: string, fileId: string): Promise<SkillFileCon
 
 /**
  * Patches a skill (`PUT /skills/{slug}`). Send only changed fields. Requires
- * edit permission server-side (throws {@link ClawApiError} 403 otherwise). An agent admin changing
- * another person's skill that everyone uses approves it with their passkey, as with its files.
+ * edit permission server-side (throws {@link ClawApiError} 403 otherwise).
  */
 export async function updateSkill(
   skill: ClawHandle,
   payload: { name?: string; description?: string; content?: string; enabled?: boolean },
   userId: string,
 ): Promise<Skill> {
-  const { slug } = skill;
-  const { name, description, content, enabled } = await withSealedClawTexts(payload, {
-    content: ['skill-body', { skillSlug: slug }],
+  const body = await withSealedClawTexts(payload, {
+    content: ['skill-body', { skillSlug: skill.slug }],
   });
-  // In the order claw-auth reads them, for the target.
-  const body = { name, description, content, enabled };
-  const toggles = Object.keys(payload).length === 1 && payload.enabled !== undefined;
-  const change = toggles ? `turn ${payload.enabled ? 'on' : 'off'}` : 'change';
-  return clawAdminRequest<Skill>(
+  return clawApiRequest<Skill>(`/skills/${encodeURIComponent(skill.slug)}`, {
+    method: 'PUT',
     userId,
-    {
-      role: 'agent-admin',
-      action: 'skill-edit',
-      target: `${handleTarget(skill)} ${await contentTarget(body)}`,
-      words: `${change} the skill ${slug}, which everyone can use`,
-    },
-    `/skills/${encodeURIComponent(slug)}`,
-    { method: 'PUT', body: JSON.stringify(body) },
-  );
+    shown: skill,
+    body: JSON.stringify(body),
+  });
 }
 
-/** Deletes a skill. An agent admin deleting another person's approves it with their passkey. */
-export async function deleteSkill(skill: ClawHandle, userId: string): Promise<void> {
-  await clawAdminRequest(
+/** Deletes a skill (owner / admin-on-global only). */
+export function deleteSkill(skill: ClawHandle, userId: string): Promise<void> {
+  return clawApiRequest<void>(`/skills/${encodeURIComponent(skill.slug)}`, {
+    method: 'DELETE',
+    shown: skill,
     userId,
-    {
-      role: 'agent-admin',
-      action: 'skill-delete',
-      target: handleTarget(skill),
-      words: `delete the skill ${skill.slug}`,
-    },
-    `/skills/${encodeURIComponent(skill.slug)}`,
-    { method: 'DELETE' },
-  );
+  });
 }
 
 /**
@@ -128,20 +106,15 @@ export async function replaceSkillFiles(
     ),
   );
   const removed = removedFileTexts(await listSkillFiles(slug), files);
-  await clawAdminRequest(
+  return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}/files`, {
+    method: 'PUT',
     userId,
-    {
-      role: 'agent-admin',
-      action: 'skill-files',
-      target: `${handleTarget(skill)} ${await contentTarget(sealed)}`,
-      words: `replace the files of the skill ${slug}, which everyone can use`,
-    },
-    `/skills/${encodeURIComponent(slug)}/files`,
-    async () => {
+    shown: skill,
+    body: async () => {
       const deleteSignature = removed.length ? await clawTextDeleteSignature(removed) : undefined;
-      return { method: 'PUT', body: JSON.stringify({ files: sealed, deleteSignature }) };
+      return JSON.stringify({ files: sealed, deleteSignature });
     },
-  );
+  });
 }
 
 /** Requests that a personal skill be promoted to global (routed to an admin). */

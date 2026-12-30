@@ -96,16 +96,16 @@ export const useUpdateClawSubagent = (
 export const useToggleClawSubagent = (): UseMutationResult<
   SubagentDef | null,
   Error,
-  { id?: string | undefined; name: string; enabled: boolean }
+  Pick<SubagentDef, 'id' | 'name'> & { enabled: boolean }
 > => {
   const { user } = useAuth();
   const invalidate = useInvalidateSubagents();
   const queryClient = useQueryClient();
   const userId = user?.id;
   return useMutation({
-    mutationFn: async ({ id, name, enabled }) => {
-      if (enabled) return enableClawSubagent(name, user!.id);
-      await disableClawSubagent({ name, ...(id ? { id } : {}) }, user!.id);
+    mutationFn: async ({ enabled, ...subagent }) => {
+      if (enabled) return enableClawSubagent(subagent.name, user!.id);
+      await disableClawSubagent(subagent, user!.id);
       return null;
     },
     onSuccess: async (_, variables) => {
