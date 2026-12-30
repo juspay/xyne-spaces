@@ -398,18 +398,47 @@ export function rateLimitStep(name: RateLimitName): RequestHandler {
 /** The rows each request has been counted under, so a request runs each limiter once. */
 const counted = new WeakMap<Request, Set<RateLimitName>>();
 
+/** The `RateLimit-*` headers a limiter sets (standardHeaders draft-6). */
+const RATE_LIMIT_HEADERS = ['RateLimit-Policy', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset'] as const;
+
+/** The `RateLimit-*` headers already on `res`, if an earlier limiter set them. */
+function rateLimitHeaders(res: Response): Map<string, string> | undefined {
+  if (res.getHeader('RateLimit-Remaining') === undefined) return undefined;
+  const headers = new Map<string, string>();
+  for (const name of RATE_LIMIT_HEADERS) {
+    const value = res.getHeader(name);
+    if (value !== undefined) headers.set(name, String(value));
+  }
+  return headers;
+}
+
 /**
  * `rateLimitStep(name)`, counted once per request: an SDK API route run from inside another
  * (`/query` or `/mutate` with an operation id that resolves to a direct route, framework/api.ts
- * runSdkRoute) passes through its steps again and is not counted twice.
+ * runSdkRoute) passes through its steps again and is not counted twice. With `when`, only a
+ * request it holds for is counted.
+ *
+ * When an earlier limiter has set `RateLimit-*` headers and this one lets the request through,
+ * the headers left are those of the row with less remaining, so a client sees the budget it
+ * runs out of first. A refusal keeps the refusing row's, with its `Retry-After`.
  */
-export function rateLimitOnce(name: RateLimitName): RequestHandler {
+export function rateLimitOnce(name: RateLimitName, when?: (req: Request) => boolean): RequestHandler {
   const step = rateLimitStep(name);
   return (req, res, next) => {
+    if (when && !when(req)) return next();
     const seen = counted.get(req) ?? new Set<RateLimitName>();
     if (seen.has(name)) return next();
     seen.add(name);
     counted.set(req, seen);
-    return step(req, res, next);
+    const earlier = rateLimitHeaders(res);
+    return step(req, res, (err?: unknown) => {
+      if (!err && earlier && !res.headersSent) {
+        const remaining = Number(res.getHeader('RateLimit-Remaining'));
+        if (!(remaining <= Number(earlier.get('RateLimit-Remaining')))) {
+          for (const [header, value] of earlier) res.setHeader(header, value);
+        }
+      }
+      next(err);
+    });
   };
 }

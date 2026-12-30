@@ -234,17 +234,28 @@ export const routeErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
 };
 
 /**
+ * Whether a request writes, for the `sdkWrite` limit: fixed for most addresses, decided per request
+ * for one that serves both (the Claw relay, whose POSTs include reads).
+ */
+export type SdkWrite = boolean | ((req: Request) => boolean);
+
+/**
  * The SDK API's steps for one of its routes (framework SdkRouteSteps): the request id and call log,
  * refusals in the envelope, the caller's rate limits (every request under `sdk`, a `write` under
- * `sdkWrite` too, each once per request; after the login, so counted per user), and the route's own
- * checks before its contract's and its answer's shape.
+ * `sdkWrite` too, each once per request; right after the login, so counted per user and before an
+ * upload is read), and the route's own checks before its contract's and its answer's shape.
  */
 export function sdkRouteSteps(
-  own: { before?: readonly RequestHandler[]; unwrap?: (body: unknown) => unknown; write?: boolean } = {},
+  own: { before?: readonly RequestHandler[]; unwrap?: (body: unknown) => unknown; write?: SdkWrite } = {},
 ): SdkRouteSteps {
+  const write = own.write ?? false;
   return {
     start: [requestId, callLog, refusalsInEnvelope],
-    before: [rateLimitOnce('sdk'), ...(own.write ? [rateLimitOnce('sdkWrite')] : []), ...(own.before ?? [])],
+    limit: [
+      rateLimitOnce('sdk'),
+      ...(write === false ? [] : [rateLimitOnce('sdkWrite', write === true ? undefined : write)]),
+    ],
+    before: [...(own.before ?? [])],
     ...(own.unwrap ? { unwrap: own.unwrap } : {}),
     errors: routeErrorHandler,
   };

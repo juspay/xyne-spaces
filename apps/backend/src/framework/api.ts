@@ -503,6 +503,8 @@ type RouteImpl = {
 export type SdkRouteSteps = {
   /** First, after the response encryption step: the request's id and call log, and the SDK's error envelope for every refusal a later step writes. */
   readonly start: readonly RequestHandler[];
+  /** Right after the login, before the workspace scope and upload parsing: the SDK's rate limits, so a caller over them is refused before an upload is read. */
+  readonly limit?: readonly RequestHandler[];
   /** After the login, the rate limit and upload parsing, before the request is checked against its contract: the SDK's own checks and adjustments. */
   readonly before: readonly RequestHandler[];
   /** The JSON answer in the SDK's shape, after it is checked against the contract. */
@@ -1261,8 +1263,8 @@ function behindTransitProxy(path: string, auth: MountAuth): boolean {
  * gate check → transit proxy check (/apps and the Claw app routes) → body parsing (or the raw
  * body) → response encryption (encryptResponseBodyMiddleware) → (an SDK API route's start steps) →
  * login (the Claw user login for a Claw route's /internal/claw/user copy, the SDK API's login for
- * an SDK API route) → rate limit → workspace scope → upload parsing → (an SDK API route's own
- * checks) → validation → access checks →
+ * an SDK API route) → rate limit (an SDK API route's own limits too) → workspace scope → upload
+ * parsing → (an SDK API route's own checks) → validation → access checks →
  * the route's manifest rule (requestRuleGate: skip, transform-request, or refused) → encryption
  * pipeline → handler → response (its stored ciphertext re-encrypted for the caller:
  * answerEncryption.ts), and the error answer for anything a step passes on.
@@ -1298,6 +1300,7 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
           ? SESSION_OR_CLAW
           : AUTH_STEPS[auth]),
     ...(rateLimitName === 'none' ? [] : [rateLimitStep(rateLimitName)]),
+    ...(impl.sdk?.limit ?? []),
     ...(impl.workspaceScoped ? [typedRouteWorkspaceScope(contract.key)] : []),
     ...(impl.upload ? [impl.upload] : []),
     ...(impl.sdk?.before ?? []),

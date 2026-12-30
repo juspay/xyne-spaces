@@ -70,15 +70,21 @@ Cross-origin browsers are served only from the CORS allow-list
 ### Rate limits
 
 Every SDK request counts, per user, under the `sdk` row of
-`middleware/rateLimiters.ts` (300 a minute); a write (any method but GET, except
-`POST /query` and `POST /channels-desk/tickets`) also counts under `sdkWrite`
-(60 a minute). Both are counted in Redis, apart from the user's dashboard
-traffic, and always enforced: over either, the answer is 429 `rate_limited` in
-the SDK envelope. They run in the SDK's own route steps (`handler.ts`
-`sdkRouteSteps`), after the login, and once per request: an operation id that
-runs a direct route from `/query` or `/mutate` is not counted twice. A product
-route's own named limit (`ai`, `officeConversion`, …) still applies to its SDK
-copy. The SSO device flow keeps its own per-IP limits.
+`middleware/rateLimiters.ts` (300 a minute); a write also counts under
+`sdkWrite` (60 a minute). A write is any method but GET, except reads sent as
+POST: `/query`, `/channels-desk/tickets`, `/channels/check-duplicate`,
+`/channels/member-counts`, `/claw/desk-metrics/query` (`direct.ts`
+READS_SENT_AS_POST) and, through the Claw relay, `/devices/list`, `/texts/open`,
+`/texts/versions` and a saved LiteLLM key's model list (`claw/allowlist.ts`
+READS). Both are counted in Redis, apart from the user's dashboard traffic, and
+always enforced: over either, the answer is 429 `rate_limited` in the SDK
+envelope, with `Retry-After`. They run in the SDK's own limit step (`handler.ts`
+`sdkRouteSteps`), right after the login and before an upload is read, and once
+per request: an operation id that runs a direct route from `/query` or
+`/mutate` is not counted twice. The `RateLimit-*` headers are those of the row
+with less remaining. A product route's own named limit (`ai`,
+`officeConversion`, …) still applies to its SDK copy. The SSO device flow keeps
+its own per-IP limits.
 
 ### Authorization
 
