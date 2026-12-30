@@ -1,4 +1,5 @@
 import { logger } from '../utils/logger';
+import { sameEmail } from '@/utils/sameEmail';
 import { repositories } from '../database/repositories/index';
 import { DatabaseClient } from '@/database/client';
 import {
@@ -112,7 +113,7 @@ export class UserService {
     try {
       return await this.prisma.user.findFirst({
         where: {
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
           workspaceId,
         }
       });
@@ -178,7 +179,7 @@ export class UserService {
       // Fetch existing orgMember by email to get memberId
       // orgMember should already exist (created during invitation or org setup)
       const orgMember = await this.prisma.orgMember.findFirst({
-        where: { email: { equals: userData.email, mode: 'insensitive' } },
+        where: { email: sameEmail(userData.email) },
         select: { memberId: true }
       });
 
@@ -605,7 +606,7 @@ export class UserService {
       const invitation = await this.prisma.invitation.findFirst({
         where: {
           workspaceId: userData.workspaceId,
-          email: { equals: userData.email, mode: 'insensitive' },
+          email: sameEmail(userData.email),
           acceptedAt: null,
           expiredAt: { gt: new Date() },
           OR: [{ isOrgApproved: null }, { isOrgApproved: true }],
@@ -634,7 +635,7 @@ export class UserService {
       // so an email-only lookup can return a member of another org, whose org role would then apply
       // in this workspace. A member of another org is refused below ("orgMember not found").
       const orgMember = await this.prisma.orgMember.findFirst({
-        where: { orgId: workspace.orgId, email: { equals: userData.email, mode: 'insensitive' } },
+        where: { orgId: workspace.orgId, email: sameEmail(userData.email) },
         select: { memberId: true }
       });
 

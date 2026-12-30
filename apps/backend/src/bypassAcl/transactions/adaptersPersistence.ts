@@ -1,3 +1,4 @@
+import { sameEmail } from '@/utils/sameEmail';
 import type { Prisma } from '@prisma/client';
 import { UserType } from '@xyne/shared';
 import { transaction } from '../base';
@@ -109,7 +110,7 @@ async function syncStepAssigneesTx(
     where: {
       workspaceId,
       userType: UserType.USER,
-      OR: everyEmail.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } })),
+      OR: everyEmail.map((email) => ({ email: sameEmail(email) })),
     },
     select: { id: true, email: true },
   });

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { sameEmail } from '@/utils/sameEmail';
 import { OrgRole } from '@xyne/shared';
 import { db } from '@/database/client';
 import { currentWorkspaceScope } from '@/database/tenant/context';
@@ -79,7 +80,7 @@ export function findOrgMembershipOfEmail(prisma: Db, email: string): Promise<{ o
     currentWorkspaceScope(),
     async () =>
       await prisma.orgMember.findFirst({
-        where: { email: { equals: email.trim(), mode: 'insensitive' } },
+        where: { email: sameEmail(email.trim()) },
         select: { orgId: true, leftAt: true },
       }),
   );
@@ -169,7 +170,7 @@ export function isOrgAdminForWorkspace(
       const member = await db.orgMember.findFirst({
         where: {
           orgId: { in: links.map((l) => l.orgId) },
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
           leftAt: null,
         },
         select: { role: true },
@@ -198,7 +199,7 @@ export function findOrgUsersByEmail(orgId: string, email: string) {
       return db.user.findMany({
         where: {
           workspaceId: { in: links.map((l) => l.workspaceId) },
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
         },
         select: { id: true },
       });

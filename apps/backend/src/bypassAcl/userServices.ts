@@ -212,7 +212,7 @@ export function getWorkspacesByEmailData(email: string): Promise<Array<{
       logger.info(`[getWorkspacesByEmail] Querying workspaces for email: ${email}`);
       const workspaceUsers = await db.user.findMany({
         where: {
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
           status: UserStatus.ACTIVE,
           leftAt: null,
           orgMember: { leftAt: null },
