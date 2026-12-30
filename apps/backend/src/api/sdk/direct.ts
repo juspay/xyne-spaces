@@ -23,7 +23,8 @@ import { authorize } from '@/middleware/authorize';
 import { canReadTicket } from '@/services/subTicketLinkService';
 import { SdkApiError } from './errors';
 import { controllerError } from './controllerError';
-import { sdkRouteSteps } from './handler';
+import { sdkRouteSteps, type SdkWrite } from './handler';
+import { isClawWrite } from './claw/allowlist';
 import { operationCallName } from './catalog/run';
 import { V3 } from './v3';
 
@@ -818,7 +819,55 @@ function ownChecks(route: DirectRoute): RequestHandler {
 
 /** The SDK steps of a route in ROUTES: its own checks and its answer's shape. */
 function stepsOf(route: DirectRoute) {
-  return sdkRouteSteps({ before: [ownChecks(route)], ...(route.unwrap ? { unwrap: route.unwrap } : {}) });
+  return sdkRouteSteps({
+    before: [ownChecks(route)],
+    write: isSdkWrite(route.typed.contract, route.method.toUpperCase()),
+    ...(route.unwrap ? { unwrap: route.unwrap } : {}),
+  });
+}
+
+/** Reads sent as POST: they count under `sdk` only, not `sdkWrite`. */
+const READS_SENT_AS_POST: ReadonlySet<AnyRouteContract> = new Set<AnyRouteContract>([
+  sdkApi.query,
+  sdkApi.channelsDesk.tickets,
+  api.channels.checkDuplicate,
+  api.channels.memberCounts,
+  api.deskMetrics.claw.query,
+]);
+
+/** Every contract in a tree of them (an object of contracts and groups). */
+function contractsIn(tree: unknown, into = new Set<AnyRouteContract>()): Set<AnyRouteContract> {
+  if (tree && typeof tree === 'object') {
+    const node = tree as Record<string, unknown>;
+    if (typeof node.method === 'string' && typeof node.path === 'string') into.add(tree as AnyRouteContract);
+    else for (const child of Object.values(node)) contractsIn(child, into);
+  }
+  return into;
+}
+
+/** The Claw relay's addresses: one per method and path depth, so whether a call writes depends on its path. */
+const CLAW_RELAY: ReadonlySet<AnyRouteContract> = contractsIn(sdkApi.clawApi);
+
+/** The Claw path segments a relayed request names (its `s1`..`s7`), decoded. */
+function clawSegments(req: Request): string[] {
+  const segments: string[] = [];
+  for (let i = 1; i <= 7; i++) {
+    const segment = (req.params as Record<string, string | undefined>)[`s${i}`];
+    if (segment === undefined) break;
+    segments.push(segment);
+  }
+  return segments;
+}
+
+/**
+ * Whether a request to an SDK address writes, so it counts under the `sdkWrite` rate limit too:
+ * any method but GET, except reads sent as POST (READS_SENT_AS_POST); for the Claw relay, decided
+ * per request by its Claw path (claw/allowlist.ts isClawWrite).
+ */
+function isSdkWrite(contract: AnyRouteContract, method: string): SdkWrite {
+  if (method === 'GET' || method === 'HEAD') return false;
+  if (CLAW_RELAY.has(contract)) return (req) => isClawWrite(req.method, clawSegments(req));
+  return !READS_SENT_AS_POST.has(contract);
 }
 
 /** Whether `contract` is one of the SDK API's own routes (`sdkApi`), not a product route. */
@@ -834,7 +883,7 @@ export function mountSdkRoutes(sdkRoutes: ImplementedApi): void {
   const own = new Map(ROUTES.filter((route) => isSdkApiRoute(route.typed.contract)).map((route) => [route.typed.contract, route]));
   mountSdkApi(sdkRoutes, (contract) => {
     const route = own.get(contract);
-    return route ? stepsOf(route) : sdkRouteSteps();
+    return route ? stepsOf(route) : sdkRouteSteps({ write: isSdkWrite(contract, contract.method) });
   });
   for (const route of ROUTES) {
     if (isSdkApiRoute(route.typed.contract)) continue;

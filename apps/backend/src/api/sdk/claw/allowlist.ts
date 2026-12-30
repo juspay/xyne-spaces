@@ -130,6 +130,18 @@ const DENY: readonly Rule[] = [
   rule('/agents/:slug/delegation-requests/:grantId/decision'),
 ];
 
+/**
+ * Relayed POSTs that only read, so they do not count under the `sdkWrite` rate limit: whether the
+ * client's device is approved, and opening stored texts or listing their versions, which a Claw
+ * chat does on every turn; and the models a saved LiteLLM key may use.
+ */
+const READS: readonly Rule[] = [
+  rule('/devices/list', ['POST']),
+  rule('/texts/open', ['POST']),
+  rule('/texts/versions', ['POST']),
+  rule('/agents/:slug/provider-credentials/litellm/models', ['POST']),
+];
+
 /** Lower-case ASCII letters only, as a case-insensitive JavaScript RegExp (Express's routes) compares them. */
 function foldCase(value: string): string {
   return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -175,6 +187,16 @@ export function clawPathSegments(path: string): string[] | undefined {
     segments.push(decoded);
   }
   return segments;
+}
+
+/**
+ * Whether a relayed request writes, for the `sdkWrite` rate limit: any method but GET, except the
+ * reads in READS. `segments` are the request's Claw path segments, decoded (the route's `s1`..`s7`).
+ */
+export function isClawWrite(method: string, segments: readonly string[]): boolean {
+  const upper = method.toUpperCase() as Method;
+  if (upper === 'GET' || (upper as string) === 'HEAD') return false;
+  return !hit(READS, upper, segments);
 }
 
 /** Whether `method path` (relative to claw-auth's `/claw/api/v1`) may be proxied. */
