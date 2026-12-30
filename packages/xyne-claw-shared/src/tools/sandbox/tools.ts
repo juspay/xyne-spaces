@@ -996,7 +996,7 @@ export interface RepoSetupConfig {
    *  the sandbox is just provisioned on `template`. */
   repoUrl?: string;
   /** A built-in's branches a sandbox may push, by repo: { "github.com/acme/app": ["dev", "fix/*"] }. For that repo they replace
-   *  the default, which is the conversation's claw/<tag>/* only. Never main, master or the default branch. git-gateway enforces it (git-scope/push-branches.ts). */
+   *  the default, which is the conversation's claw/<tag>/* only. Never main, master, release* or the default branch. git-gateway enforces it (git-scope/push-branches.ts). */
   pushBranches?: Record<string, string[]>;
   defaultBranch: string;
   cloneDepth?: number;

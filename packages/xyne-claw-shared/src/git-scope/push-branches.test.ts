@@ -90,11 +90,21 @@ describe("mayPushRef", () => {
     for (const branch of ["main", "master"]) for (const pattern of ["*", "m*", branch]) expect(mayPushRef(`refs/heads/${branch}`, [pattern])).toBe(false);
   });
 
+  it("a branch whose name starts with release is refused in any case, whatever the pattern", () => {
+    for (const branch of ["release", "release-1", "release/2.0", "releases", "Release/2.0", "RELEASE"]) {
+      for (const pattern of [branch, "*", "r*", "R*"]) expect(mayPushRef(`refs/heads/${branch}`, [pattern])).toBe(false);
+      expect(isPushBranchPattern(branch)).toBe(false);
+    }
+    for (const pattern of ["r*", "rel*", "Rel*", "release*", "release-*", "release/*"]) expect(isPushBranchPattern(pattern)).toBe(false);
+    expect(mayPushRef("refs/heads/claw/release-1")).toBe(true);
+    expect(mayPushRef("refs/heads/fix/release-1", ["fix/*"])).toBe(true);
+  });
+
   it("an empty list allows nothing", () => expect(mayPushRef("refs/heads/claw/x", [])).toBe(false));
 });
 
 describe("isPushBranchPattern", () => {
-  it.each(["dev", "main-2", "main/*", "claw/*", "release-*", "a/b.c_d"])("takes %s", (p) => expect(isPushBranchPattern(p)).toBe(true));
+  it.each(["dev", "main-2", "main/*", "claw/*", "fix/release-*", "rebase", "a/b.c_d"])("takes %s", (p) => expect(isPushBranchPattern(p)).toBe(true));
   it.each(["", "*", "main", "master", "m*", "mai*", "refs/heads/dev", "fix/", "/x", "-x", "a*b", "**", "fix/**", "a..b", "a//b", "a b", "a\n", "x".repeat(201), 5, null])("refuses %j", (p) =>
     expect(isPushBranchPattern(p)).toBe(false),
   );
@@ -161,13 +171,13 @@ describe("gitScopePushEntriesForProfile", () => {
   });
 
   it("refuses branches that cover the repo's default branch, whatever its name and wherever it is listed", () => {
-    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "release", pushBranches: { [APP]: ["rel*"] } })).toThrow(/may not cover the repository's default branch/);
-    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "Release", pushBranches: { [APP]: ["release"] } })).toThrow(/may not cover the repository's default branch/);
+    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "trunk", pushBranches: { [APP]: ["tru*"] } })).toThrow(/may not cover the repository's default branch/);
+    expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "Trunk", pushBranches: { [APP]: ["trunk"] } })).toThrow(/may not cover the repository's default branch/);
     const many = Array.from({ length: 33 }, (_, i) => `b${i}`);
     expect(() => gitScopeReposForProfile({ repoUrl: url, pushBranches: { [APP]: many } })).toThrow(/at most 32 branches/);
     expect(() => gitScopeReposForProfile({ repoUrl: url, pushBranches: { [APP]: ["dev"] } })).toThrow(/needs the repository's defaultBranch/);
-    const aux = { repoUrl: url, defaultBranch: "release", auxRepos: [{ url, defaultBranch: "dev" }] };
+    const aux = { repoUrl: url, defaultBranch: "trunk", auxRepos: [{ url, defaultBranch: "dev" }] };
     expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["dev"] } })).toThrow(/may not cover/);
-    expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["release"] } })).toThrow(/may not cover/);
+    expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["trunk"] } })).toThrow(/may not cover/);
   });
 });
