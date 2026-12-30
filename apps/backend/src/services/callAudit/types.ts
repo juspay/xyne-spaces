@@ -29,30 +29,15 @@ export type CallAuditRequest = {
   requestedBy: string;
 };
 
-/** The part of the call a rule is about: its start, its end, or anywhere. */
-export const RULE_PARTS = ['any', 'start', 'end'] as const;
-export type RulePart = (typeof RULE_PARTS)[number];
-
-/** What shows that a rule was broken: the words, how they sound, or both. */
-export const RULE_CHECKS = ['transcript', 'audio', 'both'] as const;
-export type RuleCheck = (typeof RULE_CHECKS)[number];
-
-/** Whose voice is listened to when a rule is checked in the audio. */
-export const RULE_VOICES = ['agent', 'customer', 'both'] as const;
-export type RuleVoice = (typeof RULE_VOICES)[number];
-
-/** How a rule is checked. Sorted from its text when its rule book is saved (sortRules.ts). */
-export interface RuleTags {
-  part: RulePart;
-  checkedIn: RuleCheck;
-  voice: RuleVoice;
-}
+/** The part of the call a rule is about: its start, its end, or anywhere. Sorted from its text when its rule book is saved (sortRules.ts). */
+export type RulePart = 'any' | 'start' | 'end';
 
 /** A rule as a method gets it. Its text is sealed: it only leaves through sendExternal. */
-export interface AuditRule extends RuleTags {
+export interface AuditRule {
   id: string;
   name: string;
   content: UnreadableString;
+  part: RulePart;
 }
 
 /** The statuses of an audit that is not `done` or `failed` yet. */
@@ -76,7 +61,7 @@ export interface AuditMoment {
   endSeconds: number;
   /** Null for a silence, or when it isn't known who speaks. */
   speaker: 'agent' | 'customer' | null;
-  /** What was said there; null when it was only heard in the audio. */
+  /** What was said there; null when no words are given. */
   quote: string | null;
 }
 

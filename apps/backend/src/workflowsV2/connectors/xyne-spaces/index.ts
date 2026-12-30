@@ -6,7 +6,6 @@ import { ReplyOnMessageStep } from './steps/reply-on-message.step';
 import { GetTicketStep } from './steps/get-ticket.step';
 import { CreateTicketStep } from './steps/create-ticket.step';
 import { CreateCanvasStep } from './steps/create-canvas.step';
-import { AuditCallStep } from './steps/audit-call.step';
 import { AuditCallsStep } from './steps/audit-calls.step';
 
 export class XyneSpacesConnector extends BaseConnector {
@@ -24,7 +23,6 @@ export class XyneSpacesConnector extends BaseConnector {
     new GetTicketStep(),
     new CreateTicketStep(),
     new CreateCanvasStep(),
-    new AuditCallStep(),
     new AuditCallsStep(),
   ];
 }

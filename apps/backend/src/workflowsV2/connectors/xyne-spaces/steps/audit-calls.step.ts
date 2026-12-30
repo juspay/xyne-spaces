@@ -1,24 +1,35 @@
 import { CALL_AUDIT_RUN_LIMITS, ChannelType } from '@xyne/shared';
-import { variableRef } from '@xyne/workflow-sdk';
-import type { StepExecutionContext } from '@xyne/workflow-sdk';
+import { BaseActionStep, GateCategory, variableRef, withOptions } from '@xyne/workflow-sdk';
+import type { FieldOptionsContext, FieldOptionsPage, StepExecutionContext } from '@xyne/workflow-sdk';
 import { z } from 'zod/v3';
+import { getUserIdentityData } from '@/bypassAcl/userServices';
 import { db } from '@/database/client';
-import { isFinished, usableMethod, type CallToAudit } from '@/services/callAudit/callAuditService';
+import { callAuditQueue } from '@/queues/callAuditQueue';
+import { isFinished, startCallAudits, usableMethod, type CallToAudit } from '@/services/callAudit/callAuditService';
 import { findCallDetails } from '@/services/callAudit/deskCalls';
+import { AUDIT_METHODS } from '@/services/callAudit/methods';
 import { findRecordingDetails, recordingIdOf, recordingRef } from '@/services/callAudit/recordings';
+import { AGENT_SIDES } from '@/services/callAudit/types';
 import { listManagedDesks } from '@/utils/channelMembership';
-import { workspaceOf } from '../context';
+import { WorkflowResourceRole, WorkflowResourceType } from '@/workflowsV2/rolePolicy';
+import type { XyneCtx } from '@/workflowsV2/types';
+import { workflowIdOf, workspaceOf } from '../context';
+import { noOptions, optionsQuery, ruleBookOptions } from '../options';
+import { ruleBookIssues } from '../validation';
 import type { Checked, ConfigIssue } from '../validation';
-import { CallAuditStep, MomentsSchema, auditSettings, auditSettingsIssues, stepOf } from './call-audit-step';
 
 const AuditCallsConfigSchema = z.object({
   callIds: variableRef(z.array(z.string().min(1))).describe('The calls, as "When an audit is run" gives them'),
-  ...auditSettings,
+  ruleBookId: withOptions(variableRef(z.string().min(1))).describe('The rules the call is checked against'),
+  agentSide: z
+    .enum(AGENT_SIDES)
+    .describe('The side of the recording the agent is on. Not used when both people are on one track'),
+  method: withOptions(z.string().min(1)).default(AUDIT_METHODS[0]!.id).describe('How the call is checked'),
 });
 type AuditCallsConfig = z.infer<typeof AuditCallsConfigSchema>;
 
-// As in "Audit call", nothing sealed: a page reads the rules' texts and the quotes by `auditId`. Of the
-// rules only the broken ones, as a run can have 100 calls.
+// The rules' texts and the quotes are stored sealed, so they stay out of the output: a page reads them by
+// `auditId`. Of the rules only the broken ones, as a run can have 100 calls.
 const AuditCallsOutputSchema = z.object({
   doneCount: z.number().describe('Calls that were checked'),
   failedCount: z.number().describe('Calls that could not be checked'),
@@ -38,7 +49,7 @@ const AuditCallsOutputSchema = z.object({
           ruleId: z.string(),
           name: z.string(),
           probability: z.number().nullable().describe('That the rule was broken, 0 to 1'),
-          moments: MomentsSchema.describe('Where in the call it was broken'),
+          moments: z.array(z.object({ startSeconds: z.number(), endSeconds: z.number() })).describe('Where in the call it was broken'),
         }),
       ),
     }),
@@ -46,24 +57,67 @@ const AuditCallsOutputSchema = z.object({
 });
 type AuditCallsOutput = z.infer<typeof AuditCallsOutputSchema>;
 
+/** The step in its run, as its audits are filed. */
+const stepOf = ({ runtime }: StepExecutionContext) => ({
+  workflowExecutionId: runtime.executionId,
+  workflowStepName: runtime.stepName,
+});
+
 /**
- * Checks many calls in one run, each as a job of its own in the call audit queue: a desk's own calls, and
- * recordings uploaded for it on the Call Audit page (`recording:<id>` among the calls). A call that
- * can't be checked is listed with its reason and doesn't stop the others.
+ * Checks many calls in one run: a desk's own calls, and recordings uploaded for it on the Call Audit page
+ * (`recording:<id>` among the calls). Each is a job of its own in the call audit queue: the step adds the
+ * jobs and pauses, and the queue lets the run go on once the last one is done (queues/callAuditQueue.ts).
+ * A call that can't be checked is listed with its reason and doesn't stop the others.
  */
-export class AuditCallsStep extends CallAuditStep<typeof AuditCallsConfigSchema, AuditCallsOutput> {
+export class AuditCallsStep extends BaseActionStep<typeof AuditCallsConfigSchema, AuditCallsOutput> {
   readonly type = 'AUDIT_CALLS';
   readonly configSchema = AuditCallsConfigSchema;
   readonly outputSchema = AuditCallsOutputSchema;
   readonly name = 'Audit calls';
   readonly description = 'Checks many calls of a desk against a rule book and shows which rules were broken, and where.';
 
-  validateConfig(ctx: Checked<{ ruleBookId?: string; method?: string }>): Promise<ConfigIssue[]> {
-    return auditSettingsIssues(ctx);
+  readonly category = 'call';
+  readonly icon = 'PhoneCall';
+
+  override async getOptions(ctx: FieldOptionsContext<AuditCallsConfig, Record<string, unknown>, XyneCtx>): Promise<FieldOptionsPage> {
+    if (ctx.field === 'ruleBookId') return ruleBookOptions(optionsQuery(ctx));
+    if (ctx.field !== 'method') return noOptions;
+    return {
+      items: AUDIT_METHODS.map(({ id, name, description, unavailable }) => {
+        const problem = unavailable();
+        return { value: id, label: name, description, ...(problem ? { disabled: true, disabledReason: problem } : {}) };
+      }),
+    };
+  }
+
+  async validateConfig(ctx: Checked<{ ruleBookId?: string; method?: string }>): Promise<ConfigIssue[]> {
+    const { ruleBookId, method } = ctx.known;
+    const unknown = method !== undefined && !AUDIT_METHODS.some(({ id }) => id === method);
+    return [
+      ...(await ruleBookIssues(ctx, 'ruleBookId', ruleBookId)),
+      ...(unknown ? [{ path: 'method', message: `There is no audit method "${method}"` }] : []),
+    ];
+  }
+
+  /** The people who own the workflow and can still act in the workspace. */
+  private async activeOwners(ctx: StepExecutionContext): Promise<string[]> {
+    const workspaceId = workspaceOf(ctx, this.type);
+    const owners = await db.workflowResourcePermission.findMany({
+      where: { workspaceId, resourceType: WorkflowResourceType.Workflow, resourceId: workflowIdOf(ctx), role: WorkflowResourceRole.Owner },
+      select: { userId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const identities = await Promise.all(owners.map(({ userId }) => getUserIdentityData(userId, workspaceId)));
+    return identities.flatMap((identity) => identity?.id ?? []);
+  }
+
+  private wait(ctx: StepExecutionContext): never {
+    return ctx.pause('The recordings are being checked', { category: GateCategory.WaitingOnApiCall });
   }
 
   async execute(config: AuditCallsConfig, ctx: StepExecutionContext): Promise<AuditCallsOutput> {
-    usableMethod(config.method);
+    const { method, agentSide } = config;
+    usableMethod(method);
     const workspaceId = workspaceOf(ctx, this.type);
     const refs = [...new Set(z.array(z.string().min(1)).parse(config.callIds))];
     if (refs.length === 0) throw new Error('Give at least one call');
@@ -85,7 +139,10 @@ export class AuditCallsStep extends CallAuditStep<typeof AuditCallsConfigSchema,
       const recordingId = recordingIdOf(ref);
       return recordingId === null ? { callId: ref } : { recordingId };
     });
-    return this.checkCalls(calls, config, owner, ctx);
+    const auditIds = await startCallAudits({ workspaceId, ruleBookId: config.ruleBookId as string, method, agentSide, ...stepOf(ctx) }, calls);
+    // No person stands behind a run, so the calls are checked with the access of the workflow's owner.
+    await callAuditQueue.enqueue(auditIds, { workspaceId, userId: owner });
+    return this.wait(ctx);
   }
 
   override async onResume(_row: Record<string, unknown>, _config: AuditCallsConfig, ctx: StepExecutionContext): Promise<AuditCallsOutput> {

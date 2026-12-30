@@ -5889,10 +5889,7 @@ model CallAuditRule {
   ruleBookId  String
   name        String // short label shown in lists
   content     String // sealed: what must or must not happen on the call
-  // How it is checked, sorted from its text when the book is saved (services/callAudit/sortRules)
-  part        String   @default("any") // the part of the call it is about: any | start | end
-  checkedIn   String   @default("both") // what shows a break: transcript | audio | both
-  voice       String   @default("agent") // whose voice is listened to: agent | customer | both
+  part        String   @default("any") // the part of the call it is about: any | start | end (services/callAudit/sortRules)
   position    Int // place in the book, from 0
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -5949,10 +5946,9 @@ model CallAudit {
   workspaceId         String // denormalized tenant key (stamped on insert)
   ruleBookId          String // call_audit_rule_books.id
   method              String // which method checks it (services/callAudit/methods)
-  // The call is one of these: a desk call, a recording uploaded on the Call Audit page, or one a workflow got as a file
+  // The call is one of these: a desk call, or a recording uploaded on the Call Audit page
   callId              String? // emails.id; its recording stays at the phone provider
   recordingId         String? // call_audit_recordings.id
-  recordingKey        String? // a workflow's file in the object store
   agentSide           String // left | right
   status              String    @default("pending") // pending | running | done | failed
   error               String? // why it failed, in words for the user
@@ -5978,20 +5974,18 @@ model CallAudit {
 /// What an audit found for one rule. It keeps the rule as it was checked, so the result still
 /// makes sense after the rule book changes. Server-only (non_zero).
 model CallAuditResult {
-  id            String   @id @default(cuid())
-  workspaceId   String // denormalized tenant key (stamped on insert)
-  auditId       String
-  ruleId        String // call_audit_rules.id
-  ruleName      String
-  ruleContent   String // sealed
-  rulePart      String
-  ruleCheckedIn String
-  ruleVoice     String
-  position      Int // place in the book, from 0
-  result        String   @default("unchecked") // broken | not_broken | unchecked
-  probability   Float? // that the rule was broken, 0 to 1; null when it wasn't
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id          String   @id @default(cuid())
+  workspaceId String // denormalized tenant key (stamped on insert)
+  auditId     String
+  ruleId      String // call_audit_rules.id
+  ruleName    String
+  ruleContent String // sealed
+  rulePart    String
+  position    Int // place in the book, from 0
+  result      String   @default("unchecked") // broken | not_broken | unchecked
+  probability Float? // that the rule was broken, 0 to 1; null when it wasn't
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   audit   CallAudit         @relation(fields: [auditId], references: [id], onDelete: Cascade)
   moments CallAuditMoment[]
@@ -6009,7 +6003,7 @@ model CallAuditMoment {
   startSeconds Float
   endSeconds   Float
   speaker      String? // agent | customer; null for a silence, or when it isn't known who speaks
-  quote        String? // sealed: what was said; null when it was only heard in the audio
+  quote        String? // sealed: what was said; null when no words are given
   createdAt    DateTime @default(now())
 
   result CallAuditResult @relation(fields: [resultId], references: [id], onDelete: Cascade)

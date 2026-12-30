@@ -1,11 +1,9 @@
 import { createId } from '@paralleldrive/cuid2';
 import type { Prisma } from '@prisma/client';
-import { createFileAccess } from '@xyne/workflow-sdk';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import type { DbCallAudit } from '@/database/db';
 import { logger } from '@/utils/logger';
-import { workflowStorage } from '@/workflowsV2/adapters/storage';
 import { TERMINAL_EXECUTION_STATUSES } from '@/workflowsV2/constants';
 import { sealWorkspaceText } from '@/workflowsV2/encryption/workflowTransit';
 import { findRecording } from './deskCalls';
@@ -19,10 +17,8 @@ import {
   type AgentSide,
   type AuditMethod,
   type AuditMoment,
-  type RuleCheck,
   type RuleFinding,
   type RulePart,
-  type RuleVoice,
 } from './types';
 
 const TAG = '[CALL-AUDIT]';
@@ -35,8 +31,8 @@ type CallAuditWithResults = DbCallAudit<{ include: typeof withResults }>;
 
 /** What a step asks for: how to check its calls, and the run that waits for them. */
 type NewCallAudits = Pick<DbCallAudit, 'workspaceId' | 'method' | 'agentSide' | 'workflowExecutionId' | 'workflowStepName'>;
-/** One of its calls: a desk call, a recording uploaded on the Call Audit page, or one the workflow got as a file. */
-export type CallToAudit = { callId: string } | { recordingId: string } | { recordingKey: string };
+/** One of its calls: a desk call, or a recording uploaded on the Call Audit page. */
+export type CallToAudit = { callId: string } | { recordingId: string };
 
 export const isFinished = (status: string): boolean => !UNFINISHED.includes(status);
 
@@ -50,7 +46,7 @@ export function usableMethod(id: string): AuditMethod {
 }
 
 /** Throws a message for the user when the method can't take the recording. */
-export function checkRecording({ name, recordings }: AuditMethod, extension: string, bytes: number): void {
+function checkRecording({ name, recordings }: AuditMethod, extension: string, bytes: number): void {
   const { extensions, maxBytes } = recordings;
   if (!extensions.includes(extension)) throw new PermanentAuditError(`${name} takes ${extensions.join(', ')} recordings only`);
   if (bytes > maxBytes) throw new PermanentAuditError(`The recording is larger than ${Math.floor(maxBytes / 1024 / 1024)} MB`);
@@ -77,15 +73,13 @@ export async function startCallAudits(asked: NewCallAudits & { ruleBookId: strin
     db.callAudit.createMany({ data: calls.map((call, position) => ({ ...audits, ...call, id: ids[position], ruleBookId, position })) }),
     db.callAuditResult.createMany({
       data: ids.flatMap((auditId) =>
-        book.rules.map(({ id, name, content, part, checkedIn, voice, position }) => ({
+        book.rules.map(({ id, name, content, part, position }) => ({
           workspaceId,
           auditId,
           ruleId: id,
           ruleName: name,
           ruleContent: content,
           rulePart: part,
-          ruleCheckedIn: checkedIn,
-          ruleVoice: voice,
           position,
         })),
       ),
@@ -94,10 +88,10 @@ export async function startCallAudits(asked: NewCallAudits & { ruleBookId: strin
   return ids;
 }
 
-type Recorded = Pick<DbCallAudit, 'workspaceId' | 'callId' | 'recordingId' | 'recordingKey'>;
+type Recorded = Pick<DbCallAudit, 'workspaceId' | 'callId' | 'recordingId'>;
 
-/** The recording: a desk call's from the phone provider, an uploaded one from its file, any other as the workflow stored it. */
-async function recordingOf({ workspaceId, callId, recordingId, recordingKey }: Recorded, method: AuditMethod): Promise<Buffer> {
+/** The recording: a desk call's from the phone provider, an uploaded one from its file. */
+async function recordingOf({ workspaceId, callId, recordingId }: Recorded, method: AuditMethod): Promise<Buffer> {
   if (callId) {
     const call = await findRecording(callId, workspaceId);
     if (!call) throw new PermanentAuditError('The call was not found');
@@ -106,18 +100,12 @@ async function recordingOf({ workspaceId, callId, recordingId, recordingKey }: R
     checkRecording(method, extension, audio.length);
     return audio;
   }
-  if (recordingId) {
-    const recording = await db.callAuditRecording.findFirst({ where: { id: recordingId, workspaceId } });
-    if (!recording) throw new PermanentAuditError('The recording was not found');
-    checkRecording(method, recordingKind(recording.storageKey) ?? '', recording.sizeBytes);
-    const audio = await readRecording(recording);
-    if (!audio) throw new PermanentAuditError('The recording was deleted before it could be checked');
-    return audio;
-  }
-  const ref = { name: '', mimeType: '', handle: recordingKey ?? '' };
-  const files = createFileAccess(workflowStorage, { workspaceId });
-  if (!(await files.info(ref))) throw new PermanentAuditError('The recording is no longer there');
-  return Buffer.from(await files.buffer(ref, { maxBytes: method.recordings.maxBytes }));
+  const recording = recordingId && (await db.callAuditRecording.findFirst({ where: { id: recordingId, workspaceId } }));
+  if (!recording) throw new PermanentAuditError('The recording was not found');
+  checkRecording(method, recordingKind(recording.storageKey) ?? '', recording.sizeBytes);
+  const audio = await readRecording(recording);
+  if (!audio) throw new PermanentAuditError('The recording was deleted before it could be checked');
+  return audio;
 }
 
 /** Whether the run that asked for the audit was stopped meanwhile: nobody waits for it any more. */
@@ -147,8 +135,6 @@ export async function runCallAudit(auditId: string): Promise<void> {
         name: rule.ruleName,
         content: rule.ruleContent as UnreadableString,
         part: rule.rulePart as RulePart,
-        checkedIn: rule.ruleCheckedIn as RuleCheck,
-        voice: rule.ruleVoice as RuleVoice,
       })),
     });
     await finishCallAudit(audit, findings);

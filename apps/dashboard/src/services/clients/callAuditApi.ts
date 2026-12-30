@@ -153,7 +153,7 @@ export interface AuditMoment {
   endSeconds: number;
   /** Null for a silence, or when it isn't known who speaks. */
   speaker: 'agent' | 'customer' | null;
-  /** What was said; null when it was only heard in the audio. */
+  /** What was said; null when no words are given. */
   quote: string | null;
 }
 

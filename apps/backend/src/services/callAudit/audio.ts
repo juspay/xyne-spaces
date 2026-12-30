@@ -4,24 +4,13 @@ import path from 'node:path';
 import { decodeAudio, MediaTimeoutError } from '@/utils/ffmpeg';
 import { PermanentAuditError } from './types';
 
-/** Everything here is 16 kHz, 16-bit audio, which is what the speech detector and the models take. */
-export const SAMPLE_RATE = 16_000;
+/** Everything here is 16 kHz, 16-bit audio, which is what Decision Studio takes. */
+const SAMPLE_RATE = 16_000;
 const DECODE_TIMEOUT_MS = 120_000;
 const WAV_HEADER_BYTES = 44;
 
-/** Start and end, in seconds. */
-export type Region = readonly [number, number];
-
 /** A recording as one channel, or two of the same length. */
 export type Channels = readonly Int16Array[];
-
-export const round2 = (seconds: number): number => {
-  // Half to even, so a time that sits between two hundredths doesn't always move up.
-  const hundredths = seconds * 100;
-  const floor = Math.floor(hundredths);
-  const rounded = hundredths - floor === 0.5 ? floor + (floor % 2) : Math.round(hundredths);
-  return rounded / 100;
-};
 
 export const secondsOf = (channels: Channels): number => (channels[0]?.length ?? 0) / SAMPLE_RATE;
 
@@ -96,31 +85,4 @@ export function isTwoSided([a, b]: Channels): boolean {
   const covariance = products - (sumA * sumB) / n;
   const correlation = covariance / Math.sqrt((squaresA - (sumA * sumA) / n) * (squaresB - (sumB * sumB) / n));
   return correlation < 0.9;
-}
-
-/** Both channels mixed into one. */
-export function mixOf([a, b]: Channels): Int16Array {
-  if (!a) return new Int16Array(0);
-  return a.map((sample, i) => Math.trunc(Math.fround((b ? (sample + b[i]!) / 65536 : sample / 32768) * 32767)));
-}
-
-const sampleAt = (seconds: number): number => Math.max(0, Math.round(seconds * SAMPLE_RATE));
-
-/** A stretch of a channel as a base64 WAV file. */
-export function wavOf(samples: Int16Array, start: number, end: number): string {
-  const clip = samples.subarray(sampleAt(start), sampleAt(end));
-  const header = Buffer.alloc(WAV_HEADER_BYTES);
-  header.write('RIFF', 0);
-  header.writeUInt32LE(36 + clip.byteLength, 4);
-  header.write('WAVEfmt ', 8);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20); // PCM
-  header.writeUInt16LE(1, 22); // one channel
-  header.writeUInt32LE(SAMPLE_RATE, 24);
-  header.writeUInt32LE(SAMPLE_RATE * 2, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write('data', 36);
-  header.writeUInt32LE(clip.byteLength, 40);
-  return Buffer.concat([header, Buffer.from(clip.buffer, clip.byteOffset, clip.byteLength)]).toString('base64');
 }

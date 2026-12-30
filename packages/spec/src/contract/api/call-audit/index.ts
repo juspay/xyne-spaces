@@ -136,7 +136,7 @@ const checkedRule = z.object({
       endSeconds: z.number(),
       /** Null for a silence, or when it isn't known who speaks. */
       speaker: z.enum(['agent', 'customer']).nullable(),
-      /** What was said; null when it was only heard in the audio. */
+      /** What was said; null when no words are given. */
       quote: unreadableString().nullable(),
     }),
   ),

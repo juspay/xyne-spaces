@@ -34,8 +34,8 @@ async function asPerson<T>({ workspaceId, userId }: AuditsRunAs, fn: () => Promi
 }
 
 /**
- * Checks calls for the "Audit calls" and "Audit call" workflow steps, which wait meanwhile without
- * holding a workflow worker. A step has one audit for each of its calls, and each audit a job in two
+ * Checks calls for the "Audit calls" workflow step, which waits meanwhile without holding a
+ * workflow worker. A step has one audit for each of its calls, and each audit a job in two
  * queues:
  *
  * - `call-audit` runs the audit's method and saves the result. It is tried three times.

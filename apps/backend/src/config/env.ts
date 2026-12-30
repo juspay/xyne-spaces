@@ -407,9 +407,9 @@ const envSchema = Joi.object({
     otherwise: Joi.string().allow('').default(''),
   }),
   XOR_MODEL: Joi.string().default('xor-latest'),
-  // Voice Decision Studio, which listens to calls for the "Audit call" workflow step
-  // (services/callAudit/methods/transcriptAudio): the full address of its ask endpoint, and a key
-  // for it. Unset => the step can't be used. It also needs XOR.
+  // Voice Decision Studio, which checks calls for the "Audit calls" workflow step
+  // (services/callAudit/decisionStudio): its address up to and with /v1/decision, and a key for it.
+  // Unset => the step can't be used.
   DECISION_STUDIO_URL: Joi.string().uri().allow('').default(''),
   DECISION_STUDIO_API_KEY: Joi.string().allow('').default(''),
   // The engine that answers typed decision questions live (services/decision): xor or jev. The

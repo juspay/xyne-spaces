@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import type { DbCallAuditRule, DbCallAuditRuleBook } from '@/database/db';
-import type { RuleTags } from './types';
+import type { RulePart } from './types';
 
 // Saving rule books. A book and its rules are written together or not at all.
 
@@ -15,12 +15,12 @@ export type RuleBookWithRules = DbCallAuditRuleBook<{ include: typeof withRules 
 export type RuleBookInput = {
   name: string;
   description: string | null;
-  /** A rule without tags could not be sorted. */
-  rules: ({ id?: string; name: string; content: UnreadableString } & Partial<RuleTags>)[];
+  /** A rule without a part could not be sorted. */
+  rules: { id?: string; name: string; content: UnreadableString; part?: RulePart }[];
 };
 
 /** What a rule already in the book keeps, unless the save gives something new. */
-const kept = { id: true, createdAt: true, part: true, checkedIn: true, voice: true } satisfies Prisma.CallAuditRuleSelect;
+const kept = { id: true, createdAt: true, part: true } satisfies Prisma.CallAuditRuleSelect;
 type KeptRule = Pick<DbCallAuditRule, keyof typeof kept>;
 
 /** The rule list as rows of the book. */

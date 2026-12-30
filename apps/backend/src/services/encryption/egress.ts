@@ -53,21 +53,9 @@ export function isEgressGatewayOn(): boolean {
   return Boolean(config.internal.transitProxyEgressUrl);
 }
 
-/**
- * A UnreadableText sent as one string of a body, for a model whose answers depend on the exact text. Only while the
- * gateway is off: it opens whole values only, so a sealed part inside a longer string would stay ciphertext.
- */
-export class JoinedText {
-  constructor(readonly parts: UnreadableText) {}
-}
-
 /** `value` with every box replaced by the value it holds (deep): the request body as sent. */
 function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown {
   if (value instanceof UnreadableString) return openForEgress(value);
-  if (value instanceof JoinedText) {
-    if (isEgressGatewayOn()) throw new Error('A joined text cannot go through the egress gateway');
-    return joinForDirect(value.parts);
-  }
   if (!value || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
   if (Array.isArray(value)) return value.map((item) => withStoredValues(item, seen));

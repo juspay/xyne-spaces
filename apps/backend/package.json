@@ -150,7 +150,6 @@
     "node-html-parser": "6.1.13",
     "node-rsa": "1.1.1",
     "nodemailer": "10.3.1",
-    "onnxruntime-node": "1.24.3",
     "p-limit": "3.1.0",
     "partial-json": "0.1.7",
     "path-to-regexp": "0.1.13",
