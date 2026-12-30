@@ -1196,7 +1196,7 @@ function newTime(type: string, { cronExpression, runAt }: { cronExpression?: unk
     return v.cron;
   }
   // With its offset, so it can't be read in another time zone than the one meant.
-  const at = typeof runAt === "string" && /T.*(Z|[+-]\d{2}:\d{2})$/i.test(runAt) ? new Date(runAt) : null;
+  const at = typeof runAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/i.test(runAt) ? new Date(runAt) : null;
   if (!at || isNaN(at.getTime())) throw badRequest("This is a one-time job: pass runAt, a date and time with its offset (e.g. '2026-05-26T19:30:00+05:30')");
   const delay = at.getTime() - Date.now();
   if (delay < MIN_ONCE_DELAY_MS) throw badRequest("runAt must be at least 5 seconds in the future");

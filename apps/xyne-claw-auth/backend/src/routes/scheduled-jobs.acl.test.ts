@@ -653,6 +653,17 @@ describe("POST /:id/reschedule", () => {
     expect((await ask({ runAt: later(3) })).status).toBe(200);
   });
 
+  it("reads a one-time job's new time in one form: date, time and offset", async () => {
+    Object.assign(jobs()[0]!, { type: "once", cronExpression: null, nextRunAt: new Date("2099-01-01T10:00:10Z") });
+    const day = later(3).slice(0, 10);
+    for (const runAt of [`${day}T19:30Z`, `${day}T19:30:00Z`, `${day}T19:30:00.123456Z`, `${day}T19:30+05:30`, `${day}T19:30:00-04:00`, `${day}t19:30:00z`]) {
+      expect((await ask({ runAt })).status, runAt).toBe(200);
+    }
+    for (const runAt of ["tomorrow", `${day}T19:30:00`, "t".repeat(50_000), `${day}T${"t".repeat(50_000)}Z`]) {
+      expect((await ask({ runAt })).status, runAt.slice(0, 30)).toBe(400);
+    }
+  });
+
   it("is for a run of the job's own agent and person, and a job that is active or paused", async () => {
     const body = { cronExpression: "0 10 * * *" };
     for (const p of [run("global-bot"), run("helper", "user-b"), run("helper", "agent"), A, M]) expect([403, 404]).toContain((await ask(body, p)).status);
