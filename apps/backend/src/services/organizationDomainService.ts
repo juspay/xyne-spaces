@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { DatabaseClient } from '@/database/client';
-import { assertOrgMemberLimitInWorkspace } from '@/bypassAcl/workspace/orgServices';
+import { assertOrgMemberLimitInWorkspace, findOrgMembershipOfEmail } from '@/bypassAcl/workspace/orgServices';
 import { config } from '@/config/env';
 import { extractEmailDomain, isDomainAllowlisted, isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { OrganizationDomainVerificationStatus } from '@xyne/shared';
@@ -34,6 +34,24 @@ export class OrganizationDomainConflictError extends Error {
       `An organization already exists for ${domain}: ${existingOrg.name}. Ask an organization admin to invite you instead.`
     );
     this.name = 'OrganizationDomainConflictError';
+  }
+}
+
+export class OrgMembershipError extends Error {
+  readonly code = 'ORG_MEMBERSHIP';
+  readonly statusCode = 409;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'OrgMembershipError';
+  }
+
+  static otherOrg(email: string): OrgMembershipError {
+    return new OrgMembershipError(`${email} already belongs to another organization.`);
+  }
+
+  static removed(email: string): OrgMembershipError {
+    return new OrgMembershipError(`${email} was removed from the organization and cannot join again.`);
   }
 }
 
@@ -71,11 +89,13 @@ export function isOrganizationPolicyError(
   error: unknown,
 ): error is
   | OrganizationDomainConflictError
+  | OrgMembershipError
   | OrgMemberLimitError
   | EmailDomainNotAllowedError
   | OrganizationNameTakenError {
   return (
     error instanceof OrganizationDomainConflictError ||
+    error instanceof OrgMembershipError ||
     error instanceof OrgMemberLimitError ||
     error instanceof EmailDomainNotAllowedError ||
     error instanceof OrganizationNameTakenError
@@ -196,6 +216,34 @@ export class OrganizationDomainService {
         verifiedByUserId: params.verifiedByUserId ?? undefined,
       },
     });
+  }
+
+  // One email has one org membership record, for good. An org owner or admin creates it; nothing
+  // moves it to another org or brings it back after removal.
+
+  /** Before adding a member: the email must have no record at all. */
+  async assertCanAddOrgMember(email: string, orgId: string): Promise<void> {
+    const member = await findOrgMembershipOfEmail(this.prisma, email);
+    if (!member) return;
+    if (member.orgId !== orgId) throw OrgMembershipError.otherOrg(email);
+    if (member.leftAt) throw OrgMembershipError.removed(email);
+    throw new OrgMembershipError(`${email} is already a member of this organization.`);
+  }
+
+  /** Before inviting or accepting: the email must be a current member of the workspace's org. */
+  async assertActiveOrgMember(email: string, orgId: string): Promise<void> {
+    const member = await findOrgMembershipOfEmail(this.prisma, email);
+    if (!member) {
+      throw new OrgMembershipError(`${email} is not a member of this organization. An owner or admin has to add them first.`);
+    }
+    if (member.orgId !== orgId) throw OrgMembershipError.otherOrg(email);
+    if (member.leftAt) throw OrgMembershipError.removed(email);
+  }
+
+  /** At sign-in: someone removed from their org stays out. */
+  async assertNotRemovedFromOrg(email: string): Promise<void> {
+    const member = await findOrgMembershipOfEmail(this.prisma, email);
+    if (member?.leftAt) throw OrgMembershipError.removed(email);
   }
 
   async assertOrgMemberLimit(orgId: string, email?: string): Promise<void> {

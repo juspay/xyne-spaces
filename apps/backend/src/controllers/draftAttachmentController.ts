@@ -1,7 +1,7 @@
 import { DatabaseClient } from '../database/client';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository';
 import { ChannelRepository } from '../database/repositories/channelRepository';
-import { enqueueRenditions, uploadFiles, UploadedFileResult } from '../services/fileUploadService';
+import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { logger } from '../utils/logger';
 import { Prisma } from '@prisma/client';
 import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
@@ -302,8 +302,6 @@ export class DraftAttachmentController {
               throw upsertError;
             }
           }
-
-          enqueueRenditions([{ id: attachmentId, url: fileUrl, mimetype: uploadedFile.mimeType }]);
 
           logger.info(`Successfully processed draft attachment ${attachmentId}: ${fileUrl}`);
 

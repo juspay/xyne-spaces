@@ -8,6 +8,7 @@
  * "ambiguous".
  */
 
+import { escapeLike, sameEmail } from '@/utils/sameEmail';
 import { UserType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { workspaceFacts } from '@/claw/workspaceFacts';
@@ -72,7 +73,7 @@ export async function usersByEmail(email: string): Promise<UserHit[]> {
   const e = email.trim();
   if (!e) return [];
   return db.user.findMany({
-    where: { status: 'ACTIVE', email: { equals: e, mode: 'insensitive' } },
+    where: { status: 'ACTIVE', email: sameEmail(e) },
     select: { id: true, name: true },
     take: LIMIT,
   });
@@ -83,7 +84,7 @@ export async function usersByHandle(handle: string): Promise<UserHit[]> {
   const h = handle.trim();
   if (!h || h.includes('@')) return [];
   return db.user.findMany({
-    where: { status: 'ACTIVE', email: { startsWith: `${h}@`, mode: 'insensitive' } },
+    where: { status: 'ACTIVE', email: { startsWith: `${escapeLike(h)}@`, mode: 'insensitive' } },
     select: { id: true, name: true },
     take: LIMIT,
   });

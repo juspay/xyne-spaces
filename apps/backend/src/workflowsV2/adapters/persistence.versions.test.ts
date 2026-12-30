@@ -19,6 +19,7 @@ jest.mock(
   { virtual: true }
 );
 jest.mock('@/bypassAcl/workflowServices', () => ({}));
+jest.mock('@/bypassAcl/appCoreServices', () => ({}));
 jest.mock('@/bypassAcl/transactions/adaptersPersistence', () => ({}));
 jest.mock('@/automations/types/workflow-adapter', () => ({}));
 jest.mock('../encryption/storedRunJson', () => ({}));

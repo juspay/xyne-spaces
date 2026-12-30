@@ -24,7 +24,7 @@ same function within a few frames of stack.
 | `v3/index.ts` | v3, the live version: the catalog's operation ids (`V3`) |
 | `encryption-rules.ts` | The answer of `GET /encryption-rules`: operation id → client-encrypted Zero mutator and its mention fields, and SDK address → the manifest rule its request follows |
 | `retired.ts` | v1 and v2: their operation endpoints answer `503 unavailable` |
-| `claw/` | The Claw relay. Commented out until SDK 0.5.0 (see [Coming in SDK 0.5.0](#coming-in-sdk-050)) |
+| `claw/` | The Claw relay (`* /claw/api/<path>`, from SDK 0.5.0): the allow-list, the caller's Claw session token, the relay (see [Claw](#claw)) |
 | `query.ts` | Run one catalog query |
 | `mutation.ts` | Run one catalog mutator |
 | `direct.ts` | Every address of `/api/sdk/v3` (`ROUTES`), each a typed route with the SDK's steps: the SDK API's own routes and copies of product routes (`mountSdkRoutes`), and the manifest rule each request follows (`sdkRequestRules`) |
@@ -60,9 +60,31 @@ route's login step (framework/api.ts `build`, login `sdk`).
 
 Either way every check of `authMiddleware.authenticate` runs: the JWT, a revoked
 session, a user removed from the workspace or org, the email-domain policy. An
-app guest token (aud `xyne-spaces-token`) as Bearer is resolved separately, as
-before. Cross-origin browsers are served only from the CORS allow-list
+app guest token (aud `xyne-spaces-token`) as Bearer is refused for now, before it
+is verified: 403 `forbidden`, reason `guest_token_not_accepted`
+(`middleware/sdkAuth.ts`, `GUEST_TOKENS_ACCEPTED`). A guest has no session to
+register a transit key for, so it can neither read nor write encrypted fields.
+Cross-origin browsers are served only from the CORS allow-list
 (`CORS_ORIGIN`, plus `FRONTEND_URL`).
+
+### Rate limits
+
+Every SDK request counts, per user, under the `sdk` row of
+`middleware/rateLimiters.ts` (300 a minute); a write also counts under
+`sdkWrite` (60 a minute). A write is any method but GET, except reads sent as
+POST: `/query`, `/channels-desk/tickets`, `/channels/check-duplicate`,
+`/channels/member-counts`, `/claw/desk-metrics/query` (`direct.ts`
+READS_SENT_AS_POST) and, through the Claw relay, `/devices/list`, `/texts/open`,
+`/texts/versions` and a saved LiteLLM key's model list (`claw/allowlist.ts`
+READS). Both are counted in Redis, apart from the user's dashboard traffic, and
+always enforced: over either, the answer is 429 `rate_limited` in the SDK
+envelope, with `Retry-After`. They run in the SDK's own limit step (`handler.ts`
+`sdkRouteSteps`), right after the login and before an upload is read, and once
+per request: an operation id that runs a direct route from `/query` or
+`/mutate` is not counted twice. The `RateLimit-*` headers are those of the row
+with less remaining. A product route's own named limit (`ai`,
+`officeConversion`, …) still applies to its SDK copy. The SSO device flow keeps
+its own per-IP limits.
 
 ### Authorization
 
@@ -289,18 +311,50 @@ params are JSON-encoded string arrays, as the dashboard sends them.
 | `GET /api/sdk/v3/desk-metrics/aggregate` | The same filters + `?channelIds` (comma-separated, ≤ 20) → `DeskMetricsAggregateResponse` (`perDesk`, `skipped`) |
 | `GET /api/sdk/v3/desk-metrics/desks` | → `{ desks }`, trimmed to desks the caller manages |
 
-### Coming in SDK 0.5.0
+### Claw
 
-Claw, and what Claw powers (radar, connectors, the daily brief and the desk report), are not served until SDK 0.5.0. Their
-routes are kept commented out: the contracts in `@xyne/spec` `sdk-api/` (`claw`,
-`claw-api`, `connectors`, `radar`), their controllers in `sdk.controller.ts` and
-`sdk-routes.ts`, their entries in `direct.ts`, and the relay in `claw/`. Their addresses
-answer 404 until then:
+`* /api/sdk/v3/claw/api/<path>` (`sdkApi.clawApi`, from SDK 0.5.0) relays to claw-auth's
+`/claw/api/v1/<path>` as the caller (`claw/proxy.ts`). It is how the SDK reaches Claw, its
+connectors included:
+
+- **Who:** a Claw session token for the caller's session (`x-xyne-claw-session`, minted by
+  `clawSessionHeaderForToken` from the session JWT the SDK login verified), as the backend's own
+  calls to claw-auth send it. claw-auth never gets the Spaces session. A session approved without a
+  refresh session has no auth session to name and is refused (403); so is an app guest token.
+- **What the user approved:** nothing here. A run, opening history or saved texts, a tool call, a
+  card click or a connection needs the client's own device signature (`x-claw-device-signature`),
+  and a reply sealed for the client its Claw transit key (`x-claw-transit-key`). The relay passes
+  both through unread, as for a browser (`clawAgentService.browserRunHeaders`), with the body
+  (sealed task and text boxes included); claw-auth's data plane checks the signature.
+- **Which routes:** `claw/allowlist.ts`, deny by default. Claw's ACL still decides every call.
+  Left out: service and admin routes (the connector review queue included), approving devices
+  (done in a browser with a passkey), typing in or sharing a credential (the intake keys and
+  every route that saves one), creating, changing or resuming a scheduled job, and granting a
+  standing delegation or deciding a request for one. What only takes something away (pausing,
+  cancelling or deleting a job, revoking a delegation request, removing a credential or
+  connection) stays open.
+- **Files:** an answer that is neither JSON nor an event stream (attachments, thumbnails,
+  exports) is served as a download, with `Content-Security-Policy: sandbox` and
+  `X-Content-Type-Options: nosniff`, whatever claw-auth sent: its type is the uploader's, and the
+  Spaces API origin is one the session cookie reaches.
+- **Encryption:** the routes' manifest rules skip transform-request: their bodies are Claw's own,
+  and reach claw-auth as sent.
+
+The SDK's sign-in page (`/sdk-sso/authorize`) can also approve the client's Claw device: the
+client puts its device public key in the link's fragment (`#claw=<key>`), and once the sign-in is
+approved the page offers to allow Claw with the code the client shows and the user's passkey
+(`SdkClawApproval.tsx`).
+
+### Coming later
+
+Still not served, kept commented out (their contracts in `@xyne/spec` `sdk-api/` (`claw`,
+`connectors`, `radar`), their controllers in `sdk.controller.ts` and `sdk-routes.ts`, their
+entries in `direct.ts`); their addresses answer 404:
 
 - `GET /claw/agents`, `GET /claw/runs/:sessionId`, `GET /claw/desk-metrics/desks`,
-  `POST /claw/desk-metrics/query`, and the Claw relay `* /claw/api/<path>`;
+  `POST /claw/desk-metrics/query` (the relay covers Claw itself);
 - `GET /connectors`, `GET /connectors/:type/tools`, `POST /connectors/:type/call`,
-  `POST /connectors/:type/connect`;
+  `POST /connectors/:type/connect` (connectors are reached through the relay);
 - `/radar/feed/*`, `/radar/items/:itemId/*`, `/radar/rules[/:ruleId]`.
 - the daily brief, which a Claw agent writes and claw-auth stores: `/daily-brief/latest`,
   `/history`, `/dates`, `/by-date/:date`, `/config`, `/settings`;
@@ -485,15 +539,9 @@ No dedicated signing key, no client registry, no callback URLs.
 
 | | Why |
 |---|---|
-| **Rate limiting** | Planned for a later version. A half-kept control is worse than none |
 | **Idempotency keys** | Removed with the OAuth surface. Retries are the caller's concern |
 | **OAuth / scopes** | The Zero ACL is the authorization boundary; see above |
 | **mTLS** | Removed from the SDK. Terminate client certificates at the gateway |
-
-Rate limiting will need its own Redis keyspace when it lands.
-`services/zeroRateLimiter` is not suitable: it is a fixed-window counter whose
-buckets are shared with zero-cache traffic, so a user browsing the app would
-spend their own API budget.
 
 ---
 

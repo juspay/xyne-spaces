@@ -36,10 +36,6 @@ import { indexDeleteSkipReason } from '@/bypassAcl/indexDeleteServices';
 import { processIndexJobInWorkspace, setIndexJobStatusInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
 import { documentBuildDeps } from './documentBuild';
 import vespaClient from '@/vespa/client';
-import { runWithJobScope } from '@/services/scopeContext';
-import { scopeTokenParent } from '@/services/encryption/scopeToken';
-import { childScopeToken } from '@/queues/jobScopeHooks';
-import { queueDefOf } from '@/queues/registry';
 import { buildInOrchestrator, buildsInOrchestrator, orchestratorWrites } from './orchestratorClient';
 
 /** The schemas the orchestrator indexes; jobs for every other schema stay with the Vespa worker's mapper. */
@@ -233,10 +229,8 @@ export function startIndexingOrchestrator(): void {
     logError: logOrchestratorError,
     // Each job runs in its own workspace, as the Vespa worker's jobs do (processVespaJobInWorkspace): the same
     // pipeline as `run`, with its reads scoped.
-    // It also runs with the scope token it was queued with, so its calls to other services carry it.
     runJob: ((_run: () => Promise<unknown>, job: IndexJob) =>
-      runWithJobScope({ token: job.scope, queue: 'orchestrator-lane', parent: (job.scope && scopeTokenParent(job.scope)) || undefined }, () =>
-        processIndexJobInWorkspace(job, deps))) as OrchestratorOptions['runJob'],
+      processIndexJobInWorkspace(job, deps)) as OrchestratorOptions['runJob'],
   };
   orchestrator = startOrchestrator(deps, options);
   logStarted(lanes);
@@ -285,12 +279,6 @@ export async function handOffToOrchestrator(job: Bull.Job<VespaJob>): Promise<vo
   }
   if (isBackfillQueue(job.queue.name)) {
     indexJob.backfill = true;
-  }
-  // The lanes are queues of their own: the job carries a token for the record it indexes, the parent the Vespa
-  // queue names for it (the Vespa job's own token when it is for that record, else one signed or derived for it).
-  const def = queueDefOf(job.queue.name);
-  if (def?.token === 'perParent') {
-    indexJob.scope = await childScopeToken('orchestrator-lane', def.parentOf(job.data));
   }
   await orchestrator.intake.add(indexJob);
 }

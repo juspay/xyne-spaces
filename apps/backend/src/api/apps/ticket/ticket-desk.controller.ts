@@ -50,10 +50,7 @@ const internalError = () => new ContractError(500, { error: 'Internal server err
 export const createEmailTicket = controller(
   api.apps.ticket.createEmailTicket,
   // It also mails the sender from the desk's mailbox, so it needs email:write as a reply does.
-  {
-    checks: { permission: appPermission('tickets:write'), email: appPermission('email:write'), channel: botChannel({ allowDm: false }) },
-    parent: { kind: 'channel', from: 'access.channel.channelId' },
-  },
+  { checks: { permission: appPermission('tickets:write'), email: appPermission('email:write'), channel: botChannel({ allowDm: false }) } },
   async ({ body: requestBody, user }, reply) => {
     try {
       const { channelId, subject, body, senderEmail, boardId, priority, assignedToEmail, assignedUserGroupAlias, stageName, ticketType } =
@@ -383,7 +380,6 @@ export const appDeskInbound = controller(
   api.apps.ticket.appDeskInbound,
   {
     checks: { permission: appPermission('desk:write'), channel: botChannel({ allowDm: false }) },
-    parent: { kind: 'channel', from: 'access.channel.channelId' },
     upload: uploadMultiple,
     invalidRequest: (issues) => {
       logger.warn('[AppDeskInbound] returning 400: payload validation failed', { schemaIssues: issues.map(issue => ({ path: issue.path, code: issue.code })) });

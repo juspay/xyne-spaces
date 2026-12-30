@@ -146,28 +146,28 @@ export const getOrganization = controller(api.organizations.get, async (input) =
   }
 });
 
-/** POST /organizations/:orgId/members: an owner or admin adds a member; only an owner can add an owner. */
-export const addMember = controller(api.organizations.addMember, async (input) => {
-  try {
-    const { orgId } = input.params;
-    const { userId: targetUserId, role } = input.body;
-    const userId = userIdOf(input.user);
-    await requireOrganization(orgId);
+// Disabled: invitation is the only way to join an organisation and a workspace.
+// /** POST /organizations/:orgId/members: an owner or admin adds a member; only an owner can add an owner. */
+// export const addMember = controller(api.organizations.addMember, async (input) => {
+  // try {
+    // const { orgId } = input.params;
+    // const { userId: targetUserId, role } = input.body;
+    // const userId = userIdOf(input.user);
+    // await requireOrganization(orgId);
 
-    const current = await orgMemberRepository.findMember(orgId, userId);
-    if (!current || !isAdminOrOwner(current.role)) throw new ContractError(403, { error: 'Access denied - insufficient permissions' });
-    // Only an existing OWNER may add a member with the OWNER role.
-    if (role === 'OWNER' && current.role !== 'OWNER') throw new ContractError(403, { error: 'Only an owner can assign the OWNER role' });
-    if (await orgMemberRepository.findMember(orgId, targetUserId)) {
-      throw new ContractError(409, { error: 'User is already a member of this organization' });
-    }
-    await orgMemberRepository.create({ orgId, userId: targetUserId, role: role as OrgRole, invitedBy: userId });
-    return { message: 'Member added successfully', orgId, userId: targetUserId, role };
-  } catch (error) {
-    throw internal(error, 'Error adding organization member:');
-  }
-});
-
+    // const current = await orgMemberRepository.findMember(orgId, userId);
+    // if (!current || !isAdminOrOwner(current.role)) throw new ContractError(403, { error: 'Access denied - insufficient permissions' });
+    // // Only an existing OWNER may add a member with the OWNER role.
+    // if (role === 'OWNER' && current.role !== 'OWNER') throw new ContractError(403, { error: 'Only an owner can assign the OWNER role' });
+    // if (await orgMemberRepository.findMember(orgId, targetUserId)) {
+      // throw new ContractError(409, { error: 'User is already a member of this organization' });
+    // }
+    // await orgMemberRepository.create({ orgId, userId: targetUserId, role: role as OrgRole, invitedBy: userId });
+    // return { message: 'Member added successfully', orgId, userId: targetUserId, role };
+  // } catch (error) {
+    // throw internal(error, 'Error adding organization member:');
+  // }
+// });
 /** PUT /organizations/:orgId/members/:userId: change a role. */
 export const updateMemberRole = controller(api.organizations.updateMemberRole, async (input) => {
   try {

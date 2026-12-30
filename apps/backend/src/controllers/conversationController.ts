@@ -22,7 +22,7 @@ import { UserRepository } from '../database/repositories/users';
 import { openForSocket, websocketService } from '../services/websocketService';
 import { redisService } from '../services/redisService';
 import { clearConversationAgentProgress, readAgentProgress, requestClawAgentCancel } from '../services/agentProgressService';
-import { enqueueRenditions, uploadFiles, UploadedFileResult } from '../services/fileUploadService';
+import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { uploadMultiple } from '../middleware/upload';
 import { MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, WorkspaceRole } from '@xyne/shared';
 import { BotCommandParser, botProcessor, BotMessageMetadata } from '../services/bots';
@@ -656,7 +656,6 @@ export class ConversationController {
         }));
 
         await this.messageAttachmentRepository.createMany(attachmentData);
-        enqueueRenditions(attachmentData);
       }
 
       // Fetch created attachments from database
@@ -971,7 +970,6 @@ export class ConversationController {
       }));
 
       await this.messageAttachmentRepository.createMany(attachmentData);
-      enqueueRenditions(attachmentData);
     }
 
     // Fetch created attachments from database

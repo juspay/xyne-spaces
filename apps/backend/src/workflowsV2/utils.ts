@@ -153,7 +153,10 @@ export const readNameFromMetadata = (metadata: string | null): string | null => 
   }
 };
 
-/** What a workflow is read with: its live version, which holds its definition. */
+/**
+ * What a workflow is read with: its live version. The number and the definition come from that one
+ * row, never from a pointer on the workflow: read apart, a publish in between would mismatch them.
+ */
 export const WITH_LIVE_VERSION = {
   versions: { where: { status: VersionStatus.ACTIVE }, take: 1 },
 } as const satisfies Prisma.WorkflowInclude;

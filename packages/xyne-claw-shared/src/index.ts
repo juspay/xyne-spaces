@@ -121,6 +121,7 @@ export {
   listMemoryProviders,
   bankIdForAgent,
   bankIdForAgentOrg,
+  MEMORY_ID,
   DIGITAL_TWIN_SLUG,
   DIGITAL_TWIN_BANK_ID,
   isDigitalTwinAgent,

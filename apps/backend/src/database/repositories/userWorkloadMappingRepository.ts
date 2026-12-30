@@ -1,6 +1,5 @@
 import { BaseRepository } from './base';
 import { Prisma } from '@prisma/client';
-import type { Db } from '@/database/db';
 
 export class UserWorkloadMappingRepository extends BaseRepository<
   Prisma.UserWorkloadMappingGetPayload<{}>,
@@ -31,7 +30,7 @@ export class UserWorkloadMappingRepository extends BaseRepository<
     return this.db.userWorkloadMapping.delete({ where: { id } });
   }
 
-  async upsert(args: Prisma.Args<Db['userWorkloadMapping'], 'upsert'>) {
+  async upsert(args: Prisma.UserWorkloadMappingUpsertArgs) {
     return this.db.userWorkloadMapping.upsert(args);
   }
 }

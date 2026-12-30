@@ -143,9 +143,12 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
     }
   }, [w.step, w.availableTools, u]);
 
+  // Asked for once each time the step opens: both lists are empty where the Research Agent isn't set up.
+  const researchAgentOptionsAsked = useRef(false);
   useEffect(() => {
-    if (w.step !== 2) return;
-    if (w.researchAgentProducts.length || w.researchAgentRepositories.length || w.researchAgentOptionsLoading) return;
+    if (w.step !== 2) researchAgentOptionsAsked.current = false;
+    if (w.step !== 2 || researchAgentOptionsAsked.current) return;
+    researchAgentOptionsAsked.current = true;
     u({ researchAgentOptionsLoading: true });
     Promise.all([
       listResearchAgentProducts().catch(() => [] as ResearchAgentOption[]),
@@ -153,7 +156,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
     ])
       .then(([researchAgentProducts, researchAgentRepositories]) => u({ researchAgentProducts, researchAgentRepositories }))
       .finally(() => u({ researchAgentOptionsLoading: false }));
-  }, [w.step, w.researchAgentProducts.length, w.researchAgentRepositories.length, w.researchAgentOptionsLoading, u]);
+  }, [w.step, u]);
 
   // The AI-suggested starter toolkit + refine flow now lives inside
   // ToolboxPicker (shared with the config page). The wizard just passes

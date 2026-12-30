@@ -18,12 +18,13 @@ const invalidRequest = (issues: z.core.$ZodIssue[]) => new ContractError(400, { 
 const COUNTS_FAILED = { error: 'Failed to fetch Kanban counts' };
 
 /** POST /tickets/kanban/counts: counts per column for the active view, filters and grouping. */
-export const kanbanCounts = controller(api.tickets.kanban.counts, { checks: acl, invalidRequest }, async ({ body, user }) => {
+export const kanbanCounts = controller(api.tickets.kanban.counts, { checks: acl, invalidRequest, rateLimit: 'kanbanCounts' }, async ({ body, user }) => {
   const workspaceId = user?.workspaceId;
   if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
   try {
     return await getKanbanCounts({ ...body, workspaceId, currentUserId: user?.id });
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[KanbanTicketController] Failed to fetch Kanban counts:', error);
     throw new ContractError(500, COUNTS_FAILED);
   }

@@ -1,3 +1,4 @@
+import { sameEmail } from '@/utils/sameEmail';
 import { Prisma } from '@prisma/client';
 import { GuestEntity, UserStatus } from '@xyne/shared';
 import { findOrgMembers } from '@/bypassAcl/appGuestServices';
@@ -52,7 +53,7 @@ function toView(user: DbUser, channelIds: string[]): GuestView {
 }
 
 function findByEmail(workspaceId: string, email: string): Promise<DbUser | null> {
-  return db.user.findFirst({ where: { workspaceId, email: { equals: email, mode: 'insensitive' } } });
+  return db.user.findFirst({ where: { workspaceId, email: sameEmail(email) } });
 }
 
 /** 404 also for users the app doesn't own. */

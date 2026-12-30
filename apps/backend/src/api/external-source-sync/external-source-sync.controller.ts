@@ -176,16 +176,6 @@ export const ingestWebhook = controller(
         return;
       }
       const { adapter, sourceName, source } = verdict;
-      // Ingest runs for the source the request authenticated as. Without one (or one with no workspace) there is
-      // nothing to run it for or scope it to: answered as not found, never ingested.
-      if (!source?.workspaceId) {
-        logger.error('[External-Source] ingest with no resolved source or workspace: refused', {
-          sourceName: logSourceName(sourceName),
-          sourceId: source?.id,
-        });
-        res.status(404).json({ success: false, error: 'External source not found' });
-        return;
-      }
       const startTime = Date.now();
 
       try {
@@ -194,9 +184,20 @@ export const ingestWebhook = controller(
         });
 
         // Execute core ingestion: preprocess → transform → sync.
-        // Unauthenticated webhook → no HTTP tenant scope. Open one in the source's workspace so ingested
-        // emails/drafts/assignments get workspaceId stamped.
-        const results = await ingestExternalSource(source.workspaceId, adapter, sourceName, body, source);
+        // Unauthenticated webhook → no HTTP tenant scope. Open one so ingested
+        // emails/drafts/assignments get workspaceId stamped. ExternalSource.workspaceId is
+        // NOT NULL, so a resolved source always carries its own tenant; we refuse only when
+        // no source resolved at all, since there is nothing to scope the ingest to.
+        const ingestWorkspaceId: string | null = source?.workspaceId ?? null;
+        if (!ingestWorkspaceId) {
+          logger.error('[External-Source] ingest with no resolvable workspaceId — refusing to ingest untenanted', {
+            sourceName: logSourceName(sourceName),
+            sourceId: source?.id,
+            channelId: source?.channelId,
+          });
+          throw new Error(`External source ingest: no resolvable workspaceId for source ${source?.id ?? logSourceName(sourceName)}`);
+        }
+        const results = await ingestExternalSource(ingestWorkspaceId, adapter, sourceName, body, source);
 
         // Meta can batch events for several Pages into one POST, but authentication resolved only one
         // connected Page. The signature covers the whole body, so ingest the rest against their own sources;

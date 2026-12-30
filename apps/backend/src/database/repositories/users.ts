@@ -1,3 +1,4 @@
+import { escapeLike, sameEmail } from '@/utils/sameEmail';
 import { BaseRepository } from './base';
 import {
   User,
@@ -87,7 +88,7 @@ export class UserRepository extends BaseRepository<User, CreateUserInput, Update
 
   async findByEmailCaseInsensitive(email: string, workspaceId: string): Promise<User | null> {
     return await this.db.user.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' }, workspaceId },
+      where: { email: sameEmail(email), workspaceId },
     });
   }
 
@@ -111,7 +112,7 @@ export class UserRepository extends BaseRepository<User, CreateUserInput, Update
   async findManyByEmailLocalPart(localPart: string, workspaceId: string): Promise<User[]> {
     return await this.db.user.findMany({
       where: {
-        email: { startsWith: `${localPart}@`, mode: 'insensitive' },
+        email: { startsWith: `${escapeLike(localPart)}@`, mode: 'insensitive' },
         workspaceId,
       },
     });

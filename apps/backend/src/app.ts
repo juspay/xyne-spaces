@@ -2,12 +2,10 @@ import type { Application } from 'express';
 import { createServer, Server as HttpServer } from 'http';
 
 import { config } from '@/config/env';
-import '@/queues/jobScopeHooks';
-import { scopeSigningKey } from '@/services/encryption/scopeToken';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
-import { restoreCronSchedulesInEveryWorkspaceData, syncBotUsersInEveryWorkspaceData } from '@/bypassAcl/appCoreServices';
+import { syncBotUsersInEveryWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { CommonDatabaseClient } from '@/database/commonClient';
 // Disabled (LLM)
 import { configSyncService } from '@/services/configSyncService';
@@ -69,8 +67,7 @@ import { checkNoExpressRoutes } from '@/framework/legacyRoutes';
 import { checkRequestRules, mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
-// Disabled (SDK)
-// import { mountSdkRoutes } from '@/api/sdk';
+import { mountSdkRoutes } from '@/api/sdk';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -80,8 +77,6 @@ import { internalRoutes } from '@/api/internal-routes';
 export class App {
   public app: Application;
   public httpServer: HttpServer;
-  /** Closes the sweep ticks started in initialize (each loaded only when its flag is on). */
-  private sweepClosers: Array<() => Promise<void>> = [];
 
   constructor() {
     // createApp installs the contract gate, what every request gets (security headers, CORS,
@@ -107,11 +102,10 @@ export class App {
     // routes, each a typed route with the SDK API's login and error envelope (api/sdk/direct.ts),
     // mounted after the API's routes, which its copies are made from. Its SSO device flow, /health,
     // /version and the retired versions' endpoints are routes of the API (api.sdk, api.sdkRetired).
-    // Disabled (SDK): no SDK route is mounted, whatever SDK_API_ENABLED says (see `sdk` in api/routes.ts).
-    // if (config.sdk.enabled) {
-    //   mountSdkRoutes();
-    //   logger.info('Public SDK API mounted at /api/sdk/v3');
-    // }
+    if (config.sdk.enabled) {
+      mountSdkRoutes();
+      logger.info('Public SDK API mounted at /api/sdk/v3');
+    }
   }
 
   private initializeErrorHandling(): void {
@@ -125,11 +119,6 @@ export class App {
   public async initializeDatabase(): Promise<void> {
     try {
       await DatabaseClient.connect();
-      // The backend signs the scope token every internal service call carries, and every queued job's
-      // (workers carry their jobs' tokens and hold no key, so only this deployment needs it).
-      if (!scopeSigningKey()) {
-        throw new Error('TOKEN_SIGNING_KEY is not set');
-      }
       // Every mounted typed route has its client manifest rule (loaded by connect): logs the list of
       // routes the manifest misses; boot goes on and only those routes are refused.
       await checkRequestRules();
@@ -342,39 +331,6 @@ export class App {
     logger.info('Initializing unified watch renewal queue...');
     await watchRenewalQueue.initialize();
 
-    // Sweeps and polls whose per-row work needs a scope token: the tick runs here and queues one
-    // job per row from the row's workspace; the worker runs those jobs (worker.ts, same flags).
-    if (config.meetTranscripts.enabled) {
-      logger.info('Initializing Meet transcript pass...');
-      const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
-      await meetTranscriptQueue.initialize();
-      this.sweepClosers.push(() => meetTranscriptQueue.close());
-    }
-    if (config.enableGmailPollWorker && config.google.pubsubDeliveryMode === 'poll') {
-      logger.info('Starting Gmail poll tick...');
-      const { gmailPollWorker } = await import('@/workers/gmailPollWorker');
-      await gmailPollWorker.startTick();
-      this.sweepClosers.push(() => gmailPollWorker.shutdown());
-    }
-    if (config.workerSchedulerEnabled) {
-      logger.info('Scheduling personalization sync sweep...');
-      const { schedulerRedisConfig, startPersonalizationSyncQueue } = await import('@/workers/personalizationSchedule');
-      const personalizationSyncQueue = await startPersonalizationSyncQueue(schedulerRedisConfig());
-      this.sweepClosers.push(() => personalizationSyncQueue.close());
-    }
-    // Gmail notifications over Pub/Sub StreamingPull (no public push endpoint), handled here like the push
-    // route's: each ingest runs in the mailbox's workspace, and its follow-up jobs are queued from there.
-    if (config.enableGmailPullWorker) {
-      if (config.google.pubsubDeliveryMode === 'pull') {
-        logger.info('Starting Gmail Pub/Sub pull subscriber...');
-        const { gmailPubSubPullWorker } = await import('@/workers/gmailPubSubPullWorker');
-        await gmailPubSubPullWorker.start();
-        this.sweepClosers.push(() => gmailPubSubPullWorker.shutdown());
-      } else {
-        logger.warn(`ENABLE_GMAIL_PULL_WORKER is set but GOOGLE_PUBSUB_DELIVERY_MODE is ${config.google.pubsubDeliveryMode}; not starting the Gmail pull subscriber`);
-      }
-    }
-
     // Initialize Superposition client early to fail fast if misconfigured
     logger.info('Initializing Superposition client...');
     try {
@@ -454,8 +410,6 @@ export class App {
     const { delayedMessageQueue } = await import('@/queues/delayedMessageQueue');
     await delayedMessageQueue.initialize();
 
-    await this.startJobQueuingLoops();
-
     // Disabled (LLM)
     // const { radarExecutionQueue, isRadarExecutionEnabled } = await import('@/queues/radarExecutionQueue');
     // if (isRadarExecutionEnabled()) {
@@ -491,68 +445,10 @@ export class App {
     //   await slackMigrationWorker.start();
     // }
 
-    // Jobs queued before jobs carried scope tokens get theirs, in the background (remove one release after deploy).
-    if (scopeSigningKey()) {
-      const { backfillJobScopes } = await import('@/queues/scopeBackfill');
-      void backfillJobScopes();
-    }
-
     this.httpServer.listen(config.port, config.host, () => {
       logger.info(`Server is running on ${config.host}:${config.port} in ${config.env} mode`);
       logger.info('WebSocket server ready for connections');
     });
-  }
-
-  /**
-   * Loops that run outside any queued job and queue jobs (each behind the flag that started it in the worker). They
-   * run here, not in the worker: a job's scope token is signed only where TOKEN_SIGNING_KEY is, for the workspace the
-   * work is in, and a worker outside a job has no token to queue under. Each loop works one workspace at a time,
-   * inside that workspace's scope, so what it queues is signed for that workspace. Their consumers stay in the worker.
-   */
-  private async startJobQueuingLoops(): Promise<void> {
-    // Cron workflow schedules, re-registered from postgres on boot (ENABLE_WORKFLOWS_WORKER).
-    if (config.workflows.workerEnabled) {
-      logger.info('Restoring cron workflow schedules...');
-      void restoreCronSchedulesInEveryWorkspaceData();
-    }
-
-    // Pending delayed messages, queued again after a restart (ENABLE_DELAYED_MESSAGE_WORKER).
-    if (config.enableDelayedMessageWorker) {
-      logger.info('Re-enqueuing pending delayed messages...');
-      const { delayedMessageWorker } = await import('@/workers/delayedMessageWorker');
-      void delayedMessageWorker
-        .reenqueuePendingMessages()
-        .catch((error) => logger.error('[DelayedMessageWorker] Re-enqueue of pending messages failed', error));
-      const { closeDelayedMessageQueue } = await import('@/bypassAcl/workerServices');
-      this.sweepClosers.push(() => closeDelayedMessageQueue());
-    }
-
-    // Social media review polls and App Store reply reconciliation (ENABLE_SOCIAL_MEDIA_SYNC_WORKER): each ingest
-    // queues its follow-up jobs (indexing, email classification).
-    if (config.enableSocialMediaSyncWorker) {
-      logger.info('Starting social media review sync...');
-      const { socialMediaSyncWorker } = await import('@/workers/socialMediaSyncWorker');
-      socialMediaSyncWorker.start();
-      this.sweepClosers.push(async () => socialMediaSyncWorker.stop());
-    }
-
-    // X activity streams, one leased reader per tenant X app (ENABLE_X_STREAM_WORKER): each event is ingested in its
-    // source's workspace.
-    if (config.enableXStreamWorker) {
-      logger.info('Starting X activity stream supervisor...');
-      const { xStreamSupervisor } = await import('@/integrations/adapters/social-media/x/streamWorker');
-      await xStreamSupervisor.start();
-      this.sweepClosers.push(() => xStreamSupervisor.stop());
-    }
-
-    // Active calls checked against LiveKit (ENABLE_CALL_VALIDATION_WORKER): ending a stale recurring instance
-    // schedules the next instance's reminder jobs.
-    if (config.callValidationWorkerEnabled) {
-      logger.info('Starting call validation...');
-      const { callValidationWorker } = await import('@/workers/callValidationWorker');
-      void callValidationWorker.start();
-      this.sweepClosers.push(async () => callValidationWorker.stop());
-    }
   }
 
   public async shutdown(): Promise<void> {
@@ -568,7 +464,6 @@ export class App {
       await googleCalendarSyncQueue.close();
       await callCalendarPushQueue.close();
       await watchRenewalQueue.close();
-      for (const close of this.sweepClosers.splice(0)) await close();
 
       // Close presence cleanup queue
       await presenceCleanupQueue.close();

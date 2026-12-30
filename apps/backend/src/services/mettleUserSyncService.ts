@@ -1,3 +1,4 @@
+import { sameEmail } from '@/utils/sameEmail';
 import { db } from '@/database/client';
 import { UserStatus, AuthProvider } from '@xyne/shared';
 import { config } from '@/config/env';
@@ -129,10 +130,7 @@ export class MettleUserSyncService {
 
     const existingUser = await db.user.findFirst({
       where: {
-        email: {
-          equals: email,
-          mode: 'insensitive',
-        },
+        email: sameEmail(email),
         workspaceId,
       },
       select: {
@@ -210,10 +208,7 @@ export class MettleUserSyncService {
 
     const users = await db.user.findMany({
       where: {
-        email: {
-          equals: email,
-          mode: 'insensitive',
-        },
+        email: sameEmail(email),
         workspaceId,
       },
       select: {

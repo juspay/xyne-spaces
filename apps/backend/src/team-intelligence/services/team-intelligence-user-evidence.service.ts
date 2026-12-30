@@ -1,3 +1,4 @@
+import { sameEmail } from '@/utils/sameEmail';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 
@@ -48,7 +49,7 @@ class TeamIntelligenceUserEvidenceService {
       ? await db.user.findFirst({
           where: {
             workspace: { orgId: ingestionOrgId.trim() },
-            email: { equals: normalizedEmail, mode: 'insensitive' },
+            email: sameEmail(normalizedEmail),
             leftAt: null,
           },
           select: userSelect,
@@ -58,7 +59,7 @@ class TeamIntelligenceUserEvidenceService {
     if (!user) {
       const matchingUsers = await db.user.findMany({
         where: {
-          email: { equals: normalizedEmail, mode: 'insensitive' },
+          email: sameEmail(normalizedEmail),
           leftAt: null,
         },
         take: 2,

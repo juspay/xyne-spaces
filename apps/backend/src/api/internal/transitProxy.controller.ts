@@ -14,7 +14,7 @@ import { logger } from '@/utils/logger';
  * The bot's own `Authorization: Bearer <app JWT>` is forwarded unchanged and verified by the
  * same authenticateApp every app route uses (the `app` login). 200 with who the token is for, or 401.
  */
-export const internalTransitProxyVerifyToken = controller(api.internal.transitProxy.verifyToken, { parent: 'none' }, async ({ app, user }, reply) => {
+export const internalTransitProxyVerifyToken = controller(api.internal.transitProxy.verifyToken, async ({ app, user }, reply) => {
   reply.header('Cache-Control', 'no-store');
   return {
     appId: app?.appId,

@@ -13,9 +13,7 @@
  * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu, qh, bh }: `qh` (SHA-256 hex of the
  * query string) binds a query when the request has one, so facts sent in it are signed; `bh`
  * (SHA-256 hex of the body's exact bytes) binds the body when the sender signs it and the receiver
- * asks for it (the encryption service, both ways): a token can't be moved onto another body. `sth`
- * (base64url, unpadded, SHA-256 of the exact `x-scope-token` value) is added when the call sends a scope
- * token, so that token is signed together with the call it was sent on.
+ * asks for it (the encryption service, both ways): a token can't be moved onto another body.
  *
  * It proves only which service is calling. It never names a user: user-scoped
  * work goes through agent app tokens (claw/agentApps.ts) or delegation tokens.
@@ -170,27 +168,16 @@ const SIGNER_FOR: Partial<Record<ServiceName, (payload: JwtPayload, typ: string)
 };
 const SIGNING_KEY_NAME: Partial<Record<ServiceName, string>> = {
   'xyne-ysweet': 'Y_SWEET_BACKEND_PRIVATE_KEY',
-  'xyne-encryption': 'SERVICE_SIGNING_KEY',
+  'xyne-encryption': 'ENCRYPTION_SIGNING_PRIVATE_KEY / ENCRYPTION_SIGNING_KEY_ID',
   'xyne-mtls-auth': 'MTLS_SPACES_PRIVATE_KEY',
 };
-
-/** `sth`: SHA-256 of the exact `x-scope-token` value sent, base64url without padding. */
-export function scopeTokenHash(scopeToken: string): string {
-  return createHash('sha256').update(scopeToken).digest('base64url');
-}
 
 /**
  * A one-shot assertion from Spaces to `aud`, or undefined when Spaces has no signing key for it. `path`
  * may carry a query: it is bound by its hash (`qh`), the path without it (`htu`). `body`, when given,
- * is bound by its hash (`bh`); `scopeToken`, the `x-scope-token` value the call sends, by its hash (`sth`).
+ * is bound by its hash (`bh`).
  */
-export function signServiceAssertion(
-  aud: ServiceName,
-  method: string,
-  path: string,
-  body?: string | Uint8Array,
-  scopeToken?: string
-): string | undefined {
+export function signServiceAssertion(aud: ServiceName, method: string, path: string, body?: string | Uint8Array): string | undefined {
   const now = Math.floor(Date.now() / 1000);
   const at = path.indexOf('?');
   const query = at === -1 ? '' : path.slice(at + 1);
@@ -207,7 +194,6 @@ export function signServiceAssertion(
       htu: at === -1 ? path : path.slice(0, at),
       ...(query ? { qh: queryHash(query) } : {}),
       ...(body !== undefined ? { bh: bodyHash(body) } : {}),
-      ...(scopeToken ? { sth: scopeTokenHash(scopeToken) } : {}),
     },
     SERVICE_ASSERTION_TYP
   );
@@ -215,17 +201,11 @@ export function signServiceAssertion(
 
 /**
  * Headers proving Spaces is calling `url` (its path and query) with `method`, and with exactly `body`
- * and the `x-scope-token` value `scopeToken` when given. Throws when Spaces can't sign (fail closed).
+ * when given. Throws when Spaces can't sign (fail closed).
  */
-export function serviceAuthHeaders(
-  aud: ServiceName,
-  method: string,
-  url: string,
-  body?: string | Uint8Array,
-  scopeToken?: string
-): Record<string, string> {
+export function serviceAuthHeaders(aud: ServiceName, method: string, url: string, body?: string | Uint8Array): Record<string, string> {
   const path = /^https?:\/\//i.test(url) ? (({ pathname, search }) => `${pathname}${search}`)(new URL(url)) : url;
-  const token = signServiceAssertion(aud, method, path, body, scopeToken);
+  const token = signServiceAssertion(aud, method, path, body);
   if (!token) throw new Error(`Spaces signing key not configured (${SIGNING_KEY_NAME[aud] ?? 'CLAW_DELEGATION_PRIVATE_KEY'}); cannot call ${aud}`);
   return { [SERVICE_ASSERTION_HEADER]: token };
 }

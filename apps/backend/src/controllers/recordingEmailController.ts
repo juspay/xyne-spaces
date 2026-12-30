@@ -14,7 +14,6 @@ import { getEncryptionProvider, type CanvasRef } from '@/services/encryption';
 import { sealTarget } from '@/services/encryption/egress';
 import { GoogleService } from '@/services/googleService';
 import { MicrosoftDeskService } from '@/services/microsoftDeskService';
-import { runWithScopeParent } from '@/services/scopeContext';
 import { transcriptService } from '@/services/transcriptService';
 import { normalizeStoragePath } from '@xyne/storage';
 import { callSubject, isRecording } from '@/utils/callTypeUtils';
@@ -615,23 +614,22 @@ export class RecordingEmailController {
 
     const refs = attachments.flatMap((a) => (a.canvasRef ? [a.canvasRef] : []));
     const nonce = attachments.find((a) => a.canvasRefNonce)?.canvasRefNonce;
-    // The mail goes with the sender mailbox's tokens: its source is the record the send is for.
-    const result = await runWithScopeParent({ kind: 'source', id: sender.sourceId }, async () => {
-      if (refs.length > 0 && nonce) {
-        return this.sendThroughEgress(sender, workspaceId, { refs, nonce }, {
-          subject: input.subject.trim(),
-          content: input.body,
-          to,
-          cc,
-          fromEmailAddress: sender.email,
-          attachments,
-        });
-      }
+    let result: { messageId?: string; threadId?: string };
+    if (refs.length > 0 && nonce) {
+      result = await this.sendThroughEgress(sender, workspaceId, { refs, nonce }, {
+        subject: input.subject.trim(),
+        content: input.body,
+        to,
+        cc,
+        fromEmailAddress: sender.email,
+        attachments,
+      });
+    } else {
       const adapter = adapterRegistry.getAdapter(sender.sourceName);
       if (!adapter.sendMailNew) {
         throw new RecordingEmailError('The connected email provider cannot send new email', 400);
       }
-      return adapter
+      result = await adapter
         .sendMailNew({
           encryptedCredentials: sender.encryptedCredentials,
           sourceId: sender.sourceId,
@@ -648,7 +646,7 @@ export class RecordingEmailController {
           if (error instanceof UnreadableMailTooLargeError) throw new RecordingEmailError(error.message, 400);
           throw error;
         });
-    });
+    }
 
     logger.info('[RecordingEmail] sent', {
       callId: call.externalId,
