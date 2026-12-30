@@ -1,6 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 
 // Email channels (dashboard login; channel members): compose, contact lookups, auto-draft,
 // attachment uploads (multipart `files`, up to 10, 25MB each), demerge and the reply. The send
@@ -142,7 +143,7 @@ export const email = route('/email', {
       emailId: z.string(),
       threadId: z.string(),
       attachments: z.array(
-        z.object({ id: z.string(), url: z.string(), originalFilename: z.string(), size: z.number(), mimetype: z.string() }),
+        z.object({ id: z.string(), url: z.string(), originalFilename: unreadableString(), size: z.number(), mimetype: z.string() }),
       ),
     }),
   },
