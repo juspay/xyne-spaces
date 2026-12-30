@@ -83,6 +83,7 @@ import { revealForRun } from "../lib/reveal-answer.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
 import * as job from "../acl/policies/scheduled-job.js";
+import { moveJob } from "../lib/scheduled-job-time.js";
 import { currentPrincipal, enterAs, isSelf, personInOrg, principalOf, type PersonPrincipal } from "../acl/principal.js";
 import { cardSealed, hasCardSignature } from "../lib/card-signing.js";
 import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
@@ -1546,6 +1547,45 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         ? (await prisma.user.findUnique({ where: { id: me.userId }, select: { name: true } }).catch(() => null))?.name?.trim()
         : undefined;
       finish("✓ Scheduled.", approver ? `✓ **Approved by ${approver}. The job is scheduled and runs as them.**` : "✓ **Approved. The job is scheduled.**");
+      return;
+    }
+
+    // ── 2b. Another time for a scheduled job ─────────────────────────────────
+    // Asked for by the agent (routes/scheduled-jobs.ts POST /:id/reschedule). Only the job's owner
+    // decides, and it moves only while it still has the time the card shows as the old one.
+    if (actionType === "job-reschedule") {
+      if (!hasCardSignature(data)) {
+        res.status(422).json(CARD_EXPIRED);
+        return;
+      }
+      if (!cardSealed(data)) {
+        log.error("[flow-action] job-reschedule card signature verification failed");
+        res.status(422).json({ type: "error", message: "Approval card verification failed" } satisfies AppActionResponse);
+        return;
+      }
+      const { scheduledJobId, creatorUserId, agentSlug: cardAgentSlug, spacesAppId: cardSpacesAppId, from, to } = data as Record<string, string>;
+      if (!isSelf(personInOrg(req), creatorUserId)) {
+        await onlyCardOwner(creatorUserId!, "move this scheduled job");
+        return;
+      }
+      const finish = (finalMessage: string): void => {
+        res.json({ type: "close_screen", finalMessage } satisfies AppActionResponse);
+        void replaceFlowCardWithText(messageId, cardAgentSlug, `**${finalMessage}**`, conversationId, undefined, cardSpacesAppId);
+      };
+      if (actionId === "reschedule-decline") {
+        finish("Declined. The job keeps its time.");
+        return;
+      }
+      if (actionId !== "reschedule-approve") {
+        res.status(400).json({ type: "error", message: "Unknown action" } satisfies AppActionResponse);
+        return;
+      }
+      try {
+        finish((await moveJob(scheduledJobId!, from!, to!)) ?? "✓ Approved. The job has its new time.");
+      } catch (err) {
+        log.error(`[flow-action] job-reschedule of ${sanitizeForLog(scheduledJobId)} failed: ${errMsg(err)}`);
+        res.json({ type: "error", message: "The new time couldn't be set. Try again." } satisfies AppActionResponse);
+      }
       return;
     }
 
