@@ -77,6 +77,52 @@ const grant: z.ZodType<DlpGrantShape, DlpGrantShape> = z.object({
   expiresAt: dateish.nullable(),
 });
 
+export interface DlpAuditRowShape {
+  id: string;
+  actorUserId: string;
+  entityType: string;
+  entityId: string;
+  tokenId: string;
+  piiType: string | null;
+  decision: string;
+  basis: string | null;
+  grantId: string | null;
+  denyReason: string | null;
+  createdAt: Dateish;
+}
+/** One row of the reveal log. */
+const auditRow: z.ZodType<DlpAuditRowShape, DlpAuditRowShape> = z.object({
+  id: z.string(),
+  actorUserId: z.string(),
+  entityType: z.string(),
+  entityId: z.string(),
+  /** The token's id part only, never the token. */
+  tokenId: z.string(),
+  piiType: z.string().nullable(),
+  decision: z.string(),
+  basis: z.string().nullable(),
+  grantId: z.string().nullable(),
+  denyReason: z.string().nullable(),
+  createdAt: dateish,
+});
+
+export interface DlpSharePersonShape {
+  userId: string;
+  hasAccessByRole: boolean;
+  grantId?: string | undefined;
+  sharedBy?: string | undefined;
+  sharedAt?: Dateish | undefined;
+}
+/** A person a thread can be shared with, and their share when they have one. */
+const sharePerson: z.ZodType<DlpSharePersonShape, DlpSharePersonShape> = z.object({
+  userId: z.string(),
+  /** Already sees every value of the thread by a default role (its creator, the people on its ticket, …): a share adds nothing. */
+  hasAccessByRole: z.boolean(),
+  grantId: z.string().optional(),
+  sharedBy: z.string().optional(),
+  sharedAt: dateish.optional(),
+});
+
 /** A request by a user who can open a row but cannot see a hidden value in it (section 7.8). */
 const accessRequest: z.ZodType<DlpAccessRequestShape, DlpAccessRequestShape> = z.object({
   id: z.string(),
@@ -174,16 +220,7 @@ export const dlp = route('/dlp', {
     query: z.object({ conversationId: z.string().min(1) }),
     response: z.object({
       canShare: z.boolean(),
-      people: z.array(
-        z.object({
-          userId: z.string(),
-          /** Already sees every value of the thread by a default role (its creator, the people on its ticket, …): a share adds nothing. */
-          hasAccessByRole: z.boolean(),
-          grantId: z.string().optional(),
-          sharedBy: z.string().optional(),
-          sharedAt: dateish.optional(),
-        }),
-      ),
+      people: z.array(sharePerson),
     }),
   },
   /**
@@ -280,22 +317,7 @@ export const dlp = route('/dlp', {
       limit: z.string().optional(),
     }),
     response: z.object({
-      rows: z.array(
-        z.object({
-          id: z.string(),
-          actorUserId: z.string(),
-          entityType: z.string(),
-          entityId: z.string(),
-          /** The token's id part only, never the token. */
-          tokenId: z.string(),
-          piiType: z.string().nullable(),
-          decision: z.string(),
-          basis: z.string().nullable(),
-          grantId: z.string().nullable(),
-          denyReason: z.string().nullable(),
-          createdAt: dateish,
-        }),
-      ),
+      rows: z.array(auditRow),
       nextCursor: z.string().optional(),
     }),
   },
