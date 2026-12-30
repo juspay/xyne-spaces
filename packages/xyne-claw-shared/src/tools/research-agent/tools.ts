@@ -44,8 +44,15 @@ const RESEARCH_AGENT_API_URL_DEFAULT = process.env["RESEARCH_AGENT_API_URL"] ?? 
 
 const getResearchAgentHeaders = (apiKey: string): Record<string, string> => ({
   "Content-Type": "application/json",
-  ...(apiKey ? { "Authorization": `Bearer ${apiKey}` } : {}),
+  "Authorization": `Bearer ${apiKey}`,
 });
+
+/** The key these tools call the Research Agent with; without one they don't call it. */
+const researchAgentKey = (context: ToolExecutionContext): string => {
+  const key = context.config["RESEARCH_AGENT_API_KEY"]?.trim();
+  if (!key) throw new Error("the Research Agent has no API key configured");
+  return key;
+};
 
 const normalizeString = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -145,7 +152,7 @@ const fetchResearchAgentTools = async (
   label: string,
 ): Promise<string> => {
   const apiUrl = context.config["RESEARCH_AGENT_API_URL"] || RESEARCH_AGENT_API_URL_DEFAULT;
-  const apiKey = context.config["RESEARCH_AGENT_API_KEY"] ?? "";
+  const apiKey = researchAgentKey(context);
   const response = await serviceFetch(apiUrl, `${apiUrl}${path}`, {
     method: "GET",
     headers: getResearchAgentHeaders(apiKey),
@@ -165,7 +172,7 @@ const fetchResearchAgentOptions = async (
   label: string,
 ): Promise<string> => {
   const apiUrl = context.config["RESEARCH_AGENT_API_URL"] || RESEARCH_AGENT_API_URL_DEFAULT;
-  const apiKey = context.config["RESEARCH_AGENT_API_KEY"] ?? "";
+  const apiKey = researchAgentKey(context);
   const response = await serviceFetch(apiUrl, `${apiUrl}${path}`, {
     method: "GET",
     headers: getResearchAgentHeaders(apiKey),
@@ -192,8 +199,8 @@ export const RESEARCH_AGENT_CONFIG_SCHEMA = {
   RESEARCH_AGENT_API_KEY: {
     label: "Research Agent API Key",
     default: "",
-    required: false as const,
-    placeholder: "Optional API key for authentication (falls back to RESEARCH_AGENT_API_KEY env var)",
+    required: true as const,
+    placeholder: "API key (falls back to RESEARCH_AGENT_API_KEY env var)",
   },
 };
 
@@ -372,7 +379,7 @@ export const queryCodebase: ToolDefinition = {
     if (typeof selection === "string") return selection;
 
     const apiUrl = context.config["RESEARCH_AGENT_API_URL"] || RESEARCH_AGENT_API_URL_DEFAULT;
-    const apiKey = context.config["RESEARCH_AGENT_API_KEY"] ?? "";
+    const apiKey = researchAgentKey(context);
     const repositoryId = selection.repositoryId;
     const productId = selection.productId;
 
@@ -671,7 +678,7 @@ export const reviewPullRequest: ToolDefinition = {
     if (typeof selection === "string") return selection;
 
     const apiUrl = context.config["RESEARCH_AGENT_API_URL"] || RESEARCH_AGENT_API_URL_DEFAULT;
-    const apiKey = context.config["RESEARCH_AGENT_API_KEY"] ?? "";
+    const apiKey = researchAgentKey(context);
     const repositoryId = selection.repositoryId;
     const productId = selection.productId;
 
