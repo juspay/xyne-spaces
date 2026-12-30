@@ -25,7 +25,6 @@ import {
   registerWithEmail,
   requestEnterpriseWorkspaceJoin,
   resendRegistrationCode,
-  retrySignOut,
   signOutUser,
   subscribeToSessionEnded,
   subscribeToSessionRefreshed,
@@ -83,6 +82,13 @@ import { clearDeskPaintCaches } from '../services/deskPaintCaches';
 import { clearCallDetailCaches } from '../features/call-detail/utils/call-detail-caches';
 import { SEEN_CHANNELS_KEY } from '../services/channelAccessWatch';
 import { discardNewDmDrafts } from '../components/input-composer/utils/drafts';
+import {
+  clearPendingSignOut,
+  finishPendingSignOut,
+  readSessionRefreshToken,
+  savePendingSignOut,
+} from '../services/pendingSignOut';
+import { toast } from '@/src/ui/toast';
 import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
 import { queryClient } from '../services/queryClient';
@@ -1830,6 +1836,15 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     });
   };
 
+  // A sign-out the server never confirmed is sent again while nobody is signed in: after the
+  // sign-out itself and at every start. A sign-in moves the auth scope on, which stops it.
+  useEffect(() => {
+    if (isLoading || user) return undefined;
+    const generation = getAuthSessionGeneration();
+    const operation = getAuthOperation();
+    return finishPendingSignOut(() => isAuthScopeCurrent(generation, operation));
+  }, [isLoading, user]);
+
   const signOut = async (): Promise<void> => {
     const userId = user?.user_id;
     const sessionToken = token;
@@ -1840,6 +1855,21 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     let preRemoteStages: CleanupStageResult[] = [];
     setString(SIGN_OUT_UNFINISHED_KEY, 'true');
     invalidateCachedAuthSnapshot();
+    // Saved first, so a sign-out the server does not hear of is sent again even if the app closes.
+    if (user && sessionToken) {
+      try {
+        const refreshToken = await readSessionRefreshToken();
+        await savePendingSignOut({
+          userId: user.user_id,
+          workspaceId: user.workspaceId,
+          accessToken: sessionToken,
+          ...(refreshToken ? { refreshToken } : {}),
+          savedAt: Date.now(),
+        });
+      } catch (error) {
+        logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'pending_signout_save_failed', error });
+      }
+    }
     try {
       logger.info(Event.LOTUS_LOGOUT_SUCCESS, { stage: 'signout_start', userId });
 
@@ -1898,6 +1928,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       if (userId) {
         const remoteLogout = await signOutUser(userId);
         remoteRevocationConfirmed = remoteLogout.confirmed;
+        if (remoteLogout.confirmed) await clearPendingSignOut();
         if (!remoteLogout.confirmed) {
           // Local invalidation remains non-blocking, but remote revocation must
           // be observable instead of being mistaken for a confirmed logout.
@@ -1937,7 +1968,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         return;
       }
       if (user && sessionToken && !remoteRevocationConfirmed) {
-        retrySignOut(user, sessionToken, () => isAuthScopeCurrent(generation, operation));
+        toast.show({
+          title: 'Signed out on this phone',
+          description:
+            "The server couldn't be reached, so your session there is still open. It will be closed once you're back online.",
+          tone: 'warning',
+        });
       }
       recordUserLogout();
 

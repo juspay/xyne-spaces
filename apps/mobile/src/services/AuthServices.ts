@@ -1,4 +1,3 @@
-import CookieManager from '@react-native-cookies/cookies';
 import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync } from 'expo-crypto';
 import { apiGet, apiPost, isMtlsRequestError } from './apiClient';
 import {
@@ -1558,7 +1557,13 @@ export async function signOutUser(userId: string): Promise<RemoteLogoutOutcome> 
       }, SIGN_OUT_REQUEST_TIMEOUT_MS);
     });
     const response = await Promise.race([
-      apiPost<{ success: boolean }>('/v2/auth/logout', { userId, signOut: true }),
+      // Without asking for JSON the server answers with a redirect to the website, which reads
+      // as a failed sign-out even when the session was ended.
+      apiPost<{ success: boolean }>(
+        '/v2/auth/logout',
+        { userId, signOut: true },
+        { headers: { Accept: 'application/json' } },
+      ),
       timeout,
     ]);
     return classifyRemoteLogoutResponse(response);
@@ -1567,49 +1572,6 @@ export async function signOutUser(userId: string): Promise<RemoteLogoutOutcome> 
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }
-}
-
-const SIGN_OUT_RETRY_MS = 30_000;
-/** The token has expired after these. */
-const SIGN_OUT_RETRIES = 30;
-
-/**
- * Tells the server about a sign-out it did not hear of, so the session does not stay alive.
- * Stops when the token has expired, or when someone signs in.
- */
-export function retrySignOut(
-  user: User,
-  token: string,
-  isCurrent: () => boolean,
-  retriesLeft = SIGN_OUT_RETRIES,
-): void {
-  const attempt = async (): Promise<void> => {
-    if (!isCurrent()) return;
-    // The server reads the session from this cookie, which sign-out deleted.
-    const cookie = {
-      name: workspaceTokenCookieName(user.workspaceId),
-      value: token,
-      path: '/',
-    };
-    try {
-      await CookieManager.set(API_ORIGIN, cookie);
-      await apiPost(
-        '/v2/auth/logout',
-        { userId: user.user_id },
-        { headers: { 'x-workspace-id': user.workspaceId } },
-      );
-    } catch (error) {
-      if (isMtlsRequestError(error) && error.statusCode === 401) return;
-      if (retriesLeft > 1) retrySignOut(user, token, isCurrent, retriesLeft - 1);
-    } finally {
-      // Only this cookie, as the others can belong to someone who is signing up by now.
-      if (isCurrent()) {
-        const expires = new Date(1000).toISOString();
-        await CookieManager.set(API_ORIGIN, { ...cookie, expires }).catch(() => undefined);
-      }
-    }
-  };
-  setTimeout(() => void attempt(), SIGN_OUT_RETRY_MS);
 }
 
 /**

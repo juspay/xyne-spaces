@@ -10,7 +10,7 @@
 
 import { Room, RoomEvent, type DataPacket_Kind } from 'livekit-client';
 import { AudioSession } from '@livekit/react-native';
-import { AppState, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import { ensureLiveKitGlobals } from '@/src/services/LiveKitBootstrap';
 import { recordingService } from '@/src/services/recordingService';
 import {
@@ -176,6 +176,31 @@ class RecordingStartCancelled extends Error {
   }
 }
 
+/** The member chose not to record when the server sent no key for the recording. */
+class UnencryptedRecordingDeclined extends Error {
+  constructor() {
+    super('Recording without encryption was declined');
+  }
+}
+
+/**
+ * Asks before recording without end-to-end encryption. The server sends no key when its
+ * encryption is off, so this is a normal answer, not only a failure. Dismissing is a no.
+ */
+export function confirmUnencryptedRecording(): Promise<boolean> {
+  return new Promise(resolve => {
+    Alert.alert(
+      'Record without encryption?',
+      "End-to-end encryption isn't available for this recording, so its audio won't be end-to-end encrypted.",
+      [
+        { text: 'Cancel', style: 'cancel', onPress: (): void => resolve(false) },
+        { text: 'Record anyway', onPress: (): void => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: (): void => resolve(false) },
+    );
+  });
+}
+
 function attachTranscriptListener(room: Room): void {
   // Clean up any previous listener first
   if (transcriptUnsubscribe) {
@@ -286,6 +311,12 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
         .startRecording({ sttModel, ...startedIn })
         .then(async session => {
           if (cancelled()) throw new RecordingStartCancelled();
+          // Asked before the audio session or the microphone is switched on.
+          if (!session.encryption) {
+            const accepted = await confirmUnencryptedRecording();
+            if (cancelled()) throw new RecordingStartCancelled();
+            if (!accepted) throw new UnencryptedRecordingDeclined();
+          }
           try {
             await startRecordingAudioSession();
           } catch (audioSessionError) {
@@ -339,6 +370,11 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
         .catch((error: unknown) => {
           // A failed mic/connection setup has not reached state.room yet.
           void startingRoom?.disconnect();
+          if (error instanceof UnencryptedRecordingDeclined) {
+            if (!cancelled()) sendRecordingAction({ type: 'reset' });
+            logger.info(Event.RECORDING_STOPPED, { source, declinedUnencrypted: true });
+            return;
+          }
           if (error instanceof RecordingStartCancelled) {
             // Stopped while starting: whatever this start had switched on, switch off again.
             // The stop itself has already reset the store.

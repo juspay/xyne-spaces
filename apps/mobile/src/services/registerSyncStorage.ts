@@ -2,6 +2,7 @@ import { registerSyncStorage } from '@xyne/shared/platform';
 import type { User } from './AuthServices';
 import { USER_CACHE_KEY } from '@/src/storage/mmkv/keyPolicy';
 import { deleteKeys, getJson, getString, lotusStorage, setJson, setString } from './localStorage';
+import { CHAT_DRAFTS_KEY, keepChatDraftTimes, pruneOldDrafts } from './draftRetention';
 
 export type StorageMember = Pick<User, 'user_id' | 'email'>;
 
@@ -55,6 +56,8 @@ export function setStorageMember(next: StorageMember | null): void {
 }
 
 setStorageMember(getJson<StorageMember>(USER_CACHE_KEY));
+// Before the shared store reads drafts, so it never loads one past its 5 days.
+pruneOldDrafts();
 
 /**
  * Bridges shared's synchronous key-value abstraction to MMKV.
@@ -71,7 +74,11 @@ registerSyncStorage({
   },
   setItem: (key, value) => {
     const ownKey = keyFor(key);
-    if (ownKey) setString(ownKey, value);
+    if (!ownKey) return;
+    setString(
+      ownKey,
+      key === CHAT_DRAFTS_KEY ? keepChatDraftTimes(getString(ownKey), value) : value,
+    );
   },
   removeItem: key => {
     const ownKey = keyFor(key);

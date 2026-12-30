@@ -7,6 +7,7 @@ import {
 import { getSyncStorage } from '@xyne/shared/platform';
 import { forgetTappedLinkPictures } from '@/src/components/chat/link-preview-thumbnail';
 import { discardNewDmDrafts, replaceDrafts } from '@/src/components/input-composer/utils/drafts';
+import { pruneOldDrafts } from '@/src/services/draftRetention';
 import { clearDismissedTwinDrafts } from '@/src/features/drafts-sent/twin-draft-dismissed';
 import { mmkvStorageAdapter } from './mmkvStorageAdapter';
 import { getStorageMember, setStorageMember, type StorageMember } from './registerSyncStorage';
@@ -105,6 +106,8 @@ const DRAFTS_KEY = 'channel-draft-message';
  * closing then still save the last person's.
  */
 export function switchStorageMember(next: StorageMember): void {
+  // Old drafts go before any are read, also those of whoever used the phone before.
+  pruneOldDrafts();
   const isSamePerson = getStorageMember()?.email === next.email;
   setStorageMember(next);
   if (isSamePerson) return;
