@@ -26,6 +26,7 @@ import {
 } from "../../../../lib/api";
 import { useSnackbar } from "../../ui/Snackbar";
 import { humanizeCron } from "../../../../lib/humanizeCron";
+import { jobToApprove } from "../../../../lib/jobApproval";
 import { hasAnyMarker } from "../../../../lib/transit";
 import { SealedText } from "../../DevicesCard";
 
@@ -244,7 +245,13 @@ function JobCard({
       onUpdate(updated);
       setEditingTask(false);
       // The delegation covers the task it was signed for: sign one for the new task.
-      await approve(updated);
+      const target = jobToApprove(job, next, updated);
+      if (target) {
+        await approve(target);
+      } else {
+        approval.onApproved(job.id, false);
+        showSnackbar({ variant: "info", title: "This job changed in the meantime. Check it, then approve it to run." });
+      }
     } catch (err) {
       onUpdate(previous);
       showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Failed to update prompt" });
@@ -482,8 +489,8 @@ function JobCard({
             <button
               type="button"
               onClick={() => void approve(job)}
-              disabled={approving}
-              title="This job runs while you're away only after you approve it on this device"
+              disabled={approving || editingTask}
+              title={editingTask ? "Save the prompt first: saving it approves it" : "This job runs while you're away only after you approve it on this device"}
               className="rounded-md bg-xyne-warning-bg px-2 py-1 text-[12px] font-medium text-xyne-warning-fg transition-colors hover:opacity-90 disabled:opacity-40"
             >
               {approving ? "Approving…" : "Approve to run"}
@@ -583,6 +590,16 @@ function JobCard({
           </p>
         )}
       </div>
+
+      {/* The context it runs with: approving covers it too, so it is shown whole. */}
+      {job.context && (
+        <div className="flex flex-col gap-1.5 pl-11">
+          <span className="text-[12px] text-xyne-fg-tertiary">context:</span>
+          <p className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-snug text-xyne-fg-secondary">
+            <SealedText value={job.context}>{job.context}</SealedText>
+          </p>
+        </div>
+      )}
 
       {/* Schedule row — active cron jobs can edit the cron expression */}
       {isCron && (
