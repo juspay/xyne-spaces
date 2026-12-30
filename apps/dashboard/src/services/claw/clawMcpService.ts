@@ -480,7 +480,6 @@ export function createMcpConnector(userId: string, draft: McpConnectorDraft): Pr
   }));
   return clawApiRequest<McpServer>('/servers', {
     method: 'POST',
-    approves: 'mcp-connector-edit',
     body: JSON.stringify({
       name: draft.name,
       type: draft.type,
