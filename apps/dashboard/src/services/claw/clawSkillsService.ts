@@ -68,6 +68,7 @@ export async function updateSkill(
   });
   return clawApiRequest<Skill>(`/skills/${encodeURIComponent(skill.slug)}`, {
     method: 'PUT',
+    approves: 'skill-edit',
     userId,
     shown: skill,
     body: JSON.stringify(body),
@@ -78,6 +79,7 @@ export async function updateSkill(
 export function deleteSkill(skill: ClawHandle, userId: string): Promise<void> {
   return clawApiRequest<void>(`/skills/${encodeURIComponent(skill.slug)}`, {
     method: 'DELETE',
+    approves: 'skill-delete',
     shown: skill,
     userId,
   });
@@ -108,6 +110,7 @@ export async function replaceSkillFiles(
   const removed = removedFileTexts(await listSkillFiles(slug), files);
   return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}/files`, {
     method: 'PUT',
+    approves: 'skill-files',
     userId,
     shown: skill,
     body: async () => {

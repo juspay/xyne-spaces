@@ -52,6 +52,7 @@ export async function updateClawAgent(slug: string, payload: UpdateAgentPayload)
 export async function deleteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
   await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}`, {
     method: 'DELETE',
+    approves: 'agent-delete',
     userId,
     shown: agent,
   });
@@ -107,6 +108,7 @@ export async function addClawAgentShare(
 ): Promise<AgentShare> {
   return clawApiRequest<AgentShare>(`/agents/${encodeURIComponent(agent.slug)}/shares`, {
     method: 'POST',
+    approves: 'agent-share',
     userId: requesterId,
     shown: agent,
     body: JSON.stringify({ userId: targetUserId, role }),
@@ -133,6 +135,7 @@ export async function transferClawAgentOwnership(
 ): Promise<void> {
   await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/transfer-ownership`, {
     method: 'POST',
+    approves: 'agent-transfer',
     userId: requesterId,
     shown: agent,
     body: JSON.stringify({ newOwnerUserId }),
@@ -153,6 +156,7 @@ export async function searchClawUsers(query: string, requesterId: string): Promi
 export async function promoteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
   await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/promote`, {
     method: 'POST',
+    approves: 'agent-promote',
     userId,
     shown: agent,
   });
@@ -161,6 +165,7 @@ export async function promoteClawAgent(agent: ClawHandle, userId: string): Promi
 export async function demoteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
   await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/demote`, {
     method: 'POST',
+    approves: 'agent-demote',
     userId,
     shown: agent,
   });
@@ -180,7 +185,7 @@ export function approveCloneRequest(
 ): Promise<Agent | null> {
   return clawApiRequest<Agent | null>(
     `/agents/clone-requests/${encodeURIComponent(asked.id)}/approve`,
-    { method: 'POST', userId, shown: asked },
+    { method: 'POST', userId, shown: asked, approves: 'clone-approve' },
   );
 }
 

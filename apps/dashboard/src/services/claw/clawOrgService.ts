@@ -69,7 +69,7 @@ export const addClawOrganizationMember = async (
     if (added.userId !== person.id) throw changedSinceShown();
     await changeClawOrgAdmins(orgId, 'add', [person]);
   }
-  await clawApiRequest<unknown>(path, { ...init, userId });
+  await clawApiRequest<unknown>(path, { ...init, userId, approves: 'org-member-add' });
 };
 
 /** Add several people with one approval of the list; what happened to each. */
@@ -95,6 +95,7 @@ export const addClawOrganizationMembers = async (
     ...init,
     userId,
     shown: { names },
+    approves: 'org-member-add-list',
   });
   return results;
 };
@@ -116,16 +117,17 @@ export const updateClawOrganizationMemberRole = async (
     await changeClawOrgAdmins(orgId, isAdminRole(role) ? 'add' : 'remove', [labelled(member)]);
   }
   if (role !== 'OWNER' || member.role !== 'MEMBER') {
-    await clawApiRequest<unknown>(path, { ...init, userId });
+    await clawApiRequest<unknown>(path, { ...init, userId, approves: 'org-member-role' });
     return;
   }
   await clawApiRequest<unknown>(path, {
     method: 'PATCH',
     body: JSON.stringify({ role: 'ADMIN' }),
     userId,
+    approves: 'org-member-role',
   });
   try {
-    await clawApiRequest<unknown>(path, { ...init, userId });
+    await clawApiRequest<unknown>(path, { ...init, userId, approves: 'org-member-role' });
   } catch (err) {
     const why = isPasskeyCancelled(err)
       ? 'Choose Owner again to finish.'
@@ -144,5 +146,5 @@ export const removeClawOrganizationMember = async (
     await clawApiRequest<unknown>(`${path}?check=1`, { method: 'DELETE', userId });
     await changeClawOrgAdmins(orgId, 'remove', [labelled(member)]);
   }
-  await clawApiRequest<unknown>(path, { method: 'DELETE', userId });
+  await clawApiRequest<unknown>(path, { method: 'DELETE', userId, approves: 'org-member-remove' });
 };

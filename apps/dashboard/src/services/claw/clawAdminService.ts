@@ -87,6 +87,7 @@ export async function approveAgentRequest(userId: string, asked: AgentRequestIte
   await clawApiRequest<unknown>(`/agents/requests/${encodeURIComponent(asked.id)}/approve`, {
     userId,
     method: 'POST',
+    approves: 'request-approve',
     shown: asked,
   });
 }
@@ -112,7 +113,7 @@ export async function resolveSkillUpdateRequest(
   };
   await clawApiRequest<unknown>(
     `/skills/skill-update-requests/${encodeURIComponent(asked.id)}/${decision}`,
-    { userId, method: 'POST', body, shown: asked },
+    { userId, method: 'POST', body, shown: asked, approves: 'skill-update-approve' },
   );
 }
 
@@ -262,7 +263,7 @@ export async function listAdminMcpServers(userId: string): Promise<AdminMcpServe
 export async function revokeMcpServerCredentials(userId: string, type: string): Promise<void> {
   await clawApiRequest<unknown>(
     `/admin/mcp-servers/${encodeURIComponent(type)}/revoke-credentials`,
-    { userId, method: 'POST' },
+    { userId, method: 'POST', approves: 'mcp-connector-revoke' },
   );
 }
 
@@ -287,14 +288,21 @@ export async function setMcpGlobalCredentials(
 ): Promise<void> {
   const path = `/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
   const place = credentialPlace.orgConnector(server);
-  const box = await connectorCredentialsBody(`${path}/intake`, userId, place, credentials);
-  await clawApiRequest<unknown>(path, { userId, method: 'PUT', body: JSON.stringify(box) });
+  // Signed for each send: the passkey prompt can outlast a signature.
+  const body = async (): Promise<string> =>
+    JSON.stringify(await connectorCredentialsBody(`${path}/intake`, userId, place, credentials));
+  await clawApiRequest<unknown>(path, {
+    userId,
+    method: 'PUT',
+    approves: 'org-connection-save',
+    body,
+  });
 }
 
 export async function deleteMcpGlobalCredentials(userId: string, type: string): Promise<void> {
   await clawApiRequest<unknown>(
     `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`,
-    { userId, method: 'DELETE' },
+    { userId, method: 'DELETE', approves: 'org-connection-remove' },
   );
 }
 
@@ -302,6 +310,7 @@ export async function promoteAgent(userId: string, agent: ClawHandle): Promise<v
   await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/promote`, {
     userId,
     method: 'POST',
+    approves: 'agent-promote',
     shown: agent,
   });
 }
@@ -310,6 +319,7 @@ export async function demoteAgent(userId: string, agent: ClawHandle): Promise<vo
   await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/demote`, {
     userId,
     method: 'POST',
+    approves: 'agent-demote',
     shown: agent,
   });
 }
@@ -318,6 +328,7 @@ export async function deleteAgent(userId: string, agent: ClawHandle): Promise<vo
   await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}`, {
     userId,
     method: 'DELETE',
+    approves: 'agent-delete',
     shown: agent,
   });
 }

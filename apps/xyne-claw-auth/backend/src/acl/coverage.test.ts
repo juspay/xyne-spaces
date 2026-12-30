@@ -5,7 +5,7 @@
  * need it.
  */
 import express from "express";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { adminRoutes } from "./admin-routes.testkit.js";
 import { guard } from "./guard.js";
 import { checkRouteGuards, stackOf, walk } from "./route-guards.js";
@@ -27,14 +27,16 @@ const ROLES = ["orgAdmins", "isOrgOwner", "isOrgAdmin", "isAgentAdmin"].map((nam
 const ONLY_SEES = [
   "acl/policies/agent.ts#seen",
   "acl/policies/agent-list.ts#visibleWhere",
-  "acl/policies/agent-run.ts#orgView",
-  "acl/policies/search-eval.ts#access",
   "lib/start-run.ts#prepareRun",
   "routes/agent-chat.ts#conversationAgent",
   "routes/artifact-app-agents.ts#listReachableAgents",
 ];
 
-/** The routes an admin's role opens that ask for no passkey, by why. A new one asks (requireAdminPasskey) or is added here. */
+/**
+ * The routes an admin's role opens that ask for no passkey, by why. A new one asks (requireAdminPasskey) or is added here.
+ * A route counts as asking when any of its branches does: which ones do is tested in routes/admin-passkey.routes.test.ts.
+ * A role is found by the names above: look one up through them, not in the database or at the data plane directly.
+ */
 const ASKS_NOTHING: Record<string, string[]> = {
   "says no, takes something away or only stops something": [
     "routes/agents.ts POST /requests/:requestId/reject",
@@ -43,8 +45,6 @@ const ASKS_NOTHING: Record<string, string[]> = {
     "routes/agents.ts POST /:slug/delegation-requests/:grantId/revoke",
     "routes/agents.ts DELETE /:slug/delegation-grants/:grantId",
     "routes/agents.ts POST /:slug/monitor/close-lost",
-    "routes/memory.ts POST /reviews/reject-all",
-    "routes/memory.ts POST /batches/:id/reject",
     "routes/scheduled-jobs.ts POST /:id/pause",
     "routes/scheduled-jobs.ts POST /:id/cancel",
     "routes/scheduled-jobs.ts DELETE /:id",
@@ -59,42 +59,58 @@ const ASKS_NOTHING: Record<string, string[]> = {
     "routes/admin.ts POST /provider-credentials/promote",
     "routes/admin.ts POST /provider-credentials/:id/adopt",
   ],
-  "makes or changes the caller's own: the guard or the handler lets the role do no more here": [
+  "a copy of one's own: an admin may read the agents of their org": [
     "routes/agents.ts POST /:slug/clone",
-    "routes/agents.ts POST /:slug/fork-subagent",
+    "routes/agent-chat.ts POST /:slug/chat/approve-action",
+  ],
+  "the owner's to do; the role alone does nothing, or only for an agent without an owner": [
     "routes/agents.ts POST /:slug/delegation-requests/:grantId/decision",
-    "routes/connections.ts POST /:userId/connections/:id/tools",
     "routes/scheduled-jobs.ts POST /:id/resume",
     "routes/scheduled-jobs.ts POST /:id/update",
   ],
-  "only reads, or the role shows a person's own run or card more": [
+  "the role only shows more, or says which agents one's own run may call": [
     "routes/agent-chat.ts POST /:slug/chat",
     "routes/agent-chat.ts POST /:slug/chat/:convId/open",
-    "routes/agent-chat.ts POST /:slug/chat/approve-action",
-    "routes/flow-action.ts POST /action",
     "routes/flow-action.ts POST /:appId/action",
     "routes/run-stream.ts POST /",
+    "routes/skills.ts POST /:slug/propose-update",
+  ],
+  "a running agent's call or a service's, not a browser's: there is nobody to ask here": [
+    "routes/mcp.ts POST /:sessionId/mcp/call",
+    "routes/memory.ts POST /agent-file",
+    "routes/memory.ts POST /twin-memory",
+    "routes/run.ts POST /delegated-run/start",
+    "routes/sandbox-profiles-internal.ts PUT /:key",
+    "routes/sandbox-profiles-internal.ts POST /:key/enabled",
+    "routes/sandbox-profiles-internal.ts POST /:key/reset",
+    "routes/scheduled-jobs.ts POST /:id/reschedule",
   ],
   "upkeep: checks, lists or works out again what is there": [
     "routes/admin-backfill-design-systems.ts POST /backfill-design-systems",
     "routes/agent-index.ts POST /agents/:slug/sync",
     "routes/agent-index.ts POST /rebuild",
+    "routes/agent-index.ts POST /usage-patterns/sync-all",
+    "routes/agent-index.ts POST /agents/:slug/usage-patterns",
     "routes/agents.ts POST /:slug/provider-credentials/litellm/models",
     "routes/agents.ts POST /:slug/provider-credentials/:provider/verify",
-    "routes/memory.ts POST /banks/:agentSlug/retention-sweep",
-    "routes/memory.ts POST /banks/:agentSlug/consolidate",
+    "routes/connections.ts POST /:userId/connections/:id/tools",
     "routes/subagents.ts POST /fast/drift/check",
-    "routes/subagents.ts POST /fast/reviews/:id",
     "routes/subagents.ts POST /checks/eval-all",
     "routes/subagents.ts POST /:name/checks/eval",
   ],
-  "makes or edits an agent, subagent, loop command or design system: left as it is, its texts are signed by the device that wrote them": [
+  "a verdict or a test of answers, which changes no agent": [
+    "routes/subagents.ts POST /fast/reviews/:id",
+    "routes/search-evals/sheets.ts POST /sheets",
+    "routes/search-evals/runs.ts POST /sheets/:id/runs",
+  ],
+  "making or editing an agent, subagent, loop command or design system doesn't ask; giving it to someone, publishing, handing over and deleting it do": [
     "routes/agent-index.ts PUT /agents/:slug/usage-patterns",
     "routes/agents.ts POST /",
     "routes/agents.ts PUT /:slug",
     "routes/agents.ts PATCH /:slug/design-system",
     "routes/agents.ts POST /:slug/prompt-versions/:version/activate",
     "routes/agents.ts POST /:slug/delegation-grants",
+    "routes/agents.ts POST /:slug/fork-subagent",
     "routes/agents.ts POST /:slug/tools",
     "routes/agents.ts DELETE /:slug/tools/:toolId",
     "routes/agents.ts POST /:slug/skills",
@@ -106,19 +122,26 @@ const ASKS_NOTHING: Record<string, string[]> = {
     "routes/agents.ts DELETE /:slug/mcp/connections/:mcpServerType/:instanceSlug",
     "routes/agents.ts POST /:slug/mcp/connections/:mcpServerType/:instanceSlug/tools",
     "routes/agents.ts POST /:slug/provider-credentials",
-    "routes/agents.ts POST /:slug/provider-credentials/${connect.start}",
-    "routes/agents.ts POST /:slug/provider-credentials/${connect.finish}",
+    "routes/agents.ts POST /:slug/provider-credentials/codex/oauth/start",
+    "routes/agents.ts POST /:slug/provider-credentials/codex/oauth/exchange",
+    "routes/agents.ts POST /:slug/provider-credentials/claude/oauth/start",
+    "routes/agents.ts POST /:slug/provider-credentials/claude/oauth/exchange",
+    "routes/agents.ts POST /:slug/provider-credentials/copilot/github-login",
+    "routes/agents.ts POST /:slug/provider-credentials/copilot/github-poll",
     "routes/design-systems.ts PATCH /:id",
     "routes/loop-commands.ts PUT /:id",
     "routes/loop-commands.ts POST /:id/rollback",
     "routes/subagents.ts PUT /:name",
     "routes/subagents.ts POST /:name/enable",
-    "routes/subagents.ts POST /:name/shares",
     "routes/subagents.ts POST /:name/mcp/connections",
     "routes/subagents.ts DELETE /:name/mcp/connections/:mcpServerType/:instanceSlug",
     "routes/texts.ts POST /intake",
   ],
-  "edits what an agent remembers, as its editors do": [
+  "agent memory is off (routes/memory.ts twinMemoryOnly)": [
+    "routes/memory.ts POST /reviews/reject-all",
+    "routes/memory.ts POST /batches/:id/reject",
+    "routes/memory.ts POST /banks/:agentSlug/retention-sweep",
+    "routes/memory.ts POST /banks/:agentSlug/consolidate",
     "routes/memory.ts PATCH /review/:id",
     "routes/memory.ts POST /reviews/approve-all",
     "routes/memory.ts POST /batches/:id/approve",
@@ -152,19 +175,23 @@ function registered(stack: Stack, out = new Map<unknown, [verb: string, path: st
 }
 
 describe("every change an admin's role allows asks for their passkey", () => {
-  const found = adminRoutes(ROLES, "lib/admin-passkey.ts#requireAdminPasskey", ONLY_SEES);
+  let found: ReturnType<typeof adminRoutes>;
+  beforeAll(() => {
+    found = adminRoutes(ROLES, "lib/admin-passkey.ts#requireAdminPasskey", ONLY_SEES);
+  });
 
   it("reads every mounted route from the source", async () => {
     const { mountRoutes } = await import("../http/routes.js");
     const app = express();
     mountRoutes(app);
-    const mounted = registered(stackOf(app));
+    // Made once per connector (lib/mcp-oauth-provider.ts), each to start the caller's own sign-in.
+    const mounted = registered(stackOf(app)).filter(([, path]) => !/^\/:userId\/oauth\/[^/:]+\/authorize$/.test(path));
     expect(mounted.length).toBeGreaterThan(250);
-    const left = found.filter((f) => !f.computed);
+    const left = [...found];
     const missed = mounted.filter(([verb, path]) => {
-      const at = left.findIndex((f) => f.registers(verb, path));
-      if (at >= 0) left.splice(at, 1);
-      return at < 0 && !found.some((f) => f.computed && f.registers(verb, path));
+      const at = left.findIndex((f) => f.path === path && (f.verb === verb || f.verb === "ALL"));
+      if (at >= 0 && left[at]!.verb !== "ALL") left.splice(at, 1);
+      return at < 0;
     });
     expect(missed).toEqual([]);
   }, 120_000);

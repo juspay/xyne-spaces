@@ -246,7 +246,7 @@ export function SubagentDetailPage({ userId, isAgentAdmin, mode }: Props) {
 
       {/* Contributors — visible only for existing custom subagents */}
       {mode === "edit" && row && row.source === "custom" && (
-        <ContributorsCard subagentName={row.name} canEdit={canEdit} />
+        <ContributorsCard subagent={row} canEdit={canEdit} />
       )}
 
       {error && <p className="text-sm text-red-400">{error}</p>}
@@ -573,7 +573,8 @@ function SkillsCard({ draft, setDraft, skills, disabled }: {
   );
 }
 
-function ContributorsCard({ subagentName, canEdit }: { subagentName: string; canEdit: boolean }) {
+function ContributorsCard({ subagent, canEdit }: { subagent: SubagentDef; canEdit: boolean }) {
+  const subagentName = subagent.name;
   const [shares, setShares] = useState<SubagentShareEntry[]>([]);
   const [input, setInput] = useState("");
   const [adding, setAdding] = useState(false);
@@ -594,7 +595,7 @@ function ContributorsCard({ subagentName, canEdit }: { subagentName: string; can
     setAdding(true);
     setError(null);
     try {
-      await addSubagentShare(subagentName, input.trim());
+      await addSubagentShare(subagent, input.trim());
       setInput("");
       await reload();
     } catch (err) {

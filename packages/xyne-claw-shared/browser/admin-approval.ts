@@ -5,8 +5,8 @@
  *
  * CHANGES lists what may be approved this way: the request it belongs to, the target and the words the
  * admin reads. Target and words are both made here, from the request itself and what its page `shown`;
- * claw-auth's answer only has to match. An action that isn't listed, belongs to another request or
- * names another target is refused, so claw-auth can't have something else approved. What the data plane
+ * claw-auth's answer only has to match. Each button names the action it `approves`: another one, one of
+ * another request or for another target is refused, so claw-auth can't have something else approved. What the data plane
  * itself acts on (the list of admins, a connector's address, copying a key) has purposes of its own and never goes through here.
  */
 import { z } from "zod";
@@ -44,13 +44,14 @@ const listed = (ids: string[], names: Record<string, string>) =>
 
 const window = (f: Fields) => ("backfill" in f && f.backfill ? ` ${f.backfill.from} ${f.backfill.to}` : "");
 const dates = (f: Fields) => (window(f) ? ` (memories from ${new Date(f.backfill.from).toLocaleDateString()} to ${new Date(f.backfill.to).toLocaleDateString()})` : "");
-const twin = (change: string, words: string): Record<string, Change> => ({
+const twin = <C extends string>(change: C, words: string) => ({
   [`digital-twin-${change}`]: orgAdmin(`POST /admin/digital-twin/users/:userId/${change}`, (f) => `${f.userId}${window(f)}`, (f, who) => `${words} ${who(f.userId)}${dates(f)}`),
   [`digital-twin-${change}-list`]: orgAdmin("POST /admin/digital-twin/users/list", async (f) => `${await listTarget(f.userIds)}${window(f)}`, (f) => `${words} ${f.userIds.length} people: ${listed(f.userIds, f.names)}${dates(f)}`, (f) => f.change === change),
-});
+}) as Record<`digital-twin-${C}` | `digital-twin-${C}-list`, Change>;
 
+const roleWords = (role: string) => (role === "SEARCH_EVAL_ACCESS" ? "access to Search Evals" : `the role ${role}`);
 const EVERYONE = "which everyone can use";
-const CHANGES: Readonly<Record<string, Change>> = {
+const CHANGES = {
   "agent-delete": agentAdmin("DELETE /agents/:slug", handle, (f) => `delete the agent ${f.slug}`),
   "agent-promote": agentAdmin("POST /agents/:slug/promote", handle, (f) => `make the agent ${f.slug} available to everyone`),
   "agent-demote": agentAdmin("POST /agents/:slug/demote", handle, (f) => `make the agent ${f.slug} personal again`),
@@ -68,7 +69,7 @@ const CHANGES: Readonly<Record<string, Change>> = {
     roles: ROLES,
     on: ["POST /agents/:slug/provider-credentials/:provider/share", "POST /settings/provider-credentials/:provider/share"],
     target: async (f) => `${"slug" in f ? handle(f) : "own"} ${f.provider} ${await listTarget(f.agentIds)}`,
-    words: (f) => `share ${"slug" in f ? `the ${f.provider} key of the agent ${f.slug}` : `your own ${f.provider} key`} with ${f.agentIds.length} agents: ${listed(f.agentIds, f.names)}`,
+    words: (f) => `share ${"slug" in f ? `the ${f.provider} key of the agent ${f.slug}` : `your own ${f.provider} key`} with ${f.agentIds.length} agent${f.agentIds.length === 1 ? "" : "s"}: ${listed(f.agentIds, f.names)}`,
   },
   "skill-edit": agentAdmin(
     "PUT /skills/:slug",
@@ -79,6 +80,7 @@ const CHANGES: Readonly<Record<string, Change>> = {
   "skill-delete": agentAdmin("DELETE /skills/:slug", handle, (f) => `delete the skill ${f.slug}`),
   "skill-update-approve": agentAdmin("POST /skills/skill-update-requests/:requestId/approve", (f) => `${f.skillId} ${f.skillSlug} ${f.proposedTextKey}`, (f) => `update the skill ${f.skillSlug} for everyone`),
   "subagent-delete": agentAdmin("DELETE /subagents/:name", named, (f) => `turn off the subagent ${f.name}`),
+  "subagent-share": agentAdmin("POST /subagents/:name/shares", (f) => `${named(f)} ${f.userIdOrEmail} ${f.role}`, (f, who) => `share the subagent ${f.name} with ${who(f.userIdOrEmail)} as ${f.role.toLowerCase()}`),
   "loop-command-publish": agentAdmin("POST /loop-commands/:id/publish", named, (f) => `publish the loop command /${f.name} to the organization`, (f) => f.published === true),
   "loop-command-unpublish": agentAdmin("POST /loop-commands/:id/publish", named, (f) => `take the loop command /${f.name} away from the organization`, (f) => f.published === false),
   "loop-command-delete": agentAdmin("DELETE /loop-commands/:id", named, (f) => `delete the loop command /${f.name}`),
@@ -89,8 +91,8 @@ const CHANGES: Readonly<Record<string, Change>> = {
   "org-member-remove": orgAdmin("DELETE /organizations/:orgId/members/:userId", (f) => f.userId, (f, who) => `remove ${who(f.userId)} from the organization`),
   "agent-admin-add": orgAdmin("PUT /organizations/:orgId/members/:userId/agent-admin", (f) => f.userId, (f, who) => `make ${who(f.userId)} an agent admin`, (f) => f.agentAdmin === true),
   "agent-admin-remove": orgAdmin("PUT /organizations/:orgId/members/:userId/agent-admin", (f) => f.userId, (f, who) => `stop ${who(f.userId)} being an agent admin`, (f) => f.agentAdmin === false),
-  "role-grant": orgAdmin("POST /admin/roles", (f) => `${f.userId} ${f.role}`, (f, who) => `give ${who(f.userId)} the role ${f.role}`),
-  "role-revoke": orgAdmin("DELETE /admin/roles/:userId", (f) => `${f.userId} ${f.role}`, (f, who) => `take the role ${f.role} from ${who(f.userId)}`),
+  "role-grant": orgAdmin("POST /admin/roles", (f) => `${f.userId} ${f.role}`, (f, who) => `give ${who(f.userId)} ${roleWords(f.role)}`),
+  "role-revoke": orgAdmin("DELETE /admin/roles/:userId?role", (f) => `${f.userId} ${f.role}`, (f, who) => `take ${roleWords(f.role)} from ${who(f.userId)}`),
   ...twin("enable", "turn on the Digital Twin of"),
   ...twin("disable", "turn off the Digital Twin of"),
   ...twin("backfill", "start a memory backfill for"),
@@ -99,7 +101,8 @@ const CHANGES: Readonly<Record<string, Change>> = {
   "mcp-connector-revoke": orgAdmin("POST /admin/mcp-servers/:type/revoke-credentials", (f) => f.type, (f) => `delete everyone's saved credentials for the connector ${f.type}`),
   "mcp-connector-edit": orgAdmin("POST /servers", (f) => f.type, (f) => `change the connector ${f.type}`),
   "mcp-connector-delete": orgAdmin("DELETE /servers/:serverId", (f) => f.type, (f) => `delete the connector ${f.type}`),
-};
+} satisfies Record<string, Change>;
+export type AdminAction = keyof typeof CHANGES;
 
 /** Why an admin's change wasn't approved with their passkey, in words. */
 export const ADMIN_ACTION_FAILURES: Readonly<Record<string, string>> = {
@@ -118,6 +121,7 @@ export const ADMIN_ACTION_FAILURES: Readonly<Record<string, string>> = {
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
   "no-passkey": "Add a passkey in Settings → Devices first.",
   "challenge-unknown": "The approval ran out. Try again.",
+  "signature-expired": "The approval took too long, so nothing was changed. Try again.",
   "approval-revoked": "Your passkeys were reset. Set one up and try again.",
   "last-admin": "The organization needs at least one admin.",
   "too-many-admins": "The organization can't have more admins. Remove one first.",
@@ -135,15 +139,17 @@ export interface AdminRequest {
   method: string;
   url: string;
   body?: unknown;
+  /** What the button clicked may ask the passkey for. */
+  approves?: AdminAction | readonly AdminAction[] | undefined;
   /** What the page shows that the request doesn't say: the row (its id, its handle), and `names` by id for a list. */
   shown?: object | undefined;
 }
 
 const Asked = z.object({ action: z.string(), target: z.string(), role: z.enum(ROLES), names: z.record(z.string(), z.string()).default({}) });
 
-/** The fields of `request` when it is a call of the route `on` ("DELETE /agents/:slug"). */
+/** The fields of `request` when it is a call of the route `on` ("DELETE /agents/:slug", and the query field it reads after a `?`). */
 function fieldsOf(on: string, request: AdminRequest): Fields | undefined {
-  const [method, route = ""] = on.split(" ");
+  const [method, route = "", query] = on.split(/[ ?]/);
   const url = new URL(request.url, "https://claw.invalid");
   const wanted = route.split("/");
   const path = (url.pathname.split("/api/v1")[1] ?? "").split("/");
@@ -154,9 +160,10 @@ function fieldsOf(on: string, request: AdminRequest): Fields | undefined {
     if (part.startsWith(":")) ids[part.slice(1)] = value;
     else if (part !== value) return undefined;
   }
+  if (query) ids[query] = url.searchParams.get(query);
   const body: Fields = typeof request.body === "string" ? JSON.parse(request.body) : {};
-  return new Proxy({ ...request.shown, ...Object.fromEntries(url.searchParams), ...body, ...ids, body } as Record<string | symbol, unknown>, {
-    get: (all, field) => (Object.hasOwn(all, field) && all[field] !== undefined && all[field] !== "" ? all[field] : refuse()),
+  return new Proxy({ ...request.shown, ...body, ...ids, body } as Record<string | symbol, unknown>, {
+    get: (all, field) => (Object.hasOwn(all, field) && (all[field] ?? "") !== "" ? all[field] : refuse()),
   });
 }
 
@@ -166,15 +173,16 @@ function fieldsOf(on: string, request: AdminRequest): Fields | undefined {
  */
 export async function adminChange(answer: unknown, request: AdminRequest): Promise<{ role: (typeof ROLES)[number]; action: string; target: string; words: string }> {
   const asked = Asked.safeParse(answer).data ?? refuse();
-  const { action, role } = asked;
-  const change = Object.hasOwn(CHANGES, action) ? CHANGES[action]! : refuse();
+  const { role } = asked;
+  const action = [request.approves ?? []].flat().find((a) => a === asked.action) ?? refuse();
+  const change: Change = Object.hasOwn(CHANGES, action) ? CHANGES[action] : refuse();
   const f = change.on.map((on) => fieldsOf(on, request)).find(Boolean) ?? refuse();
   const target = await change.target(f);
   if (target !== asked.target || !change.roles.includes(role) || change.when?.(f) === false) refuse();
   const who: Who = (id) => {
-    // claw-auth's own words: one line, and never without the id that is signed.
-    const name = Object.hasOwn(asked.names, id) ? asked.names[id]!.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").slice(0, 120) : "";
-    return name ? `${name} [${id}]` : id;
+    // claw-auth's own words: quoted, short, on one line, and only after the id that is signed.
+    const name = Object.hasOwn(asked.names, id) ? asked.names[id]!.replace(/[\p{C}\p{Zl}\p{Zp}"“”\u115f\u1160\u2800\u3164\uffa0]/gu, "").slice(0, 80) : "";
+    return name ? `${id} (“${name}”)` : id;
   };
   return { role, action, target, words: change.words(f, who) };
 }

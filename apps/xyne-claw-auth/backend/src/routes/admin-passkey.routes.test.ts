@@ -59,7 +59,7 @@ const { state } = m;
 
 vi.mock("../db.js", () => ({ prisma: m.tables() }));
 vi.mock("../repositories/index.js", () => m.stub(Object.fromEntries(
-  ["agentRepository", "agentRequestRepository", "skillRepository", "userRoleRepository", "sharedProviderCredentialRepository", "agentProviderCredentialsRepository", "subagentDefinitionRepository", "subagentShareRepository", "agentShareRepository", "designSystemRepository"].map((name) => [name, m.table(name)]),
+  ["agentRepository", "agentRequestRepository", "skillRepository", "userRoleRepository", "sharedProviderCredentialRepository", "agentProviderCredentialsRepository", "subagentDefinitionRepository", "subagentShareRepository", "userRepository", "agentShareRepository", "designSystemRepository"].map((name) => [name, m.table(name)]),
 )));
 vi.mock("../repositories/localHarnessRepository.js", () => m.stub({ localHarnessRepository: m.table("localHarnessRepository") }));
 vi.mock("../middleware/agent-acl.js", () => m.stub({
@@ -218,6 +218,7 @@ const CASES: Case[] = [
   ["use another person's shared key for one's own agent", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"] } }, org("shared-key-share", `agent-1 helper codex 1 ${sha256("agent-2")}`), { agentRepository: THEIRS, agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "admin-1" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "admin-1" } }],
   ["take another person's agent off a shared key", agentsRouter, "DELETE /:slug/provider-credentials/:provider", { params: { slug: "helper", provider: "codex" } }, agentAdmin("shared-key-unbind", "key-1 agent-1"), { agentRepository: THEIRS, agentProviderCredentialsRepository: { sharedCredentialId: "key-1" } }],
   ["delete another person's subagent", subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, agentAdmin("subagent-delete", "sub-1 digger"), { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "user-2" } }],
+  ["make someone an editor of another person's subagent", subagentsRouter, "POST /:name/shares", { params: { name: "digger" }, body: { userIdOrEmail: "two@example.com", role: "EDITOR" } }, agentAdmin("subagent-share", "sub-1 digger two@example.com EDITOR"), { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "user-9" }, userRepository: { id: "user-2", orgId: "org-1" }, subagentShareRepository: { user: {} } }],
   ["make someone an editor of another person's agent", agentsRouter, "POST /:slug/shares", { params: { slug: "helper" }, body: { userId: "user-3", role: "EDITOR" } }, agentAdmin("agent-share", "agent-1 helper user-3 EDITOR"), { agentRepository: THEIRS }],
   ["publish another person's loop command", loopCommandsRouter, "POST /:id/publish", { params: { id: "loop-1" }, body: { published: true } }, agentAdmin("loop-command-publish", "loop-1 tidy"), { loopCommandDefinition: LOOP }],
   ["unpublish another person's loop command", loopCommandsRouter, "POST /:id/publish", { params: { id: "loop-1" }, body: { published: false } }, agentAdmin("loop-command-unpublish", "loop-1 tidy"), { loopCommandDefinition: LOOP }],
@@ -228,7 +229,7 @@ const CASES: Case[] = [
 
 /** What both screens' shared table makes of the same request (packages/xyne-claw-shared/browser/admin-approval.ts); by URL, as it isn't part of this package. */
 const { adminChange } = (await import(new URL("../../../../../packages/xyne-claw-shared/browser/admin-approval.ts", import.meta.url).href)) as {
-  adminChange: (answer: unknown, request: { method: string; url: string; body?: unknown; shown?: object }) => Promise<{ role: string; action: string; target: string; words: string }>;
+  adminChange: (answer: unknown, request: { method: string; url: string; body?: unknown; shown?: object; approves?: string }) => Promise<{ role: string; action: string; target: string; words: string }>;
 };
 const MOUNTED = new Map<unknown, string>([
   [organizationsRouter, "/organizations"], [adminRouter, "/admin"], [adminDigitalTwinRouter, "/admin/digital-twin"], [agentsRouter, "/agents"], [skillsRouter, "/skills"], [serversRouter, "/servers"],
@@ -252,7 +253,7 @@ const SHOWN: Record<string, object> = {
   "clone-approve": { ...REQUEST, requesterId: "user-3" },
   "skill-update-approve": { ...REQUEST, proposedTextKey: "t_0123456789abcdef01234567@9" },
   "shared-key-unbind": { id: "agent-1", sharedCredentialId: "key-1" },
-  "subagent-delete": { id: "sub-1", name: "digger" },
+  "subagent-delete": { id: "sub-1", name: "digger" }, "subagent-share": { id: "sub-1", name: "digger" },
   "loop-command-publish": LOOP_ROW, "loop-command-unpublish": LOOP_ROW, "loop-command-delete": LOOP_ROW,
   "mcp-connector-delete": { type: "acme" },
 };
@@ -287,7 +288,7 @@ describe("what the screens ask the passkey for", () => {
     const shown = approval.action === "request-approve" ? { ...REQUEST, targetType: approval.target.split(" ")[1] }
       : approval.action === "shared-key-share" ? { ...(router === agentsRouter ? AGENT : {}), names }
       : SHOWN[approval.action];
-    const asked = adminChange(answer, sentBy(router, route, sent, shown));
+    const asked = adminChange(answer, { ...sentBy(router, route, sent, shown), approves: approval.action });
     if (NO_SCREEN.includes(name)) await expect(asked).rejects.toThrow("challenge-wrong-action");
     else expect(await asked).toMatchObject({ role: "org-admin", ...approval });
   });
@@ -320,7 +321,7 @@ describe("a change to several people", () => {
     const page = name === "add members"
       ? sentBy(organizationsRouter, members.route, { params: members.params, body: { people: both, role: "MEMBER" } }, { names })
       : sentBy(adminDigitalTwinRouter, "POST /users/list", { body: { change, userIds: both, ...(name.includes("backfill") ? { backfill: window } : {}) } }, { names });
-    const asked = await adminChange(answer, page);
+    const asked = await adminChange(answer, { ...page, approves: approval.action });
     expect(asked).toMatchObject(approval);
     expect(asked.words).toContain("2 people");
     expect(asked.words).toContain("Three, Two");

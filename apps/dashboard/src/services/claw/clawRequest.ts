@@ -14,6 +14,7 @@ import {
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
 import {
   ADMIN_ACTION_FAILURES,
+  type AdminRequest,
   sendApproved,
 } from '../../../../../packages/xyne-claw-shared/browser/admin-approval';
 
@@ -54,6 +55,8 @@ export interface ClawRequestInit extends Omit<RequestInit, 'body'> {
   body?: BodyInit | null | (() => Promise<BodyInit | null>);
   /** The row the page shows, for a change an admin's passkey may have to approve (AdminRequest). */
   shown?: object;
+  /** What the button may ask the admin's passkey for; without it, no prompt opens. */
+  approves?: AdminRequest['approves'];
   /** false: keep `⟦text⟧` markers (a caller that needs the ids, e.g. to diff two versions). */
   openTexts?: boolean;
 }
@@ -97,10 +100,10 @@ export function openClawRunText<T>(
 }
 
 export async function clawRequest<T>(path: string, init: ClawRequestInit = {}): Promise<T> {
-  const { shown, body: sent, openTexts, ...rest } = init;
+  const { shown, approves, body: sent, openTexts, ...rest } = init;
   const url = `${CLAW_API_BASE}${path}`;
   const res = await sendApproved(
-    { method: init.method ?? 'GET', url, body: sent, shown },
+    { method: init.method ?? 'GET', url, body: sent, shown, approves },
     (body, approval) =>
       // Central claw transport predates the dashboard's axios-only service rule.
       // eslint-disable-next-line local-rules/no-fetch-use-axios

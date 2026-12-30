@@ -41,7 +41,7 @@ import {
   PASSKEY_SETUP_FAILURES,
   type SandboxRepoProfile,
 } from "./device";
-import { ADMIN_ACTION_FAILURES, adminPrompts, sendApproved } from "../../../../../packages/xyne-claw-shared/browser/admin-approval";
+import { ADMIN_ACTION_FAILURES, type AdminAction, adminPrompts, sendApproved } from "../../../../../packages/xyne-claw-shared/browser/admin-approval";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
 
 import { frontendConfig } from "./config";
@@ -146,8 +146,8 @@ export async function getPublicDesignArtifactHtml(token: string): Promise<Blob> 
   return response.blob();
 }
 
-/** `body` as a function is called for each send: a device signature in it is short-lived. `shown`: the row the page shows, for a change an admin's passkey may have to approve (AdminRequest). */
-type ApiInit = Omit<RequestInit, "body"> & { body?: BodyInit | null | (() => Promise<BodyInit | null>); shown?: object };
+/** `body` as a function is called for each send: a device signature in it is short-lived. `shown`: the row the page shows, for a change an admin's passkey may have to approve; `approves`: what for, without it no prompt opens (AdminRequest). */
+type ApiInit = Omit<RequestInit, "body"> & { body?: BodyInit | null | (() => Promise<BodyInit | null>); shown?: object; approves?: AdminAction | AdminAction[] };
 
 let passkeyNotice: (words: string) => () => void = () => () => {};
 /** `notice` shows what an admin's open passkey prompt approves; it returns how to take it away. */
@@ -160,9 +160,9 @@ const refusedInWords = (err: unknown): never => {
   throw err instanceof HttpError ? new ApiError(err.status, ADMIN_ACTION_FAILURES[err.reason] ?? err.reason, err.reason) : err;
 };
 
-async function request<T>(url: string, { shown, body: sent, ...init }: ApiInit = {}): Promise<T> {
+async function request<T>(url: string, { shown, approves, body: sent, ...init }: ApiInit = {}): Promise<T> {
   const res = await sendApproved(
-    { method: init.method ?? "GET", url, body: sent, shown },
+    { method: init.method ?? "GET", url, body: sent, shown, approves },
     (body, approval) => fetch(url, {
       credentials: "include",
       ...init,
@@ -289,7 +289,7 @@ export async function createServer(
 ): Promise<CreateServerResult> {
   const data = await request<{ success: boolean; data: unknown }>(
     `${AUTH_API_URL}/api/v1/servers`,
-    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify(payload) },
+    { method: "POST", approves: "mcp-connector-edit", headers: { "x-user-id": userId }, body: JSON.stringify(payload) },
   );
   return { kind: "saved", server: data.data as McpServer };
 }
@@ -322,8 +322,8 @@ export async function rejectServerPublish(serverId: string, userId: string, note
 
 export async function deleteServer(server: { id: string; type: string }): Promise<void> {
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/servers/${server.id}`,
-    { method: "DELETE", shown: server },
+    `${AUTH_API_URL}/api/v1/servers/${encodeURIComponent(server.id)}`,
+    { method: "DELETE", approves: "mcp-connector-delete", shown: server },
   );
 }
 
@@ -712,8 +712,8 @@ export async function createAgent(
 
 export async function deleteAgent(agent: AgentRef, userId: string): Promise<void> {
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${agent.slug}`,
-    { method: "DELETE", shown: agent, headers: { "x-user-id": userId } },
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}`,
+    { method: "DELETE", approves: "agent-delete", shown: agent, headers: { "x-user-id": userId } },
   );
 }
 
@@ -1071,7 +1071,7 @@ export async function deleteAgentProviderCredential(
 ): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/${encodeURIComponent(provider)}`,
-    { method: "DELETE", shown: { id, sharedCredentialId } },
+    { method: "DELETE", approves: "shared-key-unbind", shown: { id, sharedCredentialId } },
   );
 }
 
@@ -1560,6 +1560,7 @@ export async function adminChangeDigitalTwins(
 ): Promise<ListResult[]> {
   const data = await request<{ success: boolean; data: { results: ListResult[] } }>(`${AUTH_API_URL}/api/v1/admin/digital-twin/users/list`, {
     method: "POST",
+    approves: `digital-twin-${change}-list`,
     headers: { "x-user-id": userId },
     body: JSON.stringify({ change, userIds: people.map((p) => p.id), ...(backfill ? { backfill } : {}) }),
     shown: { names: Object.fromEntries(people.map((p) => [p.id, p.name])) },
@@ -1576,7 +1577,7 @@ export async function adminEnableDigitalTwinForUser(
     success: boolean;
     data: { enabled: true; enabledAt: string; backfillJobIds: string[] };
   }>(`${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(targetUserId)}/enable`, {
-    method: "POST",
+    method: "POST", approves: "digital-twin-enable",
     headers: { "x-user-id": userId },
     body: JSON.stringify({ backfill }),
   });
@@ -1591,7 +1592,7 @@ export async function adminDisableDigitalTwinForUser(
     success: boolean;
     data: { disabled: true; cancelledJobs: number };
   }>(`${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(targetUserId)}/disable`, {
-    method: "POST",
+    method: "POST", approves: "digital-twin-disable",
     headers: { "x-user-id": userId },
     body: JSON.stringify({}),
   });
@@ -1606,7 +1607,7 @@ export async function adminStartDigitalTwinBackfillForUser(
   const data = await request<{ success: boolean; data: { backfillJobIds: string[] } }>(
     `${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(targetUserId)}/backfill`,
     {
-      method: "POST",
+      method: "POST", approves: "digital-twin-backfill",
       headers: { "x-user-id": userId },
       body: JSON.stringify({ backfill }),
     },
@@ -1816,7 +1817,7 @@ export async function listSlackAgentStatuses(orgId?: string): Promise<SlackAgent
 
 /** The Claw user id of who adding `userIdOrEmail` would add, or why claw-auth wouldn't; adds nobody. */
 export async function checkOrgMember(userId: string, orgId: string, userIdOrEmail: string, role: "ADMIN" | "MEMBER"): Promise<string> {
-  const res = await request<{ success: boolean; data: { userId: string } }>(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members?check=1`, {
+  const res = await request<{ success: boolean; data: { userId: string } }>(`${AUTH_API_URL}/api/v1/organizations/${encodeURIComponent(orgId)}/members?check=1`, {
     method: "POST",
     headers: { "x-user-id": userId },
     body: JSON.stringify({ userIdOrEmail, role }),
@@ -1833,8 +1834,8 @@ export async function addOrgMember(
   userIdOrEmail: string,
   role: "ADMIN" | "MEMBER",
 ): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members`, {
-    method: "POST",
+  await request(`${AUTH_API_URL}/api/v1/organizations/${encodeURIComponent(orgId)}/members`, {
+    method: "POST", approves: "org-member-add",
     headers: { "x-user-id": userId },
     body: JSON.stringify({ userIdOrEmail, role }),
   });
@@ -1893,8 +1894,8 @@ export async function removeSandboxRepoAccess(userId: string, orgId: string, pro
 
 /** Make a member an agent admin, or stop them being one (org admins only). */
 export async function setOrgAgentAdmin(userId: string, orgId: string, targetUserId: string, agentAdmin: boolean): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}/agent-admin`, {
-    method: "PUT",
+  await request(`${AUTH_API_URL}/api/v1/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(targetUserId)}/agent-admin`, {
+    method: "PUT", approves: agentAdmin ? "agent-admin-add" : "agent-admin-remove",
     headers: { "x-user-id": userId },
     body: JSON.stringify({ agentAdmin }),
   });
@@ -1908,8 +1909,8 @@ export async function updateOrgMemberRole(
   role: OrgRole,
   check = false,
 ): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}${check ? "?check=1" : ""}`, {
-    method: "PATCH",
+  await request(`${AUTH_API_URL}/api/v1/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(targetUserId)}${check ? "?check=1" : ""}`, {
+    method: "PATCH", approves: "org-member-role",
     headers: { "x-user-id": userId },
     body: JSON.stringify({ role }),
   });
@@ -1921,8 +1922,8 @@ export async function removeOrgMember(
   targetUserId: string,
   check = false,
 ): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}${check ? "?check=1" : ""}`, {
-    method: "DELETE",
+  await request(`${AUTH_API_URL}/api/v1/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(targetUserId)}${check ? "?check=1" : ""}`, {
+    method: "DELETE", approves: "org-member-remove",
     headers: { "x-user-id": userId },
   });
 }
@@ -1949,7 +1950,7 @@ export async function grantAdmin(userId: string, targetUserId: string, role?: st
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/admin/roles`,
     {
-      method: "POST",
+      method: "POST", approves: "role-grant",
       headers: { "x-user-id": userId },
       body: JSON.stringify({ userId: targetUserId, ...(role ? { role } : {}) }),
     },
@@ -1959,8 +1960,8 @@ export async function grantAdmin(userId: string, targetUserId: string, role?: st
 export async function revokeAdmin(userId: string, targetUserId: string, role?: string): Promise<void> {
   const qs = role ? `?role=${encodeURIComponent(role)}` : "";
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/admin/roles/${targetUserId}${qs}`,
-    { method: "DELETE", headers: { "x-user-id": userId } },
+    `${AUTH_API_URL}/api/v1/admin/roles/${encodeURIComponent(targetUserId)}${qs}`,
+    { method: "DELETE", approves: "role-revoke", headers: { "x-user-id": userId } },
   );
 }
 
@@ -2098,14 +2099,15 @@ export async function setAdminMcpGlobalCreds(
   credentials: Record<string, unknown>,
 ): Promise<void> {
   const url = `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
-  const box = await connectorCredentialsBody(`${url}/intake`, userId, credentialPlace.orgConnector(server), credentials);
-  await request<{ success: boolean }>(url, { method: "PUT", headers: { "x-user-id": userId }, body: JSON.stringify(box) });
+  // Signed for each send: the passkey prompt can outlast a signature.
+  const body = async () => JSON.stringify(await connectorCredentialsBody(`${url}/intake`, userId, credentialPlace.orgConnector(server), credentials));
+  await request<{ success: boolean }>(url, { method: "PUT", approves: "org-connection-save", headers: { "x-user-id": userId }, body });
 }
 
 export async function deleteAdminMcpGlobalCreds(userId: string, type: string): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`,
-    { method: "DELETE", headers: { "x-user-id": userId } },
+    { method: "DELETE", approves: "org-connection-remove", headers: { "x-user-id": userId } },
   );
 }
 
@@ -2194,8 +2196,8 @@ export async function listOutgoingCloneRequests(userId: string): Promise<CloneRe
 
 export async function approveCloneRequest(asked: CloneRequestItem, userId: string): Promise<Agent | null> {
   const data = await request<{ success: boolean; data: Agent | null }>(
-    `${AUTH_API_URL}/api/v1/agents/clone-requests/${asked.id}/approve`,
-    { method: "POST", shown: asked, headers: { "x-user-id": userId } },
+    `${AUTH_API_URL}/api/v1/agents/clone-requests/${encodeURIComponent(asked.id)}/approve`,
+    { method: "POST", approves: "clone-approve", shown: asked, headers: { "x-user-id": userId } },
   );
   return data.data;
 }
@@ -2225,8 +2227,8 @@ export async function listPendingRequests(userId: string, orgScope?: AdminOrgSco
 
 export async function approveRequest(asked: AgentRequestItem, userId: string): Promise<void> {
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/requests/${asked.id}/approve`,
-    { method: "POST", shown: asked, headers: { "x-user-id": userId } },
+    `${AUTH_API_URL}/api/v1/agents/requests/${encodeURIComponent(asked.id)}/approve`,
+    { method: "POST", approves: "request-approve", shown: asked, headers: { "x-user-id": userId } },
   );
 }
 
@@ -2239,15 +2241,15 @@ export async function rejectRequest(requestId: string, userId: string, note?: st
 
 export async function promoteAgent(agent: AgentRef, userId: string): Promise<void> {
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${agent.slug}/promote`,
-    { method: "POST", shown: agent, headers: { "x-user-id": userId } },
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/promote`,
+    { method: "POST", approves: "agent-promote", shown: agent, headers: { "x-user-id": userId } },
   );
 }
 
 export async function demoteAgent(agent: AgentRef, userId: string): Promise<void> {
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${agent.slug}/demote`,
-    { method: "POST", shown: agent, headers: { "x-user-id": userId } },
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/demote`,
+    { method: "POST", approves: "agent-demote", shown: agent, headers: { "x-user-id": userId } },
   );
 }
 
@@ -2276,9 +2278,9 @@ export async function searchUsers(
 
 export async function addAgentShare(agent: AgentRef, requesterId: string, targetUserId: string, role: "VIEWER" | "EDITOR" | "CONTRIBUTOR"): Promise<void> {
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${agent.slug}/shares`,
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/shares`,
     {
-      method: "POST",
+      method: "POST", approves: "agent-share",
       shown: agent,
       headers: { "x-user-id": requesterId, "Content-Type": "application/json" },
       body: JSON.stringify({ userId: targetUserId, role }),
@@ -2310,9 +2312,9 @@ export async function transferAgentOwnership(
   keepPreviousOwnerAsEditor = true,
 ): Promise<{ ownerUserId: string; previousOwnerUserId: string | null }> {
   const data = await request<{ success: boolean; data: { ownerUserId: string; previousOwnerUserId: string | null } }>(
-    `${AUTH_API_URL}/api/v1/agents/${agent.slug}/transfer-ownership`,
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/transfer-ownership`,
     {
-      method: "POST",
+      method: "POST", approves: "agent-transfer",
       shown: agent,
       headers: { "x-user-id": requesterId, "Content-Type": "application/json" },
       body: JSON.stringify({ newOwnerUserId, keepPreviousOwnerAsEditor }),
@@ -3165,16 +3167,16 @@ export type ShareWith = { name?: string; agents: AgentRef[] };
 async function approvedShare<T extends object>(url: string, headers: Record<string, string>, from: CredentialPlace, { name, agents }: ShareWith, agent?: AgentRef, userId = ""): Promise<T> {
   const payload = { name, agentIds: agents.map((a) => a.id) };
   const shown = { ...agent, names: Object.fromEntries(agents.map((a) => [a.id, a.slug])) };
-  const { data: step } = await request<{ success: boolean; data: T | ShareStep }>(url, { method: "POST", headers, shown, body: JSON.stringify(payload) });
+  const { data: step } = await request<{ success: boolean; data: T | ShareStep }>(url, { method: "POST", headers, shown, approves: "shared-key-share", body: JSON.stringify(payload) });
   if (!("needsApproval" in step)) return step;
   const words = `make ${agent ? `the key of the agent ${agent.slug}` : "your own key"} a shared key, for ${agents.map((a) => a.slug).join(", ")}`;
   const approval = await prompts.ask(words, () => devices.approveShare(currentPasskeyAccount(userId), from, step)).catch(refusedInWords);
   try {
-    const second = await request<{ success: boolean; data: T }>(url, { method: "POST", headers, shown, body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) });
+    const second = await request<{ success: boolean; data: T }>(url, { method: "POST", headers, shown, approves: "shared-key-share", body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) });
     return second.data;
   } catch (err) {
     // The prompt for the other people's agents comes once the key itself is shared.
-    if (!(err instanceof ApiError && err.code?.startsWith("passkey-"))) throw err;
+    if (!(err instanceof ApiError && err.code && Object.hasOwn(ADMIN_ACTION_FAILURES, err.code))) throw err;
     throw new Error(`${err.code === "passkey-cancelled" ? "" : `${err.message} `}The key is ready to share, but these agents don't use it yet. Share it with them again to finish.`);
   }
 }
@@ -4054,7 +4056,7 @@ export async function createSkill(payload: { slug: string; name?: string; descri
 export async function updateSkill(skill: AgentRef, payload: { name?: string; description?: string; content?: string; enabled?: boolean }): Promise<Skill> {
   const data = await request<{ success: boolean; data: Skill }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(skill.slug)}`,
-    { method: "PUT", shown: skill, body: JSON.stringify(await withSealed(payload, { content: ["skill-body", { skillSlug: skill.slug }] })) },
+    { method: "PUT", approves: "skill-edit", shown: skill, body: JSON.stringify(await withSealed(payload, { content: ["skill-body", { skillSlug: skill.slug }] })) },
   );
   return data.data;
 }
@@ -4062,7 +4064,7 @@ export async function updateSkill(skill: AgentRef, payload: { name?: string; des
 export async function deleteSkill(skill: AgentRef): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(skill.slug)}`,
-    { method: "DELETE", shown: skill },
+    { method: "DELETE", approves: "skill-delete", shown: skill },
   );
 }
 
@@ -4109,7 +4111,7 @@ export async function replaceSkillFiles(
   const data = await request<{ success: boolean; data: SkillFileMeta[] }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}/files`,
     {
-      method: "PUT",
+      method: "PUT", approves: "skill-files",
       shown: skill,
       body: async () => JSON.stringify({ files: sealed, deleteSignature: removed.length ? await signForOrg((org) => textDeleteSignature(org, removed)) : undefined }),
     },
@@ -4880,7 +4882,7 @@ export async function updateSubagent(name: string, payload: SubagentInputBody): 
 export async function deleteSubagent(subagent: SubagentDef): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(subagent.name)}`,
-    { method: "DELETE", shown: subagent },
+    { method: "DELETE", approves: "subagent-delete", shown: subagent },
   );
 }
 
@@ -4899,7 +4901,7 @@ export async function enableSubagent(name: string): Promise<SubagentDef> {
 export async function disableSubagent(subagent: SubagentDef): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(subagent.name)}`,
-    { method: "DELETE", shown: subagent },
+    { method: "DELETE", approves: "subagent-delete", shown: subagent },
   );
 }
 
@@ -4917,10 +4919,10 @@ export async function listSubagentShares(name: string): Promise<SubagentShareEnt
   return data.data;
 }
 
-export async function addSubagentShare(name: string, userIdOrEmail: string): Promise<SubagentShareEntry> {
+export async function addSubagentShare(subagent: SubagentDef, userIdOrEmail: string): Promise<SubagentShareEntry> {
   const data = await request<{ success: boolean; data: SubagentShareEntry }>(
-    `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}/shares`,
-    { method: "POST", body: JSON.stringify({ userIdOrEmail, role: "EDITOR" }) },
+    `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(subagent.name)}/shares`,
+    { method: "POST", approves: "subagent-share", shown: subagent, body: JSON.stringify({ userIdOrEmail, role: "EDITOR" }) },
   );
   return data.data;
 }
@@ -7818,12 +7820,12 @@ export async function updateLoopCommand(id: string, body: LoopCommandBody): Prom
 }
 
 export async function publishLoopCommand(row: { id: string; name: string }, published: boolean): Promise<LoopCommandRow> {
-  const data = await request<{ success: boolean; data: LoopCommandRow }>(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(row.id)}/publish`, { method: "POST", shown: row, body: JSON.stringify({ published }) });
+  const data = await request<{ success: boolean; data: LoopCommandRow }>(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(row.id)}/publish`, { method: "POST", approves: published ? "loop-command-publish" : "loop-command-unpublish", shown: row, body: JSON.stringify({ published }) });
   return data.data;
 }
 
 export async function deleteLoopCommand(row: { id: string; name: string }): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(row.id)}`, { method: "DELETE", shown: row });
+  await request(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(row.id)}`, { method: "DELETE", approves: "loop-command-delete", shown: row });
 }
 
 export interface LoopCostRow {
