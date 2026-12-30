@@ -125,7 +125,7 @@ function Chips({ options, selected, onToggle }: { options: Array<{ id: string; l
   );
 }
 
-export function LoopCommandsPage() {
+export function LoopCommandsPage({ userId }: { userId: string }) {
   const navigate = useNavigate();
   const { show: showSnackbar } = useSnackbar();
   const [catalogue, setCatalogue] = useState<LoopTemplateCatalogue | null>(null);
@@ -207,7 +207,7 @@ export function LoopCommandsPage() {
 
   const remove = async (row: LoopCommandRow) => {
     try {
-      await deleteLoopCommand(row.id);
+      await deleteLoopCommand(row, userId);
       await load();
     } catch (err) {
       showSnackbar({ variant: "error", title: "Delete failed", description: err instanceof Error ? err.message : undefined });

@@ -32,6 +32,8 @@ import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { asyncHandler, ok, badRequest, unauthorized, notFound } from "../lib/http.js";
 import { guard } from "../acl/guard.js";
+import { isSelf, principalOf } from "../acl/principal.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import * as org from "../acl/policies/org.js";
 import * as designSystem from "../acl/policies/design-system.js";
 import * as conversation from "../acl/policies/conversation.js";
@@ -153,6 +155,7 @@ designSystemsRouter.delete("/:id", guard({ who: ["user"], params: { id: designSy
   const existing = await designSystemRepository.findById(req.params.id, caller.orgId);
   if (!existing) throw notFound("Design system not found");
 
+  if (!isSelf(principalOf(req), existing.createdBy)) await requireAdminPasskey(req, "design-system-delete", existing.id, "agent-admin");
   const removed = await designSystemRepository.remove(existing.id, caller.orgId);
   if (!removed) throw notFound("Design system not found");
 

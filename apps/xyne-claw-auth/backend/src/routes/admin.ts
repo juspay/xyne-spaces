@@ -651,6 +651,8 @@ router.post("/provider-credentials/:id/bind", guard(CREDENTIAL_AGENT), asyncHand
   if (!agent) throw notFound("Agent not found");
   if (agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
   const settings = { model: model?.trim() || null, reasoningEffort: reasoningEffort?.trim() || null };
+  // The approval names them as words of one line, "-" for none.
+  if ([settings.model, settings.reasoningEffort].some((v) => v && (v === "-" || /\s/.test(v)))) throw badRequest("model and reasoningEffort can't have spaces or be \"-\"");
   await requireAdminPasskey(req, "shared-key-bind", [shared.id, agentId, settings.model ?? "-", settings.reasoningEffort ?? "-"].join(" "), "agent-admin");
   await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, settings);
   await writeAuditLog({

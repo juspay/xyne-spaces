@@ -130,17 +130,26 @@ export async function removeClawAgentShare(
   );
 }
 
-/** Owner/admin only. The previous owner is kept on as an EDITOR. */
+/**
+ * Owner/admin only. The previous owner is kept on as an EDITOR. An agent admin moving another
+ * person's agent approves it with their passkey.
+ */
 export async function transferClawAgentOwnership(
   slug: string,
   requesterId: string,
-  newOwnerUserId: string,
+  newOwner: { userId: string; name: string },
 ): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/transfer-ownership`, {
-    method: 'POST',
-    userId: requesterId,
-    body: JSON.stringify({ newOwnerUserId }),
-  });
+  await clawAdminRequest(
+    requesterId,
+    {
+      role: 'agent-admin',
+      action: 'agent-transfer',
+      target: `${slug} ${newOwner.userId}`,
+      words: `make ${newOwner.name} the owner of the agent ${slug}`,
+    },
+    `/agents/${encodeURIComponent(slug)}/transfer-ownership`,
+    { method: 'POST', body: JSON.stringify({ newOwnerUserId: newOwner.userId }) },
+  );
 }
 
 export function getClawUser(id: string, requesterId: string): Promise<ClawUser> {
@@ -162,10 +171,23 @@ export function listOutgoingCloneRequests(userId: string): Promise<CloneRequestI
   return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/outgoing', { userId });
 }
 
-export function approveCloneRequest(requestId: string, userId: string): Promise<Agent | null> {
-  return clawApiRequest<Agent | null>(
-    `/agents/clone-requests/${encodeURIComponent(requestId)}/approve`,
-    { method: 'POST', userId },
+/** An agent admin approving a copy of another person's agent confirms it with their passkey. */
+export function approveCloneRequest(
+  asked: CloneRequestItem,
+  userId: string,
+): Promise<Agent | null> {
+  const slug = asked.agentSlug ?? '';
+  const who = asked.requesterEmail ?? asked.requesterName ?? asked.requesterId;
+  return clawAdminRequest<Agent | null>(
+    userId,
+    {
+      role: 'agent-admin',
+      action: 'clone-approve',
+      target: `${slug} ${asked.requesterId}`,
+      words: `give ${who} their own copy of the agent ${slug}`,
+    },
+    `/agents/clone-requests/${encodeURIComponent(asked.id)}/approve`,
+    { method: 'POST' },
   );
 }
 

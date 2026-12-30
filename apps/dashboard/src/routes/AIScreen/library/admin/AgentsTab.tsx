@@ -25,7 +25,8 @@ import {
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { listClawAuthAgents } from '@/services/claw/clawAuthAgentsService';
-import { deleteAgent, demoteAgent, promoteAgent } from '@/services/claw/clawAdminService';
+import { demoteAgent, promoteAgent } from '@/services/claw/clawAdminService';
+import { deleteClawAgent } from '@/services/claw/clawAuthAgentsService';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import type { SlackAgentStatus } from '@/services/claw/clawSlackTypes';
 import type { AdminOrgScope } from '@/services/claw/clawAdminTypes';
@@ -258,7 +259,7 @@ export function AgentsTab({
   });
 
   const remove = useMutation({
-    mutationFn: (slug: string) => deleteAgent(userId, slug),
+    mutationFn: (slug: string) => deleteClawAgent(slug, userId),
     onSuccess: () => {
       toast.success('Agent deleted');
       setDeleteTarget(null);

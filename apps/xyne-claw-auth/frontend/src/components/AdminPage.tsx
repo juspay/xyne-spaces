@@ -323,7 +323,7 @@ export function AdminPage({ userId }: Props) {
 
   const handleDelete = async (agent: AgentLight) => {
     if (!confirm(`Delete "${agent.name}"? This cannot be undone.`)) return;
-    try { await deleteAgent(agent.slug, userId); load(); } catch (err) { console.error("[admin] delete error:", err); }
+    try { await deleteAgent(agent.slug, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Delete failed"); }
   };
 
   const handleViewAgent = useCallback(async (slug: string) => {

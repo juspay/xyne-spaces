@@ -1,5 +1,5 @@
 import { clawApiRequest } from './clawRequest';
-import { sealedClawCreate, withSealedClawTexts } from './clawDevice';
+import { clawAdminRequest, sealedClawCreate, withSealedClawTexts } from './clawDevice';
 import type { SubagentDef, SubagentInputBody, SubagentShareEntry } from './clawSubagentsTypes';
 
 export const listClawSubagents = (userId: string): Promise<SubagentDef[]> =>
@@ -41,11 +41,19 @@ export const enableClawSubagent = (name: string, userId: string): Promise<Subage
     userId,
   });
 
+/** An agent admin turning off another person's approves it with their passkey. */
 export const disableClawSubagent = async (name: string, userId: string): Promise<void> => {
-  await clawApiRequest<unknown>(`/subagents/${encodeURIComponent(name)}`, {
-    method: 'DELETE',
+  await clawAdminRequest(
     userId,
-  });
+    {
+      role: 'agent-admin',
+      action: 'subagent-delete',
+      target: name,
+      words: `turn off the subagent ${name}`,
+    },
+    `/subagents/${encodeURIComponent(name)}`,
+    { method: 'DELETE' },
+  );
 };
 
 export const deleteClawSubagent = disableClawSubagent;

@@ -616,6 +616,7 @@ const passkeyNotice = (words: string): (() => void) => {
 /** Why the passkey didn't approve an admin's change: a reason clawErrorText puts in words, or words. */
 const notApprovedByPasskey = (err: unknown): unknown => {
   if (!(err instanceof HttpError)) return err;
+  if (err.status >= 500) return new Error("Couldn't reach Claw. Try again.");
   return ADMIN_ACTION_FAILURES[err.reason]
     ? new ClawApiError(403, err.reason)
     : new Error("Your passkey couldn't be used. Try again.");
@@ -667,16 +668,23 @@ export async function clawAdminRequest<T = unknown>(
   return send({ 'x-claw-admin-passkey': approval });
 }
 
-/** Put `targetUserId` on the org's list of admins, or take them off it, with the admin's passkey. */
+/** Put `target` (`name`: who, for the admin to read) on the org's list of admins, or take them off it, with the admin's passkey. */
 export async function changeClawOrgAdmin(
   orgId: string,
   change: 'add' | 'remove',
-  targetUserId: string,
+  target: { id: string; name: string },
 ): Promise<void> {
+  const done = passkeyNotice(
+    change === 'add'
+      ? `make ${target.name} an admin of the organization`
+      : `stop ${target.name} being an admin of the organization`,
+  );
   try {
-    await devices.changeOrgAdmin(passkeyUser(signedInPasskeyUser()), orgId, change, targetUserId);
+    await devices.changeOrgAdmin(passkeyUser(signedInPasskeyUser()), orgId, change, target.id);
   } catch (err) {
     throw notApprovedByPasskey(err);
+  } finally {
+    done();
   }
 }
 

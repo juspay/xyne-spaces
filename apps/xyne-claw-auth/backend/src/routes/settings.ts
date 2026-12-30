@@ -246,11 +246,7 @@ router.post("/provider-credentials/:provider/share", guard({ who: ["user"], chec
   }
 
   let sharedId = raw.sharedCredentialId;
-  if (sharedId) {
-    // Shared before, so nothing is copied; an agent admin adding others' agents confirms which.
-    const others = admin && (await sharesWithOthers(principalOf(req), user.orgId, targetAgentIds));
-    if (others) await requireAdminPasskey(req, "shared-key-share", shareTarget(`own ${provider}`, targetAgentIds), "agent-admin");
-  } else {
+  if (!sharedId) {
     if (!raw.encryptedKey) {
       throw badRequest(`Your ${provider} credential has no key material — reconnect it first`);
     }
@@ -291,6 +287,11 @@ router.post("/provider-credentials/:provider/share", guard({ who: ["user"], chec
       description: `Promoted personal ${provider} credential to shared "${name?.trim() || `${provider} (shared)`}"`,
     });
   }
+
+  // The copy above was approved for the key alone. An agent admin adding other people's agents
+  // confirms which; the page then sends this again, with the key shared.
+  const others = admin && (await sharesWithOthers(principalOf(req), user.orgId, targetAgentIds));
+  if (others) await requireAdminPasskey(req, "shared-key-share", shareTarget(`own ${provider}`, targetAgentIds), "agent-admin");
 
   // Scope check depends on the SHARED credential (may be a reused one),
   // not the requester's org.

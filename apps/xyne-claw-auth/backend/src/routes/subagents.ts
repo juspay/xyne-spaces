@@ -27,7 +27,8 @@ import {
 } from "../repositories/index.js";
 import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
 import { guard } from "../acl/guard.js";
-import { isPersonInOrg, principalOf } from "../acl/principal.js";
+import { isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import * as org from "../acl/policies/org.js";
 import * as subagent from "../acl/policies/subagent.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
@@ -650,6 +651,11 @@ router.delete("/:name", guard({ who: ["user"], params: { name: subagent.edit } }
     log.warn(`[subagents/delete] subagent org-scoped miss name=${name} orgId=${getOrgId(req) ?? "none"} userId=${requesterId}`);
     throw notFound("subagent not found");
   }
+  // An agent admin's change to another person's subagent; its creator and editors aren't asked.
+  const p = principalOf(req);
+  const shares = await subagentShareRepository.listBySubagent(existing.id);
+  const mine = isSelf(p, existing.createdByUserId) || shares.some((s) => s.role === "EDITOR" && isSelf(p, s.userId));
+  if (!mine) await requireAdminPasskey(req, "subagent-delete", name, "agent-admin");
   await subagentDefinitionRepository.disable(name, existing.orgId);
   ok(res);
 }));

@@ -166,7 +166,7 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
       if (transferring) return;
       setTransferring(true);
       try {
-        await transferAgentOwnership(agent.slug, userId, target.userId);
+        await transferAgentOwnership(agent.slug, userId, { userId: target.userId, email: target.user.email });
         showSnackbar({
           variant: "success",
           title: `${target.user.name} is now the owner`,

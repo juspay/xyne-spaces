@@ -275,7 +275,7 @@ function ShareToAgentsDialog({
     try {
       const { results } = await shareMyProviderCredential(userId, provider, {
         name: name.trim() || undefined,
-        agentIds: [...selected],
+        agents: (agents ?? []).filter((a) => selected.has(a.id)),
       });
       const ok = results.filter((r) => r.ok).length;
       const failed = results.filter((r) => !r.ok);

@@ -256,6 +256,8 @@ router.post("/users/list", guard({ who: ["user"], check: org.admin }), pausedFor
 
     const actorUserId = getRequesterId(req);
     const results = await mapWithConcurrency(userIds, LIST_CONCURRENCY, async (userId) => {
+      // On already, and nothing else asked for.
+      if (change === "enable" && !backfill && users.some((u) => u.id === userId && u.digitalTwinEnabled)) return { id: userId, ok: true };
       try {
         if (change === "enable") await adminEnableDigitalTwin({ userId, backfill: backfill ?? null });
         else if (change === "disable") await adminDisableDigitalTwin(userId);

@@ -47,7 +47,7 @@ const m = vi.hoisted(() => {
         return { count: 1, ...state.rows[name] };
       },
     });
-  const tables = () => new Proxy({} as Row, { get: (_t, name) => (name === "then" ? undefined : name === "$transaction" ? async (all: unknown[]) => Promise.all(all) : table(String(name))) });
+  const tables = (): Row => new Proxy({} as Row, { get: (_t, name) => (name === "then" ? undefined : name === "$transaction" ? async (all: unknown[] | ((tx: unknown) => unknown)) => (typeof all === "function" ? all(tables()) : Promise.all(all)) : table(String(name))) });
   const write = (name: string, result: unknown = {}) => async (arg?: unknown) => { failing(JSON.stringify(arg)); state.writes.push(name); return result; };
   return { stub, state, table, tables, write };
 });
@@ -55,7 +55,7 @@ const { state } = m;
 
 vi.mock("../db.js", () => ({ prisma: m.tables() }));
 vi.mock("../repositories/index.js", () => m.stub(Object.fromEntries(
-  ["agentRepository", "agentRequestRepository", "skillRepository", "userRoleRepository", "sharedProviderCredentialRepository", "agentProviderCredentialsRepository"].map((name) => [name, m.table(name)]),
+  ["agentRepository", "agentRequestRepository", "skillRepository", "userRoleRepository", "sharedProviderCredentialRepository", "agentProviderCredentialsRepository", "subagentDefinitionRepository", "subagentShareRepository", "designSystemRepository"].map((name) => [name, m.table(name)]),
 )));
 vi.mock("../repositories/localHarnessRepository.js", () => m.stub({ localHarnessRepository: m.table("localHarnessRepository") }));
 vi.mock("../middleware/agent-acl.js", () => m.stub({
@@ -107,7 +107,7 @@ vi.mock("../mcp/connector-definitions.js", () => m.stub());
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: async (row: { targetId: string }) => void state.audited.push(row.targetId) }));
 vi.mock("../acl/guard.js", () => m.stub());
 vi.mock("../acl/principal.js", async (original) => ({ ...(await original<object>()), principalOf: () => ({ kind: "user", userId: "admin-1", ids: ["admin-1"], orgId: "org-1" }) }));
-vi.mock("../logger.js", () => ({ createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }));
+vi.mock("../logger.js", () => ({ createTraceId: () => "trace-1", createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }));
 for (const path of [
   "../config.js", "../crypto.js", "../redis.js", "../tool-sync.js", "../validation.js", "./texts.js", "./tools.js", "../mcp/runner.js",
   "../lib/mcp-restart-signal.js", "../lib/admin-org-scope.js", "../lib/model-credential-flows.js",
@@ -129,6 +129,10 @@ const { skillsRouter } = await import("./skills.js");
 const { serversRouter } = await import("./servers.js");
 const { dailyBriefRouter } = await import("./daily-brief.js");
 const { localHarnessRouter } = await import("./local-harness.js");
+const { default: subagentsRouter } = await import("./subagents.js");
+const { default: loopCommandsRouter } = await import("./loop-commands.js");
+const { designSystemsRouter } = await import("./design-systems.js");
+const { resolveCloneRequest } = await import("./agents.js");
 const { settingsRouter } = await import("./settings.js");
 const { errorMiddleware } = await import("../lib/http.js");
 
@@ -166,6 +170,9 @@ type Case = [name: string, router: unknown, route: string, sent: Sent, approval:
 const org = (action: string, target: string): Approval => ({ action, target });
 const agentAdmin = (action: string, target: string): Approval => ({ action, target, role: "agent-admin" });
 
+const THEIRS = { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", ownerUserId: "user-2" };
+const CLONE = { id: "req-1", orgId: "org-1", status: "pending", requestType: "clone", agentId: "agent-1", requesterId: "user-3", count: 1 };
+
 const CASES: Case[] = [
   ["add a member", organizationsRouter, "POST /:id/members", { params: person, body: { userIdOrEmail: "two@example.com" } }, org("org-member-add", "two@example.com MEMBER"), { orgMember: { leftAt: new Date() } }],
   ["change an admin to owner", organizationsRouter, "PATCH /:id/members/:userId", { params: person, body: { role: "OWNER" } }, org("org-member-role", "user-2 OWNER"), { orgMember: { role: "ADMIN", leftAt: null } }],
@@ -198,6 +205,12 @@ const CASES: Case[] = [
   ["update a skill everyone uses", skillsRouter, "POST /skill-update-requests/:requestId/approve", { params: { requestId: "req-1" }, body: { deviceSignature: "sig" } }, agentAdmin("skill-update-approve", "report t_0123456789abcdef01234567@9"), { agentRequestRepository: PROPOSED, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "global" } }],
   ["delete another person's connector", serversRouter, "DELETE /:id", { params: { id: "server-1" } }, org("mcp-connector-delete", "acme"), { mcpServer: { id: "server-1", type: "acme", custom: { orgId: "org-1", ownerUserId: "user-2" } } }],
   ["choose the daily brief's agent", dailyBriefRouter, "PUT /settings", { body: { agentSlug: "helper" } }, agentAdmin("daily-brief-agent", "helper"), { agent: { slug: "helper", enabled: true } }],
+  ["hand another person's agent to someone", agentsRouter, "POST /:slug/transfer-ownership", { params: { slug: "helper" }, body: { newOwnerUserId: "user-3" } }, agentAdmin("agent-transfer", "helper user-3"), { agentRepository: THEIRS }],
+  ["approve a copy of another person's agent", agentsRouter, "POST /clone-requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("clone-approve", "helper user-3"), { agentRequestRepository: CLONE, agentRepository: THEIRS }],
+  ["use another person's shared key for one's own agent", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"] } }, org("shared-key-share", `helper codex 1 ${sha256("agent-2")}`), { agentRepository: THEIRS, agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "admin-1" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "admin-1" } }],
+  ["delete another person's subagent", subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, agentAdmin("subagent-delete", "digger"), { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "user-2" } }],
+  ["delete another person's loop command", loopCommandsRouter, "DELETE /:id", { params: { id: "loop-1" } }, agentAdmin("loop-command-delete", "tidy"), { loopCommandDefinition: { id: "loop-1", name: "tidy", createdByUserId: "user-2" } }],
+  ["delete another person's design system", designSystemsRouter, "DELETE /:id", { params: { id: "ds-1" } }, agentAdmin("design-system-delete", "ds-1"), { designSystemRepository: { id: "ds-1", name: "Brand", createdBy: "user-2" } }],
   ["change the local harness mode", localHarnessRouter, "PUT /workspace-settings", { body: { mode: "all" } }, org("local-harness-mode", "all")],
 ];
 
@@ -230,7 +243,7 @@ describe("a change to several people", () => {
     return call(organizationsRouter, members.route, { params: members.params, body: { people, role }, query }, approval);
   };
   const twins = (change: string, userIds: unknown, approval?: Approval, extra: Row = {}) => {
-    state.rows = { users: [{ id: "user-2", name: "Two", digitalTwinEnabled: true }, { id: "user-3", name: "Three", digitalTwinEnabled: change !== "backfill" || !extra["off"] }] as unknown as Row };
+    state.rows = { users: [{ id: "user-2", name: "Two", digitalTwinEnabled: change !== "enable" }, { id: "user-3", name: "Three", digitalTwinEnabled: change !== "enable" && !extra["off"] }] as unknown as Row };
     return call(adminDigitalTwinRouter, "POST /users/list", { body: { change, userIds, ...extra } }, approval);
   };
   const dates = `${window.from} ${window.to}`;
@@ -286,6 +299,68 @@ describe("a change to several people", () => {
   });
 });
 
+describe("what an approval isn't asked for, or doesn't cover", () => {
+  it("copying a key approves the copy alone: other people's agents are confirmed before they get it", async () => {
+    const sent = { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"], sharedId: "key-1", approval: {} } };
+    const own = { ...THEIRS, ownerUserId: "admin-1" };
+    const key = { encryptedKey: "k", sharedCredentialId: null };
+    const common = { agentRepository: own, user: { orgId: "org-1" }, sharedProviderCredentialRepository: SHARED_KEY, agentProviderCredentials: key, userProviderCredentials: key };
+    const bound = () => state.writes.filter((w) => w === "agentProviderCredentialsRepository.bindShared").length;
+    for (const [router, route, from, approval] of [
+      [agentsRouter, "POST /:slug/provider-credentials/:provider/share", 1, org("shared-key-share", `helper codex 1 ${sha256("agent-2")}`)],
+      [settingsRouter, "POST /provider-credentials/:provider/share", 0, agentAdmin("shared-key-share", `own codex 1 ${sha256("agent-2")}`)],
+    ] as const) {
+      state.writes = [];
+      state.rows = { ...common, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", slug: "two", orgId: "org-1", ownerUserId: "user-2" } };
+      expect(await call(router, route, sent)).toMatchObject({ status: 403, body: { error: "admin-passkey-required" } });
+      expect(bound()).toBe(from); // only the agent the key came from
+      expect((await call(router, route, sent, approval)).status).toBe(200);
+      expect(bound()).toBe(2 * from + 1);
+      // One's own agents need no more than the copy's approval.
+      state.asked = [];
+      state.rows = { ...common, agents: { ownerUserId: "admin-1" }, agent: { id: "agent-2", slug: "two", orgId: "org-1", ownerUserId: "admin-1" } };
+      expect((await call(router, route, sent)).status).toBe(200);
+      expect(state.asked).toEqual([]);
+    }
+  });
+
+  it("a card in Spaces lets only the owner approve a copy", async () => {
+    state.rows = { agentRequestRepository: CLONE, agentRepository: THEIRS };
+    expect(await resolveCloneRequest("req-1", "admin-1", "approve")).toMatchObject({ ok: false, code: 403 });
+    expect(state.writes).toEqual([]);
+    expect(await resolveCloneRequest("req-1", "user-2", "approve")).toMatchObject({ ok: true, status: "approved" });
+  });
+
+  it("a proposed skill text isn't approved here", async () => {
+    state.rows = { agentRequestRepository: { id: "req-1", status: "pending", requestType: "skill_update", targetType: "skill", skillId: "skill-1" }, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report" } };
+    expect((await call(agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } })).status).toBe(400);
+    expect(state.writes).toEqual([]);
+  });
+
+  it("someone on the org's list of admins isn't added as a plain member", async () => {
+    state.listed = new Set(["user-3"]);
+    state.rows = { orgMember: { leftAt: new Date() } };
+    expect(await call(organizationsRouter, "POST /:id/members", { params: person, body: { userIdOrEmail: "user-3" } })).toMatchObject({ status: 409, body: { error: "Already approved as an admin. Add them as an admin." } });
+    expect((await call(organizationsRouter, "POST /:id/members/list", { params: person, body: { people: ["user-2", "user-3"] } })).status).toBe(409);
+    expect(state.asked).toEqual([]);
+    expect(state.writes).toEqual([]);
+  });
+
+  it("turning on twins that are on already changes nothing", async () => {
+    state.rows = { users: [{ id: "user-2", digitalTwinEnabled: true }, { id: "user-3", digitalTwinEnabled: false }] as unknown as Row };
+    const target = `2 ${sha256("user-2\nuser-3")}`;
+    expect((await call(adminDigitalTwinRouter, "POST /users/list", { body: { change: "enable", userIds: ["user-2", "user-3"] } }, org("digital-twin-enable-list", target))).status).toBe(200);
+    expect(state.audited).toEqual(["user-3"]);
+  });
+
+  it("a model or effort that isn't one word can't be bound", async () => {
+    state.rows = { sharedProviderCredentialRepository: SHARED_KEY, agent: { id: "agent-2", orgId: "org-1" } };
+    for (const body of [{ model: "a b" }, { model: "-" }, { reasoningEffort: "-" }]) {
+      expect((await call(adminRouter, "POST /provider-credentials/:id/bind", { params: { id: "key-1" }, body: { agentId: "agent-2", ...body } })).status).toBe(400);
+    }
+  });
+});
+
 describe("what needs no passkey here", () => {
   const free = async (router: unknown, route: string, sent: Sent, rows: Record<string, Row>) => {
     state.rows = rows;
@@ -324,6 +399,15 @@ describe("what needs no passkey here", () => {
     await free(skillsRouter, "DELETE /:slug", { params: { slug: "report" } }, { skillRepository: { id: "skill-1", slug: "report", ...mine } });
     await free(serversRouter, "POST /", { body: CONNECTOR }, { mcpServer: { id: "server-1", type: "acme", custom: { ...mine, updatedAt: new Date() } } });
     await free(settingsRouter, "POST /provider-credentials/:provider/share", { params: { provider: "codex" }, body: { agentIds: ["agent-2"] } }, { user: { orgId: "org-1" }, userProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: mine, agent: { id: "agent-2", slug: "two", ...mine } });
+  });
+
+  it("the owner handing over their agent, approving a copy, deleting what they made", async () => {
+    const own = { ...THEIRS, ownerUserId: "admin-1" };
+    await free(agentsRouter, "POST /:slug/transfer-ownership", { params: { slug: "helper" }, body: { newOwnerUserId: "user-3" } }, { agentRepository: own });
+    await free(agentsRouter, "POST /clone-requests/:requestId/approve", { params: { requestId: "req-1" } }, { agentRequestRepository: CLONE, agentRepository: own });
+    await free(subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "admin-1" } });
+    await free(loopCommandsRouter, "DELETE /:id", { params: { id: "loop-1" } }, { loopCommandDefinition: { id: "loop-1", name: "tidy", createdByUserId: "admin-1" } });
+    await free(designSystemsRouter, "DELETE /:id", { params: { id: "ds-1" } }, { designSystemRepository: { id: "ds-1", name: "Brand", createdBy: "admin-1" } });
   });
 
   it("the owner deleting their own connector, though they are an admin", async () => {

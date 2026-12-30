@@ -146,19 +146,17 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
   const moderate = async (action: ModerationAction): Promise<void> => {
     if (!agent || !userId || moderating) return;
     setModerating(action);
-    const previous = agent;
     const scope = action === 'promote' ? 'global' : 'personal';
-    queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, scope });
     try {
       if (action === 'promote') await promoteAgent(userId, agent.slug);
       else await demoteAgent(userId, agent.slug);
+      queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, scope });
       refreshLists();
       void queryClient.invalidateQueries({ queryKey: clawAgentDetailKey(agent.slug) });
       toast.success(
         `${agent.name} ${action === 'promote' ? 'promoted to global' : 'demoted to personal'}`,
       );
     } catch (err) {
-      queryClient.setQueryData(clawAgentDetailKey(agent.slug), previous);
       toast.error(clawErrorText(err, action === 'promote' ? 'Promote failed' : 'Demote failed'));
     } finally {
       setModerating(null);

@@ -38,6 +38,9 @@ const { ClawApiError, clawErrorText, isPasskeyCancelled } = await import('../cla
 const { approveAgentRequest, promoteAgent } = await import('../clawAdminService');
 const { addClawOrganizationMembers, updateClawOrganizationMemberRole } =
   await import('../clawOrgService');
+const { approveCloneRequest, deleteClawAgent, transferClawAgentOwnership } =
+  await import('../clawAuthAgentsService');
+const { disableClawSubagent } = await import('../clawSubagentsService');
 
 const needsPasskey = (): Error => new ClawApiError(403, 'admin-passkey-required');
 const member = (role: OrgMemberRow['role']): OrgMemberRow => ({
@@ -184,10 +187,59 @@ it('does not call an outage a missing permission', async () => {
   mocks.request.mockRejectedValueOnce(needsPasskey());
   mocks.agentAdminPasskey.mockRejectedValue(new HttpError(502, 'Device service unavailable'));
   const failed = await promoteAgent('admin-1', 'helper').catch((err: unknown) => err);
-  expect(clawErrorText(failed, 'Failed')).toBe("Your passkey couldn't be used. Try again.");
+  expect(clawErrorText(failed, 'Failed')).toBe("Couldn't reach Claw. Try again.");
 });
 
 it('says in words that a change needs the passkey, on a page that never asked for it', () => {
   expect(clawErrorText(needsPasskey(), 'Failed')).toContain('needs your passkey');
   expect(clawErrorText(new ClawApiError(403, 'Forbidden'), 'Failed')).toContain('permission');
+});
+
+it("stops when claw-auth names other people than the page's", async () => {
+  mocks.request.mockResolvedValue({ userId: 'user-9', userIds: ['user-3', 'user-9'] });
+  for (const people of [PEOPLE, PEOPLE.slice(0, 1)]) {
+    await expect(addClawOrganizationMembers('org-1', people, 'ADMIN', 'admin-1')).rejects.toThrow(
+      'Reload it and try again.',
+    );
+  }
+  expect(mocks.addOrgAdmins).not.toHaveBeenCalled();
+  expect(mocks.changeOrgAdmin).not.toHaveBeenCalled();
+});
+
+it.each<[string, () => Promise<unknown>, string, string]>([
+  [
+    'to hand an agent over',
+    () => transferClawAgentOwnership('helper', 'admin-1', { userId: 'user-2', name: 'Two' }),
+    'agent-transfer',
+    'helper user-2',
+  ],
+  [
+    'to approve a copy',
+    () =>
+      approveCloneRequest(
+        {
+          id: 'req-1',
+          agentSlug: 'helper',
+          requesterId: 'user-2',
+          requestType: 'clone',
+          status: 'pending',
+          createdAt: '',
+        },
+        'admin-1',
+      ),
+    'clone-approve',
+    'helper user-2',
+  ],
+  ['to delete an agent', () => deleteClawAgent('helper', 'admin-1'), 'agent-delete', 'helper'],
+  [
+    'to turn off a subagent',
+    () => disableClawSubagent('digger', 'admin-1'),
+    'subagent-delete',
+    'digger',
+  ],
+])("asks %s that is another person's", async (_name, change, action, target) => {
+  mocks.request.mockRejectedValueOnce(needsPasskey()).mockResolvedValue(null);
+  await change();
+  expect(mocks.agentAdminPasskey).toHaveBeenCalledWith(expect.anything(), 'org-1', action, target);
+  expect(mocks.request).toHaveBeenCalledTimes(2);
 });
