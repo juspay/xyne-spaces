@@ -5,6 +5,7 @@ interface OpenCall {
   openId: string | null;
   /** What a link to a call takes. */
   linkTo: (callId: string) => Pick<LinkProps, 'to' | 'replace' | 'state'>;
+  open: (callId: string) => void;
   close: () => void;
 }
 
@@ -28,13 +29,19 @@ export function useOpenCall(): OpenCall {
     return `?${next.toString()}`;
   };
 
+  const linkTo: OpenCall['linkTo'] = callId => ({
+    to: searchWith(callId),
+    replace: openId !== null,
+    state: { fromList },
+  });
+
   return {
     openId,
-    linkTo: callId => ({
-      to: searchWith(callId),
-      replace: openId !== null,
-      state: { fromList },
-    }),
+    linkTo,
+    open: (callId): void => {
+      const { to, ...options } = linkTo(callId);
+      void navigate(to, options);
+    },
     close: (): void => {
       if (fromList) void navigate(-1);
       else void navigate(searchWith(null), { replace: true });

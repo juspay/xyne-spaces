@@ -3,7 +3,7 @@ import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ChevronRight } from '@xyne/icons';
 import { Button, buttonVariants } from '@/components/ui/Button';
-import { Field } from '@/components/ui/Field/Field';
+import { FieldLabel } from '@/components/ui/Field/Field';
 import {
   Select,
   SelectContent,
@@ -23,45 +23,40 @@ import {
   type AuditDesk,
 } from '@/services/clients/callAuditApi';
 import { cn } from '@/utils/classNames';
-import { formatDate, formatTimeAmPm } from '@/utils/dateUtils';
 import { getUserDisplayName } from '@/utils/userDisplayName';
-import { auditFindings, auditResultPath } from './auditResults.utils';
+import { auditFindings, auditResultPath, whenText } from './auditResults.utils';
 import { CALL_AUDIT_TRACK, POLL_MS, pluralize, ROOM_FOR_PHONE_NAV } from './callAudit.utils';
 import { CallAuditHeader } from './CallAuditHeader';
 import { FindingText } from './FindingText';
 import { LoadError } from './LoadError';
 
-const AuditRow = ({ audit, runBy }: { audit: Audit; runBy: string }): ReactElement => {
-  const createdAt = new Date(audit.createdAt);
-  return (
-    <li className='transition-colors'>
-      <Link
-        to={auditResultPath(audit.id)}
-        className='flex items-center gap-3 px-4 py-3'
-        data-track-category={CALL_AUDIT_TRACK}
-        data-track-name='Open_Audit'
-      >
-        <span className='flex min-w-0 flex-1 flex-col gap-1.5'>
-          <span className='flex flex-col gap-0.5'>
-            <span className='truncate text-sm font-medium text-foreground'>
-              {audit.ruleBookNames.join(', ')}
-            </span>
-            <span className='text-sm text-muted-foreground'>
-              {pluralize(audit.callCount, 'call')}, {formatDate(createdAt)},{' '}
-              {formatTimeAmPm(createdAt)}, by {runBy}
-            </span>
-          </span>
-          <span className='flex flex-wrap gap-x-4 gap-y-1'>
-            {auditFindings(audit).map(finding => (
-              <FindingText key={finding.tone} finding={finding} />
-            ))}
-          </span>
+const AuditRow = ({ audit, runBy }: { audit: Audit; runBy: string }): ReactElement => (
+  <li className='transition-colors'>
+    <Link
+      to={auditResultPath(audit.id)}
+      className='grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 px-4 py-3 text-sm text-muted-foreground md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_170px_auto]'
+      data-track-category={CALL_AUDIT_TRACK}
+      data-track-name='Open_Audit'
+    >
+      <span className='flex min-w-0 flex-col gap-0.5'>
+        <span className='truncate font-medium text-foreground'>
+          {audit.ruleBookNames.join(', ')}
         </span>
-        <ChevronRight className='size-4 shrink-0 text-muted-foreground' aria-hidden />
-      </Link>
-    </li>
-  );
-};
+        <span>{pluralize(audit.callCount, 'call')}</span>
+      </span>
+      <span className='flex flex-col gap-0.5 max-md:order-last max-md:col-span-2'>
+        {auditFindings(audit).map(finding => (
+          <FindingText key={finding.tone} finding={finding} />
+        ))}
+      </span>
+      <span className='flex flex-col gap-0.5 max-md:order-last max-md:col-span-2'>
+        <span className='tabular-nums'>{whenText(audit.createdAt)}</span>
+        <span className='truncate'>by {runBy}</span>
+      </span>
+      <ChevronRight className='size-4 shrink-0 self-center' aria-hidden />
+    </Link>
+  </li>
+);
 
 /** The choice beside the desks: the audits of the user's own uploads. In the URL it is `source`, as in the form. */
 const UPLOADS = 'uploads';
@@ -197,11 +192,14 @@ export default function DeskAudits(): ReactElement {
         )}
       >
         <CallAuditHeader active='results' />
-        <Field label='Audits of' htmlFor='call-audit-results-desk' className='gap-1.5'>
+        <div className='flex min-w-0 items-center gap-2.5'>
+          <FieldLabel htmlFor='call-audit-results-desk' className='shrink-0'>
+            Audits of
+          </FieldLabel>
           <Select value={deskId ?? UPLOADS} onValueChange={pick}>
             <SelectTrigger
               id='call-audit-results-desk'
-              className='w-full md:w-[calc(50%-0.5rem)] [&>span]:truncate'
+              className='w-64 min-w-0 max-md:grow [&>span]:truncate'
               data-track-category={CALL_AUDIT_TRACK}
               data-track-name='Open_Result_Desks'
             >
@@ -217,7 +215,7 @@ export default function DeskAudits(): ReactElement {
               <SelectItem value={UPLOADS}>Uploaded recordings</SelectItem>
             </SelectContent>
           </Select>
-        </Field>
+        </div>
         {isRefetchError && audits.length > 0 && (
           <LoadError what='latest results' onRetry={() => void refetch()} />
         )}

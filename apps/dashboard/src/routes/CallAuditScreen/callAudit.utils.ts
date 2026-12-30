@@ -6,6 +6,9 @@ export const CALL_AUDIT_TRACK = 'Call_Audit';
  */
 export const ROOM_FOR_PHONE_NAV = 'max-[699px]:pb-[calc(85px+env(safe-area-inset-bottom))]';
 
+/** The column in the middle that a page's content keeps to. */
+export const PAGE_COLUMN = 'mx-auto flex w-full max-w-[800px] flex-col px-4 md:px-6';
+
 /** How often results are read again while calls are being checked. */
 export const POLL_MS = 4_000;
 

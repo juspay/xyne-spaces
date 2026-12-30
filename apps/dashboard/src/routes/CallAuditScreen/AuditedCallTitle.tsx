@@ -1,52 +1,34 @@
 import type { ReactElement } from 'react';
-import { UNMATCHED_AGENT } from '@xyne/shared';
 import { FileMusicNote } from '@xyne/icons';
 import type { AuditedCall } from '@/services/clients/callAuditApi';
-import { formatDate, formatTimeAmPm } from '@/utils/dateUtils';
 import { AgentAvatar } from './AgentPicker';
-import { useAgentName } from './useAgentName';
+import { whenText } from './auditResults.utils';
+import { useCallAgentName } from './useAgentName';
 
 /** Whose call it was, with whom and when. For an uploaded recording: its file, and when it was uploaded. */
 export const AuditedCallTitle = ({
   call: { call, recording },
 }: {
   call: Pick<AuditedCall, 'call' | 'recording'>;
-}): ReactElement => {
-  const agentName = useAgentName();
+}): ReactElement | null => {
+  const agentName = useCallAgentName();
+  if (!call && !recording) return null;
 
-  if (recording) {
-    const uploadedAt = new Date(recording.createdAt);
-    return (
-      <span className='flex min-w-0 items-center gap-2.5'>
-        <FileMusicNote className='size-5 shrink-0 text-muted-foreground' aria-hidden />
-        <span className='flex min-w-0 flex-col text-sm'>
-          <span className='truncate font-medium text-foreground'>{recording.fileName}</span>
-          <span className='truncate text-muted-foreground'>
-            Uploaded {formatDate(uploadedAt)}, {formatTimeAmPm(uploadedAt)}
-          </span>
-        </span>
-      </span>
-    );
-  }
-  if (!call) {
-    return <span className='text-sm text-muted-foreground'>A call that has left this desk</span>;
-  }
-
-  const startedAt = new Date(call.startedAt);
-  // All there is to tell unmatched agents apart.
-  const providerAgent = call.agentId === UNMATCHED_AGENT ? call.providerAgent : null;
   return (
-    <span className='flex min-w-0 items-center gap-2.5'>
-      <AgentAvatar agentId={call.agentId} />
-      <span className='flex min-w-0 flex-col text-sm'>
-        <span className='truncate font-medium text-foreground'>
-          {[agentName(call.agentId), providerAgent].filter(Boolean).join(' ')}
-        </span>
-        <span className='truncate tabular-nums text-muted-foreground'>
-          {call.customerNumber ?? 'Unknown number'}, {formatDate(startedAt)},{' '}
-          {formatTimeAmPm(startedAt)}
-        </span>
-      </span>
-    </span>
+    <div className='flex min-w-0 flex-col gap-0.5'>
+      <h2 className='flex min-w-0 items-center gap-2 text-base font-semibold text-foreground'>
+        {call ? (
+          <AgentAvatar agentId={call.agentId} />
+        ) : (
+          <FileMusicNote className='size-5 shrink-0 text-muted-foreground' aria-hidden />
+        )}
+        <span className='truncate'>{call ? agentName(call) : recording?.fileName}</span>
+      </h2>
+      <p className='text-sm tabular-nums text-muted-foreground'>
+        {call
+          ? `${call.customerNumber ?? 'Unknown number'} · ${whenText(call.startedAt)}`
+          : recording && `Uploaded ${whenText(recording.createdAt)}`}
+      </p>
+    </div>
   );
 };

@@ -11,19 +11,22 @@ const ICONS: Record<Tone, { Icon: typeof Spinner; className: string }> = {
   failed: { Icon: MinusCircle, className: 'text-status-pending' },
 };
 
-/** A finding with its icon. The words say it all: the colour is only on the icon. */
-export const FindingText = ({
-  finding: { tone, text },
+/** The icon of a finding. It never stands alone: words beside it say the same. */
+export const FindingIcon = ({
+  tone,
   className,
 }: {
-  finding: Finding;
+  tone: Tone;
   className?: string;
 }): ReactElement => {
   const { Icon, className: iconClassName } = ICONS[tone];
-  return (
-    <span className={cn('flex min-w-0 items-start gap-1.5 text-sm text-foreground', className)}>
-      <Icon className={cn('mt-0.5 size-4 shrink-0', iconClassName)} aria-hidden />
-      <span className='min-w-0'>{text}</span>
-    </span>
-  );
+  return <Icon className={cn('size-4 shrink-0', iconClassName, className)} aria-hidden />;
 };
+
+/** A finding with its icon. The words say it all: the colour is only on the icon. */
+export const FindingText = ({ finding: { tone, text } }: { finding: Finding }): ReactElement => (
+  <span className='flex min-w-0 items-start gap-1.5 text-sm text-foreground'>
+    <FindingIcon tone={tone} className='mt-0.5' />
+    <span className='min-w-0'>{text}</span>
+  </span>
+);
