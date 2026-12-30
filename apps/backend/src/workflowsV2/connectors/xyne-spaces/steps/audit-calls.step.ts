@@ -29,7 +29,7 @@ const AuditCallsConfigSchema = z.object({
 type AuditCallsConfig = z.infer<typeof AuditCallsConfigSchema>;
 
 // The rules' texts and the quotes are stored sealed, so they stay out of the output: a page reads them by
-// `auditId`. Of the rules only the broken ones, as a run can have 100 calls.
+// `auditId`. Of the rules only the broken ones, as a run can have 1,000 calls.
 const AuditCallsOutputSchema = z.object({
   doneCount: z.number().describe('Calls that were checked'),
   failedCount: z.number().describe('Calls that could not be checked'),

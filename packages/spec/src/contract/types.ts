@@ -17,7 +17,7 @@ export const CALL_AUDIT_LIMITS = {
 /** Limits of one audit run on a desk's calls. */
 export const CALL_AUDIT_RUN_LIMITS = {
   /** Calls in one run. */
-  calls: 100,
+  calls: 1000,
   /** The furthest back "the last N days" goes. */
   days: 90,
 } as const;
