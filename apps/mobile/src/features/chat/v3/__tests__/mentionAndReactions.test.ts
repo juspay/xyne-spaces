@@ -121,7 +121,8 @@ describe('buildRows mention names', (): void => {
       screenId: 's1',
       components: [{ type: 'text', props: { content } }],
     });
-    const html = `<div data-flow-json='${card.replace(/</g, '&lt;').replace(/>/g, '&gt;')}'></div>`;
+    const attribute = card.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&#39;');
+    const html = `<div data-flow-json='${attribute}'></div>`;
     const { body } = message(buildRows([base({ markdown: '', html })], ctx));
     assert.equal(body.markdown, `hi ${named} and ${named}`);
   });
