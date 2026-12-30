@@ -724,8 +724,13 @@ router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: att
     // native rendering.
     // `allow-same-origin` (WITHOUT allow-scripts) keeps the document readable
     // for the in-page themed preview; script execution stays fully blocked.
+    // It also loads nothing from another site: a remote image's address could carry
+    // what the agent read to that host as soon as the file is shown.
     if (/html|svg|xml/i.test(att.mimeType)) {
-      res.setHeader("Content-Security-Policy", "sandbox allow-same-origin");
+      res.setHeader(
+        "Content-Security-Policy",
+        "sandbox allow-same-origin; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'",
+      );
     }
 
     const stream = gcsService.createReadStream(att.url);

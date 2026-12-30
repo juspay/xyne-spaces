@@ -169,6 +169,9 @@ const CSS = `
   }
 `;
 
+/** What a report may load, wherever the file is opened: its own styles and embedded images. */
+const REPORT_CONTENT_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+
 /** Build a complete `<!DOCTYPE html>...</html>` string. */
 export function buildHtmlDocument(input: HtmlTemplateInput): string {
   const chrome = input.chrome !== false;
@@ -179,6 +182,7 @@ export function buildHtmlDocument(input: HtmlTemplateInput): string {
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="${REPORT_CONTENT_POLICY}" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(input.title)}</title>
   <style>${CSS}</style>${input.themeCss ? `\n  <style>${input.themeCss}</style>` : ""}
@@ -228,8 +232,24 @@ export function sanitizeHtmlBody(html: string): string {
       th: ["colspan", "rowspan", "scope"],
     },
     allowedSchemes: ["http", "https", "mailto"],
-    allowedSchemesByTag: { img: ["http", "https", "data"] },
+    // Embedded images only. A remote one is fetched the moment the report is shown, wherever it is
+    // opened, and its address can carry what the agent read: it becomes a link instead. A member's
+    // picture keeps its path alone, which the app that shows the report resolves on its own origin.
+    allowedSchemesByTag: { img: ["data"] },
     allowProtocolRelative: false,
+    transformTags: {
+      img: (tagName, attribs) => {
+        const src = (attribs.src ?? "").trim();
+        if (!/^https?:\/\//i.test(src)) return { tagName, attribs };
+        const picture = /^https?:\/\/[^/?#]+(\/api\/users\/[^/?#]+\/picture(?:[?#].*)?)$/i.exec(src);
+        if (picture) return { tagName, attribs: { ...attribs, src: picture[1]! } };
+        return {
+          tagName: "a",
+          attribs: { href: src, target: "_blank", rel: "noopener noreferrer nofollow" },
+          text: attribs.alt ? `Image: ${attribs.alt}` : "Image",
+        };
+      },
+    },
     exclusiveFilter: (frame) => {
       if (frame.tag !== "img") return false;
       const src = (frame.attribs?.src ?? "").trim().toLowerCase();

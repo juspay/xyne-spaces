@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../../../../utils/classNames';
+import { framedHtml } from '../../../../utils/framedHtml';
 import { fetchFile } from '../../../../services/clients/fileFetchService';
 import type { ConversationArtifact } from '../../../../services/XyneAI/XyneAIArtifactsService';
 import {
@@ -252,7 +253,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
   }, [applied, manualEdits]);
 
   const srcDoc = useMemo(
-    () => (editedHtml === null ? null : withDesignInspector(editedHtml)),
+    () => (editedHtml === null ? null : framedHtml(withDesignInspector(editedHtml))),
     [editedHtml],
   );
 

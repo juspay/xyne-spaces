@@ -6,6 +6,7 @@ import ReadmeViewer from '../FileViewer/ReadmeViewer';
 import { previewFileFor } from './itemDescriptor';
 import { IFRAME_SANDBOX } from './iframeSandbox';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
+import { framedHtml } from '../../utils/framedHtml';
 
 export { IFRAME_SANDBOX } from './iframeSandbox';
 
@@ -130,14 +131,20 @@ export function HtmlDocView({
     };
   }, [file]);
 
+  const source = useMemo(
+    () =>
+      framedHtml(
+        inject
+          ? html.includes('</body>')
+            ? html.replace('</body>', `${inject}</body>`)
+            : html + inject
+          : html,
+      ),
+    [html, inject],
+  );
+
   if (loading) return <Spinner />;
   if (error) return <Centered>Could not load this document.</Centered>;
-
-  const source = inject
-    ? html.includes('</body>')
-      ? html.replace('</body>', `${inject}</body>`)
-      : html + inject
-    : html;
 
   // Its scripts stop under full-page search, as leaving the page stopped them.
   return (

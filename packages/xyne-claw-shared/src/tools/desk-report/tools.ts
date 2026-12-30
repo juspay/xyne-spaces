@@ -18,7 +18,7 @@
  */
 
 import { marked } from "marked";
-import sanitizeHtml from "sanitize-html";
+import { sanitizeHtmlBody } from "../create-report/template.js";
 import type { ToolDefinition } from "../types.js";
 import { createLogger } from "../../logger.js";
 
@@ -525,33 +525,6 @@ function escTitle(s: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Sanitize user markdown (strips dangerous HTML; allows safe subset)
-// ---------------------------------------------------------------------------
-
-function sanitizeBody(html: string): string {
-  return sanitizeHtml(html, {
-    allowedTags: sanitizeHtml.defaults.allowedTags.concat(["h1", "h2", "img", "details", "summary"]),
-    allowedAttributes: {
-      "*": ["class", "id", "align"],
-      a: ["href", "name", "target", "rel"],
-      img: ["src", "alt", "title", "width", "height"],
-      details: ["open"],
-      ol: ["start", "type"],
-      td: ["colspan", "rowspan"],
-      th: ["colspan", "rowspan", "scope"],
-    },
-    allowedSchemes: ["http", "https", "mailto"],
-    allowedSchemesByTag: { img: ["http", "https", "data"] },
-    allowProtocolRelative: false,
-    exclusiveFilter: (frame: { tag: string; attribs?: Record<string, string> }) => {
-      if (frame.tag !== "img") return false;
-      const src = (frame.attribs?.src ?? "").trim().toLowerCase();
-      return src.startsWith("data:text/html") || src.startsWith("data:image/svg+xml");
-    },
-  });
-}
-
-// ---------------------------------------------------------------------------
 // Tool definition
 // ---------------------------------------------------------------------------
 
@@ -629,7 +602,7 @@ export const createDeskReportTool: ToolDefinition = {
       const htmlStr = typeof rawHtml === "string" ? rawHtml : String(rawHtml);
 
       // Step 3: Sanitize user-generated HTML (strips <script>, <style>, etc.)
-      const safeHtml = sanitizeBody(htmlStr);
+      const safeHtml = sanitizeHtmlBody(htmlStr);
 
       // Step 4: Re-inject chart HTML (trusted — our own code, not user input)
       const bodyHtml = reinsertCharts(safeHtml, charts);

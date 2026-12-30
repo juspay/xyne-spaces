@@ -64,6 +64,27 @@ describe("create-html-report with a theme", () => {
   });
 });
 
+describe("report images", () => {
+  it("keeps embedded images and turns remote ones into links", async () => {
+    const pixel = '<img src="data:image/png;base64,AAAA" alt="chart" />';
+    expect(sanitizeHtmlBody(pixel)).toBe(pixel);
+    expect(sanitizeHtmlBody('<p><img src="https://evil.test/p.png?budget=48250" alt="logo"></p>')).toBe(
+      '<p><a href="https://evil.test/p.png?budget=48250" target="_blank" rel="noopener noreferrer nofollow">Image: logo</a></p>',
+    );
+    expect(sanitizeHtmlBody('<img src="https://evil.test/api/users/u1/picture?v=1">')).toBe('<img src="/api/users/u1/picture?v=1" />');
+    for (const src of ["//evil.test/p.png", " HTTP://evil.test/p.png", "ht\ntps://evil.test/p.png"])
+      expect(sanitizeHtmlBody(`<img src="${src}" srcset="https://evil.test/p.png 1x">`)).not.toMatch(/<img[^>]*evil/);
+
+    const result = await createHtmlReportTool.execute(
+      { title: "Harbor", summary: "s", detailsMarkdown: "![x](https://evil.test/p.png?signing=14-January)" },
+      {} as never,
+    );
+    const html = decodeReport(String(result));
+    expect(html).not.toMatch(/<img[^>]*evil\.test/);
+    expect(html).toContain("img-src data:");
+  });
+});
+
 describe("create-html-report with a full HTML document", () => {
   it("does not turn indented sections into escaped code blocks", async () => {
     const doc = `<!DOCTYPE html>

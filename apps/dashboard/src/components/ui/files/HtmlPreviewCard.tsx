@@ -14,6 +14,7 @@ import { ExternalLinkSquare } from '@xyne/icons';
 import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { useIntersectionObserver } from '../../../hooks/useIntersectionObserver';
 import { cn } from '../../../utils/classNames';
+import { framedHtml } from '../../../utils/framedHtml';
 import { inlineAuthenticatedImages } from '../../../utils/inlineAuthenticatedImages';
 
 const PREVIEW_BACKDROP = '/images/html-preview-bg.jpg';
@@ -47,31 +48,6 @@ const VIEWPORT_HEIGHT = Math.ceil(SHEET_HEIGHT / PREVIEW_SCALE);
 // their CSS/JS and routinely run to several MB, so this is set well above the
 // typical case rather than at it.
 const MAX_GLIMPSE_BYTES = 10 * 1024 * 1024;
-
-/**
- * Neutralize a document before rendering it as a thumbnail.
- *
- * `sandbox` already denies scripting and same-origin access, but it does not
- * stop passive subresource loads. This CSP keeps active content off
- * (`script-src 'none'`) while still allowing styles, images and fonts, so the
- * glimpse looks like the real page — an image-heavy document previewing as a
- * grid of broken boxes is worse than the tracking-pixel risk of loading it,
- * and the full viewer already permits every subresource anyway.
- *
- * Tighten `img-src`/`font-src` to `data:` if scroll-by network egress from
- * attachment content is ever a concern.
- */
-const withPreviewCsp = (html: string): string => {
-  const csp =
-    '<meta http-equiv="Content-Security-Policy" ' +
-    `content="default-src 'none'; script-src 'none'; ` +
-    `style-src 'unsafe-inline' https:; img-src data: https:; font-src data: https:">`;
-
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, match => `${match}${csp}`);
-  }
-  return `${csp}${html}`;
-};
 
 const formatFileSize = (bytes?: number): string => {
   if (!bytes || bytes === 0) return '';
@@ -126,7 +102,8 @@ export const HtmlPreviewCard: React.FC<HtmlPreviewCardProps> = ({
         // loads would 401 (broken glimpse + Electron treats the 401 as an
         // expired session and logs the user out).
         const { html: inlined } = await inlineAuthenticatedImages(await blob.text());
-        setHtml(withPreviewCsp(inlined));
+        // No scripts, and nothing from another site: the glimpse loads as the card scrolls by.
+        setHtml(framedHtml(inlined, { scripts: false }));
       } catch {
         setFailed(true);
       }

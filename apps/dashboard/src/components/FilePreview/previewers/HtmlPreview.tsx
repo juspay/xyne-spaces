@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { framedHtml } from '../../../utils/framedHtml';
 import { inlineAuthenticatedImages } from '../../../utils/inlineAuthenticatedImages';
 import {
   PreviewControls,
@@ -71,7 +72,7 @@ function RenderedPage(props: { html: string; title: string }): ReactElement {
       } catch {
         // The page as it is, then.
       }
-      if (!cancelled) setPage(withPageFind(html));
+      if (!cancelled) setPage(framedHtml(withPageFind(html)));
     })();
     return () => {
       cancelled = true;
