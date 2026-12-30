@@ -113,22 +113,29 @@ describe("redisWorkerConfig", () => {
       host: "redis.internal",
       port: 6380,
       password: "hunter2",
-      tls: { rejectUnauthorized: false },
     });
+    expect(cfg?.auth).toMatchObject({ iam: false, tls: true });
     expect(cfg?.modulePath).toMatch(/ioredis/);
     expect(cfg?.refreshScript).toContain("redis.call('GET', KEYS[1])");
   });
 
   it("leaves TLS off when REDIS_TLS is false", () => {
     const cfg = redisWorkerConfig({ REDIS_HOST: "redis.internal", REDIS_TLS: "false" });
-    expect(cfg?.options).not.toHaveProperty("tls");
+    expect(cfg?.auth.tls).toBe(false);
+  });
+
+  const tlsCa = Buffer.from("-----BEGIN CERTIFICATE-----").toString("base64");
+
+  it("hands the worker thread the CA the server is checked against", () => {
+    const cfg = redisWorkerConfig({ REDIS_HOST: "redis.internal", REDIS_TLS: "true", REDIS_TLS_CA: tlsCa });
+    expect(cfg?.auth).toMatchObject({ iam: false, tls: true, tlsCa });
+    expect(() => structuredClone(cfg)).not.toThrow();
   });
 
   it("hands the worker thread the IAM login instead of a password", () => {
-    const tlsCa = Buffer.from("-----BEGIN CERTIFICATE-----").toString("base64");
     const env = { REDIS_HOST: "redis.internal", REDIS_PASSWORD: "p", REDIS_IAM_AUTH: "true", REDIS_TLS_CA: tlsCa };
     const cfg = redisWorkerConfig(env);
-    expect(cfg?.iam).toMatchObject({ tlsCa });
+    expect(cfg?.auth).toMatchObject({ iam: true, tlsCa });
     expect(cfg?.options).not.toHaveProperty("password");
     expect(() => structuredClone(cfg)).not.toThrow();
   });
