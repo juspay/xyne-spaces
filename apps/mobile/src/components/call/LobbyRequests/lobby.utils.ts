@@ -44,3 +44,27 @@ export function canAdmit(rows: readonly LobbyRow[], me: string, isHost: boolean)
   if (isHost) return true;
   return rows.some(row => row.userId === me && row.response === InvitationResponse.ACCEPTED);
 }
+
+const guests = (requests: readonly LobbyRequest[]): number =>
+  requests.filter(r => r.isGuest).length;
+const guestWord = (count: number): string => `${count} ${count === 1 ? 'guest' : 'guests'}`;
+
+/** ", 1 guest" for the spoken summary of several requests; empty with none. */
+export function guestCount(requests: readonly LobbyRequest[]): string {
+  const count = guests(requests);
+  return count === 0 ? '' : `, ${guestWord(count)}`;
+}
+
+/**
+ * "Mei Cohen, Aria Khan (guest) and 2 more (1 guest)": guests are marked, as on the single
+ * card, those named and those counted.
+ */
+export function waitingNames(requests: readonly LobbyRequest[]): string {
+  const named = requests.slice(0, 2);
+  const shown = named.map(r => (r.isGuest ? `${r.name} (guest)` : r.name));
+  const rest = requests.slice(named.length);
+  if (rest.length === 0) return shown.join(' and ');
+  const restGuests = guests(rest);
+  const note = restGuests > 0 ? ` (${guestWord(restGuests)})` : '';
+  return `${shown.join(', ')} and ${rest.length} more${note}`;
+}
