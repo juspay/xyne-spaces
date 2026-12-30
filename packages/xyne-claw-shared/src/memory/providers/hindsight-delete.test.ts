@@ -46,3 +46,15 @@ test("delete-by-tag retires raw facts and skips direct observation invalidation"
   expect(fetchMock.mock.calls[1]?.[0]).toContain("/memories/world-1");
   expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "PATCH" });
 });
+
+test("a bank id and a memory id are each one part of the address", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+  vi.stubGlobal("fetch", fetchMock);
+  const provider = new HindsightProvider({ url: "http://hindsight.test" });
+
+  await provider.deleteMemory("a/b", "../c?d");
+  expect(fetchMock.mock.calls[0]?.[0]).toBe("http://hindsight.test/v1/default/banks/a%2Fb/memories/..%2Fc%3Fd");
+  await expect(provider.deleteMemory("bank", "..")).rejects.toThrow("invalid id");
+  await expect(provider.getMemory("..", "m")).rejects.toThrow("invalid id");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
