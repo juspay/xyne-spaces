@@ -26,7 +26,7 @@ const callRow = z.object({
 
 const seriesRow = z.object({
   id: z.string(),
-  title: z.string(),
+  title: unreadableString(),
   status: z.string(),
   organizer: userSummary,
   recurrenceRule: z.string(),

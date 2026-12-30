@@ -2,11 +2,12 @@ import { type Prisma } from '@prisma/client';
 import type { RecurringCallSeriesStatus } from '@xyne/shared';
 import type { UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '../client';
+import { config } from '@/config/env';
 import type { DbRecurringCallSeries, DbTx } from '@/database/db';
 
-/** `description` is sealed: written from an UnreadableString (or a copy of one). */
-type SeriesCreate = Omit<Prisma.RecurringCallSeriesUncheckedCreateInput, 'description'> & { description?: UnreadableString | null };
-type SeriesUpdate = Omit<Prisma.RecurringCallSeriesUncheckedUpdateInput, 'description'> & { description?: UnreadableString | null };
+/** `title` and `description` are sealed: written from an UnreadableString (or a copy of one). */
+type SeriesCreate = Omit<Prisma.RecurringCallSeriesUncheckedCreateInput, 'title' | 'description'> & { title: UnreadableString; description?: UnreadableString | null };
+export type SeriesUpdate = Omit<Prisma.RecurringCallSeriesUncheckedUpdateInput, 'title' | 'description'> & { title?: UnreadableString };
 
 export class RecurringCallSeriesRepository {
   private client(tx?: DbTx) {
@@ -66,12 +67,17 @@ export class RecurringCallSeriesRepository {
     }
     if (filters.statuses?.length) conditions.push({ status: { in: filters.statuses } });
     if (filters.search) {
-      conditions.push({
-        OR: [
-          { title: { contains: filters.search, mode: 'insensitive' } },
-          { id: filters.search },
-        ],
-      });
+      // An encrypted title can't be searched in SQL (the DB extension refuses it), so then only the id matches.
+      conditions.push(
+        config.enc.enableDbEncryption
+          ? { id: filters.search }
+          : {
+              OR: [
+                { title: { contains: filters.search, mode: 'insensitive' } },
+                { id: filters.search },
+              ],
+            },
+      );
     }
     if (options.cursor) {
       conditions.push({

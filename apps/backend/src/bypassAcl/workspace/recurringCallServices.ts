@@ -90,7 +90,8 @@ export function createRecurringInstanceInWorkspace(
           await scheduledCallNotificationService.sendScheduledCallNotifications({
             callId,
             callExternalId: externalId,
-            title: recurringSeries.title,
+            // The title is sealed: notifications use a generic name.
+            title: 'Scheduled Call',
             startsAt,
             endsAt,
             channelId: recurringSeries.channelId,
@@ -108,7 +109,8 @@ export function createRecurringInstanceInWorkspace(
           await scheduledCallNotificationService.scheduleCallReminder(
             callId,
             externalId,
-            recurringSeries.title,
+            // The title is sealed: the reminder job and its notification carry a generic name.
+            'Scheduled Call',
             startsAt,
             participantUserIds,
           );
