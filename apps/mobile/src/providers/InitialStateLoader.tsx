@@ -56,7 +56,7 @@ import { usePendingResend } from './usePendingResend';
 import { UserGroupsProvider } from './UserGroupsProvider';
 import { FlowNormalizationOptionsProvider } from './FlowNormalizationOptionsProvider';
 import { deferToNextTask } from '@/src/utils/deferToNextTask';
-import { noteVisibleChannels } from '@/src/services/channelAccessWatch';
+import { forgetUnreadableChats, noteVisibleChannels } from '@/src/services/channelAccessWatch';
 
 interface InitialStateLoaderProps {
   children: ReactNode;
@@ -515,20 +515,27 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     void startupTimings.mark('zero_visible_channels_state_sent');
   }, [visibleChannelsDetails.type, visibleChannelsForActiveWorkspace]);
 
-  // Losing a channel (left, removed or deleted) removes the pictures saved from channels.
+  // Losing a channel (left, removed or deleted) removes what was saved from it.
   useEffect(() => {
     if (visibleChannelsDetails.type !== 'complete') return;
     if (!userID || !activeWorkspaceId || !zeroMatchesActiveWorkspace) return;
     const channelIds = visibleChannelsForActiveWorkspace
       .map(status => status.channel?.id)
       .filter((id): id is string => Boolean(id));
-    const task = deferToNextTask(() => noteVisibleChannels(activeWorkspaceId, userID, channelIds));
+    const task = deferToNextTask(() => {
+      const hasLostChannel = noteVisibleChannels(activeWorkspaceId, userID, channelIds);
+      if (hasQueryCacheHydrated) void forgetUnreadableChats(zero, channelIds, hasLostChannel);
+    });
     return (): void => task.cancel();
+    // `useZero` returns a new proxy each render; the client id says when Zero is another one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeWorkspaceId,
+    hasQueryCacheHydrated,
     userID,
     visibleChannelsDetails.type,
     visibleChannelsForActiveWorkspace,
+    zero.clientID,
     zeroMatchesActiveWorkspace,
   ]);
 

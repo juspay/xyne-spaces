@@ -1,4 +1,5 @@
 import { AppState, type NativeEventSubscription } from 'react-native';
+import type { ChatCacheEntityKind } from '../services/chatCacheTypes';
 import { mmkvStorageAdapter } from '../services/mmkvStorageAdapter';
 import { importSharedMmkvCache } from '../services/localStorage';
 import { getActiveWorkspaceId } from '../utils/activeWorkspace';
@@ -64,6 +65,39 @@ export const ensureQueryCacheStorageReady = (): boolean => {
 
   setupQueryCachePersistence(userId, schemaVersion);
   return true;
+};
+
+type SavedChat = { kind: ChatCacheEntityKind; id: string; channelId: string | undefined };
+
+/** Every chat this phone keeps a copy of, in memory or on disk, with the channel it belongs to. */
+export const listSavedChats = async (): Promise<SavedChat[]> => {
+  const { channelConversations, threadConversations } = queryCacheActor.getSnapshot().context;
+  const onDisk = await mmkvStorageAdapter.loadChatEntities();
+  return [
+    ...Object.keys(channelConversations).map(id => ({
+      kind: 'channel' as const,
+      id,
+      channelId: id,
+    })),
+    ...Object.entries(threadConversations).map(([id, { channelId }]) => ({
+      kind: 'thread' as const,
+      id,
+      channelId,
+    })),
+    ...onDisk.map(({ kind, id, value }) => ({
+      kind,
+      id,
+      channelId: kind === 'channel' ? id : (value as { channelId?: string }).channelId,
+    })),
+  ];
+};
+
+/** Deletes the phone's saved copy of a channel's messages, from memory and from disk. */
+export const forgetSavedChannel = (channelId: string): void => {
+  const conversationsData = { ...queryCacheActor.getSnapshot().context.channelConversations };
+  delete conversationsData[channelId];
+  queryCacheActor.send({ type: 'HYDRATE_CONVERSATIONS', conversationsData });
+  mmkvStorageAdapter.removeChatEntity('channel', channelId);
 };
 
 /** Deletes the phone's saved copy of a thread, from memory and from disk. */
