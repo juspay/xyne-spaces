@@ -48,12 +48,14 @@ export function TranscriptDispositionModal({
           variant: 'outline',
           disabled: submitting,
           trackName: 'CANCEL_TRANSCRIPT_DISPOSITION',
+          testId: 'cancel-transcript-disposition-button',
         },
         {
           label: submitting ? 'Ending…' : 'End call',
           onClick: onConfirm,
           disabled: submitting,
           trackName: 'END_CALL_CONFIRM_SOLO',
+          testId: 'end-call-confirm-solo-button',
           className: 'bg-action-primary text-action-primary-foreground',
         },
       ]}

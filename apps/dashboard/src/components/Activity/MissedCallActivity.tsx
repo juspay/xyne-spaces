@@ -34,6 +34,7 @@ export const MissedCallActivity = ({
       isExpanded={isExpanded}
       actorAction={activity.actorAction}
       className='flex items-start'
+      testId='missed-call-activity'
     >
       <div className='text-sm line-clamp-1 truncate whitespace-normal break-all'>
         {activity.call?.title ? `You missed "${activity.call.title}"` : 'You missed a call'}

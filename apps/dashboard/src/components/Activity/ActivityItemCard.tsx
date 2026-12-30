@@ -48,6 +48,7 @@ interface ActivityItemCardProps {
   useActivityCutoff?: boolean;
   focusThread?: boolean;
   unresolvedChannelLabel?: string;
+  testId?: string;
 }
 
 export const ActivityItemCard = ({
@@ -70,6 +71,7 @@ export const ActivityItemCard = ({
   useActivityCutoff = true,
   focusThread = false,
   unresolvedChannelLabel = 'Unknown Channel',
+  testId,
 }: ActivityItemCardProps): ReactElement | null => {
   const navigate = useNavigate();
   const context = useAuthContextValues();
@@ -306,6 +308,7 @@ export const ActivityItemCard = ({
         className,
       )}
       data-activity-id={activity.id}
+      data-testid={testId}
       data-track-category='ACTIVITY'
       data-track-name='OPEN_ACTIVITY_ITEM'
       data-track-metadata={JSON.stringify({

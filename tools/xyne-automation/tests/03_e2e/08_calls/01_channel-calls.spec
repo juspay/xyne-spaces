@@ -1,7 +1,8 @@
 # Channel Calls E2E Flow
-> CL-01 to CL-03 in docs/test-plans/calls.md. Each scenario makes its own channel and owns its
-> users (user-19 to user-24): starting a call in a channel with a live call joins that call, and a
-> user is in one call at a time, so sharing either would let parallel scenarios meet.
+> CL-01 to CL-03 and CL-05 in docs/test-plans/calls.md. Each scenario makes its own channel and
+> owns its users (user-19 to user-24, user-184 and user-185): starting a call in a channel with a
+> live call joins that call, and a user is in one call at a time, so sharing either would let
+> parallel scenarios meet.
 > The join button only renders once LiveKit's participant_joined webhook has created
 > the call row and channel message on the backend — in the Docker test stack the
 > backend container answers to host.docker.internal for this (docker-compose.test.yml).
@@ -37,3 +38,17 @@
 * Verifying participant count is "2"
 * Switching to main browser
 * Verifying participant count is "2"
+
+## CL-05 Cancelling the start-call confirmation starts nothing
+* Using browser
+* Logging in user "user-185" on temp browser "member-browser-4"
+* Ensuring user "user-184" is logged in
+* creating "private" channel "channel-call-05" via API for user "user-184" in project "project-1" with members "user-185"
+* waiting for "[data-testid='chat-list-loading']" to disappear
+* waiting for "[data-testid='start-call-button']" to be enabled
+* clicking on "[data-testid='start-call-button']"
+* waiting for "[data-testid='confirm-call-modal']" to appear
+* clicking on "[data-testid='cancel-call-button']"
+* waiting for "[data-testid='confirm-call-modal']" to disappear
+* verifying "[data-testid='call-window']" is not visible
+* verifying text containing "A call is going on" is not visible in "body"

@@ -271,6 +271,7 @@ export function CallHistorySearchPanel(props: CallHistorySearchPanelProps): Reac
                 onMentionInserted={closeCallMentionSearch}
                 open={true}
                 disableAutoFocus={isMobile}
+                testId='call-search-input'
                 {...(currentUserId ? { currentUserID: currentUserId } : {})}
                 className={cn(
                   'min-h-10 w-full overflow-hidden rounded-xl border bg-background focus-within:ring-1 focus-within:ring-ring flex items-center [&>div]:w-full',

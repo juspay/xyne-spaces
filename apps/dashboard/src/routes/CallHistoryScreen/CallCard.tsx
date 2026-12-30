@@ -223,6 +223,7 @@ export const CallCard = ({
       }}
       data-track-category='CALLS'
       data-track-name='view-call-detail'
+      data-testid='call-history-item'
       className={cn(
         'relative flex items-center justify-between p-1.5',
         isRecentCall && onDetailClick && 'cursor-pointer',

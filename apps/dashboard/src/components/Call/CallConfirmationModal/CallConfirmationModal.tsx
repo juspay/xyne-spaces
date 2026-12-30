@@ -38,6 +38,7 @@ export const CallConfirmationModal: React.FC<CallConfirmationModalProps> = ({
           onClick: onClose,
           variant: 'outline',
           trackName: 'CANCEL_START_CALL',
+          testId: 'cancel-call-button',
         },
         {
           label: 'Okay',

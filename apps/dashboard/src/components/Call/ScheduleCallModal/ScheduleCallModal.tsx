@@ -1056,6 +1056,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
         document.getElementById('call-title')?.focus();
       }}
       className='max-w-[584px] rounded-xl flex flex-col top-1/3 -translate-y-1/3!'
+      testId='schedule-call-modal'
     >
       <form
         className='flex flex-col w-full'
@@ -1102,6 +1103,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                     id='call-title'
                     type='text'
                     placeholder='Name this call'
+                    data-testid='schedule-call-title-input'
                     disabled={participantsOnly}
                     aria-invalid={!!titleError}
                     aria-describedby={titleError ? 'call-title-error' : undefined}
@@ -1160,6 +1162,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                       if (date) moveStart(mergeDateWithTime(date, field.value ?? startsAt));
                     }}
                     placeholder={isRecurring ? 'Series starts on' : 'Select date'}
+                    testId='schedule-call-date-button'
                     minDate={new Date(new Date().setHours(0, 0, 0, 0))}
                     inputClassName={cn(
                       'text-sm leading-5 bg-transparent px-3! rounded-lg h-9! gap-2.5 shrink-0',
@@ -1180,6 +1183,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                       onChange={handleStartTimeChange}
                       onClose={validateTimes}
                       placeholder='Start'
+                      testId='schedule-call-start-time'
                     />
                   )}
                 />
@@ -1198,6 +1202,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                       onChange={isRecurring ? handleRecurringEndTimeChange : handleEndTimeChange}
                       onClose={validateTimes}
                       placeholder='End'
+                      testId='schedule-call-end-time'
                     />
                   )}
                 />
@@ -1315,6 +1320,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                     <DropdownMenuTrigger asChild>
                       <Button
                         id='call-recurrence-trigger'
+                        data-testid='schedule-call-recurrence'
                         type='button'
                         data-track-category='CALLS'
                         data-track-name='OPEN_RECURRENCE_MENU'
@@ -2030,6 +2036,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                 onChange={setRingParticipants}
                 data-track-category='CALLS'
                 data-track-name='RING_PARTICIPANTS_TOGGLE'
+                data-testid='schedule-call-ring-toggle'
                 label='Ring participants when the call starts'
               />
               <Tooltip
@@ -2056,6 +2063,7 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
                 onChange={setNotifyByEmail}
                 data-track-category='CALLS'
                 data-track-name='EMAIL_PARTICIPANTS_TOGGLE'
+                data-testid='schedule-call-email-toggle'
                 label='Email details to all participants'
               />
               <Tooltip
@@ -2126,6 +2134,7 @@ const SubmitFooter: React.FC<{
         onClick={onCancel}
         data-track-category='CALLS'
         data-track-name='CANCEL_SCHEDULE_CALL'
+        data-testid='schedule-call-cancel-button'
         data-track-metadata={serialisedTrackMetadata}
         disabled={isSubmitting}
         type='button'
@@ -2145,6 +2154,7 @@ const SubmitFooter: React.FC<{
           disabled={isSubmitting}
           data-track-category='CALLS'
           data-track-name='SUBMIT_SCHEDULE_CALL'
+          data-testid='schedule-call-submit-button'
           data-track-metadata={serialisedTrackMetadata}
           className='rounded-lg text-[13px] px-4 h-9 shrink-0 text-primary-foreground bg-primary hover:bg-primary hover:opacity-80 disabled:opacity-50 disabled:cursor-not-allowed'
         >

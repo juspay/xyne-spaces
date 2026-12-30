@@ -383,3 +383,35 @@ Fast, no browser. Use the test-auth session cookie through `apiRequestContext`.
 3. Automate the P0 cases: CL-01–03, CL-20–22, CL-30, CL-32.
 4. Add the scheduled-call API fixture step, then automate section 6.
 5. New spec folders go into the `calls` module in `scripts/release/modules.ts`.
+
+---
+
+## Automation status (2026-12-23)
+
+**95 of 142 cases automated** in 90 scenarios: `tests/03_e2e/08_calls/01_`–`14_*.spec` and
+`tests/01_api/02_calls/01_call-access.spec`. Each scenario's heading starts with its case ID.
+Covered inside another scenario: CL-28 (CL-20), CL-34 (CL-30), CL-35 (CL-31), CL-69g (CL-67),
+CL-69i (CL-64), CL-79d (CL-73), CL-130 (CL-23), CL-134 (CL-43); CL-68/CL-69 are checked at the API
+(CL-116, CL-116c) rather than in the form.
+
+Things learned while automating, which the specs rely on:
+- Calls in a regular channel never ring (`isSilentChannelCall`); ringing is DM / group-DM only.
+  A scheduled call rings only once its start time has passed.
+- Someone outside a channel can't see its calls at all (call ACL); Request to Join is for people
+  who join the channel after the call started.
+- Chat only treats text as a link when the host has a top-level domain and no port
+  (`URL_REGEX` in `packages/transform`), so `localhost:5173` / `dashboard:5173` call links never
+  get a preview. The guest form `/external/call/<id>` is recognised on any host.
+- A call stays in the small view after joining; notes and transcription controls are in the
+  full view. The call chat exists only once an external guest is in the call (`canUseCallChat`).
+- `GET /api/calls/:id/participants` has no access check: an outsider gets 200 with an empty list.
+- `Dialog` takes `testId`, not `data-testid` (the instant-call modal's testid was being dropped).
+
+### Not automated yet
+
+| Why | Cases |
+|---|---|
+| Needs a headed debugging run | CL-13 (switch calls via sidebar), CL-29b (second login of the same user), CL-90, CL-91 (`/call` picker in Cmd+K) |
+| Needs something the Docker test stack doesn't run | CL-39, CL-59b (transcription agent), CL-45, CL-85 (external guest / lobby), CL-48, CL-49f (screen capture), CL-74, CL-75, CL-79e (search index), CL-77 (email), CL-132 (reminder timing) |
+| Needs a product decision on the expected result | CL-14, CL-29, CL-82, CL-84 |
+| Not written yet | CL-12, CL-17, CL-27, CL-37, CL-38 (slow), CL-47, CL-49a, CL-49b, CL-49d, CL-49e, CL-49i, CL-59a, CL-69d, CL-69f, CL-69h, CL-76, CL-78, CL-79, CL-79a, CL-79b, CL-79f, CL-95, CL-96, CL-101, CL-102, CL-105, CL-131, CL-133 |

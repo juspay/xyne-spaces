@@ -38,7 +38,7 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={open => !open && onClose()}>
+    <Dialog open={isOpen} onOpenChange={open => !open && onClose()} testId='delete-call-modal'>
       <div className='flex flex-col w-[472px] max-w-full'>
         {/* ── Header row ── */}
         <div className='flex items-center justify-between px-5 py-3'>
@@ -79,6 +79,7 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
               checked={cancelEntireSeries}
               onChange={setCancelEntireSeries}
               label='Cancel the entire recurring series'
+              data-testid='delete-call-series-checkbox'
             />
           )}
 
@@ -100,6 +101,7 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
               onClick={onClose}
               data-track-category='CALLS'
               data-track-name='CANCEL_DELETE_CALL'
+              data-testid='cancel-delete-call-button'
             >
               Cancel
             </Button>
@@ -108,6 +110,7 @@ export const DeleteCallModal: React.FC<DeleteCallModalProps> = ({
               onClick={handleConfirm}
               data-track-category='CALLS'
               data-track-name='CONFIRM_DELETE_CALL'
+              data-testid='confirm-delete-call-button'
             >
               Delete
             </Button>

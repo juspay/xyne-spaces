@@ -604,6 +604,7 @@ export function MiniCallView({
                         onPointerDown={(e): void => e.stopPropagation()}
                         className='inline-flex h-8 items-center gap-1.5 rounded-full bg-[#333537] pl-2.5 pr-3 text-xs font-medium text-[#e3e3e3] transition-colors hover:bg-[#404245]'
                         aria-label='Expand to full screen'
+                        data-testid='expand-call-button'
                         data-track-category='CALLS'
                         data-track-name='TOGGLE_VIEW_MODE'
                         data-track-metadata={JSON.stringify({

@@ -87,6 +87,10 @@ export interface StoredCall {
   /** The channel or group DM the call belongs to. */
   channelId: string;
   conversationUrl: string;
+  /** The in-app call link, /call/<externalId>. */
+  url: string;
+  /** The guest link, /external/call/<externalId> on an example host, which chat previews as a call card. */
+  guestUrl: string;
   startsAt: number;
 }
 

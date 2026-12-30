@@ -833,6 +833,7 @@ export default function CallDetailScreen(): ReactElement {
                     aria-label={!showTranscriptPanel ? 'Open transcript' : 'Close transcript'}
                     data-track-category='CallDetail'
                     data-track-name='open_transcript_panel'
+                    data-testid='call-detail-tab-transcript'
                   >
                     {showTranscriptPanel ? (
                       <SidebarRightClose className='size-4' aria-hidden='true' variant='Solid' />
