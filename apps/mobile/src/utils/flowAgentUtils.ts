@@ -447,8 +447,7 @@ export const createAgentCardViewModel = (
   const showLibraryActions = variant === 'profile' || (variant === 'draft' && phase === 'created');
   // A draft's prompt is a sealed text its card doesn't hold.
   const systemPrompt =
-    optionalString(agent['systemPrompt']) ??
-    (variant === 'draft' ? SEALED_TEXT_NOTICE : undefined);
+    optionalString(agent['systemPrompt']) ?? (variant === 'draft' ? SEALED_TEXT_NOTICE : undefined);
   const modelId = optionalString(agent['modelId']);
   const providerOrder = Array.isArray(agent['providerOrder'])
     ? agent['providerOrder'].map(String).filter(Boolean)

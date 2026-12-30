@@ -443,7 +443,11 @@ describe('flowAction helpers', () => {
       implicitActionsForComponent(
         {
           type: 'agent',
-          props: { variant: 'draft', phase: 'pending', agent: { name: 'A', slug: 'a', description } },
+          props: {
+            variant: 'draft',
+            phase: 'pending',
+            agent: { name: 'A', slug: 'a', description },
+          },
         },
         'agent',
       ).map(button => (button.action as { actionId?: string }).actionId);

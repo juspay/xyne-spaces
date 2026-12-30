@@ -124,6 +124,8 @@ it('takes no typing while a save runs', async () => {
   type('Be kind.');
   act(() => saveButton()!.click());
   expect(box().readOnly).toBe(true);
+  // What is saved shows at once (saveAgentConfig).
+  show([{ ...brief, content: 'Be kind.' }]);
   await act(() => {
     done();
     return Promise.resolve();

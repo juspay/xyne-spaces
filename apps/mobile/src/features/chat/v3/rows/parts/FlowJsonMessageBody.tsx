@@ -59,11 +59,19 @@ const FlowJsonMessageBodyComponent = ({
   const baseNormalizationOptions = useFlowNormalizationOptions();
   const tokens = useChatRenderTokens();
   const customEmojiQuery = useCustomEmojis({ enabled: true });
-  const { activeFlow: sentFlow, isSubmitting, canPressButtons, executeAction, updateFieldValue } =
-    useFlowMessageAction(flow, model, onClose);
+  const {
+    activeFlow: sentFlow,
+    isSubmitting,
+    canPressButtons,
+    executeAction,
+    updateFieldValue,
+  } = useFlowMessageAction(flow, model, onClose);
   // What a button sends is the flow as it came (useFlowMessageAction).
   const activeFlow = useMemo(
-    () => ({ ...sentFlow, components: withSealedNotice(sentFlow.components) }),
+    () =>
+      sentFlow.components
+        ? { ...sentFlow, components: withSealedNotice(sentFlow.components) }
+        : sentFlow,
     [sentFlow],
   );
   const stateValues = (activeFlow.state?.values ?? {}) as Record<string, unknown>;
