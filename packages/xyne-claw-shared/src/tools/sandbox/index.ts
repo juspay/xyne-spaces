@@ -27,7 +27,7 @@ export {
   type HealthCheck,
 } from "./tools.js";
 
-export { CUSTOM_PROFILE_NOTE, fetchOnlyNote, runPush, type PushAnswer, type RunPush, type SealForClaimRequest } from "./git-scope-signer.js";
+export { CUSTOM_PROFILE_NOTE, fetchOnlyNote, runPush, runRead, type PushAnswer, type RunPush, type RunRead, type SealForClaimRequest } from "./git-scope-signer.js";
 export { REPO_CONFIGS as DEFAULT_REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
 export { cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, repoAddressShapeProblem } from "./repo-url.js";
 export { isSameTemplateFamily, rotationVariantNames } from "./template-rotation.js";

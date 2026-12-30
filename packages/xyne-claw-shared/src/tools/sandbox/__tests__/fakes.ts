@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signGitScope, type GitScopeRepo } from "../../../git-scope/token.js";
-import { runPush, type RunPush, type SealForClaim, type SealForClaimRequest } from "../git-scope-signer.js";
+import { runPush, runRead, type RunPush, type RunRead, type SealForClaim, type SealForClaimRequest } from "../git-scope-signer.js";
 import { isSharedSandboxProfileKey } from "../shared-profile-keys.js";
 
 async function listen(server: Server): Promise<string> {
@@ -265,7 +265,7 @@ export async function startFakeRouter(): Promise<FakeRouter> {
 
 // ── Signer ───────────────────────────────────────────────────────────────────
 
-/** The data plane and the vault behind it, as a run's tools reach them (ToolExecutionContext push, sealForClaim). */
+/** The data plane and the vault behind it, as a run's tools reach them (ToolExecutionContext push, read, sealForClaim). */
 export interface FakeSigner {
   kid: string;
   publicKeyPem: string;
@@ -278,7 +278,13 @@ export interface FakeSigner {
   pushAnswer: ((sessionId: string) => { mayPush: boolean; reason?: string }) | null;
   /** Session ids asked about with may-push. */
   pushAsked: string[];
-  forRun(sessionId: string): { push: RunPush; sealForClaim: SealForClaim };
+  /** The run's read answer by session id; a no has no list of repositories signed. null: may-read fails. */
+  readAnswer: ((sessionId: string) => { mayRead: boolean; reason?: string }) | null;
+  /** The org of a run by session id: its lists name it, and may-read compares it. */
+  orgOf: (sessionId: string) => string;
+  /** Session ids asked about with may-read. */
+  readAsked: string[];
+  forRun(sessionId: string): { push: RunPush; read: RunRead; sealForClaim: SealForClaim };
 }
 
 export function fakeSigner(): FakeSigner {
@@ -292,21 +298,32 @@ export function fakeSigner(): FakeSigner {
     reposFor: {},
     pushAnswer: () => ({ mayPush: true }),
     pushAsked: [],
+    readAnswer: () => ({ mayRead: true }),
+    orgOf: () => "org-1",
+    readAsked: [],
     forRun: (sessionId) => ({
       push: runPush(sessionId, async () => {
         signer.pushAsked.push(sessionId);
         if (!signer.pushAnswer) throw new Error("no answer from the fake data plane");
         return signer.pushAnswer(sessionId);
       }),
+      read: runRead(sessionId, async (org) => {
+        signer.readAsked.push(sessionId);
+        if (!signer.readAnswer) throw new Error("no answer from the fake data plane");
+        return org === signer.orgOf(sessionId) ? signer.readAnswer(sessionId) : { mayRead: false, reason: "other-org" };
+      }),
       sealForClaim: async (request) => {
         signer.requests.push(request);
         if (signer.mode instanceof Error) throw signer.mode;
         const repos = signer.reposFor[request.profileKey];
         if (!repos) throw new Error(`data plane /v1/sandbox/seal-for-claim: 403 not-built-in: the vault has no profile "${request.profileKey}"`);
+        const read = signer.readAnswer?.(sessionId) ?? { mayRead: false, reason: "not-listed" };
+        if (repos.length > 0 && !read.mayRead) throw new Error(`data plane /v1/sandbox/seal-for-claim: 403 read-not-allowed: ${read.reason}`);
         const push = signer.pushAnswer?.(sessionId) ?? { mayPush: false };
         const token = signGitScope(
           {
-            v: 1,
+            v: 2,
+            org: signer.orgOf(sessionId),
             claim: signer.mode === "other-claim" ? "kata-claim-00000000" : request.claim,
             ns: request.ns,
             tpl: request.tpl,

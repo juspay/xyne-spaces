@@ -39,8 +39,10 @@
  *              padding, no whitespace, unused trailing bits zero.
  *   header     UTF-8 JSON object with exactly these three members, in any order:
  *                { "alg": "ES256", "typ": "xyne-git-scope+jwt", "kid": "<key id>" }
- *   payload    UTF-8 JSON object with exactly these eight members, in any order:
- *                v        1
+ *   payload    UTF-8 JSON object with exactly these nine members, in any order:
+ *                v        2
+ *                org      string   the Claw org the list is for: git-gateway uses only
+ *                                  that org's git logins
  *                claim    string   SandboxClaim metadata.name
  *                ns       string   SandboxClaim metadata.namespace
  *                tpl      string   name of the template the claim uses
@@ -50,7 +52,7 @@
  *                repos    array, may be empty, of { "repo": string, "access": "rw" | "r" }
  *                         with exactly those two members, and on an "rw" entry
  *                         optionally "push": string[]; no repo twice
- *              claim, ns, tpl, profile: 1 to 253 characters, no control characters.
+ *              org, claim, ns, tpl, profile: 1 to 253 characters, no control characters.
  *              kid: 1 to 256 characters. iat, exp: 0 to 2^53 - 1.
  *   signature  ECDSA, curve P-256, SHA-256 (ES256, RFC 7518 section 3.4) over
  *              the ASCII bytes of  B64(header) "." B64(payload).  It is the 64
@@ -89,7 +91,7 @@
  *   unknown-key          kid is not in the verifier's key set, or the key there
  *                        is not a P-256 public key in a "PUBLIC KEY" PEM
  *   bad-signature        the signature is not 64 bytes or does not verify
- *   unsupported-version  v is not 1
+ *   unsupported-version  v is not 2
  *   invalid-payload      anything else in the payload that breaks the rules above
  *   not-for-this-claim   claim is not the claim the verifier is asking about
  *   wrong-namespace      ns is not that claim's namespace

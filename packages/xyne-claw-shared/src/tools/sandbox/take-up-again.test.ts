@@ -35,6 +35,7 @@ afterAll(async () => {
 beforeEach(() => {
   conversation += 1;
   signer.pushAnswer = () => ({ mayPush: true });
+  signer.orgOf = () => "org-1";
   router.stdoutFor = null;
   router.starting = false;
 });
@@ -111,6 +112,31 @@ it("keeps what its git list allows: whether the run may push is asked again", as
   signer.pushAnswer = () => ({ mayPush: false, reason: "not-listed" });
   const { sandboxRun } = await newProcess();
   expect(await sandboxRun.execute({ sessionId, cmd: "ls" }, chat())).toContain("this run only fetches");
+});
+
+it("keeps the org its git list is for: a run of another org can't use it", async () => {
+  const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
+  const { sandboxRun, sandboxCreate } = await newProcess();
+  const theirs = { ...chat(), sessionId: "run-2", ...signer.forRun("run-2") };
+  signer.orgOf = (id) => (id === "run-2" ? "org-2" : "org-1");
+  for (const said of [await sandboxRun.execute({ sessionId, cmd: "ls -la" }, theirs), await sandboxRun.execute({ cmd: "ls -la" }, theirs), await sandboxCreate.execute({}, theirs)]) {
+    expect(said).toContain("aren't known to be this run's organization's");
+  }
+  const reached = () => router.sent.filter((call) => call.sandbox === sessionId && call.kind === "command" && call.command.includes("ls -la")).length;
+  expect(reached()).toBe(0);
+  expect(JSON.parse(await sandboxRun.execute({ sessionId, cmd: "ls -la" }, chat())).exitCode).toBe(0);
+  expect(reached()).toBe(1);
+});
+
+it("one whose git list can't be read is nobody's, and nothing is asked", async () => {
+  const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
+  const claim = k8s.claims().at(-1)!;
+  const [name, list] = Object.entries(claim.metadata.annotations!).find(([, value]) => value.split(".").length === 3)!;
+  const unreadable = { ...claim, metadata: { ...claim.metadata, annotations: { ...claim.metadata.annotations, [name]: list.split(".")[0] } } };
+  await fetch(`${k8s.url}/apis/extensions.agents.x-k8s.io/v1alpha1/namespaces/test-ns/sandboxclaims`, { method: "POST", body: JSON.stringify(unreadable) });
+  signer.readAsked.length = 0;
+  expect(await (await newProcess()).sandboxRun.execute({ sessionId, cmd: "ls" }, chat())).toContain("aren't known to be this run's organization's");
+  expect(signer.readAsked).toEqual([]);
 });
 
 it("a sandbox that is fetch only because of the run stays that", async () => {

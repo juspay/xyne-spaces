@@ -51,6 +51,7 @@ type DeviceOp =
   | "challenge" | "register" | "register-confirm" | "register-resend" | "passkeys-reset" | "approve" | "list" | "revoke" | "delegate"
   | "delegate-connection" | "connection-delegations" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change"
   | "llm-endpoints" | "llm-endpoints-change" | "push-allowed" | "push-allowed-change"
+  | "read-allowed" | "read-allowed-change"
   | "sandbox-repos" | "sandbox-repos-change";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
@@ -458,6 +459,7 @@ export const AgentGrantList = z.object({
 /** An org's admins, as the data plane keeps them (claw-auth's roles don't count). */
 export const OrgAdminList = z.object({ admins: z.array(z.object({ user: z.string(), addedBy: z.string(), addedAt: z.number() })) });
 export const PushAllowedList = z.object({ entries: z.array(z.object({ entry: z.string(), addedBy: z.string(), addedAt: z.number() })) });
+export const ReadAllowedList = PushAllowedList;
 /** The sandbox profiles that list repos an org has; `repos` as host/owner/name. */
 export const SandboxRepoList = z.object({
   profiles: z.array(z.object({ profile: z.string(), template: z.string(), repos: z.array(z.string()), addedBy: z.string(), addedAt: z.number() })),
@@ -543,6 +545,14 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const action = change === "add" ? "push-allow" : "push-disallow";
       const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target: entry }, [org, action, entry]);
       return api("push-allowed-change", { action, target: entry, ...proof }, PushAllowedList);
+    },
+    /** Whose runs may read the org's repositories from a sandbox, in the user's org; entries as pushAllowed's. */
+    readAllowed: () => api("read-allowed", {}, ReadAllowedList),
+    /** Add or remove `entry` on that list of `org`, as changePushAllowed otherwise. */
+    changeReadAllowed: async (user: User, org: string, change: "add" | "remove", entry: string) => {
+      const action = change === "add" ? "read-allow" : "read-disallow";
+      const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target: entry }, [org, action, entry]);
+      return api("read-allowed-change", { action, target: entry, ...proof }, ReadAllowedList);
     },
     /** The sandbox profiles that list repos the user's org has. */
     sandboxRepos: () => api("sandbox-repos", {}, SandboxRepoList),

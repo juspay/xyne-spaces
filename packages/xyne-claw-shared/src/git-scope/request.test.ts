@@ -76,7 +76,7 @@ const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const NOW = 1_790_000_000;
 /** A verified list, the only thing decideGitRequest takes. */
 function scopeOf(repos: readonly GitScopeRepo[]): VerifiedGitScope {
-  const payload: GitScopePayload = { v: 1, claim: "sbx-7f3a9c", ns: "sandboxes", tpl: "agent-workspace-template", profile: "example-profile", iat: NOW - 10, exp: NOW + 3600, repos };
+  const payload: GitScopePayload = { v: 2, org: "org-1", claim: "sbx-7f3a9c", ns: "sandboxes", tpl: "agent-workspace-template", profile: "example-profile", iat: NOW - 10, exp: NOW + 3600, repos };
   const token = signGitScope(payload, keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString(), "signer-1");
   const result = verifyGitScope(token, {
     keys: { "signer-1": keys.publicKey.export({ type: "spki", format: "pem" }).toString() },
@@ -478,7 +478,7 @@ describe("decideGitRequest", () => {
     const unverified = { repos: [{ repo: "github.com/example-org/app", access: "admin" }] };
     // @ts-expect-error an unverified object is not a VerifiedGitScope
     expect(decideGitRequest(unverified, fetch)).toEqual({ allowed: false, reason: "fetch-only" });
-    const built: GitScopePayload = { v: 1, claim: "c", ns: "n", tpl: "t", profile: "p", iat: 1, exp: 2, repos: [{ repo: "github.com/example-org/app", access: "rw" }] };
+    const built: GitScopePayload = { v: 2, org: "org-1", claim: "c", ns: "n", tpl: "t", profile: "p", iat: 1, exp: 2, repos: [{ repo: "github.com/example-org/app", access: "rw" }] };
     // @ts-expect-error a payload that was only built, not verified, is not a VerifiedGitScope either
     const decision = decideGitRequest(built, fetch);
     expect(decision.allowed).toBe(true); // which is why the type, not this function, has to stop it

@@ -32,7 +32,8 @@ const KID = "signer-1";
 const NOW = 1_790_000_000;
 
 const PAYLOAD: GitScopePayload = {
-  v: 1,
+  v: 2,
+  org: "org_Acme-1",
   claim: "sbx-7f3a9c",
   ns: "sandboxes",
   tpl: "agent-workspace-template",
@@ -109,15 +110,17 @@ describe("signGitScope and verifyGitScope", () => {
   });
 
   it("reads member order and JSON whitespace freely", () => {
-    const { v, claim, ns, tpl, profile, iat, exp, repos } = PAYLOAD;
-    const token = forge(`{"kid":"${KID}", "typ":"${GIT_SCOPE_TYP}",\n "alg":"ES256"}`, JSON.stringify({ repos, exp, iat, profile, tpl, ns, claim, v }, null, 2));
+    const { v, org, claim, ns, tpl, profile, iat, exp, repos } = PAYLOAD;
+    const token = forge(`{"kid":"${KID}", "typ":"${GIT_SCOPE_TYP}",\n "alg":"ES256"}`, JSON.stringify({ repos, exp, iat, profile, tpl, ns, claim, org, v }, null, 2));
     expect(verifyGitScope(token, OPTIONS)).toEqual({ ok: true, scope: PAYLOAD });
   });
 
   describe("signing refuses", () => {
     const bad: [string, unknown][] = [
       ["a payload that is not an object", "payload"],
-      ["another version", { ...PAYLOAD, v: 2 }],
+      ["another version", { ...PAYLOAD, v: 1 }],
+      ["no org", (({ org: _org, ...rest }) => rest)(PAYLOAD)],
+      ["an empty org", { ...PAYLOAD, org: "" }],
       ["a missing member", (({ tpl: _tpl, ...rest }) => rest)(PAYLOAD)],
       ["an extra member", { ...PAYLOAD, branches: ["main"] }],
       ["an empty claim", { ...PAYLOAD, claim: "" }],
@@ -283,13 +286,16 @@ describe("every reason a token is refused", () => {
 
   it("unsupported-version", () => {
     const { v: _v, ...withoutVersion } = PAYLOAD;
-    for (const payload of [{ ...PAYLOAD, v: 2 }, { ...PAYLOAD, v: 0 }, { ...PAYLOAD, v: "1" }, { ...PAYLOAD, v: 1.5 }, { ...PAYLOAD, v: null }, { ...PAYLOAD, v: [1] }, withoutVersion, {}]) {
+    const { org: _org, ...first } = PAYLOAD;
+    // the first format, which named no org, is refused too
+    for (const payload of [{ ...first, v: 1 }, { ...PAYLOAD, v: 1 }, { ...PAYLOAD, v: 3 }, { ...PAYLOAD, v: 0 }, { ...PAYLOAD, v: "2" }, { ...PAYLOAD, v: 1.5 }, { ...PAYLOAD, v: null }, { ...PAYLOAD, v: [2] }, withoutVersion, {}]) {
       expectReason("unsupported-version", forge(HEADER, payload));
     }
   });
 
   it("invalid-payload", () => {
     const { tpl: _tpl, ...withoutTemplate } = PAYLOAD;
+    const { org: _org, ...withoutOrg } = PAYLOAD;
     const repos = (...entries: unknown[]) => ({ ...PAYLOAD, repos: entries });
     const payloads: unknown[] = [
       "[]",
@@ -299,6 +305,10 @@ describe("every reason a token is refused", () => {
       "﻿" + JSON.stringify(PAYLOAD),
       JSON.stringify(PAYLOAD).replace("{", '{"__proto__":{"repos":[]},'),
       withoutTemplate,
+      withoutOrg,
+      { ...PAYLOAD, org: null },
+      { ...PAYLOAD, org: ["org_Acme-1"] },
+      { ...PAYLOAD, org: "org\n1" },
       { ...PAYLOAD, branches: ["main"] },
       { ...PAYLOAD, jti: "1" },
       { ...PAYLOAD, claim: "" },
@@ -397,7 +407,7 @@ describe("every reason a token is refused", () => {
 
   it("checks the signature before it says anything about the payload", () => {
     const forged = es256(stranger.privateKey);
-    for (const payload of [{ ...PAYLOAD, v: 2 }, { ...PAYLOAD, claim: "sbx-000000" }, { ...PAYLOAD, exp: 1 }, "[]"]) {
+    for (const payload of [{ ...PAYLOAD, v: 1 }, { ...PAYLOAD, org: "org-other" }, { ...PAYLOAD, claim: "sbx-000000" }, { ...PAYLOAD, exp: 1 }, "[]"]) {
       expect(check(forge(HEADER, payload, forged))).toBe("bad-signature");
     }
   });

@@ -23,7 +23,8 @@ import { GitScopeError, isCanonicalGitScopeRepo } from "./repos.js";
 
 export const GIT_SCOPE_TYP = "xyne-git-scope+jwt";
 export const GIT_SCOPE_ALG = "ES256";
-export const GIT_SCOPE_VERSION = 1;
+/** 2: the list names the org it is for. */
+export const GIT_SCOPE_VERSION = 2;
 /** Hard cap on the whole token, in characters (a token is ASCII, so also bytes). */
 export const GIT_SCOPE_MAX_TOKEN_LENGTH = 16 * 1024;
 /** How far in the future `iat` may be before the token is refused. `exp` gets no allowance. */
@@ -51,7 +52,9 @@ export interface GitScopeRepo {
 }
 
 export interface GitScopePayload {
-  readonly v: 1;
+  readonly v: 2;
+  /** The Claw org the list is for: git-gateway uses only that org's git logins. */
+  readonly org: string;
   /** SandboxClaim name. */
   readonly claim: string;
   /** SandboxClaim namespace. */
@@ -110,8 +113,8 @@ export type GitScopeVerification =
   | { readonly ok: true; readonly scope: VerifiedGitScope }
   | { readonly ok: false; readonly reason: GitScopeRejection; readonly detail?: string };
 
-const PAYLOAD_KEYS = ["v", "claim", "ns", "tpl", "profile", "iat", "exp", "repos"] as const;
-const NAME_KEYS = ["claim", "ns", "tpl", "profile"] as const;
+const PAYLOAD_KEYS = ["v", "org", "claim", "ns", "tpl", "profile", "iat", "exp", "repos"] as const;
+const NAME_KEYS = ["org", "claim", "ns", "tpl", "profile"] as const;
 const HEADER_KEYS = ["alg", "typ", "kid"] as const;
 const REPO_KEYS = ["repo", "access"] as const;
 const REPO_KEYS_WITH_PUSH = ["repo", "access", "push"] as const;
@@ -172,11 +175,11 @@ function checkPayload(value: unknown): PayloadCheck {
   const bad = (problem: string): PayloadCheck => ({ ok: false, problem });
   // the list must be an object
   if (!isRecord(value)) return bad("payload is not an object");
-  // format version 1 only
+  // format version 2 only: a list that names no org is refused
   if (value["v"] !== GIT_SCOPE_VERSION) return bad(`v is not ${GIT_SCOPE_VERSION}`);
-  // exactly the eight known fields, nothing extra
+  // exactly the nine known fields, nothing extra
   if (!hasExactlyKeys(value, PAYLOAD_KEYS)) return bad(`payload must have exactly the members ${PAYLOAD_KEYS.join(", ")}`);
-  // claim, namespace, template and profile: short strings with no control characters
+  // org, claim, namespace, template and profile: short strings with no control characters
   for (const key of NAME_KEYS) {
     if (!isName(value[key])) return bad(`${key} must be a string of 1 to ${MAX_NAME_LENGTH} characters without control characters`);
   }
@@ -221,6 +224,7 @@ function checkPayload(value: unknown): PayloadCheck {
     ok: true,
     payload: {
       v: GIT_SCOPE_VERSION,
+      org: value["org"] as string,
       claim: value["claim"] as string,
       ns: value["ns"] as string,
       tpl: value["tpl"] as string,

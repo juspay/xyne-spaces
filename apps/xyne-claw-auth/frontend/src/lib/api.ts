@@ -1824,6 +1824,16 @@ export async function changePushAllowed(userId: string, orgId: string, change: "
   return (await devices.changePushAllowed(currentPasskeyAccount(userId), orgId, change, entry)).entries;
 }
 
+/** Whose runs may read the org's repositories from a sandbox, in the user's org; entries as listPushAllowed's. */
+export async function listReadAllowed(): Promise<PushAllowedEntry[]> {
+  return (await devices.readAllowed()).entries;
+}
+
+/** Add or remove one entry with the user's passkey (org admins only); returns the list after it. */
+export async function changeReadAllowed(userId: string, orgId: string, change: "add" | "remove", entry: string): Promise<PushAllowedEntry[]> {
+  return (await devices.changeReadAllowed(currentPasskeyAccount(userId), orgId, change, entry)).entries;
+}
+
 /** A sandbox profile that lists repos, as the org's admins added it. */
 export type SandboxRepoAccess = SandboxRepoProfile & { /** The Claw user id of the admin who added it. */ addedBy: string };
 

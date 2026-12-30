@@ -38,7 +38,7 @@ import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
-import { artifactSignal, isSealedJson, runPush, toolErrorClass, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
+import { artifactSignal, isSealedJson, runPush, runRead, toolErrorClass, type RunPush, type RunRead, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
 import { bodyHash } from "xyne-claw-shared/mcp/protocol";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { slowReplyDispatcher } from "./http-dispatcher.js";
@@ -215,6 +215,8 @@ export interface DataPlaneRun {
   replyArgs: Set<string>;
   /** Whether the run may push from a sandbox (sandbox/may-push); asked at most once, when it first matters. */
   push: RunPush;
+  /** Whether the run may read its org's repositories from a sandbox (sandbox/may-read), given the org the sandbox's list is for; asked before every use of one. */
+  read: RunRead;
   /** Renews the lease while the run waits on something else, like a sandbox starting. */
   keepalive?: NodeJS.Timeout;
 }
@@ -425,6 +427,7 @@ async function claimDataPlaneRun(sessionId: string, sessionToken: string, stop?:
     sealArgs: new Map(),
     replyArgs: new Set(),
     push: runPush(sessionId, () => op(run, "/v1/sandbox/may-push", {}, z.unknown())),
+    read: runRead(sessionId, (org) => op(run, "/v1/sandbox/may-read", { org }, z.unknown())),
   };
   runsByHandle.set(run.handle, run);
   run.keepalive = setInterval(() => void keepAlive(run), KEEPALIVE_MS).unref();

@@ -20,7 +20,7 @@ const pem = key.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 const keys = { k: key.publicKey.export({ type: "spki", format: "pem" }).toString() };
 const NOW = 1_790_000_000;
 const sign = (repos: unknown) =>
-  signGitScope({ v: 1, claim: "c", ns: "n", tpl: "t", profile: "p", iat: NOW, exp: NOW + 60, repos: repos as GitScopeRepo[] }, pem, "k");
+  signGitScope({ v: 2, org: "org-1", claim: "c", ns: "n", tpl: "t", profile: "p", iat: NOW, exp: NOW + 60, repos: repos as GitScopeRepo[] }, pem, "k");
 const scopeOf = (repos: GitScopeRepo[]) => {
   const result = verifyGitScope(sign(repos), { keys, now: NOW, expected: { claim: "c", namespace: "n", template: "t" } });
   if (!result.ok) throw new Error(result.reason);
