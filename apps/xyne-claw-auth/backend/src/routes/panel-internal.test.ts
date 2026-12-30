@@ -59,7 +59,7 @@ describe("POST /internal/panel/call", () => {
   });
 
   it("refuses any other tool, so app control and the desktop browser stay unreachable", async () => {
-    for (const toolName of ["app-click", "app-navigate", "open-url", "page-click", "", undefined]) {
+    for (const toolName of ["app-click", "app-navigate", "open-url", "page-click", "constructor", "__proto__", "toString", "hasOwnProperty", "", undefined, 7]) {
       expect(await call({ toolName, params: {} })).toEqual({ status: 400, payload: { success: false, error: "Unknown panel tool" } });
     }
     expect(openInThreadPanel).not.toHaveBeenCalled();

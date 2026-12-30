@@ -16,11 +16,18 @@ type PanelCall = (input: {
   args: Record<string, unknown>;
 }) => Promise<OpenInPanelResult>;
 
-const PANEL_TOOLS: ReadonlyMap<string, PanelCall> = new Map([
-  [OPEN_IN_PANEL_TOOL, openInThreadPanel],
-  [SHOW_AGENT_THREADS_TOOL, setThreadAgentThreadsPreference],
-  [WORKSPACE_PANEL_TOOL, controlThreadPanel],
-]);
+function panelCall(toolName: string): PanelCall | null {
+  switch (toolName) {
+    case OPEN_IN_PANEL_TOOL:
+      return openInThreadPanel;
+    case SHOW_AGENT_THREADS_TOOL:
+      return setThreadAgentThreadsPreference;
+    case WORKSPACE_PANEL_TOOL:
+      return controlThreadPanel;
+    default:
+      return null;
+  }
+}
 
 const MAX_PARAM_CHARS = 4000;
 
@@ -30,7 +37,7 @@ router.post("/call", guard({ who: ["run"] }), async (req: Request, res: Response
   const body = req.body as { toolName?: unknown; params?: unknown } | null;
   const userId = req.session?.userId ?? "";
   const toolName = typeof body?.toolName === "string" ? body.toolName.trim() : "";
-  const call = PANEL_TOOLS.get(toolName);
+  const call = panelCall(toolName);
   if (!userId || !call) {
     res.status(400).json({ success: false, error: "Unknown panel tool" });
     return;
