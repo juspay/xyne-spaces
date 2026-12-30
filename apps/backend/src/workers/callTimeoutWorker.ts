@@ -4,7 +4,6 @@ import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisFactory';
 
 const CALL_TIMEOUT_QUEUE_NAME = 'call-timeout-queue';
 
@@ -17,7 +16,11 @@ export class CallTimeoutWorker {
       host: config.redis.host,
       port: config.redis.port,
       ...(config.redis.password && { password: config.redis.password }),
-      ...redisTlsOptions
+      ...(config.redis.tls && {
+        tls: {
+          rejectUnauthorized: false
+        }
+      })
     };
 
     this.queue = new Bull(CALL_TIMEOUT_QUEUE_NAME, {

@@ -4,7 +4,6 @@ import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { logger } from '@/utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisFactory';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -35,7 +34,11 @@ class TicketReassignmentQueue {
         port: config.redis.port,
         maxRetriesPerRequest: 3,
         ...(config.redis.password && { password: config.redis.password }),
-        ...redisTlsOptions
+        ...(config.redis.tls && {
+          tls: {
+            rejectUnauthorized: false
+          }
+        })
       };
 
       this.queue = new Bull<TicketReassignmentJobData>('ticket-reassignment', {

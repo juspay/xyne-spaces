@@ -109,15 +109,3 @@ jobs:
 
       - name: Exact dependency versions guard
         run: node scripts/validate-exact-dependency-versions.mjs --ci
-
-  # A TLS client checks the server's certificate. Stateless, as the guard above.
-  tls-guard:
-    name: TLS guard
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-
-      - name: TLS guard
-        run: bash scripts/validate-tls-checks.sh

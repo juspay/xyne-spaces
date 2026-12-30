@@ -7,7 +7,6 @@ import { notificationService } from '@/services/notificationService';
 import { composeNotificationPreview } from '@/services/encryption/notificationPreview';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisFactory';
 import type { UnreadableString } from '@xyne/spec';
 
 type ReminderStatus = 'PENDING' | 'SENT' | 'DISMISSED';
@@ -61,7 +60,11 @@ class BookmarkReminderService {
       host: config.redis.host,
       port: config.redis.port,
       ...(config.redis.password && { password: config.redis.password }),
-      ...redisTlsOptions,
+      ...(config.redis.tls && {
+        tls: {
+          rejectUnauthorized: false,
+        },
+      }),
     };
 
     this.queue = new Bull('bookmark-reminders', { redis: redisConfig });

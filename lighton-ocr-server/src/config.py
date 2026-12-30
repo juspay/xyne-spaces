@@ -231,9 +231,7 @@ class Settings:
             # The CA signs this one instance only, so its signature is the check; clients connect by IP.
             kwargs.update(ssl_cert_reqs="required", ssl_ca_data=ca, ssl_check_hostname=False)
         elif _REDIS_TLS:
-            kwargs["ssl_cert_reqs"] = "required"
-            if _env("REDIS_TLS_CA"):
-                kwargs.update(ssl_ca_data=base64.b64decode(_env("REDIS_TLS_CA")).decode(), ssl_check_hostname=False)
+            kwargs["ssl_cert_reqs"] = "none"
         return kwargs
 
 

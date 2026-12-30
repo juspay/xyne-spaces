@@ -92,18 +92,16 @@ function connectRedis() {
   try {
     const mod = require(redis.modulePath);
     const Ctor = mod.Redis || mod.default || mod;
-    // As the main thread connects (@xyne/redis-iam): its TLS options hold a function, which can't be sent here.
-    const auth = require(redis.auth.modulePath);
-    const options = { ...redis.options, ...(redis.auth.tls ? { tls: auth.redisTls(redis.auth.tlsCa) } : {}) };
-    if (redis.auth.iam) {
-      auth.installRedisIamAuth(Ctor, {
-        tlsCa: redis.auth.tlsCa,
+    if (redis.iam) {
+      // Valkey IAM auth: the same hook the main thread installs (@xyne/redis-iam).
+      require(redis.iam.modulePath).installRedisIamAuth(Ctor, {
+        tlsCa: redis.iam.tlsCa,
         onTokenError: (err) => {
           try { console.error("[loop-watchdog] failed to fetch IAM access token: " + String(err && err.message)); } catch {}
         },
       });
     }
-    const client = new Ctor(options);
+    const client = new Ctor(redis.options);
     client.on("error", () => {});
     return client;
   } catch (err) {
@@ -250,7 +248,7 @@ setInterval(() => {
 
 export interface WatchdogRedisConfig {
   modulePath: string;
-  auth: { modulePath: string; iam: boolean; tls: boolean; tlsCa: string | undefined };
+  iam?: { modulePath: string; tlsCa: string | undefined } | undefined;
   options: Record<string, unknown>;
   podAliveKey: string;
   podAliveTtlSeconds: number;
@@ -265,19 +263,23 @@ export function redisWorkerConfig(env: NodeJS.ProcessEnv = process.env): Watchdo
   const connection = redisConnectionOptions(env);
   if (!connection) return null;
   let modulePath: string;
-  let authPath: string;
+  let iam: WatchdogRedisConfig["iam"];
   try {
     modulePath = createRequire(import.meta.url).resolve("ioredis");
-    authPath = createRequire(import.meta.url).resolve("@xyne/redis-iam");
+    if (env["REDIS_IAM_AUTH"] === "true") {
+      iam = {
+        modulePath: createRequire(import.meta.url).resolve("@xyne/redis-iam"),
+        tlsCa: env["REDIS_TLS_CA"],
+      };
+    }
   } catch {
     return null;
   }
-  const { tls, ...options } = connection;
   return {
     modulePath,
-    auth: { modulePath: authPath, iam: env["REDIS_IAM_AUTH"] === "true", tls: tls !== undefined, tlsCa: env["REDIS_TLS_CA"] },
+    iam,
     options: {
-      ...options,
+      ...connection,
       connectTimeout: 3_000,
       maxRetriesPerRequest: 1,
     },

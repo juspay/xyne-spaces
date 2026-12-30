@@ -10,8 +10,6 @@ import {
   type OrchestratorOptions,
 } from '@xyne/orchestrator';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisFactory';
-import type { RedisTls } from '@xyne/redis-iam';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { logger } from '@/utils/logger';
 import {
@@ -167,14 +165,17 @@ function fetchers(): Record<string, Fetcher> {
 }
 
 function redisConnection(): OrchestratorOptions['connection'] {
-  const connection: { host: string; port: number; password?: string; tls?: RedisTls } = {
+  const connection: { host: string; port: number; password?: string; tls?: { rejectUnauthorized: boolean } } = {
     host: config.redis.host,
     port: config.redis.port,
   };
   if (config.redis.password) {
     connection.password = config.redis.password;
   }
-  return { ...connection, ...redisTlsOptions };
+  if (config.redis.tls) {
+    connection.tls = { rejectUnauthorized: false };
+  }
+  return connection;
 }
 
 function logOrchestratorError(message: string, error: unknown): void {

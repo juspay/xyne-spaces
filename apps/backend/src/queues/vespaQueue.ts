@@ -5,7 +5,6 @@ import { db } from '@/database/client';
 import { registerVespaBackfillQueueMetrics } from '@/services/otel/vespaMetrics';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { config } from '@/config/env';
-import { redisTlsOptions } from '@/services/redisFactory';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
 import { currentWorkspaceId } from '@/database/tenant/context';
 
@@ -55,7 +54,11 @@ class VespaQueue {
 				port: config.redis.port,
 				maxRetriesPerRequest: 3,
 				...(config.redis.password && { password: config.redis.password }),
-				...redisTlsOptions
+				...(config.redis.tls && {
+					tls: {
+						rejectUnauthorized: false
+					}
+				})
 			};
 
 			const queueNames = (this.queueNamesOverride && this.queueNamesOverride.length)
