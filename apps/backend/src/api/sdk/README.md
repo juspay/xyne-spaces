@@ -305,8 +305,16 @@ connectors included:
   both through unread, as for a browser (`clawAgentService.browserRunHeaders`), with the body
   (sealed task and text boxes included); claw-auth's data plane checks the signature.
 - **Which routes:** `claw/allowlist.ts`, deny by default. Claw's ACL still decides every call.
-  Left out: service and admin routes, approving devices (done in a browser with a passkey),
-  typing in credentials, creating scheduled jobs and standing delegations.
+  Left out: service and admin routes (the connector review queue included), approving devices
+  (done in a browser with a passkey), typing in or sharing a credential (the intake keys and
+  every route that saves one), creating, changing or resuming a scheduled job, and granting a
+  standing delegation or deciding a request for one. What only takes something away (pausing,
+  cancelling or deleting a job, revoking a delegation request, removing a credential or
+  connection) stays open.
+- **Files:** an answer that is neither JSON nor an event stream (attachments, thumbnails,
+  exports) is served as a download, with `Content-Security-Policy: sandbox` and
+  `X-Content-Type-Options: nosniff`, whatever claw-auth sent: its type is the uploader's, and the
+  Spaces API origin is one the session cookie reaches.
 - **Encryption:** the routes' manifest rules skip transform-request: their bodies are Claw's own,
   and reach claw-auth as sent.
 

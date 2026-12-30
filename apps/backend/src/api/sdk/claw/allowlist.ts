@@ -11,7 +11,9 @@
  * routes that are not for people at all (pod callbacks, webhooks, OAuth
  * redirects, the CLI device flow), the admin screens, and what is done only in
  * the browser with a passkey (approving a device, typing in a credential,
- * setting up a scheduled job or a standing delegation).
+ * setting up or changing a scheduled job, a standing delegation). What only
+ * takes something away (pausing, cancelling or deleting a job, revoking a
+ * delegation, removing a credential) stays open.
  *
  * Patterns: `:name` matches one segment, a trailing `**` matches the rest of the
  * path (one segment or more).
@@ -61,8 +63,13 @@ const ALLOW: readonly Rule[] = [
   // Whether the client's device key is approved yet. Approving one is done in the browser.
   rule('/devices/list', ['POST']),
 
-  // Scheduled jobs: listing and changing existing ones (creating one is denied below).
-  ...mount('/scheduled-jobs'),
+  // Scheduled jobs: reading them, and pausing, cancelling or deleting one. Creating, changing
+  // (target channel, schedule, task) or resuming one is done in the browser.
+  rule('/scheduled-jobs', ['GET']),
+  rule('/scheduled-jobs/runs', ['GET']),
+  rule('/scheduled-jobs/:id', ['GET', 'DELETE']),
+  rule('/scheduled-jobs/:id/pause', ['POST']),
+  rule('/scheduled-jobs/:id/cancel', ['POST']),
   ...mount('/conversation-artifacts'),
 
   // The caller's own account: identity, connections, connector sign-in.
@@ -73,13 +80,13 @@ const ALLOW: readonly Rule[] = [
   // A connector's sign-in: where its credential goes (no secret), then the start the client signs.
   rule('/users/:userId/oauth/:provider/intake', ['GET']),
   rule('/users/:userId/oauth/:provider/authorize', ['POST']),
-  rule('/users/:userId/oauth/:provider/callback', ['POST']),
-  ...mount('/servers', ['GET']),
+  // The connector catalog and its credential forms (the review queue is for org admins).
+  rule('/servers', ['GET']),
+  rule('/servers/credential-fields', ['GET']),
   ...mount('/settings', ['GET']),
 
   // Everything else a user does in Claw that the SDK covers.
   ...mount('/artifact-apps'),
-  ...mount('/artifact-app-agents'),
   ...mount('/design-systems'),
   ...mount('/design-shares'),
   ...mount('/spaces'),
@@ -89,11 +96,6 @@ const ALLOW: readonly Rule[] = [
 ];
 
 const DENY: readonly Rule[] = [
-  // Service-to-service routes that sit inside otherwise user-facing mounts.
-  rule('/runs/by-agent/**'),
-  rule('/scheduled-jobs/:id/result'),
-  rule('/memory/recall-hits'),
-
   // Admin-only, kept out of the SDK by design (claw-auth would refuse a
   // non-admin anyway).
   rule('/agents/:slug/promote'),
@@ -109,18 +111,23 @@ const DENY: readonly Rule[] = [
   rule('/memory/banks/:agent/retention-sweep'),
   rule('/sandbox/repos/:key'),
 
-  // A connector's raw OAuth token is for the agent pod, never for a caller.
-  rule('/users/:userId/oauth/:provider/token'),
-
-  // Done in the browser only: typing in a credential (an intake seals it for the data plane), a
-  // scheduled job, which runs without a browser on the owner's passkey delegation, and a
-  // standing delegation.
+  // Done in the browser only. Typing in a credential: its intake key, and every route that saves or
+  // shares one (an intake key is also handed out elsewhere, so the saving routes are what is shut).
   rule('/users/:userId/connections/intake'),
+  rule('/users/:userId/connections', ['POST', 'PUT', 'PATCH']),
   rule('/agents/:slug/mcp/connections/intake'),
+  rule('/agents/:slug/mcp/connections', ['POST', 'PUT', 'PATCH']),
   rule('/subagents/:name/mcp/connections/intake'),
-  rule('/scheduled-jobs', ['POST']),
+  rule('/subagents/:name/mcp/connections', ['POST', 'PUT', 'PATCH']),
+  rule('/agents/:slug/provider-credentials', ['POST', 'PUT', 'PATCH']),
+  rule('/agents/:slug/provider-credentials/:provider/intake'),
+  rule('/agents/:slug/provider-credentials/:provider/share'),
+  // A standing delegation, which a scheduled job runs on without a browser: granting one, and
+  // deciding a request for one. Revoking a delegation request stays open.
   rule('/agents/:slug/delegation-grants', ['POST', 'PUT', 'PATCH', 'DELETE']),
   rule('/agents/:slug/delegation-grants/**', ['POST', 'PUT', 'PATCH', 'DELETE']),
+  rule('/agents/:slug/delegation-requests', ['POST', 'PUT', 'PATCH', 'DELETE']),
+  rule('/agents/:slug/delegation-requests/:grantId/decision'),
 ];
 
 /** Lower-case ASCII letters only, as a case-insensitive JavaScript RegExp (Express's routes) compares them. */

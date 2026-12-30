@@ -46,6 +46,12 @@ const clawProxyDispatcher = new Agent({
 /** Request headers that describe the body, forwarded as sent. Nothing else is. */
 const FORWARDED_REQUEST_HEADERS = ['content-type', 'content-length', 'accept'] as const;
 
+/** `disposition` as a download: its type made `attachment`, its parameters (the filename) kept. */
+export function asAttachment(disposition: string | null): string {
+  const params = disposition?.match(/;[\s\S]*$/)?.[0] ?? '';
+  return `attachment${params}`;
+}
+
 /** Response headers worth keeping on a non-JSON response. */
 const FORWARDED_RESPONSE_HEADERS = [
   'content-type',
@@ -225,12 +231,18 @@ export async function relayClawRequest(req: Request, res: Response, path: string
       return;
     }
 
-    // Binary or text: attachment downloads, thumbnails, exports.
+    // Binary or text: attachment downloads, thumbnails, exports. Their type is the uploader's, and
+    // this is the Spaces API origin, which the session cookie reaches: so the answer is always a
+    // download, sandboxed and never sniffed, whatever claw-auth sent (it relies on a CSP that is not
+    // forwarded, and serves some files inline).
     res.status(upstream.status);
     for (const name of FORWARDED_RESPONSE_HEADERS) {
       const value = upstream.headers.get(name);
       if (value) res.setHeader(name, value);
     }
+    res.setHeader('Content-Disposition', asAttachment(upstream.headers.get('content-disposition')));
+    res.setHeader('Content-Security-Policy', 'sandbox');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     await pipeBody(upstream.body, res, abort.signal);
   } finally {
     res.off('close', onClose);

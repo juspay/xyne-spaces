@@ -80,6 +80,10 @@ export function SdkClawApproval({
         Whoever has the terminal or app showing this code will be able to start Claw runs and open
         your Claw chat history as <span className='text-foreground'>{account}</span> for 30 days.
       </p>
+      <p className='rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300'>
+        Only continue if you just asked for this in a terminal or app on your own computer. Nobody
+        from Xyne or your company will ever send you a code or ask you to type one.
+      </p>
       <label htmlFor='sdk-claw-code' className='text-foreground'>
         Claw code shown in your terminal
       </label>

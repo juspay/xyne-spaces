@@ -173,7 +173,8 @@ const TOOL_GROUPS: { label: string; tools: McpTool[] }[] = [
       },
       {
         name: 'spaces_claw_schedule',
-        description: 'Change, pause, resume or cancel a scheduled job (set one up in Xyne Spaces).',
+        description:
+          'Pause or cancel a scheduled job (set one up, change or resume it in Xyne Spaces).',
         write: true,
       },
       {
