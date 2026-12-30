@@ -345,6 +345,13 @@ export class AuthSessionService {
     });
   }
 
+  /** findActiveById as `owner` (from a verified token), where no request user is set. Throws when the database can't answer. */
+  findActiveAsOwner(id: string, owner: SessionOwner) {
+    const { sub, workspaceId, memberId } = owner;
+    const asOwner = { user: { id: sub, workspaceId, memberId } } as unknown as Request;
+    return runInRequestContext(asOwner, async () => await this.findActiveById(id, memberId));
+  }
+
   /** Active access row of the workspace this session most recently entered (login landing or latest switch), or null. */
   lastWorkspaceAccess(authSessionId: string): Promise<{ id: string; workspaceId: string } | null> {
     return db.authSessionWorkspaceAccess.findFirst({
@@ -621,9 +628,7 @@ export class AuthSessionService {
         sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      const { sub: id, workspaceId, memberId } = owner;
-      const asOwner = { user: { id, workspaceId, memberId } } as unknown as Request;
-      return runInRequestContext(asOwner, async () => await this.findActiveById(sessionId, memberId)).then(
+      return this.findActiveAsOwner(sessionId, owner).then(
         session => session === null,
         dbError => {
           logger.error('[AUTH-SESSION] Failed to check the auth session in the database; letting the request through', {

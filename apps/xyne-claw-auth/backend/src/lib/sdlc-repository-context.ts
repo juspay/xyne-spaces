@@ -1,15 +1,16 @@
 import type { Prisma } from "@prisma/client";
 import { SDLC_TOOL_NAMES } from "xyne-claw-shared";
-import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { resolveSpacesAccess, type SpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { spacesUserIdForClawUser } from "./users-jit.js";
-import { SpacesApiError, spacesFetch } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { spacesFetch } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { agentRequestRepository } from "../repositories/index.js";
 import { writeAuditLog } from "./audit.js";
-import { serviceAuthHeaders, serviceSigningConfigured } from "./service-assertion.js";
+import { serviceSigningConfigured } from "./service-assertion.js";
+import { serviceCall, SpacesAgentError } from "./spaces-agent-client.js";
+import { CLAW_USER_TOKEN_HEADER } from "./spaces-request-auth.js";
 import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/crypto/canvasBlob";
 import { decryptCanvasBlob } from "../services/canvasContent.js";
 
@@ -135,12 +136,6 @@ export async function resolveSdlcHubContextForUser(
   }
 }
 
-/** claw-auth calling Spaces' internal SDLC routes as itself (a signed service assertion per request). */
-function spacesServiceAuth(): { serviceSigner: (method: string, path: string) => Record<string, string>; baseUrl: string } | undefined {
-  if (!serviceSigningConfigured()) return undefined;
-  return { serviceSigner: (method, path) => serviceAuthHeaders("xyne-spaces", method, path), baseUrl: CONFIG.spacesInternalUrl };
-}
-
 /** Document: legacy markdown, or a content blob of a keyed canvas. */
 interface HubKnowledgeDocument { title: string; canvasId?: string; workspaceId?: string; markdown?: string; content?: CanvasStoredContent | null }
 
@@ -153,17 +148,20 @@ export interface SdlcHubKnowledge {
   isHubAdmin?: boolean;
 }
 
-export async function loadSdlcHubKnowledge(channelId: string, userId: string): Promise<SdlcHubKnowledge | undefined> {
-  const auth = spacesServiceAuth();
-  if (!auth) return undefined;
-  const response = (await spacesFetch(
+/** The hub's knowledge, as the person the run's `clawUserToken` names: Spaces refuses the call without one. */
+export async function loadSdlcHubKnowledge(channelId: string, userId: string, clawUserToken: string): Promise<SdlcHubKnowledge | undefined> {
+  if (!serviceSigningConfigured()) return undefined;
+  const response = await serviceCall<Omit<Partial<SdlcHubKnowledge>, "documents"> & { documents?: HubKnowledgeDocument[] }>(
+    "POST",
     "/api/internal/sdlc/agent/hub-knowledge",
-    // Runs at every SDLC run start, which the 30 s default would stall.
-    { method: "POST", body: JSON.stringify({ channelId, actorUserId: userId }), signal: AbortSignal.timeout(5_000) },
-    auth,
-  )) as Omit<Partial<SdlcHubKnowledge>, "documents"> & { documents?: HubKnowledgeDocument[] };
+    // `actorUserId` is read only by a Spaces that predates the token.
+    { channelId, actorUserId: userId },
+    // Runs at every SDLC run start, which the 10 s default would stall.
+    5_000,
+    { [CLAW_USER_TOKEN_HEADER]: clawUserToken },
+  );
   return {
-    documents: await openHubDocuments(response.documents ?? []),
+    documents: await openHubDocuments(response.documents ?? [], clawUserToken),
     files: response.files ?? [],
     skills: response.skills ?? [],
     ...(typeof response.isHubAdmin === "boolean" ? { isHubAdmin: response.isHubAdmin } : {}),
@@ -171,13 +169,13 @@ export async function loadSdlcHubKnowledge(channelId: string, userId: string): P
 }
 
 // TODO(claw-enc): move to the claw encryption service
-async function openHubDocuments(documents: HubKnowledgeDocument[]): Promise<Array<{ title: string; markdown: string }>> {
+async function openHubDocuments(documents: HubKnowledgeDocument[], clawUserToken: string): Promise<Array<{ title: string; markdown: string }>> {
   const opened = await Promise.all(
     documents.map(async (d) => {
       if (!isEncryptedBlob(d.content)) return { title: d.title, markdown: d.markdown ?? "" };
       if (!d.canvasId || !d.workspaceId) return null;
       try {
-        return { title: d.title, markdown: (await decryptCanvasBlob(d.workspaceId, d.canvasId, d.content)).markdown };
+        return { title: d.title, markdown: (await decryptCanvasBlob(d.workspaceId, d.canvasId, d.content, clawUserToken)).markdown };
       } catch (err) {
         log.warn("[sdlc-hub-knowledge] document decrypt failed", { canvasId: d.canvasId, error: errMsg(err) });
         return null;
@@ -229,8 +227,9 @@ export async function loadHubRunContext(
   // Hub membership is keyed by the Spaces user id.
   spacesUserId: string,
   orgId: string,
+  clawUserToken: string,
 ): Promise<{ text?: string; skills: HubRunSkill[] }> {
-  const hub = await loadSdlcHubKnowledge(channelId, spacesUserId);
+  const hub = await loadSdlcHubKnowledge(channelId, spacesUserId, clawUserToken);
   if (!hub) return { skills: [] };
   // Every channel run reaches here, and only a hub has links.
   const skills =
@@ -261,19 +260,25 @@ export async function loadHubRunContext(
  * Links a skill made during a hub run to that hub, then asks a claw admin to make it global: until then
  * no hub run loads it. A non-admin's skill, or one made outside a hub, stays personal with no request.
  */
-export async function linkSdlcHubSkill(channelId: string, userId: string, skillId: string): Promise<void> {
-  const auth = spacesServiceAuth();
-  if (!auth) return;
-  // Spaces checks hub membership by the Spaces user id. Callers pass it when they have it; a Claw id is converted.
+export async function linkSdlcHubSkill(channelId: string, userId: string, skillId: string, clawUserToken: string | undefined): Promise<void> {
+  if (!serviceSigningConfigured()) return;
+  // Spaces links as the person this token names (the approval's), so without one there is no link.
+  if (!clawUserToken) {
+    log.warn("[sdlc-hub-skill] not linked: the approval carried no Claw user token");
+    return;
+  }
+  // Read only by a Spaces that predates the token.
   const actorUserId = await spacesUserIdForClawUser(userId);
-  const result = (await spacesFetch(
+  const result = await serviceCall<{ linked?: boolean }>(
+    "POST",
     "/api/internal/sdlc/agent/hub-skill",
-    { method: "POST", body: JSON.stringify({ channelId, actorUserId, skillId }), signal: AbortSignal.timeout(5_000) },
-    auth,
+    { channelId, actorUserId, skillId },
+    5_000,
+    { [CLAW_USER_TOKEN_HEADER]: clawUserToken },
   ).catch((err: unknown) => {
-    if (err instanceof SpacesApiError && err.status === 403) return { linked: false };
+    if (err instanceof SpacesAgentError && err.status === 403) return { linked: false };
     throw err;
-  })) as { linked?: boolean };
+  });
   if (!result.linked) return;
   // The same request "Share with everyone" sends, from the owner, at most one pending.
   const skill = await prisma.skill.findUnique({ where: { id: skillId } });

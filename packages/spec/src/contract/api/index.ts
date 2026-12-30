@@ -687,10 +687,10 @@ export const auth = defineAuth(api, {
     // Each controller's access check is the login: claw-auth's service assertion (clawService).
     sdlc: {
       agent: {
-        repositoryContext: 'public',
+        // repositoryContext: 'public', DISABLED: re-enable with its contract.
         hubKnowledge: 'public',
         hubSkill: 'public',
-        registered: 'public',
+        // registered: 'public', DISABLED: re-enable with its contract.
       },
     },
     transitProxy: {

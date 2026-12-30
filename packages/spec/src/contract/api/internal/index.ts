@@ -58,13 +58,14 @@ export const internal = route('/internal', {
   /**
    * A canvas's CanvasContentKey for claw-auth, as a grant sealed to claw-auth's own key (role `claw-auth`
    * in the encryption service's service_keys): the backend asks the encryption service and relays the
-   * grant, which it can't open. claw-auth never calls the encryption service itself. 404
+   * grant, which it can't open. claw-auth never calls the encryption service itself. The user and
+   * workspace are the Claw user token's: 401 without one, 403 when they can't open the canvas. 404
    * `CANVAS_KEY_NOT_FOUND`: the canvas has no key.
    */
   clawCanvasKey: {
     method: 'POST',
     path: '/claw-canvas-key',
-    body: z.object({ workspaceId: z.string().min(1), canvasId: z.string().min(1) }),
+    body: z.object({ canvasId: z.string().min(1) }),
     response: z.object({ grant: z.string(), keyVersion: z.number() }),
   },
   /** Whether `conversationId` exists and `userId` may access it (Claw, before binding a session). */
@@ -168,8 +169,9 @@ export const internal = route('/internal', {
   },
   /**
    * The person clicked Try again on their brain card: the sources given up on (3 failed tries) wait for
-   * the next Build all again. claw-auth checks that the clicker is the brain's owner; the backend, that this
-   * person is in this workspace (404 otherwise).
+   * the next Build all again. claw-auth checks that the clicker is the brain's owner; the backend takes the
+   * person and workspace from the click's Claw user token (`x-xyne-claw-user-token`; 401 without a valid one),
+   * not from the body. 404 when the person isn't in the workspace.
    */
   brainRetryGivenUp: {
     method: 'POST',

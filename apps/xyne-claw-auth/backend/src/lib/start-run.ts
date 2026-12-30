@@ -50,6 +50,7 @@ import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
 import { approvedRunIn, cancelDataPlaneRun, handOutProviderConfigs, prepareDataPlaneRun, progressTargetOf, runCredentials, sealedTaskRefusal, SpacesHistoryRequest, type ApprovedRun, type AttachedRef, type DataPlaneRun, type GoalTurn, type RunApproval, type RunTokenScope } from "./data-plane.js";
 import { resolveCanonicalUserIdOrSelf, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "./users-jit.js";
+import { runClawUserToken } from "./spaces-request-auth.js";
 import {
   resolveAgentProviderConfigs,
   resolveSubagentProviderMode,
@@ -1025,6 +1026,13 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         interactive: !isScheduledOrAutomationEvent(eventType),
       });
     }
+    const requestedSessionId = (body as { sessionId?: unknown }).sessionId;
+    const internalSessionId =
+      isInternalRun &&
+      typeof requestedSessionId === "string" &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(requestedSessionId)
+        ? requestedSessionId
+        : undefined;
     let hubSkills: ReturnType<typeof toRunSkill>[] = [];
     // A limited run gets no hub knowledge or skills: they are not on any list it was given.
     if (effectiveChannelId && !runToolLimit) {
@@ -1039,9 +1047,15 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         const hubWorkspaceId =
           typeof hubWorkspaceRaw === "string" && hubWorkspaceRaw.trim() ? hubWorkspaceRaw.trim() : undefined;
         const hubKnowledgeUserId = await spacesUserIdForClawUser(resolved.userId, hubWorkspaceId);
-        const hub = await loadHubRunContext(effectiveChannelId, hubKnowledgeUserId, agent.orgId);
-        hubSkills = hub.skills.map(toRunSkill);
-        if (hub.text) mergedContext = mergedContext ? `${hub.text}\n\n${mergedContext}` : hub.text;
+        // Spaces gives it only to the run's person, by the token they started the run with.
+        const clawUserToken = internalSessionId ? await runClawUserToken(internalSessionId, hubKnowledgeUserId, hubWorkspaceId) : undefined;
+        if (clawUserToken) {
+          const hub = await loadHubRunContext(effectiveChannelId, hubKnowledgeUserId, agent.orgId, clawUserToken);
+          hubSkills = hub.skills.map(toRunSkill);
+          if (hub.text) mergedContext = mergedContext ? `${hub.text}\n\n${mergedContext}` : hub.text;
+        } else if (sdlcAgentRunContext) {
+          log.warn(`[run] SDLC Hub Knowledge not loaded: the run has no Claw user token agent=${agentSlug} eventType=${eventType}`);
+        }
       } catch (err) {
         log.warn("[run] failed to load SDLC Hub Knowledge:", errMsg(err));
       }
@@ -1089,13 +1103,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       runToolLimitAllows(runToolLimit, "callableAgents", callee.slug),
     ) as typeof grantedCallableAgents;
 
-    const requestedSessionId = (body as { sessionId?: unknown }).sessionId;
-    const internalSessionId =
-      isInternalRun &&
-      typeof requestedSessionId === "string" &&
-      /^[A-Za-z0-9_-]{1,128}$/.test(requestedSessionId)
-        ? requestedSessionId
-        : undefined;
     const sessionId = internalSessionId ?? randomUUID();
     const bodyIdempotencyKey =
       typeof requestedIdempotencyKey === "string" && requestedIdempotencyKey.trim().length > 0

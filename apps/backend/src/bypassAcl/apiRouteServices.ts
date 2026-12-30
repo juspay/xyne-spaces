@@ -2314,6 +2314,19 @@ export function storeTwinReplyDraftInOwnerWorkspace(draft: Parameters<typeof cre
   );
 }
 
+/** For api/internal/s2s.controller.ts (internalClawCanvasKey): whether the user may open the canvas, by the rules of opening it in Spaces. */
+export function canNamedUserViewCanvas(canvasId: string, userId: string, workspaceId: string): Promise<boolean> {
+  return inWorkspace(
+    ['Canvas', 'CanvasParticipant', 'CanvasFolder', 'User', 'UserGroupMapping', 'ChannelParticipant', 'Channel', 'GuestAccess'],
+    "internal claw canvas key: check the named user's canvas access, in their workspace",
+    { userId, workspaceId },
+    async () => {
+      const auth = await canvasAuthService.checkCanvasAccess(canvasId, userId);
+      return auth.canView && auth.canvas?.id === canvasId;
+    },
+  );
+}
+
 /** Relocated from api/internal/s2s.controller.ts (internalConversationAccess). Checks the named user's access to a conversation, in their workspace. */
 export function checkConversationAccessForNamedUser(conversationId: string, userId: string) {
   return asNamedUser(userId, "internal conversation access: check the named user's access, in their workspace", async () => {

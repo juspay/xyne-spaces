@@ -1272,7 +1272,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         if (hubChannelId) {
           const { linkSdlcHubSkill } = await import("../lib/sdlc-repository-context.js");
           // The card's raw Spaces id names the hub's workspace; converting the Claw id back could pick another one.
-          void linkSdlcHubSkill(hubChannelId, rawCallerUserId ?? writeUserId, outcome.id).catch((err) =>
+          void linkSdlcHubSkill(hubChannelId, rawCallerUserId ?? writeUserId, outcome.id, res.locals["clawUserToken"] as string | undefined).catch((err) =>
             log.warn(`[flow-action] create-skill hub link failed slug=${outcome.slug}: ${err instanceof Error ? err.message : String(err)}`),
           );
         }
@@ -2079,8 +2079,13 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
       // Try again (sources given up on): they wait for the next Build all again. Starts nothing either.
       if (actionId === BRAIN_RETRY_ACTION_ID) {
+        const clickToken = res.locals["clawUserToken"] as string | undefined;
+        if (!clickToken) {
+          res.status(422).json({ type: "error", message: "Could not do that as you. Reload Spaces and try again." } satisfies AppActionResponse);
+          return;
+        }
         try {
-          await retryGivenUpSources({ spacesUserId: click.binding.ownerUserId, workspaceId: click.binding.workspaceId });
+          await retryGivenUpSources({ spacesUserId: click.binding.ownerUserId, workspaceId: click.binding.workspaceId }, clickToken);
           res.json({ type: "ack", message: "They're waiting again. Build your brain to try them." } satisfies AppActionResponse);
         } catch (err) {
           log.warn("[flow-action] brain-build: could not retry given-up sources", { error: errMsg(err) });

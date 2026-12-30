@@ -15,7 +15,8 @@ import {
 import { CONFIG } from "../config.js";
 import { HttpError } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
-import { SERVICE_ASSERTION_HEADER, signServiceAssertion } from "../lib/service-assertion.js";
+import { serviceAuthHeaders } from "../lib/service-assertion.js";
+import { CLAW_USER_TOKEN_HEADER } from "../lib/spaces-request-auth.js";
 import { createLogger } from "../logger.js";
 
 // ── Pinned key and grant  ──
@@ -79,17 +80,25 @@ const CANVAS_KEY_PATH = "/api/internal/claw-canvas-key";
 /**
  * CanvasContentKey as non-extractable keys. null = no key:
  * a legacy plaintext canvas, or a deployment without claw canvas encryption.
+ * Spaces gives a key only to the person `clawUserToken` names, so work no person started gets none.
  */
-export async function getCanvasContentKey(workspaceId: string, canvasId: string): Promise<CanvasContentKeys | null> {
+export async function getCanvasContentKey(workspaceId: string, canvasId: string, clawUserToken?: string): Promise<CanvasContentKeys | null> {
   const pin = pinnedKey();
   if (!pin) return null;
+  if (!clawUserToken) throw new HttpError(401, "A canvas key needs a Claw user token");
+  // `workspaceId` is read only by a Spaces that predates the token.
+  const body = JSON.stringify({ workspaceId, canvasId });
   // The backend asks the encryption service and relays the grant, sealed to this key: it can't open it.
   const res = await internalFetch(
     `${CONFIG.spacesInternalUrl}${CANVAS_KEY_PATH}`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", [SERVICE_ASSERTION_HEADER]: signServiceAssertion("xyne-spaces", "POST", CANVAS_KEY_PATH) },
-      body: JSON.stringify({ workspaceId, canvasId }),
+      headers: {
+        "Content-Type": "application/json",
+        ...serviceAuthHeaders("xyne-spaces", "POST", CANVAS_KEY_PATH, body),
+        [CLAW_USER_TOKEN_HEADER]: clawUserToken,
+      },
+      body,
     },
     { timeoutMs: 10_000 },
   );
@@ -111,8 +120,9 @@ export async function decryptCanvasBlob(
   workspaceId: string,
   canvasId: string,
   blob: CanvasBlob,
+  clawUserToken?: string,
 ): Promise<CanvasDbContent> {
-  const keys = await getCanvasContentKey(workspaceId, canvasId);
+  const keys = await getCanvasContentKey(workspaceId, canvasId, clawUserToken);
   if (!keys) throw noKey();
   return openCanvasContent(keys, canvasId, blob);
 }

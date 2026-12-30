@@ -16,6 +16,7 @@
  * Tokens are cached in memory until a minute before expiry.
  */
 
+import { createHash } from "node:crypto";
 import { internalFetch } from "./safe-fetch.js";
 import { CONFIG } from "../config.js";
 import { agentOfSpacesApp, agentPrincipal } from "../acl/identity.js";
@@ -64,10 +65,11 @@ export function agentCallsConfigured(): boolean {
   return serviceSigningConfigured();
 }
 
-/** One-shot assertion from claw-auth to Spaces for `method path`. */
-export function mintServiceAssertion(method: string, path: string): string {
+/** One-shot assertion from claw-auth to Spaces for `method path`, naming `body` (exactly as sent) if given. */
+export function mintServiceAssertion(method: string, path: string, body?: string): string {
   try {
-    return signServiceAssertion("xyne-spaces", method, path);
+    const bodyClaim = body === undefined ? {} : { bh: createHash("sha256").update(body).digest("hex") };
+    return signServiceAssertion("xyne-spaces", method, path, bodyClaim);
   } catch (err) {
     if (err instanceof ServiceAuthNotConfiguredError) throw new SpacesAgentError(err.message, 503);
     throw err;
@@ -77,14 +79,15 @@ export function mintServiceAssertion(method: string, path: string): string {
 /** A signed claw-auth → Spaces service call (throws SpacesAgentError on non-2xx). */
 export async function serviceCall<T>(method: "GET" | "POST", path: string, body?: unknown, timeoutMs = SERVICE_TIMEOUT_MS, extraHeaders: Record<string, string> = {}): Promise<T> {
   const url = `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}${path}`;
+  const sent = body === undefined ? undefined : JSON.stringify(body);
   const res = await internalFetch(url, {
     method,
     headers: {
       ...extraHeaders,
-      [SERVICE_ASSERTION_HEADER]: mintServiceAssertion(method, path),
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      [SERVICE_ASSERTION_HEADER]: mintServiceAssertion(method, path, sent),
+      ...(sent !== undefined ? { "content-type": "application/json" } : {}),
     },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(sent !== undefined ? { body: sent } : {}),
     redirect: "manual",
     signal: AbortSignal.timeout(timeoutMs),
   });

@@ -26,6 +26,7 @@ import { agentPrincipal, userPrincipal } from "../acl/identity.js";
 import { agentRunRepository } from "../repositories/index.js";
 import { runErrorClass } from "../lib/run-error-class.js";
 import { readNote, signNote } from "../lib/session-note.js";
+import { copyRunClawUserToken } from "../lib/spaces-request-auth.js";
 import { anyRunStopped, runCancelled } from "../lib/brain-run-stops.js";
 const log = createLogger("run-recovery-worker");
 
@@ -843,6 +844,7 @@ async function dispatchRetry(rootSessionId: string, reason: string, scheduledAt?
       ...(state.sessionContext.responseMode !== "conversation" ? { __skipUserMessagePersist: true } : {}),
     };
     const { runApproval, runMessage, runCard, spacesAgent } = state.sessionContext;
+    await copyRunClawUserToken(state.rootSessionId, retry.sessionId);
     const started = await runFor(redispatchBody, {
       userId: redispatchBody.userId ? String(redispatchBody.userId) : undefined,
       // The person's approval of the original run, as it was given: the data plane decides whether it still starts one.

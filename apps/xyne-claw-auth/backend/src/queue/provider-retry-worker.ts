@@ -37,6 +37,7 @@ import { internalFetch } from "../lib/safe-fetch.js";
 import { sealCard } from "../lib/card-signing.js";
 import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
 import { readNote, signNote } from "../lib/session-note.js";
+import { copyRunClawUserToken } from "../lib/spaces-request-auth.js";
 
 const log = createLogger("provider-retry");
 
@@ -332,6 +333,7 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
   const row = r.fromSessionId ? await agentRunRepository.startRetry(r.fromSessionId, retry.sessionId, retry.conversationId) : null;
   // A start that is refused leaves no retry row running.
   const failRow = (error: string) => (row ? agentRunRepository.failIfRunning(retry.sessionId, error).catch(() => 0) : 0);
+  if (r.fromSessionId) await copyRunClawUserToken(r.fromSessionId, retry.sessionId);
   let started: Awaited<ReturnType<typeof runFor>>;
   try {
     started = await runFor(

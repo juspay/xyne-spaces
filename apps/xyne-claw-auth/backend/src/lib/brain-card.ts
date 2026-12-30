@@ -446,14 +446,14 @@ interface BuildEndedReport {
 const REPORT_RETRY_MS = [1_000, 4_000];
 
 /** POST to the Spaces backend as this service: its service assertion signs the body too, which names the person. */
-async function postToSpaces(path: string, fields: Record<string, unknown>): Promise<Response> {
+async function postToSpaces(path: string, fields: Record<string, unknown>, extraHeaders: Record<string, string> = {}): Promise<Response> {
   const url = new URL(path, `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}/`);
   const body = JSON.stringify(fields);
   return internalFetch(
     url.toString(),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url.pathname, body) },
+      headers: { ...extraHeaders, "Content-Type": "application/json", ...serviceAuthHeaders("xyne-spaces", "POST", url.pathname, body) },
       body,
     },
     { timeoutMs: 20_000 },
@@ -567,9 +567,14 @@ export async function endDeadBrainBuild(
   return "ended";
 }
 
-/** "Try again" on the sources given up on: they wait for the next Build all, with all their tries back. */
-export async function retryGivenUpSources(owner: { spacesUserId: string; workspaceId: string }): Promise<number> {
-  const res = await postToSpaces("/api/internal/claw/brain-retry-given-up", { userId: owner.spacesUserId, workspaceId: owner.workspaceId });
+/** "Try again" on the sources given up on: they wait for the next Build all, with all their tries back. Spaces acts for the person `clawUserToken` (the click's) names. */
+export async function retryGivenUpSources(owner: { spacesUserId: string; workspaceId: string }, clawUserToken: string): Promise<number> {
+  const { CLAW_USER_TOKEN_HEADER } = await import("./spaces-request-auth.js");
+  const res = await postToSpaces(
+    "/api/internal/claw/brain-retry-given-up",
+    { userId: owner.spacesUserId, workspaceId: owner.workspaceId },
+    { [CLAW_USER_TOKEN_HEADER]: clawUserToken },
+  );
   if (!res.ok) throw new Error(`Spaces answered HTTP ${res.status}`);
   return ((await res.json()) as { retried?: number }).retried ?? 0;
 }

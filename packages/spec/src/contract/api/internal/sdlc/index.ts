@@ -9,13 +9,14 @@ const body = z.unknown();
 
 /** `/internal/sdlc/agent`: what a Claw run needs from an SDLC hub. Key order is the mount order. */
 const agent = route('/agent', {
-  /** A repository's run context for the acting user in its workspace. */
-  repositoryContext: {
-    method: 'POST',
-    path: '/repository-context',
-    body,
-    response: z.object({ success: z.literal(true), context: z.unknown() }),
-  },
+  // DISABLED: nothing calls it.
+  // /** A repository's run context for the acting user in its workspace. */
+  // repositoryContext: {
+  //   method: 'POST',
+  //   path: '/repository-context',
+  //   body,
+  //   response: z.object({ success: z.literal(true), context: z.unknown() }),
+  // },
   /** The hub's Knowledge Files and skills, for every run that starts in the hub. */
   hubKnowledge: {
     method: 'POST',
@@ -38,13 +39,14 @@ const agent = route('/agent', {
     body,
     response: z.object({ linked: z.boolean() }),
   },
-  /** An agent's Spaces app was installed: hub-created agents join their hubs (how many). */
-  registered: {
-    method: 'POST',
-    path: '/registered',
-    body,
-    response: z.object({ success: z.literal(true), hubs: z.number() }),
-  },
+  // DISABLED: nothing calls it.
+  // /** An agent's Spaces app was installed: hub-created agents join their hubs (how many). */
+  // registered: {
+  //   method: 'POST',
+  //   path: '/registered',
+  //   body,
+  //   response: z.object({ success: z.literal(true), hubs: z.number() }),
+  // },
 });
 
 /** `/internal/sdlc`: SDLC routes for claw-auth. Key order is the mount order. */
