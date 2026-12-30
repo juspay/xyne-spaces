@@ -111,3 +111,12 @@ describe('room machine', () => {
     );
   });
 });
+
+describe('room machine without the web call mode', () => {
+  it('runs calls only through the native bridge, with no listener logging every room event', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync('src/machines/roomMachine.ts', 'utf8');
+    assert.match(source, /initial: 'nativeMode',\n\s*states: \{\n\s*nativeMode: \{/);
+    assert.doesNotMatch(source, /roomEventListener|webMode|determineMode|LIVEKIT_ROOM_EVENT/);
+  });
+});

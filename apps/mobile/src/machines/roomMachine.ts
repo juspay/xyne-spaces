@@ -4,17 +4,12 @@ import {
   RoomEvent as LiveKitRoomEvent,
   RemoteParticipant,
   RemoteTrack,
-  RemoteTrackPublication,
-  LocalTrackPublication,
   VideoPresets,
   ConnectionState,
   RoomConnectOptions,
   Participant,
-  TrackPublication,
   setLogLevel,
   DisconnectReason,
-  SubscriptionError,
-  MediaDeviceFailure,
 } from 'livekit-client';
 import type { Zero } from '@rocicorp/zero';
 import type { Call, CallEncryptionCredentials } from '@xyne/shared';
@@ -361,283 +356,6 @@ export const roomMachine = setup({
     }),
 
     // Room event listener - continuously listens to Room events and sends them to the machine
-    roomEventListener: fromCallback(
-      ({
-        sendBack,
-        input,
-      }: {
-        sendBack: (event: RoomMachineEvent) => void;
-        input: { room: Room; callId: string };
-      }) => {
-        const { room, callId } = input;
-
-        // Helper to update participants
-        const updateParticipants = (): void => {
-          sendBack({ type: 'PARTICIPANTS_CHANGED' });
-        };
-
-        // Connection events
-        room.on(LiveKitRoomEvent.Connected, () => {
-          sendBack({ type: 'CONNECTION_STATE_CHANGED', state: ConnectionState.Connected });
-          updateParticipants();
-        });
-
-        room.on(LiveKitRoomEvent.Reconnecting, () => {
-          sendBack({ type: 'CONNECTION_STATE_CHANGED', state: ConnectionState.Reconnecting });
-        });
-
-        room.on(LiveKitRoomEvent.Reconnected, () => {
-          sendBack({ type: 'CONNECTION_STATE_CHANGED', state: ConnectionState.Connected });
-        });
-
-        room.on(LiveKitRoomEvent.Disconnected, (reason?: DisconnectReason) => {
-          logger.info(Event.LIVEKIT_ROOM_DISCONNECTED, {
-            callId,
-          });
-          sendBack({
-            type: 'CONNECTION_STATE_CHANGED',
-            state: ConnectionState.Disconnected,
-            ...(reason !== undefined && { disconnectReason: reason }),
-          });
-        });
-
-        // Participant events
-        room.on(LiveKitRoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
-          logger.info(Event.LIVEKIT_PARTICIPANT_DISCONNECTED, {
-            callId,
-            participantIdentity: participant.identity,
-          });
-          updateParticipants();
-          // playAudio(AUDIO_PATHS.CALL_EXIT); // Sounds handled natively by CallKeep
-        });
-
-        // Track events
-        room.on(
-          LiveKitRoomEvent.TrackSubscribed,
-          (
-            track: RemoteTrack,
-            publication: RemoteTrackPublication,
-            participant: RemoteParticipant,
-          ) => {
-            logger.info(Event.LIVEKIT_TRACK_SUBSCRIBED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackKind: track.kind,
-              trackSid: publication.trackSid,
-              isMuted: publication.isMuted,
-              isSubscribed: publication.isSubscribed,
-            });
-            updateParticipants();
-            sendBack({ type: 'TRACK_SUBSCRIBED', participant, track });
-          },
-        );
-
-        room.on(
-          LiveKitRoomEvent.TrackUnsubscribed,
-          (
-            track: RemoteTrack,
-            publication: RemoteTrackPublication,
-            participant: RemoteParticipant,
-          ) => {
-            logger.info(Event.LIVEKIT_TRACK_UNSUBSCRIBED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackKind: track.kind,
-              trackSid: publication.trackSid,
-            });
-            updateParticipants();
-            sendBack({ type: 'TRACK_UNSUBSCRIBED', participant, track });
-          },
-        );
-
-        // Remote track published (before subscription)
-        room.on(
-          LiveKitRoomEvent.TrackPublished,
-          (publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-            logger.info(Event.LIVEKIT_TRACK_PUBLISHED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackKind: publication.kind,
-              trackSid: publication.trackSid,
-              isSubscribed: publication.isSubscribed,
-              isMuted: publication.isMuted,
-            });
-          },
-        );
-
-        // Remote track unpublished (e.g. camera turned off): keeps the roster's camera state in
-        // sync right away. Logged by the catch-all room-event logger below.
-        room.on(LiveKitRoomEvent.TrackUnpublished, () => {
-          updateParticipants();
-        });
-
-        // Track subscription failed
-        room.on(
-          LiveKitRoomEvent.TrackSubscriptionFailed,
-          (trackSid: string, participant: RemoteParticipant, reason?: SubscriptionError) => {
-            logger.error(Event.LIVEKIT_TRACK_SUBSCRIPTION_FAILED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSid,
-              reason: reason?.toString() ?? 'unknown',
-            });
-          },
-        );
-
-        room.on(LiveKitRoomEvent.LocalTrackPublished, (publication: LocalTrackPublication) => {
-          logger.info(Event.LIVEKIT_TRACK_PUBLISHED, {
-            callId,
-            participantIdentity: room.localParticipant.identity,
-            trackSource: publication.source?.toString() ?? 'unknown',
-            trackKind: publication.kind,
-            trackSid: publication.trackSid,
-            isLocal: true,
-          });
-          updateParticipants();
-          sendBack({ type: 'LOCAL_TRACK_PUBLISHED' });
-        });
-
-        room.on(LiveKitRoomEvent.LocalTrackUnpublished, (publication: LocalTrackPublication) => {
-          logger.info(Event.LIVEKIT_TRACK_UNSUBSCRIBED, {
-            callId,
-            participantIdentity: room.localParticipant.identity,
-            trackSource: publication.source?.toString() ?? 'unknown',
-            trackKind: publication.kind,
-            trackSid: publication.trackSid,
-            isLocal: true,
-          });
-          updateParticipants();
-          sendBack({ type: 'LOCAL_TRACK_UNPUBLISHED' });
-        });
-
-        // Track muted/unmuted events
-        room.on(
-          LiveKitRoomEvent.TrackMuted,
-          (publication: TrackPublication, participant: Participant) => {
-            logger.info(Event.LIVEKIT_TRACK_MUTE_CHANGED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackSid: publication.trackSid,
-              isMuted: true,
-            });
-            updateParticipants();
-          },
-        );
-        room.on(
-          LiveKitRoomEvent.TrackUnmuted,
-          (publication: TrackPublication, participant: Participant) => {
-            logger.info(Event.LIVEKIT_TRACK_MUTE_CHANGED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackSid: publication.trackSid,
-              isMuted: false,
-            });
-            updateParticipants();
-          },
-        );
-
-        // Participant connected
-        room.on(LiveKitRoomEvent.ParticipantConnected, (_participant: RemoteParticipant) => {
-          updateParticipants();
-          // playAudio(AUDIO_PATHS.PARTICIPANT_JOIN); // Sounds handled natively by CallKeep
-        });
-
-        // Error handling - use MediaDeviceFailure.getFailure() for reliable error classification
-        room.on(LiveKitRoomEvent.MediaDevicesError, (error: Error, kind?: MediaDeviceKind) => {
-          const failure = MediaDeviceFailure.getFailure(error);
-          let permissionType: PermissionErrorType = null;
-
-          // Use kind parameter (added in livekit-client v2.13.1) to determine which device failed
-          if (kind === 'audioinput') {
-            permissionType = 'microphone';
-          } else if (kind === 'videoinput') {
-            permissionType = 'camera';
-          } else if (!kind && failure === MediaDeviceFailure.PermissionDenied) {
-            // Screen share errors often have undefined kind since getDisplayMedia doesn't use MediaDeviceKind
-            permissionType = 'screen';
-          }
-
-          // Send permission error event if we detected a permission issue
-          if (permissionType) {
-            sendBack({ type: 'PERMISSION_ERROR', errorType: permissionType });
-          }
-
-          // Also send generic error for logging/debugging with failure type
-          sendBack({ type: 'ERROR', error: `[${failure ?? 'Unknown'}] ${error.message}` });
-        });
-
-        // Unified handler for AI data channel messages
-        room.on(
-          LiveKitRoomEvent.DataReceived,
-          (
-            payload: Uint8Array,
-            _participant?: RemoteParticipant,
-            _kind?: unknown,
-            _topic?: string,
-          ) => {
-            // Decode the payload
-            const data = decodeDataPayload(payload);
-            if (!data) return;
-
-            const event = aiControlEventFromData(data, _participant, _topic);
-            if (event) sendBack(event);
-          },
-        );
-
-        // Debug: Log ALL LiveKit events
-        // This ensures we catch any unhandled events for debugging purposes
-        Object.values(LiveKitRoomEvent).forEach(eventName => {
-          room.on(eventName, (...args: unknown[]) => {
-            // Filter out DataReceived as it can be very noisy and we have specific handling
-            if (eventName === LiveKitRoomEvent.DataReceived) return;
-
-            // Filter out ActiveSpeakersChanged as it is very frequent
-            if (eventName === LiveKitRoomEvent.ActiveSpeakersChanged) return;
-
-            // Simplify arguments for logging (avoid circular references in Room/Participant objects if possible)
-            // We just log the event name and validity of args for now, or simple primitives
-            // Safe logging of args
-            const safeArgs = args.map(arg => {
-              if (typeof arg === 'object' && arg !== null && !Array.isArray(arg)) {
-                // Return generic type/id if available, otherwise just "object"
-                const record = arg as Record<string, unknown>;
-                const constructor = record['constructor'] as { name?: string } | undefined;
-                const constructorName = constructor?.name ?? 'Object';
-
-                if ('sid' in record && typeof record['sid'] === 'string') {
-                  return { sid: record['sid'], type: constructorName };
-                }
-                if ('identity' in record && typeof record['identity'] === 'string') {
-                  return { identity: record['identity'], type: constructorName };
-                }
-                if ('id' in record && typeof record['id'] === 'string') {
-                  return { id: record['id'], type: constructorName };
-                }
-                return { type: constructorName };
-              }
-              return arg;
-            });
-
-            logger.info(Event.LIVEKIT_ROOM_EVENT, {
-              callId,
-              eventName,
-              args: safeArgs,
-            });
-          });
-        });
-
-        // Cleanup
-        return (): void => {
-          room.removeAllListeners();
-        };
-      },
-    ),
-
     connectToRoom: fromPromise(
       async ({
         input,
@@ -939,7 +657,7 @@ export const roomMachine = setup({
 
     // Listens to LiveKit DataReceived events in native mode so AI control messages
     // (ai_voice_toggle, ai_control_request, ai_control_transfer, etc.) are forwarded
-    // to the machine. This is needed because roomEventListener only runs in webMode.
+    // to the machine. Calls always run in native mode.
     nativeRoomDataListener: fromCallback(({ sendBack }) => {
       const room = callRuntimeNativeService.getRoom();
       if (!room) {
@@ -1575,19 +1293,9 @@ export const roomMachine = setup({
       },
     },
     connected: {
-      initial: 'determineMode',
+      // Calls always run through the native LiveKit bridge.
+      initial: 'nativeMode',
       states: {
-        determineMode: {
-          always: [
-            {
-              guard: ({ context }): boolean => context.isNativeMode,
-              target: 'nativeMode',
-            },
-            {
-              target: 'webMode',
-            },
-          ],
-        },
         nativeMode: {
           entry: (): void => {
             // eslint-disable-next-line no-console
@@ -1602,15 +1310,6 @@ export const roomMachine = setup({
               src: 'nativeRoomDataListener',
             },
           ],
-        },
-        webMode: {
-          invoke: {
-            src: 'roomEventListener',
-            input: ({ context }) => ({
-              room: context.room!,
-              callId: context.externalId || 'unknown',
-            }),
-          },
         },
       },
       entry: [
