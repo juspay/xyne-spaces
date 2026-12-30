@@ -147,6 +147,22 @@ function buildLocalPath(
   return `${cacheRoot}/${relativePath}`;
 }
 
+/** Deletes the saved copy of one opened file, whatever its name. Best-effort. */
+export function deleteOpenedAttachment(attachmentId: string): void {
+  const scope = resolveAttachmentCacheScope();
+  const path = scope && buildLocalPath(scope, attachmentId);
+  if (!path) return;
+  try {
+    const folder = new Directory(path.slice(0, path.lastIndexOf('/')));
+    if (!folder.exists) return;
+    for (const file of folder.list()) {
+      if (file.name.startsWith(`${attachmentId}-`)) file.delete();
+    }
+  } catch {
+    // Sign-out also deletes the folder.
+  }
+}
+
 async function downloadMtlsAttachmentFile(
   scope: AttachmentCacheScope,
   attachmentId: string,

@@ -11,6 +11,7 @@ import { buildAttachmentResourceUrl, isValidAttachmentId } from '@/src/hooks/att
 import {
   AttachmentSessionUnavailableError,
   PICTURE_CACHE_DIRECTORY,
+  deleteOpenedAttachment,
   pictureCacheFile,
 } from '@/src/hooks/useMtlsAttachmentFile';
 import { getAuthSessionGeneration } from '@/src/services/authSessionLifecycle';
@@ -107,6 +108,22 @@ export const clearMediaPreviewCache = async (): Promise<void> => {
   queue.length = 0;
   activeRequestIds.clear();
   deleteCacheDirectory(PICTURE_CACHE_DIRECTORY);
+};
+
+/** Deletes every saved file of an attachment that no longer exists. */
+export const forgetAttachmentFiles = (attachmentId: string): void => {
+  for (const kind of ['image', 'video'] as const) {
+    const key = getPreviewKey(attachmentId, kind);
+    // A download still running no longer owns its result.
+    inflightRequestIds.delete(key);
+    snapshotGenerations.delete(key);
+    if (snapshots.delete(key)) emit(key);
+  }
+  for (const kind of ['images', 'thumbnails'] as const) {
+    const file = pictureCacheFile(kind, attachmentId);
+    if (file) discardCachedFile(file.uri);
+  }
+  deleteOpenedAttachment(attachmentId);
 };
 
 const fetchPreview = async (
