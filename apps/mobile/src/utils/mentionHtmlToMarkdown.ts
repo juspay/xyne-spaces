@@ -96,15 +96,17 @@ export const mentionLinksToLabels = (markdown: string): string =>
 
 /**
  * Labels each user mention with that person's own name: the label in the message is whatever the
- * sender typed. A person without a known name keeps the typed label.
+ * sender typed. It stays a mention while the name is not known yet (`undefined`), and becomes plain
+ * text when there is no such person (`null`).
  */
 export const labelUserMentions = (
   markdown: string,
-  nameOf: (userId: string) => string | undefined,
+  nameOf: (userId: string) => string | null | undefined,
 ): string =>
-  replaceMentionLinks(markdown, (link, _label, url) => {
+  replaceMentionLinks(markdown, (link, label, url) => {
     if (!url.startsWith(MENTION_USER_SCHEME)) return link;
     const name = nameOf(decodeMentionId(url.slice(MENTION_USER_SCHEME.length)));
+    if (name === null) return label;
     return name ? formatMentionMarkdownLink(withMentionPrefix(name, '@'), url) : link;
   });
 

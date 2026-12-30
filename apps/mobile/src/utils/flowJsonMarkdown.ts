@@ -396,8 +396,11 @@ export const replaceEmojiShortcodesWithMarkdown = (
 /** Labels each user mention with that person's own name, not the one the card has. */
 export const labelFlowMentions = (
   markdown: string,
-  options: FlowTextNormalizationOptions,
-): string => labelUserMentions(markdown, id => getMapValue(options.userNames, id));
+  { userNames }: FlowTextNormalizationOptions,
+): string => {
+  const unknownName = userNames instanceof Map && userNames.size > 0 ? null : undefined;
+  return labelUserMentions(markdown, id => getMapValue(userNames, id) ?? unknownName);
+};
 
 export const normalizeFlowTextToMarkdown = (
   text: string,
