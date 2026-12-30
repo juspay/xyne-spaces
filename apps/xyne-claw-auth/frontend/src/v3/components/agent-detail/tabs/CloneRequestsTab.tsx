@@ -16,7 +16,6 @@ export function CloneRequestsTab({
   activeDelegations,
   delegationBusyId,
   delegationLoading,
-  canApproveDelegation,
   onResolveDelegation,
   onRevokeDelegation,
 }: {
@@ -28,8 +27,6 @@ export function CloneRequestsTab({
   activeDelegations: AgentDelegationRequest[];
   delegationBusyId: string | null;
   delegationLoading: boolean;
-  /** Approving is the agent owner's, when there is one; an admin can still reject. */
-  canApproveDelegation: boolean;
   onResolveDelegation: (req: AgentDelegationRequest, decision: "approve" | "reject") => void;
   onRevokeDelegation: (req: AgentDelegationRequest) => void;
 }) {
@@ -142,18 +139,16 @@ export function CloneRequestsTab({
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {canApproveDelegation && (
-                      <button
-                        type="button"
-                        onClick={() => onResolveDelegation(req, "approve")}
-                        disabled={delegationBusyId !== null}
-                        className="inline-flex items-center gap-1 rounded-md bg-xyne-accent px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50"
-                        title="Approve this delegation request"
-                      >
-                        <CheckIcon size={14} weight="bold" />
-                        Approve
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => onResolveDelegation(req, "approve")}
+                      disabled={delegationBusyId !== null}
+                      className="inline-flex items-center gap-1 rounded-md bg-xyne-accent px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50"
+                      title="Approve this delegation request"
+                    >
+                      <CheckIcon size={14} weight="bold" />
+                      Approve
+                    </button>
                     <button
                       type="button"
                       onClick={() => onResolveDelegation(req, "reject")}

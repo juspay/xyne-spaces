@@ -18,7 +18,7 @@ import { errMsg } from "../lib/errors.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { baseConversationId } from "../lib/conversation-access.js";
 import { refusalStatus } from "../lib/http.js";
-import { artifactSignal, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand, RUN_TOOL_LIMIT_KEY } from "xyne-claw-shared";
+import { artifactSignal, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { collectRefMarkers, isRefId } from "xyne-claw-shared/text-refs";
 import { chatCommand } from "xyne-claw-shared/task-command-names";
 import { recordDeliveredArtifacts } from "../lib/delivered-artifacts.js";
@@ -1800,8 +1800,7 @@ router.post(
       ? {
           ...(runAgentConfig ?? {}),
           tools: { subagents: [], direct: [], custom: [] },
-          // Nothing listed is nothing allowed, also for an agent whose empty selection means every tool.
-          [RUN_TOOL_LIMIT_KEY]: {},
+          toolPermissions: {},
         }
       : runAgentConfig;
     const fastModeEnabled = await resolveFastMode(conversationId, slug, effectiveAgentConfig);

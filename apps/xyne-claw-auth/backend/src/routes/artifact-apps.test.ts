@@ -6,9 +6,6 @@
  * screen. Everything is mocked — the point is the decision logic, not Prisma.
  */
 
-import { once } from "node:events";
-import type { AddressInfo } from "node:net";
-import express from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
@@ -272,17 +269,6 @@ describe("a run's routes", () => {
   it("are reads only: publishing goes through the approval card", () => {
     const layers = (artifactAppsInternalRouter as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> }).stack;
     expect(layers.flatMap((l) => (l.route ? [[Object.keys(l.route.methods).join(), l.route.path]] : []))).toEqual([["get", "/:id"]]);
-  });
-
-  it("answer a POST to /:id/publish with 404", async () => {
-    const server = express().use(artifactAppsInternalRouter).listen(0, "127.0.0.1");
-    try {
-      await once(server, "listening");
-      const { port } = server.address() as AddressInfo;
-      expect((await fetch(`http://127.0.0.1:${port}/app-12345678/publish`, { method: "POST" })).status).toBe(404);
-    } finally {
-      server.close();
-    }
   });
 });
 

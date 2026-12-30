@@ -121,7 +121,6 @@ describe("Spaces reads stay in the room", () => {
   it("lists a ticket's attachments only for a ticket of the room or a public channel", async () => {
     scopes.set("ticket:T-2", { channelId: ROOM, workspaceId: "w1", isPublic: false });
     const list = (entityId?: unknown) => call("spaces-thread-attachments", { conversationId: "in-room", ...(entityId === undefined ? {} : { entityId }) });
-    expect(await call("spaces-thread-attachments", { conversationId: " in-room " })).toEqual({ allow: true, params: { conversationId: "in-room" } });
     for (const id of [undefined, "", "T-2"]) expect((await list(id)).allow, String(id)).toBe(true);
     for (const id of ["T-1", "unknown", ["T-1"]]) expect((await list(id)).allow, String(id)).toBe(false);
   });

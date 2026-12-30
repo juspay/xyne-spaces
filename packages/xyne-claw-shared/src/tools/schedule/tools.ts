@@ -124,7 +124,7 @@ export const scheduleTask: ToolDefinition = {
       };
 
       if (res.status === 404 && body["channelId"])
-        return "Error scheduling task: not found. This agent or the user may not be in the attached channel: ask again in a chat without the channel.";
+        return "Error scheduling task: not found. This agent or the user may not be in the attached channel: add the agent there, or ask again in a chat without the channel.";
       if (!data.success)
         return `Error scheduling task: ${data.error ?? "unknown error"}`;
 
