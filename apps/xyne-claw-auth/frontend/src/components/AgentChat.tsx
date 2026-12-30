@@ -31,6 +31,7 @@ import {
   type AttachedContextRef,
 } from "../lib/api";
 import type { AgentLight } from "../lib/types";
+import { agentInLink } from "../lib/agentInLink";
 import { useChatTitles } from "../lib/useChatTitles";
 import { resolveEffectiveParents } from "../lib/branching";
 import { MessageBubble } from "./MessageBubble";
@@ -108,7 +109,7 @@ async function listAgentConversations(userId: string, slug: string): Promise<Con
 export function AgentChat({ userId }: Props) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const slug = searchParams.get("agent") ?? "";
+  const slug = agentInLink(searchParams) ?? "";
 
   const [agents, setAgents] = useState<AgentLight[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(true);

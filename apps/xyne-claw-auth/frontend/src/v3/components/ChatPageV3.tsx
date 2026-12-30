@@ -76,6 +76,7 @@ import { ContextPicker } from "../../components/ContextPicker";
 import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
 import type { AgentLight } from "../../lib/types";
+import { agentInLink } from "../../lib/agentInLink";
 import { useChatTitles } from "../../lib/useChatTitles";
 import { openFileInNewTab, openHtmlInNewTab } from "../../lib/previewHtml";
 import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
@@ -5092,7 +5093,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   // URL ?agent= takes precedence on mount, but global context survives navigation
   // and lets the in-flight chat resume when the user comes back to /v3/chat.
-  const urlAgent = searchParams.get("agent");
+  const urlAgent = agentInLink(searchParams);
   // ?conversation=<id> — deep-link from Home / Dashboard's session rows.
   // We don't keep this in state; once we've auto-loaded the conv once we
   // mark it consumed so URL changes from in-page nav don't re-trigger.
