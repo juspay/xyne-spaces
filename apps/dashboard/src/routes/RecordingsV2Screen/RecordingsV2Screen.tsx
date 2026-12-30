@@ -74,7 +74,11 @@ import {
   SUMMARY_TEMPLATES_PARAM,
 } from './utils/summaryTemplateLink';
 import { getRecordingParticipantIds, normalizeRecordingTags } from '../../utils/recordingUtils';
-import { DEFAULT_RECORDING_TITLE, readRecordingCanvasIds } from '@/utils/recordingUtils';
+import {
+  DEFAULT_RECORDING_TITLE,
+  isOatsRecordingRow,
+  readRecordingCanvasIds,
+} from '@/utils/recordingUtils';
 
 const RecordingsV2Screen = (): ReactElement => {
   const { isMobile } = usePlatform();
@@ -105,7 +109,15 @@ const RecordingsV2Screen = (): ReactElement => {
   const currentUser = useSelf();
   const search = useRecordingSearch(activeListTab);
   const { isSearchActive } = search;
-  const visibleSourceRecordings = isSearchActive ? search.recordings : recordings;
+
+  // The recordings list is the source of truth for the search results, so if the search
+  const visibleSourceRecordings = useMemo(
+    () =>
+      (isSearchActive ? search.recordings : recordings).filter(
+        recording => !isOatsRecordingRow(recording.metadata),
+      ),
+    [isSearchActive, recordings, search.recordings],
+  );
   const { requestLeave, ConfirmDialog } = useLeaveRecording();
   const users = useUsers();
   const usersById = useMemo(() => new Map(users.map(user => [user.id, user])), [users]);

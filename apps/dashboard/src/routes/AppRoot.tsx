@@ -219,6 +219,9 @@ const NotFoundScreen = lazy(() => import('./NotFoundScreen/NotFoundScreen'));
 const CallsRoute = lazy(() => import('./CallsRoute/CallsRoute'));
 const CallsAdminScreen = lazy(() => import('./CallsAdminScreen/CallsAdminScreen'));
 const CallDetailScreen = lazy(() => import('./CallDetailScreen/CallDetailScreen'));
+const OatsScreen = lazy(() => import('./OatsScreen/OatsScreen'));
+const OatsHome = lazy(() => import('./OatsScreen/OatsHome'));
+const OatsRecordingDetail = lazy(() => import('./OatsScreen/OatsRecordingDetail'));
 const RecordingsRoute = lazy(() => import('./RecordingsRoute/RecordingsRoute'));
 const RecordingDetailRoute = lazy(() => import('./RecordingDetailRoute/RecordingDetailRoute'));
 const FormScreen = lazy(() => import('./FormScreen/FormScreen'));
@@ -1827,6 +1830,18 @@ export const router = createBrowserRouter([
               {
                 path: 'recordings/:recordingId',
                 element: <RecordingDetailRoute />,
+              },
+              {
+                path: 'oats',
+                element: (
+                  <ToolbarProtectedRoute path='/oats'>
+                    <OatsScreen />
+                  </ToolbarProtectedRoute>
+                ),
+                children: [
+                  { index: true, element: <OatsHome /> },
+                  { path: ':recordingId', element: <OatsRecordingDetail /> },
+                ],
               },
               {
                 path: 'user-groups/:userGroupId/assignment-config',

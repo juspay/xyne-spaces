@@ -31,6 +31,7 @@ import {
   SendPlaneSlant,
   // Disabled (LLM)
   // ListAiGenerated,
+  VoiceRecording,
 } from '@xyne/icons';
 import { AudioLines, Store } from 'lucide-react';
 
@@ -275,6 +276,13 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
     label: 'Support',
     description: 'Also called the Desk or Xyne Desk',
     icon: Troubleshoot,
+    popout: true,
+  },
+  {
+    path: '/oats',
+    label: 'Oats (without LiveKit)',
+    description: 'AI notepad for in-person meetings',
+    icon: VoiceRecording,
     popout: true,
   },
   {

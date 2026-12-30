@@ -101,6 +101,39 @@ export const EditableTitleInput = ({
   />
 );
 
+/** "Recordings / Title": the list this recording belongs to, then the recording. */
+export const RecordingBreadcrumb = ({
+  rootLabel,
+  onRoot,
+  title,
+  trackCategory,
+}: {
+  rootLabel: string;
+  onRoot: () => void;
+  title: string;
+  trackCategory: string;
+}): ReactElement => (
+  <nav aria-label='Breadcrumb' className='min-w-0'>
+    <ol className='flex items-center gap-1.5 text-sm'>
+      <li>
+        <button
+          type='button'
+          onClick={onRoot}
+          className='flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground duration-300'
+          data-track-category={trackCategory}
+          data-track-name='breadcrumb_recordings'
+        >
+          {rootLabel}
+        </button>
+      </li>
+      <li aria-hidden='true' className='text-muted-foreground'>
+        /
+      </li>
+      <li className='truncate text-foreground'>{title}</li>
+    </ol>
+  </nav>
+);
+
 export const RecordingDetailV2Header = ({
   recording,
   isLive,

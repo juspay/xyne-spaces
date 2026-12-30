@@ -28,9 +28,30 @@ import {
   shouldConfirmTranscriptionAgentLeft,
 } from '../utils/livekitAgent';
 import { playAudio, AUDIO_PATHS } from '../utils/audioPlayer';
+import {
+  startOatsRecordingSession,
+  type OatsRecordingSession,
+} from '../services/Oats/oatsRecordingSession';
 
 let transcriptUnsubscribe: (() => void) | null = null;
 let transcriptIdCounter = 0;
+/** The live recording when it runs on the Oats socket instead of a LiveKit room. */
+let oatsSession: OatsRecordingSession | null = null;
+
+/** Whether the current recording is an Oats (WebSocket) one, which lives under /oats. */
+export function isOatsRecording(): boolean {
+  return oatsSession !== null;
+}
+
+let oatsLiveSpeakers = true;
+
+/**
+ * Whether the current Oats recording gets its speaker labels only after it stops (the engine
+ * has none live). Known from the moment the recording is live, before any line arrives.
+ */
+export function oatsSpeakersComeLater(): boolean {
+  return oatsSession !== null && !oatsLiveSpeakers;
+}
 // `Room.disconnect()` emits Disconnected asynchronously. Mark a normal user
 // stop first so its callback cannot be mistaken for a server-side failure.
 const intentionallyDisconnectedRooms = new WeakSet<Room>();
@@ -208,12 +229,66 @@ export const recordingStore = createStore({
         defaultLayout?: RecordingLayout;
         conversationId?: string;
         channelId?: string;
+        transport?: 'livekit' | 'websocket';
       },
     ): RecordingState => {
       const sttModel = event.sttModel || context.sttModel;
       const defaultLayout = event.defaultLayout ?? 'transcript';
       const conversationId = event.conversationId ?? context.pendingConversationId ?? undefined;
       const threadChannelId = event.channelId ?? context.pendingChannelId ?? undefined;
+
+      if (event.transport === 'websocket') {
+        const session = startOatsRecordingSession({
+          onReady: (externalId, startTime, notesCanvasId, liveSpeakers) => {
+            oatsLiveSpeakers = liveSpeakers;
+            recordingStore.send({
+              type: 'oatsRecordingStarted',
+              externalId,
+              startTime,
+              notesCanvasId,
+              defaultLayout,
+            });
+            if (recordingStore.getSnapshot().context.pendingStop) {
+              recordingStore.send({ type: 'stopRecording' });
+            }
+          },
+          onLine: line => {
+            transcriptIdCounter += 1;
+            recordingStore.send({
+              type: 'addTranscript',
+              entry: {
+                id: transcriptIdCounter,
+                speaker: line.speaker,
+                text: line.text,
+                timestamp: line.spokenAt,
+                participantIdentity: '',
+                spokenAt: line.spokenAt,
+              },
+            });
+          },
+          onError: message => {
+            logger.error(Event.RECORDING_ERROR, { error: message });
+            recordingStore.send({ type: 'error', error: message });
+            toast.error('Recording stopped', { description: message, duration: 6000 });
+          },
+        });
+        oatsSession = session;
+        transcriptUnsubscribe = (): void => {
+          session.stop();
+          oatsSession = null;
+        };
+
+        return {
+          ...context,
+          status: 'starting',
+          error: null,
+          pendingAutoStart: false,
+          pendingConversationId: null,
+          pendingChannelId: null,
+          pendingStop: false,
+          activeLayout: defaultLayout,
+        };
+      }
 
       // Set starting status
       recordingStore.send({ type: 'setStatus', status: 'starting' });
@@ -455,10 +530,39 @@ export const recordingStore = createStore({
       };
     },
 
+    /** An Oats (WebSocket) recording is live: no room; the server made its notes canvas. */
+    oatsRecordingStarted: (
+      context,
+      event: {
+        externalId: string;
+        startTime: number;
+        notesCanvasId: string | null;
+        defaultLayout?: RecordingLayout;
+      },
+    ): RecordingState => {
+      playAudio(AUDIO_PATHS.RECORDING_START);
+      return {
+        ...context,
+        room: null,
+        externalId: event.externalId,
+        channelId: null,
+        notesCanvasId: event.notesCanvasId,
+        startTime: event.startTime,
+        pauseStartedAt: null,
+        accumulatedPausedMs: 0,
+        status: 'recording',
+        isRecording: true,
+        error: null,
+        activeLayout: event.defaultLayout ?? 'transcript',
+        agentLeft: false,
+      };
+    },
+
     pauseRecording: (context): RecordingState => {
       if (context.status !== 'recording') return context;
 
       const pauseStartedAt = Date.now();
+      oatsSession?.setPaused(true);
       if (context.room) {
         void context.room.localParticipant.setMicrophoneEnabled(false);
         setLocalVideoMuted(context.room, true);
@@ -478,6 +582,7 @@ export const recordingStore = createStore({
       if (context.status !== 'paused') return context;
 
       const resumedAt = Date.now();
+      oatsSession?.setPaused(false);
       if (context.room) {
         void context.room.localParticipant.setMicrophoneEnabled(true);
         setLocalVideoMuted(context.room, false);

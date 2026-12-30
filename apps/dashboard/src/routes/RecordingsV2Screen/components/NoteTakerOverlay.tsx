@@ -8,7 +8,16 @@ import {
   type ReactElement,
   type TouchEvent as ReactTouchEvent,
 } from 'react';
-import { ChevronDown, Flag, PauseBig, PlayBig, Spinner, StopBig, CloudDisabled } from '@xyne/icons';
+import {
+  ChevronDown,
+  Flag,
+  PauseBig,
+  PlayBig,
+  Spinner,
+  StopBig,
+  CloudDisabled,
+  EarthGlobe,
+} from '@xyne/icons';
 import { Maximize2, Monitor, MonitorOff, Video, VideoOff, type LucideIcon } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useWorkspaceNavigate } from '../../../hooks/useWorkspaceNavigate';
@@ -29,6 +38,7 @@ import {
 import { canvasService } from '../../../services/Canvas/canvasService';
 import type { RecordingVideoControls } from '../../../hooks/useRecordingStore';
 import { canShareScreen } from '../../../utils/recordingMedia';
+import { isOatsRecording, oatsSpeakersComeLater } from '../../../stores/recordingStore';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -225,7 +235,19 @@ const RecordingPanelHeader = ({
   );
 };
 
-const OfflineStatusBar = (): ReactElement => {
+/** One line of status under the header: offline, or speakers that come after the recording. */
+const StatusBar = ({
+  icon,
+  title,
+  detail,
+  warning = false,
+}: {
+  icon: typeof CloudDisabled;
+  title: string;
+  detail: string;
+  warning?: boolean;
+}): ReactElement => {
+  const Icon = icon;
   const shouldReduceMotion = useReducedMotion();
 
   return (
@@ -234,12 +256,19 @@ const OfflineStatusBar = (): ReactElement => {
       animate={{ height: OFFLINE_BAR_HEIGHT_PX, opacity: 1 }}
       exit={shouldReduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
       transition={{ duration: shouldReduceMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
-      className='shrink-0 overflow-hidden border-b border-border bg-muted/40'
+      className={cn(
+        'shrink-0 overflow-hidden border-b',
+        warning ? 'border-warning/40 bg-warning/10' : 'border-border bg-muted/40',
+      )}
     >
       <div className='flex h-8 items-center gap-2 px-3.5 text-xs' role='status'>
-        <CloudDisabled size={14} strokeWidth={2} className='shrink-0 text-muted-foreground' />
-        <span className='shrink-0 font-medium text-foreground'>Offline — saving locally</span>
-        <span className='truncate text-muted-foreground'>· syncs when you reconnect</span>
+        <Icon
+          size={14}
+          strokeWidth={2}
+          className={cn('shrink-0', warning ? 'text-warning' : 'text-muted-foreground')}
+        />
+        <span className='shrink-0 font-medium text-foreground'>{title}</span>
+        <span className='truncate text-muted-foreground'>· {detail}</span>
       </div>
     </motion.div>
   );
@@ -374,7 +403,7 @@ const RecordingControlBar = ({
 
   const handleOpenDetails = (): void => {
     if (!recordingId) return;
-    void navigate(`/recordings/${recordingId}`);
+    void navigate(`${isOatsRecording() ? '/oats' : '/recordings'}/${recordingId}`);
   };
 
   return (
@@ -399,17 +428,20 @@ const RecordingControlBar = ({
         <span>Full screen</span>
       </Button>
       <div className='flex flex-1 shrink-0 items-center justify-end gap-1.5'>
-        <MediaToggleButton
-          isOn={isCameraEnabled}
-          disabled={isPaused}
-          onClick={onToggleCamera}
-          onLabel='Turn off camera'
-          offLabel='Turn on camera'
-          onIcon={Video}
-          offIcon={VideoOff}
-          trackName='camera'
-        />
-        {canShareScreen() && (
+        {/* Camera and screen share need a LiveKit room, which an Oats recording has none of. */}
+        {!isOatsRecording() && (
+          <MediaToggleButton
+            isOn={isCameraEnabled}
+            disabled={isPaused}
+            onClick={onToggleCamera}
+            onLabel='Turn off camera'
+            offLabel='Turn on camera'
+            onIcon={Video}
+            offIcon={VideoOff}
+            trackName='camera'
+          />
+        )}
+        {!isOatsRecording() && canShareScreen() && (
           <MediaToggleButton
             isOn={isScreenShareEnabled}
             disabled={isPaused}
@@ -885,7 +917,26 @@ export function NoteTakerOverlay({
           </div>
 
           <div className='flex min-h-0 flex-1 flex-col'>
-            <AnimatePresence initial={false}>{isOffline && <OfflineStatusBar />}</AnimatePresence>
+            <AnimatePresence initial={false}>
+              {isOffline ? (
+                <StatusBar
+                  key='offline'
+                  icon={CloudDisabled}
+                  title='Offline — saving locally'
+                  detail='syncs when you reconnect'
+                />
+              ) : (
+                oatsSpeakersComeLater() && (
+                  <StatusBar
+                    key='speakers'
+                    icon={EarthGlobe}
+                    title='No speaker labels yet'
+                    detail='added when you stop recording'
+                    warning
+                  />
+                )
+              )}
+            </AnimatePresence>
 
             <div
               className='flex h-9 shrink-0 items-stretch gap-1.5 border-b border-border px-4'
@@ -937,6 +988,7 @@ export function NoteTakerOverlay({
                 markedMoments={markedMoments}
                 isPaused={isPaused}
                 trackCategory={TRACK_CATEGORY}
+                speakerTurns={isOatsRecording() && !oatsSpeakersComeLater()}
               />
             </div>
 

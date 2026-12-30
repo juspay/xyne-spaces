@@ -40,7 +40,7 @@ import {
 import { calculateRecordingElapsedMs, formatElapsedTime } from '../../../utils/recordingUtils';
 import { useAudioPlayback } from '../../../components/ui/AudioPlayer/useAudioPlayback';
 import type { RecordingDetail } from '../../../services/Recording/recordingService';
-import type { MarkedMoment } from '../../../stores/recordingStore';
+import { isOatsRecording, type MarkedMoment } from '../../../stores/recordingStore';
 import { useMarkedItems, type MarkedItem } from '../../../components/CallTimeline/markedItems';
 import {
   MARKER_NOUN,
@@ -225,7 +225,7 @@ export const LiveRecordingControlBar = ({
       >
         {isPaused ? 'Paused' : 'Live'}
       </span>
-      {ownsSession && (
+      {ownsSession && !isOatsRecording() && (
         <div className='flex items-center gap-1.5'>
           <span className='h-6 w-px shrink-0 bg-border' aria-hidden='true' />
           <Tooltip content={isCameraEnabled ? 'Turn off camera' : 'Turn on camera'} side='bottom'>

@@ -25,6 +25,7 @@ import { registerQueueMetrics } from '@/services/otel/queueMetrics';
 // import { slackMigrationWorker } from '@/workers/slackMigrationWorker';
 import { registerAllExternalSources } from '@/integrations/core/externalSourceRegistry';
 import { attachVoiceInputStreamHandler } from '@/routes/voiceInputStream';
+import { attachOatsStreamHandler } from '@/routes/oatsStream';
 import { notificationService } from '@/notification-service';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
@@ -307,6 +308,7 @@ export class App {
     logger.info('Initializing WebSocket server...');
     websocketService.initialize(this.httpServer);
     attachVoiceInputStreamHandler(this.httpServer);
+    attachOatsStreamHandler(this.httpServer);
 
     // Initialize notification service
     logger.info('Initializing notification service...');
