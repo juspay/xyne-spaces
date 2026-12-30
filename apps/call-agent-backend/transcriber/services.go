@@ -27,23 +27,16 @@ type services struct {
 	backend, media, gateway, encryption service
 }
 
-// session and scope, when set, go as `x-agent-session` and `x-scope-token`; signer, when set, signs
-// each request (`x-service-assertion`).
 type service struct {
-	url, header, secret, session, scope string
-	signer                              *signer
+	url, header, secret, session string
+	signer                       *signer // signs each request, when set
 }
 
 func newServices(backend, media, gateway, encryption service) *services {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = 256
 	transport.IdleConnTimeout = 30 * time.Second // connections move to new pods as they appear
-	// A redirect is never followed: it would carry the request's keys and tokens to wherever it points.
-	client := &http.Client{
-		Transport:     transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	return &services{http: client, backend: backend, media: media, gateway: gateway, encryption: encryption}
+	return &services{http: &http.Client{Transport: transport}, backend: backend, media: media, gateway: gateway, encryption: encryption}
 }
 
 // session is what the backend and the encryption service give for one call.
@@ -53,27 +46,6 @@ type session struct {
 	Grant     string `json:"grant"`     // the call's keys, for the encryption service
 	// Token is sent with every later request to the backend about this call.
 	Token string `json:"sessionToken"`
-	// ScopeToken is sent with every request to the encryption service about this call, for as
-	// long as the call's agent runs.
-	ScopeToken string `json:"scopeToken"`
-}
-
-// callAuth is what the encryption service needs with each request about one call: its grant and
-// the call's scope token.
-type callAuth struct {
-	callID, grant, token string
-}
-
-func newCallAuth(callID string, s session) *callAuth {
-	return &callAuth{callID: callID, grant: s.Grant, token: s.ScopeToken}
-}
-
-// toEncryption posts `in` to the encryption service with the call's grant and scope token.
-func (s *services) toEncryption(ctx context.Context, a *callAuth, path string, timeout time.Duration, in map[string]any, out any) error {
-	in["grant"] = a.grant
-	to := s.encryption
-	to.scope = a.token
-	return s.post(ctx, to, path, timeout, in, out)
 }
 
 // frame is one RTP packet's payload, still encrypted with the call key.
@@ -126,6 +98,19 @@ type transcriptAnswer struct {
 	Object     []byte          `json:"object"`
 	Stats      json.RawMessage `json:"stats"`
 	WrappedKey string          `json:"wrappedKey"` // kept on the object, never sent to the backend
+}
+
+// workerToken asks the backend for a LiveKit token that lets this agent register as a worker, and
+// nothing else: this service holds no LiveKit key. It lasts minutes, so each connection gets its own.
+func (s *services) workerToken(ctx context.Context) (string, error) {
+	var out struct{ Token string }
+	if err := s.once(ctx, s.backend, "/worker-token", 15*time.Second, struct{}{}, &out); err != nil {
+		return "", err
+	}
+	if out.Token == "" {
+		return "", errors.New("/worker-token: the backend sent none")
+	}
+	return out.Token, nil
 }
 
 // session opens the call for this job. A dispatch stays bound to the first public key that claims
@@ -207,21 +192,21 @@ func (s *services) transcribe(ctx context.Context, target string, u utterance) (
 	return *out.Body, nil
 }
 
-func (s *services) caption(ctx context.Context, a *callAuth, text string, speaker speakerRef, at float64) (out captionAnswer, err error) {
-	body := map[string]any{"text": text, "speaker": speaker, "at": at}
-	err = s.toEncryption(ctx, a, "/caption", 10*time.Second, body, &out)
+func (s *services) caption(ctx context.Context, grant, text string, speaker speakerRef, at float64) (out captionAnswer, err error) {
+	body := map[string]any{"grant": grant, "text": text, "speaker": speaker, "at": at}
+	err = s.post(ctx, s.encryption, "/caption", 10*time.Second, body, &out)
 	return out, err
 }
 
-func (s *services) statePacket(ctx context.Context, a *callAuth, enabled bool) (packet, error) {
+func (s *services) statePacket(ctx context.Context, grant string, enabled bool) (packet, error) {
 	var out struct{ Packet packet }
-	err := s.toEncryption(ctx, a, "/state", 10*time.Second, map[string]any{"enabled": enabled}, &out)
+	err := s.post(ctx, s.encryption, "/state", 10*time.Second, map[string]any{"grant": grant, "enabled": enabled}, &out)
 	return out.Packet, err
 }
 
-func (s *services) updateTranscript(ctx context.Context, a *callAuth, stored []byte, entries []string) (out transcriptAnswer, err error) {
-	body := map[string]any{"stored": stored, "entries": entries}
-	err = s.toEncryption(ctx, a, "/transcript", 30*time.Second, body, &out)
+func (s *services) updateTranscript(ctx context.Context, grant string, stored []byte, entries []string) (out transcriptAnswer, err error) {
+	body := map[string]any{"grant": grant, "stored": stored, "entries": entries}
+	err = s.post(ctx, s.encryption, "/transcript", 30*time.Second, body, &out)
 	return out, err
 }
 
@@ -277,12 +262,9 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 	if to.session != "" {
 		req.Header.Set("x-agent-session", to.session)
 	}
-	if to.scope != "" {
-		req.Header.Set("x-scope-token", to.scope)
-	}
 	if to.signer != nil {
 		// Signed per attempt: each assertion is used once.
-		assertion, err := to.signer.sign(http.MethodPost, req.URL.Path, body, to.scope, time.Now())
+		assertion, err := to.signer.sign(http.MethodPost, req.URL.EscapedPath(), body, time.Now())
 		if err != nil {
 			return err
 		}

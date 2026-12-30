@@ -64,7 +64,6 @@ import { collections } from './collections/index.js';
 import { calls } from './calls/index.js';
 import { meet } from './meet/index.js';
 import { attachments } from './attachments/index.js';
-import { voiceInput } from './voice-input/index.js';
 import { tts } from './tts/index.js';
 import { ticketReports } from './ticket-reports/index.js';
 import { notionMigration } from './notion-migration/index.js';
@@ -89,8 +88,8 @@ import { internal } from './internal/index.js';
 import { webhooks } from './webhooks/index.js';
 import { livekit } from './livekit/index.js';
 import { automationWebhooks } from './automation-webhooks/index.js';
-import { joinRequests } from './join-requests/index.js';
-import { community } from './community/index.js';
+// import { joinRequests } from './join-requests/index.js';
+// import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
 import { formFieldValues } from './form-field-values/index.js';
 import { officeConversion } from './office-conversion/index.js';
@@ -163,7 +162,6 @@ export const api = route('', {
   collections,
   calls,
   attachments,
-  voiceInput,
   tts,
   ticketReports,
   notionMigration,
@@ -189,8 +187,8 @@ export const api = route('', {
   webhooks,
   livekit,
   automationWebhooks,
-  joinRequests,
-  community,
+  // joinRequests,
+  // community,
   ysweet,
   formFieldValues,
   officeConversion,
@@ -314,8 +312,6 @@ export const auth = defineAuth(api, {
     saveQuestionnaire: 'session',
     uploadPicture: 'session',
     removePicture: 'session',
-    uploadVoiceSignature: 'session',
-    deleteVoiceSignature: 'session',
     dmHistoryPreview: 'session',
     addDmParticipants: 'session',
     picture: 'session',
@@ -392,7 +388,7 @@ export const auth = defineAuth(api, {
   csat: {
     form: 'public',
     record: 'public',
-    recordExternal: 'public',
+    // recordExternal: 'public', DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace. Re-enable with its contract.
   },
   drive: {
     googleCallback: 'public',
@@ -499,7 +495,7 @@ export const auth = defineAuth(api, {
     v2Mutate: 'public',
   },
   auth: {
-    createOrg: 'public',
+    // createOrg: 'public',
     createWorkspace: 'session',
     exchange: 'public',
     exchangeElectron: 'public',
@@ -568,7 +564,6 @@ export const auth = defineAuth(api, {
     saveWhiteboard: 'session',
   },
   attachments: { claw: 'app', upload: 'session', stream: 'session', download: 'session', thumbnail: 'session' },
-  voiceInput: 'session',
   tts: 'session',
   ticketReports: 'session',
   notionMigration: {
@@ -638,17 +633,18 @@ export const auth = defineAuth(api, {
   automationWebhooks: {
     trigger: 'public',
   },
-  // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
-  joinRequests: {
-    list: 'session',
-    request: 'public',
-    review: 'session',
-  },
-  community: {
-    joinRequests: 'session',
-    join: 'public',
-    review: 'session',
-  },
+  // Disabled: invitation is the only way to join an organisation and a workspace.
+  // // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
+  // joinRequests: {
+    // list: 'session',
+    // request: 'public',
+    // review: 'session',
+  // },
+  // community: {
+    // joinRequests: 'session',
+    // join: 'public',
+    // review: 'session',
+  // },
   ysweet: {
     validate: 'ysweet-token',
   },

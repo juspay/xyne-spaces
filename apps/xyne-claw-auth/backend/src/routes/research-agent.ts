@@ -37,11 +37,12 @@ function normalizeOptions(raw: unknown): ResearchAgentOption[] {
 }
 
 async function proxyOptions(path: string, res: Response): Promise<void> {
+  if (!CONFIG.researchAgentApiKey) {
+    res.status(404).json({ success: false, error: "The Research Agent is not configured" });
+    return;
+  }
   try {
-    const headers: Record<string, string> = { "Accept": "application/json" };
-    if (CONFIG.researchAgentApiKey) {
-      headers["Authorization"] = `Bearer ${CONFIG.researchAgentApiKey}`;
-    }
+    const headers = { "Accept": "application/json", "Authorization": `Bearer ${CONFIG.researchAgentApiKey}` };
 
     const response = await internalFetch(`${CONFIG.researchAgentBaseUrl}${path}`, {
       method: "GET",

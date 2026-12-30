@@ -1,7 +1,6 @@
 import { timingSafeEqual } from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { config } from '@/config/env';
-import { adoptScopeToken } from './adoptScopeToken';
 
 /** Constant-time key comparison. */
 export function keysMatch(expected: string, provided: string): boolean {
@@ -24,6 +23,5 @@ export const validateS2SKey = (req: Request, res: Response, next: NextFunction):
     res.status(401).json({ error: 'Invalid or missing S2S key' });
     return;
   }
-  // An internal caller passes on the scope token of the work it is doing.
-  adoptScopeToken(req, res, next);
+  next();
 };

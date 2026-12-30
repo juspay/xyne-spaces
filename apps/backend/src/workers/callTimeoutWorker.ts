@@ -33,7 +33,7 @@ export class CallTimeoutWorker {
   }
 
   // Producer Methods
-  async addJob(participantId: string, data: { callId: string; callExternalId: string; participantId: string; invitedByUserId: string; invitedAt: number }) {
+  async addJob(participantId: string, data: { callId: string; participantId: string; invitedByUserId: string; invitedAt: number }) {
     // 32 seconds timeout
     const delay = 32 * 1000;
     const jobId = `call_timeout_${participantId}`;

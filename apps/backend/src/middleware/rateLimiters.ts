@@ -170,6 +170,24 @@ export const RATE_LIMITS = {
       timestamp: new Date().toISOString(),
     }),
   },
+  // A folder download zips a whole folder: a few a minute per person.
+  folderDownload: {
+    max: 10,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { error: 'Too many folder downloads. Please wait a minute and try again.' },
+  },
+  // Kanban counts can group a whole workspace's tickets: a burst of them is refused.
+  kanbanCounts: {
+    max: 60,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { error: 'Too many requests. Please wait a minute and try again.' },
+  },
   // These routes email invitees from the platform's mailbox.
   callInvite: {
     max: 20,
@@ -223,6 +241,11 @@ export const RATE_LIMITS = {
     enforce: true,
     message: () => ({ error: 'rate_limited', message: 'Too many refresh requests. Please try again later.' }),
   },
+  // The public SDK API (/api/sdk/v3), per user and kept apart from the user's dashboard traffic: every
+  // request counts under `sdk`, a write under `sdkWrite` too (api/sdk/handler.ts sdkRouteSteps). The SDK
+  // API answers a refusal in its own envelope (429 `rate_limited`), so `message` is not what it sends.
+  sdk: { max: 300, windowSec: 60, by: 'user', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
+  sdkWrite: { max: 60, windowSec: 60, by: 'user', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
   transitRegister: { max: 30, windowSec: 60, by: 'login', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
   transitVerify: { max: 20, windowSec: 60, by: 'login', count: 'redis', enforce: true, message: { error: 'Too many requests' } },
 } as const satisfies Record<string, RateLimitRow>;
@@ -388,4 +411,52 @@ export function rateLimitStep(name: RateLimitName): RequestHandler {
   });
   steps.set(name, limiter);
   return limiter;
+}
+
+/** The rows each request has been counted under, so a request runs each limiter once. */
+const counted = new WeakMap<Request, Set<RateLimitName>>();
+
+/** The `RateLimit-*` headers a limiter sets (standardHeaders draft-6). */
+const RATE_LIMIT_HEADERS = ['RateLimit-Policy', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset'] as const;
+
+/** The `RateLimit-*` headers already on `res`, if an earlier limiter set them. */
+function rateLimitHeaders(res: Response): Map<string, string> | undefined {
+  if (res.getHeader('RateLimit-Remaining') === undefined) return undefined;
+  const headers = new Map<string, string>();
+  for (const name of RATE_LIMIT_HEADERS) {
+    const value = res.getHeader(name);
+    if (value !== undefined) headers.set(name, String(value));
+  }
+  return headers;
+}
+
+/**
+ * `rateLimitStep(name)`, counted once per request: an SDK API route run from inside another
+ * (`/query` or `/mutate` with an operation id that resolves to a direct route, framework/api.ts
+ * runSdkRoute) passes through its steps again and is not counted twice. With `when`, only a
+ * request it holds for is counted.
+ *
+ * When an earlier limiter has set `RateLimit-*` headers and this one lets the request through,
+ * the headers left are those of the row with less remaining, so a client sees the budget it
+ * runs out of first. A refusal keeps the refusing row's, with its `Retry-After`.
+ */
+export function rateLimitOnce(name: RateLimitName, when?: (req: Request) => boolean): RequestHandler {
+  const step = rateLimitStep(name);
+  return (req, res, next) => {
+    if (when && !when(req)) return next();
+    const seen = counted.get(req) ?? new Set<RateLimitName>();
+    if (seen.has(name)) return next();
+    seen.add(name);
+    counted.set(req, seen);
+    const earlier = rateLimitHeaders(res);
+    return step(req, res, (err?: unknown) => {
+      if (!err && earlier && !res.headersSent) {
+        const remaining = Number(res.getHeader('RateLimit-Remaining'));
+        if (!(remaining <= Number(earlier.get('RateLimit-Remaining')))) {
+          for (const [header, value] of earlier) res.setHeader(header, value);
+        }
+      }
+      next(err);
+    });
+  };
 }

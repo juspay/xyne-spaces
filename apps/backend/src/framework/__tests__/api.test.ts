@@ -46,8 +46,8 @@ jest.mock('@/middleware/decryptionMiddleware', () => ({
     res.setHeader('x-test-response-encryption', '1');
     next();
   },
-  // Every typed request's input names its transit caller (the proxy, else the request's user).
-  transitCaller: (req: Request) => (req.proxyClient ? { proxyClient: req.proxyClient } : {}),
+  // Every typed request's input names its transit caller (the login's access token).
+  transitCaller: (req: Request) => (req.authToken ? { authToken: req.authToken } : {}),
 }));
 jest.mock('@/apps/middelware/authenticator', () => ({
   TRANSIT_PROXY_HEADER: 'x-xyne-transit-proxy',
@@ -106,13 +106,7 @@ jest.mock('@/middleware/encryptedRoute', () => ({
   ],
 }));
 
-// The record an app route acts on: an id starting `other-` is in another workspace than the bot's.
-jest.mock('@/services/scopeParent', () => ({
-  workspaceOfParent: async (parent: { id: string }) => (parent.id.startsWith('other-') ? 'ws-2' : 'ws-1'),
-}));
-
 import { controller, ContractError, group, html, implement, mountApi, mountRoute, mountTypedRoutes, redirect, type AccessCheck } from '../api';
-import { currentJobParent } from '@/services/scopeContext';
 import { createApp } from '../createApp';
 import { contractGate, findContract } from '../contractGate';
 
@@ -166,7 +160,7 @@ const appGroup = {
 } as const;
 const appPost = controller(
   appGroup.post,
-  { checks: { channel: channelCheck }, parent: 'none' },
+  { checks: { channel: channelCheck } },
   async ({ access, app, derived }, reply) => {
     reply.status(201);
     return {
@@ -250,7 +244,6 @@ mountRoute(
     slackStyle,
     {
       invalidRequest: () => new ContractError(200, { ok: false, error: 'invalid_arguments' }),
-      parent: 'none',
       checks: {
         gone: async ({ body }: { body: unknown }) => {
           if ((body as { ts: string }).ts === 'gone') throw new ContractError(404, { error: 'message_not_found' });
@@ -263,43 +256,6 @@ mountRoute(
 );
 
 /** Cookies: only the contract's, a trailing `*` matching a prefix. */
-/** App routes' records: the record the handler's internal calls are for, after an await. */
-const parentAfterAwait = async () => {
-  await new Promise((resolve) => setTimeout(resolve, 1));
-  const parent = currentJobParent();
-  return parent ? `${parent.kind}:${parent.id}` : 'none';
-};
-const appParented = defineRoute({
-  method: 'POST',
-  path: '/test/apps/parented',
-  body: z.object({ channelId: z.string().optional(), conversationId: z.string().optional() }),
-  response: z.object({ parent: z.string() }),
-});
-mountRoute(
-  controller(
-    appParented,
-    { parent: [{ kind: 'conversation', from: 'body.conversationId' }, { kind: 'channel', from: 'body.channelId' }] },
-    async () => ({ parent: await parentAfterAwait() }),
-  ),
-  'app',
-);
-const appNoRecord = defineRoute({ method: 'GET', path: '/test/apps/no-record', response: z.object({ parent: z.string() }) });
-mountRoute(controller(appNoRecord, { parent: 'none' }, async () => ({ parent: await parentAfterAwait() })), 'app');
-const slackParented = defineRoute({
-  method: 'POST',
-  path: '/test/slack/parented',
-  body: z.object({ channel: z.string().optional() }),
-  response: z.object({ ok: z.literal(true), parent: z.string() }),
-});
-mountRoute(
-  controller(
-    slackParented,
-    { invalidRequest: () => new ContractError(200, { ok: false, error: 'invalid_arguments' }), parent: { kind: 'channel', from: 'body.channel' } },
-    async () => ({ ok: true as const, parent: await parentAfterAwait() }),
-  ),
-  'slack-app',
-);
-
 const withCookie = defineRoute({
   method: 'POST',
   path: '/test/cookie',
@@ -511,7 +467,7 @@ describe('with the ingress transit proxy deployed', () => {
       response: z.object({ facts: z.array(z.string()) }),
     });
     freshMountRoute(
-      freshController(contract, { parent: 'none' }, async ({ derived }) => ({
+      freshController(contract, async ({ derived }) => ({
         facts: (derived?.fields as Record<string, { userIds?: string[] }> | undefined)?.note?.userIds ?? [],
       })),
       'app',
@@ -631,45 +587,6 @@ describe('Slack-compatible routes', () => {
   it('match a dotted Slack method name exactly', () => {
     expect(findContract('POST', '/api/test/slack/chat.thing')).toBe(slackStyle);
     expect(findContract('POST', '/api/test/slack/chatxthing')).toBeUndefined();
-  });
-});
-
-describe('the record an app route acts on', () => {
-  it('runs the handler, awaited work included, with the record the request names', async () => {
-    const app = makeApp();
-    expect((await request(app).post('/api/test/apps/parented').send({ channelId: 'c1' })).body).toEqual({ parent: 'channel:c1' });
-    // The first entry whose id is present wins.
-    expect((await request(app).post('/api/test/apps/parented').send({ channelId: 'c1', conversationId: 'conv-1' })).body).toEqual({ parent: 'conversation:conv-1' });
-  });
-
-  it("runs a route that names none ('none') with the caller's own user row", async () => {
-    expect((await request(makeApp()).get('/api/test/apps/no-record')).body).toEqual({ parent: 'user:bot-1' });
-  });
-
-  it('refuses a request that names no record with 400, in the route\'s wire format', async () => {
-    const res = await request(makeApp()).post('/api/test/apps/parented').send({ channelId: '' });
-    expect(res.status).toBe(400);
-    expect(res.body).toMatchObject({ code: 'VALIDATION_ERROR' });
-    const slack = await request(makeApp()).post('/api/test/slack/parented').send({});
-    expect(slack.status).toBe(200);
-    expect(slack.body).toEqual({ ok: false, error: 'invalid_arguments' });
-  });
-
-  it('refuses a record of another workspace with 403 (Slack: access_denied)', async () => {
-    const res = await request(makeApp()).post('/api/test/apps/parented').send({ channelId: 'other-c1' });
-    expect(res.status).toBe(403);
-    expect(res.body).toMatchObject({ code: 'FORBIDDEN' });
-    const slack = await request(makeApp()).post('/api/test/slack/parented').send({ channel: 'other-c1' });
-    expect(slack.status).toBe(200);
-    expect(slack.body).toEqual({ ok: false, error: 'access_denied' });
-    expect((await request(makeApp()).post('/api/test/slack/parented').send({ channel: 'c1' })).body).toEqual({ ok: true, parent: 'channel:c1' });
-  });
-
-  it('stops startup for an app route that declares no record, naming the route', () => {
-    const undeclared = defineRoute({ method: 'GET', path: '/test/apps/undeclared', response: z.object({}) });
-    expect(() => mountRoute(controller(undeclared, async () => ({})), 'app')).toThrow(/GET \/test\/apps\/undeclared: an `app` route must declare/);
-    expect(() => mountRoute(controller(undeclared, async () => ({})), 'slack-app')).toThrow(/`slack-app` route must declare/);
-    expect(() => mountRoute(controller(undeclared, async () => ({})), 'session')).not.toThrow();
   });
 });
 

@@ -43,7 +43,7 @@ By hand, the constraints are:
 
 ```bash
 openssl rand -base64 24 | tr -d '/+=' | cut -c1-24     # 16+ characters, RDS-safe (postgres_password, redis_auth, zero_admin_password)
-openssl rand -base64 48 | tr -d '/+=' | cut -c1-48     # 32+ characters (jwt_secret, zero_auth_secret, transcription_agent_api_key)
+openssl rand -base64 48 | tr -d '/+=' | cut -c1-48     # 32+ characters (jwt_secret, zero_auth_secret)
 openssl rand -hex 32                                   # exactly 64 hex characters (encryption_key, claw_auth_encryption_key)
 openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > k.pem   # one per service: *_signing_private_key
 openssl ec -in k.pem -pubout                                                              # its *_signing_public_key
@@ -76,7 +76,6 @@ The y-sweet tag is the `appVersion` of `helm-charts/charts/xyne-ysweet/Chart.yam
 | `claw_runtime_signing_private_key`, `claw_runtime_signing_public_key` | P-256 pair | the claw runtime's service assertions | private: `xyne-claw-secrets` only; public: backend and claw-auth Secrets |
 | `claw_auth_encryption_key` | exactly 64 hex | credentials claw-auth stores | `xyne-claw-auth-secrets` |
 | `ysweet_auth`, `ysweet_server_token` | from the same `gen-auth` run | the y-sweet signing key and the token the backend presents | `xyne-ysweet-secrets`, `xyne-backend-secrets` |
-| `transcription_agent_api_key` | 32+ | backend to transcription agent | `xyne-transcription-agent-secrets` |
 | `google_client_id`, `google_client_secret` | **required**; the backend does not start without them | Google sign-in for the backend | `xyne-backend-secrets` |
 | `litellm_api_key` | optional | claw's model access | `xyne-claw-secrets` |
 | `hindsight_api_key` | optional | claw's key to the Hindsight API | `xyne-claw-secrets` |
@@ -94,7 +93,7 @@ All in the install namespace, labelled `app.kubernetes.io/managed-by: terraform`
 | `xyne-claw-secrets` | `CLAW_RUNTIME_PRIVATE_KEY`, `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY`, `HINDSIGHT_API_KEY`, `REDIS_PASSWORD` | always |
 | `xyne-claw-auth-secrets` | `DATABASE_URL`, `ENCRYPTION_KEY`, `CLAW_SERVICE_PRIVATE_KEY`, `SPACES_DELEGATION_PUBLIC_KEYS`, `CLAW_RUNTIME_PUBLIC_KEYS`, `REDIS_PASSWORD` | always |
 | `xyne-ysweet-secrets` | `Y_SWEET_AUTH`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | always |
-| `xyne-transcription-agent-secrets` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `TRANSCRIPTION_AGENT_API_KEY` | always |
+| `xyne-transcription-agent-secrets` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | always |
 | `xyne-pg-app` (`kubernetes.io/basic-auth`) | `username`, `password` | `postgres_mode = "incluster"` |
 | `xyne-redis-auth` | `password` | `redis_mode = "incluster"` |
 | `xyne-minio-root` | `rootUser`, `rootPassword` | `storage_mode = "incluster"` |

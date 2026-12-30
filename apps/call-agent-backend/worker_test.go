@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,16 +11,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// Each connection registers with a token fresh from the backend.
-func TestRegistersWithTheBackendsToken(t *testing.T) {
-	backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/internal/transcription-agent/worker-token" || r.Header.Get("x-api-key") != "key" {
-			rw.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		rw.Write([]byte(`{"success":true,"token":"from-the-backend"}`))
-	}))
-	defer backend.Close()
+// Each connection registers with a token of its own.
+func TestRegistersWithTheTokenItIsGiven(t *testing.T) {
 	got := make(chan string, 1)
 	livekit := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		got <- r.URL.Path + " " + r.Header.Get("Authorization")
@@ -31,7 +24,8 @@ func TestRegistersWithTheBackendsToken(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	w := &worker{cfg: config{livekitURL: livekit.URL, backendURL: backend.URL, backendKey: "key", maxCalls: 1}}
+	token := func(context.Context) (string, error) { return "from-the-backend", nil }
+	w := &worker{cfg: config{livekitURL: livekit.URL, token: token, maxCalls: 1}}
 	_ = w.session(ctx)
 	select {
 	case v := <-got:
@@ -42,7 +36,7 @@ func TestRegistersWithTheBackendsToken(t *testing.T) {
 		t.Fatal("LiveKit was not called")
 	}
 
-	w.cfg.backendKey = "wrong"
+	w.cfg.token = func(context.Context) (string, error) { return "", errors.New("refused") }
 	if err := w.session(ctx); err == nil || len(got) != 0 {
 		t.Fatalf("registered without a token: %v", err)
 	}

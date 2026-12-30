@@ -11,7 +11,6 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
-import { callScopeToken } from '@/services/scopeHeaders';
 // import { CallController } from './callController';
 
 /**
@@ -147,7 +146,7 @@ class TranscriptionAgentController {
    * The agent calls this after LiveKit hands it a job and before it joins the room. It carries what
    * the split pipeline's other services open, and gets no key of its own, whatever the call.
    * Only a dispatch this backend created (recorded in Redis at dispatch time) gets a
-   * session, bound to the first public key that claims it: a stolen agent API key can't open a
+   * session, bound to the first public key that claims it: a stolen agent key can't open a
    * call on its own, and LiveKit can't invent a dispatch. Retries with the same key get the same
    * answer. `sessionToken` is what the agent's later requests for this call must carry.
    * The caller sends every answer with `Cache-Control: no-store`.
@@ -198,10 +197,8 @@ class TranscriptionAgentController {
         callId,
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       });
-      // Names the call by its room name, as every request body for it does.
-      const scopeToken = callScopeToken(call.workspaceId, callId);
       logger.info(`[${callId}] agent_call_session_issued | recipient=media, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session, scopeToken } };
+      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
       return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };

@@ -89,7 +89,7 @@ vi.mock("xyne-claw-shared/tools/react-artifact", async (importOriginal) => ({
   buildReactArtifact: vi.fn(),
 }));
 
-const { artifactAppsRouter } = await import("./artifact-apps.js");
+const { artifactAppsInternalRouter, artifactAppsRouter } = await import("./artifact-apps.js");
 
 /** Pull a handler off the router's stack so it can be invoked directly (the last one: the guard
  *  in front of it is covered by acl/policies/artifact-app.test.ts). */
@@ -262,6 +262,13 @@ describe("publish / unpublish", () => {
     const res = await post("/:id/unpublish", PEER);
     expect(res.statusCode).toBe(403);
     expect(state.apps.get("app-1")).toMatchObject({ visibility: "WORKSPACE" });
+  });
+});
+
+describe("a run's routes", () => {
+  it("are reads only: publishing goes through the approval card", () => {
+    const layers = (artifactAppsInternalRouter as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> }).stack;
+    expect(layers.flatMap((l) => (l.route ? [[Object.keys(l.route.methods).join(), l.route.path]] : []))).toEqual([["get", "/:id"]]);
   });
 });
 

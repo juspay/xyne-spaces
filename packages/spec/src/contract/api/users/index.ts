@@ -8,7 +8,7 @@ import { claw } from './claw/index.js';
 const dateish = z.union([z.date(), z.string()]);
 
 // The user directory (dashboard login). Guest management needs a workspace admin or owner
-// (checked by the controller). The DM, picture, voice-signature and questionnaire routes stay untyped.
+// (checked by the controller). The DM, picture and questionnaire routes stay untyped.
 
 const pagination = z.object({ page: z.number(), pageSize: z.number(), total: z.number(), totalPages: z.number() });
 const userGroupSummary = z.object({ id: z.string(), name: z.string(), alias: z.string().nullable(), description: z.string().nullable() });
@@ -216,18 +216,6 @@ export const users = route('/users', {
   removePicture: {
     method: 'DELETE',
     path: '/me/picture',
-    response: z.object({ success: z.literal(true) }),
-  },
-  /** Multipart, one file `audio` (WAV/OGG/MP3/WebM/MP4, at most 50MB); no text fields. */
-  uploadVoiceSignature: {
-    method: 'POST',
-    path: '/me/voice-signature',
-    body: z.object({}),
-    response: z.object({ hasVoiceSignature: z.boolean() }),
-  },
-  deleteVoiceSignature: {
-    method: 'DELETE',
-    path: '/me/voice-signature',
     response: z.object({ success: z.literal(true) }),
   },
   /** `since` (epoch ms) and `limit` (1-50, default 20); values that are not numbers are ignored. */

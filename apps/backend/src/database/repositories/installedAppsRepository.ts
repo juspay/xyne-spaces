@@ -1,6 +1,6 @@
+import { sameEmail } from '@/utils/sameEmail';
 import { BaseRepository } from './base';
 import { Prisma } from '@prisma/client';
-import type { Db } from '@/database/db';
 
 export class InstalledAppsRepository extends BaseRepository<
   Prisma.InstalledAppsGetPayload<{}>,
@@ -27,7 +27,7 @@ export class InstalledAppsRepository extends BaseRepository<
     return this.db.installedApps.findFirst(options || {});
   }
 
-  async findUnique(args: Prisma.Args<Db['installedApps'], 'findUnique'>) {
+  async findUnique(args: Prisma.InstalledAppsFindUniqueArgs) {
     return this.db.installedApps.findUnique(args);
   }
 
@@ -101,7 +101,7 @@ export class InstalledAppsRepository extends BaseRepository<
   async findTwinByWorkspaceId(workspaceId: string, twinEmail: string) {
     return this.db.installedApps.findFirst({
       where: {
-        user: { workspaceId, email: { equals: twinEmail, mode: 'insensitive' } },
+        user: { workspaceId, email: sameEmail(twinEmail) },
         webhookUrl: { not: null },
         AND: [{ webhookUrl: { not: '' } }],
       },

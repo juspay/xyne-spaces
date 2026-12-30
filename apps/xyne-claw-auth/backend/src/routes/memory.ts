@@ -20,7 +20,7 @@ import { pausedFor } from "../lib/http.js";
 import { runCallLimiter } from "../middleware/rate-limiters.js";
 import { errKind, errMsg } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
-import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem } from "xyne-claw-shared";
+import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem, MEMORY_ID } from "xyne-claw-shared";
 import type { MemoryRecord, EntityGraphEdge } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { agentRepository } from "../repositories/index.js";
@@ -1495,6 +1495,10 @@ memoryRouter.get(
     try {
       const agentSlug = req.params["agentSlug"] as string;
       const hindsightMemoryId = req.params["hindsightMemoryId"] as string;
+      if (!MEMORY_ID.test(hindsightMemoryId)) {
+        res.status(400).json({ success: false, error: "invalid memory id" });
+        return;
+      }
 
       if (!(await checkTwinAccess(req, res, agentSlug, "delete", { hindsightMemoryId }))) return;
 
@@ -1521,6 +1525,10 @@ memoryRouter.delete("/banks/:agentSlug/memories/:hindsightMemoryId", requireUser
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const hindsightMemoryId = req.params["hindsightMemoryId"] as string;
+    if (!MEMORY_ID.test(hindsightMemoryId)) {
+      res.status(400).json({ success: false, error: "invalid memory id" });
+      return;
+    }
 
     // Object-level ownership check: verify the memory carries the
     // requester's user:<id> tag before allowing delete. Otherwise any

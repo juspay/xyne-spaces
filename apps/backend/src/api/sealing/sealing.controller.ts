@@ -16,8 +16,7 @@ import { logger } from '@/utils/logger';
 const prisma = DatabaseClient.getInstance();
 
 /** POST /encryption/workspaces/backfill-provision: org owner/admin provisions every workspace of the org. */
-// workspace backfill route is off
-export const backfillProvisionWorkspaces = controller(api.encryption.workspaces.backfillProvision, { enabled: () => false }, async (input) => {
+export const backfillProvisionWorkspaces = controller(api.encryption.workspaces.backfillProvision, async (input) => {
   const user = input.user;
   if (!user) {
     throw new ContractError(401, { error: 'Unauthorized' });
@@ -101,7 +100,7 @@ export const encryptionManifest = controller(api.encryptionManifest.get, async (
     const result = await getEncryptionProvider().getTransitClientManifest({ tag, ...caller });
     if (!result) throw new ContractError(404, { error: 'Not found', message: 'No client encryption manifest for this tag' });
     reply.header('Cache-Control', 'no-store');
-    return { clientManifest: result.clientManifest };
+    return { clientManifest: result.clientManifest, ...(result.signature && { signature: result.signature }) };
   } catch (err) {
     if (err instanceof ContractError) throw err;
     logger.error('Failed to fetch client encryption manifest', {

@@ -1,6 +1,5 @@
 import { BaseRepository } from './base';
 import { Prisma } from '@prisma/client';
-import type { Db } from '@/database/db';
 
 export class BoardComplexityScoreRepository extends BaseRepository<
   Prisma.BoardComplexityScoreGetPayload<{}>,
@@ -23,7 +22,7 @@ export class BoardComplexityScoreRepository extends BaseRepository<
     return this.db.boardComplexityScore.findMany(options || {});
   }
 
-  async findUnique(args: Prisma.Args<Db['boardComplexityScore'], 'findUnique'>) {
+  async findUnique(args: Prisma.BoardComplexityScoreFindUniqueArgs) {
     return this.db.boardComplexityScore.findUnique(args);
   }
 

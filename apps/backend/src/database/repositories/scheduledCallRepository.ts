@@ -195,7 +195,8 @@ export class ScheduledCallRepository {
 
   async updateScheduledInstanceFields(params: {
     callIds: string[];
-    title?: string | null;
+    /** Sealed (Call.title). */
+    title?: UnreadableString;
     channelId?: string | null;
     callUpdatesChannel?: string | null;
     summaryTemplateId?: string | null;
@@ -204,7 +205,7 @@ export class ScheduledCallRepository {
     const { callIds, title, channelId, callUpdatesChannel, summaryTemplateId, tx } = params;
     if (callIds.length === 0) return 0;
 
-    const data: Prisma.CallUncheckedUpdateManyInput = {};
+    const data: Omit<Prisma.CallUncheckedUpdateManyInput, 'title'> & { title?: UnreadableString } = {};
     if (title !== undefined) data.title = title;
     if (channelId !== undefined) data.channelId = channelId;
     if (callUpdatesChannel !== undefined) data.callUpdatesChannel = callUpdatesChannel;

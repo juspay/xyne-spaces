@@ -1,7 +1,8 @@
-import { WorkspaceRole, AuthProvider, UserStatus } from '@xyne/shared';
+import { AuthProvider, UserStatus } from '@xyne/shared';
 import { currentWorkspaceScope } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 import { InvitationService } from '@/services/invitationService';
+import { OrgMembershipError } from '@/services/organizationDomainService';
 import { transaction, inWorkspace } from '../base';
 export function acceptInvitationTx(self: InvitationService, invitationId: string, invitation: any, userData: { id: string; email: string; name: string; providerUserId: string; authProvider: string; }) {
   return transaction(['Canvas', 'CanvasParticipant', 'Channel', 'ChannelParticipant', 'ChannelUserStatus', 'GuestAccess', 'Invitation', 'OrgMember', 'Project', 'User'], 'acceptInvitation: invitation accept plus guest org-member, user and entity-access rows must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
@@ -24,10 +25,14 @@ export function acceptInvitationTx2(self: InvitationService, invitationId: strin
     return { user: reactivatedUser, redirectPath: path };
   });
 }
-export function acceptInvitationTx3(self: InvitationService, invitationId: string, existingWorkspaceUser: any, invitation: any, resolvedOrgId: any, userData: { id: string; email: string; name: string; providerUserId: string; authProvider: string; }) {
-  return transaction(['Invitation', 'OrgMember', 'User'], 'acceptInvitation: invitation accept plus user reactivate and org-member upsert must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
+export function acceptInvitationTx3(self: InvitationService, invitationId: string, existingWorkspaceUser: any, invitation: any) {
+  return transaction(['Invitation', 'User'], 'acceptInvitation: invitation accept plus user rejoin must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     await self.markInvitationAccepted(tx, invitationId);
-    const reactivatedUser = await tx.user.update({
+    // An active account keeps its role: an old invitation must not change it.
+    if (!existingWorkspaceUser.leftAt) {
+      return existingWorkspaceUser;
+    }
+    return tx.user.update({
       where: { id: existingWorkspaceUser.id },
       data: {
         leftAt: null,
@@ -35,69 +40,18 @@ export function acceptInvitationTx3(self: InvitationService, invitationId: strin
         status: UserStatus.ACTIVE,
       },
     });
-
-    if (resolvedOrgId) {
-      await tx.orgMember.upsert({
-        where: { email: userData.email.toLowerCase() },
-        create: {
-          orgId: resolvedOrgId,
-          email: userData.email.toLowerCase(),
-          role: self.toEnterpriseOrgRole(invitation.role as WorkspaceRole),
-        },
-        update: {
-          leftAt: null,
-          orgId: resolvedOrgId,
-          role: self.toEnterpriseOrgRole(invitation.role as WorkspaceRole),
-        },
-      });
-    }
-
-    return reactivatedUser;
   });
 }
 
-export async function acceptInvitationTx4(invitationId: string, userData: { id: string; email: string; name: string; providerUserId: string; authProvider: string; }, resolvedOrgId: any, invitation: any, upgradeCommunityMemberId: string | null, self: InvitationService) {
-  const result = await transaction(['Invitation', 'OrgMember', 'User'], 'acceptInvitation: invitation accept plus org-member and new-user rows must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
+export function acceptInvitationTx4(invitationId: string, userData: { id: string; email: string; name: string; providerUserId: string; authProvider: string; }, invitation: any, self: InvitationService) {
+  return transaction(['Invitation', 'OrgMember', 'User'], 'acceptInvitation: invitation accept plus new-user row must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     await self.markInvitationAccepted(tx, invitationId);
-    const existingOrgMember = await tx.orgMember.findUnique({
+    const orgMember = await tx.orgMember.findUnique({
       where: { email: userData.email.toLowerCase() },
-      select: { memberId: true, role: true },
+      select: { memberId: true },
     });
-
-    let orgMemberId: string;
-
-    if (!existingOrgMember) {
-      if (!resolvedOrgId) {
-        throw new Error(`orgMember not found for email ${userData.email}. User must be invited to the organization first.`);
-      }
-
-      const created = await tx.orgMember.create({
-        data: {
-          orgId: resolvedOrgId,
-          email: userData.email.toLowerCase(),
-          role: self.toEnterpriseOrgRole(invitation.role as WorkspaceRole),
-        },
-        select: { memberId: true },
-      });
-      orgMemberId = created.memberId;
-    } else if (resolvedOrgId) {
-      const wasCommunityMember = existingOrgMember.role === 'COMMUNITY_MEMBER';
-      const updated = await tx.orgMember.update({
-        where: { memberId: existingOrgMember.memberId },
-        data: {
-          leftAt: null,
-          orgId: resolvedOrgId,
-          role: self.toEnterpriseOrgRole(invitation.role as WorkspaceRole),
-        },
-        select: { memberId: true },
-      });
-      orgMemberId = updated.memberId;
-
-      if (wasCommunityMember) {
-        upgradeCommunityMemberId = orgMemberId;
-      }
-    } else {
-      orgMemberId = existingOrgMember.memberId;
+    if (!orgMember) {
+      throw new Error(`${userData.email} has to be added to the organization before accepting`);
     }
 
     const createdUser = await tx.user.create({
@@ -109,36 +63,26 @@ export async function acceptInvitationTx4(invitationId: string, userData: { id: 
         workspaceId: invitation.workspaceId!,
         role: invitation.role,
         status: UserStatus.ACTIVE,
-        orgMemberId,
+        orgMemberId: orgMember.memberId,
       },
     });
     logger.info(`[DEBUG] [acceptInvitation] Created new workspace user id=${createdUser.id}`);
 
     return createdUser;
   });
-  return { result, upgradeCommunityMemberId };
 }
 
 export function approveInvitationTx(self: InvitationService, invitationId: string, invitation: any) {
-  return transaction(['Invitation', 'OrgMember'], 'approveInvitation: org-member creation and approval flag must commit atomically', self.prisma, async (tx) => {
-    // Emails are unique across orgs, so this looks beyond the approver's own: an email already in
-    // another org (a community member, say) is upgraded when they accept, not added again here.
-    const existingOrgMember = await inWorkspace(['OrgMember'], 'invitation approval: an existing org member by email, beyond the approver\'s own row', currentWorkspaceScope(), async () =>
+  return transaction(['Invitation', 'OrgMember'], 'approveInvitation: membership check and approval flag must commit atomically', self.prisma, async (tx) => {
+    // Approval never adds a member: the owner or admin does that first.
+    const member = await inWorkspace(['OrgMember'], 'invitation approval: an existing org member by email, beyond the approver\'s own row', currentWorkspaceScope(), async () =>
       await tx.orgMember.findUnique({
         where: { email: invitation.email.toLowerCase() },
-        select: { memberId: true },
+        select: { orgId: true, leftAt: true },
       }),
     );
-
-    if (!existingOrgMember) {
-      await tx.orgMember.create({
-        data: {
-          orgId: invitation.orgId,
-          email: invitation.email.toLowerCase(),
-          role: self.toEnterpriseOrgRole(invitation.role as WorkspaceRole),
-        },
-        select: { memberId: true },
-      });
+    if (!member || member.orgId !== invitation.orgId || member.leftAt) {
+      throw new OrgMembershipError(`${invitation.email} has to be added to the organization first.`);
     }
 
     return tx.invitation.update({

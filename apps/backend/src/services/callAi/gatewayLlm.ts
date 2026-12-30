@@ -378,17 +378,13 @@ function contractShaped(schema: z.ZodType, value: unknown): unknown {
   return value;
 }
 
-/** `noScope`: the answer is read for no workspace and no user, with no scope token (ScopeTarget.noScope). */
-export type GatewayAnswerOptions = { noScope?: boolean };
-
 export async function gatewayAnswerFacts(
   name: GatewayAnswerName,
   response: ExternalResponse,
   workspaceId: string,
   extractorParams?: ExtractorParams,
-  options: GatewayAnswerOptions = {},
 ): Promise<Record<string, FieldFacts>> {
-  return (await gatewayAnswerUnreadable(name, response, workspaceId, extractorParams, options)).facts;
+  return (await gatewayAnswerUnreadable(name, response, workspaceId, extractorParams)).facts;
 }
 
 /** The values of an array field's items (`messages[2]`), each with its indexed path for its facts. */
@@ -418,7 +414,6 @@ export async function gatewayAnswerUnreadable(
   workspaceId: string,
   /** Public inputs a fact needs besides the text (verifiedIdToken's keys, audience and issuers). */
   extractorParams?: ExtractorParams,
-  { noScope }: GatewayAnswerOptions = {},
 ): Promise<{ facts: Record<string, FieldFacts>; sealed: Record<string, UnreadableString> }> {
   const { path, contract } = GATEWAY_ANSWERS[name];
   const derived = derivedNames(contract);
@@ -446,7 +441,6 @@ export async function gatewayAnswerUnreadable(
     environment: config.env === 'production' ? 'production' : 'development',
     entityId: workspaceId,
     entityType: 'WORKSPACE',
-    ...(noScope && { noScope: true }),
   };
   const { body: transformed, derived: facts } = await measureEncTransform({ kind: 'gateway_answer', name: input.operation }, () =>
     getEncryptionProvider().transformRequest(input),

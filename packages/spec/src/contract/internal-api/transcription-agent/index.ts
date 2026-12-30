@@ -1,7 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
-// ─── The transcription agent (/internal/transcription-agent): `x-api-key` login. ─────────────
+// ─── The transcription agent (/internal/transcription-agent): signed-request login. ────────
 // The call agent's requests (apps/call-agent-backend), each for the call named in the URL but
 // `worker-token`, which is for the agent itself. The call routes but `session` also need the token
 // `session` gave (`x-agent-session`), else 403.
@@ -54,11 +54,6 @@ export const transcriptionAgent = route('/transcription-agent', {
       mediaKey: z.string(),
       sttTarget: z.string(),
       grant: z.string(),
-      /**
-       * Sent as `x-scope-token` with the agent's caption, state and transcript requests for this call,
-       * for as long as the agent works on it (it names the call and does not expire).
-       */
-      scopeToken: z.string(),
     }),
   },
 });

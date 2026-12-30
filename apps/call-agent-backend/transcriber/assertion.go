@@ -16,24 +16,18 @@ import (
 	"time"
 )
 
-// The header each request to the encryption service is signed in, and its JWT type.
-const (
-	assertionHeader = "x-service-assertion"
-	assertionTyp    = "xyne-service+jwt"
-	assertionIssuer = "xyne-call-agent"
-	assertionAud    = "xyne-encryption"
-	// How long one assertion lives: it is made for one request, at the moment it is sent.
-	assertionLifetime = 60 * time.Second
-)
+// The header each request to the backend is signed in.
+const assertionHeader = "x-service-assertion"
 
 // signer signs one short-lived assertion per request with this agent's own P-256 key (ES256): it
-// names the method, the path, the exact body and the scope token sent with it, and is used once.
+// names the method, the path and the exact body, and is used once.
 type signer struct {
 	key *ecdsa.PrivateKey
 	kid string
 }
 
-// newSigner reads a PKCS#8 PEM P-256 private key; its id is derived from the public key (keyID).
+// newSigner reads a PKCS#8 PEM P-256 private key. Its id is derived from the public key, so it is
+// never configured: base64url of SHA-256 over the uncompressed point (0x04 || X || Y).
 func newSigner(privateKeyPEM string) (*signer, error) {
 	block, _ := pem.Decode([]byte(strings.ReplaceAll(privateKeyPEM, `\n`, "\n")))
 	if block == nil {
@@ -47,51 +41,31 @@ func newSigner(privateKeyPEM string) (*signer, error) {
 	if !ok || key.Curve != elliptic.P256() {
 		return nil, errors.New("signing key is not a P-256 key")
 	}
-	kid, err := keyID(&key.PublicKey)
+	point, err := key.PublicKey.Bytes()
 	if err != nil {
 		return nil, fmt.Errorf("signing key: %w", err)
 	}
-	return &signer{key: key, kid: kid}, nil
-}
-
-// keyID is a P-256 public key's id: base64url (no padding) of SHA-256 over its uncompressed point
-// (0x04 || X || Y). Anyone holding the public key computes the same id, so it is never configured.
-func keyID(pub *ecdsa.PublicKey) (string, error) {
-	point, err := pub.Bytes()
-	if err != nil {
-		return "", err
-	}
 	sum := sha256.Sum256(point)
-	return b64url(sum[:]), nil
+	return &signer{key: key, kid: b64url(sum[:])}, nil
 }
 
-// sign answers the assertion for one request: `method` to `path` (no query) with exactly `body`,
-// sending `scopeToken` as its `x-scope-token` ("" when it sends none). The assertion also carries a
-// hash of that token (`sth`), so the token can't be sent on under another signature.
-func (s *signer) sign(method, path string, body []byte, scopeToken string, now time.Time) (string, error) {
-	jti := make([]byte, 16)
-	if _, err := rand.Read(jti); err != nil {
+// sign answers the assertion for one request: `method` to `path` (no query) with exactly `body`.
+func (s *signer) sign(method, path string, body []byte, now time.Time) (string, error) {
+	header, err := json.Marshal(map[string]string{"alg": "ES256", "typ": "xyne-service+jwt", "kid": s.kid})
+	if err != nil {
 		return "", err
 	}
 	bodyHash := sha256.Sum256(body)
-	header, err := json.Marshal(map[string]string{"alg": "ES256", "typ": assertionTyp, "kid": s.kid})
-	if err != nil {
-		return "", err
-	}
-	claims := map[string]any{
-		"iss": assertionIssuer,
-		"aud": assertionAud,
+	payload, err := json.Marshal(map[string]any{
+		"iss": "xyne-call-agent",
+		"aud": "xyne-spaces",
 		"iat": now.Unix(),
-		"exp": now.Add(assertionLifetime).Unix(),
-		"jti": hex.EncodeToString(jti),
-		"htm": strings.ToUpper(method),
+		"exp": now.Add(time.Minute).Unix(),
+		"jti": rand.Text(),
+		"htm": method,
 		"htu": path,
 		"bh":  hex.EncodeToString(bodyHash[:]),
-	}
-	if scopeToken != "" {
-		claims["sth"] = scopeTokenHash(scopeToken)
-	}
-	payload, err := json.Marshal(claims)
+	})
 	if err != nil {
 		return "", err
 	}
@@ -106,12 +80,6 @@ func (s *signer) sign(method, path string, body []byte, scopeToken string, now t
 	r.FillBytes(sig[:32])
 	sv.FillBytes(sig[32:])
 	return input + "." + b64url(sig), nil
-}
-
-// scopeTokenHash is `sth`: base64url (no padding) of SHA-256 over the exact `x-scope-token` value.
-func scopeTokenHash(scopeToken string) string {
-	sum := sha256.Sum256([]byte(scopeToken))
-	return b64url(sum[:])
 }
 
 func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }

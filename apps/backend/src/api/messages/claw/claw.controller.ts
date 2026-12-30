@@ -41,7 +41,7 @@ function messageWhere(q: MessageFilters): Prisma.MessageWhereInput {
 const answerMessage = <M extends { createdAt: Date }>({ createdAt, ...rest }: M) => ({ ...rest, createdAt: createdAt.toISOString() });
 
 /** GET /messages/claw: one page of the matching messages, by time then id (a stable page order). */
-export const clawMessages = controller(api.messages.claw.list, { encryptAnswer: true, parent: 'none' }, async ({ query, user }) => {
+export const clawMessages = controller(api.messages.claw.list, { encryptAnswer: true }, async ({ query, user }) => {
   const reader = clawReader(user);
   const rows = await reader.db.message.findMany({
     where: await reader.scope('message', messageWhere(query)),
@@ -54,13 +54,13 @@ export const clawMessages = controller(api.messages.claw.list, { encryptAnswer: 
 });
 
 /** GET /messages/claw/count */
-export const clawMessageCount = controller(api.messages.claw.count, { parent: 'none' }, async ({ query, user }) => {
+export const clawMessageCount = controller(api.messages.claw.count, async ({ query, user }) => {
   const reader = clawReader(user);
   return { count: await reader.db.message.count({ where: await reader.scope('message', messageWhere(query)) }) };
 });
 
 /** GET /messages/claw/:messageId */
-export const clawMessage = controller(api.messages.claw.get, { encryptAnswer: true, parent: { kind: 'message', from: 'params.messageId' } }, async ({ params, user }) => {
+export const clawMessage = controller(api.messages.claw.get, { encryptAnswer: true }, async ({ params, user }) => {
   const reader = clawReader(user);
   const row = await reader.db.message.findFirst({
     where: await reader.scope('message', { messageId: params.messageId, isDeleted: false }),

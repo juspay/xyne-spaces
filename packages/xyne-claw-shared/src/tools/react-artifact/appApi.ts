@@ -1,5 +1,5 @@
 /**
- * The artifact-app tools' one way into claw-auth: its user-facing
+ * The artifact-app tools' reads from claw-auth: its user-facing
  * `/artifact-apps` routes, called AS the run's user.
  *
  * The runtime's service assertion + the run's session token is the contract
@@ -7,11 +7,10 @@
  * go through exactly the ACL
  * the dashboard does — no parallel permission logic to drift:
  *  - read: the owner gets HEAD; anyone else in the workspace gets the
- *    published pin, and only if the app is published;
- *  - write (update, publish): owner only.
+ *    published pin, and only if the app is published.
  *
  * The user comes from the run's session token, which claw-auth issued at
- * dispatch — the model never supplies it, so it cannot read or edit as someone else.
+ * dispatch — the model never supplies it, so it reads only as that person.
  */
 
 import type { ToolExecutionContext } from "../types.js";
@@ -155,43 +154,4 @@ export async function loadAppForUser(
   const served = detail.versions.find((v) => v.id === servedId) ?? detail.versions[0];
 
   return { ok: true, value: { detail, payload, versionNumber: served?.versionNumber ?? 0 } };
-}
-
-/** Publish the owner's current HEAD to the workspace. */
-export async function publishAppHead(
-  appId: string,
-  context?: ToolExecutionContext,
-): Promise<Result<{ title: string; versionNumber: number }>> {
-  const userId = runUserId(context);
-  if (!userId) return { ok: false, error: "this run has no user, so it cannot publish apps." };
-
-  const headers = headersFor(context, userId);
-  const base = `${baseUrl(context)}/${encodeURIComponent(appId)}`;
-
-  const meta = await loadDetail(base, headers, appId, context);
-  if (!meta.ok) return meta;
-  const detail = meta.value;
-
-  if (!detail.isOwner) {
-    return { ok: false, error: `"${detail.title}" belongs to someone else — only its owner can publish it.` };
-  }
-
-  // Head is what the owner is looking at; apps from before head tracking fall
-  // back to their newest version (the list arrives newest first).
-  const target = detail.versions.find((v) => v.id === detail.headVersionId) ?? detail.versions[0];
-  if (!target) return { ok: false, error: `"${detail.title}" has no versions to publish.` };
-
-  const res = await call(`${base}/publish`, {
-    method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
-    body: JSON.stringify({ versionId: target.id }),
-  }, context);
-  if (!res.ok) return res;
-  if (res.res.status === 403) {
-    return { ok: false, error: `"${detail.title}" belongs to someone else — only its owner can publish it.` };
-  }
-  if (res.res.status === 404) return { ok: false, error: notFound(appId) };
-  if (!res.res.ok) return { ok: false, error: `could not publish the app (HTTP ${res.res.status}).` };
-
-  return { ok: true, value: { title: detail.title, versionNumber: target.versionNumber } };
 }

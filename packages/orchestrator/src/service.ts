@@ -5,10 +5,9 @@ import type { IndexItem, IndexItemResult } from './types.js';
 /**
  * One Vespa search request, as the backend builds it, and its answer as Vespa gives it. `encryptedSummaries`: the caller
  * sent `X-Vespa-Summaries: encrypted`, asking for the hits from the encrypted twins. `workspaceId`: the caller's
- * `X-Workspace-Id` header when it is a well-formed id, otherwise undefined. `scope`: the caller's `x-scope-token`, the
- * token the search runs with.
+ * `X-Workspace-Id` header when it is a well-formed id, otherwise undefined.
  */
-export type SearchFn = (request: object, options: { encryptedSummaries: boolean; workspaceId?: string; scope?: string }) => Promise<unknown>;
+export type SearchFn = (request: object, options: { encryptedSummaries: boolean; workspaceId?: string }) => Promise<unknown>;
 
 /** Builds and writes a batch of documents to Vespa, one result per item in order. A failed item never fails the others. */
 export type IndexFn = (items: IndexItem[]) => Promise<IndexItemResult[]>;
@@ -55,8 +54,6 @@ const BEARER_PREFIX = 'Bearer ';
 /** The request header asking for a search's hits from the encrypted twins, with ENCRYPTED_SUMMARIES. */
 const SUMMARIES_HEADER = 'x-vespa-summaries';
 const WORKSPACE_HEADER = 'x-workspace-id';
-/** The token the search runs with (the caller's scope token). */
-const SCOPE_HEADER = 'x-scope-token';
 const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const ENCRYPTED_SUMMARIES = 'encrypted';
 
@@ -168,9 +165,7 @@ export function serveOrchestrator(options: OrchestratorServerOptions): Server {
       const encryptedSummaries = req.headers[SUMMARIES_HEADER] === ENCRYPTED_SUMMARIES;
       const workspaceHeader = req.headers[WORKSPACE_HEADER];
       const workspaceId = typeof workspaceHeader === 'string' && WORKSPACE_ID_PATTERN.test(workspaceHeader) ? workspaceHeader : undefined;
-      const scopeHeader = req.headers[SCOPE_HEADER];
-      const scope = typeof scopeHeader === 'string' && scopeHeader !== '' ? scopeHeader : undefined;
-      const answer = await options.search(request, { encryptedSummaries, ...(workspaceId ? { workspaceId } : {}), ...(scope ? { scope } : {}) });
+      const answer = await options.search(request, { encryptedSummaries, ...(workspaceId ? { workspaceId } : {}) });
       served++;
       sendJson(res, 200, answer);
     } catch (error) {

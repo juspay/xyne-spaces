@@ -3,7 +3,6 @@ import {
   FILE_INDEX_PATH,
   INDEX_PATH,
   type DocFields,
-  type IndexItem,
   type IndexJob,
   type OrchestratorClient,
   type WriteItem,
@@ -12,7 +11,6 @@ import { config } from '@/config/env';
 import vespaClient from '@/vespa/client';
 import { fileSchema, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
 import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
-import { scopeTokenFor } from '@/services/scopeHeaders';
 import { encodeRow } from './wireRow';
 
 /*
@@ -76,17 +74,7 @@ function remote(schema: string): OrchestratorClient {
 
 /** Sends a fetched row to the orchestrator to build (shape, protect, write); resolves once it is written. */
 export function buildInOrchestrator(job: IndexJob, row: DocFields): Promise<void> {
-  return remote(job.schema).push(withScope({ op: 'build', schema: job.schema, docId: job.docId, job, row: encodeRow(row) }, job.workspaceId));
-}
-
-/**
- * `item` with the token of the work sending it (scopeTokenFor: the running job's, or one signed here for the job's or
- * scope's record; the request user's access token only when there is no record to sign for), which the orchestrator
- * passes on with every call the item makes. Throws when the item names another workspace than the job.
- */
-function withScope<T extends IndexItem>(item: T, workspaceId: string | undefined): T {
-  const scope = scopeTokenFor({ workspaceId: workspaceId || undefined, noUserToken: true });
-  return scope ? { ...item, scope } : item;
+  return remote(job.schema).push({ op: 'build', schema: job.schema, docId: job.docId, job, row: encodeRow(row) });
 }
 
 type DocumentUpdate = { docId: string; fields: DocFields; workspaceId?: string };
@@ -126,7 +114,7 @@ async function insert(documents: InsertDocument[], schema: VespaSchema, options?
     if (workspaceId) {
       item.workspaceId = workspaceId;
     }
-    return withScope(item, workspaceId);
+    return item;
   });
   return pushAll(target, items);
 }
@@ -145,7 +133,7 @@ async function update(updates: DocumentUpdate[], schema: VespaSchema, options?: 
     if (options?.create) {
       item.create = true;
     }
-    return withScope(item, workspace);
+    return item;
   });
   return pushAll(target, items);
 }
@@ -185,7 +173,7 @@ export async function writeBrainDocument(
     } else {
       item.fields = write.fields;
     }
-    await target.push(withScope(item, options.workspaceId));
+    await target.push(item);
     return;
   }
   if (write.op === 'delete') {

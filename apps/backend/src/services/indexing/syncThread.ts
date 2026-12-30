@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import type { DocFields, IndexJob } from '@xyne/orchestrator';
 import { vespaPlainTextTemplate } from '@xyne/spec';
 import { config } from '@/config/env';
@@ -86,13 +87,17 @@ export async function syncThread(job: IndexJob): Promise<void> {
 
 /** The thread's next PAGE_SIZE messages after `cursor`, in id order. */
 function readMessagePage(conversationId: string, cursor: string | undefined) {
-  const page = {
+  const query: Prisma.MessageFindManyArgs = {
     where: { conversationId, isDeleted: false },
     select: { messageId: true, workspaceId: true },
-    orderBy: { messageId: 'asc' as const },
+    orderBy: { messageId: 'asc' },
     take: PAGE_SIZE,
   };
-  return db.message.findMany(cursor ? { ...page, cursor: { messageId: cursor }, skip: 1 } : page);
+  if (cursor) {
+    query.cursor = { messageId: cursor };
+    query.skip = 1;
+  }
+  return db.message.findMany(query);
 }
 
 function messageThreadUpdate(message: { messageId: string; workspaceId: string }, threadFields: Record<string, unknown>): ThreadUpdate {

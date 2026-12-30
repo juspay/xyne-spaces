@@ -1,9 +1,9 @@
 import { Storage, Bucket, File, StorageOptions } from '@google-cloud/storage';
-import { isPreconditionFailed, type GcsStorageConfig } from './types.js';
+import { assertBufferable, isPreconditionFailed, ObjectTooLargeError, type GcsStorageConfig } from './types.js';
 
 import { logger } from './logger.js';
 import { v4 as uuidv4 } from 'uuid';
-import type { ObjectEncryption, ObjectInfo, ObjectKeyOptions, ObjectRead, ReadStreamOptions } from './types.js';
+import type { ObjectEncryption, ObjectInfo, ObjectKeyOptions, ObjectRead, ReadBufferOptions, ReadStreamOptions } from './types.js';
 
 export interface GCSUploadOptions {
   filename: string;
@@ -501,7 +501,7 @@ export class GCSService {
    * Retries are needed because blob finalization can take a moment after stream closes
    * Since webhook is called after upload completes, 3 retries should be sufficient
    */
-  async getFileBuffer(gcsPath: string, maxRetries: number = 3, options?: ObjectKeyOptions): Promise<Buffer> {
+  async getFileBuffer(gcsPath: string, maxRetries: number = 3, options?: ReadBufferOptions): Promise<Buffer> {
     const initialDelay = 1000; // 1 second
     let lastError: Error | undefined;
 
@@ -519,6 +519,10 @@ export class GCSService {
           throw new Error(`File does not exist in GCS: ${gcsPath}`);
         }
 
+        // Refuse an object over the limit before it is held in memory
+        const [metadata] = await file.getMetadata();
+        assertBufferable(gcsPath, metadata.size === undefined ? undefined : Number(metadata.size), options);
+
         // Try to download the file
         const [buffer] = await file.download();
 
@@ -528,6 +532,8 @@ export class GCSService {
 
         return buffer;
       } catch (error) {
+        // Too large now is too large on the next attempt
+        if (error instanceof ObjectTooLargeError) throw error;
         lastError = error instanceof Error ? error : new Error('Unknown error');
 
         // If this is the last attempt, don't retry

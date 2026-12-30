@@ -1651,6 +1651,11 @@ router.post(
         res.status(400).json({ success: false, error: "approve must be boolean" });
         return;
       }
+      // Approving is the callee owner's to do; an agent admin does it only for an agent with no owner.
+      if (approve && callee.ownerUserId && !isSelf(principalOf(req), callee.ownerUserId)) {
+        res.status(403).json({ success: false, error: "Only the agent's owner can approve this request" });
+        return;
+      }
       const decidedAt = new Date();
       const result = await prisma.agentDelegationGrant.updateMany({
         where: {

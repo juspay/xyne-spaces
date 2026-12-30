@@ -5,7 +5,7 @@ import { livekitService } from '@/services/liveKitService';
 import { transcriptionAgentController, type AgentAnswer } from '@/controllers/transcriptionAgentController';
 
 /**
- * The transcription agent's routes (routes/transcriptionAgent.ts before), `x-api-key` login; all
+ * The transcription agent's routes (routes/transcriptionAgent.ts before), signed-request login; all
  * but `session` and `worker-token` also need the token `session` gave (`x-agent-session`).
  * Each resolves the call in the URL first and runs in its workspace (inCallWorkspace); the
  * handlers check the request themselves, after that lookup, as they always have.
@@ -35,5 +35,5 @@ export const session = controller(internalApi.transcriptionAgent.session, async 
   reply.header('Cache-Control', 'no-store');
   return answered(
     await transcriptionAgentController.inCallWorkspace(params.callId, { kind: 'session', callId: params.callId, body }),
-  ) as { success: true; encrypted: boolean; sessionToken: string; mediaKey: string; sttTarget: string; grant: string; scopeToken: string };
+  ) as { success: true; encrypted: boolean; sessionToken: string; mediaKey: string; sttTarget: string; grant: string };
 });
