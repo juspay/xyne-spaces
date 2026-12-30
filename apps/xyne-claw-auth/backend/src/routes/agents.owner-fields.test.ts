@@ -42,7 +42,7 @@ const ownersOnly: Array<[string, Record<string, unknown>]> = [
 ];
 
 it.each(ownersOnly)("%s: refused for a contributor, saved for the owner and an admin", async (_name, body) => {
-  expect(await put("contributor", structuredClone(body))).toMatchObject({ status: 403, error: expect.stringContaining("Only the agent's owner or an admin can") });
+  expect(await put("contributor", structuredClone(body))).toMatchObject({ status: 409, error: expect.stringContaining("Only the agent's owner or an admin can") });
   expect(update).not.toHaveBeenCalled();
   for (const who of ["owner", "admin"]) expect(await put(who, structuredClone(body))).toEqual({ status: 200 });
   expect(update).toHaveBeenCalledTimes(2);

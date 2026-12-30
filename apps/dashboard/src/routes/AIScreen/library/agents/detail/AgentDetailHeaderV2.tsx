@@ -118,14 +118,12 @@ export function AgentDetailHeaderV2({
 
   const { permissions, isAgentAdmin, isOwner, busy } = actions;
   const canEdit = permissions?.canEdit ?? false;
-  // Only the owner or an agent admin clones directly; anyone else asks (the owner or an admin approves).
-  const clonesDirectly = isOwner || isAgentAdmin;
+  // Turns it on or off and clones it directly; anyone else asks for a copy (the owner or an admin approves).
+  const ownerOrAdmin = isOwner || isAgentAdmin;
   const isGlobal = agent.scope === 'global';
 
   const showModerate = isAgentAdmin && (isGlobal || !isOwner);
   const showPublish = isOwner && !isGlobal;
-
-  const hasMenu = isOwner || isAgentAdmin;
 
   return (
     <div className='flex w-full items-center justify-between gap-4'>
@@ -191,10 +189,10 @@ export function AgentDetailHeaderV2({
         )}
 
         <Action
-          label={clonesDirectly ? 'Clone agent' : 'Request clone'}
+          label={ownerOrAdmin ? 'Clone agent' : 'Request clone'}
           icon={<CopyDefault className='size-4' aria-hidden />}
           hint={
-            clonesDirectly
+            ownerOrAdmin
               ? 'Create your own copy of its prompt and skills'
               : "Ask this agent's owner or an admin for a copy of its prompt and skills"
           }
@@ -202,7 +200,7 @@ export function AgentDetailHeaderV2({
           onClick={() => setCloneOpen(true)}
         />
 
-        {hasMenu && (
+        {ownerOrAdmin && (
           <Popover
             open={menuOpen}
             onOpenChange={setMenuOpen}
@@ -221,15 +219,13 @@ export function AgentDetailHeaderV2({
             }
             className='w-52 rounded-xl border border-border bg-popover p-1 shadow-md'
           >
-            {(isOwner || isAgentAdmin) && (
-              <MenuItem
-                label={agent.enabled ? 'Pause agent' : 'Enable agent'}
-                onClick={() => {
-                  setMenuOpen(false);
-                  void actions.toggleEnabled(!agent.enabled);
-                }}
-              />
-            )}
+            <MenuItem
+              label={agent.enabled ? 'Pause agent' : 'Enable agent'}
+              onClick={() => {
+                setMenuOpen(false);
+                void actions.toggleEnabled(!agent.enabled);
+              }}
+            />
             {isOwner && (
               <MenuItem
                 label='Rename handle'
@@ -258,7 +254,7 @@ export function AgentDetailHeaderV2({
         open={cloneOpen}
         onOpenChange={setCloneOpen}
         sourceName={agent.name}
-        needsApproval={!clonesDirectly}
+        needsApproval={!ownerOrAdmin}
         submitting={busy.cloning}
         onConfirm={name => {
           void actions.clone(name).then(() => setCloneOpen(false));

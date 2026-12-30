@@ -898,28 +898,9 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       return;
     }
 
-    // ACL: check edit permissions based on scope
     const requesterId = getRequesterId(req);
-    let ownerOrAdmin = false;
-    if (requesterId) {
-      const admin = await isAgentAdmin(requesterId, existing.orgId);
-      const isOwner = existing.ownerUserId === requesterId;
-      const share = await agentShareRepository.findByAgentAndUser(existing.id, requesterId);
-      const isContributor = share?.role === "EDITOR" || share?.role === "CONTRIBUTOR";
-
-      if (existing.scope === "global" && !admin && !isOwner && !isContributor) {
-        res.status(403).json({ success: false, error: "Only admins, the original owner, or contributors can edit global agents" });
-        return;
-      }
-
-      if (existing.scope === "personal" && existing.ownerUserId) {
-        if (!admin && !isOwner && !isContributor) {
-          res.status(403).json({ success: false, error: "Only the owner, contributors, or admins can update this agent" });
-          return;
-        }
-      }
-      ownerOrAdmin = admin || isOwner;
-    }
+    const p = principalOf(req)!;
+    const ownerOrAdmin = isSelf(p, existing.ownerUserId) || (await agentAdmin(p));
 
     const { slug: nextSlug, name, description, systemPrompt, promptNote, enabled, color, modelId, config, skills, knowledgeBase, kbScope, delegationTier } = req.body as {
       slug?: string;
@@ -968,7 +949,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
         : privacyChanged ? "change who may use it"
         : undefined;
       if (ownersOnly) {
-        res.status(403).json({
+        // A conflict, not a 403: they may save, and the page shows a 409's text.
+        res.status(409).json({
           success: false,
           error: `Only the agent's owner or an admin can ${ownersOnly}. If you didn't, it changed since you opened this page: reload and save again.`,
         });
@@ -988,7 +970,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     const data: Prisma.AgentUpdateInput = {};
 
-    // Slug rename — owner/admin-only on the route ACL above. Validate
+    // Slug rename — the owner's or an admin's (checked above). Validate
     // format, length, and uniqueness; reject collisions with a typed 409
     // so the frontend can render a useful error.
     if (nextSlug !== undefined) {
@@ -1034,8 +1016,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
         res.status(400).json({ success: false, error: "delegationTier must be 'standard' or 'orchestrator'" });
         return;
       }
-      const requesterIsAdmin = requesterId ? await isAgentAdmin(requesterId, existing.orgId) : false;
-      if (!requesterIsAdmin) {
+      if (!(await agentAdmin(p))) {
         res.status(403).json({ success: false, error: "Only agent admins can change delegationTier" });
         return;
       }
