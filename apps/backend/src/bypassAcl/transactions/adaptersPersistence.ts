@@ -212,15 +212,15 @@ async function syncStepAssigneesTx(
 ): Promise<void> {
   if (assignees === null) return;
 
-  await tx.workflowResourcePermission.deleteMany({
-    where: {
-      workspaceId,
-      resourceType: APPROVAL_STEP,
-      resourceId: only
-        ? { in: [...only].map((stepId) => gateKey(workflowId, stepId)) }
-        : { startsWith: `${workflowId}:` },
-    },
-  });
+  const approvers = { workspaceId, resourceType: APPROVAL_STEP, resourceId: { startsWith: `${workflowId}:` } };
+  if (only) {
+    // Matched here: a definition can hold more ids than one query takes.
+    const kept = await tx.workflowResourcePermission.findMany({ where: approvers, select: { resourceId: true }, distinct: ['resourceId'] });
+    const replaced = kept.map(({ resourceId }) => resourceId).filter((key) => only.has(key.slice(workflowId.length + 1)));
+    await tx.workflowResourcePermission.deleteMany({ where: { workspaceId, resourceType: APPROVAL_STEP, resourceId: { in: replaced } } });
+  } else {
+    await tx.workflowResourcePermission.deleteMany({ where: approvers });
+  }
   if (assignees.size === 0) return;
 
   const everyEmail = [...new Set([...assignees.values()].flat())];

@@ -22,7 +22,11 @@ const tx = {
       return { count: 1 };
     },
   },
-  workflowResourcePermission: { deleteMany: deleteApprovers, createMany: createApprovers },
+  workflowResourcePermission: {
+    findMany: async () => [{ resourceId: 'wf:gate' }, { resourceId: 'wf:removed' }],
+    deleteMany: deleteApprovers,
+    createMany: createApprovers,
+  },
   user: { findMany: async () => [{ id: 'u1', email: 'a@x.co' }] },
 };
 jest.mock('../base', () => ({
@@ -70,7 +74,7 @@ it('publishes the version it was given after archiving the live one, and leaves 
   ]);
   // Only this version's steps are replaced: a run waiting on an older one keeps its approvers.
   expect(deleteApprovers).toHaveBeenCalledWith({
-    where: { workspaceId: 'ws1', resourceType: 'approvalStep', resourceId: { in: ['wf:gate', 'wf:if', 'wf:inner'] } },
+    where: { workspaceId: 'ws1', resourceType: 'approvalStep', resourceId: { in: ['wf:gate'] } },
   });
   expect(createApprovers).toHaveBeenCalledWith(
     expect.objectContaining({ data: [expect.objectContaining({ userId: 'u1', resourceId: 'wf:gate' })] }),
