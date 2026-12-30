@@ -26,7 +26,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { importSPKI, jwtVerify, decodeProtectedHeader, type CryptoKey, type JWTPayload } from "jose";
+import { compactVerify, importSPKI, jwtVerify, decodeProtectedHeader, type CryptoKey, type JWTPayload } from "jose";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 
@@ -34,6 +34,8 @@ export const DELEGATION_HEADER = "x-spaces-delegation";
 export const DELEGATION_ISSUER = "xyne-spaces";
 export const DELEGATION_AUDIENCE = "xyne-claw-auth";
 export const DELEGATION_TYP = "xyne-spaces-delegation+jwt";
+/** The Claw session token (Spaces claw/sessionToken.ts). */
+export const SESSION_TYP = "xyne-claw-session+jwt";
 const MAX_LIFETIME_SECONDS = 600;
 const CLOCK_TOLERANCE_SECONDS = 30;
 
@@ -209,6 +211,25 @@ async function eventPayload(raw: unknown): Promise<JWTPayload | DelegationError>
     return lifetime.exp - lifetime.iat > MAX_LIFETIME_SECONDS ? "lifetime-too-long" : payload;
   } catch {
     return "invalid";
+  }
+}
+
+/**
+ * The claims of a token of type `typ` that Spaces signed for claw-auth; undefined for any other. One
+ * that has run out counts too, so this says who to count a request by, never who may do something.
+ */
+export async function signedBySpaces(raw: unknown, typ: string): Promise<JWTPayload | undefined> {
+  const token = RawToken.safeParse(raw).data;
+  if (!token) return undefined;
+  try {
+    const header = decodeProtectedHeader(token);
+    const key = header.kid ? publicKey(header.kid) : undefined;
+    if (!key || header.typ !== typ) return undefined;
+    const { payload } = await compactVerify(token, await key, { algorithms: ["ES256"] });
+    const claims = JSON.parse(Buffer.from(payload).toString("utf8")) as JWTPayload | null;
+    return claims?.iss === DELEGATION_ISSUER && claims.aud === DELEGATION_AUDIENCE ? claims : undefined;
+  } catch {
+    return undefined;
   }
 }
 

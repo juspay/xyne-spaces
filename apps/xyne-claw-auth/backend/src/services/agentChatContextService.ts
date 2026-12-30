@@ -76,6 +76,13 @@ interface ResolvedContextSection {
 
 const MAX_CONTEXT_TOTAL = 20;
 const PER_TYPE_LIMIT = 20;
+const MAX_TITLE_CHARS = 500;
+const MAX_ID_CHARS = 200;
+/** Of an activity's metadata, and of its related data, that goes into the prompt. */
+const MAX_ACTIVITY_JSON_CHARS = 20_000;
+
+/** The first `max` characters, without half an emoji at the end. */
+const cut = (text: string, max: number) => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
 
 export function normalizeAttachedContext(input: unknown): { items: AttachedContextRef[]; error?: string } {
   if (input == null) return { items: [] };
@@ -112,6 +119,10 @@ export function normalizeAttachedContext(input: unknown): { items: AttachedConte
       return { items: [], error: "attachedContext.threadId must be a non-empty string when provided" };
     }
 
+    if (id.length > MAX_ID_CHARS || (typeof threadId === "string" && threadId.length > MAX_ID_CHARS)) {
+      return { items: [], error: `attachedContext ids can be at most ${MAX_ID_CHARS} characters` };
+    }
+
     // Only apply per-type limit for non-activity types
     if (type !== "activity" && (perTypeCounts.get(type) ?? 0) >= PER_TYPE_LIMIT) {
       return { items: [], error: `attachedContext exceeds ${PER_TYPE_LIMIT} items for type ${type}` };
@@ -133,7 +144,7 @@ export function normalizeAttachedContext(input: unknown): { items: AttachedConte
     const item: AttachedContextRef = {
       type,
       id: id.trim(),
-      title: title.trim(),
+      title: cut(title.trim(), MAX_TITLE_CHARS),
       ...(typeof threadId === "string" && threadId.trim().length > 0 ? { threadId: threadId.trim() } : {}),
       ...(isCanvasRole(canvasRole) ? { canvasRole } : {}),
     };
@@ -146,9 +157,9 @@ export function normalizeAttachedContext(input: unknown): { items: AttachedConte
       const metadata = obj["metadata"];
       const relatedData = obj["relatedData"];
       
-      if (typeof eventName === "string") item.eventName = eventName;
-      if (typeof eventCategory === "string") item.eventCategory = eventCategory;
-      if (typeof timestamp === "string") item.timestamp = timestamp;
+      if (typeof eventName === "string") item.eventName = cut(eventName, MAX_TITLE_CHARS);
+      if (typeof eventCategory === "string") item.eventCategory = cut(eventCategory, MAX_TITLE_CHARS);
+      if (typeof timestamp === "string") item.timestamp = cut(timestamp, MAX_TITLE_CHARS);
       if (metadata && typeof metadata === "object") item.metadata = metadata as Record<string, unknown>;
       if (relatedData && typeof relatedData === "object") item.relatedData = relatedData as Record<string, unknown>;
     }
@@ -618,12 +629,12 @@ async function resolveActivitySection(item: AttachedContextRef): Promise<Resolve
 
   if (item.metadata && Object.keys(item.metadata).length > 0) {
     lines.push("", "Metadata:");
-    lines.push(JSON.stringify(item.metadata, null, 2));
+    lines.push(cut(JSON.stringify(item.metadata, null, 2), MAX_ACTIVITY_JSON_CHARS));
   }
 
   if (item.relatedData && Object.keys(item.relatedData).length > 0) {
     lines.push("", "Related Data:");
-    lines.push(JSON.stringify(item.relatedData, null, 2));
+    lines.push(cut(JSON.stringify(item.relatedData, null, 2), MAX_ACTIVITY_JSON_CHARS));
   }
 
   return { header: `Activity "${item.title}"`, inlineText: lines.join("\n") };

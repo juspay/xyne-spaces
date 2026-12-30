@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { randomUUID, sign as cryptoSign, type KeyObject } from "node:crypto";
@@ -42,6 +40,14 @@ function assertion(iss: string, method: string, path: string, opts: { key?: KeyO
   return `${input}.${cryptoSign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
 }
 
+/** A Claw session token as Spaces signs it. */
+function sessionToken(sid: string, key: KeyObject = keys.spaces.privateKey): string {
+  const now = Math.floor(Date.now() / 1000);
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const input = `${b64({ alg: "ES256", typ: "xyne-claw-session+jwt", kid: "spaces-1" })}.${b64({ iss: "xyne-spaces", aud: "xyne-claw-auth", sub: "u", ws: "ws-1", sid, iat: now, exp: now + 60, jti: randomUUID() })}`;
+  return `${input}.${cryptoSign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
+}
+
 vi.mock("../db.js", () => ({
   prisma: {
     user: { findUnique: vi.fn() },
@@ -59,6 +65,7 @@ let baseUrl: string;
 
 async function startApp(max: number, stripUserId = false): Promise<void> {
   const { createRequesterLimiter } = await import("./rate-limiters.js");
+  const { readSignedCaller } = await import("../lib/signed-caller.js");
   const app = express();
   // http/routes.ts deletes every inbound x-user-id, and
   // the limiter is mounted before any auth middleware puts it back. Tests that
@@ -70,6 +77,8 @@ async function startApp(max: number, stripUserId = false): Promise<void> {
       next();
     });
   }
+  // As http/routes.ts does before the limiter.
+  app.use((req, _res, next) => void readSignedCaller(req).then(() => next(), next));
   app.use(createRequesterLimiter({ windowMs: 60_000, max }));
   app.get("/ping", (_req, res) => {
     res.json({ ok: true });
@@ -99,7 +108,7 @@ describe("createRequesterLimiter", () => {
     expect(statuses.slice(3)).toEqual([429, 429]);
   });
 
-  it("never limits a caller presenting a valid service assertion", async () => {
+  it("never limits the runtime's signed calls", async () => {
     await startApp(3);
     const statuses: number[] = [];
     for (let i = 0; i < 20; i += 1) {
@@ -143,21 +152,16 @@ describe("createRequesterLimiter", () => {
   });
 
 
-  it("keys on the Claw session token once x-user-id has been stripped", async () => {
+  it("counts a session Spaces signed on its own, and any other cookie by address", async () => {
     await startApp(2, true);
-    const hit = (cookie: string): Promise<number> =>
-      fetch(`${baseUrl}/ping`, {
-        headers: { "x-user-id": "ignored-because-stripped", cookie },
-      }).then((r) => r.status);
-
-    const alice = "GCLB=z; xyne_last_workspace=ws-1; xyne_claw_ws-1_token=sess_alice";
-    const bob = "GCLB=z; xyne_last_workspace=ws-1; xyne_claw_ws-1_token=sess_bob";
-
-    expect(await hit(alice)).toBe(200);
-    expect(await hit(alice)).toBe(200);
-    expect(await hit(alice)).toBe(429);
-    // Same address, different session: must not inherit alice's exhausted budget.
-    expect(await hit(bob)).toBe(200);
+    const hit = (token: string): Promise<number> =>
+      fetch(`${baseUrl}/ping`, { headers: { cookie: `xyne_last_workspace=ws-1; xyne_claw_ws-1_token=${token}` } }).then((r) => r.status);
+    const alice = sessionToken("alice");
+    expect([await hit(alice), await hit(alice), await hit(alice)]).toEqual([200, 200, 429]);
+    // The same session with a renewed token.
+    expect(await hit(sessionToken("alice"))).toBe(429);
+    expect(await hit(sessionToken("bob"))).toBe(200);
+    expect([await hit("a"), await hit("b"), await hit(sessionToken("eve", keys.stranger.privateKey))]).toEqual([200, 200, 429]);
   });
 
   it("falls back to the address when there is no Claw session token", async () => {
@@ -239,114 +243,6 @@ describe("forged session cookies cannot mint fresh buckets", () => {
   });
 });
 
-describe("isUnlimitedSpacesCall", () => {
-  // Mirrors http/routes.ts: the skip runs inside app.use(BASE), so req.path is base-relative.
-  async function startBaseApp(max: number): Promise<void> {
-    const { createRequesterLimiter, isUnlimitedSpacesCall } = await import("./rate-limiters.js");
-    const limiter = createRequesterLimiter({ windowMs: 60_000, max });
-    const app = express();
-    app.use("/claw/api/v1", (req, res, next) => {
-      if (isUnlimitedSpacesCall(req)) {
-        next();
-        return;
-      }
-      limiter(req, res, next);
-    });
-    app.get("/claw/api/v1/*", (_req, res) => {
-      res.json({ ok: true });
-    });
-    server = createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  }
-
-  /** n GETs, each with a fresh assertion from `sign(fullPath)` (or none). */
-  async function statuses(path: string, n: number, sign: ((fullPath: string) => string | undefined) | null): Promise<number[]> {
-    const out: number[] = [];
-    for (let i = 0; i < n; i += 1) {
-      const full = `/claw/api/v1${path}`;
-      const token = sign ? sign(full) : undefined;
-      const res = await fetch(`${baseUrl}${full}`, { headers: token ? { "x-service-assertion": token } : {} });
-      out.push(res.status);
-    }
-    return out;
-  }
-  const fromSpaces = (full: string) => assertion("xyne-spaces", "GET", full);
-
-  it("never limits the agent check called by Spaces", async () => {
-    await startBaseApp(2);
-    const got = await statuses("/internal/agents/by-spaces-app/app-1", 10, fromSpaces);
-    expect(got.every((s) => s === 200)).toBe(true);
-  });
-
-  it("still limits the agent check with an assertion signed by another key", async () => {
-    await startBaseApp(2);
-    expect(await statuses("/internal/agents/by-spaces-app/app-1", 3, (f) => assertion("xyne-spaces", "GET", f, { key: keys.stranger.privateKey }))).toEqual([200, 200, 429]);
-  });
-
-  it("still limits other internal routes called by Spaces", async () => {
-    await startBaseApp(2);
-    expect(await statuses("/internal/app-connectors/tools", 3, fromSpaces)).toEqual([200, 200, 429]);
-  });
-
-  it("does not match a prefix that only starts with the same letters", async () => {
-    await startBaseApp(2);
-    expect(await statuses("/internal/agentsx", 3, fromSpaces)).toEqual([200, 200, 429]);
-  });
-
-  it("never limits the bare /internal/agents path called by Spaces", async () => {
-    await startBaseApp(2);
-    const got = await statuses("/internal/agents", 5, fromSpaces);
-    expect(got.every((s) => s === 200)).toBe(true);
-  });
-
-  // Express routes case-insensitively, so this still reaches the agents router; it must stay limited.
-  it("still limits a differently-cased path", async () => {
-    await startBaseApp(2);
-    expect(await statuses("/INTERNAL/AGENTS/by-spaces-app/app-1", 3, fromSpaces)).toEqual([200, 200, 429]);
-  });
-
-  it("still limits a duplicated assertion header", async () => {
-    await startBaseApp(2);
-    const out: number[] = [];
-    for (let i = 0; i < 3; i += 1) {
-      const full = "/claw/api/v1/internal/agents/by-spaces-app/app-1";
-      const headers = new Headers();
-      headers.append("x-service-assertion", fromSpaces(full));
-      headers.append("x-service-assertion", fromSpaces(full));
-      out.push((await fetch(`${baseUrl}${full}`, { headers })).status);
-    }
-    expect(out).toEqual([200, 200, 429]);
-  });
-
-  it("fails closed with no assertion, or the old shared-key header", async () => {
-    await startBaseApp(2);
-    expect(await statuses("/internal/agents/by-spaces-app/app-1", 3, null)).toEqual([200, 200, 429]);
-  });
-
-  it("fails closed when Spaces' public key is not configured", async () => {
-    const saved = state.config.spacesDelegationPublicKeys;
-    state.config.spacesDelegationPublicKeys = {};
-    try {
-      await startBaseApp(2);
-      expect(await statuses("/internal/agents/by-spaces-app/app-1", 3, fromSpaces)).toEqual([200, 200, 429]);
-    } finally {
-      state.config.spacesDelegationPublicKeys = saved;
-    }
-  });
-
-  // The cases above mirror the mount; this pins the real one in http/routes.ts.
-  it("is wired into routes.ts ahead of apiLimiter", () => {
-    const source = readFileSync(fileURLToPath(new URL("../http/routes.ts", import.meta.url)), "utf8");
-    expect(source).toContain("limitApi(req, res, next).catch(next)");
-    const mount = source.slice(source.indexOf("function limitApi(req: Request, res: Response, next: NextFunction)"));
-    const skip = mount.indexOf("if (isUnlimitedSpacesCall(req))");
-    const limiter = mount.indexOf("apiLimiter(req, res, ");
-    expect(skip).toBeGreaterThan(0);
-    expect(limiter).toBeGreaterThan(skip);
-  });
-});
-
 describe("runCallLimiter", () => {
   it("counts each run on its own", async () => {
     const { runCallLimiter } = await import("./rate-limiters.js");
@@ -367,5 +263,23 @@ describe("runCallLimiter", () => {
     for (let i = 0; i < 300; i += 1) expect(await ask("run-1")).toBe(200);
     expect(await ask("run-1")).toBe(429);
     expect(await ask("run-2")).toBe(200);
+  });
+});
+
+describe("personLimiter", () => {
+  it("counts each person on their own, wherever they call from", async () => {
+    const { personLimiter } = await import("./rate-limiters.js");
+    const { runAs } = await import("../acl/principal.js");
+    const app = express();
+    app.use((req, _res, next) => {
+      const userId = req.headers["x-person"] as string;
+      runAs({ kind: "user", userId, ids: [userId], orgId: "o" }, next);
+    });
+    app.get("/ping", personLimiter(2), (_req, res) => void res.json({ ok: true }));
+    server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const ask = async (person: string) =>
+      (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`, { headers: { "x-person": person } })).status;
+    expect([await ask("a"), await ask("a"), await ask("a"), await ask("b")]).toEqual([200, 200, 429, 200]);
   });
 });

@@ -296,7 +296,8 @@ interface ChatContextValue {
   debugArtifactsReadyVersion: number;
   activeAgentSlug: string | null;
   setActiveAgentSlug: (slug: string | null) => void;
-  send: (agentSlug: string, userId: string, text: string, opts?: SendOptions) => Promise<void>;
+  /** False when the message failed or was stopped. */
+  send: (agentSlug: string, userId: string, text: string, opts?: SendOptions) => Promise<boolean>;
   /** Branching: produce a sibling assistant under the same user parent.
    *  When assistantMessageId is provided, regenerates THAT assistant's reply;
    *  otherwise regenerates the latest visible assistant. */
@@ -639,6 +640,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         });
 
         abortRefs.current.delete(liveKey);
+        return replyOutcome(result.reply, "").status !== "error";
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           updateSession(liveKey, (s) => {
@@ -667,7 +669,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               })(),
             };
           });
-          return;
+          return false;
         }
         updateSession(liveKey, (s) => ({
           ...s,
@@ -688,6 +690,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           })(),
         }));
         abortRefs.current.delete(liveKey);
+        return false;
       }
     },
     [activeKey, sessions, updateSession],

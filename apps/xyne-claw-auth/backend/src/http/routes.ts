@@ -90,9 +90,10 @@ import { searchEvalsRouter } from "../routes/search-evals/index.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 import { requireAgentRun, requireAuth, requireSpacesUser, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
-import { apiLimiter, oauthLimiter, sampleClientIp, isSignedWebhookCall, isUnlimitedSpacesCall, spacesCallLimiter } from "../middleware/rate-limiters.js";
+import { apiLimiter, oauthLimiter, sampleClientIp, serviceCallLimiter } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
+import { readSignedCaller } from "../lib/signed-caller.js";
 import { keepRequestBotNote } from "../lib/bot-notes.js";
 
 function mountRequestContext(app: Express): void {
@@ -121,16 +122,17 @@ function mountRequestContext(app: Express): void {
   app.use(BASE, keepRequestBotNote);
 }
 
-/** The API rate limit, except for signed webhook calls; Spaces' unlimited calls have a high one of their own. An unsigned webhook call is refused here. */
+/** The API rate limit, by who the request's headers show (lib/signed-caller.ts). Webhook calls the runtime or Spaces signed aren't counted; any other is refused here. */
 async function limitApi(req: Request, res: Response, next: NextFunction): Promise<void> {
   const webhook = req.path === "/webhook" || req.path.startsWith("/webhook/");
-  if (webhook && (await isSignedWebhookCall(req))) {
+  const caller = await readSignedCaller(req);
+  if (webhook && (caller?.event || caller?.service === "xyne-claw" || caller?.service === "xyne-spaces")) {
     next();
     return;
   }
   sampleClientIp(req);
-  if (isUnlimitedSpacesCall(req)) {
-    spacesCallLimiter(req, res, next);
+  if (!webhook && caller?.service && caller.service !== "xyne-claw" && !caller.person) {
+    serviceCallLimiter(req, res, next);
     return;
   }
   apiLimiter(req, res, () => {

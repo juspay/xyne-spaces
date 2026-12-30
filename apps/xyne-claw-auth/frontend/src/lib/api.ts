@@ -2589,7 +2589,10 @@ export async function uploadChatAttachments(
     headers: { "x-user-id": userId },
     body: form,
   });
-  if (!res.ok) throw new Error(`Upload failed: HTTP ${res.status}`);
+  if (!res.ok) {
+    const refused = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    throw new Error(typeof refused?.error === "string" ? refused.error : `Upload failed: HTTP ${res.status}`);
+  }
   const json = (await res.json()) as { success: boolean; data: ChatAttachmentMeta[]; error?: string };
   if (!json.success) throw new Error(json.error ?? "Upload failed");
   return json.data;
@@ -3391,7 +3394,7 @@ export async function sendChatMessage(
     forgetTaskIntake();
     // An out-of-date page (xyne-claw-auth transit.ts REFRESH_REQUIRED).
     if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new Error(error.slice("refresh-required: ".length));
-    throw new Error(`HTTP ${res.status}`);
+    throw new Error((res.status === 400 || res.status === 429) && typeof error === "string" ? error : `HTTP ${res.status}`);
   }
 
   const reader = res.body?.getReader();

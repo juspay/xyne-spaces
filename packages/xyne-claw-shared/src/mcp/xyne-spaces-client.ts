@@ -803,6 +803,7 @@ export async function appFetch(path: string, init?: RequestInit, auth?: SpacesAu
 export async function appFetchBuffer(
   path: string,
   auth?: SpacesAuthContext,
+  maxBytes = MAX_DOWNLOAD_BYTES,
 ): Promise<{ buffer: Buffer; contentType: string }> {
   const token = auth?.token ?? callEnv("XYNE_SPACES_TOKEN") ?? "";
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
@@ -813,7 +814,7 @@ export async function appFetchBuffer(
   const response = await configuredFetch(url, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(30_000),
-  }, { origins: [baseUrl], maxResponseBytes: MAX_DOWNLOAD_BYTES });
+  }, { origins: [baseUrl], maxResponseBytes: maxBytes });
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     throw new SpacesApiError(response.status, `Spaces app API ${response.status}: ${text.slice(0, 300)}`);

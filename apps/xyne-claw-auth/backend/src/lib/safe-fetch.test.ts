@@ -345,6 +345,18 @@ describe("safeFetch", () => {
     expect(ok.status).toBe(200);
   });
 
+  it("follows a configured service's redirect to another origin as a public address only", async () => {
+    await expect(
+      safeFetch(`http://127.0.0.1:${port}/redirect-cross-origin`, {}, { allowPrivate: true }),
+    ).rejects.toMatchObject({ code: "blocked-address" });
+  });
+
+  it("returns the redirect itself when the caller asks for manual", async () => {
+    const res = await safeFetch(`http://127.0.0.1:${port}/redirect-same-origin`, { redirect: "manual" }, { ...devLoopback, maxRedirects: 2 });
+    expect(res.status).toBe(302);
+    expect(lastRequest?.url).toBe("/redirect-same-origin");
+  });
+
   it("enforces the redirect hop limit", async () => {
     await expect(safeFetch(`http://127.0.0.1:${port}/loop`, {}, devLoopback)).rejects.toMatchObject({
       code: "too-many-redirects",

@@ -274,6 +274,11 @@ export async function readCapped(response: Response, maxBytes: number, url: stri
   const chunks: Buffer[] = [];
   let total = 0;
   if (response.body) {
+    // Already too large by what it says of itself: nothing is read.
+    if (Number(response.headers.get("content-length")) > maxBytes) {
+      await response.body.cancel().catch(() => undefined);
+      throw new SafeFetchError(`Response exceeded ${maxBytes} bytes`, "response-too-large", url);
+    }
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
     try {
       for (;;) {
@@ -298,7 +303,7 @@ export async function readCapped(response: Response, maxBytes: number, url: stri
  * re-checks every resolved address, then connects to the pinned address so the
  * name cannot be re-resolved to a private target between check and connect.
  * Redirects are followed manually and re-validated per hop; sensitive headers
- * are dropped on any origin change. `maxRedirects: 0` (or `redirect: "manual"`) returns the redirect
+ * and `allowPrivate` are dropped on any origin change. `maxRedirects: 0` (or `redirect: "manual"`) returns the redirect
  * response instead of following it.
  */
 export async function safeFetch(
@@ -369,7 +374,10 @@ export async function safeFetch(
       throw new SafeFetchError("Too many redirects", "too-many-redirects", url);
     }
     const nextUrl = new URL(location, url).toString();
-    if (new URL(nextUrl).origin !== parsed.origin) headers = stripSensitiveHeaders(headers);
+    if (new URL(nextUrl).origin !== parsed.origin) {
+      headers = stripSensitiveHeaders(headers);
+      opts = { ...opts, allowPrivate: false }; // It was given for the first origin only.
+    }
     if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
       method = "GET";
       body = undefined;

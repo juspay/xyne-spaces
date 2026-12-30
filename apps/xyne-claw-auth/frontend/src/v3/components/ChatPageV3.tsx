@@ -5260,20 +5260,23 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   // they survive composer re-renders. previewUrl is an object URL that we
   // revoke on removal / after upload completes.
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
+  const pendingCount = pendingFiles.length;
   const handleAddFiles = useCallback((files: File[]) => {
+    const fitting = files.filter((file) => file.size <= 25 * 1024 * 1024);
+    const leftOut = fitting.length < files.length || pendingCount + fitting.length > 10;
+    setUploadError(leftOut ? "Some files weren't added. A message takes up to 10 files of 25 MB each." : null);
     setPendingFiles((prev) => {
       const available = Math.max(0, 10 - prev.length);
-      const accepted = files
-        .filter((file) => file.size <= 25 * 1024 * 1024)
-        .slice(0, available);
+      const accepted = fitting.slice(0, available);
       const additions = accepted.map((file) => ({
         file,
         previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
       }));
       return additions.length > 0 ? [...prev, ...additions] : prev;
     });
-  }, []);
+  }, [pendingCount]);
 
   const handleRemoveFile = useCallback((idx: number) => {
     setPendingFiles((prev) => {
@@ -5922,6 +5925,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     if (!text && !hasFiles && !hasContext) return;
     if (mode === "design" && manualEdits.length > 0 && !editedDesignHtml) return;
 
+    setUploadError(null);
     // Snapshot composer state and clear immediately for snappy UX.
     const filesSnapshot = pendingFiles.map((p) => p.file);
     const previewsToRevoke = pendingFiles.map((p) => p.previewUrl);
@@ -5995,12 +5999,13 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
           ]);
           setSelectedContext((prev) => [...selectedSnapshot, ...prev]);
           setInputValue(text);
+          setUploadError(err instanceof Error ? err.message : String(err));
           return;
         }
       }
 
       try {
-        await send(activeAgentSlug, userId, placeholderText, {
+        const sent = await send(activeAgentSlug, userId, placeholderText, {
           attachmentIds: uploadedIds.length > 0 ? uploadedIds : undefined,
           attachedContext: contextSnapshot.length > 0 ? contextSnapshot : undefined,
           ...(mode === "design" ? { studioMode: "design" as const } : {}),
@@ -6018,8 +6023,9 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
           // Per-chat thinking level (composer model menu).
           ...(thinkingOverride ? { thinkingLevel: thinkingOverride } : {}),
         });
-        if (designSelectionSnapshot) setDesignSelection(null);
-        if (manualEditsSnapshot.length > 0) {
+        // A failed or stopped turn keeps the edits, for the next try.
+        if (sent && designSelectionSnapshot) setDesignSelection(null);
+        if (sent && manualEditsSnapshot.length > 0) {
           setManualEdits([]);
           setActiveVersionIndex(null);
         }
@@ -6304,6 +6310,10 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
                       ))}
                     </div>
                   </div>
+                )}
+
+                {uploadError && (
+                  <p role="alert" className="mx-auto w-full max-w-3xl px-4 pb-2 text-[12px] text-xyne-error">{uploadError}</p>
                 )}
 
                 <InputArea

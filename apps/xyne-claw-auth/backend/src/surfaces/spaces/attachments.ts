@@ -7,6 +7,7 @@
 import type { RunAttachment } from "../../lib/delivered-files.js";
 import JSZip from "jszip";
 import { createLogger } from "../../logger.js";
+import { isDrawablePng } from "../../lib/png-check.js";
 import { renderAttachmentsToPdf } from "../../lib/result-pdf.js";
 import { renderMarkdownToHtml } from "../../lib/result-html.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
@@ -44,6 +45,15 @@ export type OutgoingAttachment = RunAttachment;
 
 export function isImageAttachment(a: OutgoingAttachment): boolean {
   return a.mimeType.toLowerCase().startsWith("image/");
+}
+
+/** Of one gallery's images that pdfkit decodes, held together while it does. */
+const GALLERY_DECODED_BYTES = 200 * 1024 * 1024;
+
+/** Whether the PDF gallery can show this image (a JPEG, or a PNG it can read); one it can't goes into the .zip. */
+async function isDrawable(a: OutgoingAttachment, room: { bytes: number }): Promise<boolean> {
+  const bytes = Buffer.from(a.data, "base64");
+  return (bytes[0] === 0xff && bytes[1] === 0xd8) || isDrawablePng(bytes, room);
 }
 
 /**
@@ -150,10 +160,10 @@ export async function prepareAgentResultForPosting(
 
   // 2) Too many original attachments → bundle to fit under Spaces' 10-file
   //    multer cap WITHOUT dropping any bytes:
-  //      • Screenshots (image/*) → one browsable PDF gallery (only images
+  //      • Screenshots (JPEG, readable PNG) → one browsable PDF gallery (only images
   //        embed cleanly; this is the "screenshots can live in the HTML/PDF"
   //        path).
-  //      • Everything else (PDF, CSV, docx, …) → one .zip, so the real bytes
+  //      • Everything else (other images, PDF, CSV, docx, …) → one .zip, so the real bytes
   //        survive. The old all-into-PDF path silently dropped non-image files
   //        (they only got a filename listing), which is the breakage we're
   //        fixing.
@@ -164,8 +174,12 @@ export async function prepareAgentResultForPosting(
     // A file the data plane holds goes as it is, beside the bundles and the full answer.
     const large = attachments.filter((a) => a.file);
     const sent = large.slice(0, MAX_ATTACHMENTS_PER_MESSAGE - 3);
-    const screenshots = attachments.filter((a) => !a.file && isImageAttachment(a));
-    const others = attachments.filter((a) => !a.file && !isImageAttachment(a));
+    const screenshots: OutgoingAttachment[] = [];
+    const others: OutgoingAttachment[] = [];
+    const room = { bytes: GALLERY_DECODED_BYTES };
+    for (const a of attachments) {
+      if (!a.file) (isImageAttachment(a) && (await isDrawable(a, room)) ? screenshots : others).push(a);
+    }
     const bundled: OutgoingAttachment[] = [];
 
     if (screenshots.length > 0) {

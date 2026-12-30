@@ -109,4 +109,29 @@ describe("a request's body", () => {
     expect((await statuses(610, () => post(path, service("xyne-spaces", path))))[429]).toBeUndefined();
     expect(await statuses(601, () => post(path))).toEqual({ 401: 600, 429: 1 });
   });
+
+  it("answers 400 when it can't be read as JSON", async () => {
+    const res = await post(`${BASE}/probe`);
+    expect([res.status, await res.json()]).toEqual([400, { success: false, error: "Invalid request body" }]);
+  });
+
+  it("may be 1 MB, and up to 50 MB from a signed caller", async () => {
+    const path = `${BASE}/probe`;
+    const large = JSON.stringify({ a: "x".repeat(2 * 1024 * 1024) });
+    const refused = await post(path, {}, large);
+    expect([refused.status, await refused.json()]).toEqual([413, { success: false, error: "Request body too large" }]);
+    const session = { cookie: `xyne_last_workspace=ws-1; xyne_claw_ws-1_token=${token("xyne-spaces", "xyne-claw-session+jwt", { sub: "user-a", ws: "ws-1", sid: "s-1" })}` };
+    const delegation = { "x-spaces-delegation": token("xyne-spaces", "xyne-spaces-delegation+jwt", { sub: "user-a" }) };
+    for (const headers of [session, delegation, service("xyne-spaces", path), service("xyne-claw", path)] as Record<string, string>[]) {
+      expect((await post(path, headers, large)).status).toBe(200);
+    }
+  });
+});
+
+describe("the API limit", () => {
+  it("counts another service's calls apart from everyone at its address, up to 6000 a minute", async () => {
+    const path = `${BASE}/probe`;
+    expect((await statuses(610, () => post(path, service("xyne-spaces", path), "{}")))[429]).toBeUndefined();
+    expect((await post(path, {}, "{}")).status).toBe(200);
+  });
 });

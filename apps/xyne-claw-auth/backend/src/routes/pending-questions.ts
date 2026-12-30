@@ -25,6 +25,8 @@ import { createLogger } from "../logger.js";
 import { signNote } from "../lib/session-note.js";
 const log = createLogger("pending-questions");
 
+const MAX_QUESTION_SET_CHARS = 64 * 1024;
+
 const router = Router();
 
 // POST / — store a pending question
@@ -55,6 +57,7 @@ router.post("/", requireRuntime, requireAgentRun, runCallLimiter, guard({ who: [
 
   const redis = redisService.getConnection();
   const key = `${PENDING_QUESTION_PREFIX}${questionId}`;
+  if (JSON.stringify(data).length > MAX_QUESTION_SET_CHARS) throw badRequest("The questions are too long");
   const value = signNote(key, data);
   // An id already in use is stored again only for the person it was asked to: a run can't replace another's.
   if ((await redis.set(key, value, "EX", PENDING_QUESTION_TTL, "NX")) !== "OK") {
