@@ -101,7 +101,8 @@ function textInLogCalls(code: string): Array<{ line: number; name: string }> {
   const source = ts.createSourceFile("a.ts", code, ts.ScriptTarget.Latest, true);
   const found: Array<{ line: number; name: string }> = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && isLogCall(node)) {
+    // The checked logger prints as they are only the texts in logId(...).
+    if (ts.isCallExpression(node) && (isLogCall(node) || node.expression.getText() === "logId")) {
       const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
       for (const name of new Set(node.arguments.flatMap(printed))) if (TEXT_NAMES.has(name)) found.push({ line, name });
     }
@@ -125,6 +126,12 @@ test("the scan sees the text a log call prints", () => {
   expect(names("log(`${items.some((i) => i.text)} ${text.search(/x/)}`)")).toEqual([]);
   expect(names("log.warn('x', { ...payload }); log.info(`${user.name} ${agent.slug}`)")).toEqual(["payload", "user.name"]);
   expect(names("send(fileName); Math.log(raw); catalog(name); dialog.log2(text)")).toEqual([]);
+});
+
+test("the scan sees the text a checked line marks as an id", () => {
+  const names = (code: string) => textInLogCalls(code).map((f) => f.name);
+  expect(names("log.info`made ${logId(title)} of ${prompt}`")).toEqual(["title"]);
+  expect(names("log.child({ from: logId(file.name) }).warn`${logId(tool.id)} ${logId(tool.name)}`")).toEqual(["file.name"]);
 });
 
 test("log calls print ids, counts, types and codes, not text", () => {
