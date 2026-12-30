@@ -1,5 +1,5 @@
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { prisma } from "../../db.js";
-import { errMsg } from "../../lib/errors.js";
 import { createLogger } from "../../logger.js";
 import type { FilesUploadV2Arguments } from "@slack/web-api";
 import { slackClient } from "./api.js";
@@ -92,8 +92,8 @@ export async function uploadSlackFiles(
     } catch (error) {
       // Per-file isolation: one bad attachment must not sink the rest.
       log.warn("[slack-delivery] Slack file upload failed", {
-        fileName: attachment.fileName,
-        error: errMsg(error),
+        file: input.attachments.indexOf(attachment),
+        error: errorForLog(error),
       });
       failed += 1;
     }

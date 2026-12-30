@@ -36,6 +36,7 @@ import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/space
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import type { FlowDefinition } from "xyne-claw-shared";
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
 import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
 import {
@@ -1023,7 +1024,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           res.status(403).json({ type: "error", message: "You must be in the automation's workspace to approve this action." } satisfies AppActionResponse);
           return;
         }
-        log.info(`[flow-action] automation write approved by ${callerUserId} (${caller.name?.trim() ?? ""}) — automation owner ${writeUserId} tool=${tool}`);
+        log.info(`[flow-action] automation write approved by ${callerUserId} — automation owner ${writeUserId} tool=${tool}`);
       } else if (!matchesCallerUserId(writeUserId)) {
         log.error(`[flow-action] Unauthorized: caller ${callerUserId} != expected ${writeUserId}`);
         res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
@@ -1099,7 +1100,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           sent = await sendAsBot(sendBot, params);
         } catch (err) {
           const failure = classifyToolError(err, { tool }) satisfies AppActionResponse;
-          log.error(`[flow-action] ${tool} failed code=${failure.code} conversationId=${conversationId} userId=${writeUserId} err=${errMsg(err)}`);
+          log.error(`[flow-action] ${tool} failed code=${failure.code} conversationId=${conversationId} userId=${writeUserId} err=${errorForLog(err)}`);
           if (!xyneAiCard) res.status(422).json(failure);
           await finishWriteFailure({
             tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
@@ -1389,7 +1390,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         const failureResponse = classifyToolError(err, { tool }) satisfies AppActionResponse;
         const userMessage = failureResponse.message;
         log.error(
-          `[flow-action] approval tool failed code=${failureResponse.code} tool=${tool} conversationId=${conversationId} userId=${writeClawUserId} spacesAppId=${spacesAppId ?? ""} err=${errMsg(err).slice(0, 1000)}`,
+          `[flow-action] approval tool failed code=${failureResponse.code} tool=${tool} conversationId=${conversationId} userId=${writeClawUserId} spacesAppId=${spacesAppId ?? ""} err=${errorForLog(err)}`,
         );
         if (!xyneAiCard) res.status(422).json(failureResponse);
         await finishWriteFailure({

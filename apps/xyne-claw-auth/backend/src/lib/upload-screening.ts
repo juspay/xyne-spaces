@@ -1,3 +1,4 @@
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("upload-screening");
@@ -80,7 +81,7 @@ export function forbiddenContentReason(
   } catch (err) {
     // Fail open on a detection error — never block all uploads on a screening bug.
     log.warn("[upload-screening] content screening skipped after error", {
-      error: err instanceof Error ? err.message : String(err),
+      error: errorForLog(err),
     });
     return null;
   }

@@ -1,3 +1,4 @@
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { Router, type Request, type Response } from "express";
 import { errKind, errMsg } from "../lib/errors.js";
 import { randomUUID } from "node:crypto";
@@ -3051,7 +3052,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         error: userFacingError,
       });
       if (cb.status !== 200) {
-        log.warn(`[run-stream/sse] failed-callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
+        log.warn(`[run-stream/sse] failed-callback returned ${cb.status}: ${replyForLog(JSON.stringify(cb.body))}`);
       }
     } catch (err) {
       log.error(`[run-stream/sse] failed-callback POST threw (stream=${streamId}): ${errMsg(err)}`);
@@ -3071,7 +3072,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     agentSlug: slug,
   }));
   if (cb.status !== 200) {
-    log.warn(`[run-stream/sse] /callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
+    log.warn(`[run-stream/sse] /callback returned ${cb.status}: ${replyForLog(JSON.stringify(cb.body))}`);
   }
 }
 

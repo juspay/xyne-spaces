@@ -1,3 +1,4 @@
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { expandSpacesMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
@@ -65,7 +66,7 @@ export async function sendAsBot(bot: BotRef, params: Record<string, unknown>): P
 
   // Joining first lets the bot post in a public channel it isn't in yet; if it can't, the post says why.
   const joined = await post(`/channel/${encodeURIComponent(targetChannelId)}/join`, {}).catch((err: unknown) => {
-    log.warn(`[bot-send] could not join channel ${targetChannelId}: ${errMsg(err)}`);
+    log.warn(`[bot-send] could not join channel ${targetChannelId}: ${errorForLog(err)}`);
     return {} as Record<string, unknown>;
   });
   await post("/chat/postMessage", { channelId: targetChannelId, text });
@@ -73,7 +74,7 @@ export async function sendAsBot(bot: BotRef, params: Record<string, unknown>): P
   const source = param("sourceConversationId") ?? conversationId;
   if (source) {
     await post("/chat/postMessage", { conversationId: source, text: sent }).catch((err: unknown) => {
-      log.warn(`[bot-send] confirmation not posted: ${errMsg(err)}`);
+      log.warn(`[bot-send] confirmation not posted: ${errorForLog(err)}`);
     });
   }
   return sent;

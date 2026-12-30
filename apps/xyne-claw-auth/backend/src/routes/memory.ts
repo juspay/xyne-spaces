@@ -1445,7 +1445,7 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, guard({ who: ["us
       : rawResults.filter((m) => !someoneElses(req, m.tags));
     logger.info("[memory] recall result", {
       agentSlug,
-      queryPreview: query.slice(0, 60),
+      queryChars: query.length,
       rawCount: rawResults.length,
       resultCount: results.length,
     });

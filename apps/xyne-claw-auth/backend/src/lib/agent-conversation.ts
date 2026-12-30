@@ -5,6 +5,7 @@
  * Mounted in routes/webhook.ts: POST /agent-conversation, /agent-conversation/cancel, and the
  * run's progress target, where the data plane posts the reply text (routes/run.ts /data-plane/stream).
  */
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { isAgentInvocableBy } from "xyne-claw-shared";
@@ -265,7 +266,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
         { userId: AGENT_RUN_USER, signal: abort.signal, spacesAgent: clawRunAgent },
       );
       if (!opened.ok) {
-        log.warn(`[agent-conversation] run refused session=${sessionId} status=${opened.status}: ${opened.error.slice(0, 300)}`);
+        log.warn(`[agent-conversation] run refused session=${sessionId} status=${opened.status}: ${errorForLog(opened.error)}`);
         res.status(opened.status >= 500 ? 503 : opened.status).json({ error: "the agent could not start this turn" });
         return;
       }
