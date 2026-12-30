@@ -84,7 +84,6 @@ import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
 import { forgetSandboxProfiles, sandboxProfileProblem } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
-import { asyncHandler } from "../lib/http.js";
 import { guard, type Check } from "../acl/guard.js";
 import { EVERY_AGENT } from "../lib/agent-grants.js";
 import { member } from "../acl/policies/org.js";
@@ -181,15 +180,10 @@ async function personAndOrg(req: Request): Promise<{ userId: string; orgId: stri
 /** An agent of the caller's org, or every one of them (a grant of the org's own login). */
 const grantedAgent: Check = (p, id) => id === EVERY_AGENT || orgAgent(p, id);
 
-router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check: browserOrRevoke }), asyncHandler(async (req: Request<{ op: string }>, res: Response) => {
+router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check: browserOrRevoke }), async (req: Request<{ op: string }>, res: Response) => {
   const { op } = req.params;
   const schema = Object.hasOwn(BODIES, op) ? BODIES[op] : undefined;
   if (!schema) {
-    res.status(404).json({ success: false, error: "Not found" });
-    return;
-  }
-  const user = await personAndOrg(req);
-  if (!user) {
     res.status(404).json({ success: false, error: "Not found" });
     return;
   }
@@ -199,6 +193,11 @@ router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check:
     return;
   }
   try {
+    const user = await personAndOrg(req);
+    if (!user) {
+      res.status(404).json({ success: false, error: "Not found" });
+      return;
+    }
     // Before the passkey is asked for, too: a profile is added as it is.
     if (body.data["action"] === "sandbox-repo-add") {
       const problem = await sandboxProfileProblem(user.orgId, String(body.data["target"]));
@@ -229,7 +228,7 @@ router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check:
     const reason = (err instanceof DataPlaneError && ReasonCode.safeParse(err.reason).data) || "failed";
     res.status(status).json({ success: false, error: status >= 500 ? "Device service unavailable" : reason });
   }
-}));
+});
 
 
 /**
