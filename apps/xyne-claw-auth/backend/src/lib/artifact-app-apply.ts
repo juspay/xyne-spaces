@@ -14,7 +14,7 @@
  * does.
  */
 
-import { ownedBy } from "../acl/policies/artifact-app.js";
+import { accessTo } from "../acl/policies/artifact-app.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 
@@ -43,7 +43,7 @@ export async function applyArtifactAppAction(
   const app = await prisma.artifactApp.findUnique({ where: { id: appId } });
   if (!app || app.isArchived) return { ok: false, error: "That app no longer exists." };
   if (app.ownerUserId !== userId) return { ok: false, error: `"${app.title}" belongs to someone else — only its owner can publish it.` };
-  if (!(await ownedBy(app, userId))) return { ok: false, error: `You are no longer in the workspace of "${app.title}", so you can't publish it.` };
+  if ((await accessTo(app, [userId], null)) !== "owner") return { ok: false, error: `You are no longer in the workspace of "${app.title}", so you can't publish it.` };
 
   // Head is what the owner is looking at; apps from before head tracking fall
   // back to their newest version — the same choice the publish tool made when

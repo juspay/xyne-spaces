@@ -188,6 +188,14 @@ export async function getSpacesUserById(
     : null;
 }
 
+/** Is one of these ids (a Claw or a Spaces user id) an active member of this workspace? */
+export async function isWorkspaceMember(ids: readonly string[], workspaceId: string, orgId?: string): Promise<boolean> {
+  return !!(await prisma.userSurfaceIdentity.findFirst({
+    where: { surfaceId: "spaces", surfaceWorkspaceId: workspaceId, status: "ACTIVE", ...(orgId ? { orgId } : {}), OR: [{ userId: { in: [...ids] } }, { surfaceUserId: { in: [...ids] } }] },
+    select: { id: true },
+  }));
+}
+
 /**
  * Resolve a user's workspaceId from the Spaces directory, WITHOUT requiring
  * an active login session. `getSpacesAuthForUser` only returns a workspaceId

@@ -67,8 +67,6 @@ import { runErrorClass } from "../lib/run-error-class.js";
 const log = createLogger("artifact-app-agents");
 export const artifactAppAgentsRouter: Router = Router();
 
-const VISIBILITY_WORKSPACE = "WORKSPACE";
-
 /** The longest box a prompt makes: 8000 characters (the dashboard's limit) of at most 3 UTF-8 bytes, with the IV and tag, as base64url. */
 const MAX_SEALED_PROMPT = Math.ceil(((8000 * 3 + 28) * 4) / 3);
 const RUN_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -176,16 +174,11 @@ async function resolveAppContext(
     const app = await prisma.artifactApp.findUnique({ where: { id: input.appId } });
     if (!app || app.isArchived) return { ok: false, status: 404, error: "App not found" };
 
-    const isOwner = await artifactApp.ownedBy(app, requesterId);
-    if (!isOwner) {
-      const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-app-agents", workspaceHint);
-      const sameWorkspace = workspaceId !== null && workspaceId === app.workspaceId;
-      if (!sameWorkspace || app.visibility !== VISIBILITY_WORKSPACE) {
-        return { ok: false, status: 403, error: "Forbidden" };
-      }
-    }
+    const actingIn = await getWorkspaceIdForUser(requesterId, "artifact-app-agents", workspaceHint);
+    const access = await artifactApp.accessTo(app, [requesterId], actingIn);
+    if (!access) return { ok: false, status: 403, error: "Forbidden" };
 
-    const version = isOwner
+    const version = access === "owner"
       ? await prisma.artifactAppVersion.findFirst({
           where: { appId: app.id },
           orderBy: { versionNumber: "desc" },

@@ -43,7 +43,7 @@
 
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
-import { ownedBy } from "../acl/policies/artifact-app.js";
+import { accessTo } from "../acl/policies/artifact-app.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { getRequesterId, requireOrg } from "../middleware/agent-acl.js";
@@ -52,8 +52,6 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("artifact-app-storage");
 export const artifactAppStorageRouter: Router = Router();
-
-const VISIBILITY_WORKSPACE = "WORKSPACE";
 
 /** The one owner value that is not a user id. A cuid can never collide with it. */
 const GLOBAL_OWNER = "global";
@@ -136,13 +134,8 @@ async function resolveApp(
   });
   if (!app || app.isArchived) return { ok: false, status: 404, error: "App not found" };
 
-  if (!(await ownedBy(app, requesterId))) {
-    const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-app-storage", workspaceHint);
-    const sameWorkspace = workspaceId !== null && workspaceId === app.workspaceId;
-    if (!sameWorkspace || app.visibility !== VISIBILITY_WORKSPACE) {
-      return { ok: false, status: 403, error: "Forbidden" };
-    }
-  }
+  const actingIn = await getWorkspaceIdForUser(requesterId, "artifact-app-storage", workspaceHint);
+  if (!(await accessTo(app, [requesterId], actingIn))) return { ok: false, status: 403, error: "Forbidden" };
   return { ok: true, workspaceId: app.workspaceId };
 }
 

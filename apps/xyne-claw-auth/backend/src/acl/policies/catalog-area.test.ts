@@ -61,6 +61,7 @@ vi.mock("../../lib/users-jit.js", () => ({
 }));
 vi.mock("../../lib/spaces-db.js", () => ({
   getWorkspaceIdForUser: vi.fn(async (userId: string) => (userId.endsWith("-c") ? "ws-2" : "ws-1")),
+  isWorkspaceMember: vi.fn(async () => true),
   requestWorkspaceHint: vi.fn(() => undefined),
 }));
 

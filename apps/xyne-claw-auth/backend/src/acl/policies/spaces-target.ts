@@ -14,7 +14,7 @@
 import type { Request } from "express";
 import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
 import { prisma } from "../../db.js";
-import { requestWorkspaceHint } from "../../lib/spaces-db.js";
+import { isWorkspaceMember, requestWorkspaceHint } from "../../lib/spaces-db.js";
 import { clawAgentIdForSlug, resolveSpacesAccess } from "../../surfaces/spaces/user-auth.js";
 import { errMsg } from "../../lib/errors.js";
 import { isAgentRunUser } from "../../lib/agent-owned-run.js";
@@ -96,10 +96,5 @@ export async function workspace(p: Principal, workspaceId: string, req: Request)
   if (!isPersonInOrg(p)) return false;
   if (p.kind === "run") return p.workspaceId === workspaceId;
   // The workspace Spaces verified for this request, or any other they are an active member of.
-  if (requestWorkspaceHint(req) === workspaceId) return true;
-  const ids = [...p.ids];
-  return !!(await prisma.userSurfaceIdentity.findFirst({
-    where: { surfaceId: "spaces", surfaceWorkspaceId: workspaceId, status: "ACTIVE", orgId: p.orgId, OR: [{ userId: { in: ids } }, { surfaceUserId: { in: ids } }] },
-    select: { id: true },
-  }));
+  return requestWorkspaceHint(req) === workspaceId || isWorkspaceMember(p.ids, workspaceId, p.orgId);
 }

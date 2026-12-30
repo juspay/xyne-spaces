@@ -17,8 +17,8 @@ vi.mock("../../db.js", () => ({
   },
 }));
 vi.mock("../../lib/spaces-db.js", () => ({
-  // A named workspace: whether they are in it. None named: the one they have open.
-  getWorkspaceIdForUser: vi.fn(async (_u: string, _c: string, named?: string) => (named ? (state.memberOf.includes(named) ? named : null) : state.currentWorkspace)),
+  getWorkspaceIdForUser: vi.fn(async () => state.currentWorkspace),
+  isWorkspaceMember: vi.fn(async (_ids: string[], workspaceId: string) => state.memberOf.includes(workspaceId)),
   requestWorkspaceHint: vi.fn(() => undefined),
 }));
 
