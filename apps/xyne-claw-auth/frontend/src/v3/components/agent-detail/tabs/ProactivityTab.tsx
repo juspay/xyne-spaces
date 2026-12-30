@@ -34,14 +34,14 @@ export function summarizeProactivity(s: ProactivitySettings): string {
 interface Props {
   agent: Agent;
   canEdit: boolean;
-  onAgentUpdated?: (agent: Agent) => void;
+  onAgentChange: (change: (loaded: Agent) => Agent) => void;
 }
 
 /**
  * The card Spaces picks this agent by for a channel question nobody tagged it in, and
  * the owner's own text that replaces it. Channel admins choose whether a channel allows it.
  */
-export function ProactivityTab({ agent, canEdit, onAgentUpdated }: Props) {
+export function ProactivityTab({ agent, canEdit, onAgentChange }: Props) {
   const { show: showSnackbar } = useSnackbar();
   const saved = useMemo(() => readProactivity(agent.config), [agent.config]);
   const [draft, setDraft] = useState(saved);
@@ -60,14 +60,14 @@ export function ProactivityTab({ agent, canEdit, onAgentUpdated }: Props) {
     };
     try {
       const updated = await updateAgent(agent.slug, { config: nextConfig });
-      onAgentUpdated?.(updated);
+      onAgentChange((a) => ({ ...a, config: updated.config }));
       showSnackbar({ variant: "success", title: "Saved" });
     } catch (err) {
       showSnackbar({ variant: "error", title: "Failed to save", description: err instanceof Error ? err.message : undefined });
     } finally {
       setSaving(false);
     }
-  }, [agent.config, agent.slug, draft, onAgentUpdated, showSnackbar]);
+  }, [agent.config, agent.slug, draft, onAgentChange, showSnackbar]);
 
   // The server only starts the rewrite; poll the agent until a newer card lands.
   const regenerate = useCallback(async () => {
@@ -81,7 +81,9 @@ export function ProactivityTab({ agent, canEdit, onAgentUpdated }: Props) {
         const next = latest && readProactivity(latest.config);
         if (latest && next && next.cardAt !== saved.cardAt) {
           setCard(next.card);
-          onAgentUpdated?.(latest);
+          // Only the card: the drafts were filled from the rest of the loaded config, at its revision.
+          const generated = { text: next.card, generatedAt: next.cardAt };
+          onAgentChange((a) => ({ ...a, config: { ...a.config, proactivity: { ...(a.config["proactivity"] as object | undefined), generated } } }));
           return;
         }
       }
@@ -91,7 +93,7 @@ export function ProactivityTab({ agent, canEdit, onAgentUpdated }: Props) {
     } finally {
       setRegenerating(false);
     }
-  }, [agent.slug, saved.cardAt, onAgentUpdated, showSnackbar]);
+  }, [agent.slug, saved.cardAt, onAgentChange, showSnackbar]);
 
   return (
     <div className="flex flex-col gap-5 p-4 pb-24">
@@ -137,7 +139,7 @@ export function ProactivityTab({ agent, canEdit, onAgentUpdated }: Props) {
         <span className="text-[12px] text-xyne-fg-tertiary">
           Used instead of the written one when set. Name the product, what it answers and what it is not for, for
           example: “Incidents, deploys and alerts for Xyne Spaces, from Grafana and the runbooks. Not for: app bugs or
-          code changes”.
+          code changes”. Not encrypted: don't put anything secret here.
         </span>
         <textarea
           className="min-h-[80px] rounded-lg border border-xyne-border bg-xyne-surface p-2 text-[13px] text-xyne-fg-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-xyne-border-focus disabled:opacity-60"

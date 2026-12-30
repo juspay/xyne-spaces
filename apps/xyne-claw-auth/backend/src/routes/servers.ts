@@ -22,6 +22,9 @@ import { prisma } from "../db.js";
 import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
 import { getOrgId, getRequesterId, isOrgAdmin } from "../middleware/agent-acl.js";
+import { DataPlaneError, storeText } from "../lib/data-plane.js";
+import { createLogger } from "../logger.js";
+import { SealedTextInput, textSource } from "./texts.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { guard } from "../acl/guard.js";
 import * as org from "../acl/policies/org.js";
@@ -32,10 +35,10 @@ import { clearConnectorTools, isBuiltInConnector, isVisibleInOrg } from "../lib/
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { forgetConnectorAddress } from "../lib/data-plane.js";
-import { createLogger } from "../logger.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
 const log = createLogger("servers");
+const EDITED = "The connector changed since you opened it; review it again";
 const router = Router();
 
 /** A definition is a few templates and a form; this leaves plenty of room. */
@@ -356,7 +359,7 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
   // it (`definitionUpdatedAt` from the catalog row): an edit in between makes this a conflict.
   const reviewedAt = (req.body as { definitionUpdatedAt?: unknown } | undefined)?.definitionUpdatedAt;
   if (typeof reviewedAt === "string" && new Date(reviewedAt).getTime() !== server.custom.updatedAt.getTime()) {
-    throw conflict("The connector changed since you opened it; review it again");
+    throw conflict(EDITED);
   }
   // The admin's passkey approves its URL and header templates; the data plane keeps their hash.
   const target = await connectorApprovalTarget(server.type, httpTemplate);
@@ -366,7 +369,7 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
     where: { mcpServerId: server.id, status: "pending", updatedAt: server.custom.updatedAt },
     data: { status: "approved", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: null },
   });
-  if (count === 0) throw conflict("The connector changed since you opened it; review it again");
+  if (count === 0) throw conflict(EDITED);
   const updated = await prisma.mcpServer.findUniqueOrThrow({ where: { id: server.id }, include: { custom: true } });
   await writeAuditLog({
     actorUserId: requesterId,
@@ -380,13 +383,22 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
 
 router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id: connector.custom }, check: org.admin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId, server } = await reviewable(req);
-  const { note } = req.body as { note?: string };
+  // The note is sealed in the reviewer's browser; the data plane takes it from an org admin only.
+  const { note } = req.body as { note?: unknown };
+  const input = note ? SealedTextInput.safeParse(note) : undefined;
+  if (input && !input.success) throw badRequest("Seal this note in the browser", "seal-in-browser");
+  const from = input && textSource(req, input.data);
   await takeBackAddress(orgId, server.type);
-  const updated = await prisma.mcpServer.update({
-    where: { id: server.id },
-    data: { custom: { update: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: typeof note === "string" ? note : null } } },
-    include: { custom: true },
+  const put = from && await storeText({ orgId, userId: requesterId }, "connector-note", { orgId, serverId: server.id }, from.source, { base: from.base }).catch((err: unknown) => {
+    throw err instanceof DataPlaneError && err.status === 413 ? badRequest("The note is too long", "text-too-long") : err;
   });
+  const reviewNote = put?.marker ?? null;
+  const { count } = await prisma.customConnector.updateMany({
+    where: { mcpServerId: server.id, status: "pending", updatedAt: server.custom.updatedAt },
+    data: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote },
+  });
+  if (count === 0) throw conflict(EDITED);
+  const updated = await prisma.mcpServer.findUniqueOrThrow({ where: { id: server.id }, include: { custom: true } });
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_EDIT_REJECTED",

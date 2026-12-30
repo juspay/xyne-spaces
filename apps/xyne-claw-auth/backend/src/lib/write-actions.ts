@@ -91,13 +91,25 @@ export async function executeWriteAction(
   if (writeActionExpired(signature)) return { ok: false, content: "", error: WRITE_ACTION_EXPIRED };
 
   try {
+    // Our own tools' free text is opened here, for this run of the tool only.
+    const opened = async () => {
+      const { openApprovedCall } = await import("./own-tool-call.js");
+      const { prisma } = await import("../db.js");
+      const person = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
+      const { conversation, agent, subagent } = approval.claims ?? {};
+      const deviceSignature = approval.proof && "deviceSignature" in approval.proof ? approval.proof.deviceSignature : undefined;
+      return openApprovedCall({ tool, params, userId, orgId: person?.orgId, deviceSignature, conversation, agent, subagent });
+    };
+
     // 2a. Agent-authoring writes (agents, subagents, MCP servers) — no MCP
     // connector; applied directly, mirroring routes/flow-action.ts.
     {
       const { AGENT_TOOL_SLUGS, applyAgentToolAction } = await import("./agent-tools-apply.js");
       if (serverType === "agent-tools" && AGENT_TOOL_SLUGS.has(tool)) {
-        const outcome = await applyAgentToolAction(tool, params, userId, approval.proof && "deviceSignature" in approval.proof
-          ? { ...approval.claims, deviceSignature: approval.proof.deviceSignature }
+        const call = await opened();
+        if (!call.ok) return { content: "", ...call };
+        const outcome = await applyAgentToolAction(tool, call.params, userId, approval.proof && "deviceSignature" in approval.proof
+          ? { ...approval.claims, deviceSignature: approval.proof.deviceSignature, params, madeIn: call.madeIn }
           : undefined);
         if (!outcome.ok) return { ok: false, content: "", error: outcome.error, ...(outcome.reason ? { reason: outcome.reason } : {}) };
         return { ok: true, content: outcome.note ? `${outcome.message}\n\n${outcome.note}` : outcome.message };
@@ -108,7 +120,9 @@ export async function executeWriteAction(
     {
       const { applyCreateSkill, isCreateSkillAction } = await import("./skill-apply.js");
       if (isCreateSkillAction(serverType, tool)) {
-        const outcome = await applyCreateSkill(params, userId);
+        const call = await opened();
+        if (!call.ok) return { content: "", ...call };
+        const outcome = await applyCreateSkill(call.params, userId);
         if (outcome.status !== "created") return { ok: false, content: "", error: outcome.error };
         return { ok: true, content: outcome.message, createdSkillId: outcome.id };
       }

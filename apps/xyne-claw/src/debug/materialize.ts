@@ -661,13 +661,10 @@ function copyHeaderIdentity(h: RunHeader): Partial<DebugSessionSnapshot> {
     ...(h.sessionId !== undefined ? { sessionId: h.sessionId } : {}),
     ...(h.agentSlug !== undefined ? { agentSlug: h.agentSlug } : {}),
     ...(h.userId !== undefined ? { userId: h.userId } : {}),
-    ...(h.userName !== undefined ? { userName: h.userName } : {}),
-    ...(h.userEmail !== undefined ? { userEmail: h.userEmail } : {}),
     ...(h.provider !== undefined ? { provider: h.provider } : {}),
     ...(h.model !== undefined ? { model: h.model } : {}),
     ...(h.thinking !== undefined ? { thinking: h.thinking } : {}),
     ...(h.speed !== undefined ? { speed: h.speed } : {}),
-    ...(h.context !== undefined ? { context: h.context } : {}),
     ...(h.systemPromptOverride !== undefined
       ? { systemPromptOverride: h.systemPromptOverride }
       : {}),
@@ -695,7 +692,6 @@ export function toV1Snapshot(run: ReadRun): DebugSessionSnapshot {
     ...copyHeaderIdentity(h),
     startedAt: h.startedAt,
     finishedAt: h.finishedAt,
-    task: h.task,
     ...(h.status === "running" ? { inProgress: true } : {}),
     ...(h.status === "cancelled" || h.status === "error" || h.status === "crashed"
       ? { cancelled: true }

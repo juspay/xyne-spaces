@@ -127,7 +127,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setSkills(await openStoredTexts(await listSkills(userId))); // every row shows its content
+      setSkills(await openStoredTexts(await listSkills(userId), "skill")); // every row shows its content
     } catch (err) {
       console.error("[SkillsV2] failed to load skills:", err);
     } finally {

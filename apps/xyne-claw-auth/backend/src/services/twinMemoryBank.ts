@@ -10,6 +10,7 @@
 
 import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
 import type { MemoryRecord } from "xyne-claw-shared";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 
 const memory = getMemoryProvider();
 
@@ -106,6 +107,7 @@ export async function retainTwinMemory(args: {
   pipelineEventId: string | null;
 }): Promise<string | null> {
   const { userId, subsystem, content, sourceRefs, pipelineEventId } = args;
+  if (hasAnyMarker(content)) throw new Error("twin memory: a sealed text can't be retained");
   const eventTs = pickEventTimestamp(sourceRefs);
   const out = await memory.retain(DIGITAL_TWIN_BANK_ID, [{
     content,

@@ -1,4 +1,5 @@
 import { test, expect, vi, describe } from "vitest";
+import { OWN_WRITE_TOOL_TEXT } from "xyne-claw-shared";
 import {
   buildProposeAgentTool,
   normalizeAgentSlug,
@@ -184,4 +185,9 @@ describe("detail-parity fields", () => {
     expect(agent.memory).toBeUndefined();
     expect(agent.scope).toBeUndefined();
   });
+});
+
+test("has every free-text field the data plane seals in its schema", () => {
+  const { properties } = buildProposeAgentTool({}).parameters as unknown as { properties: Record<string, { type: string }> };
+  for (const pointer of OWN_WRITE_TOOL_TEXT[PROPOSE_AGENT_TOOL_NAME]!) expect(properties[pointer.slice(1)]?.type, pointer).toBe("string");
 });

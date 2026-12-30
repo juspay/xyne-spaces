@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { passkeyFailureText } from "../../lib/chatFailure";
+import { hasAnyMarker } from "../../lib/transit";
+import { SealedText } from "./DevicesCard";
 import { isCurrentUser } from "../../lib/identity";
 import {
   PencilSimpleIcon,
@@ -460,7 +462,7 @@ export function MCPDetailSidebar({
               forceExpanded={publishPending}
               title={
                 isPublishRejected && publishReviewNote
-                  ? `Rejected: ${publishReviewNote}`
+                  ? `Rejected: ${hasAnyMarker(publishReviewNote) ? "the note is sealed" : publishReviewNote}`
                   : "Submit this connector for admin approval to make it global."
               }
             />
@@ -617,10 +619,11 @@ export function MCPDetailSidebar({
             <Badge as="span" variant="error" size="sm" label="Rejected" />
             <span
               className="text-[12px] text-xyne-fg-tertiary"
-              title={publishReviewNote}
+              title={hasAnyMarker(publishReviewNote) ? undefined : publishReviewNote}
             >
               You can adjust and re-submit for review.
             </span>
+            <SealedText value={publishReviewNote} />
           </div>
         )}
 

@@ -2,9 +2,10 @@
  * A card click runs as the person who clicked (actAsClicker), and the guard takes only a person in
  * an org. Each card's own checks are its handler's.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 const m = vi.hoisted(() => {
   // A module whose every export is a mock function (the click paths under test don't use them).
@@ -16,6 +17,8 @@ const m = vi.hoisted(() => {
   return {
     stub,
     key: null as Buffer | null,
+    /** A signature's shape, 64 hex digits, of `payload`. */
+    sig: (payload: object) => createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
     verifyWrite: vi.fn((_actions: unknown[], _signature: string) => false),
     claim: vi.fn(async () => null),
     runWrite: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({})),
@@ -24,6 +27,8 @@ const m = vi.hoisted(() => {
     delegate: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ delegationId: "d1" })),
     enqueue: vi.fn(async (...args: unknown[]) => (typeof args[0] === "string" ? args[0] : "bull-1")),
     cancel: vi.fn(async (..._args: unknown[]) => undefined),
+    openCall: vi.fn(async (_call: Record<string, unknown>): Promise<unknown> => ({ ok: true, params: { slug: "triage", description: "opened" } })),
+    apply: vi.fn(async (..._args: unknown[]) => ({ ok: true, message: "Updated" })),
     orgs: { "user-a": "org-1", "user-b": "org-1", "user-c": "org-2" } as Record<string, string>,
   };
 });
@@ -59,9 +64,9 @@ vi.mock("../lib/users-jit.js", () => ({
 }));
 vi.mock("../middleware/verify-spaces-signature.js", () => ({ verifySpacesSignature: (_q: Request, _s: Response, next: NextFunction) => next() }));
 vi.mock("./mcp.js", () => ({
-  verifyActionSignature: (payload: Record<string, unknown>, signature: string) => signature === `sig:${JSON.stringify(payload)}`,
-  writeActionPayload: (action: object) => action,
-  verifyActionSignatureAny: m.verifyWrite,
+  writeActionPayload: ({ serverType, tool, params, userId }: Record<string, unknown>) => ({ serverType, tool, params, userId }),
+  verifyActionSignature: (payload: Record<string, unknown>, signature: string) => signature === m.sig(payload),
+  verifyActionSignatureAny: (payloads: Array<Record<string, unknown>>, signature: string) => m.verifyWrite(payloads, signature) || payloads.some((p) => signature === m.sig(p)),
 }));
 vi.mock("../services/goalRelooper.js", () => ({ normalizeGoalCondition: (c: unknown) => (typeof c === "string" && c.trim() ? c.trim() : null) }));
 const claimEventJti = vi.hoisted(() => vi.fn());
@@ -72,7 +77,8 @@ vi.mock("../lib/spaces-delegation.js", () => ({
   verifySpacesEvent: vi.fn(async () => ({ jti: "j1", purpose: "flow_action", spacesUserId: "user-b", workspaceId: "ws-1" })),
 }));
 vi.mock("../lib/conversation-access.js", () => ({ checkConversationAccess: vi.fn(async () => (m.inThread ? "ok" : "denied")) }));
-vi.mock("../lib/data-plane.js", () => ({ DataPlaneError: class extends Error { status = 400; }, deviceCall: m.delegate, storeText: vi.fn(async (actor: { userId: string }, kind: string) => ({ marker: `${kind} of ${actor.userId}` })) }));
+vi.mock("../lib/data-plane.js", () => ({ TextBox: z.any(), DataPlaneError: class extends Error { status = 400; }, deviceCall: m.delegate, storeText: vi.fn(async (actor: { userId: string }, kind: string) => ({ marker: `${kind} of ${actor.userId}` })) }));
+vi.mock("../lib/own-tool-call.js", () => ({ openApprovedCall: m.openCall }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => m.stub({ set: m.claim, del: async () => 1 }) } }));
 for (const path of [
   "../lib/safe-fetch.js", "../lib/run-control.js", "../lib/spaces-request-auth.js",
@@ -80,11 +86,12 @@ for (const path of [
   "../lib/session-context.js", "../lib/agent-widget-binding.js",
   "../lib/message-queue.js", "../lib/callable-agent-resolver.js", "../surfaces/spaces/client.js", "../lib/fast-mode.js",
   "../lib/xyne-ai-continuation.js", "../lib/skill-apply.js", "../lib/artifact-app-apply.js", "../middleware/agent-acl.js",
-  "../lib/agent-tools-apply.js", "../lib/conversation-fork.js", "../queue/run-recovery-worker.js", 
+  "../lib/conversation-fork.js", "../queue/run-recovery-worker.js", 
   "../lib/spaces-bot.js", "../queue/provider-retry-worker.js",
 ]) {
   vi.doMock(path, () => m.stub());
 }
+vi.doMock("../lib/agent-tools-apply.js", () => m.stub({ AGENT_TOOL_SLUGS: new Set(["update-agent"]), applyAgentToolAction: m.apply }));
 vi.doMock("../mcp/connector-definitions.js", () => m.stub({ hasConnectorDefinition: async () => true }));
 vi.doMock("../lib/mcp-connection-relay.js", () => ({
   agentOrgIdForSpacesApp: async () => undefined,
@@ -315,5 +322,47 @@ describe("a scheduled job's card", async () => {
   it("declined is cancelled", async () => {
     await click("user-b", await card("agent"), "schedule-decline");
     expect(m.job).toMatchObject({ status: "cancelled" });
+  });
+});
+
+describe("a card of one of our own write tools", async () => {
+  beforeEach(() => void m.claim.mockResolvedValue("OK" as never));
+  const { writeCardBinding } = await import("../lib/write-card-render.js");
+  const params = { slug: "triage", description: `sealed:r_${"a".repeat(24)}` };
+  const card = (runConversationId?: string) => {
+    const action = { serverType: "agent-tools", tool: "update-agent", params, userId: "user-b" };
+    const id = { agentSlug: "helper", spacesAppId: "", cardId: "card-1", channelId: "chan-1", conversationId: "conv-1", ...(runConversationId ? { runConversationId } : {}) };
+    return { actionType: "write", ...action, ...id, params: JSON.stringify(params), signature: m.sig({ ...action, ...writeCardBinding(id) }) };
+  };
+
+  it("runs on the call as its clicker's signature opened it", async () => {
+    m.claim.mockResolvedValueOnce("OK" as never);
+    expect(await click("user-b", card(), "approve-write", {}, { deviceSignature: "d.s.g" })).toMatchObject({ status: 200, body: { type: "close_screen", finalMessage: "Updated" } });
+    expect(m.openCall).toHaveBeenCalledWith(expect.objectContaining({ tool: "update-agent", params, userId: "user-b", orgId: "org-1", deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper" }));
+    // The data plane checks the prompt against the call as it was signed.
+    expect(m.apply).toHaveBeenCalledWith("update-agent", { slug: "triage", description: "opened" }, "user-b", expect.objectContaining({ deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper", params }));
+  });
+
+  it("opens and runs in its run's conversation when it is posted in another, as claw-auth signed it", async () => {
+    expect(await click("user-b", card("run-conv"), "approve-write", {}, { deviceSignature: "d.s.g" })).toMatchObject({ status: 200 });
+    expect(m.openCall).toHaveBeenCalledWith(expect.objectContaining({ conversation: "run-conv" }));
+    expect(m.apply).toHaveBeenCalledWith("update-agent", expect.anything(), "user-b", expect.objectContaining({ conversation: "run-conv" }));
+    m.openCall.mockClear();
+    await click("user-b", { ...card("run-conv"), runConversationId: "conv-2" }, "approve-write", {}, { deviceSignature: "d.s.g" });
+    expect(m.openCall).not.toHaveBeenCalled();
+  });
+
+  it("stays as it is when the call can't be opened", async () => {
+    m.claim.mockResolvedValueOnce("OK" as never);
+    m.openCall.mockResolvedValueOnce({ ok: false, reason: "signature-used", error: "Sign it again." });
+    expect(await click("user-b", card(), "approve-write", {}, { deviceSignature: "d.s.g" })).toEqual({ status: 403, body: { type: "error", code: "signature-used", message: "Sign it again." } });
+    expect(m.apply).not.toHaveBeenCalled();
+  });
+
+  it("opens nothing for the builder's form or a decline", async () => {
+    expect(await click("user-b", card(), "approve-write", {}, { deviceSignature: "d.s.g", applyToDraft: true })).toMatchObject({ status: 200, body: { type: "close_screen" } });
+    expect(await click("user-b", card(), "decline-write")).toMatchObject({ status: 200, body: { type: "close_screen" } });
+    expect(m.openCall).not.toHaveBeenCalled();
+    expect(m.apply).not.toHaveBeenCalled();
   });
 });

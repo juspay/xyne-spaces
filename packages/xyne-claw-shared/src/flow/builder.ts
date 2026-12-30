@@ -7,6 +7,7 @@
  * in xyne-claw-shared. They mirror @xyne/shared/types/flowUI exactly.
  */
 
+import { hasSealedText } from "../text-refs.js";
 import { JOB_CONTEXT_ID, JOB_CARD_ID, JOB_TASK_ID } from './job-approval.js';
 import type { UserQuestion } from "../tools/types.js";
 import { normalizeUnifiedPatch } from "./unified-patch.js";
@@ -355,6 +356,8 @@ export function buildWriteApprovalFlow(
     cardId?: string;
     channelId?: string;
     conversationId?: string;
+    /** Signed: the run's own conversation, when the card's sealed texts were written in another one than it is posted in. */
+    runConversationId?: string;
   },
   /** False for an agent's own run: it has no person to continue as. */
   opts: { canContinue?: boolean } = {},
@@ -390,6 +393,7 @@ export function buildWriteApprovalFlow(
       ...(action.cardId ? { cardId: action.cardId } : {}),
       ...(action.channelId !== undefined ? { channelId: action.channelId } : {}),
       ...(action.conversationId !== undefined ? { conversationId: action.conversationId } : {}),
+      ...(action.runConversationId ? { runConversationId: action.runConversationId } : {}),
     })
     .build();
 }
@@ -648,7 +652,8 @@ export function approvalFields(params: Record<string, unknown>, displayed: reado
     );
     const text = list ? value.join(", ") : typeof value === "string" && value ? value : JSON.stringify(value, null, 2);
     // Clients read `code` only when it neither starts nor ends with a space.
-    const inline = text === text.trim() && (list || (typeof value === "string" && text.length <= 200 && !/[`\r\n]/.test(text)));
+    // A sealed text gets a block: the browser fills it in, and it may have several lines.
+    const inline = !hasSealedText(text) && text === text.trim() && (list || (typeof value === "string" && text.length <= 200 && !/[`\r\n]/.test(text)));
     if (inline && text.length <= MAX_APPROVAL_VALUE_CHARS) {
       lines.push(`${label} \`${text}\``);
       continue;

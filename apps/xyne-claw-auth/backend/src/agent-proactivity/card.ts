@@ -106,8 +106,16 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
   return card;
 }
 
+/** `config`, as a page sends it, with the card `stored` has: the page's own is as old as the page. */
+export function withStoredCard(config: Record<string, unknown>, stored: Record<string, unknown>): Record<string, unknown> {
+  if (!config["proactivity"]) return config;
+  const { generated: _old, ...own } = config["proactivity"] as Record<string, unknown>;
+  const generated = (stored["proactivity"] as Record<string, unknown> | undefined)?.["generated"];
+  return { ...config, proactivity: { ...own, ...(generated ? { generated } : {}) } };
+}
+
 /**
- * Writes only the card into the agent's config. The update applies only if the config is
+ * Writes only the card into the agent's config, whose revision stays (withStoredCard). The update applies only if the config is
  * still what was read, so an owner saving other settings meanwhile is never overwritten;
  * on a clash it reads again.
  */

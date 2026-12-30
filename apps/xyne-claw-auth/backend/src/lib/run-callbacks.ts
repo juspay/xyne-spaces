@@ -11,7 +11,7 @@ import { runAs, type Principal } from "../acl/principal.js";
 import { runPrincipal, storedRunPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "./agent-owned-run.js";
 import { checkResultCallbackToken, type SessionTokenPayload } from "./session-tokens.js";
-import { revealForDelivery, storedAnswer } from "./reveal-answer.js";
+import { deliveredPost, storedAnswer } from "./reveal-answer.js";
 import { isOwnUrl, type CallbackReply } from "./internal-service-auth.js";
 import { errMsg } from "./errors.js";
 import type { RunResultPayload } from "../routes/webhook.js";
@@ -127,7 +127,7 @@ async function revealedAnswer(body: Body, keepFiles = false): Promise<{ stored: 
   const sessionId = typeof body["sessionId"] === "string" ? body["sessionId"] : undefined;
   try {
     const stored = await storedAnswer(sessionId, body);
-    return { stored, delivered: await revealForDelivery(sessionId, stored, { keepFiles }) };
+    return { stored, delivered: await deliveredPost(stored, { keepFiles }) };
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);
     return undefined;

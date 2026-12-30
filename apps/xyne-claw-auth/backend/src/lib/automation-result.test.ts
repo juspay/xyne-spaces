@@ -12,6 +12,10 @@ describe("coerceAutomationForwardResult", () => {
     expect(coerceAutomationForwardResult(text)).toBe(text);
   });
 
+  it("wraps an answer that is one text also when it reads like an object", () => {
+    expect(coerceAutomationForwardResult('{"name":"x"}', true)).toBe(JSON.stringify({ result: '{"name":"x"}' }));
+  });
+
   it("wraps plain text in a result envelope", () => {
     const text = "This is a plain answer.";
     expect(coerceAutomationForwardResult(text)).toBe(JSON.stringify({ result: text }));

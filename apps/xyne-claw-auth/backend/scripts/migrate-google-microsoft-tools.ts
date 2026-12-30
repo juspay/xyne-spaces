@@ -25,6 +25,7 @@
  */
 
 import { PrismaClient } from "@prisma/client";
+import { withRevision } from "../src/lib/agent-config-validation.js";
 
 const prisma = new PrismaClient();
 const APPLY = process.argv.includes("--apply");
@@ -106,7 +107,7 @@ async function main(): Promise<void> {
     if (APPLY) {
       await prisma.agent.update({
         where: { id: agent.id },
-        data: { config: { ...config, tools: next } },
+        data: { config: withRevision({ ...config, tools: next }) },
       });
     }
   }

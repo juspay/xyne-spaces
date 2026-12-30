@@ -32,6 +32,7 @@ import {
 import {
   createAgent,
   checkAgentName,
+  generatePrompt,
   getAvailableTools,
   listSkills,
   listResearchAgentProducts,
@@ -188,20 +189,17 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
     return () => { if (timer.current) clearTimeout(timer.current); };
   }, [w.name, effectiveSlug, u]);
 
-  const generatePrompt = async () => {
+  const [generateError, setGenerateError] = useState<string | null>(null);
+  const runGenerate = async () => {
     if (!w.aiIntent.trim()) return;
     u({ generating: true });
+    setGenerateError(null);
     try {
-      const res = await fetch("/claw/api/v1/agents/generate-prompt", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intent: w.aiIntent, agentName: w.name }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { success: boolean; data?: { prompt: string } };
-        if (data.success && data.data?.prompt) u({ systemPrompt: data.data.prompt });
-      }
-    } catch (err) { console.error("[create-agent] generate prompt error:", err); }
-    finally { u({ generating: false }); }
+      u({ systemPrompt: await generatePrompt({ intent: w.aiIntent, agentName: w.name }) });
+    } catch (err) {
+      console.error("[create-agent] generate prompt error:", err);
+      setGenerateError(err instanceof Error ? err.message : "Failed to generate prompt");
+    } finally { u({ generating: false }); }
   };
 
   const handleCreate = async () => {
@@ -210,7 +208,7 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
       // No explicit scope choice in the UI — an empty allowlist means the
       // agent matches the running user's own spaces access.
       const isUserScopedKb = w.selectedKbResources.length === 0;
-      await createAgent({
+      const created = await createAgent({
         slug: effectiveSlug,
         name: w.name.trim(),
         description: w.description.trim(),
@@ -229,14 +227,14 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
       const hasResearchAgentConfig = w.custom.includes("query-codebase") || w.custom.includes("review-pull-request") || w.researchAgentProductId || w.researchAgentRepositoryId;
       if (hasTools || hasSkills || hasResearchAgentConfig || hasRepoUrl) {
         const { updateAgent } = await import("../../../lib/api");
-        const config: Record<string, unknown> = {};
+        const config: Record<string, unknown> = { revision: created.config["revision"] };
         if (hasTools) config["tools"] = { subagents: w.subagents, direct: w.direct, custom: w.custom };
         if (hasResearchAgentConfig) {
           config["product_id"] = w.researchAgentProductId || null;
           config["repository_id"] = w.researchAgentRepositoryId || null;
         }
         await updateAgent(effectiveSlug, {
-          ...(Object.keys(config).length > 0 ? { config } : {}),
+          ...(hasTools || hasResearchAgentConfig ? { config } : {}),
           ...(hasSkills ? { skills: w.selectedSkillIds } : {}),
         });
       }
@@ -392,12 +390,12 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
                 value={w.aiIntent}
                 onChange={(e) => u({ aiIntent: e.target.value })}
                 placeholder="Describe what this agent should do…"
-                onKeyDown={(e) => { if (e.key === "Enter") generatePrompt(); }}
+                onKeyDown={(e) => { if (e.key === "Enter") runGenerate(); }}
                 className="min-w-0 flex-1 bg-transparent text-[12px] text-xyne-fg-primary placeholder:text-[#a78bfa]/80 focus:outline-none"
               />
               <button
                 type="button"
-                onClick={generatePrompt}
+                onClick={runGenerate}
                 disabled={w.generating || !w.aiIntent.trim()}
                 className="shrink-0 inline-flex items-center gap-1 rounded-md bg-[#7c3aed] px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-[#6d28d9] disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -405,6 +403,11 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
                 Generate with AI
               </button>
             </div>
+            {generateError && (
+              <p className="rounded-lg bg-xyne-error-bg border border-xyne-error-border px-3 py-2 text-[12px] text-xyne-error-fg">
+                {generateError}
+              </p>
+            )}
 
             {/* System prompt textarea — mono font, larger so the user can
                 actually read what they're writing. */}

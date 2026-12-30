@@ -3963,17 +3963,23 @@ async function readCanvas(canvasId: unknown, query: Record<string, string> = {})
   return (await spacesFetch(`${canvasPath(canvasId)}/content${qs ? `?${qs}` : ""}`)) as CanvasText;
 }
 
-/** Replaces a canvas's text. `markdown` goes sealed; a canvas with no key is stored as plain text and takes it plain. */
+/** A canvas with no key keeps its text as plain blocks, so nothing is written to it. */
+const CANVAS_NOT_KEYED = "This canvas is an older one that isn't encrypted yet, so I can't change it. Open it in Spaces, or I can make a new canvas with this text.";
+
+/** Replaces a canvas's text, which goes sealed. */
 async function writeCanvas(canvasId: unknown, markdown: string, edit: CanvasEdit = {}): Promise<CanvasWritten> {
-  const send = (text: Record<string, string>) =>
-    spacesFetch(`${canvasPath(canvasId)}/write`, { method: "POST", body: JSON.stringify({ ...text, ...edit }) }) as Promise<CanvasWritten>;
   try {
-    return await send({ markdown });
+    return (await spacesFetch(`${canvasPath(canvasId)}/write`, { method: "POST", body: JSON.stringify({ markdown, ...edit }) })) as CanvasWritten;
   } catch (e) {
-    if (!refusedWith(e, "CANVAS_NOT_KEYED")) throw e;
-    return send({ plainMarkdown: markdown });
+    throw refusedWith(e, "CANVAS_NOT_KEYED") ? new SpacesApiError(409, CANVAS_NOT_KEYED) : e;
   }
 }
+
+/** Why the text of a canvas made just now (`what`) wasn't written, and what to do about it. */
+const createdWithoutText = (what: string, e: unknown, retry: string): string =>
+  refusedWith(e, CANVAS_NOT_KEYED)
+    ? `${what} was created, but its text was not saved: encryption for new canvases is turned off in this Spaces. Don't retry; tell the user an administrator has to turn it on.`
+    : `${what} was created, but writing its content failed: ${errMsg(e)}. ${retry}`;
 
 // ── spaces-read-canvas ──────────────────────────────────────────────
 
@@ -4335,7 +4341,11 @@ const spacesCreateCanvas: ToolDef = {
         url: string;
         visibility: string;
       };
-      await writeCanvas(data.id, markdown);
+      try {
+        await writeCanvas(data.id, markdown);
+      } catch (e) {
+        return err(createdWithoutText(`Canvas ${data.viewAccessId}`, e, "Write the text with spaces-edit-canvas instead of creating another canvas."));
+      }
 
       const citations: Citation[] = [];
       // The title as sent: the answer's is sealed for the data plane, which an approval (claw-auth) can't open.
@@ -4633,7 +4643,7 @@ async function writeSdlcWikiPage(args: Record<string, unknown>, action: string):
       try {
         await writeSdlcContent(data.page.canvasId, args["markdown"], { wiki });
       } catch (e) {
-        return err(`SDLC Wiki page ${data.page.canvasId} was created, but writing its content failed: ${errMsg(e)}. Retry with action update.`);
+        return err(createdWithoutText(`SDLC Wiki page ${data.page.canvasId}`, e, "Retry with action update."));
       }
     }
     return ok(JSON.stringify(data));
@@ -4691,7 +4701,7 @@ async function createSdlcArtifact(args: Record<string, unknown>): Promise<ToolRe
       try {
         await writeSdlcContent(artifact.canvasId, args["markdown"], { artifact: true });
       } catch (e) {
-        return err(`SDLC artifact ${artifact.canvasId} was created, but writing its content failed: ${errMsg(e)}. Retry with action update.`);
+        return err(createdWithoutText(`SDLC artifact ${artifact.canvasId}`, e, "Retry with action update."));
       }
     }
     const citations: Citation[] = [];

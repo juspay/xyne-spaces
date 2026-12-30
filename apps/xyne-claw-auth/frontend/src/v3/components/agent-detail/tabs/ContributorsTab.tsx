@@ -31,8 +31,8 @@ interface Props {
   agent: Agent;
   userId: string;
   permissions: AgentPermissions;
-  /** Called with the re-read agent after ownership transfer. */
-  onAgentUpdated?: ((agent: Agent) => void) | undefined;
+  /** Called with the new owner after ownership transfer. */
+  onAgentChange: (change: (loaded: Agent) => Agent) => void;
 }
 
 interface ShareRow {
@@ -55,7 +55,7 @@ function RoleBadge({ role }: { role: string }) {
   return <Badge as="span" label={label} variant={variant} size="sm" />;
 }
 
-export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: Props) {
+export function ContributorsTab({ agent, userId, permissions, onAgentChange }: Props) {
   const { show: showSnackbar } = useSnackbar();
   const [shares, setShares] = useState<ShareRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -177,7 +177,7 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
         // Re-read the agent so the owner row (and the page's permissions)
         // reflect the new owner without a reload.
         const refreshed = await getAgentDetail(agent.slug).catch(() => null);
-        if (refreshed) onAgentUpdated?.(refreshed);
+        if (refreshed) onAgentChange((a) => ({ ...a, ownerUserId: refreshed.ownerUserId, owner: refreshed.owner }));
       } catch (err) {
         showSnackbar({
           variant: "error",
@@ -188,7 +188,7 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
         setTransferring(false);
       }
     },
-    [agent.slug, userId, transferring, showSnackbar, onAgentUpdated],
+    [agent.slug, userId, transferring, showSnackbar, onAgentChange],
   );
 
   const handleAdd = useCallback(async () => {

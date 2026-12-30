@@ -48,13 +48,17 @@ COPY apps/dashboard/src apps/dashboard/src
 COPY apps/dashboard/postcss.config.js apps/dashboard/postcss.config.js
 
 # Claw transit's browser side, imported by relative path from dashboard/src (and the citation
-# sanitizer, canonical JSON, task command names and text markers it uses).
+# sanitizer, canonical JSON, task command names, text markers and lists of stored texts it uses).
 COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
 COPY packages/xyne-claw-shared/src/mcp/connector-address.ts packages/xyne-claw-shared/src/mcp/connector-address.ts
 COPY packages/xyne-claw-shared/src/task-command-names.ts packages/xyne-claw-shared/src/task-command-names.ts
 COPY packages/xyne-claw-shared/src/text-refs.ts packages/xyne-claw-shared/src/text-refs.ts
+COPY packages/xyne-claw-shared/src/agent-config-texts.ts packages/xyne-claw-shared/src/agent-config-texts.ts
+COPY packages/xyne-claw-shared/src/built-in-agents.ts packages/xyne-claw-shared/src/built-in-agents.ts
+COPY packages/xyne-claw-shared/src/agent-reminders.ts packages/xyne-claw-shared/src/agent-reminders.ts
+COPY packages/xyne-claw-shared/src/stored-texts.ts packages/xyne-claw-shared/src/stored-texts.ts
 # Card-click run rule and scheduled job approval, imported by relative path from flowActionService
 # and FlowRenderer.
 COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts

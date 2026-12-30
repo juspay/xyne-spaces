@@ -9,9 +9,13 @@ export interface MarkerRun {
 }
 
 export interface ResultMarker extends MarkerRun {
+  /** The run's session, which its answer was sealed in. */
+  sessionId?: string;
   status?: string;
   result?: string;
   toolsUsed?: string[];
+  /** The answer is one text, also when it reads like JSON (an automation's step gets it as a text). */
+  answerIsText?: boolean;
 }
 
 const RUN_FIELDS = ["userId", "conversationId", "agentSlug"] as const;

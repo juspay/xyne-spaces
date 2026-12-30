@@ -28,8 +28,9 @@ import type { Prisma } from "@prisma/client";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { asSealedImport, prisma, type AppTransactionClient } from "../db.js";
-import { isRefsOnly, isTextMarker, parseTextMarker, REF_MARKER_START, textMarker } from "xyne-claw-shared/text-refs";
-import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
+import { collectRefMarkers, isRefsOnly, isTextId, isTextMarker, parseTextMarker, REF_MARKER_START, textMarker } from "xyne-claw-shared/text-refs";
+import { configTexts } from "xyne-claw-shared/agent-config-texts";
+import { CardClick, DeviceSignature, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunClient, type SealedTask } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
@@ -812,6 +813,68 @@ export async function heldOwnerOfRun(run: { orgId: string; userId: string; agent
   return { orgId: run.orgId, userId: run.userId, agentId: agent?.id, conversationId: run.conversationId ?? undefined };
 }
 
+// ── Small model tasks and a loop pass's judge (plane/asks.rs) ───────────────────────────────────
+
+/** The tasks a person can ask (the data plane holds their instructions). */
+export const ASK_TASKS = ["write-prompt", "output-format", "suggest-tools", "check"] as const;
+
+/** A task's input as the browser sealed it to the intake key (xyne-claw-shared/browser device.ts sealAsk): up to an 8 MB screenshot. */
+export const AskBox = z.object({ keyId: z.string().min(1).max(64), epk: z.string().min(1).max(256), sealed: z.string().min(1).max(16 * 1024 * 1024) }).strict();
+
+/** Over the data plane's own 45 s for the model. */
+const ASK_TIMEOUT_MS = 55_000;
+
+/** One task for a person's browser (POST /v1/ask): the input goes and the answer comes sealed. `context`: the tool catalog, for suggest-tools. */
+export async function askForBrowser(
+  actor: TextActor,
+  ask: { task: (typeof ASK_TASKS)[number]; input: z.infer<typeof AskBox>; context?: Record<string, unknown>; key: TransitKey; deviceSignature: string },
+): Promise<Record<string, unknown>> {
+  return call("/v1/ask", { org: actor.orgId, user: actor.userId, ...ask }, AnyObject, {}, ASK_TIMEOUT_MS);
+}
+
+/** Who judges a loop's pass: a question the data plane holds itself, or a stored `loop-judge` text. */
+export type PassJudge = { kind: "ui-test" } | { text: string };
+const JudgeAnswer = z.object({ value: z.boolean().nullable(), confidence: z.number().nullable(), unsure: z.boolean() });
+export type JudgeAnswer = z.infer<typeof JudgeAnswer>;
+const PassJudged = z.object({ answers: z.record(z.string(), JudgeAnswer), unavailable: z.boolean() });
+
+/** The data plane's cap on a judge's references; it reads the end of the text. */
+const MAX_JUDGE_REFS = 50;
+const JUDGE_TIMEOUT_MS = 35_000;
+
+/**
+ * The judge's answers on the pass `sessionId` ran, whose stored result is `result` (POST /v1/judge):
+ * the data plane opens the result's references and the question, under the pass's own scope.
+ */
+export async function judgePass(sessionId: string, result: string, judge: PassJudge): Promise<z.infer<typeof PassJudged>> {
+  const run = await storedRun(sessionId);
+  if (!run?.token) throw new DataPlaneError(404, "no data-plane run for this session");
+  const { orgId, userId, agentId, conversationId } = run.token;
+  const token = mintEncryptionScopeToken({ sessionId: `judge-${randomUUID()}`, orgId, userId, agentId, conversationId, ops: ["decrypt"], ttlSeconds: 60 });
+  return call("/v1/judge", { runId: run.runId, result: collectRefMarkers(result).slice(-MAX_JUDGE_REFS), judge }, PassJudged, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token }, JUDGE_TIMEOUT_MS);
+}
+
+/** A mention's text as Spaces sealed it to the data plane, and Spaces' signed note of which message it is and whom it mentions. */
+export const SealedMention = z.object({ content: z.string().min(1), note: z.string().min(1) });
+export type SealedMention = z.infer<typeof SealedMention>;
+
+/** `failed`: no model gave an answer, so it is a no. The markers are sealed for the twin's owner; `records` and `trace` each hold a JSON value. */
+const TwinGateReply = z.object({ respond: z.boolean(), confidence: z.number(), failed: z.boolean().optional(), reason: z.string(), preview: z.string(), records: z.string(), trace: z.string() });
+export type TwinGateReply = z.infer<typeof TwinGateReply>;
+
+/** Over the data plane's own four minutes for the model, which decodes slowly under load. */
+const TWIN_GATE_TIMEOUT_MS = 270_000;
+
+/** Whether `owner`'s twin should look at a message that mentions them (POST /v1/twin-gate, plane/twin_gate.rs). */
+export async function askTwinGate(
+  owner: HeldOwner,
+  mention: SealedMention,
+  known: { channelName?: string; senderName?: string; patterns: string[]; stats?: string; inThread: boolean },
+): Promise<TwinGateReply> {
+  const token = mintEncryptionScopeToken({ sessionId: `twin-gate-${randomUUID()}`, ...owner, ops: ["encrypt", "decrypt"], ttlSeconds: 600 });
+  return call("/v1/twin-gate", { ...mention, ...known }, TwinGateReply, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token }, TWIN_GATE_TIMEOUT_MS);
+}
+
 // ── MCP connections ────────────────────────────────────────────────────────────
 //
 // claw-auth never opens a person's MCP connection (lib/mcp-credential-vault.ts). Whatever it
@@ -902,6 +965,25 @@ export async function executeApproved(input: {
   };
   const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, input.credential) };
   return (await call("/v1/mcp/execute", body, z.object({ result: McpToolResult }), headers, MCP_TIMEOUT_MS)).result;
+}
+
+/**
+ * An approved call to one of our own write tools with its texts filled in (POST /v1/own-tools/open):
+ * `owner` is the conversation it was made in, `deviceSignature` the approver's over `params`.
+ */
+export async function openOwnToolCall(
+  owner: HeldOwner,
+  approved: { tool: string; params: Record<string, unknown>; deviceSignature: string; conversation?: string | undefined; agent?: string | undefined; subagent?: string | undefined },
+): Promise<Record<string, unknown>> {
+  return (await call("/v1/own-tools/open", approved, z.object({ params: AnyObject }), { [ENCRYPTION_SCOPE_TOKEN_HEADER]: conversationToken(owner) })).params;
+}
+
+/** A token that opens what was sealed in one conversation. */
+function conversationToken(owner: HeldOwner | undefined): string {
+  if (!owner?.agentId || !owner.conversationId) throw new DataPlaneError(400, "no conversation to open this in");
+  const { agentId, conversationId } = owner;
+  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  return mintEncryptionScopeToken({ sessionId: `own-tool-${randomUUID()}`, orgId: owner.orgId, userId: owner.userId, agentId, conversationId, ops: ["decrypt"], ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
 }
 
 const SpacesCallResult = z.object({
@@ -1197,6 +1279,7 @@ export const TEXT_KINDS = [
   "agent-prompt", "prompt-note", "subagent-prompt", "subagent-samples", "subagent-eval", "skill-body", "skill-file",
   "user-instructions", "project-instructions", "memory-file", "loop-instruction", "loop-judge", "draft", "request-note",
   "schedule-task", "schedule-context", "schedule-label", "rating-comment",
+  "agent-setting", "design-system", "design-tokens", "connector-note", "delegation-reason",
 ] as const;
 export type TextKind = (typeof TEXT_KINDS)[number];
 
@@ -1225,6 +1308,14 @@ export interface TextRows {
   "schedule-label": { orgId: string; jobId: string; userId: string };
   /** What `userId` said of their run (its row's id): theirs and the agent's editors' to read. */
   "rating-comment": { orgId: string; agentId: string; userId: string; runId: string };
+  /** A text in the agent's config, by its key (xyne-claw-shared/agent-config-texts). */
+  "agent-setting": { orgId: string; agentId: string; key: string };
+  "design-system": { orgId: string; designSystemId: string };
+  "design-tokens": { orgId: string; designSystemId: string };
+  /** An org admin's note to a custom connector's owner. */
+  "connector-note": { orgId: string; serverId: string };
+  /** Why one agent asks to call another: the two agents' owners, org admins and its writer read it. */
+  "delegation-reason": { orgId: string; callerAgentId: string; calleeAgentId: string };
 }
 
 export type TextTarget = { kind: TextKind; slot: string; owner: { org: string; user: string; agent?: string } };
@@ -1265,6 +1356,11 @@ const SLOTS: { [K in TextKind]: (r: TextRows[K]) => [parts: string[], user: stri
   "schedule-context": (r) => [["scheduled_jobs", r.jobId, "context"], r.userId],
   "schedule-label": (r) => [["scheduled_jobs", r.jobId, "label"], r.userId],
   "rating-comment": (r) => [["agents", r.agentId, "rating", r.userId, r.runId], TEXT_AGENT, r.agentId],
+  "agent-setting": (r) => [["agents", r.agentId, "setting", r.key], TEXT_AGENT, r.agentId],
+  "design-system": (r) => [["design_systems", r.designSystemId, "design"], TEXT_ORG],
+  "design-tokens": (r) => [["design_systems", r.designSystemId, "tokens"], TEXT_ORG],
+  "connector-note": (r) => [["custom_connectors", r.serverId, "note"], TEXT_ORG],
+  "delegation-reason": (r) => [["agent_delegation_grants", r.callerAgentId, r.calleeAgentId, "reason"], TEXT_ORG],
 };
 
 /**
@@ -1316,10 +1412,20 @@ export interface ToolApproval {
   conversation?: string | undefined;
   agent?: string | undefined;
   subagent?: string | undefined;
+  /** The conversation the call was made in, when `params` hold sealed texts. */
+  madeIn?: HeldOwner | undefined;
 }
 
-/** What a put carries: a browser's box, server plaintext with its reason, or anchored edits the approver signed. */
-export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason; approval?: ToolApproval | undefined } | { edits: TextEdit[]; deviceSignature: string };
+/** A drafted agent's sealed prompt, as the call that drafted it holds it. */
+export interface DraftCall {
+  tool: "create-agent" | "propose-agent";
+  systemPrompt: string;
+  /** The conversation it was drafted in. */
+  owner: HeldOwner | undefined;
+}
+
+/** What a put carries: a browser's box, server plaintext with its reason, anchored edits the approver signed, or a draft's prompt as the model wrote it. */
+export type TextSource = { call: DraftCall } | { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason; approval?: ToolApproval | undefined } | { edits: TextEdit[]; deviceSignature: string };
 
 export interface PutTextInput {
   target: TextTarget;
@@ -1347,10 +1453,21 @@ const PutTextResult = z.object({
 });
 export type PutTextResult = z.infer<typeof PutTextResult>;
 
+/** `source` as the data plane takes it: what was written in a conversation comes with that conversation's token. */
+function textSourceBody(source: TextSource): Record<string, unknown> {
+  if ("call" in source) {
+    const { owner, ...call } = source.call;
+    return { call: { ...call, conversationToken: conversationToken(owner) } };
+  }
+  if (!("approval" in source) || !source.approval) return source;
+  const { madeIn, ...approval } = source.approval;
+  return { ...source, approval: { ...approval, ...(madeIn ? { conversationToken: conversationToken(madeIn) } : {}) } };
+}
+
 /** A new version of a text, or a slot's first (POST /v1/texts/put). */
 export async function putText(actor: TextActor, input: PutTextInput): Promise<PutTextResult> {
   const { target, id, source, base, activate, status, ifChanged } = input;
-  const body = { target, id, ...source, base, activate, status, ifChanged: ifChanged || undefined };
+  const body = { target, id, ...textSourceBody(source), base, activate, status, ifChanged: ifChanged || undefined };
   return call("/v1/texts/put", body, PutTextResult, textScope(actor, "edits" in source || ifChanged ? ["encrypt", "decrypt"] : ["encrypt"]));
 }
 
@@ -1415,20 +1532,31 @@ export function isPersonsText(err: unknown): boolean {
   return err instanceof DataPlaneError && (err.reason === "text-needs-signature" || err.reason === "if-changed-not-allowed");
 }
 
+/** Texts as their editor's browser saw them, and its signature over deleting exactly these (op text-delete). */
+export const SignedDelete = z.object({
+  texts: z.array(z.object({ id: z.string().refine(isTextId), kind: z.string().max(64), slot: z.string().max(512), version: z.number().int().min(1).optional() }).strict()).min(1).max(1000),
+  deviceSignature: DeviceSignature,
+}).strict();
+export type SignedDelete = z.infer<typeof SignedDelete>;
+
 /**
  * Every version of these texts, of those the actor may write (their rows are going). One a person
- * signed goes only with `deviceSignature`, its editor's over exactly `ids` (op text-delete).
+ * signed goes only as `signed` names it: that kind and slot, and still at that version.
  */
-export async function deleteTexts(actor: TextActor, ids: string[], deviceSignature?: string): Promise<number> {
+export async function deleteTexts(actor: TextActor, ids: string[], signed?: SignedDelete): Promise<number> {
   if (!ids.length) return 0;
-  const { deleted } = await call("/v1/texts/delete", { ids, deviceSignature }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
+  const remove = async (body: SignedDelete | { ids: string[] }) => (await call("/v1/texts/delete", body, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]))).deleted;
+  // Never more than the row dropped: a signature that names another text isn't used.
+  const use = signed?.texts.every((t) => ids.includes(t.id)) ? signed : undefined;
+  const others = ids.filter((id) => !use?.texts.some((t) => t.id === id));
+  const deleted = (use ? await remove(use) : 0) + (others.length ? await remove({ ids: others }) : 0);
   if (deleted < new Set(ids).size) log.warn(`[texts] ${deleted} of ${ids.length} deleted; the others are gone already or not ${actor.userId}'s to delete`);
   return deleted;
 }
 
 /** The texts cleared or deleted columns named go with them (a slot keeps one text: a save after a clear would continue it). */
-export async function deleteNamedTexts(actor: TextActor, columns: unknown[]): Promise<void> {
-  await deleteTexts(actor, columns.flatMap((c) => parseTextMarker(c)?.id ?? []));
+export async function deleteNamedTexts(actor: TextActor, columns: unknown[], signed?: SignedDelete): Promise<void> {
+  await deleteTexts(actor, columns.flatMap((c) => parseTextMarker(c)?.id ?? []), signed);
 }
 
 export type TextImportItem = { target: TextTarget; versions: Array<{ version: number; text: string; createdAt?: string | undefined }>; active: number };
@@ -1477,11 +1605,13 @@ function legacyOf(value: unknown, json = false): { ref: TextRef | undefined } | 
 
 type ColumnKind =
   | "subagent-prompt" | "subagent-samples" | "subagent-eval" | "skill-body" | "skill-file" | "user-instructions" | "project-instructions" | "memory-file"
-  | "request-note" | "schedule-task" | "schedule-context" | "schedule-label" | "rating-comment";
+  | "request-note" | "schedule-task" | "schedule-context" | "schedule-label" | "rating-comment"
+  | "design-system" | "design-tokens" | "connector-note" | "delegation-reason";
 type Column<K extends ColumnKind> = { model: string; column: string; json?: true; where: (r: TextRows[K]) => Record<string, unknown> };
 const subagentRow = (r: { orgId: string; subagentId: string }) => ({ id: r.subagentId, orgId: r.orgId });
 const jobRow = (r: { orgId: string; jobId: string }) => ({ id: r.jobId, orgId: r.orgId });
-const COLUMNS: { [K in ColumnKind]: Column<K> } = {
+const designRow = (r: { orgId: string; designSystemId: string }) => ({ id: r.designSystemId, orgId: r.orgId });
+export const COLUMNS: { [K in ColumnKind]: Column<K> } = {
   "subagent-prompt": { model: "subagentDefinition", column: "systemPrompt", where: subagentRow },
   "subagent-samples": { model: "subagentDefinition", column: "samples", json: true, where: subagentRow },
   "subagent-eval": { model: "subagentDefinition", column: "evalReport", json: true, where: subagentRow },
@@ -1495,13 +1625,17 @@ const COLUMNS: { [K in ColumnKind]: Column<K> } = {
   "schedule-context": { model: "scheduledJob", column: "context", where: jobRow },
   "schedule-label": { model: "scheduledJob", column: "label", where: jobRow },
   "rating-comment": { model: "agentRun", column: "ratingComment", where: (r) => ({ id: r.runId, orgId: r.orgId }) },
+  "design-system": { model: "designSystem", column: "designMd", where: designRow },
+  "design-tokens": { model: "designSystem", column: "tokensCss", where: designRow },
+  "connector-note": { model: "customConnector", column: "reviewNote", where: (r) => ({ mcpServerId: r.serverId, orgId: r.orgId }) },
+  "delegation-reason": { model: "agentDelegationGrant", column: "requestReason", where: (r) => r },
 };
 type Delegate = { findFirst(a: object): Promise<Record<string, unknown> | null>; updateMany(a: object): Promise<{ count: number }> };
 const delegate = (db: unknown, model: string) => (db as Record<string, Delegate>)[model]!;
 
-async function loadColumn<K extends ColumnKind>(kind: K, row: TextRows[K]): Promise<Loaded> {
+export async function loadColumn<K extends ColumnKind>(kind: K, row: TextRows[K]): Promise<Loaded> {
   const c: Column<K> = COLUMNS[kind];
-  const found = await delegate(prisma, c.model).findFirst({ where: c.where(row), select: { id: true, [c.column]: true } });
+  const found = await delegate(prisma, c.model).findFirst({ where: c.where(row), select: { [c.column]: true } });
   const value = found?.[c.column];
   const legacy = legacyOf(value, c.json);
   if ("ref" in legacy) return legacy;
@@ -1509,7 +1643,7 @@ async function loadColumn<K extends ColumnKind>(kind: K, row: TextRows[K]): Prom
     items: [{ target: textTarget(kind, row), versions: [{ version: 1, text: legacy.text }], active: 1 }],
     want: 0,
     store: async (tx, [id]) =>
-      cas(await delegate(tx, c.model).updateMany({ where: { id: found!["id"], [c.column]: c.json ? { equals: value } : value }, data: { [c.column]: textMarker(id!) } })),
+      cas(await delegate(tx, c.model).updateMany({ where: { ...c.where(row), [c.column]: c.json ? { equals: value } : value }, data: { [c.column]: textMarker(id!) } })),
   };
 }
 
@@ -1626,10 +1760,18 @@ async function loadDraft(row: TextRows["draft"]): Promise<Loaded> {
   };
 }
 
+/** The marker an agent's config holds at `key`: a config never holds one of its texts in plain. */
+async function loadSetting(row: TextRows["agent-setting"]): Promise<Loaded> {
+  const agent = await prisma.agent.findFirst({ where: { id: row.agentId, orgId: row.orgId }, select: { config: true } });
+  const text = configTexts(agent?.config).find((t) => t.key === row.key);
+  return { ref: parseTextMarker(text?.holder[text.field]) };
+}
+
 async function loadLegacy(kind: TextKind, row: TextRows[TextKind]): Promise<Loaded> {
   if (kind === "draft") return loadDraft(row as TextRows["draft"]);
   if (kind === "agent-prompt") return loadAgentPrompt(row as TextRows["agent-prompt"], undefined);
   if (kind === "prompt-note") return loadAgentPrompt(row as TextRows["prompt-note"], (row as TextRows["prompt-note"]).version);
+  if (kind === "agent-setting") return loadSetting(row as TextRows["agent-setting"]);
   if (kind === "loop-instruction" || kind === "loop-judge") return loadLoop(kind, row as TextRows["loop-judge"]);
   return loadColumn(kind, row as TextRows[ColumnKind]);
 }

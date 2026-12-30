@@ -4,6 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ANSWER_NOT_SEALED } from "xyne-claw-shared/text-refs";
 
 const m = vi.hoisted(() => ({
   redis: new Map<string, string>(),
@@ -122,6 +123,7 @@ vi.mock("../lib/queue-notice.js", async (importOriginal) => ({
   refreshQueueNotice: vi.fn(async () => undefined),
   queueNoticeTargetFor: vi.fn(async () => null),
 }));
+vi.mock("bullmq", async (importOriginal) => ({ ...(await importOriginal<object>()), Queue: class { async getJob() { return null; } async add() { return {}; } } }));
 vi.mock("../queue/run-recovery-worker.js", async (importOriginal) => ({ ...(await importOriginal<object>()), registerRunRecovery: vi.fn(async () => undefined) }));
 vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), hasPasskey: vi.fn(async () => true) }));
 vi.mock("../surfaces/spaces/post-message.js", async (importOriginal) => ({
@@ -413,6 +415,33 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: expect.stringContaining("no capacity") }) }]);
     expect(m.released).toBe(1);
+  });
+});
+
+describe("a mention's run that ends in an error", () => {
+  const end = async (error: string) => {
+    const ctx = { conversationId: THREAD, channelId: "chan", agentSlug: "helper", agentOrgId: "org-1", senderId: "user-b", responseMode: "conversation", task: "go", bot: { clawAgentId: "ag-1", workspaceId: "ws-1" } };
+    m.redis.set("sealed:session:s-1", signNote("sealed:session:s-1", ctx));
+    m.redis.set("sealed:run-recovery:s-1", signNote("sealed:run-recovery:s-1", {
+      rootSessionId: "s-1", activeSessionId: "s-1", status: "running", retriesUsed: 0, maxRetries: 3, timeoutMs: 60_000, retryBackoffMs: 1_000, lastHeartbeatAt: 0,
+      retryScheduled: false, lastError: null, dispatchPayload: {}, sessionContext: ctx, sessionHistory: ["s-1"],
+    }));
+    const payload = { sessionId: "s-1", status: "failed", error } as Parameters<typeof handleRunResult>[0];
+    await handleRunResult(payload, payload);
+    return { posts: m.posted.map((p) => p.markdownText), recovery: read("sealed:run-recovery:s-1") as Record<string, unknown> };
+  };
+
+  it("says once that its answer could not be sent, and isn't started again", async () => {
+    const { posts, recovery } = await end(ANSWER_NOT_SEALED);
+    expect(posts).toEqual([ANSWER_NOT_SEALED]);
+    expect(recovery).toMatchObject({ status: "exhausted", retryScheduled: false });
+    expect(m.dispatched).toEqual([]);
+  });
+
+  it("is started again for another error, with nothing said yet", async () => {
+    const { posts, recovery } = await end("provider broke");
+    expect(posts).toEqual([]);
+    expect(recovery).toMatchObject({ status: "running", retryScheduled: true });
   });
 });
 

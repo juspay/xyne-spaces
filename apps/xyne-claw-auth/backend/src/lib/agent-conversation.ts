@@ -20,6 +20,7 @@ import { runAs } from "../acl/principal.js";
 import { agentPrincipal } from "../acl/identity.js";
 import { AGENT_RUN_USER, agentConversationId } from "./agent-owned-run.js";
 import { resolveAgentProviderConfigs } from "./agent-provider-config.js";
+import { widgetErrorContent } from "./chat-run-record.js";
 import { consumeAlreadyOpenStream } from "./consume-claw-stream.js";
 import { PLATFORM_TEXT } from "./transit.js";
 import { revealForDelivery, storedAnswer } from "./reveal-answer.js";
@@ -317,7 +318,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
       res.end();
       // Nothing else finalizes an SSE run: close it as services/dailyBrief.ts does.
       const answer = await chatMessageRepository
-        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "assistant", content: text ?? (error ? PLATFORM_TEXT.runFailed : ""), status: done.status, orgId: agent.orgId, parentId: userMessage?.id ?? null })
+        .create({ conversationId, agentSlug: agent.slug, userId: AGENT_RUN_USER, role: "assistant", content: text ?? (error ? widgetErrorContent(error, PLATFORM_TEXT.runFailed) : ""), status: done.status, orgId: agent.orgId, parentId: userMessage?.id ?? null })
         .catch(() => null);
       await agentRunRepository
         .finalize(sessionId, {

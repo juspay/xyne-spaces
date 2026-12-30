@@ -16,8 +16,9 @@
  * with `iv || ct || tag`. Anything not encrypted passes through unchanged.
  */
 import { sanitizeCitations } from "../src/citation-sanitizer";
-import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, fillTextMarkers } from "../src/text-refs";
-import { clawOrg, forgetClawOrg, openSignature, textOpenSignature } from "./device";
+import { collectRefMarkers, collectTextMarkers, fillRefMarkers, fillSealedJson, TWIN_TEXTS_CONVERSATION } from "../src/text-refs";
+import { textPlaces, type StoredTexts } from "../src/stored-texts";
+import { AskIntake, askSignature, clawOrg, forgetClawOrg, openSignature, sealAsk, textOpenSignature, type AskTask } from "./device";
 import { z } from "zod";
 import { b64url, BytesSchema, CryptoKeySchema, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { aesOpen, openingKey } from "./sealed-box";
@@ -161,8 +162,9 @@ export class TransitReader {
   /**
    * `value` with its markers opened (conversation `convId`), and each `{ sealedJson: "⟦ref⟧" }`
    * replaced by its opened JSON; a marker that can't be opened stays, plain text passes through.
+   * `card`: they are an approval card's, which may be posted in another conversation than `convId`.
    */
-  async openMarkers<T>(convId: string, value: T, again = true): Promise<T> {
+  async openMarkers<T>(convId: string, value: T, again = true, card = false): Promise<T> {
     const ids = collectRefMarkers(value);
     const key = ids.length > 0 ? await browserKey() : null;
     if (!key) return value;
@@ -173,7 +175,7 @@ export class TransitReader {
       const out = await fetchData(
         `${this.baseUrl}/${encodeURIComponent(convId)}/open`,
         Opened,
-        { refs, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature },
+        { refs, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature, ...(card ? { card } : {}) },
         this.headers,
       );
       await unlockTexts(key, out, texts);
@@ -181,9 +183,16 @@ export class TransitReader {
     const opened = fillRefMarkers(fillSealedJson(value, texts), texts) as T;
     // An opened sealed JSON (a card's citations) can hold markers of its own: one more pass for those.
     const asked = new Set(ids);
-    return again && collectRefMarkers(opened).some((id) => !asked.has(id)) ? this.openMarkers(convId, opened, false) : opened;
+    return again && collectRefMarkers(opened).some((id) => !asked.has(id)) ? this.openMarkers(convId, opened, false, card) : opened;
   }
 }
+
+/**
+ * The signed-in person's Digital Twin rows (proposed memories, pipeline events) opened for this
+ * browser, through `{apiBase}/digital-twin`; as they came when it can't open them.
+ */
+export const openTwinTexts = <T>(apiBase: string, value: T, headers: Record<string, string> = {}): Promise<T> =>
+  new TransitReader(`${apiBase}/digital-twin`, headers).openMarkers(TWIN_TEXTS_CONVERSATION, value).catch(() => value);
 
 /** A chat list's row, as claw-auth lists it: its title is text or one marker (the made title, else the first message). */
 export interface ListedChat {
@@ -303,10 +312,49 @@ export async function openTexts(baseUrl: string, headers: Record<string, string>
   return texts;
 }
 
-/** `value` with its `⟦text⟧` markers opened (openTexts); a marker that can't be opened stays. */
-export async function openTextMarkers<T>(baseUrl: string, headers: Record<string, string>, value: T): Promise<T> {
-  const ids = collectTextMarkers(value);
-  return ids.length > 0 ? fillTextMarkers(value, await openTexts(baseUrl, headers, ids)) : value;
+/**
+ * `value`, a reply holding `kind`, with its stored texts opened (openTexts) in the fields that hold
+ * them (src/stored-texts.ts). A marker that can't be opened stays, and so does one in any other field.
+ */
+export async function openTextMarkers<T>(baseUrl: string, headers: Record<string, string>, value: T, kind: StoredTexts): Promise<T> {
+  if (textPlaces(value, kind).length === 0) return value;
+  const out = structuredClone(value);
+  const places = textPlaces(out, kind);
+  const keys = places.map(({ marker }) => collectTextMarkers(marker)[0]!);
+  const texts = await openTexts(baseUrl, headers, keys);
+  places.forEach(({ set }, i) => {
+    const text = texts.get(keys[i]!);
+    if (text !== undefined) set(text);
+  });
+  return out;
+}
+
+/**
+ * One small model task (`AskTask`): its fields sealed here for the data plane and signed by this
+ * device, relayed by claw-auth, and the result opened with this browser's key. `api` calls
+ * claw-auth's routes under /ask and gives their `data`, or throws the app's own error; `signed`
+ * runs the signature, approving this browser first where the app does that.
+ */
+export async function askClaw(ask: {
+  task: AskTask;
+  input: Record<string, unknown>;
+  api: (path: string, body?: Record<string, unknown>) => Promise<unknown>;
+  signed: (sign: () => Promise<string>) => Promise<string>;
+}): Promise<unknown> {
+  const { task, api } = ask;
+  const key = await browserKey();
+  if (!key) throw new Error("This browser can't encrypt what you send. Use Chrome, Safari or Edge.");
+  const transitKey = publicKey(key);
+  const intake = AskIntake.parse(await api("/ask/intake"));
+  const { box: input, hash } = await sealAsk(intake, task, ask.input);
+  const deviceSignature = await ask.signed(() => askSignature({ task, org: intake.org, input: hash, intakeKey: intake.publicKey, transitKey }));
+  const answer = Opened.parse(await api("/ask", { task, input, key: { id: key.id, publicKey: b64url(key.point) }, deviceSignature }));
+  // Read under this ask's own hash: the AAD binds the box to it, so another ask's answer doesn't open.
+  const result = new Map<string, string>();
+  await unlockTexts(key, answer, result);
+  const json = result.get(`ask/${hash}`);
+  if (json === undefined) throw new Error("The answer is not for this request.");
+  return JSON.parse(json) as unknown;
 }
 
 /** The run's citation check, as the runtime does it on plain text. */

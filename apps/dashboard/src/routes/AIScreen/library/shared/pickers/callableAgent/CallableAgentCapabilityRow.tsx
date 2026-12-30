@@ -5,6 +5,7 @@ import { CapabilitySection, type CapabilityItem } from '../CapabilitySection';
 import { useCallableAgents } from './useCallableAgents';
 
 interface CallableAgentCapabilityRowProps {
+  agentId: string;
   agentSlug: string;
   agentOwnerUserId: string | null;
   selected: string[];
@@ -14,6 +15,7 @@ interface CallableAgentCapabilityRowProps {
 }
 
 export function CallableAgentCapabilityRow({
+  agentId,
   agentSlug,
   agentOwnerUserId,
   selected,
@@ -24,6 +26,7 @@ export function CallableAgentCapabilityRow({
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseSlug, setBrowseSlug] = useState<string | null>(null);
   const callable = useCallableAgents({
+    agentId,
     agentSlug,
     agentOwnerUserId,
     selected,

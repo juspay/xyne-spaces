@@ -1,7 +1,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
-import { TextInput, textSource } from "./texts.js";
+import { DataPlaneError, SignedDelete, TEXT_AGENT, activateText, copyStoredText, deviceCall, ensureText, storeText, type ConnectionActor, type TextSource } from "../lib/data-plane.js";
+import { SealedTextInput, TextInput, textSource } from "./texts.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
 import { mayPruneCatalog } from "../lib/catalog-prune.js";
@@ -27,6 +27,8 @@ import { parseToolsConfig, getSubagentDefinition, buildCloneApprovalFlow, isAgen
 import { draftSpecFromCreateAgentParams, createAgentQueueError, createAgentNotGranted } from "../lib/agent-draft-card.js";
 import { isBuiltInAgent } from "../lib/built-in-agents.js";
 import { builtInAgentConfig } from "../lib/provision-org-agents.js";
+import { parseTextMarker } from "xyne-claw-shared/text-refs";
+import { assertRevision, configChanged, editAgentConfig, sameSettings } from "../lib/agent-config.js";
 import { createAgentDraftRequest } from "../lib/agent-card-render.js";
 import { spacesAppFetch, spacesBot } from "../surfaces/spaces/client.js";
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
@@ -57,10 +59,10 @@ import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/p
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
-import { buildAvailableToolsCatalog } from "./tools.js";
-import { validateAgentModelConfig } from "../lib/agent-config-validation.js";
+import { deleteRemovedTexts, planConfigTexts, storeConfigTexts } from "../lib/agent-config-texts.js";
+import { validateAgentConfig, validateChainConfig, withRevision } from "../lib/agent-config-validation.js";
 import { resolveProactivityConfig, validateProactivityConfig } from "../agent-proactivity/config.js";
-import { refreshRoutingCard } from "../agent-proactivity/card.js";
+import { refreshRoutingCard, withStoredCard } from "../agent-proactivity/card.js";
 import { removeAgentFromIndex, syncAgentToIndexBestEffort } from "../services/agent-index/index.js";
 import { auditModelSettingsChange } from "../lib/model-settings-audit.js";
 import { validateKbGrants } from "../lib/spaces-kb.js";
@@ -68,7 +70,7 @@ import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders, errorMiddleware, refusalStatus } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, errorMiddleware, refusalStatus } from "../lib/http.js";
 import { withRetry } from "../retry.js";
 import { agentRunDetail, agentRunHealth, closeLostRuns } from "../lib/agent-run-health.js";
 import { guard, type Check } from "../acl/guard.js";
@@ -124,6 +126,9 @@ function skillsForViewer(req: Request, skills: { skill: AttachedSkill }[]) {
  * the server; the owner relation is trimmed to non-sensitive identity fields.
  * Returns whether each secret is set so the UI can still show "(configured)".
  */
+/** What a save answers when its settings are saved and a text of it is not. */
+const TEXTS_NOT_SAVED = "Your settings are saved, but some texts aren't. Save again.";
+
 function sanitizeAgent<T extends Record<string, unknown>>(agent: T): T {
   if (!agent || typeof agent !== "object") return agent;
   const owner = agent["owner"] as { id?: string; name?: string; email?: string } | null | undefined;
@@ -236,122 +241,15 @@ function logAgentConfigWriteDiff(agentSlug: string, userId: string | undefined, 
   log.info(`[agents] config.tools changed agent=${agentSlug} by=${userId ?? "unknown"} added=[${added.join(",")}] removed=[${removed.join(",")}]`);
 }
 
-// ── Generate prompt (proxy to xyne-claw) ─────────────────────────────
+/** Reads a config's text field (lib/agent-config-texts.ts) from this request. */
+const configTextSource = (req: Request) => (value: unknown) => {
+  const input = TextInput.safeParse(value);
+  if (!input.success) throw badRequest("A text in config must be text or a sealed text");
+  return textSource(req, input.data);
+};
 
-router.post("/generate-prompt", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
-  try {
-    const clawUrl = `${CONFIG.xyneClawUrl}/generate-prompt`;
-    const clawRes = await internalFetch(clawUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
-        ...usageHeaders({ userId: getRequesterId(req) }),
-      },
-      body: JSON.stringify(req.body),
-      signal: AbortSignal.timeout(35_000),
-    });
-
-    const data = await clawRes.json();
-    res.status(clawRes.status).json(data);
-  } catch (err) {
-    log.error("[agents] generate-prompt proxy error:", err);
-    res.status(500).json({ success: false, error: "Failed to generate prompt" });
-  }
-});
-
-// ── Generate output format (proxy to xyne-claw) ──────────────────────
-// User describes the desired final-answer shape in plain text; xyne-claw
-// generates the structured-output JSON Schema + markdown template pair.
-
-router.post("/generate-output-format", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
-  try {
-    const clawUrl = `${CONFIG.xyneClawUrl}/generate-output-format`;
-    const clawRes = await internalFetch(clawUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
-        ...usageHeaders({ userId: getRequesterId(req) }),
-      },
-      body: JSON.stringify(req.body),
-      signal: AbortSignal.timeout(60_000),
-    });
-
-    const data = await clawRes.json();
-    res.status(clawRes.status).json(data);
-  } catch (err) {
-    log.error("[agents] generate-output-format proxy error:", err);
-    res.status(500).json({ success: false, error: "Failed to generate output format" });
-  }
-});
-
-// ── Suggest tools (proxy to xyne-claw, with catalog from this DB) ────
-//
-// Frontend sends { systemPrompt | description }. We attach a compressed
-// catalog so xyne-claw doesn't need DB access, then forward to its
-// /suggest-tools route which does the LLM call. The response is a
-// proposal; the UI renders it as a diff for the user to accept.
-
-router.post("/suggest-tools", guard({ who: ["user"], check: member }), async (req: Request, res: Response) => {
-  try {
-    const { systemPrompt, description } = req.body as {
-      systemPrompt?: string;
-      description?: string;
-    };
-    const intent = (systemPrompt && systemPrompt.trim()) || (description && description.trim());
-    if (!intent) {
-      res.status(400).json({ success: false, error: "systemPrompt or description is required" });
-      return;
-    }
-
-    const requesterId = getRequesterId(req);
-    const orgId = getOrgId(req)
-      ?? (requesterId
-        ? (await prisma.user.findUnique({ where: { id: requesterId }, select: { orgId: true } }))?.orgId
-        : undefined);
-    if (!orgId) {
-      log.error(`[agents/suggest-tools] orgId is required; refusing global tools catalog userId=${requesterId ?? "none"}`);
-      res.status(400).json({ success: false, error: "orgId is required" });
-      return;
-    }
-
-    const full = await buildAvailableToolsCatalog(orgId);
-    // Compress: drop fields the LLM doesn't need (mcpServers, customGroups,
-    // serverTools, writeTools — all derivable from `integrations`).
-    const catalog = {
-      subagents: full.subagents.map((s) => ({ name: s.name, description: s.description })),
-      integrations: full.integrations.map((i) => ({
-        slug: i.slug,
-        label: i.label,
-        readTools: i.readTools.map((t) => ({
-          name: t.name, description: t.description, riskLevel: t.riskLevel,
-        })),
-        writeTools: i.writeTools.map((t) => ({
-          name: t.name, description: t.description, riskLevel: t.riskLevel,
-        })),
-      })),
-    };
-
-    const clawUrl = `${CONFIG.xyneClawUrl}/suggest-tools`;
-    const clawRes = await internalFetch(clawUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", clawUrl),
-        ...usageHeaders({ userId: getRequesterId(req) }),
-      },
-      body: JSON.stringify({ intent, catalog }),
-      signal: AbortSignal.timeout(50_000),
-    });
-
-    const data = await clawRes.json();
-    res.status(clawRes.status).json(data);
-  } catch (err) {
-    log.error("[agents] suggest-tools proxy error:", err);
-    res.status(500).json({ success: false, error: "Failed to suggest tools" });
-  }
-});
+/** The config texts a save removes, as the person's browser signed them, when it sent that. */
+const signedDeleteOf = (value: unknown) => SignedDelete.safeParse(value).data;
 
 // ── Name availability check ──────────────────────────────────────────
 
@@ -552,6 +450,15 @@ router.get("/draft-requests", guard({ who: ["user"], check: member }), asyncHand
   );
 }));
 
+/** The prompt of one of the caller's own drafts, as its text marker (the draft card holds none). */
+router.get("/draft-requests/:requestId/prompt", guard({ who: ["user"], params: { requestId: ownRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
+  const request = await agentRequestRepository.findById(req.params.requestId);
+  const { draftPromptOf } = await import("../lib/agent-card.js");
+  const systemPrompt = request ? await draftPromptOf(request) : null;
+  if (!systemPrompt) throw notFound("Draft not found");
+  ok(res, { systemPrompt });
+}));
+
 /** Approve or reject one of the caller's own drafts. Approval MATERIALIZES the
  *  agent through the exact resolver the Spaces draft card uses, so the
  *  self-approval boundary ("only the requester can decide") and every capability
@@ -666,7 +573,8 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
   }
   const promptSource = textSource(req, promptInput.data);
 
-  const configCheck = validateAgentModelConfig(config);
+  const configPlan = planConfigTexts(null, withRevision(normalizedConfig), configTextSource(req));
+  const configCheck = validateAgentConfig(configPlan.config);
   if (!configCheck.ok) {
     throw badRequest(configCheck.error);
   }
@@ -727,7 +635,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     scope: effectiveScope,
     color: color ?? "#6366f1",
     modelId: modelId ?? "",
-    config: (normalizedConfig ?? {}) as Prisma.InputJsonValue,
+    config: configPlan.config as Prisma.InputJsonValue,
     kbScope: effectiveKbScope,
     org: { connect: { id: createOrgId } },
   };
@@ -746,6 +654,10 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
 
   // The prompt is the agent's first text: version 1 at the data plane. A failed put leaves no agent.
   try {
+    if (configPlan.puts.length > 0) {
+      await storeConfigTexts({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, agent, configPlan);
+      agent = await agentRepository.update(agent.slug, createOrgId, { config: withRevision(configPlan.config) as Prisma.InputJsonValue });
+    }
     const put = await storeText({ orgId: createOrgId, userId: requesterId ?? TEXT_AGENT }, "agent-prompt", { orgId: createOrgId, agentId: agent.id }, promptSource.source);
     await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: requesterId ?? null });
     agent = { ...agent, systemPrompt: put.marker };
@@ -806,24 +718,17 @@ router.patch("/:slug/design-system", guard({ who: ["user"], params: { slug: edit
     throw forbidden("Only the agent owner, contributors, or admins can edit its design system");
   }
 
-  // Two shapes share this route: `designSystem` is the pre-migration free text,
-  // `designSystemId` points at a DesignSystem row. A body carrying only the
-  // former behaves exactly as it did before.
-  const body = (req.body ?? {}) as { designSystem?: unknown; designSystemId?: unknown };
+  // Two shapes share this route: `designSystem` is the agent's own text (a TextInput, or null to
+  // clear it), `designSystemId` points at a DesignSystem row.
+  const body = (req.body ?? {}) as { designSystem?: unknown; designSystemId?: unknown; textDelete?: unknown };
   const hasText = "designSystem" in body;
   const hasId = "designSystemId" in body;
   if (!hasText && !hasId) {
     throw badRequest("designSystem or designSystemId is required");
   }
 
-  const supplied = body.designSystem;
-  if (hasText && supplied !== null && typeof supplied !== "string") {
-    throw badRequest("designSystem must be a string or null");
-  }
-  const designSystem = typeof supplied === "string" ? supplied.trim() : "";
-  if (designSystem.length > 32_000) {
-    throw badRequest("designSystem must be at most 32,000 characters");
-  }
+  const supplied = typeof body.designSystem === "string" ? body.designSystem.trim() : body.designSystem;
+  const textPlan = hasText ? planConfigTexts({ designSystem: asRecord(existing.config)?.["designSystem"] }, { designSystem: supplied }, configTextSource(req)) : undefined;
 
   const suppliedId = body.designSystemId;
   if (hasId && suppliedId !== null && typeof suppliedId !== "string") {
@@ -834,16 +739,11 @@ router.patch("/:slug/design-system", guard({ who: ["user"], params: { slug: edit
     throw notFound("Design system not found");
   }
 
-  // Optimistic retry prevents this narrow edit from replacing a concurrent
-  // provider/tools/sandbox config write with a stale snapshot.
-  let updated = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const fresh = await agentRepository.findById(existing.id);
-    if (!fresh) {
-      throw notFound("Agent not found");
-    }
-    const nextConfig = { ...(asRecord(fresh.config) ?? {}) };
+  // This narrow edit keeps every other setting as it is stored when it is written.
+  const edited = (stored: Record<string, unknown>): Record<string, unknown> => {
+    const nextConfig = { ...stored };
     if (hasText) {
+      const designSystem = textPlan?.config["designSystem"];
       if (designSystem) nextConfig["designSystem"] = designSystem;
       else delete nextConfig["designSystem"];
     }
@@ -852,24 +752,21 @@ router.patch("/:slug/design-system", guard({ who: ["user"], params: { slug: edit
       else delete nextConfig["designSystemId"];
     }
 
-    const configCheck = validateAgentModelConfig(nextConfig);
+    const configCheck = validateAgentConfig(nextConfig);
     if (!configCheck.ok) {
       throw badRequest(configCheck.error);
     }
-    const result = await prisma.agent.updateMany({
-      where: { id: fresh.id, updatedAt: fresh.updatedAt },
-      data: { config: nextConfig as Prisma.InputJsonValue },
-    });
-    if (result.count === 1) {
-      logAgentConfigWriteDiff(fresh.slug, requesterId, fresh.config, nextConfig);
-      updated = await agentRepository.findById(fresh.id);
-      break;
-    }
-  }
+    return nextConfig;
+  };
+  // What can be refused is, before the text is stored.
+  edited(asRecord(existing.config) ?? {});
 
-  if (!updated) {
-    throw conflict("Agent settings changed while saving; please retry");
-  }
+  const actor = { orgId: existing.orgId, userId: requesterId };
+  if (textPlan) await storeConfigTexts(actor, existing, textPlan);
+  await editAgentConfig(existing.id, edited);
+  const updated = await agentRepository.findById(existing.id);
+  if (!updated) throw notFound("Agent not found");
+  if (textPlan) await deleteRemovedTexts(actor, textPlan, signedDeleteOf(body.textDelete));
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "AGENT_UPDATED",
@@ -919,7 +816,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
     }
 
-    const { slug: nextSlug, name, description, systemPrompt, promptNote, enabled, color, modelId, config, skills, knowledgeBase, kbScope, delegationTier } = req.body as {
+    const { slug: nextSlug, name, description, systemPrompt, promptNote, enabled, color, modelId, config, skills, knowledgeBase, kbScope, delegationTier, textDelete } = req.body as {
       slug?: string;
       name?: string;
       description?: string;
@@ -933,6 +830,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>;
       kbScope?: string;
       delegationTier?: string;
+      textDelete?: unknown; // SignedDelete: the config texts this save removes
     };
 
     // Full-replace: the config the frontend sends is already the complete
@@ -941,6 +839,10 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // existing.config: a merge makes key deletion (how the UI turns a setting
     // OFF) a silent no-op, so disabled toggles snap back on. Any future
     // partial-PUT caller must spread the full existing config first.
+    // Its texts are the exception (lib/agent-config-texts.ts): an unchanged one
+    // comes back as its marker, a changed one as a sealed box. So is a config
+    // made on an older one (lib/agent-config.ts): refused, here and at the write.
+    if (config !== undefined) assertRevision(config, existing.config);
 
     // Canonicalize the invocation-privacy block so a malformed/junk value can
     // never be stored (which could silently lock or unlock the agent). A junk
@@ -954,15 +856,16 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     // A built-in agent takes its model settings only; the rest is the code's (lib/built-in-agents.ts).
     if (isBuiltInAgent(existing.slug)) {
-      const saved = await prisma.agent.update({
-        where: { id: existing.id },
-        data: { ...(modelId !== undefined ? { modelId } : {}), ...(config ? { config: builtInAgentConfig(config) } : {}) },
-      });
-      ok(res, sanitizeAgent(saved as unknown as Record<string, unknown>));
+      const builtInCheck = validateAgentConfig(config);
+      if (!builtInCheck.ok) throw badRequest(builtInCheck.error);
+      const model = modelId !== undefined ? { modelId } : {};
+      const written = config && (await editAgentConfig(existing.id, (stored) => (assertRevision(config, stored), builtInAgentConfig(config)), model));
+      const saved = config ? await agentRepository.findById(existing.id) : await prisma.agent.update({ where: { id: existing.id }, data: model });
+      ok(res, sanitizeAgent({ ...saved, config: written ?? existing.config }));
       return;
     }
 
-    const data: Prisma.AgentUpdateInput = {};
+    const data: Prisma.AgentUpdateManyMutationInput = {};
 
     // Slug rename — owner/admin-only on the route ACL above. Validate
     // format, length, and uniqueness; reject collisions with a typed 409
@@ -1017,28 +920,19 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       }
       data.delegationTier = delegationTier;
     }
-    if (config !== undefined) {
-      const configCheck = validateAgentModelConfig(config as Record<string, unknown>);
+    const textActor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
+    const configPlan = config === undefined ? undefined : planConfigTexts(existing.config, config, configTextSource(req));
+    if (configPlan) {
+      const config = configPlan.config;
+      const configCheck = validateAgentConfig(config);
       if (!configCheck.ok) {
         res.status(400).json({ success: false, error: configCheck.error });
         return;
       }
-      const proactivityCheck = validateProactivityConfig(config as Record<string, unknown>);
+      const proactivityCheck = validateProactivityConfig(config);
       if (!proactivityCheck.ok) {
         res.status(400).json({ success: false, error: proactivityCheck.error });
         return;
-      }
-      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, existing.config, config);
-      data.config = config as Prisma.InputJsonValue;
-    }
-
-    // If skills provided, replace all attached skills with new set
-    if (skills !== undefined && Array.isArray(skills)) {
-      await agentRepository.deleteAllSkills(existing.id);
-      for (const skillId of skills) {
-        if (typeof skillId === "string") {
-          await agentRepository.upsertSkill(existing.id, skillId);
-        }
       }
     }
 
@@ -1061,41 +955,84 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     //     so this only happens if something talks to the API directly.
     //   • COLLECTIONS — replace ALL grants with the validated set when the
     //     UI sends `knowledgeBase[]` (mirrors skills' replace semantics).
-    let rejectedKb: Array<{ collectionId: string; fileId: string | null; reason: string }> = [];
-    if (effectiveKbScope === "COLLECTIONS" && knowledgeBase !== undefined && Array.isArray(knowledgeBase) && requesterId) {
-      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req));
-      rejectedKb = rejected;
-      await agentRepository.replaceCollections(existing.id, accepted);
-    }
+    const kb = effectiveKbScope === "COLLECTIONS" && knowledgeBase !== undefined && Array.isArray(knowledgeBase) && requesterId
+      ? await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req))
+      : undefined;
+    const rejectedKb = kb?.rejected ?? [];
 
-    // Prompt versioning: only when the prompt actually changed. Creates a new
-    // immutable version and makes it active (sets agent.systemPrompt +
-    // active pointers). Done before the generic update so the row the update
-    // returns reflects the new prompt.
-    // The text goes to the data plane (a legacy prompt is imported first); the version number is the plane's.
-    let promptChanged = false;
     const promptInput = systemPrompt === undefined ? undefined : TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
     if (promptInput && (!promptInput.success || promptInput.data === "")) {
       res.status(400).json({ success: false, error: "systemPrompt must be text or a sealed text" });
       return;
     }
     // A legacy client resends an unchanged legacy prompt with every save: no new version for it.
-    if (promptInput?.success && promptInput.data !== existing.systemPrompt) {
-      const actor = { orgId: existing.orgId, userId: requesterId ?? TEXT_AGENT };
-      const { source, base } = textSource(req, promptInput.data);
-      // The note's source is checked before the put: a refused note leaves the prompt as it was.
-      const noteInput = promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
-      const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
-      const put = await storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, source, { base });
-      promptChanged = put.changed;
-      if (put.changed) {
-        const note = noteSource ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource)).marker : null;
-        // The version is already active at the data plane: its row is written again on a lost connection.
-        await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note, createdByUserId: requesterId ?? null }), "prompt version row");
-      }
+    const prompt = promptInput?.success && promptInput.data !== existing.systemPrompt ? textSource(req, promptInput.data) : undefined;
+    // A box is sealed on the version its page loaded: one that names none was made when there was no prompt.
+    if (prompt && "box" in prompt.source && !prompt.base && parseTextMarker(existing.systemPrompt)) throw configChanged();
+    const noteInput = !prompt || promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
+    const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
+
+    // Everything claw-auth can refuse is refused by now. The row goes first: its write is where a save
+    // made on older settings is refused, and it has changed no text then. A new text is "" in it.
+    // A save that changes no setting (the page sends the whole config with a new name) leaves the revision.
+    const stored = asRecord(existing.config) ?? {};
+    let written: Record<string, unknown> | null = null;
+    if (configPlan && (configPlan.puts.length > 0 || !sameSettings(withStoredCard(configPlan.config, stored), stored))) {
+      written = await editAgentConfig(existing.id, (now) => (assertRevision(stored, now), withStoredCard(configPlan.config, now)), data);
+      if (!written) throw configChanged();
+      logAgentConfigWriteDiff(existing.slug, requesterId ?? undefined, stored, written);
+      await deleteRemovedTexts(textActor, configPlan, signedDeleteOf(textDelete));
+    } else {
+      await agentRepository.update(req.params.slug, existing.orgId, data as Prisma.AgentUpdateInput);
     }
 
-    const agent = await agentRepository.update(req.params.slug, existing.orgId, data);
+    // Then the texts. The settings stand when one can't be stored, and the reply says so.
+    let notStored: unknown;
+    const keep = (err: unknown): void => void (notStored ??= err);
+    if (configPlan && configPlan.puts.length > 0 && written) {
+      await storeConfigTexts(textActor, existing, configPlan).catch(keep);
+      // The markers of the new ones. The revision is new again: a page that opened the settings before
+      // their texts were stored is refused. A save made in between stands.
+      const before = written;
+      const named = await editAgentConfig(existing.id, (now) => (assertRevision(before, now), withStoredCard(configPlan.config, now))).catch(keep);
+      if (named) written = named;
+    }
+    // Prompt versioning: only when the prompt actually changed. Creates a new
+    // immutable version and makes it active (sets agent.systemPrompt +
+    // active pointers).
+    // The text goes to the data plane (a legacy prompt is imported first); the version number is the plane's.
+    // It goes last: a page can save again for as long as the prompt is the one it loaded.
+    let promptChanged = false;
+    if (prompt && !notStored) {
+      try {
+        const put = await storeText(textActor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, prompt.source, { base: prompt.base });
+        promptChanged = put.changed;
+        if (put.changed) {
+          const note = noteSource ? await storeText(textActor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource).catch(keep) : undefined;
+          // The version is already active at the data plane: its row is written without its note too, and again on a lost connection.
+          await withRetry(() => agentRepository.createAndActivatePromptVersion({ agentId: existing.id, put, note: note?.marker ?? null, createdByUserId: requesterId ?? null }), "prompt version row");
+        }
+      } catch (err) {
+        keep(err);
+      }
+    }
+    if (notStored) {
+      if (!written && !promptChanged && Object.keys(data).length === 0 && skills === undefined && !kb) throw notStored;
+      log.warn(`[agents] ${existing.slug} saved without some of its texts: ${errMsg(notStored)}`);
+    }
+
+    // If skills provided, replace all attached skills with new set
+    if (skills !== undefined && Array.isArray(skills)) {
+      await agentRepository.deleteAllSkills(existing.id);
+      for (const skillId of skills) {
+        if (typeof skillId === "string") {
+          await agentRepository.upsertSkill(existing.id, skillId);
+        }
+      }
+    }
+    if (kb) await agentRepository.replaceCollections(existing.id, kb.accepted);
+    const agent = await agentRepository.findByIdWithSkills(existing.id);
+    if (!agent) throw configChanged();
     if (nextKbScope !== null || knowledgeBase !== undefined) await shareGrantsWithBot(clawSessionToken(req), existing.id);
 
     // Refresh the routing index so discovery reflects this edit. Best-effort:
@@ -1160,10 +1097,12 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     res.json({
       success: true,
-      data: await agentForViewer(req, agent),
+      // The config this save wrote, or left: another one may be stored by now.
+      data: { ...(await agentForViewer(req, { ...agent, config: written ?? existing.config })), ...(notStored ? { textsNotSaved: TEXTS_NOT_SAVED } : {}) },
       ...(rejectedKb.length > 0 ? { rejectedKnowledgeBase: rejectedKb } : {}),
     });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] update error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -1253,7 +1192,7 @@ async function postDelegationDmWithCalleeIdentity(args: {
 
 async function notifyOwnerOfDelegationRequestInSpaces(args: {
   caller: { slug: string; name: string; ownerUserId: string | null };
-  requestReason?: string | null;
+  hasReason: boolean;
   callee: {
     id: string;
     slug: string;
@@ -1261,8 +1200,8 @@ async function notifyOwnerOfDelegationRequestInSpaces(args: {
     ownerUserId: string | null;
   };
 }): Promise<void> {
-  const { caller, callee, requestReason } = args;
-  const reasonLine = requestReason?.trim() ? `\n\nReason: ${requestReason.trim()}` : "";
+  const { caller, callee, hasReason } = args;
+  const reasonLine = hasReason ? "\n\nThey gave a reason: you can read it on the agent's page." : "";
   const owner = caller.ownerUserId ? await userRepository.findById(caller.ownerUserId).catch(() => null) : null;
   const ownerName = owner?.name ?? owner?.email ?? caller.ownerUserId ?? "unknown owner";
   const dashboardLink = `${CONFIG.spacesAppUrl.replace(/\/+$/, "")}/claw/v3/agents/${encodeURIComponent(callee.slug)}`;
@@ -1404,10 +1343,11 @@ router.post(
       const { calleeSlug, identityMode, requestReason } = (req.body ?? {}) as {
         calleeSlug?: string;
         identityMode?: string;
-        requestReason?: string;
+        requestReason?: unknown;
       };
       const calleeHandle = typeof calleeSlug === "string" ? calleeSlug.trim() : "";
-      const reason = typeof requestReason === "string" ? requestReason.trim() : "";
+      const reason = requestReason ? SealedTextInput.safeParse(requestReason) : undefined;
+      if (reason && !reason.success) throw badRequest("Seal this reason in the browser", "seal-in-browser");
       if (!calleeHandle) {
         res.status(400).json({ success: false, error: "calleeSlug is required" });
         return;
@@ -1452,12 +1392,8 @@ router.post(
       // grants created by org admins.
       const requester = principalOf(req);
       const autoApprove = isSelf(requester, caller.ownerUserId) && isSelf(requester, callee.ownerUserId);
-      if (!autoApprove && reason.length < 3) {
+      if (!autoApprove && !reason) {
         res.status(400).json({ success: false, error: "requestReason is required when delegating to an agent owned by someone else" });
-        return;
-      }
-      if (reason.length > 1000) {
-        res.status(400).json({ success: false, error: "requestReason must be 1000 characters or less" });
         return;
       }
       const existingGrant = await prisma.agentDelegationGrant.findUnique({
@@ -1479,6 +1415,10 @@ router.post(
         : status === "approved"
           ? existingGrant?.approvedAt ?? null
           : null;
+      const from = reason && textSource(req, reason.data);
+      const put = from && await storeText({ orgId: caller.orgId, userId: requesterId! }, "delegation-reason", { orgId: caller.orgId, callerAgentId: caller.id, calleeAgentId: callee.id }, from.source, { base: from.base }).catch((err: unknown) => {
+        throw err instanceof DataPlaneError && err.status === 413 ? badRequest("requestReason must be 1000 characters or less", "text-too-long") : err;
+      });
       const grant = await prisma.agentDelegationGrant.upsert({
         where: {
           callerAgentId_calleeAgentId: {
@@ -1496,7 +1436,7 @@ router.post(
           approvedByUserId,
           approvedAt,
           createdByUserId: requesterId ?? null,
-          requestReason: reason || null,
+          requestReason: put?.marker ?? null,
         },
         update: {
           identityMode: mode,
@@ -1504,13 +1444,13 @@ router.post(
           status,
           approvedByUserId,
           approvedAt,
-          requestReason: reason || existingGrant?.requestReason || null,
+          requestReason: put?.marker ?? existingGrant?.requestReason ?? null,
         },
       });
       if (grant.status === "pending" && existingGrant?.status !== "pending") {
         void notifyOwnerOfDelegationRequestInSpaces({
           caller: { slug: caller.slug, name: caller.name, ownerUserId: caller.ownerUserId },
-          requestReason: grant.requestReason,
+          hasReason: !!grant.requestReason,
           callee,
         }).catch((err) => {
           log.warn("[agents/delegation] request DM failed:", errMsg(err));
@@ -1533,6 +1473,7 @@ router.post(
         },
       });
     } catch (err) {
+      if (err instanceof HttpError || refusalStatus(err)) { errorMiddleware(err, req, res, () => undefined); return; }
       log.error("[agents] create delegation grant error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
@@ -1762,12 +1703,8 @@ router.delete(
   async (req: Request<{ slug: string; grantId: string }>, res: Response) => {
     try {
       const caller = req.agentContext!.agent;
-      const deleted = await prisma.agentDelegationGrant.deleteMany({
-        where: {
-          id: req.params.grantId,
-          callerAgentId: caller.id,
-        },
-      });
+      // Its reason stays at the data plane; the pair's next one goes on from it.
+      const deleted = await prisma.agentDelegationGrant.deleteMany({ where: { id: req.params.grantId, callerAgentId: caller.id } });
       if (deleted.count === 0) {
         res.status(404).json({ success: false, error: "Delegation grant not found" });
         return;
@@ -3033,6 +2970,8 @@ router.get("/:slug/chain-config/:userId", guard({ who: ["user"], params: { slug:
 router.put("/:slug/chain-config/:userId", guard({ who: ["user"], params: { slug: see, userId: self } }), async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
     const chainConfig = req.body.chainConfig ?? null;
+    const chainCheck = validateChainConfig(chainConfig);
+    if (!chainCheck.ok) { res.status(400).json({ success: false, error: chainCheck.error }); return; }
 
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) { logAgentScopedMiss(req, "agents/upsert-chain-config", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
@@ -3671,20 +3610,12 @@ router.post("/:slug/fork-subagent", guard({ who: ["user"], params: { slug: edit 
 
       let nextAgent = agent;
       if (enableOnAgent !== false) {
-        const fresh = await tx.agent.findUnique({ where: { id: agent.id } });
-        const cfg = (fresh?.config as Record<string, unknown> | null) ?? {};
-        const tools = (cfg["tools"] as Record<string, unknown> | undefined) ?? {};
-        const existingSubagents = Array.isArray(tools["subagents"]) ? (tools["subagents"] as string[]) : [];
-        if (!existingSubagents.includes(createdRow.name)) {
-          const nextTools = { ...tools, subagents: [...existingSubagents, createdRow.name] };
-          const nextConfig = { ...cfg, tools: nextTools };
-          nextAgent = await tx.agent.update({
-            where: { id: agent.id },
-            data: { config: nextConfig as Prisma.InputJsonValue },
-          });
-        } else if (fresh) {
-          nextAgent = fresh;
-        }
+        await editAgentConfig(agent.id, (stored) => {
+          const tools = asRecord(stored["tools"]) ?? {};
+          const subagents = Array.isArray(tools["subagents"]) ? (tools["subagents"] as string[]) : [];
+          return { ...stored, tools: { ...tools, subagents: [...new Set([...subagents, createdRow.name])] } };
+        }, {}, tx);
+        nextAgent = (await tx.agent.findUnique({ where: { id: agent.id } })) ?? agent;
       }
       return { created: createdRow, updatedAgent: nextAgent };
     });

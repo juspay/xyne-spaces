@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("../lib/internal-call.js", () => ({ serviceCallsConfigured: () => mocks.config.serviceKeyConfigured !== false, runtimeAuthHeaders: (method: string) => ({ "x-service-assertion": `test:xyne-claw:${method}` }) }));
 
 // Characterization tests for the Digital Twin respond/ignore gate (claw-auth
-// client side). They pin the exact body POSTed to claw's /should-respond, the
+// client side). They pin what the data plane's gate is asked with, the
 // gate-event inputs, the pattern/recall ordering + caps and the recordTwinSilence
 // upsert args, so the gate can be restructured without changing behaviour.
 //
@@ -18,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   resolveAuthForUser: vi.fn(),
   recordGateEvent: vi.fn(),
   loggerWarn: vi.fn(),
-  config: { serviceKeyConfigured: true, xyneClawUrl: "http://claw.test/" },
+  twinShouldLook: vi.fn(),
 }));
 
 vi.mock("../db.js", () => ({
@@ -31,7 +30,7 @@ vi.mock("xyne-claw-shared", async (importOriginal) => ({
 vi.mock("xyne-claw-shared/mcp/spaces-api/messages", () => ({ listClawMessages: mocks.listClawMessages }));
 vi.mock("./userMemoryFetcher.js", () => ({ resolveAuthForUser: mocks.resolveAuthForUser }));
 vi.mock("./digitalTwinPipelineEvents.js", () => ({ recordGateEvent: mocks.recordGateEvent }));
-vi.mock("../config.js", () => ({ CONFIG: mocks.config }));
+vi.mock("../lib/twin-texts.js", () => ({ twinShouldLook: mocks.twinShouldLook }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ warn: mocks.loggerWarn, info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
   createTraceId: () => "trace",
@@ -51,14 +50,15 @@ type Hit = { text: string; tags?: string[] };
 const triageHit = (text: string): Hit => ({ text, tags: [USER_TAG, TRIAGE_TAG] });
 const userHit = (text: string): Hit => ({ text, tags: [USER_TAG] });
 
-const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+const MENTION = { content: "ENC:v1|tk-1|AAAA", note: "signed" };
+const marker = (n: number) => `⟦ref:r_${String(n).repeat(24)}⟧`;
+const DECIDED = { respond: true, confidence: 0.9, reason: marker(1), preview: marker(2), records: marker(3), trace: marker(4) };
 
-/** recall is called concurrently (patterns + relevant), so dispatch on the query, never on call index. */
-function setRecall(hits: { triage?: Hit[]; broad?: Hit[]; relevant?: Hit[] }): void {
+function setRecall(hits: { triage?: Hit[]; broad?: Hit[] }): void {
   mocks.recall.mockImplementation(async (_bank: string, query: string) => {
     if (query === TRIAGE_QUERY) return hits.triage ?? [];
     if (query === BROAD_QUERY) return hits.broad ?? [];
-    return hits.relevant ?? [];
+    throw new Error(`unexpected query ${query}`);
   });
 }
 
@@ -87,19 +87,12 @@ function setGroupBy(groups: { overall?: [number, number]; channel?: [number, num
   });
 }
 
-function clawReplies(body: unknown, status = 200): void {
-  fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status }));
-}
-
-function postedInit(): RequestInit {
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-  return fetchMock.mock.calls[0]![1];
-}
-function postedBody(): string {
-  return String(postedInit().body);
-}
-function postedJson(): Record<string, unknown> {
-  return JSON.parse(postedBody()) as Record<string, unknown>;
+/** What the gate was asked with, beside the mention. */
+function known(): Record<string, unknown> {
+  expect(mocks.twinShouldLook).toHaveBeenCalledTimes(1);
+  const [mention, rest] = mocks.twinShouldLook.mock.calls[0]!;
+  expect(mention).toBe(MENTION);
+  return rest as Record<string, unknown>;
 }
 function gateEventInput(): Record<string, unknown> {
   expect(mocks.recordGateEvent).toHaveBeenCalledTimes(1);
@@ -116,12 +109,10 @@ beforeEach(() => {
     mocks.resolveAuthForUser,
     mocks.recordGateEvent,
     mocks.loggerWarn,
-    fetchMock,
+    mocks.twinShouldLook,
   ]) {
     m.mockReset();
   }
-  mocks.config.serviceKeyConfigured = true;
-  mocks.config.xyneClawUrl = "http://claw.test/";
   mocks.recordGateEvent.mockResolvedValue("evt");
   mocks.upsert.mockResolvedValue({});
   mocks.resolveAuthForUser.mockResolvedValue({ token: "auth" });
@@ -129,38 +120,32 @@ beforeEach(() => {
   setRecall({});
   setFindMany({});
   setGroupBy({});
-  clawReplies({ respond: true, confidence: 0.9, reason: "because", source: "llm" });
-  vi.stubGlobal("fetch", fetchMock);
+  mocks.twinShouldLook.mockResolvedValue(DECIDED);
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
-describe("shouldTwinRespond: request to claw", () => {
-  it("stays silent (fail-closed) with no S2S key: no fetch, no recall, no gate event", async () => {
-    mocks.config.serviceKeyConfigured = false;
-    const d = await shouldTwinRespond("u1", { incoming: "hi", conversationId: "c1" });
-    expect(d).toBe(FAIL_CLOSED);
-    expect(fetchMock).not.toHaveBeenCalled();
+describe("shouldTwinRespond: what the gate is asked with", () => {
+  it("stays silent for an event with no sealed message, and records that", async () => {
+    expect(await shouldTwinRespond("u1", { mention: undefined, conversationId: "c1", sourceMessageId: "msg1" })).toBe(FAIL_CLOSED);
+    expect(mocks.twinShouldLook).not.toHaveBeenCalled();
     expect(mocks.recall).not.toHaveBeenCalled();
-    expect(mocks.groupBy).not.toHaveBeenCalled();
-    expect(mocks.findMany).not.toHaveBeenCalled();
-    expect(mocks.recordGateEvent).not.toHaveBeenCalled();
+    expect(gateEventInput()).toStrictEqual({ userId: "u1", sourceMessageId: "msg1", error: "the event has no sealed message", durationMs: expect.any(Number) });
   });
 
-  it("POSTs the exact body (key order pinned) with every optional arg present", async () => {
+  it("passes the sealed mention and everything known, corrections first", async () => {
     setGroupBy({ overall: [3, 1], channel: [2, 2], sender: [1, 0] });
-    setRecall({ triage: [triageHit("t1")], broad: [userHit("b1")], relevant: [userHit("r1")] });
+    setRecall({ triage: [triageHit("t1")], broad: [userHit("b1")] });
     setFindMany({
-      corrections: [{ channelType: "dm", triggerPreview: "missed me" }],
-      ignored: [{ channelType: "channel", triggerPreview: "spam" }],
+      corrections: [{ channelType: "dm", triggerPreview: marker(5) }],
+      ignored: [{ channelType: "channel", triggerPreview: marker(6) }],
     });
     mocks.listClawMessages.mockResolvedValue([{ id: "m1" }]);
 
     await shouldTwinRespond("u1", {
-      incoming: "hello there",
+      mention: MENTION,
       channelName: "general",
       channelId: "ch1",
       conversationId: "conv1",
@@ -169,29 +154,18 @@ describe("shouldTwinRespond: request to claw", () => {
       sourceMessageId: "msg1",
     });
 
-    const init = postedInit();
-    expect(fetchMock.mock.calls[0]![0]).toBe("http://claw.test/internal/user-memory/should-respond");
-    expect(init.method).toBe("POST");
-    expect(init.headers).toEqual({ "Content-Type": "application/json", "x-service-assertion": "test:xyne-claw:POST" });
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-    expect(postedBody()).toBe(
-      JSON.stringify({
-        incoming: "hello there",
-        channelName: "general",
-        senderName: "alice",
-        patterns: [
-          'CORRECTION — the twin previously stayed SILENT but the user DID respond themselves (dm): "missed me". Lean toward REPLYING to similar messages.',
-          "t1",
-          "b1",
-          'Previously IGNORED (channel): "spam"',
-        ],
-        relevantContext: ["r1"],
-        stats: "overall responded 3/4; in #general responded 2/4; to @alice responded 1/1",
-        isDirectMessage: false,
-        isThreadParticipant: true,
-        includeTrace: true,
-      }),
-    );
+    expect(known()).toStrictEqual({
+      channelName: "general",
+      senderName: "alice",
+      patterns: [
+        `CORRECTION — the twin previously stayed SILENT but the user DID respond themselves (dm): "${marker(5)}". Lean toward REPLYING to similar messages.`,
+        "t1",
+        "b1",
+        `Previously IGNORED (channel): "${marker(6)}"`,
+      ],
+      stats: "overall responded 3/4; in #general responded 2/4; to @alice responded 1/1",
+      inThread: true,
+    });
     expect(mocks.resolveAuthForUser).toHaveBeenCalledWith("u1");
     expect(mocks.listClawMessages).toHaveBeenCalledWith({ senderId: "u1", conversationId: "conv1", limit: 1 }, { token: "auth" });
     expect(mocks.groupBy).toHaveBeenCalledWith({ by: ["outcome"], where: { userId: "u1" }, _count: { _all: true } });
@@ -199,92 +173,57 @@ describe("shouldTwinRespond: request to claw", () => {
     expect(mocks.groupBy).toHaveBeenCalledWith({ by: ["outcome"], where: { userId: "u1", actorId: "s1" }, _count: { _all: true } });
   });
 
-  it("without conversationId: isThreadParticipant is false and no messages are read", async () => {
-    await shouldTwinRespond("u1", { incoming: "hello there", channelName: "general", senderName: "alice" });
-    const body = postedJson();
-    expect(body["isThreadParticipant"]).toBe(false);
+  it("without conversationId: inThread is false and no messages are read", async () => {
+    await shouldTwinRespond("u1", { mention: MENTION, channelName: "general", senderName: "alice" });
+    expect(known()["inThread"]).toBe(false);
     expect(mocks.listClawMessages).not.toHaveBeenCalled();
     expect(mocks.resolveAuthForUser).not.toHaveBeenCalled();
   });
 
-  it("POSTs the minimal body when every optional arg is absent", async () => {
-    await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(postedBody()).toBe(
-      JSON.stringify({ incoming: "hi", patterns: [], relevantContext: [], isDirectMessage: false, isThreadParticipant: false, includeTrace: true }),
-    );
+  it("passes the minimum when every optional arg is absent or empty", async () => {
+    await shouldTwinRespond("u1", { mention: MENTION, channelName: "", channelId: "", senderName: "", senderId: "", sourceMessageId: "" });
+    expect(known()).toStrictEqual({ patterns: [], inThread: false });
     // Only the overall ratio is read when there is no channel/sender to scope by.
     expect(mocks.groupBy).toHaveBeenCalledTimes(1);
     expect(mocks.groupBy).toHaveBeenCalledWith({ by: ["outcome"], where: { userId: "u1" }, _count: { _all: true } });
-  });
-
-  it("omits empty-string optional args from the body, stats scoping and the gate event", async () => {
-    setGroupBy({ overall: [1, 1] });
-    await shouldTwinRespond("u1", {
-      incoming: "hi",
-      channelName: "",
-      channelId: "",
-      senderName: "",
-      senderId: "",
-      sourceMessageId: "",
-    });
-    expect(postedBody()).toBe(
-      JSON.stringify({
-        incoming: "hi",
-        patterns: [],
-        relevantContext: [],
-        stats: "overall responded 1/2",
-        isDirectMessage: false,
-        isThreadParticipant: false,
-        includeTrace: true,
-      }),
-    );
-    expect(mocks.groupBy).toHaveBeenCalledTimes(1);
-    expect(Object.keys(gateEventInput()).sort()).toEqual(["classifier", "decision", "durationMs", "incoming", "llm", "userId"]);
+    expect(Object.keys(gateEventInput()).sort()).toEqual(["decided", "durationMs", "userId"]);
   });
 
   it("names the scope generically when channel/sender names are missing", async () => {
     setGroupBy({ overall: [4, 0], channel: [1, 1], sender: [0, 2] });
-    await shouldTwinRespond("u1", { incoming: "hi", channelId: "ch1", senderId: "s1" });
-    expect(postedJson()["stats"]).toBe("overall responded 4/4; in this channel responded 1/2; to this person responded 0/2");
+    await shouldTwinRespond("u1", { mention: MENTION, channelId: "ch1", senderId: "s1" });
+    expect(known()["stats"]).toBe("overall responded 4/4; in this channel responded 1/2; to this person responded 0/2");
   });
 
-  it("drops scoped stats that have no history and omits stats entirely when there is none", async () => {
+  it("drops scoped stats that have no history", async () => {
     setGroupBy({ overall: [2, 2] });
-    await shouldTwinRespond("u1", { incoming: "hi", channelId: "ch1", senderId: "s1" });
-    expect(postedJson()["stats"]).toBe("overall responded 2/4");
-  });
-
-  it("strips exactly one trailing slash from the claw URL", async () => {
-    mocks.config.xyneClawUrl = "http://claw.test";
-    await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(fetchMock.mock.calls[0]![0]).toBe("http://claw.test/internal/user-memory/should-respond");
+    await shouldTwinRespond("u1", { mention: MENTION, channelId: "ch1", senderId: "s1" });
+    expect(known()["stats"]).toBe("overall responded 2/4");
   });
 });
 
 describe("shouldTwinRespond: best-effort reads", () => {
-  it("still asks claw when every read fails, sending empty patterns/context and no stats", async () => {
+  it("still asks the gate when every read fails, sending no patterns and no stats", async () => {
     mocks.recall.mockRejectedValue(new Error("hindsight down"));
     mocks.findMany.mockRejectedValue(new Error("db down"));
     mocks.groupBy.mockRejectedValue(new Error("db down"));
     mocks.listClawMessages.mockRejectedValue(new Error("spaces down"));
-    const d = await shouldTwinRespond("u1", { incoming: "hi", conversationId: "conv1" });
-    expect(d).toEqual({ respond: true, confidence: 0.9, reason: "because", source: "llm" });
-    expect(postedBody()).toBe(
-      JSON.stringify({ incoming: "hi", patterns: [], relevantContext: [], isDirectMessage: false, isThreadParticipant: false, includeTrace: true }),
-    );
+    const d = await shouldTwinRespond("u1", { mention: MENTION, conversationId: "conv1" });
+    expect(d).toMatchObject({ respond: true, confidence: 0.9 });
+    expect(known()).toStrictEqual({ patterns: [], inThread: false });
   });
 
-  it("isThreadParticipant is false when the user has no spaces auth, and when they authored nothing there", async () => {
+  it("inThread is false when the user has no spaces auth, and when they authored nothing there", async () => {
     mocks.resolveAuthForUser.mockResolvedValue(null);
-    await shouldTwinRespond("u1", { incoming: "hi", conversationId: "conv1" });
-    expect(postedJson()["isThreadParticipant"]).toBe(false);
+    await shouldTwinRespond("u1", { mention: MENTION, conversationId: "conv1" });
+    expect(known()["inThread"]).toBe(false);
     expect(mocks.listClawMessages).not.toHaveBeenCalled();
 
-    fetchMock.mockClear();
+    mocks.twinShouldLook.mockClear();
     mocks.resolveAuthForUser.mockResolvedValue({ token: "auth" });
     mocks.listClawMessages.mockResolvedValue([]);
-    await shouldTwinRespond("u1", { incoming: "hi", conversationId: "conv1" });
-    expect(postedJson()["isThreadParticipant"]).toBe(false);
+    await shouldTwinRespond("u1", { mention: MENTION, conversationId: "conv1" });
+    expect(known()["inThread"]).toBe(false);
   });
 
   it("keeps the recalled patterns when only the ignored-examples read fails", async () => {
@@ -293,8 +232,8 @@ describe("shouldTwinRespond: best-effort reads", () => {
       if (where["shouldHaveResponded"] === true) return [{ channelType: null, triggerPreview: "c" }];
       throw new Error("db down");
     });
-    await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(postedJson()["patterns"]).toEqual([
+    await shouldTwinRespond("u1", { mention: MENTION });
+    expect(known()["patterns"]).toEqual([
       'CORRECTION — the twin previously stayed SILENT but the user DID respond themselves (?): "c". Lean toward REPLYING to similar messages.',
       "t1",
     ]);
@@ -303,17 +242,16 @@ describe("shouldTwinRespond: best-effort reads", () => {
   it("keeps the triage patterns when the broad recall fails", async () => {
     mocks.recall.mockImplementation(async (_bank: string, query: string) => {
       if (query === TRIAGE_QUERY) return [triageHit("t1")];
-      if (query === BROAD_QUERY) throw new Error("hindsight down");
-      return [];
+      throw new Error("hindsight down");
     });
-    await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(postedJson()["patterns"]).toEqual(["t1"]);
+    await shouldTwinRespond("u1", { mention: MENTION });
+    expect(known()["patterns"]).toEqual(["t1"]);
   });
 });
 
 describe("shouldTwinRespond: patterns", () => {
   it("recalls triage then broad with the exact bank, queries, tags, budget and token caps", async () => {
-    await shouldTwinRespond("u1", { incoming: "hi" });
+    await shouldTwinRespond("u1", { mention: MENTION });
     expect(mocks.recall).toHaveBeenCalledWith(BANK_ID, TRIAGE_QUERY, { budget: "low", tags: [USER_TAG, TRIAGE_TAG], maxTokens: 1500 });
     expect(mocks.recall).toHaveBeenCalledWith(BANK_ID, BROAD_QUERY, { budget: "low", tags: [USER_TAG], maxTokens: 1500 });
     const queries = mocks.recall.mock.calls.map((c) => c[1]);
@@ -332,9 +270,9 @@ describe("shouldTwinRespond: patterns", () => {
       ],
       ignored: [1, 2, 3, 4].map((n) => ({ channelType: "channel", triggerPreview: `i${n}` })),
     });
-    await shouldTwinRespond("u1", { incoming: "hi" });
+    await shouldTwinRespond("u1", { mention: MENTION });
     expect(mocks.recall.mock.calls.map((c) => c[1])).not.toContain(BROAD_QUERY);
-    const patterns = postedJson()["patterns"] as string[];
+    const patterns = known()["patterns"] as string[];
     expect(patterns).toEqual([
       'CORRECTION — the twin previously stayed SILENT but the user DID respond themselves (dm): "c1". Lean toward REPLYING to similar messages.',
       'CORRECTION — the twin previously stayed SILENT but the user DID respond themselves (?): "c2". Lean toward REPLYING to similar messages.',
@@ -372,8 +310,8 @@ describe("shouldTwinRespond: patterns", () => {
         userHit("b6"),
       ],
     });
-    await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(postedJson()["patterns"]).toEqual(["t1", "t2", "b1", "b2", "b3", "b4"]);
+    await shouldTwinRespond("u1", { mention: MENTION });
+    expect(known()["patterns"]).toEqual(["t1", "t2", "b1", "b2", "b3", "b4"]);
   });
 
   it("orders triage hits, then broad hits, then ignored examples, deduping across all three", async () => {
@@ -386,8 +324,8 @@ describe("shouldTwinRespond: patterns", () => {
         { channelType: "dm", triggerPreview: "last" },
       ],
     });
-    await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(postedJson()["patterns"]).toEqual([
+    await shouldTwinRespond("u1", { mention: MENTION });
+    expect(known()["patterns"]).toEqual([
       "shared",
       "t1",
       "b1",
@@ -397,7 +335,7 @@ describe("shouldTwinRespond: patterns", () => {
   });
 
   it("reads the ignored examples and corrections with the exact queries", async () => {
-    await shouldTwinRespond("u1", { incoming: "hi" });
+    await shouldTwinRespond("u1", { mention: MENTION });
     expect(mocks.findMany).toHaveBeenCalledWith({
       where: { userId: "u1", outcome: "ignored", triggerPreview: { not: null } },
       orderBy: { occurredAt: "desc" },
@@ -421,147 +359,39 @@ describe("shouldTwinRespond: patterns", () => {
         { channelType: null, triggerPreview: "ok" },
       ],
     });
-    await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(postedJson()["patterns"]).toEqual([
+    await shouldTwinRespond("u1", { mention: MENTION });
+    expect(known()["patterns"]).toEqual([
       `CORRECTION — the twin previously stayed SILENT but the user DID respond themselves (dm): "${"y".repeat(120)}". Lean toward REPLYING to similar messages.`,
       'CORRECTION — the twin previously stayed SILENT but the user DID respond themselves (?): "ok". Lean toward REPLYING to similar messages.',
     ]);
   });
 });
 
-describe("shouldTwinRespond: relevant memories", () => {
-  it("recalls with the message (first 800 chars) as the query and keeps at most 5 user-tagged hits, duplicates included", async () => {
-    const incoming = "q".repeat(1000);
-    setRecall({
-      relevant: [
-        { text: "other-user", tags: ["user:u2"] },
-        userHit("r1"),
-        userHit("r1"),
-        { text: "no-tags" },
-        userHit("r2"),
-        userHit("r3"),
-        userHit("r4"),
-        userHit("r5"),
-        userHit("r6"),
-      ],
-    });
-    await shouldTwinRespond("u1", { incoming });
-    expect(mocks.recall).toHaveBeenCalledWith(BANK_ID, "q".repeat(800), { budget: "low", tags: [USER_TAG], maxTokens: 1200 });
-    expect(postedJson()["relevantContext"]).toEqual(["r1", "r1", "r2", "r3", "r4"]);
-    // The body still carries the full, unsliced message.
-    expect(postedJson()["incoming"]).toBe(incoming);
-  });
-
-  it("keeps the hits collected so far when a later hit breaks the loop", async () => {
-    setRecall({ relevant: [userHit("r1"), null as unknown as Hit, userHit("r3")] });
-    await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(postedJson()["relevantContext"]).toEqual(["r1"]);
-  });
-});
-
 describe("shouldTwinRespond: gate events", () => {
-  it("records the decision, LLM trace and classifier exchanges on success", async () => {
-    const trace = { systemPrompt: "sys", userPrompt: "usr", response: "resp", thinking: "hmm", model: "m1" };
-    const classifier = [{ purpose: "gate", backend: "jev", ms: 5, ok: true, state: "s", questionSpec: {}, answers: null, at: "now" }];
-    clawReplies({ respond: false, confidence: 0.2, reason: "busy", source: "llm", trace, classifier });
-    const d = await shouldTwinRespond("u1", {
-      incoming: "hello there",
-      channelName: "general",
-      senderName: "alice",
-      sourceMessageId: "msg1",
-    });
-    expect(d).toEqual({ respond: false, confidence: 0.2, reason: "busy", source: "llm" });
+  it("records the gate's answer and returns its decision with the reason and preview as markers", async () => {
+    const d = await shouldTwinRespond("u1", { mention: MENTION, channelName: "general", senderName: "alice", sourceMessageId: "msg1" });
+    expect(d).toStrictEqual({ respond: true, confidence: 0.9, reason: marker(1), preview: marker(2) });
     expect(gateEventInput()).toStrictEqual({
       userId: "u1",
-      incoming: "hello there",
       channelName: "general",
       senderName: "alice",
       sourceMessageId: "msg1",
-      decision: { respond: false, confidence: 0.2, reason: "busy", source: "llm" },
-      llm: trace,
-      classifier,
+      decided: DECIDED,
       durationMs: expect.any(Number),
     });
   });
 
-  it("normalises a sparse decision (defaults) and records null llm/classifier", async () => {
-    clawReplies({ respond: true, classifier: "not-an-array" });
-    const d = await shouldTwinRespond("u1", { incoming: "hi" });
-    expect(d).toEqual({ respond: true, confidence: 0.5, reason: "", source: "llm" });
-    expect(gateEventInput()).toStrictEqual({
-      userId: "u1",
-      incoming: "hi",
-      decision: d,
-      llm: null,
-      classifier: null,
-      durationMs: expect.any(Number),
-    });
-  });
-
-  it("records an HTTP failure as a fail-closed error event", async () => {
-    clawReplies({ error: "nope" }, 500);
-    const d = await shouldTwinRespond("u1", { incoming: "hi", channelName: "general", sourceMessageId: "msg1" });
+  it("records an unavailable gate, logs it, and fails closed", async () => {
+    mocks.twinShouldLook.mockRejectedValue(new Error("boom"));
+    const d = await shouldTwinRespond("u1", { mention: MENTION, channelName: "general" });
     expect(d).toBe(FAIL_CLOSED);
-    expect(gateEventInput()).toStrictEqual({
-      userId: "u1",
-      incoming: "hi",
-      channelName: "general",
-      sourceMessageId: "msg1",
-      decision: FAIL_CLOSED,
-      llm: null,
-      error: "gate LLM HTTP 500",
-      durationMs: expect.any(Number),
-    });
-  });
-
-  it("records an unusable response with the trace claw sent (or null)", async () => {
-    const trace = { systemPrompt: "sys", userPrompt: "usr", response: "garbage", model: "m1" };
-    clawReplies({ respond: "yes", trace });
-    expect(await shouldTwinRespond("u1", { incoming: "hi", senderName: "alice" })).toBe(FAIL_CLOSED);
-    expect(gateEventInput()).toStrictEqual({
-      userId: "u1",
-      incoming: "hi",
-      senderName: "alice",
-      decision: FAIL_CLOSED,
-      llm: trace,
-      error: "gate returned no usable decision",
-      durationMs: expect.any(Number),
-    });
-
-    mocks.recordGateEvent.mockClear();
-    clawReplies({});
-    expect(await shouldTwinRespond("u1", { incoming: "hi" })).toBe(FAIL_CLOSED);
-    expect(gateEventInput()).toMatchObject({ llm: null, error: "gate returned no usable decision" });
-  });
-
-  it("records a thrown fetch error, logs it, and fails closed", async () => {
-    fetchMock.mockRejectedValue(new Error("boom"));
-    const d = await shouldTwinRespond("u1", { incoming: "hi", channelName: "general" });
-    expect(d).toBe(FAIL_CLOSED);
-    expect(mocks.loggerWarn).toHaveBeenCalledWith("[twin-respond-gate] client failed — fail-closed (stay silent)", {
-      userId: "u1",
-      err: "boom",
-    });
-    expect(gateEventInput()).toStrictEqual({
-      userId: "u1",
-      incoming: "hi",
-      channelName: "general",
-      decision: FAIL_CLOSED,
-      llm: null,
-      error: "gate client error: boom",
-      durationMs: expect.any(Number),
-    });
-  });
-
-  it("fails closed on an unparseable claw response body", async () => {
-    fetchMock.mockResolvedValue(new Response("not json", { status: 200 }));
-    expect(await shouldTwinRespond("u1", { incoming: "hi" })).toBe(FAIL_CLOSED);
-    expect(gateEventInput()["error"]).toMatch(/^gate client error: /);
+    expect(mocks.loggerWarn).toHaveBeenCalledWith("[twin-respond-gate] no answer — fail-closed (stay silent)", { userId: "u1", err: "boom" });
+    expect(gateEventInput()).toStrictEqual({ userId: "u1", channelName: "general", error: "gate error: boom", durationMs: expect.any(Number) });
   });
 });
 
 describe("recordTwinSilence", () => {
-  const decision = { respond: false, confidence: 0.3, reason: "r".repeat(400), source: "llm" };
+  const decision = { respond: false, confidence: 0.3, reason: marker(1), preview: marker(2) };
 
   it("does nothing without a sourceMessageId", async () => {
     await recordTwinSilence("u1", { channelId: "ch1" }, decision);
@@ -581,11 +411,10 @@ describe("recordTwinSilence", () => {
         channelName: "general",
         senderId: "s1",
         occurredAt: "2026-03-01T00:00:00.000Z",
-        triggerPreview: "p".repeat(300),
       },
       decision,
     );
-    const gate = { gateDecision: "ignore", gateConfidence: 0.3, gateReason: "r".repeat(300), gateAt: now };
+    const gate = { gateDecision: "ignore", gateConfidence: 0.3, gateReason: marker(1), gateAt: now };
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     expect(mocks.upsert).toHaveBeenCalledWith({
       where: { userId_sourceMessageId: { userId: "u1", sourceMessageId: "msg1" } },
@@ -598,7 +427,7 @@ describe("recordTwinSilence", () => {
         channelType: null,
         actorId: "s1",
         sourceMessageId: "msg1",
-        triggerPreview: "p".repeat(240),
+        triggerPreview: marker(2),
         occurredAt: new Date("2026-03-01T00:00:00.000Z"),
         ...gate,
       },
@@ -610,7 +439,7 @@ describe("recordTwinSilence", () => {
     vi.useFakeTimers();
     const now = new Date("2026-03-04T05:06:07.000Z");
     vi.setSystemTime(now);
-    await recordTwinSilence("u1", { sourceMessageId: "msg1" }, { respond: false, confidence: 0, reason: "short", source: "fail-closed" });
+    await recordTwinSilence("u1", { sourceMessageId: "msg1" }, FAIL_CLOSED);
     expect(mocks.upsert).toHaveBeenCalledWith({
       where: { userId_sourceMessageId: { userId: "u1", sourceMessageId: "msg1" } },
       create: {
@@ -626,10 +455,10 @@ describe("recordTwinSilence", () => {
         occurredAt: now,
         gateDecision: "ignore",
         gateConfidence: 0,
-        gateReason: "short",
+        gateReason: null,
         gateAt: now,
       },
-      update: { gateDecision: "ignore", gateConfidence: 0, gateReason: "short", gateAt: now },
+      update: { gateDecision: "ignore", gateConfidence: 0, gateReason: null, gateAt: now },
     });
   });
 

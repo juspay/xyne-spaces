@@ -12,6 +12,7 @@ import { gcsService } from "../services/storageService.js";
 import { resolveCallableAgentSpecForOrchestratorCall } from "../lib/callable-agent-resolver.js";
 
 import { mintSessionToken, verifySessionToken } from "../lib/session-tokens.js";
+import { widgetErrorContent } from "../lib/chat-run-record.js";
 import { redisService } from "../redis.js";
 import {
   requireAuth,
@@ -514,7 +515,7 @@ router.post(
     const conversationId = run?.conversationId ?? undefined;
     const agentSlug = run?.agentSlug;
     const userId = run?.userId;
-    const content = payload.result || (payload.error ? PLATFORM_TEXT.runFailed : "");
+    const content = payload.result || (payload.error ? widgetErrorContent(payload.error, PLATFORM_TEXT.runFailed) : "");
     const status = payload.status;
     const reasoning = payload.reasoning || undefined;
     const toolsUsed = payload.toolsUsed;

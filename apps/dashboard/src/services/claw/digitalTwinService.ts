@@ -4,7 +4,7 @@
 // unwraps `.data`). The user-scoped Hindsight memory-bank calls live in
 // `digitalTwinMemoryService.ts`.
 
-import { clawApiRequest } from './clawRequest';
+import { clawApiRequest, openClawTwinTexts } from './clawRequest';
 import { sealClawText } from './clawDevice';
 import type {
   DigitalTwinMemoryFile,
@@ -57,17 +57,26 @@ export function disableDigitalTwin(
   });
 }
 
-export function listDigitalTwinClusters(
+export async function listDigitalTwinClusters(
   userId: string,
 ): Promise<{ clusters: DigitalTwinClusterPreview[] }> {
-  return clawApiRequest('/digital-twin/clusters', { userId });
+  return openClawTwinTexts(
+    await clawApiRequest<{ clusters: DigitalTwinClusterPreview[] }>('/digital-twin/clusters', {
+      userId,
+    }),
+  );
 }
 
-export function getDigitalTwinCluster(
+export async function getDigitalTwinCluster(
   userId: string,
   subsystem: string,
 ): Promise<{ subsystem: string; candidates: DigitalTwinCandidate[] }> {
-  return clawApiRequest(`/digital-twin/clusters/${encodeURIComponent(subsystem)}`, { userId });
+  return openClawTwinTexts(
+    await clawApiRequest<{ subsystem: string; candidates: DigitalTwinCandidate[] }>(
+      `/digital-twin/clusters/${encodeURIComponent(subsystem)}`,
+      { userId },
+    ),
+  );
 }
 
 export function approveDigitalTwinCluster(
@@ -155,7 +164,7 @@ export function resumeDigitalTwinBackfill(userId: string): Promise<{ resumed: nu
 export function listDigitalTwinMemoryFiles(
   userId: string,
 ): Promise<{ files: DigitalTwinMemoryFile[]; maxLoaded: number; maxChars: number }> {
-  return clawApiRequest('/digital-twin/memory-files', { userId });
+  return clawApiRequest('/digital-twin/memory-files', { userId, texts: 'memoryFiles' });
 }
 
 const memoryFilePath = (name: string): string =>
@@ -169,6 +178,7 @@ export async function saveDigitalTwinMemoryFile(
   const memoryFile = { agentSlug: 'digital-twin', name, shared: false };
   return clawApiRequest(memoryFilePath(name), {
     userId,
+    texts: 'memoryFiles',
     method: 'PUT',
     body: JSON.stringify({ content: await sealClawText('memory-file', { memoryFile }, content) }),
   });
@@ -181,6 +191,7 @@ export function setDigitalTwinMemoryFileLoad(
 ): Promise<{ file: DigitalTwinMemoryFile }> {
   return clawApiRequest(`${memoryFilePath(name)}/load`, {
     userId,
+    texts: 'memoryFiles',
     method: 'POST',
     body: JSON.stringify({ load }),
   });

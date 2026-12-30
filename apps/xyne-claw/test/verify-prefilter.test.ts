@@ -57,6 +57,17 @@ describe("scorePrecheck", () => {
   });
 });
 
+describe("stored criteria", () => {
+  const marker = `⟦text:t_${"a".repeat(24)}⟧`;
+
+  it("make one question about all of them, whole, for the data plane to fill in", () => {
+    const questions = buildPrecheckQuestions(` ${marker}\n`);
+    expect(Object.keys(questions)).toEqual(["contradicted", "fabricated_list", "req_0"]);
+    expect(questions["req_0"]!.instructions).toContain(`ALL of the following:\n"""\n${marker}\n"""`);
+    expect(scorePrecheck({ contradicted: noul(0.1), fabricated_list: noul(0.1), req_0: noul(0.2) }, marker)?.weakestRequirement).toEqual({ text: marker, score: 0.2 });
+  });
+});
+
 describe("verifyResponse with the Jev pre-check", () => {
   it("delivers a draft Jev is confident about without calling the LLM", async () => {
     const { calls, llm } = fakeLlm({ ok: false, errors: [{ claim: "x", check: "y", found: "z" }] });

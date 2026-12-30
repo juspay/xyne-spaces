@@ -174,15 +174,74 @@ describe("spaces-sdlc-write-artifact", () => {
     expect(call(3)).toEqual(["/api/canvas/claw/c1/write", { markdown: "# A\n\ntwo\n\n# B\n\nnew\n", baseRev: 4, sdlc: { artifact: true } }]);
   });
 
-  it("sends the text plain only when the canvas has no key", async () => {
+  const notKeyed = async () => {
     const { SpacesApiError } = await import("../xyne-spaces-client.js");
-    mocks.spacesFetch.mockRejectedValueOnce(new SpacesApiError(409, 'Spaces API 409: {"code":"CANVAS_NOT_KEYED"}'));
+    return new SpacesApiError(409, 'Spaces API 409: {"code":"CANVAS_NOT_KEYED"}');
+  };
+
+  it("does not change a canvas that has no key", async () => {
+    mocks.spacesFetch.mockRejectedValueOnce(await notKeyed());
     const result = await (await tool()).handler({ action: "update", canvasId: "c1", markdown: "text" }, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("isn't encrypted yet");
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(1);
+    expect(call(0)[1]).toEqual({ markdown: "text", sdlc: { artifact: true } });
+  });
+
+  it.each([
+    ["artifact", { action: "create", channelId: "ch", artifactTypeId: "f", trackId: "t", title: "PRD", markdown: "text" }, { artifact: { canvasId: "c1" } }],
+    ["Wiki page", wikiPage, { page: { canvasId: "c1" } }],
+  ])("says a new %s has no text when it got no key", async (_what, args, created) => {
+    mocks.spacesFetch.mockResolvedValueOnce(created).mockRejectedValueOnce(await notKeyed());
+    const result = await (await tool()).handler(args, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/c1 was created, but its text was not saved.*Don't retry/);
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("personal canvases", () => {
+  const ctx = { userId: "u1", authMode: "user" as const };
+  const run = async (name: string, args: Record<string, unknown>) => (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === name)!.handler(args, ctx);
+  const sent = () => mocks.spacesFetch.mock.calls.map(([path, init]) => [path, JSON.parse(init.body)]);
+  const refused = async (body: string) => new (await import("../xyne-spaces-client.js")).SpacesApiError(409, `Spaces API 409: ${body}`);
+  const made = { id: "c1", viewAccessId: "c1", title: "T", url: "/c1", visibility: "PRIVATE" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.spacesFetch.mockReset();
+  });
+
+  it("creates a canvas by its title and writes the text through the write route", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce(made).mockResolvedValueOnce(made);
+    const result = await run("spaces-create-canvas", { title: "T", markdown: "body text" });
     expect(result.isError).toBeFalsy();
-    expect([call(0)[1], call(1)[1]]).toEqual([
-      { markdown: "text", sdlc: { artifact: true } },
-      { plainMarkdown: "text", sdlc: { artifact: true } },
+    expect(sent()).toEqual([
+      ["/api/canvas/claw/create", { title: "T", visibility: "PRIVATE" }],
+      ["/api/canvas/claw/c1/write", { markdown: "body text" }],
     ]);
+  });
+
+  it("says a new canvas has no text when it got no key", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce(made).mockRejectedValueOnce(await refused('{"code":"CANVAS_NOT_KEYED"}'));
+    const result = await run("spaces-create-canvas", { title: "T", markdown: "body text" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/Canvas c1 was created, but its text was not saved/);
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the canvas it created when writing the text fails", async () => {
+    mocks.spacesFetch.mockResolvedValueOnce(made).mockRejectedValueOnce(new Error("nope"));
+    const result = await run("spaces-create-canvas", { title: "T", markdown: "body text" });
+    expect(result.content[0]!.text).toMatch(/Canvas c1 was created.*nope.*spaces-edit-canvas/);
+  });
+
+  it("does not change a canvas that has no key", async () => {
+    mocks.spacesFetch.mockRejectedValueOnce(await refused('{"code":"CANVAS_NOT_KEYED"}'));
+    const result = await run("spaces-edit-canvas", { viewAccessId: "c1", content: "new text" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("I can make a new canvas with this text");
+    expect(sent()).toEqual([["/api/canvas/claw/c1/write", { markdown: "new text" }]]);
   });
 });
 

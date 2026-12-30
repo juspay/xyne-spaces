@@ -76,11 +76,12 @@ describe("openTexts", () => {
 
   it("leaves refused markers in place and asks nothing when there are none", async () => {
     plane({ [`${A}@1`]: "body" }, { [A]: 1 });
-    const value = { a: `⟦text:${A}⟧`, b: [`⟦text:${B}⟧`] };
-    expect(await openTextMarkers("/claw/api/v1", {}, value)).toEqual({ a: "body", b: [`⟦text:${B}⟧`] });
+    const value = [{ note: `⟦text:${A}⟧` }, { note: `⟦text:${B}⟧` }];
+    expect(await openTextMarkers("/claw/api/v1", {}, value, "skillRequest")).toEqual([{ note: "body" }, { note: `⟦text:${B}⟧` }]);
+    expect(value[0]!.note).toBe(`⟦text:${A}⟧`);
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
-    expect(await openTextMarkers("/claw/api/v1", {}, { a: "plain" })).toEqual({ a: "plain" });
+    for (const none of [{ note: "plain" }, { status: `⟦text:${A}⟧` }]) expect(await openTextMarkers("/claw/api/v1", {}, none, "skillRequest")).toEqual(none);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
@@ -109,6 +110,14 @@ describe("openMarkers", () => {
     const opened = await new TransitReader("/claw/api/v1/agent-chat/a/chat", {}).openMarkers("c1", card);
     expect(opened).toEqual({ args: "plain", citations: [{ title: "Doc" }] });
     expect(asked.map((a) => a.refs)).toEqual([[R1], [R2]]);
+  });
+
+  it("opens a stored answer that is JSON into valid JSON", async () => {
+    const text = 'a "quoted"\nline \\ end';
+    refPlane({ [R1]: text });
+    const stored = { content: JSON.stringify({ items: [{ title: `⟦ref:${R1}⟧` }] }, null, 2) };
+    const opened = await new TransitReader("/claw/api/v1/agent-chat/a/chat", {}).openMarkers("c1", stored);
+    expect(JSON.parse(opened.content)).toEqual({ items: [{ title: text }] });
   });
 
   it("openRows asks once per agent and conversation (a row's open scope first), and leaves rows without one as they came", async () => {

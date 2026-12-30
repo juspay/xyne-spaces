@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { hasAnyMarker } from "xyne-claw-shared/text-refs";
+import { validateAgentConfig, withRevision } from "../src/lib/agent-config-validation.js";
 import { parseToolsConfig, SUBAGENT_DEFINITIONS } from "xyne-claw-shared";
 
 // Works across orgs, for no one person: a plain client, as the other scripts use.
@@ -488,7 +489,7 @@ async function executeCopy(plan: GraphPlan, args: Args): Promise<RewriteNote[]> 
     const finalAgentConfig = rewriteJsonIds(plan.agent.config, idMap, `agent:${plan.agent.slug}.config`, "$.config", rewriteNotes).value ?? {};
     await tx.agent.update({
       where: { id: targetAgent.id },
-      data: { config: finalAgentConfig },
+      data: { config: withRevision(finalAgentConfig as Prisma.InputJsonObject) },
     });
 
     await Promise.all([
@@ -548,6 +549,8 @@ async function main(): Promise<void> {
     const plan = await buildGraph(args);
     // Stored texts (G4) live at the data plane: a row copy would carry markers another org can't open.
     if (hasAnyMarker(plan)) throw new Error("The agent holds stored texts (⟦text:…⟧ markers); porting them is not supported.");
+    const check = validateAgentConfig(asConfigRecord(plan.agent.config) ?? undefined);
+    if (!check.ok) throw new Error(`The agent's config can't be saved: ${check.error}`);
     printTree(plan);
     if (plan.targetAgentExists && !args.force) {
       console.log("Write guard: target agent exists; non-dry-run will refuse unless --force is provided.");

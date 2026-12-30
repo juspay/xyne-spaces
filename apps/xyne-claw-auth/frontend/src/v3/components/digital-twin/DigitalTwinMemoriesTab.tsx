@@ -57,6 +57,9 @@ import { ImportMemoriesModal } from "./ImportMemoriesModal";
 import { DigitalTwinReviewTab } from "./DigitalTwinReviewTab";
 import { SUBSYSTEM_LABELS } from "./ProposalModal";
 
+/** The import route answers 409 for now (claw-auth routes/memory.ts IMPORT_PAUSED), so its button is hidden. */
+const IMPORT_PAUSED: boolean = true;
+
 type SubTab = "all" | "hot" | "proposals" | "tester";
 
 const CATEGORY_STYLES: Record<
@@ -492,16 +495,18 @@ export function DigitalTwinMemoriesTab({ userId, onCandidateApproved, onViewReas
                 <DownloadSimpleIcon size={13} />
               </button>
             </Tooltip>
-            <Tooltip content="Import memories from an exported archive" side="bottom">
-              <button
-                onClick={() => setShowImport(true)}
-                disabled={memLoading}
-                aria-label="Import memories"
-                className="flex items-center justify-center rounded-lg border border-xyne-border bg-xyne-surface p-[6px] text-xyne-fg-tertiary transition hover:bg-xyne-surface-sunken hover:text-xyne-fg-primary disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <UploadSimpleIcon size={13} />
-              </button>
-            </Tooltip>
+            {!IMPORT_PAUSED && (
+              <Tooltip content="Import memories from an exported archive" side="bottom">
+                <button
+                  onClick={() => setShowImport(true)}
+                  disabled={memLoading}
+                  aria-label="Import memories"
+                  className="flex items-center justify-center rounded-lg border border-xyne-border bg-xyne-surface p-[6px] text-xyne-fg-tertiary transition hover:bg-xyne-surface-sunken hover:text-xyne-fg-primary disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <UploadSimpleIcon size={13} />
+                </button>
+              </Tooltip>
+            )}
             <Tooltip content="Refresh" side="bottom">
               <button
                 onClick={() => setRefreshKey((k) => k + 1)}

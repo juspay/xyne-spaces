@@ -30,6 +30,7 @@
 import { stripTags } from "xyne-claw-shared/text-clean";
 import { userMemoryText, type UserMemoryChannelType, type UserMemoryRecord, type UserMemoryTextPart, type UserMemoryThreadContext } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
+import { sealTwinTextOnce } from "../lib/twin-texts.js";
 import { resolveAuthForUser } from "./userMemoryFetcher.js";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { channelInfo } from "xyne-claw-shared/mcp/spaces-api/channels";
@@ -882,9 +883,10 @@ async function persistBehaviorSignals(rows: BehaviorSignalRow[]): Promise<void> 
       // that was a WRONG silence — flag it so future gate decisions learn from it.
       const existing = await prisma.twinBehaviorSignal.findUnique({
         where: { userId_sourceMessageId: { userId: r.userId, sourceMessageId: r.sourceMessageId } },
-        select: { gateDecision: true },
+        select: { gateDecision: true, triggerPreview: true },
       });
       const shouldHaveResponded = existing?.gateDecision === "ignore" && r.outcome === "responded";
+      const triggerPreview = await sealTwinTextOnce(existing?.triggerPreview, r.triggerPreview);
 
       await prisma.twinBehaviorSignal.upsert({
         where: { userId_sourceMessageId: { userId: r.userId, sourceMessageId: r.sourceMessageId } },
@@ -898,14 +900,14 @@ async function persistBehaviorSignals(rows: BehaviorSignalRow[]): Promise<void> 
           actorId: r.actorId,
           latencyMs: r.latencyMs,
           sourceMessageId: r.sourceMessageId,
-          triggerPreview: r.triggerPreview,
+          triggerPreview,
           occurredAt: r.occurredAt,
         },
         update: {
           outcome: r.outcome,
           latencyMs: r.latencyMs,
           channelType: r.channelType,
-          triggerPreview: r.triggerPreview,
+          triggerPreview,
           shouldHaveResponded,
         },
       });

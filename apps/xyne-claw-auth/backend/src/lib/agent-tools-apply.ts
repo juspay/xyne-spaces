@@ -26,6 +26,9 @@
 import { promptOnCard } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { errMsg } from "./errors.js";
+import type { Prisma } from "@prisma/client";
+import { editAgentConfig } from "./agent-config.js";
+import { withRevision } from "./agent-config-validation.js";
 import {
   agentRepository,
   agentShareRepository,
@@ -36,7 +39,7 @@ import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
 import { clearConnectorTools, isBuiltInConnector } from "./connector-visibility.js";
-import { DataPlaneError, isPersonsText, storeText, type ToolApproval } from "./data-plane.js";
+import { DataPlaneError, deleteTexts, isPersonsText, storeText, type PutTextResult, type ToolApproval } from "./data-plane.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("agent-tools-apply");
@@ -106,6 +109,19 @@ function approvedPrompt(params: Record<string, unknown>): { text?: string } | { 
   return text ? { text } : {};
 }
 
+/** Stores the prompt of a row just made and `use`s it; the row is removed when either fails, so the approval can be tried again. */
+async function withStoredPrompt(put: () => Promise<PutTextResult>, use: (put: PutTextResult) => Promise<unknown>, actor: { orgId: string; userId: string }, remove: () => Promise<unknown>): Promise<void> {
+  let stored: PutTextResult | undefined;
+  try {
+    stored = await put();
+    await use(stored);
+  } catch (err) {
+    await remove().catch((e: unknown) => log.warn(`a row without its prompt stayed: ${errMsg(e)}`));
+    if (stored) await deleteTexts(actor, [stored.id]).catch(() => {});
+    throw err;
+  }
+}
+
 async function createAgent(params: Record<string, unknown>, userId: string): Promise<ApplyResult> {
   const name = str(params["name"]);
   const description = str(params["description"]);
@@ -136,12 +152,16 @@ async function createAgent(params: Record<string, unknown>, userId: string): Pro
     scope: "personal",
     color: str(params["color"]) || "#6366f1",
     modelId: str(params["modelId"]),
-    config: { tools: toConfigTools(resolved) },
+    config: withRevision({ tools: toConfigTools(resolved) }),
     owner: { connect: { id: userId } },
     org: { connect: { id: orgId } },
   });
-  const put = await storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
-  await agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: userId });
+  await withStoredPrompt(
+    () => storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" }),
+    (put) => agentRepository.createAndActivatePromptVersion({ agentId: created.id, put, createdByUserId: userId }),
+    { orgId, userId },
+    () => agentRepository.delete(slug, orgId),
+  );
 
   await writeAuditLog({
     actorUserId: userId,
@@ -222,7 +242,7 @@ async function updateAgent(params: Record<string, unknown>, userId: string, appr
     return { ok: false, error: `You don't have permission to change the agent "${slug}".` };
   }
 
-  const data: Record<string, unknown> = {};
+  const data: Prisma.AgentUpdateManyMutationInput = {};
   const changed: string[] = [];
   for (const field of ["name", "description", "modelId", "color"] as const) {
     const value = str(params[field]);
@@ -242,12 +262,10 @@ async function updateAgent(params: Record<string, unknown>, userId: string, appr
   }
 
   let note: string | undefined;
+  let tools: ReturnType<typeof toConfigTools> | undefined;
   if (params["tools"] !== undefined) {
     const resolved = await resolveTools(strList(params["tools"]), orgId, userId);
-    // config is opaque JSON: merge so a tools-only change can't drop the
-    // agent's other settings (automationProvider, sandbox flags, …).
-    const existingConfig = (agent.config ?? {}) as Record<string, unknown>;
-    data["config"] = { ...existingConfig, tools: toConfigTools(resolved) };
+    tools = toConfigTools(resolved);
     changed.push("tools");
     note = unknownToolsNote(resolved.unknown);
   }
@@ -256,7 +274,9 @@ async function updateAgent(params: Record<string, unknown>, userId: string, appr
     return { ok: false, error: "Nothing to change — no fields were supplied." };
   }
 
-  await agentRepository.update(slug, orgId, data);
+  // The other settings stay (automationProvider, sandbox flags, …).
+  if (tools) await editAgentConfig(agent.id, (stored) => ({ ...stored, tools }), data);
+  else await agentRepository.update(slug, orgId, data as Prisma.AgentUpdateInput);
   await writeAuditLog({
     actorUserId: userId,
     eventType: "AGENT_UPDATED",
@@ -304,8 +324,12 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
     createdByUserId: userId,
     org: { connect: { id: orgId } },
   });
-  const put = await storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
-  await subagentDefinitionRepository.update(name, orgId, { systemPrompt: put.marker });
+  await withStoredPrompt(
+    () => storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" }),
+    (put) => subagentDefinitionRepository.update(name, orgId, { systemPrompt: put.marker }),
+    { orgId, userId },
+    () => prisma.subagentDefinition.delete({ where: { id: created.id } }),
+  );
 
   await writeAuditLog({
     actorUserId: userId,
@@ -468,15 +492,16 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
 /**
  * Apply an approved agent-authoring action. `userId` is the approver, already
  * verified by flow-action to be the signer of the pending action. `signed` is their device's
- * signature over this call, which the data plane asks for before a prompt a person signed changes.
+ * signature over this call, which the data plane asks for before a prompt a person signed changes;
+ * with `params` when it was made over the call's sealed ones.
  */
 export async function applyAgentToolAction(
   tool: string,
   params: Record<string, unknown>,
   userId: string,
-  signed?: Omit<ToolApproval, "params">,
+  signed?: Omit<ToolApproval, "params"> & { params?: Record<string, unknown> },
 ): Promise<ApplyResult> {
-  const approval = signed && { ...signed, params };
+  const approval = signed && { params, ...signed };
   try {
     switch (tool) {
       case "create-agent":

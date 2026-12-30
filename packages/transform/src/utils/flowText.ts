@@ -37,7 +37,8 @@ export function extractTextFromFlowJson(content: string): string {
     if (Array.isArray(flow.components)) {
       walk(flow.components);
     }
-    return texts.join(' ').replace(/\s+/g, ' ').trim();
+    // A Claw card's sealed text (xyne-claw-shared text-refs.ts) says nothing here.
+    return texts.join(' ').replace(/sealed:r_[0-9a-f]{24}/g, '').replace(/\s+/g, ' ').trim();
   } catch {
     return '';
   }

@@ -31,6 +31,7 @@ import { AgentIndexPanel } from "./AgentIndexPanel";
 interface Props {
   agent: Agent;
   canDelete?: boolean;
+  onAgentChange: (change: (loaded: Agent) => Agent) => void;
 }
 
 const DEFAULT_MIN_CONFIDENCE = 0.8;
@@ -49,7 +50,7 @@ function readMinConfidence(config: Record<string, unknown>): number {
     : DEFAULT_MIN_CONFIDENCE;
 }
 
-export function MemoryTab({ agent, canDelete = false }: Props) {
+export function MemoryTab({ agent, canDelete = false, onAgentChange }: Props) {
   const agentSlug = agent.slug;
   const initialAutoApprove = agent.config.memoryAutoApprove === true;
   const initialMinConfidence = readMinConfidence(agent.config);
@@ -74,9 +75,8 @@ export function MemoryTab({ agent, canDelete = false }: Props) {
         memoryAutoApprove: nextAutoApprove,
         memoryAutoApproveMinConfidence: nextMinConfidence,
       };
-      await updateAgent(agent.slug, { config });
-      agent.config.memoryAutoApprove = nextAutoApprove;
-      agent.config.memoryAutoApproveMinConfidence = nextMinConfidence;
+      const updated = await updateAgent(agent.slug, { config });
+      onAgentChange((a) => ({ ...a, config: updated.config }));
       setSavedMinConfidence(nextMinConfidence);
     } catch (err) {
       setAutoApprove(agent.config.memoryAutoApprove === true);

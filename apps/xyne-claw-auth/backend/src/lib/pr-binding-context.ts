@@ -1,4 +1,5 @@
 import type { AgentWidgetBinding } from "@prisma/client";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { prisma } from "../db.js";
 import { readPrBindingData } from "./agent-widget-binding.js";
 
@@ -7,7 +8,8 @@ const MAX_TITLE_CHARS = 160;
 
 export interface ConversationPrBinding {
   provider: string;
-  title: string;
+  /** Absent when it is sealed: the run's context is sealed whole, and a marker inside a sealed text is never filled. */
+  title?: string;
   status: string | null;
   agentSlug: string | null;
   repo?: string;
@@ -28,7 +30,7 @@ export function toConversationPrBinding(row: AgentWidgetBinding): ConversationPr
   if (!data) return null;
   return {
     provider: data.provider,
-    title: data.title,
+    ...(hasAnyMarker(data.title) ? {} : { title: data.title }),
     status: row.status,
     agentSlug: row.agentSlug,
     ...(data.repo ? { repo: data.repo } : {}),
@@ -73,7 +75,7 @@ export function prBindingsContextBlock(bindings: readonly ConversationPrBinding[
         : `@${binding.agentSlug}`;
     const parts = [
       `**${prLabel(binding)}**`,
-      `"${oneLine(binding.title, MAX_TITLE_CHARS)}"`,
+      ...(binding.title ? [`"${oneLine(binding.title, MAX_TITLE_CHARS)}"`] : []),
       `status: ${status}`,
       `opened by ${author}`,
       `provider: ${binding.provider}`,

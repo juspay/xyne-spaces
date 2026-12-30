@@ -13,6 +13,7 @@ import { AgentMarkdown } from "./AgentMarkdown";
 import type { ToolInvocation, PendingAction, SlidePptConfig } from "../lib/api";
 import { fetchChatAttachmentSlideJson } from "../lib/api";
 import { PptViewer } from "./PptViewer";
+import { useShownParams } from "../lib/useShownParams";
 import { hasAnyMarker } from "../lib/transit";
 
 /**
@@ -121,6 +122,8 @@ export interface BubbleMessage {
   onApproveAction?: (pa: PendingAction) => Promise<void> | void;
   /** Called when user clicks Decline. Parent removes the action from the bubble. */
   onDeclineAction?: (pa: PendingAction) => void;
+  /** Opens the sealed texts among a pending action's params, to show them. */
+  openActionParams?: (params: Record<string, unknown>) => Promise<Record<string, unknown>>;
   /** Optional metadata block rendered BELOW the bubble (used by ActivityTab for run metadata). */
   footer?: React.ReactNode;
 }
@@ -145,6 +148,7 @@ export function MessageBubble({
     pendingActions,
     onApproveAction,
     onDeclineAction,
+    openActionParams,
     footer,
   } = message;
   const isUser = role === "user";
@@ -255,6 +259,7 @@ export function MessageBubble({
                   {hasPendingActions && (
                     <PendingActionBlocks
                       actions={pendingActions!}
+                      openParams={openActionParams}
                       onApprove={onApproveAction}
                       onDecline={onDeclineAction}
                     />
@@ -707,10 +712,12 @@ function InvocationItem({
 // ── Pending action approval cards (write-tool Approve/Decline) ────────────
 function PendingActionBlocks({
   actions,
+  openParams,
   onApprove,
   onDecline,
 }: {
   actions: PendingAction[];
+  openParams?: BubbleMessage["openActionParams"];
   onApprove?: (pa: PendingAction) => Promise<void> | void;
   onDecline?: (pa: PendingAction) => void;
 }) {
@@ -720,6 +727,7 @@ function PendingActionBlocks({
         <PendingActionItem
           key={pa.signature || `${pa.serverType}-${pa.tool}-${i}`}
           action={pa}
+          openParams={openParams}
           onApprove={onApprove}
           onDecline={onDecline}
         />
@@ -730,10 +738,12 @@ function PendingActionBlocks({
 
 function PendingActionItem({
   action,
+  openParams,
   onApprove,
   onDecline,
 }: {
   action: PendingAction;
+  openParams?: BubbleMessage["openActionParams"];
   onApprove?: (pa: PendingAction) => Promise<void> | void;
   onDecline?: (pa: PendingAction) => void;
 }) {
@@ -742,23 +752,25 @@ function PendingActionItem({
   >("idle");
   const [error, setError] = useState<string | null>(null);
 
+  const { params, allShown, show } = useShownParams(action.params, openParams);
   // This browser couldn't open what the action would do, so there is nothing to approve.
   const unread = !action.params || typeof action.params !== "object";
   // Whole: what is approved is what is run.
   const argsText = useMemo(() => {
     if (unread) return "This browser can't show what the action would do, so it can't be approved here.";
     try {
-      return visibleText(JSON.stringify(action.params, null, 2));
+      return visibleText(JSON.stringify(params ?? {}, null, 2));
     } catch {
-      return String(action.params);
+      return String(params);
     }
-  }, [action.params, unread]);
+  }, [params, unread]);
 
   const handleApprove = async () => {
     if (!onApprove) return;
     setState("running");
     setError(null);
     try {
+      if (!allShown) return void (await show().then(() => setState("idle")));
       await onApprove(action);
       setState("approved");
     } catch (err) {

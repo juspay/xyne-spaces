@@ -38,6 +38,8 @@ import { ensureTwinBank, retainTwinMemory, subsystemOfTags } from "./twinMemoryB
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
 import { usageHeaders } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";
+import { TWIN_SEALING_FAILED } from "../lib/twin-event-error.js";
+import { sealTwinTexts } from "../lib/twin-texts.js";
 
 const logger = createLogger("user-memory-curator-client", createTraceId());
 // claw's /distill runs its OWN retry ladder internally: up to
@@ -332,6 +334,15 @@ export async function curateAndPersistBatch(args: {
     return 0;
   }
 
+  // Sealed before anything is recorded or retained: a row is never written with its text.
+  let markers: string[];
+  try {
+    markers = await sealTwinTexts(writable.map((r) => r.text));
+  } catch (err) {
+    await finish("error", 0, TWIN_SEALING_FAILED);
+    throw err;
+  }
+
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -366,7 +377,8 @@ export async function curateAndPersistBatch(args: {
   );
   // Auto-approve also needs a cited line the user wrote; the rest wait for them.
   const notOwnWords = new Set(candidates.filter((c) => c.ownWords !== true).map((c) => c.text));
-  for (const row of writable) {
+  for (const [i, row] of writable.entries()) {
+    const sealedRow = { ...row, text: markers[i]! };
     const jevScore = jevScoreByText.get(row.text as string);
     if (autoApproveEnabled && !notOwnWords.has(row.text) && row.signalScore >= minScore && (jevScore === undefined || jevScore >= 0.5)) {
       try {
@@ -378,7 +390,7 @@ export async function curateAndPersistBatch(args: {
           pipelineEventId,
         });
         rows.push({
-          ...row,
+          ...sealedRow,
           status: "approved",
           approvedAt: now,
           hindsightMemoryId,
@@ -403,7 +415,7 @@ export async function curateAndPersistBatch(args: {
       }
     }
 
-    rows.push({ ...row, status: "pending", pipelineEventId });
+    rows.push({ ...sealedRow, status: "pending", pipelineEventId });
   }
 
   const result = await (prisma.userMemoryCandidate.createMany as any)({ data: rows });

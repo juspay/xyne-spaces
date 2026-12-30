@@ -29,7 +29,7 @@ import { errMsg } from "../src/lib/errors.js";
 import { isLocalFolderContextItem, PLAIN_CONTEXT_KEYS } from "../src/lib/local-folder-context.js";
 import { invocationsMetadataOnly } from "../src/lib/metric-sessions.js";
 import { runErrorClass } from "../src/lib/run-error-class.js";
-import { flowTokenIds, isAgentCardFlow } from "../src/lib/transit.js";
+import { flowTokenIds, isAgentCardFlow, withoutDraftPrompt } from "../src/lib/transit.js";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => {
@@ -143,7 +143,8 @@ const TABLES: Table[] = [
       if (p.bad("uiFlows")) {
         const flows = (r["uiFlows"] as Row[]).filter((f) => typeof f?.["screenId"] === "string");
         for (const [i, f] of flows.entries()) {
-          if (!isAgentCardFlow(f["screenId"]) && !f["sealedJson"]) p.seal(JSON.stringify(f), (m) => (flows[i] = { screenId: f["screenId"], ...(flowTokenIds(f) && { data: flowTokenIds(f) }), sealedJson: m }));
+          if (isAgentCardFlow(f["screenId"])) flows[i] = withoutDraftPrompt(f);
+          else if (!f["sealedJson"]) p.seal(JSON.stringify(f), (m) => (flows[i] = { screenId: f["screenId"], ...(flowTokenIds(f) && { data: flowTokenIds(f) }), sealedJson: m }));
         }
         p.data["uiFlows"] = flows;
       }

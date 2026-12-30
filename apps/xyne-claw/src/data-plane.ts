@@ -19,7 +19,9 @@
  *   reply  a main-agent model call carries REPLY_STEP_HEADER (agent.ts); the shim turns it
  *          into `reply: { step }`, and the data plane streams that reply's text to the user
  *          through claw-auth. Its `claw_stream` event says whether it was delivered.
- *   args   MCP tools register their free-text argument fields (sealArgsFor, mcp.ts); every
+ *   args   Our own write tools' free text is sealed by a list of the data plane's own
+ *          (xyne-claw-shared own-write-tools.ts).
+ *          MCP tools register their free-text argument fields (sealArgsFor, mcp.ts); every
  *          model call of the run sends them as `sealArgs`, and the data plane seals what the
  *          model writes there. Those arguments reach claw as markers; `tool` fills them.
  *   sign   before a sandbox claim is created, the run asks for its signed git list
@@ -985,6 +987,12 @@ export function freeTextPointers(schema: unknown, at = "", depth = 0): string[] 
     }
   }
   return [...out];
+}
+
+/** Whether an argument the model wrote is blank: of a sealed one, its facts say so. */
+export function isBlankArg(text: string): boolean {
+  const ref = refOf(text.trim());
+  return ref ? currentDataPlaneRun()?.facts.get(ref)?.empty === true : !text.trim();
 }
 
 /**

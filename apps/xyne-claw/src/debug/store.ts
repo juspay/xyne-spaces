@@ -34,6 +34,7 @@ import { createLogger } from "../logger.js";
 import { metric } from "../metrics.js";
 import { BlobIndex, type BlobLine } from "./blobs.js";
 import { compareRunIdsNewestFirst } from "./keys.js";
+import { storedEvent, withoutTexts } from "./stored.js";
 import type { CaptureLevel, DebugEventV2, RunHeader } from "./types.js";
 
 const log = createLogger("debug");
@@ -113,7 +114,7 @@ export class RunStore {
   appendEvent(e: DebugEventV2): void {
     let line: string;
     try {
-      line = JSON.stringify(e);
+      line = JSON.stringify(storedEvent(e));
     } catch (err) {
       // A non-serializable payload is a recorder bug, but it must not take the
       // run down — drop the one event and keep the trace.
@@ -130,7 +131,7 @@ export class RunStore {
   writeHeader(h: RunHeader): void {
     let body: string;
     try {
-      body = JSON.stringify(h);
+      body = JSON.stringify(withoutTexts(h));
     } catch (err) {
       this.onFailure("serialize_header", err);
       return;
@@ -345,13 +346,14 @@ async function readRunRaw(runDir: string): Promise<RawRun | null> {
   ]);
 
   const newest = Math.max(head.mtimeMs, events.mtimeMs, blobs.mtimeMs);
-  const header = inferCrash(head.header, newest, Date.now());
+  // A run still on disk may be one an earlier version wrote.
+  const header = withoutTexts(inferCrash(head.header, newest, Date.now()));
   const warnings = [...events.warnings, ...blobs.warnings];
   if (header.status === "crashed" && head.header.status === "running") {
     warnings.push("run had no finish record; status inferred as crashed");
   }
 
-  return { header, events: events.values, blobLines: blobs.values, warnings };
+  return { header, events: events.values.map(storedEvent), blobLines: blobs.values, warnings };
 }
 
 function indexBlobs(lines: BlobLine[], warnings: string[]): BlobIndex {

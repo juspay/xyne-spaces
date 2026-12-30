@@ -133,7 +133,7 @@ export async function hiddenToolSources(orgId: string): Promise<Set<string>> {
   return new Set(servers.filter((server) => !isVisibleInOrg(server, orgId)).map((server) => `mcp:${server.type}`));
 }
 
-/** Org-visible tools for /available and /agents/suggest-tools. */
+/** Org-visible tools for /tools/available and /ask (suggest-tools). */
 export async function buildAvailableToolsCatalog(orgId: string): Promise<AvailableToolsCatalog> {
   const { SUBAGENT_DEFINITIONS, parseToolsConfig } = await import("xyne-claw-shared");
 

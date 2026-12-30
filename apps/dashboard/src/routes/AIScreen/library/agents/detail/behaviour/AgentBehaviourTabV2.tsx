@@ -1,12 +1,10 @@
-import { useState, type ReactElement } from 'react';
+import { Fragment, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button/index';
 import { MultiSelect } from '@/components/ui/MultiSelect';
-import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { useClawResearchAgentOptions } from '@/hooks/useClawResearchAgentOptions';
-import { updateClawAgent } from '@/services/claw/clawAuthAgentsService';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   applyBehaviour,
@@ -18,6 +16,11 @@ import {
   MAX_DELEGATIONS_PER_RUN_BOUNDS,
   delegationBudgetOptions,
 } from '@/services/claw/delegationBudget';
+import {
+  reminderBoxes,
+  remindersChanged,
+  withReminders,
+} from '../../../../../../../../../packages/xyne-claw-shared/src/agent-reminders';
 import {
   DetailCard,
   DetailLockedNote,
@@ -38,7 +41,11 @@ import {
   UPDATE_AGENT_TOOL,
   type AgentBuildingTool,
 } from './agentBuildingConfig';
+import { saveAgentConfig } from '../saveAgentConfig';
 import { ActingOnItsOwnSection, OptimizationsSection } from './ActingOnItsOwn';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
+import { CONFIG_CHANGED } from '../../../../../../../../../packages/xyne-claw-shared/browser/agent-config';
+import { textInput } from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { BehaviourTextDialog } from './BehaviourTextDialog';
 import { StructuredOutputDialog } from './StructuredOutputDialog';
 import {
@@ -74,22 +81,24 @@ export function AgentBehaviourTabV2({
   const sandbox = readSandboxDraft(agent.config);
   const agentBuilding = readAgentBuilding(agent.config, agent.delegationTier);
 
-  const [reminders, setReminders] = useState(behaviour.promptInjection);
-  const remindersDirty = reminders.trim() !== behaviour.promptInjection.trim();
+  const [reminders, setReminders] = useState(behaviour.reminders);
+  // The settings the boxes were filled from: someone else's reminders are never saved over, and show while nothing is typed.
+  const [filledFrom, setFilledFrom] = useState(agent.config);
+  const remindersDirty = remindersChanged(filledFrom, reminders);
+  if (!remindersDirty && filledFrom !== agent.config) {
+    setFilledFrom(agent.config);
+    if (remindersChanged(filledFrom, behaviour.reminders)) setReminders(behaviour.reminders);
+  }
 
   const persist = async (config: Record<string, unknown>, message: string): Promise<boolean> => {
     if (saving) return false;
     setSaving(true);
-    const previous = agent;
-    queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, config });
     try {
-      const updated = await updateClawAgent(agent.slug, { config });
-      queryClient.setQueryData(clawAgentDetailKey(agent.slug), updated);
+      await saveAgentConfig(queryClient, agent, config);
       void queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] });
       toast.success(message);
       return true;
     } catch (err) {
-      queryClient.setQueryData(clawAgentDetailKey(agent.slug), previous);
       toast.error(clawErrorText(err, 'Could not update this agent'));
       return false;
     } finally {
@@ -158,21 +167,32 @@ export function AgentBehaviourTabV2({
             >
               Description
             </label>
-            <textarea
-              id='behaviour-reminders'
-              value={reminders}
-              readOnly={!editable}
-              onChange={e => setReminders(e.target.value)}
-              placeholder="eg. Always respond in the user's language"
-              data-track-category='Claw Agents'
-              data-track-name='Agent detail v2: reminders'
-              className='h-[86px] w-full resize-y rounded-2xl border border-border bg-card p-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground read-only:opacity-70 focus:outline-hidden focus:ring-1 focus:ring-ring'
-            />
+            {reminders.map((reminder, i) => (
+              <Fragment key={reminder.id}>
+                <ClawSealedText value={reminder.content} />
+                <textarea
+                  id={i === 0 ? 'behaviour-reminders' : undefined}
+                  {...textInput(reminder.content, !editable || busy)}
+                  onChange={e =>
+                    setReminders(list =>
+                      list.map(r => (r.id === reminder.id ? { ...r, content: e.target.value } : r)),
+                    )
+                  }
+                  placeholder="eg. Always respond in the user's language"
+                  data-track-category='Claw Agents'
+                  data-track-name='Agent detail v2: reminders'
+                  className='h-[86px] w-full resize-y rounded-2xl border border-border bg-card p-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground read-only:opacity-70 focus:outline-hidden focus:ring-1 focus:ring-ring'
+                />
+              </Fragment>
+            ))}
             {editable && remindersDirty && (
               <div className='flex items-center justify-end gap-3'>
                 <Button
                   variant='ghost'
-                  onClick={() => setReminders(behaviour.promptInjection)}
+                  onClick={() => {
+                    setReminders(behaviour.reminders);
+                    setFilledFrom(agent.config);
+                  }}
                   disabled={busy}
                   className='h-auto rounded-xl px-3 py-2 text-sm'
                   data-track-category='Claw Agents'
@@ -182,12 +202,16 @@ export function AgentBehaviourTabV2({
                 </Button>
                 <Button
                   onClick={() => {
-                    void saveBehaviour({ promptInjection: reminders }, 'Reminders updated').then(
-                      ok => {
-                        if (!ok) return;
-                        setReminders(reminders.trim());
-                      },
-                    );
+                    if (remindersChanged(filledFrom, behaviour.reminders)) {
+                      toast.error(CONFIG_CHANGED);
+                      return;
+                    }
+                    void saveBehaviour({ reminders }, 'Reminders updated').then(ok => {
+                      if (!ok) return;
+                      const saved = withReminders(agent.config, reminders);
+                      setReminders(reminderBoxes(saved));
+                      setFilledFrom(saved);
+                    });
                   }}
                   loading={busy}
                   className='h-auto rounded-xl bg-foreground px-3 py-2 text-sm text-background hover:bg-foreground/90'

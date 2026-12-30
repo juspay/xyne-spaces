@@ -1,6 +1,9 @@
 import { clawApiRequest } from './clawRequest';
-import { removedFileTexts } from '../../../../../packages/xyne-claw-shared/browser/device';
-import { clawTextDeleteSignature, sealedClawCreate, withSealedClawTexts } from './clawDevice';
+import {
+  removedFileTexts,
+  textSlot,
+} from '../../../../../packages/xyne-claw-shared/browser/device';
+import { clawTextDelete, sealedClawCreate, withSealedClawTexts } from './clawDevice';
 import type { Skill, SkillFileMeta } from './clawSkillsTypes';
 
 /**
@@ -9,7 +12,9 @@ import type { Skill, SkillFileMeta } from './clawSkillsTypes';
  * personal skills. Mirrors claw-auth's listSkills.
  */
 export function listSkills(userId: string): Promise<Skill[]> {
-  return clawApiRequest<Skill[]>(`/skills?userId=${encodeURIComponent(userId)}`);
+  return clawApiRequest<Skill[]>(`/skills?userId=${encodeURIComponent(userId)}`, {
+    texts: 'skill',
+  });
 }
 
 export interface CreateSkillPayload {
@@ -23,6 +28,7 @@ export interface CreateSkillPayload {
 /** Creates a personal skill (`POST /skills`). Mirrors claw-auth's createSkill. */
 export async function createSkill(payload: CreateSkillPayload, userId: string): Promise<Skill> {
   return clawApiRequest<Skill>('/skills', {
+    texts: 'skill',
     method: 'POST',
     userId,
     body: JSON.stringify(await sealedClawCreate(payload, { content: ['skill-body', {}] })),
@@ -46,6 +52,7 @@ export interface SkillFileContent extends SkillFileMeta {
 export function getSkillFile(slug: string, fileId: string): Promise<SkillFileContent> {
   return clawApiRequest<SkillFileContent>(
     `/skills/${encodeURIComponent(slug)}/files/${encodeURIComponent(fileId)}`,
+    { texts: 'skillFile' },
   );
 }
 
@@ -54,12 +61,15 @@ export function getSkillFile(slug: string, fileId: string): Promise<SkillFileCon
  * edit permission server-side (throws {@link ClawApiError} 403 otherwise).
  */
 export async function updateSkill(
-  slug: string,
+  { id, slug }: Pick<Skill, 'id' | 'slug'>,
   payload: { name?: string; description?: string; content?: string; enabled?: boolean },
   userId: string,
 ): Promise<Skill> {
-  const body = await withSealedClawTexts(payload, { content: ['skill-body', { skillSlug: slug }] });
+  const body = await withSealedClawTexts(payload, {
+    content: ['skill-body', { skillSlug: slug }, textSlot.skillBody(id)],
+  });
   return clawApiRequest<Skill>(`/skills/${encodeURIComponent(slug)}`, {
+    texts: 'skill',
     method: 'PUT',
     userId,
     body: JSON.stringify(body),
@@ -77,30 +87,33 @@ export function deleteSkill(slug: string, userId: string): Promise<void> {
 /**
  * Replaces the entire file bundle for a skill (`PUT /skills/{slug}/files`). All
  * existing files are replaced. `SKILL.md` is not sent here — it lives on the
- * skill's `content`.
+ * skill's `content`. `shown` is the skill's file list as the page shows it: only those of its files
+ * are signed for as removed.
  */
 export async function replaceSkillFiles(
-  slug: string,
+  { id, slug }: Pick<Skill, 'id' | 'slug'>,
   files: Array<{ relativePath: string; content: string; contentType?: string }>,
+  shown: readonly SkillFileMeta[],
   userId: string,
 ): Promise<void> {
+  const removed = await removedFileTexts(id, shown, files);
   // Every file is a stored text, sealed here: a binary one as its base64.
   const sealed = await Promise.all(
-    files.map(file =>
+    files.map(async file =>
       withSealedClawTexts(file, {
         content: [
           'skill-file',
           { skillFile: { skillSlug: slug, relativePath: file.relativePath } },
+          await textSlot.skillFile(id, file.relativePath),
         ],
       }),
     ),
   );
-  const removed = removedFileTexts(await listSkillFiles(slug), files);
-  const deleteSignature = removed.length ? await clawTextDeleteSignature(removed) : undefined;
+  const textDelete = removed.length ? await clawTextDelete(removed) : undefined;
   return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}/files`, {
     method: 'PUT',
     userId,
-    body: JSON.stringify({ files: sealed, deleteSignature }),
+    body: JSON.stringify({ files: sealed, textDelete }),
   });
 }
 
@@ -125,6 +138,7 @@ export function getSkillShareRequest(
 ): Promise<SkillShareRequest | null> {
   return clawApiRequest<SkillShareRequest | null>(`/skills/${encodeURIComponent(slug)}/request`, {
     userId,
+    texts: 'skillRequest',
   });
 }
 
@@ -199,6 +213,7 @@ export function importSkills(
   userId: string,
 ): Promise<{ imported: Skill[]; failed: Array<{ path: string; error: string }> }> {
   return clawApiRequest('/skills/import', {
+    texts: 'importedSkills',
     method: 'POST',
     userId,
     body: JSON.stringify(payload),

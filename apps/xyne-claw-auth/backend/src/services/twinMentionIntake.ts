@@ -13,6 +13,7 @@
 import { userRepository } from "../repositories/index.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import type { Logger } from "../logger.js";
+import { SealedMention } from "../lib/data-plane.js";
 import { shouldTwinRespond, recordTwinSilence, FAIL_CLOSED } from "./twinRespondGate.js";
 import { runAs } from "../acl/principal.js";
 import { userPrincipal } from "../acl/identity.js";
@@ -21,13 +22,13 @@ import { userPrincipal } from "../acl/identity.js";
 export interface TwinMentionPayload {
   conversationId: string;
   messageId: string;
-  content: string;
-  cleanContent: string;
   createdAt: string | number;
   userId: string;
   channelId: string;
   senderName?: string;
   channelName?: string;
+  /** The message's text, sealed by Spaces to the data plane (Spaces claw/events.ts). */
+  clawTwinMention?: unknown;
 }
 
 /**
@@ -95,7 +96,7 @@ export async function twinGateAllowsDispatch(
 
 async function gateAllowsDispatch(userId: string, payload: TwinMentionPayload, log: Logger): Promise<boolean> {
   const decision = await shouldTwinRespond(userId, {
-    incoming: payload.content ?? "",
+    mention: SealedMention.safeParse(payload.clawTwinMention).data,
     ...(payload.channelName ? { channelName: payload.channelName } : {}),
     ...(payload.channelId ? { channelId: payload.channelId } : {}),
     ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
@@ -122,14 +123,13 @@ async function gateAllowsDispatch(userId: string, payload: TwinMentionPayload, l
         ...(payload.channelName ? { channelName: payload.channelName } : {}),
         ...(payload.userId ? { senderId: payload.userId } : {}),
         occurredAt: payload.createdAt,
-        triggerPreview: payload.cleanContent || payload.content,
       },
       decision ?? FAIL_CLOSED,
     ).catch(() => {});
     return false;
   }
   log.info(
-    `Twin: proceeding for ${userId} — gate=${decision.source} respond=true conf=${decision.confidence.toFixed(2)}`,
+    `Twin: proceeding for ${userId} — gate respond=true conf=${decision.confidence.toFixed(2)}`,
   );
   return true;
 }

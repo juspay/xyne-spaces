@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/Button/index';
 import {
   Select,
@@ -8,11 +8,22 @@ import {
   SelectValue,
 } from '@/components/ui/Select/index';
 import { validateBehaviour, type BehaviourDraft } from '@/services/claw/behaviourConfig';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
+import { CONFIG_CHANGED } from '../../../../../../../../../packages/xyne-claw-shared/browser/agent-config';
+import { canonicalJson } from '../../../../../../../../../packages/xyne-claw-shared/browser/device';
+import { textInput } from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 
 const LABEL = 'text-sm font-medium leading-[1.2] tracking-[-0.1px] text-foreground';
 const FIELD =
   'w-full rounded-2xl border border-border bg-card p-4 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
+
+/** The schema and a json template stay readable: the runtime fills the template in itself. */
+const READABLE = (
+  <p className='text-xs text-muted-foreground'>
+    Not encrypted: don&apos;t put anything secret here.
+  </p>
+);
 
 const TYPE_OPTIONS = [
   { value: 'json', label: 'JSON' },
@@ -35,14 +46,18 @@ export function StructuredOutputDialog({
   onSave,
 }: StructuredOutputDialogProps): ReactElement {
   const [draft, setDraft] = useState<BehaviourDraft>(behaviour);
+  // One template per format while the dialog is open: each keeps what was typed.
+  const [templates, setTemplates] = useState({ json: '', markdown: '' });
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setDraft({ ...behaviour, outputFormatEnabled: true });
-      setError(null);
-    }
-  }, [open, behaviour]);
+  // Filled when it opens: a save that is refused, or a refetch, leaves what was typed.
+  const [filledFrom, setFilledFrom] = useState<BehaviourDraft | null>(null);
+  if (open && !filledFrom) {
+    setFilledFrom(behaviour);
+    setDraft({ ...behaviour, outputFormatEnabled: true });
+    setTemplates({ json: '', markdown: '', [behaviour.outputType]: behaviour.outputTemplate });
+    setError(null);
+  }
+  if (!open && filledFrom) setFilledFrom(null);
 
   const patch = (next: Partial<BehaviourDraft>): void => {
     setDraft(current => ({ ...current, ...next }));
@@ -50,7 +65,10 @@ export function StructuredOutputDialog({
   };
 
   const submit = (): void => {
-    const message = validateBehaviour(draft);
+    const message =
+      canonicalJson(behaviour) === canonicalJson(filledFrom)
+        ? validateBehaviour(draft)
+        : CONFIG_CHANGED;
     if (message) {
       setError(message);
       return;
@@ -97,7 +115,16 @@ export function StructuredOutputDialog({
         <span className={LABEL}>Format</span>
         <Select
           value={draft.outputType}
-          onValueChange={next => patch({ outputType: next === 'markdown' ? 'markdown' : 'json' })}
+          disabled={saving}
+          onValueChange={next => {
+            const outputType = next === 'markdown' ? 'markdown' : 'json';
+            setTemplates(kept => ({ ...kept, [draft.outputType]: draft.outputTemplate }));
+            patch({
+              outputType,
+              outputTemplate:
+                outputType === draft.outputType ? draft.outputTemplate : templates[outputType],
+            });
+          }}
         >
           <SelectTrigger
             size='sm'
@@ -126,6 +153,7 @@ export function StructuredOutputDialog({
           <textarea
             id='behaviour-output-schema'
             value={draft.outputSchema}
+            readOnly={saving}
             onChange={e => patch({ outputSchema: e.target.value })}
             spellCheck={false}
             placeholder={'{\n  "type": "object",\n  "properties": {}\n}'}
@@ -133,6 +161,7 @@ export function StructuredOutputDialog({
             data-track-name='Agent detail v2: output schema'
             className={`${FIELD} h-[180px] resize-y font-mono text-xs leading-5`}
           />
+          {READABLE}
         </section>
       )}
 
@@ -140,15 +169,17 @@ export function StructuredOutputDialog({
         <label htmlFor='behaviour-output-template' className={LABEL}>
           Template
         </label>
+        <ClawSealedText value={draft.outputTemplate} />
         <textarea
           id='behaviour-output-template'
-          value={draft.outputTemplate}
+          {...textInput(draft.outputTemplate, saving)}
           onChange={e => patch({ outputTemplate: e.target.value })}
           placeholder='Optional outline the answer should follow'
           data-track-category='Claw Agents'
           data-track-name='Agent detail v2: output template'
           className={`${FIELD} h-[86px] resize-y`}
         />
+        {draft.outputType === 'json' && READABLE}
       </section>
 
       <section className='flex w-full flex-col gap-3'>
@@ -158,6 +189,7 @@ export function StructuredOutputDialog({
         <input
           id='behaviour-output-require-tools'
           value={draft.outputRequireTools}
+          readOnly={saving}
           onChange={e => patch({ outputRequireTools: e.target.value })}
           placeholder='search, read-file'
           data-track-category='Claw Agents'

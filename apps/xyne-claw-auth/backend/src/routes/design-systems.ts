@@ -6,12 +6,14 @@
  * These routes serve the record form: several per org, each with its own
  * DESIGN.md, token CSS and asset descriptors.
  *
- * Two notes on the ACL, because it is NOT a copy of the agent rule:
+ * Three notes on the ACL, because it is NOT a copy of the agent rule:
  *
  *  - The agent rule is "owner, EDITOR/CONTRIBUTOR share, or agent admin", and it
  *    is scoped by agent slug. A DesignSystem has no slug and no share rows — it
  *    belongs to the org — so the write rule is the org-level analogue:
  *    **creator or agent admin** (rows are always looked up in the caller's org).
+ *  - `designMd` and `tokensCss` are stored texts (lib/data-plane.ts, texts): the row holds their
+ *    markers, a save sends a sealed box. The data plane has the same rules, and their size limits.
  *  - Reads are org-wide on purpose. Every agent in the org can be pointed at any
  *    of these, so hiding one from a member who can already select it would only
  *    make the picker lie.
@@ -27,10 +29,11 @@ import {
   designSystemRepository,
   DESIGN_SYSTEM_SOURCES,
 } from "../repositories/index.js";
-import { DESIGN_SYSTEM_MAX_CHARS } from "../repositories/designSystemRepository.js";
 import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
+import { DataPlaneError, deleteNamedTexts, SignedDelete, storeText, type TextActor } from "../lib/data-plane.js";
+import { ROW_ID, TextInput, textSource } from "./texts.js";
 import { writeAuditLog } from "../lib/audit.js";
-import { asyncHandler, ok, badRequest, unauthorized, notFound } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, notFound, errMsg } from "../lib/http.js";
 import { guard } from "../acl/guard.js";
 import * as org from "../acl/policies/org.js";
 import * as designSystem from "../acl/policies/design-system.js";
@@ -42,15 +45,21 @@ const log = createLogger("design-systems");
 export const designSystemsRouter: Router = Router();
 
 const MAX_NAME_CHARS = 120;
-/** Token CSS is not prompt-injected, so it is not bound by the 32k prompt cap. */
-const MAX_TOKENS_CSS_CHARS = 64_000;
+/** Each text field's kind, and what a person reads when it is too long (the data plane's MAX_UNITS). */
+const TEXTS = {
+  designMd: { kind: "design-system", tooLong: "designMd must be at most 32,000 characters" },
+  tokensCss: { kind: "design-tokens", tooLong: "tokensCss must be at most 64,000 characters" },
+} as const;
+type TextField = keyof typeof TEXTS;
 
 const assetsSchema = z.record(z.string(), z.unknown());
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(MAX_NAME_CHARS),
-  designMd: z.string().max(DESIGN_SYSTEM_MAX_CHARS).optional(),
-  tokensCss: z.string().max(MAX_TOKENS_CSS_CHARS).optional(),
+  /** The id its texts were sealed to (texts/intake with create). */
+  id: z.string().regex(ROW_ID).optional(),
+  designMd: TextInput.optional(),
+  tokensCss: TextInput.optional(),
   assets: assetsSchema.nullable().optional(),
   source: z.enum(DESIGN_SYSTEM_SOURCES).optional(),
   sourceUrl: z.string().url().max(2048).nullable().optional(),
@@ -58,11 +67,11 @@ const createSchema = z.object({
   sourceCommit: z.string().max(128).nullable().optional(),
 });
 
-const updateSchema = createSchema.partial();
+const updateSchema = createSchema.omit({ id: true }).partial().extend({
+  /** The texts this save clears, as the editor's browser signed them. */
+  textDelete: SignedDelete.optional(),
+});
 
-/** 32k is the cap the claw runtime enforces before injecting
- *  (apps/xyne-claw/src/task-commands.ts). Rejecting at write time keeps a saved
- *  system from being silently dropped at run time. */
 const describeZodError = (err: z.ZodError): string =>
   err.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
 
@@ -86,6 +95,29 @@ function requireCaller(req: Request): Caller {
 }
 
 
+/** Store the texts `input` sends for system `id`; the columns they go to, with their markers. */
+async function storeTexts(req: Request, actor: TextActor, id: string, input: Partial<Record<TextField, TextInput | undefined>>): Promise<Partial<Record<TextField, string>>> {
+  // Each source is checked before the first put.
+  const sent = (Object.keys(TEXTS) as TextField[]).flatMap((field) => {
+    const value = input[field];
+    return value === undefined ? [] : [{ field, from: value === "" ? undefined : textSource(req, value) }];
+  });
+  const out: Partial<Record<TextField, string>> = {};
+  for (const { field, from } of sent) {
+    try {
+      out[field] = from ? (await storeText(actor, TEXTS[field].kind, { orgId: actor.orgId, designSystemId: id }, from.source, { base: from.base })).marker : "";
+    } catch (err) {
+      if (err instanceof DataPlaneError && err.status === 413) throw badRequest(TEXTS[field].tooLong, "text-too-long");
+      throw err;
+    }
+  }
+  return out;
+}
+
+/** Delete the texts `markers` name. The save or delete they go with stands without it. */
+const dropTexts = (actor: TextActor, markers: string[], signed: SignedDelete | undefined) =>
+  deleteNamedTexts(actor, markers, signed).catch((err: unknown) => log.warn(`[design-systems] texts not deleted: ${errMsg(err)}`));
+
 const toJsonInput = (assets: Record<string, unknown> | null | undefined) =>
   assets === undefined ? undefined : (assets as Prisma.InputJsonValue | null);
 
@@ -98,10 +130,16 @@ designSystemsRouter.post("/", guard({ who: ["user"], check: org.member }), async
   const caller = requireCaller(req);
   const input = parseBody(createSchema, req.body);
 
-  const created = await designSystemRepository.create(caller.orgId, caller.requesterId, {
-    ...input,
-    assets: toJsonInput(input.assets),
-  });
+  const { designMd, tokensCss, ...rest } = input;
+  if ((designMd || tokensCss) && !input.id) throw badRequest("id (the intake's rowId) is required with a sealed text");
+  let created = await designSystemRepository.create(caller.orgId, caller.requesterId, { ...rest, assets: toJsonInput(input.assets) });
+  try {
+    const texts = await storeTexts(req, { orgId: caller.orgId, userId: caller.requesterId }, created.id, { designMd, tokensCss });
+    created = await designSystemRepository.setTexts(created.id, texts);
+  } catch (err) {
+    await designSystemRepository.remove(created.id, caller.orgId).catch(() => {});
+    throw err;
+  }
 
   await writeAuditLog({
     actorUserId: caller.requesterId,
@@ -130,18 +168,19 @@ designSystemsRouter.patch("/:id", guard({ who: ["user"], params: { id: designSys
   const existing = await designSystemRepository.findById(req.params.id, caller.orgId);
   if (!existing) throw notFound("Design system not found");
 
-  const updated = await designSystemRepository.update(existing.id, caller.orgId, {
-    ...input,
-    assets: toJsonInput(input.assets),
-  });
+  const { designMd, tokensCss, textDelete, ...rest } = input;
+  const actor = { orgId: caller.orgId, userId: caller.requesterId };
+  const texts = await storeTexts(req, actor, existing.id, { designMd, tokensCss });
+  const updated = await designSystemRepository.update(existing.id, caller.orgId, { ...rest, ...texts, assets: toJsonInput(input.assets) }, !!designMd || !!tokensCss);
   if (!updated) throw notFound("Design system not found");
+  await dropTexts(actor, (Object.keys(texts) as TextField[]).filter((f) => !texts[f]).map((f) => existing[f]), textDelete);
 
   await writeAuditLog({
     actorUserId: caller.requesterId,
     eventType: "DESIGN_SYSTEM_UPDATED",
     targetId: updated.id,
     description: `Design system "${updated.name}" updated`,
-    metadata: { orgId: caller.orgId, changed: Object.keys(input), version: updated.version },
+    metadata: { orgId: caller.orgId, changed: [...Object.keys(rest), ...Object.keys(texts)], version: updated.version },
   });
 
   ok(res, updated);
@@ -153,6 +192,9 @@ designSystemsRouter.delete("/:id", guard({ who: ["user"], params: { id: designSy
   const existing = await designSystemRepository.findById(req.params.id, caller.orgId);
   if (!existing) throw notFound("Design system not found");
 
+  // Before the row goes: the data plane takes the signature only from the system's editor.
+  const { textDelete } = parseBody(z.object({ textDelete: SignedDelete.optional() }), req.body);
+  await dropTexts({ orgId: caller.orgId, userId: caller.requesterId }, [existing.designMd, existing.tokensCss], textDelete);
   const removed = await designSystemRepository.remove(existing.id, caller.orgId);
   if (!removed) throw notFound("Design system not found");
 

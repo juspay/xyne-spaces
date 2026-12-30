@@ -10,10 +10,7 @@
  * runSessionParamsSchema     -> the :sessionId in POST /run/:sessionId/cancel
  *                               and POST /run/:sessionId/interrupt-with-reply
  * providerProbeSchema        -> POST /internal/provider-probe
- * generatePromptSchema       -> POST /generate-prompt
  * generateRoutingCardSchema  -> POST /generate-routing-card
- * generateOutputFormatSchema -> POST /generate-output-format
- * suggestToolsSchema         -> POST /suggest-tools
  *
  * Why this is required : these bodies arrived unvalidated, so a malformed
  * field became a confusing failure deep inside a handler instead of a 400 at
@@ -34,7 +31,7 @@
  */
 import { z } from "zod";
 import { isSessionOf } from "../../safe-id.js";
-import { boundedText, nonBlankString, safeId, trimmedSafeId, truncatedText } from "./common.js";
+import { nonBlankString, safeId, trimmedSafeId } from "./common.js";
 
 const skill = z.looseObject({
   slug: z.string().optional(),
@@ -269,20 +266,6 @@ export const providerProbeSchema = z.looseObject({
 export type ProviderProbeBody = z.infer<typeof providerProbeSchema>;
 
 /**
- * Browser-reachable (agent wizard → claw-auth proxy, which forwards req.body
- * verbatim). Both hops allow 50 MB and nothing downstream truncates, so these
- * are the first bound.
- * Truncate, not reject: a long prompt should not become a 400 in a wizard.
- */
-export const generatePromptSchema = z.looseObject({
-  intent: z.string().min(1),
-  agentName: truncatedText(200).optional().catch(undefined),
-  existingPrompt: truncatedText(20_000).optional().catch(undefined),
-});
-
-export type GeneratePromptBody = z.infer<typeof generatePromptSchema>;
-
-/**
  * The optionals stay `z.unknown()`: the handler filters those arrays
  * ELEMENT-WISE, where any `z.array(...)` would reject the whole array and
  * discard the valid entries with it. `name` has no `.min(1)` — empty is
@@ -297,59 +280,3 @@ export const generateRoutingCardSchema = z.looseObject({
 });
 
 export type GenerateRoutingCardBody = z.infer<typeof generateRoutingCardSchema>;
-
-/**
- * `existingSchema`/`existingTemplate` are BOUNDED, not truncated: cutting a
- * JSON Schema mid-token hands the generator a broken draft and it returns a
- * repaired-looking contract silently missing the tail. No `.catch` either —
- * that reads as "not refining" and generates from scratch instead of failing.
- *
- * `format` stays unknown: the handler compares `=== "markdown"`, so every
- * other value already means the JSON branch. An enum would reject payloads
- * that work today.
- */
-export const generateOutputFormatSchema = z.looseObject({
-  description: nonBlankString,
-  format: z.unknown().optional(),
-  // `.nullish()`, not `.optional()`: a null short-circuits before `.trim()`
-  // today and works, so rejecting it would break a caller that sends one.
-  existingSchema: boundedText(20_000).nullish(),
-  existingTemplate: boundedText(20_000).nullish(),
-  agentName: truncatedText(200).optional().catch(undefined),
-});
-
-export type GenerateOutputFormatBody = z.infer<typeof generateOutputFormatSchema>;
-
-/**
- * `readTools`/`writeTools` are REQUIRED with no `.catch`: the handler reads
- * `i.readTools.map(...)` with no `?? []` guard — unlike the two top-level
- * arrays — so a missing list throws in the flattening block, which runs
- * OUTSIDE the try and hangs the request.
- *
- * Leaf scalars stay unknown: they are `${}`-interpolated, and the caller fills
- * them from DB columns that may legitimately be null.
- */
-const suggestToolsEntry = z.looseObject({
-  name: z.unknown().optional(),
-  description: z.unknown().optional(),
-  riskLevel: z.unknown().optional(),
-});
-
-export const suggestToolsSchema = z.looseObject({
-  intent: nonBlankString,
-  catalog: z.looseObject({
-    subagents: z.array(suggestToolsEntry).optional(),
-    integrations: z
-      .array(
-        z.looseObject({
-          slug: z.unknown().optional(),
-          label: z.unknown().optional(),
-          readTools: z.array(suggestToolsEntry),
-          writeTools: z.array(suggestToolsEntry),
-        }),
-      )
-      .optional(),
-  }),
-});
-
-export type SuggestToolsBody = z.infer<typeof suggestToolsSchema>;

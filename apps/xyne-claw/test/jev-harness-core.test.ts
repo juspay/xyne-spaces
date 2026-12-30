@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { XOR_TIMEOUT_MS, normaliseScores, xor, xorConfig, xorEnabled, type XorAnswer } from "../src/xor.js";
-import { answerProb, band, runJudgeSite } from "../src/judge-site.js";
+import { answerProb, runJudgeSite } from "../src/judge-site.js";
 import { buildJudgeState, summariseTranscript } from "../src/judge-state.js";
 import { attachRunMessages, currentRunMessages, pinRunTask } from "../src/run-context.js";
 import { takeSiftParam, withSiftParam } from "../src/tool-call-context.js";
@@ -73,7 +73,7 @@ describe("runJudgeSite", () => {
   it("unsure → fallback, answers kept for the caller", async () => {
     const r = await runJudgeSite({
       site: "t", enabled: true, state: "s", questions,
-      decide: (a) => (band(answerProb(a, "q"), 0.7, 0.3) === "yes" ? "jev" : null),
+      decide: (a) => ((answerProb(a, "q") ?? 0) >= 0.7 ? "jev" : null),
       fallback: async () => "old", ask: async () => answersOf(0.5),
     });
     expect(r).toMatchObject({ decision: "old", outcome: "unsure" });
@@ -84,7 +84,7 @@ describe("runJudgeSite", () => {
     const fallback = vi.fn(async () => "old");
     const r = await runJudgeSite({
       site: "t", enabled: true, state: "s", questions,
-      decide: (a) => (band(answerProb(a, "q"), 0.7, 0.3) === "yes" ? "jev" : null),
+      decide: (a) => ((answerProb(a, "q") ?? 0) >= 0.7 ? "jev" : null),
       fallback, ask: async () => answersOf(0.9),
     });
     expect(r).toMatchObject({ decision: "jev", outcome: "decided" });
@@ -104,13 +104,6 @@ describe("runJudgeSite", () => {
     await runJudgeSite({ site: "t", enabled: true, state: "s", questions, decide: () => 1, ask });
     expect(ask.mock.calls[0]![0]).toMatchObject({ state: "s", questions, purpose: "t" });
     expect(ask.mock.calls[0]![0]).not.toHaveProperty("timeoutMs");
-  });
-
-  it("band: ≥ high yes, ≤ low no, between null", () => {
-    expect(band(0.7, 0.7, 0.3)).toBe("yes");
-    expect(band(0.3, 0.7, 0.3)).toBe("no");
-    expect(band(0.5, 0.7, 0.3)).toBeNull();
-    expect(band(undefined, 0.7, 0.3)).toBeNull();
   });
 });
 

@@ -6,12 +6,14 @@ const m = vi.hoisted(() => {
   return {
     logger: fns("info", "warn", "error", "debug"),
     user: fns("findUnique", "update"),
-    candidate: fns("count", "groupBy", "findMany", "findFirst", "update", "deleteMany"),
+    candidate: fns("count", "groupBy", "findMany", "findFirst", "findUnique", "update", "deleteMany"),
     event: fns("findMany", "findFirst", "findUnique"),
     recallHit: fns("findMany"),
     agentRun: fns("count"),
     files: fns("ensureDefaultFiles", "listFiles", "setLoadInPrompt", "deleteFile", "upsertFile"),
     listUserTwinMemories: vi.fn(),
+    sealTwinTexts: vi.fn(),
+    openTwinRefs: vi.fn(),
     memory: {} as Record<string, unknown>,
   };
 });
@@ -34,6 +36,7 @@ vi.mock("../queue/digital-twin-backfill-queue.js", () => ({
   backfillJobIsLive: vi.fn(),
   probeBackfillJob: vi.fn(),
 }));
+vi.mock("../lib/twin-texts.js", () => ({ sealTwinTexts: m.sealTwinTexts, openTwinRefs: m.openTwinRefs }));
 vi.mock("../services/userMemoryFetcher.js", () => ({ countUserRecords: vi.fn() }));
 vi.mock("../services/twinSourceRecords.js", () => ({ fetchSourceRecords: vi.fn() }));
 vi.mock("../services/digitalTwinPipelineEvents.js", () => ({ recordPipelineEvent: vi.fn() }));
@@ -71,13 +74,17 @@ import { recordPipelineEvent } from "../services/digitalTwinPipelineEvents.js";
 import { curateRecordsInBatches } from "../services/userMemoryCuratorClient.js";
 import { digitalTwinRouter } from "./digital-twin.js";
 import * as guardModule from "../acl/guard.js";
+import { runAs, type Principal } from "../acl/principal.js";
+import { DataPlaneError } from "../lib/data-plane.js";
+
+const MARKER = `⟦ref:r_${"a".repeat(24)}⟧`;
 
 type Handler = (req: Request, res: Response, next?: () => void) => Promise<void>;
 type Route = { path: string; methods: Record<string, boolean>; stack: Array<{ handle: Handler }> };
 const routes = (digitalTwinRouter as unknown as { stack: Array<{ route?: Route }> }).stack.flatMap((l) => (l.route ? [l.route] : []));
 
 // Routes with the G4 pause guard between requireUserAuth and the handler.
-const PAUSED = new Set(["/enable", "/backfill/resume", "/synthesize", "/upload-md", "/pipeline/events/:id/retry"]);
+const PAUSED = new Set(["/clusters/:subsystem/approve", "/candidates/:id", "/enable", "/backfill/resume", "/synthesize", "/upload-md", "/pipeline/events/:id/retry"]);
 
 // [method, path, logger.error message of its catch | null when it has no catch], in registration order.
 const ROUTES: Array<[string, string, string | null]> = [
@@ -94,6 +101,7 @@ const ROUTES: Array<[string, string, string | null]> = [
   ["post", "/memories/delete", null],
   ["post", "/disable", "[digital-twin] /disable failed"],
   ["get", "/graph", "[digital-twin] /graph failed"],
+  ["post", "/twin-memory/open", null],
   ["get", "/clusters", "[digital-twin] /clusters failed"],
   ["get", "/clusters/:subsystem", "[digital-twin] /clusters/:subsystem failed"],
   ["post", "/clusters/:subsystem/approve", "[digital-twin] /clusters/:subsystem/approve failed"],
@@ -827,6 +835,9 @@ describe("digital twin router", () => {
         ["post", "/enable", { body: { backfill: { from: "2026-03-01T00:00:00.000Z" } } }],
         ["post", "/upload-md", { body: { filename: "a.md", content: "notes" } }],
         ["post", "/pipeline/events/:id/retry", { params: { id: "ev1" } }],
+        ["post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body: {} }],
+        ["patch", "/candidates/:id", { params: { id: "c1" }, body: { status: "approved" } }],
+        ["patch", "/candidates/:id", { params: { id: "c1" }, body: { status: "approved", editedText: "new" } }],
       ] as const)("%s %s answers 409 before any work", async (method, path, req) => {
         const r = await run(method, path, req, "paused");
         await flush();
@@ -949,6 +960,65 @@ describe("digital twin router", () => {
       });
     });
 
+    describe("PATCH /candidates/:id", () => {
+      const patch = (body: Record<string, unknown>) => run("patch", "/candidates/:id", { params: { id: "c1" }, body }, "u1");
+      beforeEach(() => {
+        m.candidate.findFirst.mockResolvedValue({ id: "c1", userId: "u1", status: "pending", text: MARKER, editedText: null });
+        m.candidate.findUnique.mockResolvedValue({ id: "c1", userId: "u1", status: "pending", text: MARKER, editedText: null });
+        m.candidate.update.mockImplementation(async ({ data }: { data: object }) => ({ id: "c1", ...data }));
+      });
+
+      it("stores an edit sealed", async () => {
+        m.sealTwinTexts.mockResolvedValue([MARKER]);
+        await patch({ editedText: "Prefers short replies" });
+        expect(m.sealTwinTexts).toHaveBeenCalledWith(["Prefers short replies"]);
+        expect(m.candidate.update.mock.calls[0]![0].data).toMatchObject({ editedText: MARKER });
+        expect(JSON.stringify(m.candidate.update.mock.calls)).not.toContain("short replies");
+      });
+
+      it("refuses an edit that holds a marker", async () => {
+        const r = await patch({ editedText: `${MARKER} and more` });
+        expect(r.status).toHaveBeenCalledWith(400);
+        expect(m.candidate.update).not.toHaveBeenCalled();
+      });
+
+      it("rejects a candidate", async () => {
+        const r = await patch({ status: "rejected" });
+        expect(r.status).not.toHaveBeenCalled();
+        expect(m.candidate.update.mock.calls[0]![0].data).toMatchObject({ status: "rejected" });
+        expect(retainTwinMemory).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("POST /twin-memory/open", () => {
+      const b64 = (n: number) => Buffer.alloc(n, 4).toString("base64url");
+      const REF = MARKER.slice(5, -1);
+      const body = { refs: [REF], key: { id: b64(16), publicKey: b64(65) }, deviceSignature: "a.b.c" };
+      const person = { kind: "user", userId: "u1", ids: ["u1"], orgId: "org1" } as Principal;
+      const open = (b: Record<string, unknown>) => runAs(person, () => run("post", "/twin-memory/open", { body: b }, "u1"));
+
+      it("opens the caller's own refs to their browser's key", async () => {
+        m.openTwinRefs.mockResolvedValue({ epk: "e", items: {} });
+        const r = await open(body);
+        expect(r.json).toHaveBeenCalledWith({ success: true, data: { epk: "e", items: {} } });
+        expect(m.openTwinRefs).toHaveBeenCalledWith(expect.objectContaining({ userId: "u1", orgId: "org1" }), [REF], body.key, "a.b.c");
+      });
+
+      it("asks for refs, a key and a device signature", async () => {
+        for (const bad of [{ ...body, refs: [] }, { ...body, refs: ["x"] }, { refs: [REF], key: body.key }]) {
+          expect((await open(bad)).status).toHaveBeenCalledWith(400);
+        }
+        expect(m.openTwinRefs).not.toHaveBeenCalled();
+      });
+
+      it("passes the data plane's refusal on as 403", async () => {
+        m.openTwinRefs.mockRejectedValue(new DataPlaneError(403, "refused", "no-passkey"));
+        const r = await open(body);
+        expect(r.status).toHaveBeenCalledWith(403);
+        expect(r.json).toHaveBeenCalledWith(expect.objectContaining({ code: "no-passkey" }));
+      });
+    });
+
     describe("POST /clusters/:subsystem/approve", () => {
       const cand = (id: string, extra: Record<string, unknown> = {}) => ({
         id,
@@ -958,7 +1028,13 @@ describe("digital twin router", () => {
         pipelineEventId: `p-${id}`,
         ...extra,
       });
-      const approve = (userId: string) => run("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body: { candidateIds: ["c1", "c2", "c3"] } }, userId);
+      // The handler behind the pause.
+      const approveWith = async (body: Record<string, unknown>, userId: string) => {
+        const r = call("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body }, userId);
+        await r.done;
+        return r;
+      };
+      const approve = (userId: string) => approveWith({ candidateIds: ["c1", "c2", "c3"] }, userId);
 
       it("answers 0/0 when nothing is pending, without taking the lock", async () => {
         m.candidate.findMany.mockResolvedValue([]);
@@ -970,13 +1046,13 @@ describe("digital twin router", () => {
 
       it("takes only the proposals named, and needs them named", async () => {
         m.candidate.findMany.mockResolvedValue([]);
-        await run("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body: { candidateIds: ["a", "b"] } }, "ca-ids");
+        await approveWith({ candidateIds: ["a", "b"] }, "ca-ids");
         expect(m.candidate.findMany).toHaveBeenCalledWith({
           where: { userId: "ca-ids", subsystem: "work", status: "pending", id: { in: ["a", "b"] } },
         });
         m.candidate.findMany.mockClear();
         for (const body of [{}, { candidateIds: [] }]) {
-          const r = await run("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body }, "ca-ids");
+          const r = await approveWith(body, "ca-ids");
           expect(r.status).toHaveBeenCalledWith(400);
         }
         expect(m.candidate.findMany).not.toHaveBeenCalled();

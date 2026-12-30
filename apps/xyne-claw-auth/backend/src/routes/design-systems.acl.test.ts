@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
 /**
@@ -15,7 +15,15 @@ const state = vi.hoisted(() => ({
   orgAdmins: new Set<string>(),
 }));
 
-vi.mock("../repositories/designSystemRepository.js", () => ({ DESIGN_SYSTEM_MAX_CHARS: 32_000 }));
+const plane = vi.hoisted(() => ({ storeText: vi.fn(), deleteTexts: vi.fn(async (..._args: unknown[]) => 0) }));
+vi.mock("../lib/data-plane.js", async (original) => {
+  const real = await original<typeof import("../lib/data-plane.js")>();
+  return {
+    ...real,
+    storeText: plane.storeText,
+    deleteNamedTexts: async (actor: unknown, columns: string[], signature?: string) => void (await plane.deleteTexts(actor, columns.filter(Boolean), signature)),
+  };
+});
 
 vi.mock("../repositories/index.js", () => ({
   DESIGN_SYSTEM_SOURCES: ["manual", "url", "screenshot", "repo", "file", "library"],
@@ -28,10 +36,10 @@ vi.mock("../repositories/index.js", () => ({
     listByOrg: vi.fn(async (orgId: string) => state.systems.filter((s) => s["orgId"] === orgId)),
     findById: vi.fn(
       async (id: string, orgId: string) =>
-        state.systems.find((s) => s["id"] === id && s["orgId"] === orgId) ?? null,
+        structuredClone(state.systems.find((s) => s["id"] === id && s["orgId"] === orgId) ?? null),
     ),
     create: vi.fn(async (orgId: string, createdBy: string, input: Record<string, any>) => {
-      const row = {
+      const row: Record<string, any> = {
         id: `ds-${state.systems.length + 1}`,
         orgId,
         createdBy,
@@ -52,6 +60,7 @@ vi.mock("../repositories/index.js", () => ({
       }
       return row;
     }),
+    setTexts: vi.fn(async (id: string, texts: Record<string, string>) => Object.assign(state.systems.find((s) => s["id"] === id)!, texts)),
     remove: vi.fn(async (id: string, orgId: string) => {
       const index = state.systems.findIndex((s) => s["id"] === id && s["orgId"] === orgId);
       if (index < 0) return false;
@@ -94,6 +103,7 @@ vi.mock("../acl/policies/conversation.js", () => ({
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  createTraceId: () => "trace",
 }));
 
 interface CallOptions {
@@ -152,6 +162,13 @@ async function requestJson(
   });
 }
 
+const ROW = `c${"0".repeat(24)}`;
+const MARKER = `⟦text:t_${"a".repeat(24)}⟧`;
+const SEALED = { box: { keyId: "k", epk: "e", sealed: "s" }, deviceSignature: "a.b.c" };
+
+// The first import of the router loads the whole module graph.
+beforeAll(() => import("./design-systems.js"), 60_000);
+
 describe("design system route authorization", () => {
   beforeEach(() => {
     state.systems = [
@@ -191,11 +208,38 @@ describe("design system route authorization", () => {
     expect(got.body["data"]).toMatchObject({ createdBy: "user-b", orgId: "org-1", source: "manual" });
   });
 
-  it("rejects a design doc over the runtime injection cap", async () => {
-    const got = await requestJson("POST", "/", {
-      body: { name: "Too big", designMd: "x".repeat(32_001) },
-    });
-    expect(got.status).toBe(400);
+  it("stores a new system's sealed texts under the id they were sealed to, and keeps their markers", async () => {
+    plane.storeText.mockResolvedValueOnce({ marker: MARKER });
+    const got = await requestJson("POST", "/", { body: { id: ROW, name: "Sealed", designMd: SEALED } });
+    expect(got.status).toBe(201);
+    expect(plane.storeText).toHaveBeenCalledWith({ orgId: "org-1", userId: "user-a" }, "design-system", { orgId: "org-1", designSystemId: ROW }, { box: SEALED.box, deviceSignature: "a.b.c" }, { base: undefined });
+    expect(state.systems.at(-1)).toMatchObject({ id: ROW, designMd: MARKER, tokensCss: "" });
+  });
+
+  it("takes no readable text and leaves no row behind", async () => {
+    for (const body of [{ id: ROW, name: "Plain", designMd: "# Plain" }, { id: ROW, name: "Plain", tokensCss: ":root{}" }, { name: "No id", designMd: SEALED }]) {
+      expect((await requestJson("POST", "/", { body })).status).toBe(400);
+    }
+    expect((await requestJson("PATCH", "/ds-1", { body: { designMd: "# Plain" } })).status).toBe(400);
+    expect(state.systems.map((s) => s["designMd"])).toEqual(["# Acme", "# Rival"]);
+  });
+
+  it("says when a design doc is over the cap, and leaves no row behind", async () => {
+    const { DataPlaneError } = await import("../lib/data-plane.js");
+    plane.storeText.mockRejectedValueOnce(new DataPlaneError(413, "refused", "text-too-long"));
+    const got = await requestJson("POST", "/", { body: { id: ROW, name: "Too big", designMd: SEALED } });
+    expect(got).toEqual({ status: 400, body: { success: false, error: "designMd must be at most 32,000 characters" } });
+    expect(state.systems).toHaveLength(2);
+  });
+
+  it("deletes a cleared text, and a deleted system's, on the editor's signature", async () => {
+    state.systems[0]!["designMd"] = MARKER;
+    const signed = (kind: string) => ({ texts: [{ id: MARKER.slice(6, -1), kind, slot: `design_systems/ds-1/${kind}` }], deviceSignature: "a.b.c" });
+    expect((await requestJson("PATCH", "/ds-1", { body: { designMd: "", textDelete: signed("design-system") } })).status).toBe(200);
+    expect(state.systems[0]!["designMd"]).toBe("");
+    state.systems[0]!["tokensCss"] = MARKER;
+    expect((await requestJson("DELETE", "/ds-1", { body: { textDelete: signed("design-tokens") } })).status).toBe(200);
+    expect(plane.deleteTexts.mock.calls.map((c) => c.slice(1))).toEqual([[[MARKER], signed("design-system")], [[MARKER], signed("design-tokens")]]);
   });
 
   it("rejects an unknown source", async () => {

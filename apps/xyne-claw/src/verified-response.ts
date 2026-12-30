@@ -18,8 +18,8 @@ import crypto from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { PendingResponse } from "xyne-claw-shared";
-import { sealArgsFor } from "./data-plane.js";
-import { verifyResponse, renderRejection } from "./verify-response.js";
+import { isBlankArg, sealArgsFor } from "./data-plane.js";
+import { verifyResponse, renderRejection, sealVerdictText } from "./verify-response.js";
 import { metric } from "./metrics.js";
 
 import { createLogger } from "./logger.js";
@@ -111,6 +111,7 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
   // data plane seals `message` (sealArgs), the verifier runs there.
   // As the reply, claw-auth may reveal it to post it, as it does the model's text.
   sealArgsFor(SUBMIT_RESPONSE_TOOL_NAME, parameters, { reply: true });
+  sealVerdictText();
 
   return {
     name: SUBMIT_RESPONSE_TOOL_NAME,
@@ -119,7 +120,7 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
     parameters,
     async execute(_toolCallId: string, params: unknown) {
       const message = String((params as Record<string, unknown> | undefined)?.["message"] ?? "");
-      if (!message.trim()) {
+      if (isBlankArg(message)) {
         return { content: [{ type: "text" as const, text: "Error: message is required." }], details: {} };
       }
 
@@ -148,12 +149,7 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
 
       rejections += 1;
       metric.count("response_verify_reject", { agentSlug: opts.agentSlug ?? "", round: String(rejections) });
-      log.info(
-        `[verify-response] rejected draft (round ${rejections}/${MAX_REJECTIONS}): ${verdict.errors
-          .map((e) => e.claim)
-          .join("; ")
-          .slice(0, 200)}`,
-      );
+      log.info(`[verify-response] rejected draft (round ${rejections}/${MAX_REJECTIONS}): claims=${verdict.errors.length}`);
       // No abort: returning the rejection lets pi re-prompt the model, which
       // resubmits via submit-response again.
       return { content: [{ type: "text" as const, text: renderRejection(verdict.errors) }], details: {} };

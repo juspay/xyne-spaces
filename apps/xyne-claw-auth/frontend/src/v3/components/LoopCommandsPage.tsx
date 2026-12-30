@@ -143,11 +143,11 @@ export function LoopCommandsPage() {
     if (draft?.id) void listLoopCommandVersions(draft.id).then(setVersions).catch(() => setVersions([]));
   }, [draft?.id]);
 
-  const rollback = async (version: number) => {
+  const rollback = async (version: LoopCommandVersionInfo) => {
     if (!draft?.id || !catalogue) return;
     try {
       const row = await rollbackLoopCommand(draft.id, version);
-      showSnackbar({ variant: "success", title: `Restored v${version} as v${row.version}` });
+      showSnackbar({ variant: "success", title: `Restored v${version.version} as v${row.version}` });
       setDraft(draftFrom(row, catalogue.templates));
       setVersions(await listLoopCommandVersions(row.id));
       await load();
@@ -319,7 +319,7 @@ export function LoopCommandsPage() {
                     {r.mine && catalogue && (
                       <div className="flex justify-end gap-1.5">
                         {isSequence(r) && <Button size="sm" variant="ghost" onClick={() => navigate(`/v3/loop-commands/editor?id=${r.id}`)}>Open in editor</Button>}
-                        <Button size="sm" variant="ghost" onClick={() => { setError(null); void openStoredTexts(r).then((o) => setDraft(draftFrom(o, catalogue.templates))); }}>Edit</Button>
+                        <Button size="sm" variant="ghost" onClick={() => { setError(null); void openStoredTexts(r, "loop").then((o) => setDraft(draftFrom(o, catalogue.templates))); }}>Edit</Button>
                         <Button size="sm" variant="ghost" onClick={() => void publish(r, !r.published)}>{r.published ? "Unpublish" : "Publish"}</Button>
                         <button type="button" aria-label={`Delete ${r.command}`} onClick={() => void remove(r)} className="px-1 text-xyne-fg-muted hover:text-xyne-error-fg">
                           <TrashIcon size={15} />
@@ -484,7 +484,7 @@ export function LoopCommandsPage() {
                     {v.current ? (
                       <span className="text-[11px] text-xyne-fg-muted">current</span>
                     ) : (
-                      <Button size="sm" variant="ghost" onClick={() => void rollback(v.version)}>Restore</Button>
+                      <Button size="sm" variant="ghost" onClick={() => void rollback(v)}>Restore</Button>
                     )}
                   </div>
                 ))}

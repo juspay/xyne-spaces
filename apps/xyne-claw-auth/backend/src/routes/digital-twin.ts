@@ -22,11 +22,17 @@
  *   3. GET /clusters surfaces them grouped by subsystem.
  *   4. POST /clusters/:subsystem/approve retains each approved candidate to
  *      Hindsight under tag `user:<userId>` and `subsystem:<subsystem>`.
+ *      Paused, as is approving one: the rows hold markers, which only their owner's browser opens.
  *   5. The Digital Twin agent (slug=`digital-twin`) recalls only `user:<userId>`
  *      tagged memories — enforced server-side in memory-search.ts (claw).
  */
 
 import { Router, type Request, type Response } from "express";
+import { z } from "zod";
+import { hasAnyMarker, isRefId, TWIN_TEXTS_CONVERSATION } from "xyne-claw-shared/text-refs";
+import { personInOrg } from "../acl/principal.js";
+import { DeviceSignature, TransitKey } from "../lib/transit.js";
+import { openTwinRefs, sealTwinTexts } from "../lib/twin-texts.js";
 import { errorMiddleware, pausedFor, refusalStatus } from "../lib/http.js";
 import { getOrgId } from "../middleware/agent-acl.js";
 import { TextInput, textSource } from "./texts.js";
@@ -719,6 +725,35 @@ digitalTwinRouter.get("/graph", requireUserAuth, guard({ who: ["user"] }), guard
   res.json({ success: true, data: { nodes, edges } });
 }));
 
+// ── Opening the twin's stored texts ────────────────────────────────────────
+
+const OpenBody = z.object({ refs: z.array(z.string().refine(isRefId)).min(1).max(500), key: TransitKey, deviceSignature: DeviceSignature });
+
+// The caller's own proposed memories and pipeline events, sealed to their browser's key. The data
+// plane checks their device's signature, and opens only what was sealed for them.
+digitalTwinRouter.post(`/${TWIN_TEXTS_CONVERSATION}/open`, requireUserAuth, guard({ who: ["user"] }), async (req, res) => {
+  const person = personInOrg(req);
+  if (!person) {
+    res.status(401).json({ success: false, error: "Unauthenticated" });
+    return;
+  }
+  const body = OpenBody.safeParse(req.body ?? {});
+  if (!body.success) {
+    res.status(400).json({ success: false, error: "refs (1 to 500 reference ids), key ({ id, publicKey }) and deviceSignature are required" });
+    return;
+  }
+  try {
+    res.json({ success: true, data: await openTwinRefs(person, body.data.refs, body.data.key, body.data.deviceSignature) });
+  } catch (err) {
+    logger.warn("[digital-twin] open failed", { err: errMsg(err) });
+    if (refusalStatus(err) === 403) {
+      res.status(403).json({ success: false, error: "You can't open this from this browser", code: (err as { reason?: string }).reason });
+      return;
+    }
+    res.status((err as { status?: number }).status === 503 ? 503 : 502).json({ success: false, error: "Could not open the texts" });
+  }
+});
+
 // ── 4. Clusters (grouped pending view) ─────────────────────────────────────
 
 digitalTwinRouter.get("/clusters", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /clusters failed", async (req, res, userId) => {
@@ -760,7 +795,7 @@ digitalTwinRouter.get("/clusters/:subsystem", requireUserAuth, guard({ who: ["us
 
 // ── 5. Cluster batch-approve ───────────────────────────────────────────────
 
-digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /clusters/:subsystem/approve failed", async (req, res, userId) => {
+digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused"), guarded("[digital-twin] /clusters/:subsystem/approve failed", async (req, res, userId) => {
   const subsystem = String(req.params["subsystem"]);
   const { candidateIds } = (req.body ?? {}) as { candidateIds?: unknown };
   if (!Array.isArray(candidateIds) || candidateIds.length === 0 || !candidateIds.every((id) => typeof id === "string")) {
@@ -829,7 +864,9 @@ digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guard({ 
 
 // ── 6. Per-candidate edit / approve / reject ───────────────────────────────
 
-digitalTwinRouter.patch("/candidates/:id", requireUserAuth, guard({ who: ["user"], params: { id: twin.candidate } }), guarded("[digital-twin] PATCH /candidates/:id failed", async (req, res, userId) => {
+const asksApproval = (req: Request): boolean => (req.body as { status?: unknown } | undefined)?.status === "approved";
+
+digitalTwinRouter.patch("/candidates/:id", requireUserAuth, guard({ who: ["user"], params: { id: twin.candidate } }), pausedFor("memory-curation-paused", asksApproval), guarded("[digital-twin] PATCH /candidates/:id failed", async (req, res, userId) => {
   const id = String(req.params["id"]);
   const body = (req.body ?? {}) as { editedText?: string; status?: string };
 
@@ -845,7 +882,12 @@ digitalTwinRouter.patch("/candidates/:id", requireUserAuth, guard({ who: ["user"
 
   const updates: Record<string, unknown> = {};
   if (typeof body.editedText === "string") {
-    updates["editedText"] = body.editedText;
+    // A page that couldn't open the text shows its marker: never saved as the edit.
+    if (hasAnyMarker(body.editedText)) {
+      res.status(400).json({ success: false, error: "This text isn't open in your browser. Reload the page, then edit it again." });
+      return;
+    }
+    [updates["editedText"]] = await sealTwinTexts([body.editedText]);
   }
 
   let hindsightMemoryId: string | null = candidate.hindsightMemoryId ?? null;

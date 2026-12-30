@@ -166,6 +166,8 @@ export interface AgentCardData {
   /** The ONLY user allowed to act on this card (fail-closed in flow-action). */
   userId: string;
   conversationId?: string;
+  /** The conversation it was drafted in, when that is another one than it is posted in: its sealed texts open there. */
+  runConversationId?: string;
   channelId?: string;
 }
 
@@ -344,6 +346,7 @@ export function buildAgentCardFlow(props: AgentCardProps, data: AgentCardData): 
       ...(data.targetSlug ? { targetSlug: data.targetSlug } : {}),
       userId: data.userId,
       ...(data.conversationId ? { conversationId: data.conversationId } : {}),
+      ...(data.runConversationId ? { runConversationId: data.runConversationId } : {}),
       ...(data.channelId ? { channelId: data.channelId } : {}),
     })
     .build();
@@ -380,6 +383,8 @@ export interface AgentUpdateApprovalAction {
   cardId?: string;
   channelId?: string;
   conversationId?: string;
+  /** Signed, as on buildWriteApprovalFlow. */
+  runConversationId?: string;
 }
 
 const MAX_CHANGE_VALUE = 300;
@@ -439,6 +444,7 @@ export function buildAgentUpdateApprovalFlow(
       ...(action.cardId ? { cardId: action.cardId } : {}),
       ...(action.channelId !== undefined ? { channelId: action.channelId } : {}),
       ...(action.conversationId !== undefined ? { conversationId: action.conversationId } : {}),
+      ...(action.runConversationId ? { runConversationId: action.runConversationId } : {}),
     })
     .build();
 }

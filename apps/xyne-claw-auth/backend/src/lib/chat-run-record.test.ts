@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ANSWER_NOT_SEALED } from "xyne-claw-shared/text-refs";
 
 vi.mock("../redis.js", () => ({ redisService: { publish: vi.fn(), getConnection: () => ({ publish: async () => 1 }) } }));
 const started: Array<Record<string, unknown>> = [];
@@ -25,8 +26,16 @@ const {
   normalizeAssistantParts,
   reasoningText,
   recordRunTask,
+  widgetErrorContent,
 } = await import("./chat-run-record.js");
 type AssistantPart = import("./chat-run-record.js").AssistantPart;
+
+describe("widgetErrorContent", () => {
+  it("shows the notice of a finished run whose answer could not be sent, and the general one for any other error", () => {
+    expect(widgetErrorContent(ANSWER_NOT_SEALED, "general")).toBe(ANSWER_NOT_SEALED);
+    expect(widgetErrorContent("boom", "general")).toBe("general");
+  });
+});
 
 describe("recordRunTask", () => {
   const marker = `⟦ref:r_${"a".repeat(24)}⟧`;

@@ -7,9 +7,12 @@ import {
   getStoredPendingActionResolution,
   subscribeToPendingActionResolutions,
 } from '../../../../services/XyneAI/XyneAIPendingActionStore';
+import { useOpenedCard, type CardOrigin } from '../../../../services/claw/sealedCard';
 
 interface PendingActionBlockProps {
   actions: PendingAction[];
+  /** The agent and chat that queued them: their sealed texts are opened from there. */
+  origin: CardOrigin;
   onApprove?: (action: PendingAction, index: number) => Promise<void> | void;
   onDecline?: (action: PendingAction, index: number) => Promise<void> | void;
   onApproveAndContinue?: (action: PendingAction, index: number) => Promise<void> | void;
@@ -17,6 +20,7 @@ interface PendingActionBlockProps {
 
 export function PendingActionBlock({
   actions,
+  origin,
   onApprove,
   onDecline,
   onApproveAndContinue,
@@ -27,6 +31,7 @@ export function PendingActionBlock({
         <PendingActionItem
           key={action.id || `${action.serverType}-${action.tool}-${i}`}
           action={action}
+          origin={origin}
           index={i}
           onApprove={onApprove}
           onDecline={onDecline}
@@ -39,6 +44,7 @@ export function PendingActionBlock({
 
 interface PendingActionItemProps {
   action: PendingAction;
+  origin: CardOrigin;
   index: number;
   onApprove?: ((action: PendingAction, index: number) => Promise<void> | void) | undefined;
   onDecline?: ((action: PendingAction, index: number) => Promise<void> | void) | undefined;
@@ -49,6 +55,7 @@ interface PendingActionItemProps {
 
 function PendingActionItem({
   action,
+  origin,
   index,
   onApprove,
   onDecline,
@@ -59,6 +66,13 @@ function PendingActionItem({
   >(action.resolution ?? 'idle');
   const busy = state === 'running' || state === 'continuing';
   const [error, setError] = useState<string | null>(null);
+  const { shown: params, allShown, show } = useOpenedCard(origin, action.params);
+
+  /** Approving waits until every text is on the card: a click before that only shows them. */
+  const showFirst = async (): Promise<void> => {
+    setError(await show());
+    setState('idle');
+  };
 
   useEffect(() => {
     const syncResolution = (): void => {
@@ -74,6 +88,7 @@ function PendingActionItem({
     setState('running');
     setError(null);
     try {
+      if (!allShown) return await showFirst();
       await onApprove(action, index);
       setState('approved');
     } catch (err) {
@@ -87,6 +102,7 @@ function PendingActionItem({
     setState('continuing');
     setError(null);
     try {
+      if (!allShown) return await showFirst();
       await onApproveAndContinue(action, index);
       setState('approved');
     } catch (err) {
@@ -141,7 +157,7 @@ function PendingActionItem({
 
       {/* Params preview */}
       <pre className='mb-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-muted px-2 py-1.5 font-mono text-[10px] text-muted-foreground'>
-        {JSON.stringify(action.params, null, 2)}
+        {JSON.stringify(params, null, 2)}
       </pre>
 
       {/* Error message */}

@@ -766,7 +766,6 @@ export function subagentFromChildRun(h: RunHeader, snapshot: Record<string, unkn
       ...(h.parentToolCallId !== undefined ? { parentToolCallId: h.parentToolCallId } : {}),
       subagentName: name,
       ...(h.childKind !== undefined ? { childKind: h.childKind } : {}),
-      ...(h.question !== undefined ? { question: h.question } : {}),
     },
   };
 }

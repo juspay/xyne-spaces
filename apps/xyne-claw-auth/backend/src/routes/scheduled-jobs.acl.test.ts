@@ -104,6 +104,8 @@ vi.mock("./texts.js", async () => {
     },
   };
 });
+const postRunApprovalCards = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => 1));
+vi.mock("./webhook.js", () => ({ postRunApprovalCards, approvalCardsNote: vi.fn() }));
 vi.mock("./design-shares.js", () => ({ designShareUrl: vi.fn() }));
 vi.mock("../lib/scheduled-job-card.js", async (importOriginal) => ({ ...(await importOriginal<object>()), deliverToJobThread: vi.fn() }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => ({ botUserId: "bot-1" })) }));
@@ -547,6 +549,16 @@ describe("a job's result (handleScheduledJobResult)", () => {
     expect(state.tables["ScheduledJobRun"]).toEqual([expect.objectContaining({ result: "⟦ref:r_out⟧" })]);
     expect(vi.mocked(deliverToJobThread).mock.calls.at(-1)![2]).toMatchObject({ markdownText: "Three new tickets today" });
     expect(JSON.stringify([state.finalized, state.messages, state.tables["ScheduledJobRun"]])).not.toContain("Three new tickets");
+  });
+
+  it("posts its approval cards in the job's thread, as the run whose conversation wrote them", async () => {
+    state.tables["ScheduledJobRun"] = [];
+    Object.assign(jobs()[0]!, { replyMode: "channel", channelId: "chan-a", workspaceId: "ws-1" });
+    vi.mocked(getAgentBotAuth).mockResolvedValueOnce({ botUserId: "bot-1" } as never);
+    vi.mocked(deliverToJobThread).mockResolvedValueOnce({ conversationId: "thread-1" } as never);
+    const out = await resultOf({ sid: "sess-job-a", uid: "user-a" }, "job-a", { sessionId: "sess-job-a", status: "completed", result: "Done", pendingActions: [{ tool: "update-agent" }] } as never);
+    await runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId: "sess-job-a", agentSlug: "helper" }, () => out.after!());
+    expect(postRunApprovalCards).toHaveBeenCalledWith([{ tool: "update-agent" }], expect.objectContaining({ channelId: "chan-a", conversationId: "thread-1" }), expect.anything(), "sess-job-a");
   });
 
   it.each(["completed", "cancelled"])("writes and posts nothing for a run recovery replaced (%s)", async (status) => {

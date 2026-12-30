@@ -7,7 +7,7 @@ tool can drive, so a whole storyboard — static and animated scenes — renders
 ## Why this exists
 
 `create-video-explainer` (`packages/xyne-claw-shared/src/tools/video-explainer/`)
-composes a narrated MP4 from an approved storyboard. Scene kinds:
+composes a silent MP4 from an approved storyboard. Scene kinds:
 
 | Kind | Engine | In base `../agent-workspace`? |
 |---|---|---|
@@ -27,9 +27,6 @@ Manim, D2, and `rsvg-convert` (librsvg2-bin) on top.
   (`D2_LAYOUT=dagre`, the bundled layout engine — *not* the browser-based
   ELK/TALA path) both run fully offline. D2 raster is done by `rsvg-convert`,
   not a headless Chromium, precisely so no browser download is ever attempted.
-- **TTS never enters the box.** The claw pod calls the S2S-guarded
-  `/internal/tts` endpoint and injects the resulting MP3 into the sandbox as a
-  file (`session.files.write`). The `x-s2s-key` never crosses the VM boundary.
 - **Untrusted model-authored code is sandboxed.** `manim.source` and every
   `d2.steps[]` string is written to a file and never shelled. Only the Manim
   `scene` class name is interpolated into a command line, and the validator

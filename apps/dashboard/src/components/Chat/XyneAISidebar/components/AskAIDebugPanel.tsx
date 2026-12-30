@@ -1070,6 +1070,11 @@ function DebugTimelineSection({
     typeof data?.['streamCharsPerSec'] === 'number' ? data['streamCharsPerSec'] : undefined;
 
   const runWarnings = stringList(data?.['warnings']);
+  const headline =
+    asString(data?.['providerError']) ||
+    asString(data?.['question']) ||
+    asString(data?.['task']) ||
+    (data?.['schemaVersion'] ? "The task isn't stored with this trace." : '');
   const headerMeta = [
     asString(data?.['provider']),
     asString(data?.['model']),
@@ -1115,13 +1120,11 @@ function DebugTimelineSection({
             </div>
           )}
 
-          {Boolean(data?.['task'] || data?.['question'] || data?.['providerError']) && (
+          {headline && (
             <p
               className={`text-[12px] leading-relaxed ${data?.['providerError'] ? 'text-red-600 dark:text-red-400' : 'text-xyne-fg-secondary'}`}
             >
-              {asString(data?.['providerError']) ||
-                asString(data?.['question']) ||
-                asString(data?.['task'])}
+              {headline}
             </p>
           )}
 

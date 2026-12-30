@@ -16,7 +16,6 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 
 const DEFAULT_MAX_RETRIES = 3;
-const AGENT_RESULT_LOG_LIMIT = 2_000;
 
 const RunAgentConfigSchema = z.object({
   agentSlug: variableRef(z.string().min(1).describe('Claw agent slug (display/logging only)')),
@@ -127,8 +126,10 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     const attachments = parseAgentAttachments(
       (agentRawResult as { attachments?: unknown }).attachments,
     );
+    const store = automationContextStorage.getStore();
+    const length = typeof rawResult === 'string' ? rawResult.length : 0;
     logger.info(
-      `[RUN_AGENT] callback result — status=${String(envelopeStatus ?? '∅')} rawType=${typeof rawResult} attachments=${attachments.length} raw=${formatForLog(rawResult)}`,
+      `[RUN_AGENT] callback result — executionId=${store?.runId ?? '∅'} stepName=${store?.stepName ?? '∅'} status=${String(envelopeStatus ?? '∅')} rawType=${typeof rawResult} length=${length} attachments=${attachments.length}`,
     );
 
     try {
@@ -277,8 +278,12 @@ function buildRetryPrompt(
 
 function parseAgentJson(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'string') throw new Error(`result is not a string (got ${typeof raw})`);
-  const text = stripJsonFence(raw.trim());
-  const parsed: unknown = JSON.parse(text);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripJsonFence(raw.trim()));
+  } catch {
+    throw new Error('result is not valid JSON');
+  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('result is not a JSON object');
   }
@@ -288,12 +293,4 @@ function parseAgentJson(raw: unknown): Record<string, unknown> {
 function stripJsonFence(text: string): string {
   const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
   return fence?.[1]?.trim() ?? text;
-}
-
-function formatForLog(value: unknown): string {
-  const text = typeof value === 'string' ? JSON.stringify(value) : JSON.stringify(value);
-  if (text === undefined) return 'undefined';
-  return text.length > AGENT_RESULT_LOG_LIMIT
-    ? `${text.slice(0, AGENT_RESULT_LOG_LIMIT)}...[truncated ${text.length - AGENT_RESULT_LOG_LIMIT} chars]`
-    : text;
 }

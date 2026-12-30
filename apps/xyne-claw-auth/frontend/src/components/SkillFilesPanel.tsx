@@ -157,7 +157,7 @@ export async function readSkillBundleFromFileList(files: FileList): Promise<Skil
 }
 
 interface Props {
-  slug: string;
+  skill: { id: string; slug: string };
   canEdit: boolean;
 }
 
@@ -172,7 +172,8 @@ interface Props {
  * gathers everything the user picked into one PUT call and the server
  * atomically swaps the SkillFile set for this skill.
  */
-export function SkillFilesPanel({ slug, canEdit }: Props) {
+export function SkillFilesPanel({ skill, canEdit }: Props) {
+  const { slug } = skill;
   const [files, setFiles] = useState<SkillFileMeta[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -206,9 +207,9 @@ export function SkillFilesPanel({ slug, canEdit }: Props) {
     setUploading(true);
     setError(null);
     try {
-      await replaceSkillFiles(slug, pending.map(({ relativePath, content, contentType }) => ({
+      await replaceSkillFiles(skill, pending.map(({ relativePath, content, contentType }) => ({
         relativePath, content, ...(contentType ? { contentType } : {}),
-      })));
+      })), files);
       setPending(null);
       await reload();
       // Reset the file inputs so picking the same folder again triggers `change`.
@@ -226,7 +227,7 @@ export function SkillFilesPanel({ slug, canEdit }: Props) {
     setUploading(true);
     setError(null);
     try {
-      await replaceSkillFiles(slug, []);
+      await replaceSkillFiles(skill, [], files);
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

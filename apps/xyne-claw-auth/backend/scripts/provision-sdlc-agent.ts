@@ -15,6 +15,7 @@
  */
 import { PrismaClient } from "@prisma/client";
 import { SDLC_AGENT_SLUG } from "xyne-claw-shared";
+import { withRevision } from "../src/lib/agent-config-validation.js";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
 import { TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
 import { agentRepository } from "../src/repositories/index.js";
@@ -52,7 +53,7 @@ async function main() {
       systemPrompt: "",
       scope: DESIRED.scope,
       color: DESIRED.color,
-      config: DESIRED.config,
+      config: withRevision(DESIRED.config),
     },
   });
   const put = await storeText({ orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId, agentId: sdlcAgent.id }, { plain: DESIRED.systemPrompt, reason: "seed" });
@@ -92,11 +93,11 @@ async function main() {
     await prisma.agent.update({
       where: { id: sdlcAgent.id },
       data: {
-        config: {
+        config: withRevision({
           ...config,
           provider: sharedBindings[0]!.provider,
           providerOrder: sharedBindings.map((binding) => binding.provider),
-        },
+        }),
       },
     });
   }

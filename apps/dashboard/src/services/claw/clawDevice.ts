@@ -5,7 +5,6 @@
  */
 import axios from 'axios';
 import {
-  aimAtRow,
   cardRunSignature,
   checkPlace,
   connectionSignatureHeaders,
@@ -14,9 +13,13 @@ import {
   sealConnectorFields,
   sealText,
   sealTypedKey,
+  type AskTask,
   type IntakeBox,
   textActivateSignature,
-  textDeleteSignature,
+  intakeFor,
+  signedTextDelete,
+  type NamedText,
+  type SignedTextDelete,
   clawOrg,
   forgetClawOrg,
   textSignature,
@@ -43,7 +46,9 @@ import {
   type DeviceList,
   type ToolCall,
   withSealedTexts,
+  type TextFields,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { askClaw } from '../../../../../packages/xyne-claw-shared/browser/transit';
 import type { JobOnCard } from '../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 import { apiInstance, tabWorkspaceId } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
@@ -312,6 +317,9 @@ async function saidPlainly(work: () => Promise<void>): Promise<void> {
   }
 }
 
+const NOT_APPROVED_TEXT =
+  "This browser isn't approved for Claw yet. Try again to approve it with your passkey.";
+
 const notApproved = (err: unknown): boolean =>
   err instanceof HttpError && err.reason === 'device-not-approved';
 
@@ -320,10 +328,10 @@ const notApproved = (err: unknown): boolean =>
  * from the click that asked for the action: the prompt needs it), then sign again. Rejects with
  * ClawDeviceSigningError when the browser can't be approved.
  */
-export async function signWithClawDevice(
-  sign: () => Promise<string>,
+export async function signWithClawDevice<T>(
+  sign: () => Promise<T>,
   user: ClawPasskeyUser = signedInPasskeyUser(),
-): Promise<string> {
+): Promise<T> {
   try {
     return await sign();
   } catch (err) {
@@ -433,6 +441,29 @@ async function stillApproved(user: ClawPasskeyUser): Promise<void> {
   if (failed) throw new ClawDeviceSigningError(failed);
 }
 
+/**
+ * One small model task (askClaw), from a click: approves this browser first when it has to. With
+ * `approve` false it only signs.
+ */
+export function askClawModel(
+  task: AskTask,
+  input: Record<string, unknown>,
+  approve = true,
+): Promise<unknown> {
+  return askClaw({
+    task,
+    input,
+    api: (path, body) =>
+      clawApiRequest<unknown>(path, body && { method: 'POST', body: JSON.stringify(body) }),
+    signed: async sign => {
+      if (approve) await stillApproved(signedInPasskeyUser());
+      return sign().catch((err: unknown) => {
+        throw notApproved(err) ? new Error(NOT_APPROVED_TEXT) : err;
+      });
+    },
+  });
+}
+
 async function signedBox(
   place: CredentialPlace,
   box: IntakeBox,
@@ -461,14 +492,22 @@ export async function sealClawText(
   kind: string,
   target: Record<string, unknown>,
   text: string,
-  newRow?: NewTextRow,
+  {
+    newRow,
+    slot,
+    base,
+  }: {
+    newRow?: NewTextRow | undefined;
+    slot?: string | undefined;
+    base?: number | null | undefined;
+  } = {},
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<SealedClawText> {
   const named = await clawApiRequest<TextIntake>('/texts/intake', {
     method: 'POST',
     body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
   });
-  const intake = newRow ? aimAtRow(named, newRow) : named;
+  const intake = intakeFor(named, kind, slot, newRow, base);
   const box = await sealText(intake, text);
   const deviceSignature = await signWithClawDevice(
     () =>
@@ -488,45 +527,49 @@ export async function sealClawText(
 /** `payload` with each named text field sealed (sealClawText) for its kind and target, for `newRow` on a create; the rest as they are. */
 export function withSealedClawTexts<P extends object>(
   payload: P,
-  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+  fields: TextFields<P>,
   newRow?: NewTextRow,
 ): Promise<P> {
-  return withSealedTexts(payload, fields, (kind, target, text) =>
-    sealClawText(kind, target, text, newRow),
+  return withSealedTexts(payload, fields, (kind, target, text, slot) =>
+    sealClawText(kind, target, text, { newRow, slot }),
   );
 }
 
 /** A create's body with its texts sealed for the new row, and the row id the intake named. */
 export async function sealedClawCreate<P extends object>(
   payload: P,
-  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
+  fields: TextFields<P>,
 ): Promise<P & { id?: string }> {
   const row: NewTextRow = {};
   const body = await withSealedClawTexts(payload, fields, row);
   return { ...body, ...(row.id ? { id: row.id } : {}) };
 }
 
-/** The device signature that makes version `key` (`t_…@n`) of a text active, or rejects it (a skill proposal). */
+/** The device signature that makes version `key` (`t_…@n`) of the text of `kind` in `slot` active, or rejects it (a skill proposal). */
 export function clawTextActivateSignature(
   key: string,
+  { kind, slot }: { kind: string; slot: string },
   action: 'activate' | 'reject',
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   const [id = '', version] = key.split('@');
-  return signForClawOrg(org => textActivateSignature(org, id, Number(version), action), user);
+  return signForClawOrg(
+    org => textActivateSignature(org, { id, kind, slot }, Number(version), action),
+    user,
+  );
 }
 
-/** The device signature that deletes stored texts `ids` (a skill's removed files). */
-export function clawTextDeleteSignature(ids: readonly string[]): Promise<string> {
-  return signForClawOrg(org => textDeleteSignature(org, ids));
+/** Stored texts with the device signature that deletes them (a skill's removed files). */
+export function clawTextDelete(texts: NamedText[]): Promise<SignedTextDelete> {
+  return signForClawOrg(org => signedTextDelete(org, texts));
 }
 
 /** A signature naming the org this session acts in, asked for afresh: a workspace switch changes it. */
-function signForClawOrg(
-  sign: (org: string | undefined) => Promise<string>,
+function signForClawOrg<T>(
+  sign: (org: string | undefined) => Promise<T>,
   user: ClawPasskeyUser = signedInPasskeyUser(),
   headers: Record<string, string> = {},
-): Promise<string> {
+): Promise<T> {
   forgetClawOrg();
   return signWithClawDevice(
     async () => sign(await clawOrg(`${CLAW_API_BASE}/api/v1`, headers)),

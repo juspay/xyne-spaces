@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { Fragment, useState, type Dispatch, type SetStateAction } from "react";
 import {
   PlugIcon,
   GearSixIcon,
@@ -19,7 +19,7 @@ import { PromptVersionHistory } from "../../../components/PromptVersionHistory";
 import type { AgentPermissions } from "../../lib/agentPermissions";
 import type { AgentDelegationGrant, ClaudeModelInfo, AvailableTools, DelegationIdentityMode, Skill, ProviderCredential, SandboxRepoOption, SbxGitRepoOption, ResearchAgentOption } from "../../../lib/api";
 import { generateOutputFormat } from "../../../lib/api";
-import { hasAnyMarker } from "../../../lib/transit";
+import { hasAnyMarker, textInput } from "../../../lib/transit";
 import { SealedText } from "../DevicesCard";
 import type { AgentProvider } from "../../hooks/useAgents";
 import type { AgentToolSelection } from "../ToolPickerDialog";
@@ -27,6 +27,7 @@ import { useSnackbar } from "../ui/Snackbar";
 import { Dialog } from "../ui/Dialog";
 import { SettingGroup, SettingRow } from "./SettingRow";
 import { OptimizationsSection, changedOptimizationKeys, useOptimizationCatalog } from "./OptimizationsSection";
+import type { AgentReminder } from "../../../../../../../packages/xyne-claw-shared/src/agent-reminders";
 import { Switch } from "../ui/Switch";
 import { ToolboxPicker } from "../ToolboxPicker";
 import { KnowledgeBasePicker } from "../KnowledgeBasePicker";
@@ -98,7 +99,7 @@ function Section({
   children,
 }: {
   /** ReactNode so callers can inline a small technical hint next to the
-      friendly heading (e.g. "Constant Reminders <code>promptInjection</code>"). */
+      friendly heading (e.g. "Constant Reminders <code>promptInjections</code>"). */
   title: React.ReactNode;
   description?: string;
   action?: React.ReactNode;
@@ -321,6 +322,8 @@ interface Props {
   // Instructions
   prompt: string;
   onPromptChange: (v: string) => void;
+  /** After a rollback: the agent with its restored prompt. */
+  onPromptRestored: (agent: Agent) => void;
 
   // Tools
   draftTools: AgentToolSelection;
@@ -352,22 +355,24 @@ interface Props {
 
   // Triggers
   skillTriggers: Array<{
+    id?: string;
     toolName: string;
     skillSlug: string;
     when: "before" | "after";
     prompt: string;
   }>;
   onSkillTriggersChange: Dispatch<SetStateAction<Array<{
+    id?: string;
     toolName: string;
     skillSlug: string;
     when: "before" | "after";
     prompt: string;
   }>>>;
 
-  // Behavior — Constant Reminders. Lives on agent.config.promptInjection
+  // Behavior — Constant Reminders. Lives on agent.config.promptInjections
   // and gets appended as a [System Reminder] user message each turn.
-  draftPromptInjection: string;
-  onDraftPromptInjectionChange: (v: string) => void;
+  draftReminders: AgentReminder[];
+  onDraftRemindersChange: (v: AgentReminder[]) => void;
 
   // Sandbox repo pin (agent.config.sandboxRepo). When set, the runtime forces
   // sandbox-repo-setup onto this repo so the agent can't pick the wrong one.
@@ -589,6 +594,7 @@ export function AgentDetailLeftColumn({
   providerCredentials,
   prompt,
   onPromptChange,
+  onPromptRestored,
   draftTools,
   onDraftToolsChange,
   availableTools,
@@ -609,8 +615,8 @@ export function AgentDetailLeftColumn({
   onDraftKbScopeChange,
   skillTriggers,
   onSkillTriggersChange,
-  draftPromptInjection,
-  onDraftPromptInjectionChange,
+  draftReminders,
+  onDraftRemindersChange,
   draftSandboxRepo,
   onDraftSandboxRepoChange,
   draftForceReadOnlySandbox,
@@ -675,8 +681,10 @@ export function AgentDetailLeftColumn({
   const [outputGenLoading, setOutputGenLoading] = useState(false);
   const [outputGenNotes, setOutputGenNotes] = useState<string>("");
   const [outputGenWarnings, setOutputGenWarnings] = useState<string[]>([]);
+  // One this browser couldn't open is neither sent nor replaced.
+  const templateSealed = hasAnyMarker(draftOutputTemplate);
   const runOutputGenerate = async () => {
-    if (!outputGenInput.trim() || outputGenLoading) return;
+    if (!outputGenInput.trim() || outputGenLoading || templateSealed) return;
     setOutputGenLoading(true);
     setOutputGenNotes("");
     setOutputGenWarnings([]);
@@ -733,7 +741,8 @@ export function AgentDetailLeftColumn({
   // Skill triggers live under Knowledge alongside Skills (they're both
   // "what reference material can flow into the conversation"), so they
   // contribute to the Knowledge count, not Behavior.
-  const hasReminder = draftPromptInjection.trim().length > 0;
+  const reminderChars = draftReminders.reduce((n, r) => n + r.content.trim().length, 0);
+  const hasReminder = reminderChars > 0;
   const knowledgeCount = draftSkillIds.length + skillTriggers.length;
   const behaviorCount = hasReminder ? 1 : 0;
 
@@ -983,10 +992,11 @@ export function AgentDetailLeftColumn({
           </div>
         )}
         <PromptVersionHistory
+          agentId={agent.id}
           agentSlug={agent.slug}
           activeVersion={agent.activePromptVersion}
           readOnly={!canEdit}
-          onActivated={(restored) => onPromptChange(restored)}
+          onActivated={onPromptRestored}
         />
       </div>
       )}
@@ -1332,7 +1342,7 @@ export function AgentDetailLeftColumn({
                     ...skillTriggers,
                     // Blank toolName — the user then picks a subagent (and,
                     // optionally, a specific inner tool) in the card below.
-                    { toolName: "", skillSlug: "", when: "after", prompt: "" },
+                    { id: crypto.randomUUID(), toolName: "", skillSlug: "", when: "after", prompt: "" },
                   ])
                 }
                 className="flex items-center gap-1 text-[12px] font-medium text-xyne-fg-secondary transition-colors hover:text-xyne-fg-primary"
@@ -1452,9 +1462,10 @@ export function AgentDetailLeftColumn({
                       />
 
                       {/* ── Row 3: optional instruction ── */}
+                      <SealedText value={trigger.prompt} />
                       <input
                         type="text"
-                        value={trigger.prompt}
+                        {...textInput(trigger.prompt)}
                         onChange={(e) =>
                           onSkillTriggersChange(
                             skillTriggers.map((t, i) =>
@@ -1530,8 +1541,9 @@ export function AgentDetailLeftColumn({
                 <p className="mb-2 text-[12px] leading-relaxed text-xyne-fg-secondary">
                   Extra requirements the response MUST meet before it&apos;s delivered — checked against the run&apos;s evidence. Unlike the factual check above, a requirement with no proof is rejected. One per line.
                 </p>
+                <SealedText value={draftVerifyResponseCriteria} />
                 <textarea
-                  value={draftVerifyResponseCriteria}
+                  {...textInput(draftVerifyResponseCriteria)}
                   onChange={(e) => onDraftVerifyResponseCriteriaChange(e.target.value)}
                   disabled={!canEdit}
                   rows={4}
@@ -1602,7 +1614,7 @@ export function AgentDetailLeftColumn({
                     <button
                       key={t}
                       type="button"
-                      disabled={!canEdit}
+                      disabled={!canEdit || outputGenLoading}
                       onClick={() => onDraftOutputTypeChange(t)}
                       className={`px-3 py-1 text-[12px] font-medium rounded-md transition-colors disabled:cursor-not-allowed ${
                         draftOutputType === t
@@ -1639,7 +1651,7 @@ export function AgentDetailLeftColumn({
                     <button
                       type="button"
                       onClick={() => void runOutputGenerate()}
-                      disabled={outputGenLoading || !outputGenInput.trim()}
+                      disabled={outputGenLoading || templateSealed || !outputGenInput.trim()}
                       className="inline-flex items-center gap-1.5 rounded-md bg-xyne-fg-primary px-3 py-1.5 text-[12px] font-medium text-xyne-fg-inverse transition-opacity hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {outputGenLoading
@@ -1678,7 +1690,7 @@ export function AgentDetailLeftColumn({
                       className="w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface px-3 py-2.5 font-mono text-[12px] leading-relaxed text-xyne-fg-primary placeholder-xyne-fg-muted focus:border-xyne-border-focus focus:outline-none focus:shadow-[var(--comp-focus-ring)] disabled:opacity-60"
                     />
                     <p className="mt-1 text-[11px] text-xyne-fg-tertiary">
-                      Top-level <code className="text-xyne-fg-tertiary">type</code> is usually <code className="text-xyne-fg-tertiary">"object"</code>. Validated on save.
+                      Top-level <code className="text-xyne-fg-tertiary">type</code> is usually <code className="text-xyne-fg-tertiary">"object"</code>. Validated on save. Not encrypted: don't put anything secret here.
                     </p>
                   </div>
                   <div>
@@ -1686,7 +1698,7 @@ export function AgentDetailLeftColumn({
                       Markdown render template <span className="font-normal text-xyne-fg-tertiary">(optional)</span>
                     </label>
                     <textarea
-                      value={draftOutputTemplate}
+                      {...textInput(draftOutputTemplate)}
                       onChange={(e) => onDraftOutputTemplateChange(e.target.value)}
                       disabled={!canEdit}
                       rows={6}
@@ -1695,7 +1707,7 @@ export function AgentDetailLeftColumn({
                       className="w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface px-3 py-2.5 font-mono text-[12px] leading-relaxed text-xyne-fg-primary placeholder-xyne-fg-muted focus:border-xyne-border-focus focus:outline-none focus:shadow-[var(--comp-focus-ring)] disabled:opacity-60"
                     />
                     <p className="mt-1 text-[11px] text-xyne-fg-tertiary">
-                      If set, the chat reply is this template rendered from the JSON ({"{{field}}"}, {"{{#each list}}…{{/each}}"}). Workflow/trigger consumers still get the raw JSON. Leave blank to show raw JSON in chat.
+                      If set, the chat reply is this template rendered from the JSON ({"{{field}}"}, {"{{#each list}}…{{/each}}"}). Workflow/trigger consumers still get the raw JSON. Leave blank to show raw JSON in chat. Not encrypted: don't put anything secret here.
                     </p>
                   </div>
                 </>
@@ -1707,8 +1719,9 @@ export function AgentDetailLeftColumn({
                   <label className="mb-1.5 block text-[11px] font-medium text-xyne-fg-secondary">
                     Outline <span className="font-normal text-xyne-fg-tertiary">(optional)</span>
                   </label>
+                  <SealedText value={draftOutputTemplate} />
                   <textarea
-                    value={draftOutputTemplate}
+                    {...textInput(draftOutputTemplate)}
                     onChange={(e) => onDraftOutputTemplateChange(e.target.value)}
                     disabled={!canEdit}
                     rows={8}
@@ -1776,8 +1789,9 @@ export function AgentDetailLeftColumn({
                 <p className="mb-2 text-[12px] leading-relaxed text-xyne-fg-secondary">
                   System prompt the agent follows while it scopes a plan — pre-filled with the default; edit only if you need custom guidance on HOW it plans. The propose-then-approve gate and the propose-plan contract are always enforced regardless of this text.
                 </p>
+                <SealedText value={draftPlanModePrompt} />
                 <textarea
-                  value={draftPlanModePrompt}
+                  {...textInput(draftPlanModePrompt)}
                   onChange={(e) => onDraftPlanModePromptChange(e.target.value)}
                   disabled={!canEdit}
                   rows={10}
@@ -1894,21 +1908,27 @@ export function AgentDetailLeftColumn({
             title="Constant reminders"
             summary="A system message appended on every turn (e.g. &lsquo;always respond in JSON&rsquo;)."
             detail="The model always sees it, regardless of the conversation topic. Use it for global rules the agent must never break — output format requirements, language preferences, safety guardrails, or compliance constraints."
-            enabled={draftPromptInjection.trim().length > 0}
+            enabled={hasReminder}
             control={
               <span className="text-[11px] tabular-nums text-xyne-fg-tertiary">
-                {draftPromptInjection.trim() ? `${draftPromptInjection.trim().length} chars` : "None"}
+                {hasReminder ? `${reminderChars} chars` : "None"}
               </span>
             }
           >
-            <textarea
-              value={draftPromptInjection}
-              onChange={(e) => onDraftPromptInjectionChange(e.target.value)}
-              placeholder="Add a constant reminder…"
-              rows={3}
-              readOnly={!canEdit}
-              className="min-w-0 w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface-sunken px-3 py-2 text-[12px] leading-relaxed text-xyne-fg-primary placeholder:text-xyne-fg-placeholder focus:border-xyne-border-focus focus:outline-none disabled:opacity-60"
-            />
+            <div className="flex w-full flex-col gap-2">
+              {draftReminders.map((reminder) => (
+                <Fragment key={reminder.id}>
+                <SealedText value={reminder.content} />
+                <textarea
+                  {...textInput(reminder.content, !canEdit)}
+                  onChange={(e) => onDraftRemindersChange(draftReminders.map((r) => (r.id === reminder.id ? { ...r, content: e.target.value } : r)))}
+                  placeholder="Add a constant reminder…"
+                  rows={3}
+                  className="min-w-0 w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface-sunken px-3 py-2 text-[12px] leading-relaxed text-xyne-fg-primary placeholder:text-xyne-fg-placeholder focus:border-xyne-border-focus focus:outline-none disabled:opacity-60"
+                />
+                </Fragment>
+              ))}
+            </div>
           </SettingRow>
         )}
 

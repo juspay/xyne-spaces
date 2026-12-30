@@ -42,11 +42,13 @@ vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
   createTraceId: () => "t",
 }));
-// The curators are paused (G4 step 1): the pause guard passes here so the routes' access rules stay covered.
-vi.mock("../lib/http.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/http.js")>()),
-  pausedFor: () => (_req: unknown, _res: unknown, next: () => void) => next(),
-}));
+// The curators are paused (G4 step 1): their pause passes here so the routes' access rules stay covered.
+vi.mock("../lib/http.js", async (importOriginal) => {
+  const http = await importOriginal<typeof import("../lib/http.js")>();
+  const pausedFor: typeof http.pausedFor = (error, when) =>
+    error === "memory-curation-paused" ? (_req, _res, next) => next() : http.pausedFor(error, when);
+  return { ...http, pausedFor };
+});
 vi.mock("../middleware/require-auth.js", () => ({
   requireUserAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireAgentRun: (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -56,12 +58,13 @@ vi.mock("../middleware/agent-acl.js", () => ({
   isOrgAdmin: vi.fn(async () => false),
   getRequesterId: () => undefined,
 }));
-const { isTextOf, ensureText } = vi.hoisted(() => ({
+const { isTextOf, ensureText, sealHeld } = vi.hoisted(() => ({
+  sealHeld: vi.fn(async (_owner: unknown, texts: string[], _reason: string) => texts.map((_t, i) => `⟦ref:r_${String(i).padStart(24, "0")}⟧`)),
   isTextOf: vi.fn(async (_actor: unknown, _id: string, _target: unknown) => true),
   ensureText: vi.fn(async () => undefined),
 }));
-vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isTextOf, ensureText }));
-vi.mock("../lib/users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: vi.fn(async () => undefined) }));
+vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isTextOf, ensureText, sealHeld }));
+vi.mock("../lib/users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: vi.fn(async () => undefined), resolveCanonicalUserIdOrSelf: async (id: string) => id }));
 // Agent visibility is acl/policies/agent.ts's (its relation filters are beyond the testkit):
 // global agents are seen by the org, shares say who edits.
 vi.mock("../acl/policies/agent.js", () => {
@@ -117,13 +120,22 @@ vi.mock("../services/twinMemoryBank.js", () => ({
   twinObservationScopes: (id: string) => [[`user:${id}`]],
   VERBATIM_IMPORT_STRATEGY: "v",
 }));
-vi.mock("../db.js", async () => {
+vi.mock("../db.js", async (importOriginal) => {
+  const { guardSealedColumns } = await importOriginal<typeof import("../db.js")>();
   const { memoryDb } = await import("../acl/memory-db.testkit.js");
   const db = memoryDb(new Proxy({}, {
     get: (_t, model: string) => state.tables[model],
     set: (_t, model: string, rows) => { state.tables[model] = rows; return true; },
   }) as never);
-  return { prisma: db.client };
+  const candidates = db.client["userMemoryCandidate"] as Record<string, (args: unknown) => unknown>;
+  const checked = {
+    ...candidates,
+    create: (args: unknown) => {
+      guardSealedColumns("UserMemoryCandidate", "create", args);
+      return candidates["create"]!(args);
+    },
+  };
+  return { prisma: new Proxy(db.client, { get: (t, model) => (model === "userMemoryCandidate" ? checked : Reflect.get(t, model)) }) };
 });
 
 const { runAs } = await import("../acl/principal.js");
@@ -282,21 +294,31 @@ describe("memory bank routes: who may change", () => {
     expect(provider.clearAll).toHaveBeenLastCalledWith(BANK1);
   });
 
-  it("consolidate, import, upload-session and retention-sweep act on the caller's org bank only", async () => {
+  it("consolidate, upload-session and retention-sweep act on the caller's org bank only", async () => {
     expect((await call(B, "POST", "/banks/helper/consolidate")).status).toBe(404);
-    expect((await call(B, "POST", "/banks/helper/memories/import", { records: [{ content: "x" }] })).status).toBe(404);
     expect((await call(B, "POST", "/banks/helper/upload-session", { filename: "s.jsonl", content: "x" })).status).toBe(404);
     expect(provider.consolidate).not.toHaveBeenCalled();
     expect(provider.retain).not.toHaveBeenCalled();
 
     expect((await call(C, "POST", "/banks/helper/consolidate")).status).toBe(202);
     expect(provider.consolidate).toHaveBeenCalledWith(BANK2, {});
-    expect((await call(D, "POST", "/banks/helper/memories/import", { records: [{ content: "x" }] })).status).toBe(200);
-    expect(provider.retain).toHaveBeenLastCalledWith(BANK1, expect.anything());
 
     state.agentAdmins.add(`${ORG2}|user-c`);
     expect((await call(C, "POST", "/banks/helper/retention-sweep")).status).toBe(200);
     expect(runRetentionSweep).toHaveBeenCalledWith(ORG2, "helper", expect.anything());
+  });
+
+  it("answers an import with the paused message and keeps nothing", async () => {
+    const records = [{ content: "x" }];
+    expect((await call(B, "POST", "/banks/helper/memories/import", { records })).status).toBe(404);
+    for (const p of [A, D]) {
+      expect(await call(p, "POST", "/banks/helper/memories/import", { records })).toEqual({
+        status: 409,
+        body: { success: false, error: "Importing memories is paused for now." },
+      });
+    }
+    expect((await call(A, "POST", "/banks/digital-twin/memories/import", { records })).status).toBe(409);
+    expect(provider.retain).not.toHaveBeenCalled();
   });
 });
 
@@ -441,15 +463,18 @@ describe("internal routes for a running agent", () => {
       twinCase(mode, row);
       expect((await write()).body["data"]).toEqual({ waits: !direct });
       expect(state.tables["UserMemoryCandidate"]).toEqual(direct ? [] : [
-        expect.objectContaining({ userId: "user-a", text: "The user likes tea.", subsystem: "preferences", status: "pending", source: "run:sess-run", sourceRefs: [] }),
+        expect.objectContaining({ userId: "user-a", text: `⟦ref:r_${"0".repeat(24)}⟧`, subsystem: "preferences", status: "pending", source: "run:sess-run", sourceRefs: [] }),
       ]);
       expect(provider.retain).not.toHaveBeenCalled();
     });
 
-    it("waits once however often it is written", async () => {
+    it("waits as a marker sealed for the run's person, and isn't stored when it can't be sealed", async () => {
       twinCase("auto", {});
-      await write();
-      await write();
+      await write({ text: "  The user likes tea. " });
+      expect(sealHeld).toHaveBeenLastCalledWith({ orgId: ORG1, userId: "user-a", conversationId: "twin-memory" }, ["The user likes tea."], "held");
+      expect(JSON.stringify(state.tables["UserMemoryCandidate"])).not.toContain("tea");
+      sealHeld.mockRejectedValueOnce(new Error("down"));
+      expect((await write()).status).toBe(500);
       expect(state.tables["UserMemoryCandidate"]).toHaveLength(1);
     });
 

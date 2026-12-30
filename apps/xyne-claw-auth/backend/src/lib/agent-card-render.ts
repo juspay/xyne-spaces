@@ -7,8 +7,9 @@ import { agentRequestRepository } from "../repositories/agentRequestRepository.j
 import { chatMessageRepository } from "../repositories/chatMessageRepository.js";
 import { buildAvailableToolsCatalog } from "../routes/tools.js";
 import { errMsg } from "./errors.js";
-import { AGENT_CARD_TEXT_OPENERS, PLATFORM_TEXT } from "./transit.js";
-import { putText, textTarget } from "./data-plane.js";
+import { AGENT_CARD_TEXT_OPENERS, PLATFORM_TEXT, withoutDraftPrompt } from "./transit.js";
+import { heldOwnerOfRun, putText, textTarget, type HeldOwner } from "./data-plane.js";
+import { isSealedText, refIdOf, sealedText, sealedTextMarkers } from "xyne-claw-shared/text-refs";
 import {
   draftNote,
   expandMcpRequests,
@@ -46,6 +47,8 @@ export interface AgentCardIdentity {
   orgId: string;
   userId: string;
   conversationId: string;
+  /** The conversation of the run, when the card is posted in another one. */
+  runConversationId?: string | undefined;
   channelId: string;
   spacesAppId: string | undefined;
 }
@@ -214,7 +217,7 @@ export async function retireSupersededAgentCards(
       components: [{ ...card, props: { ...cardProps, phase: "superseded" } }],
     };
     const replaced = await chatMessageRepository
-      .replaceUiFlow(row.id, screenId, patched)
+      .replaceUiFlow(row.id, screenId, withoutDraftPrompt(patched))
       .catch((err: unknown) => {
         log.warn(`[agent-card] retiring ${screenId} on ${row.id} failed: ${errMsg(err)}`);
         return false;
@@ -259,9 +262,11 @@ export async function resolveDraftCapabilities(spec: DraftAgentSpec, orgId: stri
 /**
  * Record a draft as a pending `agent_create` request (superseding the proposer's stale ones). The
  * request holds the spec with its prompt as a draft text's marker: the prompt goes to the data
- * plane (reason agent-builder), the rest of the spec, which approval reads, stays plain.
+ * plane (reason agent-builder), the rest of the spec, which approval reads, stays as it came.
+ * `madeIn`: the conversation an agent drafted it in. That prompt is sealed, and moves at the data
+ * plane without being opened here.
  */
-export async function createAgentDraftRequest(spec: DraftAgentSpec, requesterId: string, orgId: string) {
+export async function createAgentDraftRequest(spec: DraftAgentSpec, requesterId: string, orgId: string, madeIn?: HeldOwner) {
   const outcome = await agentRequestRepository.supersedeAndCreateAgentCreate({
     agentSlug: spec.slug,
     requesterId,
@@ -271,7 +276,10 @@ export async function createAgentDraftRequest(spec: DraftAgentSpec, requesterId:
   });
   const put = await putText({ orgId, userId: requesterId }, {
     target: textTarget("draft", { orgId, requestId: outcome.request.id, requesterId }),
-    source: { plain: spec.systemPrompt, reason: "agent-builder" },
+    source: isSealedText(spec.systemPrompt) || refIdOf(spec.systemPrompt)
+      // Only create-agent goes through the sign route, which turns its markers into `sealed:r_…`.
+      ? { call: { tool: isSealedText(spec.systemPrompt) ? "create-agent" : "propose-agent", systemPrompt: spec.systemPrompt, owner: madeIn } }
+      : { plain: spec.systemPrompt, reason: "agent-builder" },
   });
   const proposedContent = JSON.stringify({ ...spec, systemPrompt: put.marker });
   await prisma.agentRequest.update({ where: { id: outcome.request.id }, data: { proposedContent, proposedContentHash: hashSkillContent(proposedContent) } });
@@ -279,9 +287,12 @@ export async function createAgentDraftRequest(spec: DraftAgentSpec, requesterId:
 }
 
 export async function prepareAgentDraftCard(
-  spec: DraftAgentSpec,
+  drafted: DraftAgentSpec,
   id: AgentCardIdentity,
 ): Promise<AgentDraftCardResult> {
+  // In the request and on the card these aren't markers, which a post would be refused for.
+  const onCard = (text: string): string => { const ref = refIdOf(text); return ref ? sealedText(ref) : text; };
+  const spec = { ...drafted, description: onCard(drafted.description), ...(drafted.summary ? { summary: onCard(drafted.summary) } : {}) };
   if (!isValidAgentSlug(spec.slug)) {
     log.warn(`[agent-card] rejected draft with invalid slug "${spec.slug}" conv=${id.conversationId}`);
     return {
@@ -309,7 +320,8 @@ export async function prepareAgentDraftCard(
     log.info(`[agent-card] draft ${spec.slug}: unmatched tools [${resolved.unknown.join(", ")}]`);
   }
 
-  const outcome = await createAgentDraftRequest(spec, id.userId, id.orgId);
+  const madeIn = await heldOwnerOfRun({ orgId: id.orgId, userId: id.userId, agentSlug: id.agentSlug, conversationId: id.runConversationId || id.conversationId });
+  const outcome = await createAgentDraftRequest(spec, id.userId, id.orgId, madeIn);
   if (outcome.supersededCount > 0) {
     log.info(`[agent-card] superseded ${outcome.supersededCount} stale draft(s) for ${spec.slug} by ${id.userId}`);
     void retireSupersededAgentCards(outcome.supersededIds, id.conversationId).catch((err: unknown) => {
@@ -338,12 +350,13 @@ export async function prepareAgentDraftCard(
         agentSlug: id.agentSlug,
         userId: id.userId,
         conversationId: id.conversationId,
+        ...(id.runConversationId && id.runConversationId !== id.conversationId ? { runConversationId: id.runConversationId } : {}),
         ...(id.channelId ? { channelId: id.channelId } : {}),
       },
     ),
     id.spacesAppId,
   );
-  return { ok: true, flow, identity, requestId: outcome.request.id, leadIn: agentDraftLeadIn(spec) };
+  return { ok: true, flow, identity, requestId: outcome.request.id, leadIn: sealedTextMarkers(agentDraftLeadIn(spec)) };
 }
 
 /** Markdown transcript line for a drafted agent — what the chat shows for the
@@ -352,5 +365,5 @@ export function agentDraftTranscript(identity: AgentIdentity): string {
   const capabilityLine = identity.capabilities?.length
     ? `\n\n**Capabilities:** ${identity.capabilities.map((c) => c.label).join(", ")}`
     : "";
-  return `${AGENT_CARD_TEXT_OPENERS[0]}${identity.name}** (\`${identity.slug}\`)\n\n${identity.description ?? ""}${capabilityLine}\n\n_Approve the card to create it._`;
+  return `${AGENT_CARD_TEXT_OPENERS[0]}${identity.name}** (\`${identity.slug}\`)\n\n${sealedTextMarkers(identity.description ?? "")}${capabilityLine}\n\n_Approve the card to create it._`;
 }

@@ -204,12 +204,18 @@ export async function read(p: Principal, rawId: string): Promise<boolean> {
  * May `p` open this conversation's history in their browser (routes/agent-chat.ts /open)? Whoever
  * may read it, or for a conversation the agent in the route owns (automations, agent to
  * agent: owner "agent") an editor of that agent. The data plane then checks the editor and their device.
+ * Also the person whose own run with this agent it was (a Slack thread's), for the texts of that
+ * run's approval card (`card`), which is posted in Spaces: they are sealed for that person alone.
  */
 export async function openHistory(p: Principal, rawId: string, req: Request): Promise<boolean> {
   if (await read(p, rawId)) return true;
   const id = baseConversationId(rawId);
   const slug = typeof req.params["slug"] === "string" ? req.params["slug"] : "";
-  if (!id || !slug || !isPersonInOrg(p) || p.kind !== "user" || !(await agentOwned(p.orgId, slug, id))) return false;
+  if (!id || !slug || !isPersonInOrg(p) || p.kind !== "user") return false;
+  if ((req.body as { card?: unknown } | undefined)?.card === true && conversationKind(id) === "other") {
+    return (await prisma.agentRun.findFirst({ where: { conversationId: id, agentSlug: slug, orgId: p.orgId, userId: { in: [...p.ids] } }, select: { id: true } })) !== null;
+  }
+  if (!(await agentOwned(p.orgId, slug, id))) return false;
   return agentAcl.edit(p, slug);
 }
 

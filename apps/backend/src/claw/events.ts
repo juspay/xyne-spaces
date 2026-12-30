@@ -20,6 +20,12 @@
  * Spaces' word for that instead, in the same body field (mintOwnRunToken): typ "claw-own-run+jwt",
  * claims { iss "xyne-spaces", aud "xyne-claw-data-plane", app, ws, conv?, iat, exp (+1 day), jti }.
  *
+ * A mention of a person goes to every agent without its text (only the Digital Twin acts on it, and which agent
+ * that is claw-auth knows): `clawTwinMention` holds the text sealed to
+ * Claw's data plane and Spaces' word for which message it is and whom it mentions (`sealedMention`): typ
+ * "claw-twin-mention+jwt", claims { iss "xyne-spaces", aud "xyne-claw-data-plane", msg, to, text (SHA-256 of the
+ * sealed text, hex), iat, exp (+1 hour), jti }.
+ *
  * An event that starts a run also carries a bot note (claw/botNote.ts) for the agent's replies.
  */
 
@@ -31,6 +37,7 @@ import { logger } from '@/utils/logger';
 import { AppEventType, type BaseAppEvent } from '@/apps/types';
 import { db } from '@/database/client';
 import { externalBody } from '@/services/encryption/egress';
+import { transformPayloadForClient } from '@/services/encryption/transformForRecipient';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, bodyHash, signSpacesJwt } from './jwt';
 import type { AgentInstall } from './agentApps';
 import { BOT_NOTE_LIFETIME_SECONDS, botNoteHeader } from './botNote';
@@ -80,6 +87,55 @@ export function mintOwnRunToken(install: Pick<AgentInstall, 'appId' | 'workspace
     { iss: SPACES_ISSUER, aud: DATA_PLANE_AUDIENCE, app: install.appId, ws: install.workspaceId, ...(conversation ? { conv: conversation } : {}), iat: now, exp: now + BOT_NOTE_LIFETIME_SECONDS, jti: randomUUID() },
     CLAW_OWN_RUN_TYP
   );
+}
+
+const CLAW_TWIN_MENTION_TYP = 'claw-twin-mention+jwt';
+/** The twin's gate may wait in claw-auth before it asks. */
+const TWIN_MENTION_LIFETIME_SECONDS = 3600;
+
+/** An event goes to every agent of a channel: its text is sealed once. */
+const sealedMentions = new WeakMap<BaseAppEvent, ReturnType<typeof sealedMention>>();
+
+/**
+ * A mention's text for Claw's data plane (plane/twin_gate.rs): the stored ciphertext re-encrypted to the data plane's
+ * key, with Spaces' word for its message and the people it mentions. `{}` when it can't be sealed: the event then says
+ * only that there was a mention.
+ */
+async function sealedMention(payload: Record<string, unknown>, workspaceId: string): Promise<{ clawTwinMention?: { content: string; note: string } }> {
+  const version = config.xyneClaw.transitKeyVersion;
+  if (!version) return {};
+  try {
+    const stored = JSON.parse(externalBody({ content: payload.content })) as { content?: unknown };
+    const { body } = await transformPayloadForClient(stored, { proxyClient: { role: 'claw', version } }, workspaceId);
+    const content = body.content;
+    if (typeof content !== 'string' || !content.startsWith('ENC:v1|tk-')) return {};
+    const now = Math.floor(Date.now() / 1000);
+    const note = signSpacesJwt(
+      {
+        iss: SPACES_ISSUER,
+        aud: DATA_PLANE_AUDIENCE,
+        msg: payload.messageId,
+        to: payload.mentionedUserIds,
+        text: bodyHash(content),
+        iat: now,
+        exp: now + TWIN_MENTION_LIFETIME_SECONDS,
+        jti: randomUUID(),
+      },
+      CLAW_TWIN_MENTION_TYP
+    );
+    return note ? { clawTwinMention: { content, note } } : {};
+  } catch (error) {
+    logger.warn('[ClawAgents] a mention goes to the agents without its text', { error: error instanceof Error ? error.message : String(error) });
+    return {};
+  }
+}
+
+/** `event`, a mention of a person, as an agent gets it: its text only sealed (`sealedMention`). */
+async function withSealedText(event: BaseAppEvent, workspaceId: string): Promise<BaseAppEvent> {
+  const { content, cleanContent: _label, ...rest } = event.payload as unknown as Record<string, unknown>;
+  let sealed = sealedMentions.get(event);
+  if (!sealed) sealedMentions.set(event, (sealed = sealedMention({ ...rest, content }, workspaceId)));
+  return { ...event, payload: { ...rest, ...(await sealed) } } as unknown as BaseAppEvent;
 }
 
 export { bodyHash };
@@ -137,8 +193,9 @@ async function eventNote(agent: AgentInstall, event: BaseAppEvent): Promise<Reco
 /** Deliver one event to one Claw agent. Returns the HTTP status and parsed body. */
 export async function dispatchAgentEvent(
   agent: AgentInstall,
-  event: BaseAppEvent
+  sent: BaseAppEvent
 ): Promise<{ status: number; body: unknown }> {
+  const event = sent.eventType === AppEventType.USER_MENTIONED ? await withSealedText(sent, agent.workspaceId) : sent;
   const payload = event.payload as unknown as Record<string, unknown>;
   const senderUserId = typeof payload?.userId === 'string' ? payload.userId : undefined;
   // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.

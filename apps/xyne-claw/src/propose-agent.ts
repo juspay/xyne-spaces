@@ -20,7 +20,9 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { measure, requireRun } from "./data-plane.js";
 import { createLogger } from "./logger.js";
+import { refOf, sliceOutsideMarkers } from "./markers.js";
 
 const log = createLogger("propose-agent");
 
@@ -34,6 +36,12 @@ const MAX_TOOLS = 40;
 const MIN_SYSTEM_PROMPT = 40;
 /** One or two sentences — this is a chat line, not a second description. */
 const MAX_SUMMARY = 400;
+
+/** A text's length: the data plane counts a reference's (it seals the draft's free text as it is written). */
+async function lengthOf(text: string): Promise<number> {
+  const id = refOf(text);
+  return id ? (await measure(requireRun(), [id]))[0]!.chars : text.length;
+}
 
 /** The drafted agent — read back by run.ts and shipped as `pendingAgentCard`. */
 export interface ProposedAgentSpec {
@@ -273,7 +281,7 @@ export function buildProposeAgentTool(
       }
 
       const description =
-        typeof p["description"] === "string" ? p["description"].trim().slice(0, MAX_DESC) : "";
+        typeof p["description"] === "string" ? sliceOutsideMarkers(p["description"].trim(), 0, MAX_DESC) : "";
       if (!description) {
         return reject(
           "Rejected: `description` is required — one line describing what this agent does, shown in the agent picker.",
@@ -281,10 +289,11 @@ export function buildProposeAgentTool(
       }
 
       const systemPrompt =
-        typeof p["systemPrompt"] === "string" ? p["systemPrompt"].trim().slice(0, MAX_SYSTEM_PROMPT) : "";
-      if (systemPrompt.length < MIN_SYSTEM_PROMPT) {
+        typeof p["systemPrompt"] === "string" ? sliceOutsideMarkers(p["systemPrompt"].trim(), 0, MAX_SYSTEM_PROMPT) : "";
+      const promptLen = await lengthOf(systemPrompt);
+      if (promptLen < MIN_SYSTEM_PROMPT) {
         return reject(
-          `Rejected: \`systemPrompt\` is too short (${systemPrompt.length} chars). Write the agent's real operating instructions — role, procedure, which tools to use when, output format, and limits — then call propose-agent again.`,
+          `Rejected: \`systemPrompt\` is too short (${promptLen} chars). Write the agent's real operating instructions — role, procedure, which tools to use when, output format, and limits — then call propose-agent again.`,
         );
       }
 
@@ -347,7 +356,7 @@ export function buildProposeAgentTool(
 
       const modelId = typeof p["modelId"] === "string" ? p["modelId"].trim().slice(0, 120) : "";
       const color = typeof p["color"] === "string" ? p["color"].trim().slice(0, 32) : "";
-      const summary = typeof p["summary"] === "string" ? p["summary"].trim().slice(0, MAX_SUMMARY) : "";
+      const summary = typeof p["summary"] === "string" ? sliceOutsideMarkers(p["summary"].trim(), 0, MAX_SUMMARY) : "";
 
       ref.value = {
         variant: "draft",
@@ -369,7 +378,7 @@ export function buildProposeAgentTool(
         },
       };
       log.info(
-        `[propose-agent] accepted name="${name}" slug=${slug} promptLen=${systemPrompt.length} tools=${tools.length}`,
+        `[propose-agent] accepted name="${name}" slug=${slug} promptLen=${promptLen} tools=${tools.length}`,
       );
 
       // Hard-stop the turn — nothing exists yet and nothing further can be done

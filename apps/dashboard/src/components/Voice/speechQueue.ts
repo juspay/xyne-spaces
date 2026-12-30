@@ -3,13 +3,18 @@ import {
   ttsService,
   type SynthesizedSpeech,
 } from '../../services/VoiceInput/ttsService';
+import { builtInVoice } from './browserVoice';
 import { getVoiceSettings } from './voiceSettings';
 
 type SpeechAudio = Promise<(SynthesizedSpeech & { voiceName: string | undefined }) | null>;
 
 interface SpeechQueueOptions {
+  /** What the replies are in, for the browser's voice. */
+  language: string;
   log: (step: string, detail?: string) => void;
   onSpeaking: (sentence: string) => void;
+  /** A sentence was passed over: neither the server nor the device has a voice for it. */
+  onNoVoice: () => void;
   onDrained: () => void;
   onBlocked: (blocked: boolean) => void;
 }
@@ -24,8 +29,10 @@ export interface SpeechQueue {
 
 /** Speaks sentences in order, synthesizing the next while the current one plays so there are no gaps. */
 export function createSpeechQueue({
+  language,
   log,
   onSpeaking,
+  onNoVoice,
   onDrained,
   onBlocked,
 }: SpeechQueueOptions): SpeechQueue {
@@ -39,7 +46,10 @@ export function createSpeechQueue({
 
   const synthesize = async (text: string): SpeechAudio => {
     try {
-      const voice = pickVoice(await ttsService.voices(), getVoiceSettings().voiceId);
+      const catalog = await ttsService.voices();
+      // No server voice, or no list of them: the text stays here and the browser speaks it.
+      if (!catalog?.voices.length) return null;
+      const voice = pickVoice(catalog, getVoiceSettings().voiceId);
       const speech = await ttsService.synthesize(text, voice?.id);
       return { ...speech, voiceName: voice?.name };
     } catch (err) {
@@ -48,7 +58,10 @@ export function createSpeechQueue({
     }
   };
 
-  const play = (sentence: string, audio: Awaited<SpeechAudio>): Promise<boolean> =>
+  const play = (
+    sentence: string,
+    source: NonNullable<Awaited<SpeechAudio>> | SpeechSynthesisVoice,
+  ): Promise<boolean> =>
     new Promise<boolean>(resolve => {
       // A cancelled sentence's late onended/onerror must not clear the next sentence's resolver.
       const done = (): void => {
@@ -60,8 +73,8 @@ export function createSpeechQueue({
         resolve(false);
       };
       playResolve = done;
-      if (audio) {
-        const el = new Audio(`data:${audio.mimeType};base64,${audio.audioBase64}`);
+      if ('audioBase64' in source) {
+        const el = new Audio(`data:${source.mimeType};base64,${source.audioBase64}`);
         audioEl = el;
         el.onended = done;
         el.onerror = done;
@@ -71,11 +84,9 @@ export function createSpeechQueue({
         });
         return;
       }
-      if (typeof speechSynthesis === 'undefined') {
-        done();
-        return;
-      }
       const utterance = new SpeechSynthesisUtterance(sentence);
+      utterance.voice = source;
+      utterance.lang = source.lang;
       utterance.onend = done;
       utterance.onerror = (event): void => {
         if (event.error === 'not-allowed') refused();
@@ -98,16 +109,22 @@ export function createSpeechQueue({
         const audio = await (prefetched?.text === sentence
           ? prefetched.audio
           : synthesize(sentence));
+        const source = audio ?? (await builtInVoice(language));
         // Cancelled while synthesizing: do not play over whatever came next.
         if (generation !== mine) return;
         const next = pending[0];
         if (next) prefetch = { text: next, audio: synthesize(next) };
+        if (!source) {
+          log('Not spoken', `no built-in voice for ${language}`);
+          onNoVoice();
+          continue;
+        }
         log(
           'TTS started',
           `${audio ? `${audio.voiceName ?? 'Default'} (server voice)` : 'browser voice'} · ${Math.round(performance.now() - requestedAt)}ms`,
         );
         onSpeaking(sentence);
-        if (!(await play(sentence, audio))) {
+        if (!(await play(sentence, source))) {
           // Stays queued for resume().
           pending.unshift(sentence);
           log('Playback blocked', 'tap to hear');

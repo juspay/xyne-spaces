@@ -9,16 +9,25 @@ import {
   validateStoryboard,
 } from "./storyboard.js";
 
+const NARRATION = {
+  type: "string",
+  maxLength: 2_000,
+  description:
+    "What this scene explains. It is not spoken and not shown: its length sets how long the scene stays on screen " +
+    "(about 2.5 words a second).",
+} as const;
+
 export const createVideoExplainer: ToolDefinition = {
   slug: "create-video-explainer",
   name: "Create Video Explainer",
   description:
-    "Render an approved storyboard into a narrated MP4 inside the current writable sandbox. " +
+    "Render an approved storyboard into a silent MP4 inside the current writable sandbox. " +
     "Scene kinds: title, diagram (mermaid), code, diff, bullets, and the animated kinds " +
     "manim (a Manim/Cairo Python scene) and d2 (an ordered list of D2 architecture board " +
     "snapshots faded into a progressive reveal). Every engine renders in this same sandbox — " +
-    "no separate box — and needs no internet: narration TTS is fetched by the runtime and " +
-    "injected as a file. Narration is audio-only; the renderer never burns captions into the video. " +
+    "no separate box — and needs no internet. The video has no sound and no captions: a scene's narration only " +
+    "sets how long the scene stays, so what the viewer must know has to be on screen (bullets, diagram labels, " +
+    "code). Don't promise a voice-over; if the user asks for one, say that videos are silent for now. " +
     "Outside /explainer command mode, show the storyboard and obtain approval " +
     "before calling this tool. A leading /explainer command already grants approval: render immediately, " +
     "without asking again. The tool attaches the MP4 directly; do not call sandbox-deliver-files afterward.",
@@ -28,10 +37,6 @@ export const createVideoExplainer: ToolDefinition = {
     type: "object",
     properties: {
       title: { type: "string", maxLength: 200 },
-      voice: {
-        type: "string",
-        description: "Optional Azure TTS voice. Use 'default' to use the configured voice.",
-      },
       scenes: {
         type: "array",
         minItems: 1,
@@ -42,7 +47,7 @@ export const createVideoExplainer: ToolDefinition = {
               type: "object",
               properties: {
                 kind: { const: "title" },
-                narration: { type: "string", maxLength: 2_000 },
+                narration: NARRATION,
               },
               required: ["kind", "narration"],
             },
@@ -51,7 +56,7 @@ export const createVideoExplainer: ToolDefinition = {
               properties: {
                 kind: { const: "diagram" },
                 mermaid: { type: "string" },
-                narration: { type: "string", maxLength: 2_000 },
+                narration: NARRATION,
               },
               required: ["kind", "mermaid", "narration"],
             },
@@ -66,7 +71,7 @@ export const createVideoExplainer: ToolDefinition = {
                   minItems: 2,
                   maxItems: 2,
                 },
-                narration: { type: "string", maxLength: 2_000 },
+                narration: NARRATION,
               },
               required: ["kind", "file", "highlight", "narration"],
             },
@@ -76,7 +81,7 @@ export const createVideoExplainer: ToolDefinition = {
                 kind: { const: "diff" },
                 before: { type: "string" },
                 after: { type: "string" },
-                narration: { type: "string", maxLength: 2_000 },
+                narration: NARRATION,
               },
               required: ["kind", "before", "after", "narration"],
             },
@@ -85,7 +90,7 @@ export const createVideoExplainer: ToolDefinition = {
               properties: {
                 kind: { const: "bullets" },
                 items: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 12 },
-                narration: { type: "string", maxLength: 2_000 },
+                narration: NARRATION,
               },
               required: ["kind", "items", "narration"],
             },
@@ -102,7 +107,7 @@ export const createVideoExplainer: ToolDefinition = {
                   type: "string",
                   description: "The Scene subclass name to render (a valid Python identifier).",
                 },
-                narration: { type: "string", maxLength: 2_000 },
+                narration: NARRATION,
               },
               required: ["kind", "source", "scene", "narration"],
             },
@@ -118,7 +123,7 @@ export const createVideoExplainer: ToolDefinition = {
                   description:
                     "Ordered D2 board snapshots. Each is rendered offline and faded into the next as a progressive architecture reveal.",
                 },
-                narration: { type: "string", maxLength: 2_000 },
+                narration: NARRATION,
               },
               required: ["kind", "steps", "narration"],
             },

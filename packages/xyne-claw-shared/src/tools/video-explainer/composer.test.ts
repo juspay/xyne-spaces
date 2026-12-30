@@ -31,7 +31,7 @@ function mockSession(failOn?: RegExp): MockSession {
         if (command.startsWith("ffprobe ")) {
           return {
             exitCode: 0,
-            stdout: command.includes(".mp3") ? "1.500\n" : "4.400\n",
+            stdout: "4.400\n",
             stderr: "",
           };
         }
@@ -49,7 +49,6 @@ function mockSession(failOn?: RegExp): MockSession {
 
 const context: ToolExecutionContext = {
   config: {},
-  serviceAuth: () => ({ "x-service-assertion": "test-assertion" }),
   meta: { userId: "u1", conversationId: "c1", agentSlug: "a1" },
 };
 
@@ -82,15 +81,8 @@ describe("buildD2TransitionPlan", () => {
 
 describe("composeVideo renderer orchestration", () => {
   it("uses an isolated render directory, crossfades D2, and removes intermediates", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({ success: true, data: { audioBase64: Buffer.from("audio").toString("base64") } }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      ),
-    );
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
     const mock = mockSession();
     const storyboard = validateStoryboard({
       title: "Animated explainer",
@@ -120,22 +112,21 @@ describe("composeVideo renderer orchestration", () => {
     expect(mock.commands.some((command) => command.includes("rsvg-convert"))).toBe(true);
     expect(mock.commands.some((command) => command.includes("xfade=transition=fade"))).toBe(true);
     expect(mock.commands.some((command) => command.includes("tpad=stop_mode=clone"))).toBe(true);
-    expect(mock.commands.some((command) => command.includes("[1:a]apad[a]"))).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(mock.writes.some((path) => path.endsWith(".mp3"))).toBe(false);
+    const encodes = mock.commands.filter((command) => /segment-\d+\.mp4'$|explainer-.*\.mp4'$/.test(command) && command.startsWith("ffmpeg "));
+    expect(encodes).toHaveLength(3);
+    expect(encodes.every((command) => command.includes(" -an ") && !command.includes("-c:a"))).toBe(true);
+    // The animation (4.4 s) outlasts the short narration's 3 s: nothing of it is cut.
+    expect(result.scenes.map((scene) => scene.segmentSeconds)).toEqual([5.2, 5.2]);
     expect(mock.commands.some((command) => command.includes("-f concat") && command.includes(workDir))).toBe(true);
     expect(mock.commands.at(-1)).toBe(`rm -rf -- '${workDir}'`);
     expect(result.scenes.map((scene) => scene.kind)).toEqual(["manim", "d2"]);
   });
 
   it("uses different paths for repeated renders and cleans up after renderer failure", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({ success: true, data: { audioBase64: Buffer.from("audio").toString("base64") } }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        ),
-      ),
-    );
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
     const storyboard = validateStoryboard({
       title: "Static explainer",
       scenes: [{ kind: "title", narration: "Hello." }],
@@ -146,6 +137,9 @@ describe("composeVideo renderer orchestration", () => {
     const firstResult = await composeVideo(first.session, context, storyboard);
     const secondResult = await composeVideo(second.session, context, storyboard);
     expect(firstResult.outputPath).not.toBe(secondResult.outputPath);
+    expect(firstResult.scenes[0]?.segmentSeconds).toBe(3.8);
+    expect(first.commands.some((command) => command.includes("-an -t 3.800"))).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(first.writes.some((path) => path.endsWith(".ass"))).toBe(false);
     expect(first.commands.some((command) => command.includes("subtitles="))).toBe(false);
     expect(second.writes.some((path) => path.endsWith(".ass"))).toBe(false);

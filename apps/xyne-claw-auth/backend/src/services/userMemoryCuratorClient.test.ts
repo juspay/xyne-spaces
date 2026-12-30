@@ -20,10 +20,19 @@ const h = vi.hoisted(() => ({
   loggers: [] as Array<[string, string]>,
   logs: [] as Array<[string, string, unknown]>,
   order: [] as string[],
+  sealed: [] as string[],
+  sealFails: false,
 }));
 
 vi.mock("../config.js", () => ({ CONFIG: h.config }));
 vi.mock("../db.js", () => ({ prisma: h.prisma }));
+// A sealed text's marker: its id is the text's place in h.sealed.
+vi.mock("../lib/twin-texts.js", () => ({
+  sealTwinTexts: async (texts: string[]) => {
+    if (h.sealFails) throw new Error("no data plane");
+    return texts.map((t) => `⟦ref:r_${(h.sealed.push(t) - 1).toString(16).padStart(24, "0")}⟧`);
+  },
+}));
 vi.mock("../logger.js", () => {
   const at = (level: string) => (message: string, meta?: unknown) => {
     h.logs.push([level, message, meta]);
@@ -184,7 +193,9 @@ const finishInput = (over: Record<string, unknown>) => ({
 /** The single terminal event a batch writes, as (eventId, input). */
 const finishCalls = () => h.events.finish.mock.calls;
 const attemptCalls = () => h.events.attempt.mock.calls;
-const createdRows = () => h.prisma.userMemoryCandidate.createMany.mock.calls[0]![0].data as Array<Record<string, unknown>>;
+const storedRows = () => h.prisma.userMemoryCandidate.createMany.mock.calls[0]![0].data as Array<Record<string, unknown>>;
+/** The created rows with their text opened. */
+const createdRows = (): Array<Record<string, unknown>> => storedRows().map((r) => ({ ...r, text: h.sealed[parseInt(String(r["text"]).slice(7, -1), 16)] }));
 
 beforeEach(() => {
   for (const m of [
@@ -198,6 +209,8 @@ beforeEach(() => {
   }
   h.logs.length = 0;
   h.order.length = 0;
+  h.sealed.length = 0;
+  h.sealFails = false;
   h.config.serviceKeyConfigured = true;
   h.config.xyneClawUrl = "http://claw.test:3002/";
 

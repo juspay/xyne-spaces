@@ -1,14 +1,16 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { TOOL_ERROR_CLASSES } from "xyne-claw-shared";
-import { isRefsOnly, isTextMarker, refIdOf } from "xyne-claw-shared/text-refs";
+import { configTexts } from "xyne-claw-shared/agent-config-texts";
+import { isRefsOnly, isSealedAnswer, isTextMarker, refIdOf } from "xyne-claw-shared/text-refs";
 import { withRetry, retryForever } from "./retry.js";
 import { createLogger } from "./logger.js";
 import { aclExtension } from "./acl/backstop.js";
 import { HttpError } from "./lib/http.js";
 import { isLocalFolderContextItem, PLAIN_CONTEXT_KEYS } from "./lib/local-folder-context.js";
 import { RUN_ERROR_CLASSES } from "./lib/run-error-class.js";
-import { flowTokenIds, isAgentCardFlow, isPlatformText, PLATFORM_TEXT } from "./lib/transit.js";
+import { isTwinEventError } from "./lib/twin-event-error.js";
+import { flowTokenIds, holdsDraftPrompt, isAgentCardFlow, isPlatformText, PLATFORM_TEXT } from "./lib/transit.js";
 
 const log = createLogger("db");
 
@@ -31,6 +33,9 @@ export const SEALED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   LoopCommandDefinition: ["instruction", "judgeQuestion"],
   LoopCommandVersion: ["snapshot"],
   ScheduledJob: ["task", "context", "label"],
+  DesignSystem: ["designMd", "tokensCss"],
+  CustomConnector: ["reviewNote"],
+  AgentDelegationGrant: ["requestReason"],
 };
 
 export class SealedColumnError extends HttpError {
@@ -57,6 +62,8 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === undefined 
 type Rule = (v: unknown) => boolean;
 const nothing = (v: unknown) => v === undefined || v === null || v === "" || isNullType(v);
 const refs: Rule = (v) => nothing(v) || (typeof v === "string" && (isRefsOnly(v) || isPlatformText(v)));
+/** A run's answer: an agent's output format makes it JSON whose texts are markers. */
+const answer: Rule = (v) => refs(v) || (typeof v === "string" && isSealedAnswer(v));
 const sealedJson = (...plain: string[]): Rule => (v) =>
   nothing(v) || (isObject(v) && refIdOf(v["sealedJson"]) !== undefined && Object.keys(v).every((k) => k === "sealedJson" || plain.includes(k)));
 const each = (rule: Rule): Rule => (v) => nothing(v) || (Array.isArray(v) && v.every(rule));
@@ -101,16 +108,27 @@ const factsOk: Rule = (v) =>
 const invocation: Rule = (v) =>
   isObject(v) && argsOk(v["args"]) && resultOk(v["result"]) && each(sealedJson())(v["citations"]) && sealedJson()(v["debug"]) && factsOk(v["facts"]);
 
-/** An agent card stays a plain flow; any other card is `{ screenId, sealedJson }`, with at most its two token ids as `data`. */
+/** An agent card stays a plain flow, a draft's without its prompt; any other card is `{ screenId, sealedJson }`, with at most its two token ids as `data`. */
 const flow: Rule = (v) =>
-  isObject(v) && (isAgentCardFlow(v["screenId"]) || (sealedJson("screenId", "data")(v) && (v["data"] === undefined || (isObject(v["data"]) && Object.keys(v["data"]).length === 2 && !!flowTokenIds(v)))));
+  isObject(v) && (isAgentCardFlow(v["screenId"]) ? !holdsDraftPrompt(v) : (sealedJson("screenId", "data")(v) && (v["data"] === undefined || (isObject(v["data"]) && Object.keys(v["data"]).length === 2 && !!flowTokenIds(v)))));
 
 /** An attached item keeps its kind and ids plain; every other value is a marker or a `{ sealedJson }`. A local folder stays plain. */
 const contextItem: Rule = (v) =>
   isLocalFolderContextItem(v) || (isObject(v) && Object.entries(v).every(([k, x]) => PLAIN_CONTEXT_KEYS.has(k) || x == null || (typeof x === "string" ? isRefsOnly(x) : sealedJson()(x))));
 
-/** A plan's texts are markers. Another binding's data (a pull request's) is written by id and stays as it is. */
-const planData: Rule = (v) => !isObject(v) || !Array.isArray(v["todos"]) || (v["todos"].every((t) => isObject(t) && refs(t["title"])) && refs(v["title"]) && refs(v["desc"]) && refs(v["document"]));
+/** A plan's texts and a pull request's title and description are markers. */
+const planData: Rule = (v) => !isObject(v) || (each((t) => isObject(t) && refs(t["title"]))(v["todos"]) && refs(v["title"]) && refs(v["desc"]) && refs(v["document"]));
+
+/** What a twin event's trace says besides its sealed JSON: which run, how far, and a gate's decision. */
+const twinTrace: Rule = (v) =>
+  nothing(v) ||
+  (isObject(v) &&
+    Object.entries(v).every(([k, x]) =>
+      k === "sealedJson" ? refIdOf(x) !== undefined
+      : k === "kind" ? x === "curate" || x === "synthesize" || x === "gate"
+      : k === "decisionSource" ? typeof x === "string" && /^[a-z-]{1,40}$/.test(x)
+      : k === "running" || k === "respond" ? typeof x === "boolean"
+      : (k === "attempt" || k === "maxAttempts" || k === "confidence") && typeof x === "number"));
 
 /** A search-eval hit holds its ids, rank and score (repositories/searchEvalRepository.ts toTopResults). */
 const SEARCH_HIT_IDS = ["id", "xyneId", "messageId", "conversationId"];
@@ -118,9 +136,9 @@ const searchHit: Rule = (v) =>
   isObject(v) && Object.entries(v).every(([k, x]) => x === null || (SEARCH_HIT_IDS.includes(k) ? typeof x === "string" : (k === "rank" || k === "relevanceScore") && typeof x === "number"));
 
 export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
-  AgentRun: { task: refs, result: refs, reasoning: refs, ratingComment: refs, toolInvocations: each(invocation) },
+  AgentRun: { task: refs, result: answer, reasoning: refs, ratingComment: refs, toolInvocations: each(invocation) },
   ChatMessage: {
-    content: refs,
+    content: answer,
     reasoning: refs,
     parts: each((p) => isObject(p) && refs(p["text"])),
     pendingActions: each(sealedJson("tool", "signature", "userId", "subagentId", "queuedBy", "resolution")),
@@ -128,10 +146,13 @@ export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, R
     attachedContext: each(contextItem),
   },
   ChatConversationMeta: { title: refs },
-  ScheduledJobRun: { result: refs },
+  ScheduledJobRun: { result: answer },
   GeneratedContent: { content: refs, data: sealedJson() },
   ArtifactAppAgentRun: { prompt: refs },
   AgentWidgetBinding: { data: planData },
+  UserMemoryCandidate: { text: refs, editedText: refs },
+  DigitalTwinPipelineEvent: { records: sealedJson(), trace: twinTrace, error: (v) => nothing(v) || isTwinEventError(v) },
+  TwinBehaviorSignal: { triggerPreview: refs, gateReason: refs },
   TwinResponseFeedback: { incomingTask: refs, draftMessage: refs, finalMessage: refs },
   SearchEvalResult: { topResults: each(searchHit) },
   ArtifactComment: { body: refs, anchor: (v) => nothing(v) || (isObject(v) && refs(v["quote"])) },
@@ -143,9 +164,19 @@ const RUN_ERROR_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   ArtifactAppAgentRun: ["error"],
 };
 
+/** An agent's config is readable but for the texts in it, each a marker. Checked on writes only. */
+const isAgentConfig = (model: string, field: string) => model === "Agent" && field === "config";
+function configOk(v: unknown): boolean {
+  try {
+    return configTexts(v).every((t) => isTextMarker(t.holder[t.field]));
+  } catch {
+    return false; // a list entry with a text and no id
+  }
+}
+
 const runRule = (model: string, field: string): Rule | undefined => (Object.hasOwn(RUN_TEXT_COLUMNS[model] ?? {}, field) ? RUN_TEXT_COLUMNS[model]![field] : undefined);
 const sealedOrRun = (model: string, field: string) => !!SEALED_COLUMNS[model]?.includes(field) || !!runRule(model, field);
-const written = (model: string, field: string) => sealedOrRun(model, field) || !!RUN_ERROR_COLUMNS[model]?.includes(field);
+const written = (model: string, field: string) => sealedOrRun(model, field) || isAgentConfig(model, field) || !!RUN_ERROR_COLUMNS[model]?.includes(field);
 
 function sealedValueOk(field: string, v: unknown): boolean {
   if (field === "snapshot") return isObject(v) && emptyOrMarker(v["instruction"]) && emptyOrMarker(v["judgeQuestion"]);
@@ -157,6 +188,7 @@ function sealedValueOk(field: string, v: unknown): boolean {
 export function storedValueOk(model: string, field: string, v: unknown): boolean {
   const set = isObject(v) && Object.keys(v).length === 1 && "set" in v;
   if (RUN_ERROR_COLUMNS[model]?.includes(field)) return errorClass(set ? v["set"] : v);
+  if (isAgentConfig(model, field)) return configOk(set ? v["set"] : v);
   const rule = runRule(model, field);
   return rule ? rule(set ? v["set"] : v) : sealedValueOk(field, v);
 }

@@ -88,6 +88,7 @@ import {
   type StreamRateSample,
 } from "./debug/index.js";
 import { isSafeId } from "./safe-id.js";
+import { remindersExtension, type Reminder } from "./reminders.js";
 import { writeSessionSkills, deleteSessionSkills, sessionSkillsDir } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
@@ -1580,12 +1581,6 @@ function createProgressReporter(
 export type ImageContent = { type: "image"; data: string; mimeType: string };
 export type FileAttachmentContent = { fileName: string; mimeType: string; path: string };
 
-export interface PromptInjection {
-  id: string;
-  label: string;
-  content: string;
-}
-
 /**
  * Inputs to {@link runTask}. Single options object instead of ~20 positional
  * params — adding/reordering a field can no longer silently mis-thread a call.
@@ -1622,7 +1617,7 @@ export interface RunTaskOptions {
    * session skills these are not user supplied and are not deleted at exit. */
   extraSkillPaths?: string[] | undefined;
   skillTriggers?: import("./subagent-tools.js").SkillTrigger[] | undefined;
-  promptInjections?: PromptInjection[] | undefined;
+  promptInjections?: Reminder[] | undefined;
   /** Task-command contract (routes/run.ts taskCommandNamed): the run may not
    *  finish until this tool has run — enforced by a post-loop nudge pass. */
   requiredTool?: { name: string; nudge: string } | undefined;
@@ -1991,23 +1986,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // Build skill trigger + prompt injection extensions if configured
   const extensions: import("@earendil-works/pi-coding-agent").ExtensionFactory[] = [compactionExtension];
 
-  if (promptInjections && promptInjections.length > 0) {
-    const injections = promptInjections;
-    extensions.push((pi) => {
-      pi.on("context", (event) => {
-        const body = injections
-          .map((p) => `### ${p.label}\n${p.content}`)
-          .join("\n\n");
-        const reminder = {
-          role: "user" as const,
-          content: [{ type: "text" as const, text: `[System Reminder]\n${body}` }],
-          timestamp: Date.now(),
-        };
-        log.info(`[agent] Prompt injections: ${injections.length} applied (turn with ${event.messages.length} prior messages)`);
-        return { messages: [...event.messages, reminder] };
-      });
-    });
-  }
+  if (promptInjections && promptInjections.length > 0) extensions.push(remindersExtension(promptInjections));
 
   if (skillTriggers && skillTriggers.length > 0) {
     const triggers = skillTriggers;
@@ -2701,8 +2680,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     ...(sessionId ? { sessionId } : {}),
     ...(progressMeta?.agentSlug ? { agentSlug: progressMeta.agentSlug } : {}),
     ...(userId ? { userId } : {}),
-    ...(userName ? { userName } : {}),
-    ...(userEmail ? { userEmail } : {}),
     ...(provider ? { provider } : {}),
     model: model.id,
     thinking: debugThinking,
@@ -2711,8 +2688,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     startedAt: debugStartedIso,
     finishedAt: debugStartedIso,
     status: "running",
-    task,
-    ...(context ? { context } : {}),
     ...(systemPromptOverride ? { systemPromptOverride: true } : {}),
     mode: mode ?? "auto",
     ...(childRun?.parentRunId ? { parentRunId: childRun.parentRunId } : {}),
@@ -2722,7 +2697,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           parentToolCallId: childRun.parentToolCallId,
           subagentName: childRun.label,
           childKind: childRun.kind,
-          question: task,
         }
       : {}),
     counts: { events: 0, blobs: 0, messages: 0, toolCalls: 0 },
@@ -2795,8 +2769,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     model: model.id,
     thinking: debugThinking,
     ...(debugSpeed ? { speed: debugSpeed } : {}),
-    task,
-    context: context ?? null,
     systemPromptOverride: Boolean(systemPromptOverride),
     mode: mode ?? "auto",
   }, { at: debugStartedIso });

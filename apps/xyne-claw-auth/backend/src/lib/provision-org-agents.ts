@@ -4,6 +4,10 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { getDefaultOrgId } from "./users-jit.js";
+import { editAgentConfig, sameSettings } from "./agent-config.js";
+import { withRevision } from "./agent-config-validation.js";
+import { errMsg } from "./errors.js";
+import { copyConfigTexts, withoutTexts, withText } from "./agent-config-texts.js";
 import { TEXT_AGENT, copyStoredText, isPersonsText, storeText, type PutTextResult } from "./data-plane.js";
 import { agentRepository } from "../repositories/index.js";
 
@@ -39,83 +43,92 @@ export async function provisionDefaultAgents(orgId: string): Promise<void> {
   const defaultOrgId = await getDefaultOrgId();
   if (!defaultOrgId || defaultOrgId === orgId) return;
 
+  // One that can't be provisioned doesn't hold up the others; the next sync tries it again.
   for (const slug of toProvision) {
-    const source = await prisma.agent.findFirst({
-      where: { slug, orgId: defaultOrgId, scope: "global" },
-      include: {
-        skills: {
-          where: { skill: { scope: "global" } },
-          include: { skill: true },
-        },
-        tools: true,
+    await provisionAgent(slug, defaultOrgId, orgId).catch((err: unknown) => log.error(`[provision-org-agents] slug=${slug} orgId=${orgId} not provisioned: ${errMsg(err)}`));
+  }
+}
+
+async function provisionAgent(slug: string, defaultOrgId: string, orgId: string): Promise<void> {
+  const source = await prisma.agent.findFirst({
+    where: { slug, orgId: defaultOrgId, scope: "global" },
+    include: {
+      skills: {
+        where: { skill: { scope: "global" } },
+        include: { skill: true },
       },
-    });
+      tools: true,
+    },
+  });
 
-    if (!source) {
-      log.warn(`[provision-org-agents] the default org has no global agent slug=${slug} — skipping`);
-      continue;
-    }
+  if (!source) {
+    log.warn(`[provision-org-agents] the default org has no global agent slug=${slug} — skipping`);
+    return;
+  }
 
-    const newAgent = await prisma.agent.upsert({
-      where: { orgId_slug: { orgId, slug } },
+  const newAgent = await prisma.agent.upsert({
+    where: { orgId_slug: { orgId, slug } },
+    create: {
+      slug,
+      orgId,
+      name: source.name,
+      description: source.description,
+      // The copy of the source's text, below: a new agent's prompt starts at the data plane.
+      systemPrompt: "",
+      scope: source.scope,
+      color: source.color,
+      // Its texts too are copies, below.
+      config: withRevision(withoutTexts(source.config)) as Prisma.InputJsonValue,
+      delegationTier: source.delegationTier,
+      kbScope: source.kbScope,
+      enabled: source.enabled,
+    },
+    update: {},
+  });
+  await copyConfigTexts(source, newAgent, (key, marker) => editAgentConfig(newAgent.id, (stored) => withText(stored, key, marker)));
+
+  for (const agentSkill of source.skills) {
+    const sk = agentSkill.skill;
+    const newSkill = await prisma.skill.upsert({
+      where: { orgId_slug: { orgId, slug: sk.slug } },
       create: {
-        slug,
+        slug: sk.slug,
         orgId,
-        name: source.name,
-        description: source.description,
-        // The copy of the source's text, below: a new agent's prompt starts at the data plane.
-        systemPrompt: "",
-        scope: source.scope,
-        color: source.color,
-        config: (source.config ?? {}) as Prisma.InputJsonValue,
-        delegationTier: source.delegationTier,
-        kbScope: source.kbScope,
-        enabled: source.enabled,
+        name: sk.name,
+        description: sk.description,
+        content: "",
+        source: sk.source,
+        scope: sk.scope,
+        enabled: sk.enabled,
       },
       update: {},
     });
-    if (newAgent.systemPrompt === "") {
-      const put = await copyStoredText("agent-prompt", { orgId: source.orgId, agentId: source.id }, { orgId, agentId: newAgent.id }, "provision");
-      if (put) await agentRepository.createAndActivatePromptVersion({ agentId: newAgent.id, put });
+    if (newSkill.content === "") {
+      const put = await copyStoredText("skill-body", { orgId: sk.orgId, skillId: sk.id }, { orgId, skillId: newSkill.id }, "provision");
+      if (put) await prisma.skill.update({ where: { id: newSkill.id }, data: { content: put.marker } });
     }
-
-    for (const agentSkill of source.skills) {
-      const sk = agentSkill.skill;
-      const newSkill = await prisma.skill.upsert({
-        where: { orgId_slug: { orgId, slug: sk.slug } },
-        create: {
-          slug: sk.slug,
-          orgId,
-          name: sk.name,
-          description: sk.description,
-          content: "",
-          source: sk.source,
-          scope: sk.scope,
-          enabled: sk.enabled,
-        },
-        update: {},
-      });
-      if (newSkill.content === "") {
-        const put = await copyStoredText("skill-body", { orgId: sk.orgId, skillId: sk.id }, { orgId, skillId: newSkill.id }, "provision");
-        if (put) await prisma.skill.update({ where: { id: newSkill.id }, data: { content: put.marker } });
-      }
-      await prisma.agentSkill.upsert({
-        where: { agentId_skillId: { agentId: newAgent.id, skillId: newSkill.id } },
-        create: { agentId: newAgent.id, skillId: newSkill.id },
-        update: {},
-      });
-    }
-
-    for (const at of source.tools) {
-      await prisma.agentTool.upsert({
-        where: { agentId_toolId: { agentId: newAgent.id, toolId: at.toolId } },
-        create: { agentId: newAgent.id, toolId: at.toolId, permission: at.permission },
-        update: { permission: at.permission },
-      });
-    }
-
-    log.info(`[provision-org-agents] provisioned slug=${slug} orgId=${orgId} skills=${source.skills.length} tools=${source.tools.length}`);
+    await prisma.agentSkill.upsert({
+      where: { agentId_skillId: { agentId: newAgent.id, skillId: newSkill.id } },
+      create: { agentId: newAgent.id, skillId: newSkill.id },
+      update: {},
+    });
   }
+
+  for (const at of source.tools) {
+    await prisma.agentTool.upsert({
+      where: { agentId_toolId: { agentId: newAgent.id, toolId: at.toolId } },
+      create: { agentId: newAgent.id, toolId: at.toolId, permission: at.permission },
+      update: { permission: at.permission },
+    });
+  }
+
+  // Last: an agent with a prompt counts as done.
+  if (newAgent.systemPrompt === "") {
+    const put = await copyStoredText("agent-prompt", { orgId: source.orgId, agentId: source.id }, { orgId, agentId: newAgent.id }, "provision");
+    if (put) await agentRepository.createAndActivatePromptVersion({ agentId: newAgent.id, put });
+  }
+
+  log.info(`[provision-org-agents] provisioned slug=${slug} orgId=${orgId} skills=${source.skills.length} tools=${source.tools.length}`);
 }
 
 /**
@@ -132,7 +145,8 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
     where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
     select: { id: true, name: true, description: true, config: true, scope: true, ownerUserId: true, _count: { select: { skills: true, tools: true, shares: true, collections: true, mcpConnections: true } } },
   });
-  const config = withChosenModel(def.config, existing?.config) as Prisma.InputJsonValue;
+  const settings = withChosenModel(def.config, existing?.config);
+  const config = withRevision(settings) as Prisma.InputJsonValue;
   if (!existing) {
     const created = await prisma.agent.create({
       data: {
@@ -170,7 +184,7 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
     existing.scope === def.scope &&
     existing.ownerUserId === null &&
     Object.values(existing._count).every((count) => count === 0) &&
-    stableJson(existing.config) === stableJson(config);
+    sameSettings(settings, (existing.config ?? {}) as Record<string, unknown>);
   if (same) return;
   // Everything that decides what it does and who may change it: an agent someone made under this name before is taken over whole.
   // Attached rows go through the agent's own update: the Spaces service may write agents, not each of those tables.
@@ -199,7 +213,7 @@ async function putBrainPrompt(orgId: string, agentId: string, prompt: string): P
 }
 
 /** The Brain agent's config with the model settings of `sent`: all an agent admin may change of it. */
-export const builtInAgentConfig = (sent: unknown): Prisma.InputJsonValue => withChosenModel(brainBuilderAgentDefinition().config, sent) as Prisma.InputJsonValue;
+export const builtInAgentConfig = (sent: unknown): Record<string, unknown> => withChosenModel(brainBuilderAgentDefinition().config, sent);
 
 /** What the agent's Provider and Model cards save besides `modelSettings`: which provider and model runs it, and what happens when one fails. */
 const MODEL_CHOICE_KEYS = [
@@ -227,13 +241,4 @@ export function withChosenModel(fromCode: { modelSettings: Record<string, unknow
   const settings = chosen["modelSettings"];
   if (settings && typeof settings === "object" && !Array.isArray(settings)) config["modelSettings"] = { ...fromCode.modelSettings, ...settings };
   return config;
-}
-
-/** JSON with object keys sorted (Postgres jsonb does not keep key order). */
-function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, v: unknown) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : v,
-  );
 }

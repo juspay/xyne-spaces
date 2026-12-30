@@ -1,3 +1,4 @@
+import type { CardOrigin } from '../../../services/claw/sealedCard';
 import type { XyneAiSendTrigger } from '../../../services/Analytics/xyneAiTracking';
 import { LockedTurns } from '../../ClawDeviceApproval/LockedChatCard';
 import { lockedTurnView } from '../../ClawDeviceApproval/lockedTurns';
@@ -211,7 +212,11 @@ interface XyneAISidebarProps {
   /** Analytics `source` for XYNE_AI_OPENED when this instance is embedded
    *  directly (not opened through xyneAIActor OPEN, which carries its own). */
   trackSource?: string;
-  onInterceptPendingAction?: (action: PendingAction, approved: boolean) => boolean;
+  onInterceptPendingAction?: (
+    action: PendingAction,
+    approved: boolean,
+    origin: CardOrigin,
+  ) => boolean;
   hiddenContext?: () => string;
   composerPlaceholder?: string;
   /** Replaces the default empty state (before the first message), e.g. a host's own welcome. */

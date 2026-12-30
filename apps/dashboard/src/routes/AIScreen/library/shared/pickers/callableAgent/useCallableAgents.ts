@@ -31,11 +31,13 @@ export interface UseCallableAgentsResult {
  * is a config the runtime silently refuses.
  */
 export function useCallableAgents({
+  agentId,
   agentSlug,
   agentOwnerUserId,
   selected,
   onSelectedChange,
 }: {
+  agentId: string;
   agentSlug: string;
   agentOwnerUserId: string | null;
   selected: readonly string[];
@@ -105,11 +107,12 @@ export function useCallableAgents({
       setBusySlug(calleeSlug);
       void (async (): Promise<void> => {
         try {
-          const grant = await createDelegationGrant(agentSlug, user.id, {
-            calleeSlug,
-            identityMode: 'user',
-            ...(requestReason ? { requestReason } : {}),
-          });
+          const grant = await createDelegationGrant(
+            { id: agentId, slug: agentSlug },
+            user.id,
+            { calleeSlug, identityMode: 'user', ...(requestReason ? { requestReason } : {}) },
+            agents.data?.find(entry => entry.slug === calleeSlug)?.id,
+          );
           void queryClient.invalidateQueries({ queryKey: delegationGrantsKey(agentSlug) });
           onSelectedChange([...selected.filter(entry => entry !== calleeSlug), calleeSlug]);
           toast.success(
@@ -124,7 +127,7 @@ export function useCallableAgents({
         }
       })();
     },
-    [agentSlug, busySlug, onSelectedChange, queryClient, selected, user?.id],
+    [agentId, agentSlug, agents.data, busySlug, onSelectedChange, queryClient, selected, user?.id],
   );
 
   const remove = useCallback(

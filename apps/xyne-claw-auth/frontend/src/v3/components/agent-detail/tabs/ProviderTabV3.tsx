@@ -203,9 +203,10 @@ function formatRelativeTime(iso: string): string {
 interface Props {
   agent: Agent;
   userId: string;
+  onAgentChange: (change: (loaded: Agent) => Agent) => void;
 }
 
-export function ProviderTabV3({ agent, userId }: Props) {
+export function ProviderTabV3({ agent, userId, onAgentChange }: Props) {
   // Provider preference order is now the single source of truth — first entry
   // serves as the parent (formerly "default provider"), subsequent entries
   // form the quota-fallback chain. Backwards compat: if no list is set we
@@ -607,13 +608,9 @@ export function ProviderTabV3({ agent, userId }: Props) {
       } else {
         delete cfg.fastModeProfile;
       }
-      await updateAgent(agent.slug, { config: cfg });
-      // Keep the prop-derived config in step (the Spaces row merges against it).
-      const live = agent.config as Record<string, unknown>;
-      if (cfg.providerFallbackToSpaces !== undefined) live["providerFallbackToSpaces"] = cfg.providerFallbackToSpaces;
-      else delete live["providerFallbackToSpaces"];
-      if (cfg.modelSettings) live["modelSettings"] = cfg.modelSettings;
-      else delete live["modelSettings"];
+      const updated = await updateAgent(agent.slug, { config: cfg });
+      // The Spaces row and the page's other saves build on the saved config.
+      onAgentChange((a) => ({ ...a, config: updated.config }));
       // Mirror the just-saved state so future edits compute against it
       // and the dirty check clears (button returns to its quiet default).
       setSavedOrder([...providerOrder]);
@@ -1095,7 +1092,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
             pencil expands the full model-settings editor (model, temperature,
             thinking, max tokens, JSON output). */}
         <ul className="space-y-2.5">
-          <SpacesDefaultRowV3 key={providerView} agent={agent} view={providerView} />
+          <SpacesDefaultRowV3 key={providerView} agent={agent} view={providerView} onAgentChange={onAgentChange} />
         </ul>
 
         {loading ? (

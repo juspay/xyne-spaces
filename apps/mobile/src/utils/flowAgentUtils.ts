@@ -17,9 +17,14 @@ export const SEALED_TEXT_NOTICE = 'Sealed. Open it in Claw on the web.';
 // xyne-claw-shared text-refs hasAnyMarker; that package doesn't build under this app's tsconfig.
 const MARKER_START = /⟦(?:text|ref):/;
 
+/** One text on an approval card (text-refs.ts sealedText): the rest of its string is readable. */
+const CARD_TEXT = /sealed:r_[0-9a-f]{24}/g;
+
 /** `text`, or the sealed notice when it holds a marker; legacy plain text shows as it is. */
 export const sealedOr = <T extends string | undefined>(text: T): T | string =>
-  text && MARKER_START.test(text) ? SEALED_TEXT_NOTICE : text;
+  text && MARKER_START.test(text)
+    ? SEALED_TEXT_NOTICE
+    : text && text.replace(CARD_TEXT, SEALED_TEXT_NOTICE);
 
 /** `value` with every string that holds a marker (stored run text, history) shown as the notice. */
 export const withSealedNotice = <T>(value: T): T => {
@@ -28,6 +33,13 @@ export const withSealedNotice = <T>(value: T): T => {
   if (value && typeof value === 'object')
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withSealedNotice(v)])) as T;
   return value;
+};
+
+/** Whether an agent card's description is one this app can't open, as it came or as its notice. */
+export const isSealedDraft = (component: FlowComponentLike): boolean => {
+  const agent = (component.props as { agent?: { description?: unknown } } | undefined)?.agent;
+  const description = agent?.description;
+  return typeof description === 'string' && sealedOr(description).includes(SEALED_TEXT_NOTICE);
 };
 
 export type AgentCardVariant = 'draft' | 'profile';
@@ -426,14 +438,16 @@ export const createAgentCardViewModel = (
 
   const phase = variant === 'draft' ? (parsePhase(props?.['phase']) ?? 'pending') : undefined;
   const { statusLabel, statusTone } = resolveAgentStatus(variant, phase);
-  const description = normalizeText(getStringProp(agent, 'description'));
+  const description = normalizeText(sealedOr(getStringProp(agent, 'description')));
   const footnote = optionalString(props?.['note']);
   // Dashboard DraftAgentCard always paints Decline / Create on pending. Authz is
   // server-side (`data.userId`); hiding here is why mobile looked actionless.
   const showActions = variant === 'draft' && phase === 'pending';
   const showExpandAction = variant === 'draft' && phase !== 'created';
   const showLibraryActions = variant === 'profile' || (variant === 'draft' && phase === 'created');
-  const systemPrompt = optionalString(agent['systemPrompt']);
+  // A draft's prompt is a sealed text its card doesn't hold.
+  const systemPrompt =
+    optionalString(agent['systemPrompt']) ?? (variant === 'draft' ? SEALED_TEXT_NOTICE : undefined);
   const modelId = optionalString(agent['modelId']);
   const providerOrder = Array.isArray(agent['providerOrder'])
     ? agent['providerOrder'].map(String).filter(Boolean)
@@ -536,13 +550,13 @@ export const agentComponentToMarkdown = (
   const variant = parseVariant(props?.['variant']) ?? 'draft';
   const phase = variant === 'draft' ? (parsePhase(props?.['phase']) ?? 'pending') : undefined;
   const { statusLabel } = resolveAgentStatus(variant, phase);
-  const description = normalizeText(getStringProp(agent, 'description'));
+  const description = normalizeText(sealedOr(getStringProp(agent, 'description')));
   const lines = [`# ${DEFAULT_TITLE}`, `**${statusLabel}**`, `**${name}**`, `@${slug}`];
 
   if (description.trim()) lines.push(description);
 
   if (!options.omitButtons && variant === 'draft' && phase === 'pending') {
-    lines.push('**Create Agent**');
+    if (!isSealedDraft(component)) lines.push('**Create Agent**');
     lines.push('**Decline**');
   }
 
@@ -570,7 +584,7 @@ export const agentCardFlowToMarkdown = (
   if (viewModel.footnote) lines.push(viewModel.footnote);
 
   if (!options.omitButtons && viewModel.showActions) {
-    lines.push('**Create Agent**');
+    if (!isSealedDraft(component)) lines.push('**Create Agent**');
     lines.push('**Decline**');
   }
 

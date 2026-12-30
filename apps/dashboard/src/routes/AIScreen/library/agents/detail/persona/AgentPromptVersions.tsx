@@ -6,7 +6,7 @@ import { computeLineDiff, lineDiffStats } from '@/utils/lineDiff';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useClawPromptVersions } from '@/hooks/useClawPromptVersions';
 import { clawErrorText } from '@/services/claw/clawRequest';
-import type { PromptVersion } from '@/services/claw/clawAuthAgentTypes';
+import type { Agent, PromptVersion } from '@/services/claw/clawAuthAgentTypes';
 import { ScrollFadeBox } from '../../../shared/primitives/ProseBox';
 import {
   DetailCard,
@@ -56,16 +56,16 @@ function VersionSelect({
 }
 
 export function AgentPromptVersions({
-  agentSlug,
+  agent,
   canRestore,
   onRestored,
 }: {
-  agentSlug: string;
+  agent: Pick<Agent, 'id' | 'slug'>;
   canRestore: boolean;
-  onRestored: (systemPrompt: string) => void;
+  onRestored: (restored: Agent) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
-  const { data, isLoading, isError, refetch, activate } = useClawPromptVersions(agentSlug, {
+  const { data, isLoading, isError, refetch, activate } = useClawPromptVersions(agent, {
     enabled: open,
   });
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -92,17 +92,17 @@ export function AgentPromptVersions({
 
   const diffStats = useMemo(() => (diff ? lineDiffStats(diff) : null), [diff]);
 
-  const restore = async (version: number): Promise<void> => {
+  const restore = async (version: PromptVersion): Promise<void> => {
     try {
       const updated = await activate.mutateAsync(version);
-      onRestored(updated.systemPrompt ?? '');
-      toast.success(`Restored v${version}`);
+      onRestored(updated);
+      toast.success(`Restored v${version.version}`);
     } catch (error) {
       toast.error(clawErrorText(error, 'Could not restore that version'));
     }
   };
 
-  const restoring = activate.isPending ? activate.variables : null;
+  const restoring = activate.isPending ? activate.variables.version : null;
 
   return (
     <DetailSection
@@ -268,7 +268,7 @@ export function AgentPromptVersions({
                         {canRestore && !isActive && (
                           <button
                             type='button'
-                            onClick={() => void restore(entry.version)}
+                            onClick={() => void restore(entry)}
                             disabled={activate.isPending}
                             data-track-category='Claw Agents'
                             data-track-name='Agent detail v2: restore prompt version'

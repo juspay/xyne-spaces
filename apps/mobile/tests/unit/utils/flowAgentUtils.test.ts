@@ -11,6 +11,7 @@ import {
   getDefaultAgentCapabilitySelection,
   isAgentCardFlow,
   resolveAgentStatus,
+  SEALED_TEXT_NOTICE,
   shouldCloseAgentPreviewAfterAction,
   shouldCloseAgentPreviewForPhase,
   toolItemsForGroup,
@@ -105,6 +106,14 @@ describe('flowAgentUtils', () => {
     assert.equal(viewModel?.memoryEnabled, false);
     assert.deepEqual(viewModel?.skills, []);
     assert.equal(viewModel?.canEditDraft, false);
+  });
+
+  it('shows the sealed notice for a draft, whose card holds no prompt', () => {
+    const flow = draftAgentFlow();
+    const [component] = flow.components ?? [];
+    assert.ok(component);
+    const viewModel = createAgentCardViewModel(component, flow, identity);
+    assert.equal(viewModel?.systemPrompt, SEALED_TEXT_NOTICE);
   });
 
   it('maps preview model, providers, tools, and knowledge from the agent payload', () => {

@@ -60,8 +60,8 @@ describe("every Jev call leaves its full exchange", () => {
 
   it("sites outside a run can collect their exchanges", async () => {
     jevUp({ a: { type: "noul", noul: 0.6 } });
-    const { exchanges } = await collectJudgeExchanges(() => xor({ state: "gate state", questions: Q, purpose: "twin-respond-gate" }));
+    const { exchanges } = await collectJudgeExchanges(() => xor({ state: "check state", questions: Q, purpose: "memory-update-check" }));
     expect(exchanges).toHaveLength(1);
-    expect(exchanges[0]).toMatchObject({ purpose: "twin-respond-gate", state: "gate state", ok: true });
+    expect(exchanges[0]).toMatchObject({ purpose: "memory-update-check", state: "check state", ok: true });
   });
 });

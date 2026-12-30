@@ -1549,6 +1549,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
           spacesAppUserId,
         },
         bot,
+        payload.sessionId,
       );
       const total = (payload.pendingActions as unknown[]).length;
       if (sent < total && cardsIn.channelId) {

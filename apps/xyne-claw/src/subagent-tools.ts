@@ -43,6 +43,7 @@ import {
   safeRunToken,
   childRunIdFor,
   startCapture,
+  withoutTexts,
   toV1Snapshot,
   type CaptureLevel,
   type LatencyMetrics,
@@ -804,12 +805,10 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         startedAt: childStartedIso,
         finishedAt: childStartedIso,
         status: "running",
-        task: question,
         ...(parentDebug?.runId ? { parentRunId: parentDebug.runId } : {}),
         parentToolCallId: _toolCallId,
         subagentName: def.name,
         childKind: "subagent",
-        question,
         counts: { events: 0, blobs: 0, messages: 0, toolCalls: 0 },
         tokenUsage: emptyTokenUsage(),
         latency: emptyLatency(),
@@ -924,18 +923,17 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // flushed events + blobs (close() only drains; it removes nothing).
           const materialized = childStore ? await readRun(childStore.runDir) : null;
           if (childStore && !materialized) {
-            log.warn(`[${def.name}] child run unreadable — legacy artifact falls back to raw events`);
+            log.warn(`[${def.name}] child run unreadable — legacy artifact holds no events`);
           }
-          const snapshot = {
+          const snapshot = withoutTexts({
             // Spread first so the identity fields below always win: the reader
             // keys subagent rows off parentSessionId/parentToolCallId/subagentName.
-            ...(materialized ? toV1Snapshot(materialized) : { events: recorder.snapshotEvents() }),
+            ...(materialized ? toV1Snapshot(materialized) : { events: [] }),
             schemaVersion: 1,
             runId: childRunId,
             parentSessionId: debugCtx?.parentSessionId,
             parentToolCallId: _toolCallId,
             subagentName: def.name,
-            question,
             provider: childProvider,
             model: childModelId,
             startedAt: childStartedIso,
@@ -943,7 +941,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             toolsUsed,
             providerError,
             ...body,
-          };
+          });
           // Not pretty-printed: this now carries the child's full transcript and
           // resolved tool results, and indenting a multi-MB trace burns CPU and PVC
           // bytes for a file only ever read by a parser.
@@ -1588,7 +1586,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         await finishChildCapture("completed", text, execDurationMs);
         await writeLegacyChildSnapshot("subagent_end", {
           status: "completed",
-          text,
+          // Without an answer the text quotes the provider's error; `providerError` says its class.
+          ...(noOutputFailure ? {} : { text }),
           ...(lastAssistantStreamSummary ?? {}),
         });
         if (followUpEnabled && followUpHandle) {

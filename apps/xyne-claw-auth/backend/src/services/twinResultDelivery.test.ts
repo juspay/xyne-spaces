@@ -447,6 +447,33 @@ describe("handleTwinApprovalResult", () => {
       );
     });
 
+    it("keeps each text to its length", async () => {
+      fetchMock.mockResolvedValue(okResponse());
+
+      await handleTwinApprovalResult(
+        makeCtx(),
+        { twinDelivery: { action: "reply", message: "m".repeat(4001), reasoning: "r".repeat(6001), destination: { kind: "dm_sender" }, destinationReason: "d".repeat(301) } },
+        "sess-1",
+      );
+
+      const { message, reasoning, destinationReason } = JSON.parse((fetchMock.mock.calls[0]?.[1] as { body: string }).body);
+      expect([message.length, reasoning.length, destinationReason.length]).toEqual([4000, 6000, 300]);
+    });
+
+    it("posts no draft when the message did not open, and leaves out another text that did not", async () => {
+      fetchMock.mockResolvedValue(okResponse());
+      const closed = `⟦ref:r_${"0".repeat(24)}⟧`;
+
+      await handleTwinApprovalResult(makeCtx(), { twinDelivery: { action: "reply", message: closed } }, "sess-1");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
+
+      await handleTwinApprovalResult(makeCtx(), { twinDelivery: { action: "reply", message: "on it", reasoning: closed } }, "sess-1");
+      const draft = JSON.parse((fetchMock.mock.calls[0]?.[1] as { body: string }).body);
+      expect(draft.message).toBe("on it");
+      expect(draft).not.toHaveProperty("reasoning");
+    });
+
     it("does not look up the suffix for a react-only delivery", async () => {
       fetchMock.mockResolvedValue(okResponse());
 

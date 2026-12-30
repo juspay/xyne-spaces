@@ -47,6 +47,7 @@ import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTar
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { startRun, type StartRunResult } from "../lib/start-run.js";
+import { ANSWER_NOT_SEALED } from "xyne-claw-shared/text-refs";
 import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld, signedCommand, type SignedCommand } from "../lib/data-plane.js";
 import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry, RUN_APPROVAL_REQUIRED, runApprovalNotice, type ApprovalRetry } from "../lib/approval-retry.js";
@@ -99,6 +100,7 @@ import { anyRunStopped } from "../lib/brain-run-stops.js";
 import { draftOwnerScope } from "../lib/twin-scope.js";
 import { appendCitations, buildThreadCitationMeta } from "../lib/citations.js";
 import { cleanSpacesAnswer, friendlyRunError, stripWorkingNote } from "../lib/answer-cleanup.js";
+import { widgetErrorContent } from "../lib/chat-run-record.js";
 import { runErrorClass } from "../lib/run-error-class.js";
 import { htmlToPlainText } from "../lib/html-to-text.js";
 import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
@@ -343,6 +345,10 @@ import {
   upsertWidgetBinding,
   findPrBindingByUrl,
   readPrBindingData,
+  eventDesc,
+  isPrDesc,
+  isPrTitle,
+  sealedPrData,
   normalizePrUrl,
   setWidgetBindingStatus,
   upsertPlanBinding,
@@ -375,8 +381,10 @@ interface WebhookEvent {
   payload: {
     conversationId: string;
     messageId: string;
-    content: string;
-    cleanContent: string;
+    /** Neither is in a mention of a person: its text is sealed (`clawTwinMention`). */
+    content?: string;
+    cleanContent?: string;
+    clawTwinMention?: unknown;
     createdAt: string | number;
     userId: string;
     senderName?: string;
@@ -542,17 +550,20 @@ function rendersAgentDraftCard(action: Record<string, unknown>, ctx: SessionCont
 export type ApprovalCardTarget = Pick<
   SessionContext,
   "agentSlug" | "agentOrgId" | "senderId" | "channelId" | "conversationId" | "spacesAppUserId" | "spacesAppId" | "workspaceId"
->;
+> & {
+  /** The run's own conversation, when its cards are posted in another one. */
+  runConversationId?: string | undefined;
+};
 
 /**
  * The approval cards of a run whose result isn't posted to a thread by /webhook/result
  * (scheduled jobs, forwarded automations): in its thread or channel, else in the person's DM.
  * Never throws: a card that can't be posted is logged, and its write never runs.
- * Returns how many can be approved.
+ * Returns how many can be approved. `sessionId`: the run's.
  */
-export async function postRunApprovalCards(actions: unknown, target: ApprovalCardTarget, bot: BotRef): Promise<number> {
+export async function postRunApprovalCards(actions: unknown, target: ApprovalCardTarget, bot: BotRef, sessionId: string | undefined): Promise<number> {
   if (!Array.isArray(actions) || actions.length === 0) return 0;
-  let ctx = target;
+  let ctx: ApprovalCardTarget = { ...target, runConversationId: sessionId && (await agentRunRepository.conversationOf(sessionId)) };
   let sent = 0;
   try {
     if (!ctx.channelId) {
@@ -610,7 +621,7 @@ function isAutomationCallback(url: string): boolean {
 }
 
 /** A Slack run's approval cards, in the person's Spaces DM: Slack can't carry the approver's browser signature. */
-async function postSlackRunCards(actions: unknown, ctx: SessionContext): Promise<number> {
+async function postSlackRunCards(actions: unknown, ctx: SessionContext, sessionId: string): Promise<number> {
   try {
     if (!ctx.agentId) return 0;
     const workspaceId = await getWorkspaceIdForUser(ctx.senderId);
@@ -624,6 +635,7 @@ async function postSlackRunCards(actions: unknown, ctx: SessionContext): Promise
       actions,
       { ...ctx, channelId: "", conversationId: "", workspaceId, spacesAppId: spacesAppId ?? "", spacesAppUserId },
       bot,
+      sessionId,
     );
   } catch (err) {
     clog.warn(`[approval-cards] Slack run's cards not posted agent=${ctx.agentSlug}: ${errMsg(err)}`);
@@ -638,6 +650,7 @@ async function postWriteApprovalAction(args: {
   token: BotRef;
   targetValidation: { channelName?: string };
   runOwnerId?: string | undefined;
+  sessionId?: string | undefined;
 }): Promise<boolean> {
   const { action, ctx, token, targetValidation } = args;
   const params = action["params"] as Record<string, unknown>;
@@ -656,11 +669,13 @@ async function postWriteApprovalAction(args: {
           requesterId: ctx.senderId,
           channelId: ctx.channelId,
           conversationId: ctx.conversationId,
+          runConversationId: ctx.runConversationId,
           spacesAppUserId: ctx.spacesAppUserId,
           spacesAppId: ctx.spacesAppId,
           bot: token,
         },
         runOwnerId: args.runOwnerId ?? ctx.senderId,
+        sessionId: args.sessionId,
         log: clog,
       });
       return draft.status === "posted";
@@ -684,6 +699,7 @@ async function postWriteApprovalAction(args: {
     spacesAppId,
     channelId: ctx.channelId,
     conversationId: ctx.conversationId,
+    runConversationId: ctx.runConversationId,
   });
 
   // The rich `ticket` FlowUI component is only rendered by newer Spaces
@@ -799,6 +815,13 @@ export function isSendersMessage({ eventType, payload }: Pick<WebhookEvent, "eve
     && !(payload as { metadata?: Record<string, unknown> }).metadata?.["resultForwardUrl"];
 }
 
+/**
+ * The Digital Twin doesn't act on a mention for now: its run is the mentioned person's, and the data plane
+ * starts none without their approval (plane/devices.rs check_run_start). False once its owner can give that
+ * once, for all its runs, with their passkey.
+ */
+const TWIN_AWAITS_OWNER_APPROVAL: boolean = true;
+
 async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
   const log = createLogger("webhook", traceId);
@@ -890,6 +913,11 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
 
   // Acknowledge immediately
   res.json({ success: true });
+
+  if (runAsTwin && TWIN_AWAITS_OWNER_APPROVAL) {
+    log.info("Twin: a mention starts no run until a twin's owner can approve it");
+    return;
+  }
 
   // Spaces sends only a fixed preview ("Sent a message") in cleanContent: the content is sealed. A mention
   // names its message instead, as the data plane's message-bound task does, so every path reads it.
@@ -2857,6 +2885,7 @@ export async function forwardResult(
     error?: string;
     attachments?: OutgoingAttachment[];
     toolsUsed?: string[];
+    answerIsText?: boolean;
   },
   result: string,
 ): Promise<void> {
@@ -2872,7 +2901,7 @@ export async function forwardResult(
   // (Spaces auto-draft) keep the raw text so they don't suddenly receive
   // escaped JSON.
   const isAutomationCallback = url.includes("/automations/claw-callback/");
-  const resultField = isAutomationCallback ? coerceAutomationForwardResult(result) : result;
+  const resultField = isAutomationCallback ? coerceAutomationForwardResult(result, payload.answerIsText) : result;
   const forwardToInternal = isInternalCallbackOrigin(url);
   // Origin only — the full URL can carry a secret path segment.
   const targetOrigin = (() => { try { return new URL(url).origin; } catch { return "(unparseable)"; } })();
@@ -3093,6 +3122,8 @@ export interface RunResultPayload {
   userId?: string;
   status?: string;
   result?: string;
+  /** The answer is one text, also when it reads like JSON. */
+  answerIsText?: boolean;
   reasoning?: string;
   error?: string;
   toolsUsed?: string[];
@@ -3308,7 +3339,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       includeCitations,
       ...(ctx?.channelId ? { defaultChannelId: ctx.channelId } : {}),
     }, llmCitations)
-    : payload.result ?? "";
+    : payload.error === ANSWER_NOT_SEALED ? ANSWER_NOT_SEALED : payload.result ?? "";
 
   // Memory footer: count successful memory-search tool invocations for the run
   // and append a single italic line. Tool-based recall replaced prefetch-and-inject
@@ -3471,7 +3502,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       return;
     }
     if (ctx?.conversationId && ctx.agentSlug) {
-      experimentContinues = await continueExperimentAfterResult(ctx.conversationId, sessionId, resultWithCitations).catch((err) => {
+      experimentContinues = await continueExperimentAfterResult(ctx.conversationId, sessionId, stored.result).catch((err) => {
         clog.warn(`[experiment] continuation hook failed session=${sessionId}:`, errMsg(err));
         return false;
       });
@@ -3654,7 +3685,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     await deleteSession(sessionId);
     // What the result already said was not queued has no card.
     const queued = pendingActionList.filter((a) => !pendingActionValidation.get(a)?.error);
-    const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx), queued.length) : "";
+    const approveNote = queued.length > 0 ? approvalCardsNote(await postSlackRunCards(queued, ctx, sessionId), queued.length) : "";
     const answer = await answerWithFiles({ result: resultWithCitations, attachments: payload.attachments ?? [] });
     await deliverSlackResult({
       target: ctx.slackDelivery,
@@ -3853,7 +3884,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
           ? refused
         : isQuota
           ? "I couldn't respond — the provider configured for this agent is out of quota / rate-limited right now. Please retry shortly, or switch the agent's provider in its settings."
-          : "I couldn't complete this request due to an internal error. Please try again.";
+          : widgetErrorContent(rawErr, "I couldn't complete this request due to an internal error. Please try again.");
       await postAgentMessage(
         ctx.bot,
         {
@@ -3948,7 +3979,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
     }
     await forwardResult(ctx.resultForwardUrl, payload, forwardText);
-    if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
+    if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot, sessionId);
     return;
   }
 
@@ -4437,6 +4468,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         bot: ctx.bot,
       },
       runOwnerId,
+      sessionId,
       ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
       log,
     });
@@ -4798,7 +4830,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
             continue;
           }
 
-          await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId });
+          await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId, sessionId });
           copilotApprovalCardsSent += 1;
         }
         log.info(`Copilot: posted ${copilotApprovalCardsSent}/${copilotPendingActions.length} write action approval(s)`);
@@ -5156,7 +5188,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
           continue;
         }
 
-        await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId });
+        await postWriteApprovalAction({ action, ctx, token, targetValidation, runOwnerId, sessionId });
         approvalCardsSent += 1;
       }
 
@@ -5448,7 +5480,7 @@ function coercePrInput(raw: unknown): PrProgressInput | null {
 
 const prRenderQueue = new Map<string, Promise<void>>();
 
-async function doRenderPrCard(
+export async function doRenderPrCard(
   sessionId: string,
   pr: PrProgressInput,
   conversationId?: string | null,
@@ -5507,7 +5539,7 @@ async function doRenderPrCard(
     // conversationId lands the card IN THE THREAD (channelId alone hits root).
     const resp = await spacesBot(
       "chat/postMessage",
-      { body: { channelId: ctx.channelId, conversationId: ctx.conversationId, flow, userId: ctx.spacesAppUserId } },
+      { body: { channelId: ctx.channelId, conversationId: ctx.conversationId, flow, userId: ctx.spacesAppUserId }, runId: await dataPlaneRunFor(sessionId) },
       ctx.bot,
     );
     const messageId = resp.messageId;
@@ -5530,7 +5562,7 @@ async function doRenderPrCard(
     // validateChannelAccessForPost.
     await spacesBot(
       "chat/updateMessage",
-      { body: { messageId: existing, flowJSON: flow, userId: ctx.spacesAppUserId, channelId: ctx.channelId } },
+      { body: { messageId: existing, flowJSON: flow, userId: ctx.spacesAppUserId, channelId: ctx.channelId }, runId: await dataPlaneRunFor(sessionId) },
       ctx.bot,
     );
   }
@@ -5542,7 +5574,7 @@ async function doRenderPrCard(
   // is gone reads this to update this card in place. Best-effort — a binding failure
   // must never break the render, and a missing URL just means the webhook can't
   // find it (we log so that's visible). We store the card-rebuild fields in
-  // `data` so the webhook renders an identical card with the new status.
+  // `data`, the title and description sealed for the run's owner.
   try {
     // Empty-after-normalize (e.g. a protocol-only URL) MUST be stored as null,
     // never "" — a webhook lookup by a real URL could never match "", and an ""
@@ -5554,13 +5586,20 @@ async function doRenderPrCard(
         `[pr-card] binding has no usable PR url (screenId=${screenId}) — webhook status updates won't find this card`,
       );
     }
-    const bindingData: Record<string, unknown> = { provider: pr.provider, title: pr.title };
-    if (pr.url) bindingData["url"] = pr.url;
-    if (pr.ticketId) bindingData["ticketId"] = pr.ticketId;
-    if (pr.desc) bindingData["desc"] = pr.desc;
-    if (pr.repo) bindingData["repo"] = pr.repo;
-    if (pr.number !== undefined) bindingData["number"] = pr.number;
     if (!ctx.agentOrgId) throw new Error("the run's context names no agent org");
+    const bindingData = await sealedPrData(
+      { orgId: ctx.agentOrgId, screenId, conversationId: ctx.conversationId, agentSlug: ctx.agentSlug ?? null },
+      {
+        provider: pr.provider,
+        title: pr.title,
+        ownerUserId: ctx.targetUserId ?? ctx.senderId,
+        ...(pr.url ? { url: pr.url } : {}),
+        ...(pr.ticketId ? { ticketId: pr.ticketId } : {}),
+        ...(pr.desc ? { desc: pr.desc } : {}),
+        ...(pr.repo ? { repo: pr.repo } : {}),
+        ...(pr.number !== undefined ? { number: pr.number } : {}),
+      },
+    );
     await upsertWidgetBinding({
       orgId: ctx.agentOrgId,
       kind: "pr",
@@ -5617,23 +5656,30 @@ interface PrEventInput {
   prUrl: string;
   number?: string | number;
   repo?: string;
-  /** Current PR title; absent from older senders, in which case the card keeps its own. */
+  /** Current PR title, which the card shows: the stored one is sealed. An event without one updates nothing. */
   title?: string;
+  /** Current PR description, for the card too. Without one the updated card has none. */
+  desc?: string;
 }
 
-function coercePrEventInput(raw: unknown): PrEventInput | null {
-  if (!raw || typeof raw !== "object") return null;
+/** The event, or the names of its required fields that are missing or wrong (never their values: the caller logs them). */
+function coercePrEventInput(raw: unknown): { event: PrEventInput } | { rejected: string[] } {
+  if (!raw || typeof raw !== "object") return { rejected: ["body missing"] };
   const o = raw as Record<string, unknown>;
   const provider = o["provider"];
   const status = o["status"];
   const prUrl = o["prUrl"] ?? o["url"];
-  if (typeof provider !== "string" || !PR_PROVIDERS.has(provider as PrProvider)) return null;
-  if (typeof status !== "string" || !PR_STATUSES.has(status as PrStatus)) return null;
-  if (typeof prUrl !== "string" || !prUrl.trim()) return null;
+  const fields: Array<[string, unknown, boolean]> = [
+    ["provider", provider, PR_PROVIDERS.has(provider as PrProvider)],
+    ["status", status, PR_STATUSES.has(status as PrStatus)],
+    ["prUrl", prUrl, typeof prUrl === "string" && prUrl.trim() !== ""],
+  ];
+  const rejected = fields.filter(([, , ok]) => !ok).map(([name, value]) => `${name} ${value === undefined || value === null || value === "" ? "missing" : "wrong"}`);
+  if (rejected.length > 0) return { rejected };
   const out: PrEventInput = {
     provider: provider as PrProvider,
     status: status as PrStatus,
-    prUrl: prUrl.trim(),
+    prUrl: (prUrl as string).trim(),
   };
   const repo = o["repo"];
   if (typeof repo === "string" && repo.trim()) out.repo = repo.trim();
@@ -5642,12 +5688,14 @@ function coercePrEventInput(raw: unknown): PrEventInput | null {
   else if (typeof number === "number" && Number.isFinite(number)) out.number = number;
   const title = o["title"];
   if (typeof title === "string" && title.trim()) out.title = title.trim();
-  return out;
+  const desc = typeof o["description"] === "string" ? eventDesc(o["description"]) : "";
+  if (desc) out.desc = desc;
+  return { event: out };
 }
 
 type PrEventOutcome = { outcome: "updated" | "posted" } | { outcome: "skipped"; reason: string };
 
-async function syncWebhookPrCard(ev: PrEventInput, workspaceId: string, facts: SpacesWorkspaceFacts | undefined): Promise<PrEventOutcome> {
+export async function syncWebhookPrCard(ev: PrEventInput, workspaceId: string, facts: SpacesWorkspaceFacts | undefined): Promise<PrEventOutcome> {
   const workspace = await resolveWorkspaceOrg(workspaceId, facts);
   if (workspace.kind !== "active") return { outcome: "skipped", reason: "no-org" };
   const binding = await findPrBindingByUrl(workspace.orgId, ev.prUrl);
@@ -5655,8 +5703,12 @@ async function syncWebhookPrCard(ev: PrEventInput, workspaceId: string, facts: S
 
   const cardData = readPrBindingData(binding);
   if (!cardData) return { outcome: "skipped", reason: "binding-missing-card-data" };
-  const title = ev.title ?? cardData.title;
-  if (binding.status === ev.status && title === cardData.title) {
+  const title = ev.title;
+  if (!title) return { outcome: "skipped", reason: "event-has-no-title" };
+  const sameTitle = isPrTitle(binding.screenId, cardData, title);
+  // An event without a description (an empty one, or an older Spaces) is no change by itself.
+  const sameDesc = ev.desc ? isPrDesc(binding.screenId, cardData, ev.desc) : !cardData.desc;
+  if (binding.status === ev.status && sameTitle && (sameDesc || !ev.desc)) {
     return { outcome: "skipped", reason: "dedup-same-status" };
   }
 
@@ -5679,14 +5731,15 @@ async function syncWebhookPrCard(ev: PrEventInput, workspaceId: string, facts: S
   const userId = await botUserIdFor(bot);
   if (!userId) return { outcome: "skipped", reason: "no-bot-user" };
 
+  // The stored texts are sealed: the card shows the event's own.
   // The binding's own screenId, so the card reconciles onto the agent's original.
   const flow = buildPrFlow(
     {
       provider: cardData.provider as PrProvider,
       status: ev.status,
       title,
+      ...(ev.desc ? { desc: ev.desc } : {}),
       ...(cardData.url ? { url: cardData.url } : {}),
-      ...(cardData.desc ? { desc: cardData.desc } : {}),
       ...(cardData.ticketId ? { ticketId: cardData.ticketId } : {}),
     },
     {
@@ -5733,13 +5786,16 @@ async function syncWebhookPrCard(ev: PrEventInput, workspaceId: string, facts: S
   // Record what the card now shows so a re-delivered webhook is a no-op.
   // Best-effort: if this write fails a re-delivery just re-renders the same card,
   // so log rather than swallow, to surface a persistent failure.
-  const data = title === cardData.title ? undefined : { ...(binding.data as Record<string, unknown>), title };
-  await setWidgetBindingStatus(binding.id, ev.status, messageId, data).catch((e) =>
+  try {
+    const { desc: _shownBefore, ...kept } = cardData;
+    const data = sameTitle && sameDesc ? undefined : await sealedPrData(binding, { ...kept, title, ...(ev.desc ? { desc: ev.desc } : {}) });
+    await setWidgetBindingStatus(binding.id, ev.status, messageId, data);
+  } catch (e) {
     clog.warn(
-      `[webhook/pr-event] setWidgetBindingStatus failed (binding=${binding.id} status=${ev.status}):`,
+      `[webhook/pr-event] recording the card failed (binding=${binding.id} status=${ev.status}):`,
       e instanceof Error ? e.message : e,
-    ),
-  );
+    );
+  }
   return { outcome };
 }
 
@@ -5793,11 +5849,12 @@ router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-space
   // Ack immediately — never block the caller (the backend webhook handler).
   res.json({ success: true });
 
-  const ev = coercePrEventInput(req.body);
-  if (!ev || !workspaceId) {
-    clog.warn(`[webhook/pr-event] rejected payload with fields: ${Object.keys(req.body ?? {}).slice(0, 20).join(", ")}`);
+  const read = coercePrEventInput(req.body);
+  if ("rejected" in read || !workspaceId) {
+    clog.warn(`[webhook/pr-event] rejected payload: ${"rejected" in read ? read.rejected.join(", ") : "workspaceId"}`);
     return;
   }
+  const ev = read.event;
 
   // Serialize per PR URL so two rapid events for the same PR can't race the
   // status write (and thus the dedup check).

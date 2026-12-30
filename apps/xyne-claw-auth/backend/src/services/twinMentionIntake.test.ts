@@ -37,11 +37,11 @@ import { currentPrincipal, runAs } from "../acl/principal.js";
 const info = vi.fn();
 const log = { info } as unknown as Logger;
 
+const MENTION = { content: "ENC:v1|tk-1|AAAA", note: "signed" };
 const PAYLOAD: TwinMentionPayload = {
   conversationId: "conv-1",
   messageId: "msg-1",
-  content: "<p>@twin hello</p>",
-  cleanContent: "@twin hello",
+  clawTwinMention: MENTION,
   createdAt: "2026-01-02T03:04:05.000Z",
   userId: "sender-1",
   channelId: "chan-1",
@@ -153,28 +153,28 @@ describe("twinGateAllowsDispatch", () => {
     const seen: unknown[] = [];
     mocks.shouldTwinRespond.mockImplementationOnce(async () => {
       seen.push(currentPrincipal());
-      return { respond: true, confidence: 1, reason: "", source: "llm" };
+      return { respond: true, confidence: 1, reason: "⟦ref:r_111111111111111111111111⟧" };
     });
     await runAs({ kind: "user", userId: "sender", ids: ["sender"], orgId: "org-1" }, () => twinGateAllowsDispatch("u1", PAYLOAD, log));
     expect(seen).toEqual([expect.objectContaining({ userId: "u1" })]);
   });
 
   it("returns true and logs proceeding when the gate says respond", async () => {
-    mocks.shouldTwinRespond.mockResolvedValue({ respond: true, confidence: 0.876, reason: "asked a question", source: "llm" });
+    mocks.shouldTwinRespond.mockResolvedValue({ respond: true, confidence: 0.876, reason: "⟦ref:r_111111111111111111111111⟧" });
 
     await expect(twinGateAllowsDispatch("u1", PAYLOAD, log)).resolves.toBe(true);
 
-    expect(info).toHaveBeenCalledWith("Twin: proceeding for u1 — gate=llm respond=true conf=0.88");
+    expect(info).toHaveBeenCalledWith("Twin: proceeding for u1 — gate respond=true conf=0.88");
     expect(mocks.recordTwinSilence).not.toHaveBeenCalled();
   });
 
   it("passes the exact gate args for a fully populated payload", async () => {
-    mocks.shouldTwinRespond.mockResolvedValue({ respond: true, confidence: 1, reason: "", source: "llm" });
+    mocks.shouldTwinRespond.mockResolvedValue({ respond: true, confidence: 1, reason: "⟦ref:r_111111111111111111111111⟧" });
 
     await twinGateAllowsDispatch("u1", PAYLOAD, log);
 
     expect(mocks.shouldTwinRespond).toHaveBeenCalledWith("u1", {
-      incoming: "<p>@twin hello</p>",
+      mention: MENTION,
       channelName: "general",
       channelId: "chan-1",
       conversationId: "conv-1",
@@ -184,21 +184,29 @@ describe("twinGateAllowsDispatch", () => {
     });
   });
 
+  it("asks with no mention when the event has none, or its text in plain", async () => {
+    for (const clawTwinMention of [undefined, "<p>@twin hello</p>", { content: "", note: "signed" }]) {
+      await twinGateAllowsDispatch("u1", { ...PAYLOAD, clawTwinMention, content: "<p>@twin hello</p>" } as TwinMentionPayload, log);
+      expect(mocks.shouldTwinRespond.mock.lastCall![1]).toMatchObject({ mention: undefined });
+    }
+    expect(JSON.stringify([mocks.shouldTwinRespond.mock.calls, info.mock.calls])).not.toContain("hello");
+  });
+
   it("omits empty-string optional fields from the gate args", async () => {
-    mocks.shouldTwinRespond.mockResolvedValue({ respond: true, confidence: 1, reason: "", source: "llm" });
+    mocks.shouldTwinRespond.mockResolvedValue({ respond: true, confidence: 1, reason: "⟦ref:r_111111111111111111111111⟧" });
     const { senderName: _senderName, ...noSender } = PAYLOAD;
 
     await twinGateAllowsDispatch("u1", { ...noSender, channelName: "", channelId: "", userId: "" }, log);
 
     expect(mocks.shouldTwinRespond).toHaveBeenCalledWith("u1", {
-      incoming: "<p>@twin hello</p>",
+      mention: MENTION,
       conversationId: "conv-1",
       sourceMessageId: "msg-1",
     });
   });
 
-  it("returns false, logs the ignore and records the silence with its reason when the gate says ignore", async () => {
-    const decision = { respond: false, confidence: 0.9, reason: "FYI broadcast", source: "llm" };
+  it("returns false, logs that and records the silence when the gate says ignore", async () => {
+    const decision = { respond: false, confidence: 0.9, reason: "⟦ref:r_111111111111111111111111⟧" };
     mocks.shouldTwinRespond.mockResolvedValue(decision);
 
     await expect(twinGateAllowsDispatch("u1", PAYLOAD, log)).resolves.toBe(false);
@@ -212,7 +220,6 @@ describe("twinGateAllowsDispatch", () => {
         channelName: "general",
         senderId: "sender-1",
         occurredAt: "2026-01-02T03:04:05.000Z",
-        triggerPreview: "@twin hello",
       },
       decision,
     );
@@ -236,16 +243,15 @@ describe("twinGateAllowsDispatch", () => {
     expect(mocks.recordTwinSilence.mock.calls[0]![2]).toBe(mocks.FAIL_CLOSED);
   });
 
-  it("falls back to raw content for the trigger preview and drops empty optionals from the silence record", async () => {
+  it("drops empty optionals from the silence record", async () => {
     mocks.shouldTwinRespond.mockResolvedValue(null);
 
-    await twinGateAllowsDispatch("u1", { ...PAYLOAD, cleanContent: "", channelName: "", userId: "" }, log);
+    await twinGateAllowsDispatch("u1", { ...PAYLOAD, channelName: "", userId: "" }, log);
 
     expect(mocks.recordTwinSilence.mock.calls[0]![1]).toEqual({
       sourceMessageId: "msg-1",
       channelId: "chan-1",
       occurredAt: "2026-01-02T03:04:05.000Z",
-      triggerPreview: "<p>@twin hello</p>",
     });
   });
 

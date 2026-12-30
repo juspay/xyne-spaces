@@ -50,8 +50,9 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
   const [connectOpen, setConnectOpen] = useState(false);
   const editable = editor?.editable ?? false;
   const editingIdentity = editor?.editingIdentity ? editor : null;
-  // A prompt this browser couldn't open stays read-only, so a save never sends its marker as text.
-  const promptSealed = hasAnyMarker(agent.systemPrompt);
+  // A prompt not loaded, or that this browser couldn't open, stays read-only: a save never sends its marker as text.
+  const promptNote = editor?.promptNote ?? null;
+  const promptReadOnly = promptNote !== null || hasAnyMarker(agent.systemPrompt);
   const caret = useCaretHandoff();
 
   const attachDescription = useCallback(
@@ -232,7 +233,7 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
       </DetailSection>
 
       <DetailSection label='System Prompt' info='The instructions this agent runs with'>
-        {editingIdentity && !promptSealed ? (
+        {editingIdentity && !promptReadOnly ? (
           <textarea
             value={editingIdentity.identityDraft.systemPrompt}
             onChange={event => editingIdentity.setIdentityField('systemPrompt', event.target.value)}
@@ -246,7 +247,7 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
           />
         ) : (
           <ClickToEdit
-            enabled={editable && !promptSealed}
+            enabled={editable && !promptReadOnly}
             label='Edit system prompt'
             trackName='EDIT_DRAFT_SYSTEM_PROMPT_BOX'
             onEdit={startWithCaret('systemPrompt')}
@@ -255,7 +256,7 @@ export function AgentPreviewPersonaTab({ agent, editor }: AgentPreviewEditablePr
               <ProseBox>{agent.systemPrompt}</ProseBox>
             ) : (
               <DetailCard>
-                <DetailEmpty>No system prompt set</DetailEmpty>
+                <DetailEmpty>{promptNote ?? 'No system prompt set'}</DetailEmpty>
               </DetailCard>
             )}
           </ClickToEdit>

@@ -21,20 +21,22 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { isDigitalTwinAgent, isTwinDeliveryAction, twinDeliveryParts, TWIN_DELIVERY_ACTIONS } from "xyne-claw-shared";
+import { isDigitalTwinAgent, isTwinDeliveryAction, twinDeliveryParts, TWIN_DELIVERY_ACTIONS, TWIN_TEXT_LIMITS } from "xyne-claw-shared";
 import type { TwinDelivery, TwinReplyDestination } from "xyne-claw-shared";
+import { isBlankArg } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { parseArgMarkup, parseJsonObject } from "./leaked-tool-call.js";
 
 const log = createLogger("twin-deliver");
 
 export const TWIN_DELIVER_TOOL_NAME = "twin_deliver";
-const MAX_MESSAGE = 4000;
 const MAX_EMOJI = 32;
-const MAX_REASON = 300;
-// The private "Why?" reasoning can be longer than the reply — it holds several
-// grounded claims, each trailing a `[clf-…#n]` citation token.
-const MAX_REASONING = 6000;
+
+/** The arguments that are words: the data plane seals them as the model writes them (sealArgsFor), so a delivery holds markers. */
+export const TWIN_DELIVER_SEALED_ARGS = {
+  type: "object",
+  properties: { message: { type: "string" }, destination_reason: { type: "string" }, reasoning: { type: "string" } },
+};
 
 /** Shared ref the tool writes the accepted delivery into (mirrors StructuredOutputRef). */
 export interface TwinDeliverRef {
@@ -62,7 +64,7 @@ const DEST_DESCRIBE = [
   "Use your Spaces tools (search / lookup) to FIND the channel id, conversation id, or user id first — never guess an id.",
 ].join("\n");
 
-const trimmed = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+const trimmed = (v: unknown): string => (typeof v === "string" && !isBlankArg(v) ? v.trim() : "");
 
 const toolResult = (text: string, details: Record<string, unknown>, terminate = false) => ({
   content: [{ type: "text" as const, text }],
@@ -117,20 +119,20 @@ function parseDelivery(p: Record<string, unknown>, lenient = false): { delivery:
   const delivery: TwinDelivery = { action };
   if (parts.emoji) delivery.emoji = emoji.slice(0, MAX_EMOJI);
   if (parts.message) {
-    delivery.message = message.slice(0, MAX_MESSAGE);
+    delivery.message = message.slice(0, TWIN_TEXT_LIMITS.message);
     const dest = parseDestination(p);
     if ("error" in dest) {
       if (!lenient) return { error: `Rejected: ${dest.error}.` };
     } else if (dest.kind !== "origin_thread") {
       delivery.destination = dest;
       const reason = trimmed(p["destination_reason"]);
-      if (reason) delivery.destinationReason = reason.slice(0, MAX_REASON);
+      if (reason) delivery.destinationReason = reason.slice(0, TWIN_TEXT_LIMITS.destinationReason);
     }
   }
   // Private cited rationale for the "Why?" panel — applies to any posted
   // action (react / reply / react_and_reply); `ignore` returned earlier.
   const reasoning = trimmed(p["reasoning"]);
-  if (reasoning) delivery.reasoning = reasoning.slice(0, MAX_REASONING);
+  if (reasoning) delivery.reasoning = reasoning.slice(0, TWIN_TEXT_LIMITS.reasoning);
   return { delivery };
 }
 
@@ -307,9 +309,9 @@ export const TWIN_DELIVER_EXTRACT_FIELDS = {
   destination_conversation_id: { pattern: ID },
   // A reaction needs the emoji itself: symbols only, no letters, digits or spaces.
   emoji: { pattern: "[^\\p{L}\\p{N}\\s]{1,16}" },
-  message: { maxChars: MAX_MESSAGE },
-  destination_reason: { maxChars: MAX_REASON },
-  reasoning: { maxChars: MAX_REASONING },
+  message: { maxChars: TWIN_TEXT_LIMITS.message },
+  destination_reason: { maxChars: TWIN_TEXT_LIMITS.destinationReason },
+  reasoning: { maxChars: TWIN_TEXT_LIMITS.reasoning },
 } as const;
 
 /** A TwinDelivery from a leaked call's arguments as the data plane read them, or null. */

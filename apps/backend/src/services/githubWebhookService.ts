@@ -10,7 +10,7 @@ import { DatabaseClient } from '@/database/client';
 import { PRStatusEvent } from '@xyne/shared';
 import { prCheckApprovalService } from '@/services/prCheckApprovalService';
 import { runGitHubWebhook } from '@/bypassAcl/webhookIngestServices';
-import { forwardPrCardStatus, type PrCardStatus } from '@/services/prCardStatusForwarder';
+import { forwardPrCardStatus, prCardDescription, type PrCardStatus } from '@/services/prCardStatusForwarder';
 // Disabled (LLM)
 // import { resolveRadarOnPrMerge } from '@/bypassAcl/radarServices';
 
@@ -198,6 +198,7 @@ export class GitHubWebhookService {
             number: context.prId,
             repo: `${context.projectName}/${context.repoName}`,
             title: pr.title,
+            ...prCardDescription(pr.body),
           },
           '[GitHub-Webhook]',
         );

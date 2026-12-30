@@ -134,7 +134,6 @@ export async function recordDeliveredArtifacts(
         refId: share.id,
         title,
         latestVersionRef: html.id,
-        url: link,
       },
     );
     log.info(`[delivered-artifacts] design share ready shareId=${share.id} conv=${conversationId}`);

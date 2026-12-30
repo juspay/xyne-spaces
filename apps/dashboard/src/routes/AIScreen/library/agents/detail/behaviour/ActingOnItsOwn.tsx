@@ -176,6 +176,9 @@ function UnpromptedRows({ agent, editable, busy, persist }: GroupProps): ReactEl
                 data-track-name='Agent detail v2: edit own scope'
                 className='min-h-[80px] rounded-2xl border-border bg-card p-3 text-sm'
               />
+              <p className='text-xs text-muted-foreground'>
+                Not encrypted: don&apos;t put anything secret here.
+              </p>
               {editable && (
                 <div className='flex items-center justify-end gap-3'>
                   <Button

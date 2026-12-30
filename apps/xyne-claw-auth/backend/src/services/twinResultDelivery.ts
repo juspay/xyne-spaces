@@ -25,7 +25,8 @@ import { handleRunCompletion } from "../queue/run-recovery-worker.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { clawMetricsFields, type FinalizeRunInput } from "../repositories/agentRunRepository.js";
 import { recordTwinApprovalPending } from "./twinResponseFeedback.js";
-import { isTwinDelivery, type TwinDelivery } from "xyne-claw-shared";
+import { isTwinDelivery, TWIN_TEXT_LIMITS, type TwinDelivery } from "xyne-claw-shared";
+import { REF_MARKER_START } from "xyne-claw-shared/text-refs";
 
 const clog = createLogger("webhook");
 
@@ -100,6 +101,22 @@ function recordPending(ctx: SessionContext, delivery: TwinDelivery): void {
     ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
     delivery,
   });
+}
+
+/**
+ * The delivery with its texts opened and cut to length. One whose message did not open is dropped,
+ * so the twin stays silent; another text that did not open is left out.
+ */
+export function openedDelivery(sent: unknown, sessionId: string): TwinDelivery | undefined {
+  if (!isTwinDelivery(sent)) return undefined;
+  const { message, reasoning, destinationReason, ...facts } = sent;
+  const text = (key: keyof typeof TWIN_TEXT_LIMITS, value: unknown) =>
+    typeof value === "string" && value && !value.includes(REF_MARKER_START) ? { [key]: value.slice(0, TWIN_TEXT_LIMITS[key]) } : {};
+  if (typeof message === "string" && message.includes(REF_MARKER_START)) {
+    clog.error(`[webhook/result] Twin message did not open — staying silent, session ${sessionId}`);
+    return undefined;
+  }
+  return { ...facts, ...text("message", message), ...text("reasoning", reasoning), ...text("destinationReason", destinationReason) };
 }
 
 /** Owner-chat assistant row for a twin run's outcome; `undefined` = the model
@@ -247,7 +264,7 @@ export async function handleTwinApprovalResult(
   // debug showed it). Tagged to the owner (mentionedUserId = run owner) so the
   // /messages ACL groups it with the mention; created BEFORE finalize so the
   // run links to it via chatMessageId.
-  const delivery = isTwinDelivery(payload.twinDelivery) ? payload.twinDelivery : undefined;
+  const delivery = openedDelivery(payload.twinDelivery, sessionId);
   let twinAssistantMsgId: string | undefined;
   // The model's draft, held for the twin's owner: the outcome row and the run's result store it sealed.
   let sealedResult: string | null = null;

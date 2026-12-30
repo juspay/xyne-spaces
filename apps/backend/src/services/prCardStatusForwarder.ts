@@ -22,6 +22,18 @@ export interface PrCardStatusEvent {
   repo: string;
   /** Current PR title, so a renamed PR renames its card too. */
   title?: string;
+  /** Current PR description (prCardDescription). */
+  description?: string;
+}
+
+/** As many characters of a description as a card gets: a bot message's own limit. */
+const MAX_CARD_DESCRIPTION = 10_000;
+
+/** A PR's description as its card's event carries it, or none when it is empty. */
+export function prCardDescription(text: string | null | undefined): { description?: string } {
+  // A character cut in half at the end is left out.
+  const description = text?.trim().slice(0, MAX_CARD_DESCRIPTION).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  return description ? { description } : {};
 }
 
 /**

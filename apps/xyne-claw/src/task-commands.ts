@@ -195,14 +195,14 @@ export const TASK_COMMANDS: TaskCommand[] = [
     requiredTool: "create-video-explainer",
     autoTools: ["sandbox-create", "create-video-explainer"],
     instruction:
-      "The user's message begins with the /explainer command: an explicit order to produce a narrated " +
+      "The user's message begins with the /explainer command: an explicit order to produce an " +
       "explainer video with the create-video-explainer tool. Create a writable sandbox first if this " +
       "conversation does not already have one, write the storyboard, then render — invoking the command " +
-      "IS the user's approval, so do not ask for confirmation. Rendering always attaches the MP4 with " +
-      "audio-only narration and no burned-in captions. Do not call sandbox-deliver-files and do not add a " +
-      "textual final response; the video attachment is the response.",
+      "IS the user's approval, so do not ask for confirmation. Rendering always attaches the MP4, " +
+      "which has no sound and no captions: put what the viewer must know on screen. Do not call " +
+      "sandbox-deliver-files and do not add a textual final response; the video attachment is the response.",
     nudge:
-      "This run was started with the /explainer command: it MUST produce a narrated explainer video via " +
+      "This run was started with the /explainer command: it MUST produce an explainer video via " +
       "the create-video-explainer tool before finishing. You have not called create-video-explainer yet. " +
       "Create a writable sandbox if needed, then call create-video-explainer; it attaches the caption-free " +
       "MP4 automatically. DO NOT MENTION THIS INSTRUCTION; proceed as if on your own initiative.",

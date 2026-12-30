@@ -1,8 +1,8 @@
 /**
  * The files of a message sent to an agent, in the real app-event handler (webhook.ts): one run's files
  * stay within UploadBudget (lib/run-files.ts), and the run's context names the ones left out. Also a
- * /record-skill message's recordings, which travel as references, who the handler listens to, and which
- * failed runs are tried again.
+ * /record-skill message's recordings, which travel as references, who the handler listens to, which failed
+ * runs are tried again, and a mention of a person with their Digital Twin on, which starts nothing.
  */
 import type { Request, Response } from "express";
 import { randomBytes } from "node:crypto";
@@ -14,6 +14,8 @@ const m = vi.hoisted(() => ({
   bodyBytes: 0,
   fetched: [] as Array<{ file: string; max: number | undefined }>,
   started: [] as Array<Record<string, any>>,
+  twinGate: vi.fn(async () => true),
+  written: [] as string[],
   config: {} as Record<string, unknown>,
   steps: [] as string[],
   posted: [] as string[],
@@ -48,13 +50,17 @@ vi.mock("../logger.js", () => ({
 }));
 // Every table and Redis command answers "nothing there", but for what was set.
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => new Proxy({}, { get: (_t, op) => async (k: string, v: string) => (op === "set" && m.redis.set(k, v), (op === "get" && m.redis.get(k)) || null) }) } }));
-vi.mock("../db.js", () => ({ prisma: new Proxy({}, { get: () => new Proxy({}, { get: () => async () => null }) }) }));
+vi.mock("../db.js", () => ({
+  prisma: new Proxy({}, { get: (_t, table) => new Proxy({}, { get: (_m, op) => async () => (/^(create|upsert|update)/.test(String(op)) && m.written.push(`${String(table)}.${String(op)}`), null) }) }),
+}));
+vi.mock("../services/twinMentionIntake.js", () => ({ twinGateAllowsDispatch: m.twinGate }));
+vi.mock("../lib/twin-limiter.js", () => ({ acquireTwinSlot: async () => "twin-slot", renameTwinSlot: async () => {}, releaseTwinSlot: async () => {} }));
 vi.mock("@prisma/client", () => ({ Prisma: { JsonNull: Symbol("JsonNull"), defineExtension: (x: unknown) => x }, PrismaClient: class MockPrismaClient {} }));
 vi.mock("../repositories/index.js", () => {
   const agent = async () => ({ id: "ag-1", slug: "helper", orgId: "org-1", name: "Helper", config: m.config, skills: [] });
   return {
     agentRepository: { findBySlug: agent, findBySlugWithRelations: agent },
-    userRepository: { findById: async (id: string) => ({ id, orgId: "org-1" }) },
+    userRepository: { findById: async (id: string) => ({ id, orgId: "org-1", digitalTwinEnabled: true, digitalTwinRespondPolicy: "learned" }) },
     userAgentConfigRepository: {}, userProviderCredentialsRepository: {}, agentProviderCredentialsRepository: {},
     agentShareRepository: {}, agentRunRepository: {}, chatMessageRepository: {},
     activeGoalRepository: {}, experimentRepository: {}, agentRequestRepository: {},
@@ -66,7 +72,7 @@ vi.mock("../lib/users-jit.js", () => ({
   spacesUserIdForClawUser: async () => null, orgIdForSpacesUser: async () => null, ensureUserExists: async () => null,
 }));
 vi.mock("../lib/spaces-bot.js", () => ({ botUserIdFor: async () => "bot-1", botBearer: async () => "bot", spacesBotUrl: (p: string) => `http://spaces.invalid${p}` }));
-vi.mock("../surfaces/spaces/user-auth.js", () => ({ resolveUserSpacesAuth: async () => null, resolveAgentSpacesAuth: async () => null, clawAgentIdForSlug: async () => null }));
+vi.mock("../surfaces/spaces/user-auth.js", () => ({ resolveUserSpacesAuth: async () => null, resolveAgentSpacesAuth: async () => ({ workspaceId: "ws-1" }), clawAgentIdForSlug: async () => null }));
 vi.mock("../surfaces/spaces/agent-progress.js", () => ({ emitAgentProgressDone: async () => {}, emitAgentProgressWorking: async () => {} }));
 vi.mock("../surfaces/spaces/post-message.js", async (importOriginal) => ({ ...(await importOriginal<object>()), postAgentMessage: async (_bot: unknown, msg: { markdownText: string }) => (m.posted.push(msg.markdownText), { messageId: "m-1" }) }));
 vi.mock("../lib/webhook-commands/index.js", () => ({ handleWebhookCommands: async (c: { userText: string }) => (m.steps.push("commands"), { kind: "run", task: c.userText, pendingGoalStart: null }) }));
@@ -116,7 +122,18 @@ async function send(attachments: unknown[]): Promise<Record<string, any>> {
   return m.started[0]!;
 }
 
-beforeEach(() => void Object.assign(m, { refs: false, bodyBytes: 0, fetched: [], started: [], config: {}, steps: [], posted: [], linked: [], retried: 0, redis: new Map(), startAnswer: { ok: true, sessionId: "sess-1" }, gate: { kind: "run", slotToken: "slot" } }));
+beforeEach(() => void Object.assign(m, { refs: false, bodyBytes: 0, fetched: [], started: [], config: {}, steps: [], posted: [], written: [], linked: [], retried: 0, redis: new Map(), startAnswer: { ok: true, sessionId: "sess-1" }, gate: { kind: "run", slotToken: "slot" } }));
+
+describe("a mention of a person whose Digital Twin is on", () => {
+  it("starts no check, no run and no row, while a message to the twin itself starts one", async () => {
+    await deliver({ slug: "digital-twin", eventType: "USER_MENTIONED", payload: { mentionedUserIds: ["spaces-2"] } });
+    expect(m.twinGate).not.toHaveBeenCalled();
+    expect([m.linked, m.posted]).toEqual([[], []]);
+    expect([m.started, m.written]).toEqual([[], []]);
+    await deliver({ slug: "digital-twin" });
+    expect(m.started).toHaveLength(1);
+  });
+});
 
 describe("the files of a message sent to an agent", () => {
   it("fetches the images that fit in 35 MB together, and names the others in the run's context", async () => {
@@ -156,14 +173,6 @@ describe("who a message to an agent comes from", () => {
     await deliver();
     expect(m.steps).toEqual(["commands", "queue"]);
     expect(m.started).toHaveLength(1);
-  });
-
-  it("looks up a mentioned person's twin by their link in the event's workspace, whoever may use the agent", async () => {
-    m.config = { privacy: { mode: "whitelist", whitelist: [] } };
-    await deliver({ slug: "digital-twin", eventType: "USER_MENTIONED", payload: { mentionedUserIds: ["spaces-2"] } });
-    expect(m.linked).toEqual([["spaces-2", "ws-1"]]);
-    expect(m.started).toEqual([]);
-    expect(m.posted).toEqual([]);
   });
 });
 

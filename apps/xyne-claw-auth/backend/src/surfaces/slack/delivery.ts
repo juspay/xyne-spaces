@@ -1,5 +1,6 @@
 import { prisma } from "../../db.js";
 import { errMsg } from "../../lib/errors.js";
+import { ANSWER_NOT_SEALED } from "xyne-claw-shared/text-refs";
 import { createLogger } from "../../logger.js";
 import type { FilesUploadV2Arguments } from "@slack/web-api";
 import { slackClient } from "./api.js";
@@ -120,7 +121,9 @@ export async function deliverSlackResult(input: {
   const text =
     input.status === "completed"
       ? prepareSlackResultText(input.result || "The run completed without a response.")
-      : "The agent couldn't complete this request. Please try again.";
+      : input.result === ANSWER_NOT_SEALED
+        ? ANSWER_NOT_SEALED
+        : "The agent couldn't complete this request. Please try again.";
   await postSlackMessage(botToken, {
     channel: input.target.channelId,
     threadTs: input.target.threadTs,

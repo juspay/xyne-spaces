@@ -6,6 +6,7 @@
 import { normalizeAssistantParts, type FlowDefinition } from '@xyne/shared';
 import { apiInstance } from '../clients/apiClient';
 import { CLAW_API_BASE, openClawRunText, openClawTexts } from '../claw/clawRequest';
+import { textSlot } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { clawForkSignature, sealedClawCreate, withSealedClawTexts } from '../claw/clawDevice';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { z } from 'zod';
@@ -262,7 +263,7 @@ async function openTransitHistory(
   defaultAgentSlug: string,
 ): Promise<ClawMessagesResponse> {
   // A rating's comment is a stored text of its own, not the chat's.
-  const ratings = await openClawTexts({ ...(history.ratingByMsgId ?? {}) });
+  const ratings = await openClawTexts({ ...(history.ratingByMsgId ?? {}) }, 'ratings');
   if (
     !JSON.stringify(history).includes('⟦ref:') ||
     !ClawTransitHistory.safeParse(history).success
@@ -663,14 +664,14 @@ const CHAT_PROJECTS_URL = '/xyne-ai/v2/chat-projects';
 
 export async function fetchV2ChatProjects(): Promise<ChatProject[]> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject[]>>(CHAT_PROJECTS_URL);
-  return response.data.success ? openClawTexts(response.data.data ?? []) : [];
+  return response.data.success ? openClawTexts(response.data.data ?? [], 'instructions') : [];
 }
 
 export async function fetchV2ChatProject(projectId: string): Promise<ChatProject> {
   const response = await apiInstance.get<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
   );
-  return openClawTexts(response.data.data);
+  return openClawTexts(response.data.data, 'instructions');
 }
 
 export async function createV2ChatProject(input: ChatProjectInput): Promise<ChatProject> {
@@ -687,7 +688,9 @@ export async function updateV2ChatProject(
 ): Promise<ChatProject> {
   const response = await apiInstance.patch<ChatProjectResponse<ChatProject>>(
     `${CHAT_PROJECTS_URL}/${encodeURIComponent(projectId)}`,
-    await withSealedClawTexts(input, { instructions: ['project-instructions', { projectId }] }),
+    await withSealedClawTexts(input, {
+      instructions: ['project-instructions', { projectId }, textSlot.project(projectId)],
+    }),
   );
   return response.data.data;
 }

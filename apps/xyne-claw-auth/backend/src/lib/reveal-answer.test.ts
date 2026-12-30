@@ -4,11 +4,17 @@ const revealRefs = vi.fn();
 const dataPlaneRunFor = vi.fn();
 const takeUnfinished = vi.fn(async () => []);
 const isTransitRun = vi.fn(async () => false);
-vi.mock("./data-plane.js", () => ({ revealRefs, dataPlaneRunFor, isTransitRun }));
+const isSameRun = vi.fn();
+class DataPlaneError extends Error {
+  constructor(readonly status: number, message: string, readonly reason?: string) { super(message); }
+}
+vi.mock("./data-plane.js", () => ({ DataPlaneError, revealRefs, dataPlaneRunFor, isTransitRun }));
+vi.mock("../repositories/agentRunRepository.js", () => ({ agentRunRepository: { isSameRun } }));
 vi.mock("./data-plane-reply.js", () => ({ takeUnfinished }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
 
-const { revealAnswer, revealAnswerBody, revealForDelivery, storedAnswer, SEALED_REPLY, RUN_CUT_OFF } = await import("./reveal-answer.js");
+const { ANSWER_NOT_KEPT, FILES_ONLY_ANSWER } = await import("xyne-claw-shared/text-refs");
+const { deliveredPost, revealAnswer, revealAnswerBody, revealForDelivery, storedAnswer, SEALED_REPLY, RUN_CUT_OFF } = await import("./reveal-answer.js");
 
 const A = "r_00000000000000000000000a";
 const T = "r_00000000000000000000000b";
@@ -96,6 +102,27 @@ describe("revealForDelivery", () => {
     });
   });
 
+  describe("in an output format", () => {
+    const TEXT = 'She said "no",\nthen C:\\new';
+    beforeEach(() => revealRefs.mockResolvedValue({ [A]: TEXT }));
+    const delivered = async (result: string) => (await revealForDelivery("s", { sessionId: "s", status: "completed", result })).result;
+
+    it("is valid JSON with the texts in it; one that isn't revealed is taken out", async () => {
+      const result = JSON.stringify({ title: m(A), rows: [{ note: `${m(A)} / ${m(A)}`, quoted: m(T) }], total: 3 }, null, 2);
+      expect(JSON.parse(await delivered(result))).toEqual({ title: TEXT, rows: [{ note: `${TEXT} / ${TEXT}`, quoted: "" }], total: 3 });
+    });
+
+    it("is the filled template, or the text itself where it only looks like JSON", async () => {
+      expect(await delivered(`# ${m(A)}\n\n- ${m(A)}`)).toBe(`# ${TEXT}\n\n- ${TEXT}`);
+      expect(await delivered(`{ ${m(A)} }`)).toBe(`{ ${TEXT} }`);
+    });
+
+    it("is as the runtime sent it when it is readable", async () => {
+      const payload = { sessionId: "s", status: "completed", result: '{ "a": "say \\"hi\\"", "n": 1.0 }' };
+      expect(await revealForDelivery("s", payload)).toBe(payload);
+    });
+  });
+
   it("never delivers a copilot reply's marker: what it quoted stays sealed", async () => {
     revealRefs.mockResolvedValue({ [A]: "Shipped" });
     const out = await revealForDelivery("s", { sessionId: "s", result: "", pendingResponses: [{ responseId: "1", message: m(A) }, { responseId: "2", message: m(T) }] });
@@ -119,6 +146,48 @@ describe("revealForDelivery", () => {
   it("leaves a result without citationTokens as the runtime sent it", async () => {
     const payload = { sessionId: "s", result: "see [clf-made_up#9]" };
     expect(await revealForDelivery("s", payload)).toBe(payload);
+  });
+});
+
+describe("a replayed answer", () => {
+  const post = { sessionId: "retry", status: "completed", result: m(A), answerSession: "first" };
+  beforeEach(() => {
+    isSameRun.mockReset().mockResolvedValue(true);
+    dataPlaneRunFor.mockImplementation(async (session: string) => `run of ${session}`);
+    revealRefs.mockImplementation(async (runId: string) => (runId === "run of first" ? { [A]: "The answer" } : {}));
+  });
+
+  it("is opened from the attempt that wrote it", async () => {
+    expect(await deliveredPost(post)).toMatchObject({ sessionId: "retry", result: "The answer" });
+    expect(isSameRun).toHaveBeenCalledWith("retry", "first");
+  });
+
+  it("is not opened from a session of another run", async () => {
+    isSameRun.mockResolvedValue(false);
+    expect(await deliveredPost(post)).toMatchObject({ result: ANSWER_NOT_KEPT });
+    expect(revealRefs.mock.calls.map(([runId]) => runId)).toEqual(["run of retry"]);
+  });
+
+  it("says that it was lost once its run has expired", async () => {
+    revealRefs.mockRejectedValue(new DataPlaneError(409, "expired", "run-expired"));
+    expect(await deliveredPost(post)).toMatchObject({ result: ANSWER_NOT_KEPT });
+  });
+
+  it("can be stored with the sentence in its place", async () => {
+    const { storedValueOk } = await import("../db.js");
+    for (const text of [ANSWER_NOT_KEPT, FILES_ONLY_ANSWER]) expect(storedValueOk("AgentRun", "result", text)).toBe(true);
+    expect(storedValueOk("AgentRun", "result", "42 invoices are open")).toBe(false);
+  });
+
+  it("is asked for again when the data plane is down", async () => {
+    revealRefs.mockRejectedValue(new DataPlaneError(503, "down"));
+    await expect(deliveredPost(post)).rejects.toThrow("down");
+  });
+
+  it("stays markers for the browser in a transit run", async () => {
+    isTransitRun.mockResolvedValue(true);
+    expect(await deliveredPost(post)).toMatchObject({ result: m(A) });
+    isTransitRun.mockResolvedValue(false);
   });
 });
 

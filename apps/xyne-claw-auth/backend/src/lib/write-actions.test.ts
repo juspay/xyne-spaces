@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 
+const applyAgentToolAction = vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: true, message: "Updated" }));
+const madeIn = { orgId: "org-1", userId: "claw-user-1", agentId: "agent-1", conversationId: "c1" };
+const openApprovedCall = vi.fn(async (_call: Record<string, unknown>): Promise<unknown> => ({ ok: true, params: { slug: "s", description: "opened" }, madeIn }));
 const runApprovedMcpWrite = vi.fn(async (_write: Record<string, unknown>) => ({ result: { content: "created #8" } }));
 
-const applyAgentToolAction = vi.fn();
-
-vi.mock("../db.js", () => ({ prisma: {} }));
+vi.mock("../db.js", () => ({ prisma: { user: { findUnique: async () => ({ orgId: "org-1" }) } } }));
+vi.mock("./own-tool-call.js", () => ({ openApprovedCall }));
 vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("./credentials-loader.js", () => ({ AMBIENT_USER_CREDENTIAL_SERVER_TYPES: new Set(["xyne-spaces"]) }));
 vi.mock("../routes/mcp.js", () => ({
@@ -45,6 +47,17 @@ describe("executeWriteAction", () => {
     });
   });
 
+  it("runs our own tool on its opened call, and not at all when it can't be opened", async () => {
+    const own = { serverType: "agent-tools", tool: "update-agent", params: { slug: "s", description: "sealed" }, userId: action.userId, signature: "s" };
+    const approval = { proof: { deviceSignature: "sig" }, claims: { conversation: "c1", agent: "triage" } };
+    expect((await executeWriteAction(own, { agentSlug: "triage" }, approval)).ok).toBe(true);
+    expect(openApprovedCall.mock.calls[0]![0]).toMatchObject({ params: own.params, userId: "claw-user-1", orgId: "org-1", deviceSignature: "sig", conversation: "c1", agent: "triage" });
+    expect(applyAgentToolAction).toHaveBeenCalledWith("update-agent", { slug: "s", description: "opened" }, "claw-user-1", { ...approval.claims, deviceSignature: "sig", params: own.params, madeIn });
+    openApprovedCall.mockResolvedValueOnce({ ok: false, reason: "signature-used", error: "no" });
+    expect(await executeWriteAction(own, { agentSlug: "triage" }, approval)).toMatchObject({ ok: false, error: "no", reason: "signature-used" });
+    expect(applyAgentToolAction).toHaveBeenCalledTimes(1);
+  });
+
   it("runs on the connection the write was queued on, until the write expires", async () => {
     const signature = `s.${newWriteActionTerms("run-1", "write", "conn-1")}`;
     expect((await executeWriteAction({ ...action, signature }, {}, {})).ok).toBe(true);
@@ -72,8 +85,9 @@ describe("executeWriteAction", () => {
     applyAgentToolAction.mockResolvedValueOnce({ ok: false, error: "Approve it again.", reason: "device-unknown" });
     const change = { serverType: "agent-tools", tool: "update-agent", params: { slug: "triage" }, userId: "claw-user-1", signature: "s" };
     const claims = { conversation: "conv-1", agent: "triage" };
+    openApprovedCall.mockResolvedValueOnce({ ok: true, params: change.params });
     const result = await executeWriteAction(change, {}, { proof: { deviceSignature: "sig" }, claims });
-    expect(applyAgentToolAction).toHaveBeenCalledWith("update-agent", change.params, "claw-user-1", { ...claims, deviceSignature: "sig" });
+    expect(applyAgentToolAction).toHaveBeenCalledWith("update-agent", change.params, "claw-user-1", { ...claims, deviceSignature: "sig", params: change.params, madeIn: undefined });
     expect(result).toMatchObject({ ok: false, error: "Approve it again.", reason: "device-unknown" });
   });
 });

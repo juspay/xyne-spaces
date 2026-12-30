@@ -25,13 +25,14 @@ import {
   type TextSource,
   type TextTarget,
 } from "../lib/data-plane.js";
-import { getAgentEditAccess, getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
+import { getAgentEditAccess, getOrgId, getRequesterId, isAgentAdmin, isOrgAdmin } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { agentRepository, agentRequestRepository, skillRepository, subagentDefinitionRepository } from "../repositories/index.js";
 import { normalizeSkillRelativePath } from "../repositories/skillRepository.js";
 import { MEMORY_FILE_NAME_RE } from "../services/agentMemoryFiles.js";
 import { guard } from "../acl/guard.js";
 import { principalOf, type Principal } from "../acl/principal.js";
+import { configTexts, isConfigTextKey } from "xyne-claw-shared/agent-config-texts";
 import { isTextId, isTextKey, parseTextMarker } from "xyne-claw-shared/text-refs";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
@@ -80,6 +81,13 @@ const IntakeBody = z
         requestId: Id.optional(),
         /** schedule-*: the job (with `create`, the row id its first text was given: all three texts of a new job share it). */
         scheduledJobId: Id.optional(),
+        /** agent-setting: the text's key in the config of `agentSlug`. */
+        settingKey: z.string().refine(isConfigTextKey).optional(),
+        designSystemId: Id.optional(),
+        /** connector-note: the custom connector under review. */
+        connectorId: Id.optional(),
+        /** delegation-reason: the agent `agentSlug` asks to call. */
+        calleeSlug: Id.optional(),
       })
       .strict()
       .default({}),
@@ -108,13 +116,19 @@ async function resolveIntake(body: IntakeBody, orgId: string, userId: string, al
   };
   switch (kind) {
     case "agent-prompt":
+    case "agent-setting":
     case "prompt-note": {
       if (create && kind === "agent-prompt") return fresh((agentId) => textTarget(kind, { orgId, agentId }));
       const access = await getAgentEditAccess(userId, need(f.agentSlug, "agentSlug", kind), orgId);
       if (!access) throw notFound("Agent not found");
-      if (!access.canEdit && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only the agent's owner, its editors or an agent admin can edit its prompt");
+      if (!access.canEdit && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only the agent's owner, its editors or an agent admin can edit it");
       const agentId = access.agent.id;
       if (kind === "agent-prompt") return { target: textTarget(kind, { orgId, agentId }), current: access.agent.systemPrompt };
+      if (kind === "agent-setting") {
+        const key = need(f.settingKey, "settingKey", kind);
+        const text = configTexts(access.agent.config).find((t) => t.key === key);
+        return { target: textTarget(kind, { orgId, agentId, key }), current: text?.holder[text.field] };
+      }
       return { target: textTarget(kind, { orgId, agentId, version: need(f.version, "version", kind) }) };
     }
     case "subagent-prompt":
@@ -180,6 +194,28 @@ async function resolveIntake(body: IntakeBody, orgId: string, userId: string, al
       if (!aliases.includes(source?.ownerUserId ?? "") && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only an agent admin, or the owner of a clone request's source agent, can decide it");
       return { target: textTarget(kind, { orgId, requestId: request.id }), current: request.reviewNote };
     }
+    case "design-system":
+    case "design-tokens": {
+      if (create) return fresh((designSystemId) => textTarget(kind, { orgId, designSystemId }));
+      const row = await prisma.designSystem.findFirst({ where: { id: need(f.designSystemId, "designSystemId", kind), orgId }, select: { id: true, createdBy: true, designMd: true, tokensCss: true } });
+      if (!row) throw notFound("Design system not found");
+      if (!aliases.includes(row.createdBy) && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only the creator or an agent admin can edit this design system");
+      return { target: textTarget(kind, { orgId, designSystemId: row.id }), current: kind === "design-system" ? row.designMd : row.tokensCss };
+    }
+    case "connector-note": {
+      if (!(await isOrgAdmin(userId, orgId))) throw forbidden("Organization admin required");
+      const row = await prisma.customConnector.findFirst({ where: { mcpServerId: need(f.connectorId, "connectorId", kind), orgId }, select: { mcpServerId: true, reviewNote: true } });
+      if (!row) throw notFound("Server not found");
+      return { target: textTarget(kind, { orgId, serverId: row.mcpServerId }), current: row.reviewNote };
+    }
+    case "delegation-reason": {
+      const access = await getAgentEditAccess(userId, need(f.agentSlug, "agentSlug", kind), orgId);
+      const callee = access && await agentRepository.findBySlug(need(f.calleeSlug, "calleeSlug", kind), orgId);
+      if (!callee) throw notFound("Agent not found");
+      if (!access.canEdit && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only the agent's owner, its editors or an agent admin can ask for it");
+      // No `current`: an editor may write a new reason without reading the one in use.
+      return { target: textTarget(kind, { orgId, callerAgentId: access.agent.id, calleeAgentId: callee.id }) };
+    }
     case "schedule-task":
     case "schedule-context":
     case "schedule-label": {
@@ -203,8 +239,13 @@ async function resolveIntake(body: IntakeBody, orgId: string, userId: string, al
 const INTAKE_KEY_TTL_MS = 10 * 60_000;
 let intakeKey: { at: number; key: Promise<{ keyId: string; publicKey: string }> } | undefined;
 
+/** Ask for the intake key again next time: the data plane said it changed. */
+export function forgetIntakeKey(): void {
+  intakeKey = undefined;
+}
+
 /** The data plane's intake key, kept a few minutes. */
-function cachedIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
+export function cachedIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
   if (!intakeKey || Date.now() - intakeKey.at > INTAKE_KEY_TTL_MS) {
     const key = credentialIntakeKey();
     key.catch(() => (intakeKey = undefined));
@@ -214,7 +255,7 @@ function cachedIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
 }
 
 /** The person acting: the verified cookie user (canonical claw id) in their org. A service with no user gets none. */
-function textActor(req: Request): TextActor {
+export function textActor(req: Request): TextActor {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();

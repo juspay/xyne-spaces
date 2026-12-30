@@ -4,8 +4,10 @@ import { dispatchExperimentChecker, dispatchExperimentEpoch, postExperimentNotic
 import { errMsg } from "../../lib/errors.js";
 import { createLogger } from "../../logger.js";
 import { LOOP_COMMANDS, loopCommandFor, type LoopCommandDef, type LoopKey } from "xyne-claw-shared";
+import { parseTextMarker } from "xyne-claw-shared/text-refs";
 import { advanceLoop, passesExhausted, pastDeadline, pastHardStop, type LoopEdge, type LoopNode, type LoopSpec } from "../engine.js";
-import { decided, xorDecideNode, type Decision } from "../decide.js";
+import { decided, judgeNode, type Decision } from "../decide.js";
+import type { PassJudge } from "../../lib/data-plane.js";
 import { loopDefForRun } from "../../lib/loop-command-defs.js";
 import { onExperimentFinished } from "../../lib/loop-sequence.js";
 
@@ -25,6 +27,7 @@ export interface ExperimentLedger {
 export interface ExperimentCtx {
   now: number;
   sessionId?: string;
+  /** The ended pass's result as it is stored: reference markers, not the text. */
   lastResult?: string;
 }
 
@@ -93,15 +96,21 @@ function checkerStage(spec: ExperimentSpec, progressGated: boolean): { nodes: Re
   };
 }
 
+/** How the data plane finds `def`'s question: /ui-test's is built in there, a custom command's is its stored text. */
+function passJudge(def: LoopCommandDef): PassJudge | undefined {
+  if (def.kind === "ui-test") return { kind: "ui-test" };
+  const text = parseTextMarker(def.judge?.questions[0]?.question);
+  return text && { text: text.id };
+}
+
 function judgeStage(spec: ExperimentSpec, def: LoopCommandDef): { nodes: Record<string, ExperimentNode>; edges: ExperimentEdge[] } {
   const judge = def.judge;
   if (!judge) throw new Error(`[loop] ${def.command} uses the fix-retry graph but has no judge`);
   return {
     nodes: {
-      judge: xorDecideNode<ExperimentLedger, ExperimentCtx>({
-        questions: judge.questions,
-        state: (_ledger, ctx) => ctx.lastResult ?? "",
-        context: `The last pass of a ${def.command} run just finished. Judge its own report below.`,
+      judge: judgeNode<ExperimentLedger, ExperimentCtx>({
+        judge: passJudge(def),
+        pass: (_ledger, ctx) => ({ sessionId: ctx.sessionId, result: ctx.lastResult }),
       }) as ExperimentNode,
     },
     edges: [
@@ -256,6 +265,7 @@ function currentNode(run: ExperimentRun): string {
   return run.status === "finishing" ? "report" : "pass";
 }
 
+/** `lastResult`: the pass's result as claw-auth stores it (its markers), for the loop's judge. */
 export async function continueExperimentAfterResult(conversationId: string, sessionId: string, lastResult?: string): Promise<boolean> {
   const active = await experimentRepository.findActiveByConversation(conversationId);
   if (!active) return false;

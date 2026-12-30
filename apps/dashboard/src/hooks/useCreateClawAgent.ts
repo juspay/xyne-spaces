@@ -9,7 +9,8 @@ import { toast } from 'sonner';
 import { apiInstance } from '@/services/clients/apiClient';
 import { useAuth } from './useAuth';
 import { clawAgentDetailKey } from './useClawAgentDetail';
-import { createAgent, updateAgent } from '../services/claw/clawAgentWizardService';
+import { createAgent } from '../services/claw/clawAgentWizardService';
+import { updateClawAgent } from '../services/claw/clawAuthAgentsService';
 import type { Agent } from '../services/claw/clawAuthAgentTypes';
 import type { KbSelection } from '../services/claw/clawKnowledgeBaseTypes';
 import type { ToolboxSelection } from '../services/claw/clawToolsTypes';
@@ -117,7 +118,7 @@ export const useCreateClawAgent = (): UseMutationResult<Agent, Error, WizardSubm
       if (sdlcChannelId) await linkAgentToHub(queryClient, sdlcChannelId, agent);
 
       if (hasTools || hasSkills || hasResearch) {
-        const config: Record<string, unknown> = {};
+        const config: Record<string, unknown> = { revision: agent.config['revision'] };
         if (hasTools) {
           config['tools'] = {
             subagents: s.tools.subagents,
@@ -130,8 +131,8 @@ export const useCreateClawAgent = (): UseMutationResult<Agent, Error, WizardSubm
           config['repository_id'] = s.research.repositoryId || null;
         }
         try {
-          await updateAgent(agent.slug, {
-            ...(Object.keys(config).length > 0 ? { config } : {}),
+          await updateClawAgent(agent.slug, {
+            ...(hasTools || hasResearch ? { config } : {}),
             ...(hasSkills ? { skills: s.skillIds } : {}),
           });
         } catch (err) {

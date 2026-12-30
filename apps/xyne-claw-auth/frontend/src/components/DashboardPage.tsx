@@ -150,7 +150,7 @@ function SkillCard({ skill, canDelete, canEdit, canRequestGlobal, deletingSkill,
               <p className="mt-2 text-xs text-zinc-600">{skill.content.length} chars</p>
             </>
           )}
-          {!editing && <SkillFilesPanel slug={skill.slug} canEdit={canEdit} />}
+          {!editing && <SkillFilesPanel skill={skill} canEdit={canEdit} />}
         </div>
       )}
     </div>
@@ -236,7 +236,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
   const loadSkills = useCallback(async () => {
     setSkillsLoading(true);
     try {
-      setSkills(await openStoredTexts(await listSkills(userId))); // every row shows its content
+      setSkills(await openStoredTexts(await listSkills(userId), "skill")); // every row shows its content
     } catch (err) {
       console.error("[dashboard] load skills error:", err);
     } finally {
@@ -520,14 +520,15 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                   if (!newSkill.slug || !newSkill.content) return;
                   setSavingSkill(true);
                   try {
-                    await createSkill(newSkill);
+                    const created = await createSkill(newSkill);
                     if (newSkillFiles.length > 0) {
                       try {
                         await replaceSkillFiles(
-                          newSkill.slug,
+                          created,
                           newSkillFiles.map(({ relativePath, content, contentType }) => ({
                             relativePath, content, ...(contentType ? { contentType } : {}),
                           })),
+                          [],
                         );
                       } catch (err) {
                         // Skill row already exists; surface the upload error
@@ -576,7 +577,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                         }}
                         onSave={async (patch) => {
                           setEditingSkill(skill.slug);
-                          try { await updateSkill(skill.slug, patch); loadSkills(); }
+                          try { await updateSkill(skill, patch); loadSkills(); }
                           catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); }
                           finally { setEditingSkill(null); }
                         }}
@@ -606,7 +607,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                           }}
                           onSave={async (patch) => {
                             setEditingSkill(skill.slug);
-                            try { await updateSkill(skill.slug, patch); loadSkills(); }
+                            try { await updateSkill(skill, patch); loadSkills(); }
                             catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); }
                             finally { setEditingSkill(null); }
                           }}

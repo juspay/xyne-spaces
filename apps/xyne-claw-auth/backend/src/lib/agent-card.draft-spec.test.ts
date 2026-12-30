@@ -52,6 +52,7 @@ test("every detail-page field survives the draft spec into the card identity", (
     },
   );
 
+  expect(identity).not.toHaveProperty("systemPrompt");
   expect(identity.scope).toBe("personal");
   expect(identity.providerOrder).toEqual(["claude", "codex"]);
   expect(identity.memory).toEqual({ enabled: true, requiresApproval: false });

@@ -35,6 +35,8 @@ export interface AgentDraft {
   setSlug: (value: string) => void;
   setDescription: (value: string) => void;
   setSystemPrompt: (value: string) => void;
+  /** After a rollback: the agent with its restored prompt. */
+  restorePrompt: (restored: Agent) => void;
   start: () => void;
   cancel: () => void;
   save: () => Promise<void>;
@@ -52,18 +54,17 @@ export function useAgentDraft(agent: Agent | undefined, canRenameHandle: boolean
 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loadedSlug, setLoadedSlug] = useState(agent?.slug ?? '');
-  const [loadedVersion, setLoadedVersion] = useState(() => agentVersion(agent));
+  // The agent the fields were filled from: while someone edits, a refetch changes `agent`, not what they started on.
+  const [loaded, setLoaded] = useState(agent);
   const [name, setName] = useState(agent?.name ?? '');
   const [slug, setSlug] = useState(agent?.slug ?? '');
   const [description, setDescription] = useState(agent?.description ?? '');
   const [systemPrompt, setSystemPrompt] = useState(agent?.systemPrompt ?? '');
 
-  if (agent && loadedVersion !== agentVersion(agent)) {
-    const switchedAgent = loadedSlug !== agent.slug;
+  if (agent && agentVersion(loaded) !== agentVersion(agent)) {
+    const switchedAgent = loaded?.slug !== agent.slug;
     if (switchedAgent || !editing) {
-      setLoadedSlug(agent.slug);
-      setLoadedVersion(agentVersion(agent));
+      setLoaded(agent);
       setName(agent.name);
       setSlug(agent.slug);
       setDescription(agent.description);
@@ -74,9 +75,9 @@ export function useAgentDraft(agent: Agent | undefined, canRenameHandle: boolean
 
   const normalizedSlug = slug.trim().toLowerCase();
   const slugChanged = Boolean(agent) && normalizedSlug !== agent?.slug;
-  const nameChanged = Boolean(agent) && name !== agent?.name;
-  const descriptionChanged = Boolean(agent) && description !== agent?.description;
-  const promptChanged = Boolean(agent) && systemPrompt !== (agent?.systemPrompt ?? '');
+  const nameChanged = Boolean(agent) && name !== loaded?.name;
+  const descriptionChanged = Boolean(agent) && description !== loaded?.description;
+  const promptChanged = Boolean(agent) && systemPrompt !== (loaded?.systemPrompt ?? '');
   const dirty = nameChanged || descriptionChanged || promptChanged || slugChanged;
 
   const slugError = slugChanged ? validateHandle(normalizedSlug) : null;
@@ -85,6 +86,7 @@ export function useAgentDraft(agent: Agent | undefined, canRenameHandle: boolean
 
   const reset = (): void => {
     if (!agent) return;
+    setLoaded(agent);
     setName(agent.name);
     setSlug(agent.slug);
     setDescription(agent.description);
@@ -92,6 +94,12 @@ export function useAgentDraft(agent: Agent | undefined, canRenameHandle: boolean
   };
 
   const start = (): void => setEditing(true);
+
+  const restorePrompt = (restored: Agent): void => {
+    const { systemPrompt: prompt = '', activePromptVersion = null } = restored;
+    setSystemPrompt(prompt);
+    setLoaded(filled => filled && { ...filled, systemPrompt: prompt, activePromptVersion });
+  };
 
   const cancel = (): void => {
     reset();
@@ -109,7 +117,7 @@ export function useAgentDraft(agent: Agent | undefined, canRenameHandle: boolean
     };
     const renaming = slugChanged && canRenameHandle;
     try {
-      const updated = await updateClawAgent(agent.slug, payload);
+      const updated = await updateClawAgent(agent.slug, payload, loaded);
       if (renaming) {
         queryClient.removeQueries({ queryKey: clawAgentDetailKey(agent.slug), exact: true });
         queryClient.setQueryData(clawAgentDetailKey(updated.slug), updated);
@@ -120,8 +128,7 @@ export function useAgentDraft(agent: Agent | undefined, canRenameHandle: boolean
       if (promptChanged) {
         void queryClient.invalidateQueries({ queryKey: clawPromptVersionsKey(updated.slug) });
       }
-      setLoadedSlug(updated.slug);
-      setLoadedVersion(agentVersion(updated));
+      setLoaded(updated);
       setName(updated.name);
       setSlug(updated.slug);
       setDescription(updated.description);
@@ -158,6 +165,7 @@ export function useAgentDraft(agent: Agent | undefined, canRenameHandle: boolean
     setSlug,
     setDescription,
     setSystemPrompt,
+    restorePrompt,
     start,
     cancel,
     save,

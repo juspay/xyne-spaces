@@ -5,25 +5,26 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useClawPromptVersions } from '@/hooks/useClawPromptVersions';
+import type { Agent, PromptVersion } from '@/services/claw/clawAuthAgentTypes';
 
 export const PromptVersionHistory = ({
-  agentSlug,
+  agent,
   canActivate,
   onActivated,
 }: {
-  agentSlug: string;
+  agent: Pick<Agent, 'id' | 'slug'>;
   canActivate: boolean;
   onActivated: (systemPrompt: string) => void;
 }): ReactElement => {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
-  const { data, isLoading, activate } = useClawPromptVersions(agentSlug);
+  const { data, isLoading, activate } = useClawPromptVersions(agent);
 
-  const restore = async (version: number): Promise<void> => {
+  const restore = async (version: PromptVersion): Promise<void> => {
     try {
       const updated = await activate.mutateAsync(version);
       onActivated(updated.systemPrompt ?? '');
-      toast.success(`Prompt version ${version} activated`);
+      toast.success(`Prompt version ${version.version} activated`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to activate prompt version');
     }
@@ -79,9 +80,11 @@ export const PromptVersionHistory = ({
                           type='button'
                           variant='outline'
                           size='sm'
-                          loading={activate.isPending && activate.variables === version.version}
+                          loading={
+                            activate.isPending && activate.variables.version === version.version
+                          }
                           disabled={activate.isPending}
-                          onClick={() => void restore(version.version)}
+                          onClick={() => void restore(version)}
                           data-track-category='Claw Agents'
                           data-track-name='RESTORE_PROMPT_VERSION'
                           className='ml-auto'

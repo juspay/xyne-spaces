@@ -99,9 +99,13 @@ export const dailyBriefApi = {
   /** The user's brief enable flag + custom instructions. */
   getConfig: async (): Promise<DailyBriefConfig> => {
     const res = await apiInstance.get<DailyBriefConfig>('/daily-brief/config');
+    const { instructions } = await openClawTexts(
+      { instructions: res.data?.instructions ?? '' },
+      'instructions',
+    );
     return {
       enabled: Boolean(res.data?.enabled),
-      instructions: await openClawTexts(res.data?.instructions ?? ''),
+      instructions,
       instructionsEnabled: res.data?.instructionsEnabled !== false,
       updatedAt: res.data?.updatedAt ?? null,
     };

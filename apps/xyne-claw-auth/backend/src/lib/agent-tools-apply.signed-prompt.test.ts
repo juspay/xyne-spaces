@@ -14,11 +14,12 @@ vi.mock("../repositories/index.js", () => ({
   agentShareRepository: { findByAgentAndUser: async () => null },
 }));
 vi.mock("./audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
-vi.mock("./data-plane.js", () => {
+vi.mock("./data-plane.js", async () => {
+  const { z } = await import("zod");
   class DataPlaneError extends Error {
     constructor(readonly status: number, readonly reason: string) { super(reason); }
   }
-  return { DataPlaneError, storeText: m.storeText, isPersonsText: (err: unknown) => err instanceof DataPlaneError && err.reason === "text-needs-signature" };
+  return { TextBox: z.any(), DataPlaneError, storeText: m.storeText, isPersonsText: (err: unknown) => err instanceof DataPlaneError && err.reason === "text-needs-signature" };
 });
 
 const { applyAgentToolAction } = await import("./agent-tools-apply.js");
@@ -35,6 +36,12 @@ describe("update-agent", () => {
     const signed = { deviceSignature: "sig", conversation: "conv-1", agent: "builder" };
     expect(await applyAgentToolAction("update-agent", params, "user-1", signed)).toMatchObject({ ok: true });
     expect(m.storeText.mock.calls[0]![3]).toEqual({ plain: "Be brief.", reason: "agent-tool-approved", approval: { ...signed, params } });
+  });
+
+  it("passes a call's sealed parameters on as they were signed", async () => {
+    const signed = { deviceSignature: "sig", params: { slug: "triage", systemPrompt: "sealed" }, madeIn: { orgId: "org-1", userId: "user-1", agentId: "a", conversationId: "conv-1" } };
+    await applyAgentToolAction("update-agent", params, "user-1", signed);
+    expect(m.storeText.mock.calls[0]![3]).toEqual({ plain: "Be brief.", reason: "agent-tool-approved", approval: signed });
   });
 
   it("says where to approve a prompt that needs a signature, and changes nothing", async () => {

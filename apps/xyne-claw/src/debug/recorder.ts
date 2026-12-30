@@ -35,13 +35,6 @@ function isoAt(v: unknown): string | undefined {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
 }
 
-/**
- * In-memory retention for `snapshotEvents()`. A long-running agent can emit
- * tens of thousands of events; the on-disk log stays complete, this window is
- * only what an in-process reader (live drawer, crash reporter) can still see.
- */
-const MAX_RETAINED_EVENTS = 5_000;
-
 /** Long enough to coalesce a burst of tool events, short enough that a reader
  *  arriving mid-run sees a near-current file. */
 const FLUSH_DEBOUNCE_MS = 250;
@@ -83,7 +76,6 @@ export class Recorder {
   #eventCount = 0;
   #messageCount = 0;
   #toolCallCount = 0;
-  #events: DebugEventV2[] = [];
   #flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(o: RecorderOpts) {
@@ -127,7 +119,6 @@ export class Recorder {
       this.#eventCount += 1;
       if (kind === "tool_execution_end") this.#toolCallCount += 1;
 
-      this.#retain(event);
       if (!spec.liveOnly && this.#shouldPersist(kind)) this.#store?.appendEvent(event);
       // Bulk bookkeeping (message_append) would drown an SSE reader in exactly
       // the payload the ref policy just moved out of the event file.
@@ -203,11 +194,6 @@ export class Recorder {
     }
   }
 
-  /** Shallow copy: callers get the tail without a handle on recorder state. */
-  snapshotEvents(): DebugEventV2[] {
-    return this.#events.slice();
-  }
-
   /** Debounced, fire-and-forget durability nudge. Never awaited, never throws. */
   flushHint(): void {
     try {
@@ -245,13 +231,6 @@ export class Recorder {
 
   #shouldPersist(kind: string): boolean {
     return this.#captureLevel !== "off" || OFF_LEVEL_PERSISTED_KINDS.has(kind);
-  }
-
-  #retain(event: DebugEventV2): void {
-    this.#events.push(event);
-    if (this.#events.length > MAX_RETAINED_EVENTS) {
-      this.#events = this.#events.slice(this.#events.length - MAX_RETAINED_EVENTS);
-    }
   }
 
   /**

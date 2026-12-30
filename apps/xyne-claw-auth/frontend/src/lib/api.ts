@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { currentPasskeyAccount } from "./identity";
-import { checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
+import { askClaw, checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, openTexts, openTwinTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
 import {
   checkPlace,
   connectionSignatureHeaders,
@@ -18,15 +18,18 @@ import {
   type IntakeBox,
   textSignature,
   textActivateSignature,
-  textDeleteSignature,
+  signedTextDelete,
+  intakeFor,
   removedFileTexts,
   clawOrg,
   forgetClawOrg,
-  aimAtRow,
   withSealedTexts,
+  textSlot,
+  type TextFields,
   type NewTextRow,
   type TextIntake,
   type AgentGrant,
+  type AskTask,
   type ConnectorRef,
   type CredentialIntake,
   type CredentialPlace,
@@ -45,19 +48,37 @@ import type { User, McpServer, UserConnection, HealthResult, CredentialField, Ga
 import { frontendConfig } from "./config";
 import { providerLink } from "./links";
 import { startSignIn } from "./signIn";
-import { hasAnyMarker, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
+import { hasAnyMarker, isTextMarker, openSealedTexts, parseTextMarker } from "../../../../../packages/xyne-claw-shared/src/text-refs";
+import { visibleText } from "../../../../../packages/xyne-claw-shared/src/flow/job-approval";
+import { validateDecideQuestions } from "../../../../../packages/xyne-claw-shared/src/tools/xor/questions";
+import { restoredText, saveAgent, sealAgentConfig, withTextKeys, type AgentPrompt, type ConfigSealing } from "../../../../../packages/xyne-claw-shared/browser/agent-config";
 
 const BACKEND_URL = frontendConfig.spacesAuthBaseUrl;
 const AUTH_API_URL = frontendConfig.clawApiBaseUrl;
 
 /** Listed runs or chats with their run text (`⟦ref⟧`: task, answer, title, cards) and rating comment (`⟦text⟧`) opened for this browser. */
-const openRuns = async <R extends RunTextRow>(rows: R[]): Promise<R[]> => openRows(`${AUTH_API_URL}/api/v1`, await openStoredTexts(rows));
+const openRuns = async <R extends RunTextRow>(rows: R[]): Promise<R[]> => openRows(`${AUTH_API_URL}/api/v1`, await openStoredTexts(rows, "run"));
+
+/** A trace the viewer can show; null (shown as not captured) when it is still sealed, or was stored without its texts. */
+function shownTrace(trace: PipelineEventDetail["trace"]): PipelineEventDetail["trace"] {
+  if (!trace || "sealedJson" in trace) return null;
+  const kind = "kind" in trace ? trace.kind : undefined;
+  if ((kind === "gate" && !("incoming" in trace)) || (kind === "synthesize" && !("files" in trace))) return null;
+  return trace;
+}
+
+/** The signed-in person's proposed memories and pipeline events opened for this browser. */
+const openTwin = <T,>(value: T): Promise<T> => openTwinTexts(`${AUTH_API_URL}/api/v1`, value);
 
 /** `value`'s run text opened in conversation `conv` of agent `slug`; as it came without one. */
 async function openRunText<T>(slug: string, conv: string | null | undefined, value: T): Promise<T> {
   if (!conv) return value;
   return new TransitReader(`${AUTH_API_URL}/api/v1/agent-chat/${slug}/chat`, {}).openMarkers(conv, value).catch(() => value);
 }
+
+/** A pending action's params with the sealed texts it carries opened, to show them; approving sends them as they came. */
+export const openActionParams = (slug: string, conv: string | null | undefined, params: Record<string, unknown>): Promise<Record<string, unknown>> =>
+  openSealedTexts(params, (markers) => openRunText(slug, conv, markers), visibleText);
 
 export class ApiError extends Error {
   constructor(
@@ -242,7 +263,7 @@ export async function listServers(userId?: string): Promise<McpServer[]> {
     `${AUTH_API_URL}/api/v1/servers`,
     { headers: userId ? { "x-user-id": userId } : undefined },
   );
-  return data.data;
+  return openStoredTexts(data.data, "connector");
 }
 
 /** Outcome of POST /api/v1/servers: the connector was created/updated in place. */
@@ -292,7 +313,7 @@ export async function rejectServerPublish(serverId: string, userId: string, note
     {
       method: "POST",
       headers: { "x-user-id": userId, "Content-Type": "application/json" },
-      body: JSON.stringify(note ? { note } : {}),
+      body: JSON.stringify(note ? { note: await sealedText("connector-note", { connectorId: serverId }, note, undefined, textSlot.connectorNote(serverId)) } : {}),
     },
   );
 }
@@ -636,19 +657,29 @@ export interface ToolSuggestion {
   reasoning: Record<string, string>;
 }
 
+/** `approve: false` when no click asked for it: an unapproved browser then gets an error, not a passkey prompt. */
 export async function suggestTools(
   payload: { systemPrompt?: string; description?: string },
+  approve = true,
 ): Promise<ToolSuggestion> {
-  const data = await request<{ success: boolean; data: ToolSuggestion }>(
-    `${AUTH_API_URL}/api/v1/agents/suggest-tools`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-  return data.data;
+  const intent = payload.systemPrompt?.trim() || payload.description?.trim() || "";
+  return (await ask("suggest-tools", { intent }, approve)) as ToolSuggestion;
+}
+
+/** An agent's system prompt written from `intent`, or `existingPrompt` changed by it. */
+export async function generatePrompt(payload: { intent: string; agentName?: string; existingPrompt?: string }): Promise<string> {
+  const { prompt } = (await ask("write-prompt", {
+    intent: payload.intent,
+    ...(payload.agentName ? { agentName: payload.agentName } : {}),
+    ...(payload.existingPrompt ? { existingPrompt: payload.existingPrompt } : {}),
+  })) as { prompt?: string };
+  if (!prompt?.trim()) throw new Error("The model returned an empty prompt. Try a more specific instruction.");
+  return prompt.trim();
 }
 
 // Generate a structured-output contract (JSON Schema + markdown template)
-// from a plain-text description. Proxies to xyne-claw's generator; returns
-// the pair plus any server-side sanity warnings for the user to review.
+// from a plain-text description: the pair plus any sanity warnings for the
+// user to review.
 export interface GeneratedOutputFormat {
   schema: string;
   template: string;
@@ -663,11 +694,7 @@ export async function generateOutputFormat(payload: {
   existingTemplate?: string;
   agentName?: string;
 }): Promise<GeneratedOutputFormat> {
-  const data = await request<{ success: boolean; data: GeneratedOutputFormat }>(
-    `${AUTH_API_URL}/api/v1/agents/generate-output-format`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-  return data.data;
+  return (await ask("output-format", payload)) as GeneratedOutputFormat;
 }
 
 export async function checkAgentName(name: string, slug: string): Promise<{ slugAvailable: boolean; nameAvailable: boolean }> {
@@ -684,7 +711,7 @@ export async function createAgent(
     `${AUTH_API_URL}/api/v1/agents`,
     { method: "POST", body: JSON.stringify(await sealedCreate(payload, { systemPrompt: ["agent-prompt", {}] })) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "agent");
 }
 
 export async function deleteAgent(slug: string, userId: string): Promise<void> {
@@ -698,7 +725,7 @@ export async function getAgentDetail(slug: string): Promise<Agent> {
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${slug}`,
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "agent");
 }
 
 export type DelegationIdentityMode = "user" | "callee_app";
@@ -743,22 +770,31 @@ export interface AgentDelegationPendingRequest extends AgentDelegationRequest {
   callee: Pick<AgentLight, "id" | "slug" | "name" | "description" | "enabled" | "ownerUserId"> | null;
 }
 
+/** Requests with their reasons opened: the two agents' owners, org admins and the person who asked can. */
+async function openReasons<T extends { requestReason: string | null } | Array<{ requestReason: string | null }>>(value: T): Promise<T> {
+  const opened = await openStoredTexts(value, "delegation");
+  for (const grant of [opened].flat()) if (isTextMarker(grant.requestReason)) grant.requestReason = "This reason can't be opened here.";
+  return opened;
+}
+
 export async function listDelegationGrants(slug: string): Promise<AgentDelegationGrant[]> {
   const data = await request<{ success: boolean; data: AgentDelegationGrant[] }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-grants`,
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export async function createDelegationGrant(
-  slug: string,
+  { id, slug }: Pick<Agent, "id" | "slug">,
   payload: { calleeSlug: string; identityMode?: DelegationIdentityMode; requestReason?: string },
+  calleeId?: string,
 ): Promise<AgentDelegationGrant> {
+  const body = await withSealed(payload, { requestReason: ["delegation-reason", { agentSlug: slug, calleeSlug: payload.calleeSlug }, calleeId && textSlot.delegationReason(id, calleeId)] });
   const data = await request<{ success: boolean; data: AgentDelegationGrant }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-grants`,
-    { method: "POST", body: JSON.stringify(payload) },
+    { method: "POST", body: JSON.stringify(body) },
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export async function deleteDelegationGrant(slug: string, grantId: string): Promise<void> {
@@ -772,7 +808,7 @@ export async function listDelegationRequests(slug: string): Promise<AgentDelegat
   const data = await request<{ success: boolean; data: AgentDelegationRequest[] }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-requests`,
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export async function listPendingDelegationRequestsForMe(userId: string): Promise<AgentDelegationPendingRequest[]> {
@@ -780,7 +816,7 @@ export async function listPendingDelegationRequestsForMe(userId: string): Promis
     `${AUTH_API_URL}/api/v1/agents/delegation-requests/pending-for-me`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export async function decideDelegationRequest(
@@ -792,7 +828,7 @@ export async function decideDelegationRequest(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-requests/${encodeURIComponent(grantId)}/decision`,
     { method: "POST", body: JSON.stringify({ approve }) },
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
 export type RunSource = "automation" | "scheduled" | "people" | "workflow" | "delegated" | "awakening";
@@ -910,19 +946,38 @@ export async function revokeDelegationRequest(slug: string, grantId: string): Pr
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/delegation-requests/${encodeURIComponent(grantId)}/revoke`,
     { method: "POST" },
   );
-  return data.data;
+  return openReasons(data.data);
 }
 
+/** The agent as claw-auth has it now, its texts unopened. */
+async function storedAgent(slug: string): Promise<Agent> {
+  return (await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`)).data;
+}
+
+/** How this browser opens, seals and signs the texts of agent `slug`'s config (sealAgentConfig). */
+function configSealing(slug: string): ConfigSealing {
+  return {
+    open: (ids) => openTexts(`${AUTH_API_URL}/api/v1`, {}, ids).catch(() => new Map<string, string>()),
+    seal: (key, text, slot, base) => sealedText("agent-setting", { agentSlug: slug, settingKey: key }, text, undefined, slot, base),
+    signDelete: (texts) => signForOrg((org) => signedTextDelete(org, texts)),
+  };
+}
+
+/** Saves an agent. With a `systemPrompt`, `loaded` is the agent the page was filled from (saveAgent). */
 export async function updateAgent(
   slug: string,
   payload: { slug?: string; enabled?: boolean; name?: string; description?: string; systemPrompt?: string; promptNote?: string; color?: string; modelId?: string; config?: Record<string, unknown>; skills?: string[]; knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>; kbScope?: "COLLECTIONS" | "USER" },
+  loaded?: AgentPrompt,
 ): Promise<Agent> {
-  const body = await withSealed(payload, { systemPrompt: ["agent-prompt", { agentSlug: slug }] });
-  const data = await request<{ success: boolean; data: Agent }>(
-    `${AUTH_API_URL}/api/v1/agents/${slug}`,
-    { method: "PUT", body: JSON.stringify(body) },
-  );
-  return openStoredTexts(data.data);
+  return saveAgent(slug, payload, loaded, {
+    ...configSealing(slug),
+    sealPrompt: (text, slot, base) => sealedText("agent-prompt", { agentSlug: slug }, text, undefined, slot, base),
+    read: () => storedAgent(slug),
+    put: async (body) => {
+      const data = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${slug}`, { method: "PUT", body: JSON.stringify(body) });
+      return openStoredTexts(data.data, "agent");
+    },
+  });
 }
 
 /** Starts rewriting the card Spaces routes unprompted questions by; it lands on the agent's config. */
@@ -931,14 +986,16 @@ export async function regenerateRoutingCard(slug: string): Promise<void> {
 }
 
 export async function updateAgentDesignSystem(
-  slug: string,
+  { slug, config: loaded }: Pick<Agent, "slug" | "config">,
   designSystem: string | null,
 ): Promise<Agent> {
+  const { config, textDelete } = await sealAgentConfig(slug, { ...loaded, designSystem }, (await storedAgent(slug)).config, configSealing(slug));
+  const body = { designSystem: config["designSystem"], textDelete };
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/design-system`,
-    { method: "PATCH", body: JSON.stringify({ designSystem }) },
+    { method: "PATCH", body: JSON.stringify(body) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "agent");
 }
 
 // ── Prompt versioning ────────────────────────────────────────────────
@@ -950,6 +1007,8 @@ export interface PromptVersion {
   agentId: string;
   version: number;
   systemPrompt: string;
+  /** The stored text shown (`t_…@n`), which a rollback signs for. */
+  textKey?: string;
   note: string | null;
   createdByUserId: string | null;
   createdAt: string;
@@ -961,20 +1020,19 @@ export async function getPromptVersions(
   const data = await request<{ success: boolean; data: { activeVersion: number | null; versions: PromptVersion[] } }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions`,
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts({ ...data.data, versions: withTextKeys(data.data.versions) }, "promptVersions");
 }
 
 /** Roll back to / re-activate a specific prompt version. Returns the updated agent. */
-export async function activatePromptVersion(slug: string, version: number): Promise<Agent> {
-  // The data plane activates it on this device's text-activate signature over the prompt's text id.
-  const { data: agent } = await request<{ success: boolean; data: Agent }>(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`);
-  const id = parseTextMarker(agent.systemPrompt)?.id;
-  const deviceSignature = id ? await signForOrg((org) => textActivateSignature(org, id, version, "activate")) : undefined;
+export async function activatePromptVersion({ id: agentId, slug }: Pick<Agent, "id" | "slug">, row: PromptVersion): Promise<Agent> {
+  // The data plane activates it on this device's text-activate signature over the text the row shows, in this agent's slot.
+  const text = restoredText(row);
+  const deviceSignature = text ? await signForOrg((org) => textActivateSignature(org, { id: text.id, kind: "agent-prompt", slot: textSlot.agentPrompt(agentId) }, text.version, "activate")) : undefined;
   const data = await request<{ success: boolean; data: Agent }>(
-    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`,
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions/${row.version}/activate`,
     { method: "POST", body: JSON.stringify({ deviceSignature }) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "agent");
 }
 
 // ── Agent-level provider credentials (shared keys) ───────────────────
@@ -1374,7 +1432,7 @@ export async function listScheduledJobs(params: {
   const data = await request<{ success: boolean; data: ScheduledJob[] }>(
     `${AUTH_API_URL}/api/v1/scheduled-jobs?${qs.toString()}`,
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "job");
 }
 
 export async function deleteScheduledJob(id: string): Promise<void> {
@@ -1404,14 +1462,14 @@ export async function updateScheduledJob(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
         await withSealed(patch, {
-          task: ["schedule-task", { scheduledJobId: id }],
-          context: ["schedule-context", { scheduledJobId: id }],
-          label: ["schedule-label", { scheduledJobId: id }],
+          task: ["schedule-task", { scheduledJobId: id }, textSlot.scheduledJob(id, "task")],
+          context: ["schedule-context", { scheduledJobId: id }, textSlot.scheduledJob(id, "context")],
+          label: ["schedule-label", { scheduledJobId: id }, textSlot.scheduledJob(id, "label")],
         }),
       ),
     },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "job");
 }
 
 export interface ScheduledJobControlResult {
@@ -1447,7 +1505,7 @@ export async function listScheduledJobRuns(agentSlug: string): Promise<Scheduled
   const data = await request<{ success: boolean; data: ScheduledJobRun[] }>(
     `${AUTH_API_URL}/api/v1/scheduled-jobs/runs?agentSlug=${encodeURIComponent(agentSlug)}`,
   );
-  return openStoredTexts(await openRuns(data.data.map((r) => ({ agentSlug, ...r }))));
+  return openRuns(data.data.map((r) => ({ agentSlug, ...r })));
 }
 
 // ── Admin API ────────────────────────────────────────────────────────
@@ -2000,7 +2058,7 @@ export async function listAdminScheduledJobs(
     `${AUTH_API_URL}/api/v1/admin/scheduled-jobs?${qs.toString()}`,
     { headers: { "x-user-id": userId } },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "jobRows");
 }
 
 // ── Global MCP Credentials (admin) ──────────────────────────────────
@@ -2151,7 +2209,7 @@ export async function approveCloneRequest(requestId: string, userId: string): Pr
 
 /** A reject's body: its note sealed here (kind `request-note`, a pending request's reviewer), or none. */
 async function rejectBody(requestId: string, note?: string): Promise<{ note?: SealedText }> {
-  return note ? { note: await sealedText("request-note", { requestId }, note) } : {};
+  return note ? { note: await sealedText("request-note", { requestId }, note, undefined, textSlot.requestNote(requestId)) } : {};
 }
 
 export async function rejectCloneRequest(requestId: string, userId: string, note?: string): Promise<void> {
@@ -2775,16 +2833,16 @@ export async function createDesignSystem(
 ): Promise<DesignSystemRecord> {
   const result = await request<{ success: true; data: DesignSystemRecord }>(
     `${AUTH_API_URL}/api/v1/design-systems`,
-    { method: "POST", body: JSON.stringify(input) },
+    { method: "POST", body: JSON.stringify(await sealedCreate(input, { designMd: ["design-system", {}], tokensCss: ["design-tokens", {}] })) },
   );
-  return result.data;
+  return openStoredTexts(result.data, "designSystem");
 }
 
 export async function listDesignSystems(): Promise<DesignSystemRecord[]> {
   const result = await request<{ success: true; data: DesignSystemRecord[] }>(
     `${AUTH_API_URL}/api/v1/design-systems`,
   );
-  return result.data ?? [];
+  return openStoredTexts(result.data ?? [], "designSystem");
 }
 
 export interface SlidePptConfig {
@@ -2992,7 +3050,7 @@ const devices = deviceClient(`${AUTH_API_URL}/api/v1/devices`, spacesVouch(BACKE
  * Sign with this browser's device; when it isn't approved, approve it with the passkey first (call
  * from the click that asked for the action: the prompt needs it), then sign again.
  */
-async function signApproved(sign: () => Promise<string>, userId = ""): Promise<string> {
+async function signApproved<T>(sign: () => Promise<T>, userId = ""): Promise<T> {
   try {
     return await sign();
   } catch (err) {
@@ -3003,7 +3061,7 @@ async function signApproved(sign: () => Promise<string>, userId = ""): Promise<s
 }
 
 /** signApproved with the org this session acts in, asked for afresh. */
-function signForOrg(sign: (org: string | undefined) => Promise<string>): Promise<string> {
+function signForOrg<T>(sign: (org: string | undefined) => Promise<T>): Promise<T> {
   forgetClawOrg();
   return signApproved(async () => sign(await clawOrg(`${AUTH_API_URL}/api/v1`)));
 }
@@ -3015,24 +3073,24 @@ export type SealedText = { box: { keyId: string; epk: string; sealed: string }; 
  * `text` sealed here for stored text `kind` of the row `target` names (POST /texts/intake gives the
  * intake key, the slot and the version it edits) and signed by this device: claw-auth never sees it.
  */
-async function sealedText(kind: string, target: Record<string, unknown>, text: string, newRow?: NewTextRow): Promise<SealedText> {
+async function sealedText(kind: string, target: Record<string, unknown>, text: string, newRow?: NewTextRow, slot?: string, base?: number | null): Promise<SealedText> {
   const { data: named } = await request<{ success: boolean; data: TextIntake }>(`${AUTH_API_URL}/api/v1/texts/intake`, {
     method: "POST",
     body: JSON.stringify({ kind, for: target, ...(newRow ? { create: true } : {}) }),
   });
-  const intake = newRow ? aimAtRow(named, newRow) : named;
+  const intake = intakeFor(named, kind, slot, newRow, base);
   const box = await sealText(intake, text);
   const deviceSignature = await signApproved(() => textSignature({ org: intake.org, kind: intake.kind, slot: intake.slot, box: box.sealed, base: intake.base, activate: true }));
   return { box, deviceSignature, ...(intake.base ? { base: intake.base } : {}) };
 }
 
 /** `fields` of `payload` that hold text, each sealed (sealedText) with its kind and target, for `newRow` on a create; the rest as they are. */
-function withSealed<P extends object>(payload: P, fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>, newRow?: NewTextRow): Promise<P> {
-  return withSealedTexts(payload, fields, (kind, target, text) => sealedText(kind, target, text, newRow));
+function withSealed<P extends object>(payload: P, fields: TextFields<P>, newRow?: NewTextRow): Promise<P> {
+  return withSealedTexts(payload, fields, (kind, target, text, slot) => sealedText(kind, target, text, newRow, slot));
 }
 
 /** A create's body with its texts sealed for the new row, and the row id the intake named. */
-async function sealedCreate<P extends object>(payload: P, fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>): Promise<P & { id?: string }> {
+async function sealedCreate<P extends object>(payload: P, fields: TextFields<P>): Promise<P & { id?: string }> {
   const row: NewTextRow = {};
   const body = await withSealed(payload, fields, row);
   return { ...body, ...(row.id ? { id: row.id } : {}) };
@@ -3048,6 +3106,7 @@ async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, p
   return signedBox(place, await sealTypedKey(intake.data, place, { value, ...(baseUrl ? { baseUrl } : {}) }), userId);
 }
 
+const NOT_APPROVED = "This browser isn't approved for Claw yet. Try again to approve it with your passkey.";
 const UNAPPROVED: Record<string, string> = {
   ...PASSKEY_SETUP_FAILURES,
   "passkey-cancelled": "The passkey prompt was closed, so nothing was saved. Try again.",
@@ -3061,8 +3120,24 @@ function passkeyInWords(err: unknown): never {
 }
 
 /** Asks whether this browser is still approved (it can be revoked elsewhere) before signing. */
-async function stillApproved(userId: string): Promise<void> {
+export async function stillApproved(userId = ""): Promise<void> {
   await devices.ensure(currentPasskeyAccount(userId), { recheck: true }).catch(passkeyInWords);
+}
+
+/** One small model task (askClaw), from a click: approves this browser first when it has to. Without `approve` it only signs. */
+function ask(task: AskTask, input: Record<string, unknown>, approve = true): Promise<unknown> {
+  return askClaw({
+    task,
+    input,
+    api: async (path, body) =>
+      (await request<{ data: unknown }>(`${AUTH_API_URL}/api/v1${path}`, body && { method: "POST", body: JSON.stringify(body) })).data,
+    signed: async (sign) => {
+      if (approve) await stillApproved();
+      return sign().catch((err: unknown) => {
+        throw err instanceof HttpError && err.reason === "device-not-approved" ? new Error(NOT_APPROVED) : err;
+      });
+    },
+  });
 }
 
 async function signedBox(place: CredentialPlace, box: IntakeBox, userId: string) {
@@ -3983,10 +4058,10 @@ export async function createSkill(payload: { slug: string; name?: string; descri
   return data.data;
 }
 
-export async function updateSkill(slug: string, payload: { name?: string; description?: string; content?: string; enabled?: boolean }): Promise<Skill> {
+export async function updateSkill({ id, slug }: Pick<Skill, "id" | "slug">, payload: { name?: string; description?: string; content?: string; enabled?: boolean }): Promise<Skill> {
   const data = await request<{ success: boolean; data: Skill }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}`,
-    { method: "PUT", body: JSON.stringify(await withSealed(payload, { content: ["skill-body", { skillSlug: slug }] })) },
+    { method: "PUT", body: JSON.stringify(await withSealed(payload, { content: ["skill-body", { skillSlug: slug }, textSlot.skillBody(id)] })) },
   );
   return data.data;
 }
@@ -4005,6 +4080,7 @@ export interface SkillFileMeta {
   relativePath: string;
   /** Its stored text, which a signature names when an upload removes the file. */
   textId?: string;
+  skillId?: string;
   contentType: string | null;
   sizeBytes: number;
   createdAt?: string;
@@ -4028,19 +4104,21 @@ export async function getSkillFile(slug: string, fileId: string): Promise<SkillF
   return data.data;
 }
 
+/** Replaces the whole file bundle. `shown` is the skill's file list as the page shows it: only those of its files are signed for as removed. */
 export async function replaceSkillFiles(
-  slug: string,
+  { id, slug }: Pick<Skill, "id" | "slug">,
   files: Array<{ relativePath: string; content: string; contentType?: string }>,
+  shown: SkillFileMeta[],
 ): Promise<SkillFileMeta[]> {
+  const removed = await removedFileTexts(id, shown, files);
   // Every file is a stored text, sealed here: a binary one as its base64.
   const sealed = await Promise.all(
-    files.map((f) => withSealed(f, { content: ["skill-file", { skillFile: { skillSlug: slug, relativePath: f.relativePath } }] })),
+    files.map(async (f) => withSealed(f, { content: ["skill-file", { skillFile: { skillSlug: slug, relativePath: f.relativePath } }, await textSlot.skillFile(id, f.relativePath)] })),
   );
-  const removed = removedFileTexts(await listSkillFiles(slug), files);
-  const deleteSignature = removed.length ? await signForOrg((org) => textDeleteSignature(org, removed)) : undefined;
+  const textDelete = removed.length ? await signForOrg((org) => signedTextDelete(org, removed)) : undefined;
   const data = await request<{ success: boolean; data: SkillFileMeta[] }>(
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}/files`,
-    { method: "PUT", body: JSON.stringify({ files: sealed, deleteSignature }) },
+    { method: "PUT", body: JSON.stringify({ files: sealed, textDelete }) },
   );
   return data.data;
 }
@@ -4746,11 +4824,12 @@ export interface CheckTryResult {
 }
 
 export async function tryChecks(payload: { checks: SubagentCheck[]; text?: string; image?: string; context?: string }): Promise<CheckTryResult> {
-  const data = await request<{ success: boolean; data: CheckTryResult }>(
-    `${AUTH_API_URL}/api/v1/subagents/checks/try`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-  return data.data;
+  const { checks, ...sample } = payload;
+  // Checked here, where the words are: a refusal further on can't say which check it means.
+  const checked = validateDecideQuestions(checks);
+  if ("error" in checked) throw new Error(checked.error);
+  if (!sample.text && !sample.image) throw new Error("paste some text or add a screenshot to try");
+  return (await ask("check", { questions: checked.questions, ...sample })) as CheckTryResult;
 }
 
 export interface SubagentInputBody {
@@ -4774,11 +4853,11 @@ export interface SubagentInputBody {
 const SUBAGENT_JSON = ["samples", "evalReport"];
 
 /** A subagent save with its prompt and samples (as JSON text) sealed; a create's for the new row, with its id. */
-async function sealedSubagent(name: string | null, payload: SubagentInputBody): Promise<SubagentInputBody | Record<string, unknown>> {
+async function sealedSubagent(name: string | null, payload: SubagentInputBody, id?: string): Promise<SubagentInputBody | Record<string, unknown>> {
   const target = name ? { subagentName: name } : {};
   const row: NewTextRow | undefined = name ? undefined : {};
-  const prompt = await withSealed(payload, { systemPrompt: ["subagent-prompt", target] }, row);
-  const samples = payload.samples?.length ? await sealedText("subagent-samples", target, JSON.stringify(payload.samples), row) : payload.samples;
+  const prompt = await withSealed(payload, { systemPrompt: ["subagent-prompt", target, id && textSlot.subagentPrompt(id)] }, row);
+  const samples = payload.samples?.length ? await sealedText("subagent-samples", target, JSON.stringify(payload.samples), row, id && textSlot.subagentSamples(id)) : payload.samples;
   return { ...prompt, samples, ...(row?.id ? { id: row.id } : {}) };
 }
 
@@ -4797,12 +4876,12 @@ export async function createSubagent(payload: SubagentInputBody): Promise<Subage
   return data.data;
 }
 
-export async function updateSubagent(name: string, payload: SubagentInputBody): Promise<SubagentDef> {
+export async function updateSubagent({ id, name }: Pick<SubagentDef, "id" | "name">, payload: SubagentInputBody): Promise<SubagentDef> {
   const data = await request<{ success: boolean; data: SubagentDef }>(
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}`,
-    { method: "PUT", body: JSON.stringify(await sealedSubagent(name, payload)) },
+    { method: "PUT", body: JSON.stringify(await sealedSubagent(name, payload, id)) },
   );
-  return openStoredTexts(data.data, SUBAGENT_JSON);
+  return openStoredTexts(data.data, "subagent", SUBAGENT_JSON);
 }
 
 export async function deleteSubagent(name: string): Promise<void> {
@@ -4835,7 +4914,7 @@ export async function getSubagent(name: string): Promise<SubagentDef> {
   const data = await request<{ success: boolean; data: SubagentDef }>(
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}`,
   );
-  return openStoredTexts(data.data, SUBAGENT_JSON);
+  return openStoredTexts(data.data, "subagent", SUBAGENT_JSON);
 }
 
 export async function listSubagentShares(name: string): Promise<SubagentShareEntry[]> {
@@ -5498,7 +5577,8 @@ export async function getDigitalTwinPipelineEvent(
     `${AUTH_API_URL}/api/v1/digital-twin/pipeline/events/${encodeURIComponent(id)}`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  const event = await openTwin(data.data);
+  return { ...event, records: Array.isArray(event.records) ? event.records : null, trace: shownTrace(event.trace) };
 }
 
 /** Re-run one pipeline event's window. 202 — the work continues server-side and
@@ -5602,7 +5682,7 @@ export async function listDigitalTwinClusters(userId: string): Promise<{ cluster
     `${AUTH_API_URL}/api/v1/digital-twin/clusters`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  return openTwin(data.data);
 }
 
 /** Memory constellation graph from Hindsight — nodes = memories (id === the
@@ -5641,7 +5721,7 @@ export async function getDigitalTwinCluster(
     `${AUTH_API_URL}/api/v1/digital-twin/clusters/${encodeURIComponent(subsystem)}`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data;
+  return openTwin(data.data);
 }
 
 export async function approveDigitalTwinCluster(
@@ -5736,7 +5816,7 @@ export async function listDigitalTwinMemoryFiles(
   }>(`${AUTH_API_URL}/api/v1/digital-twin/memory-files`, {
     headers: { "x-user-id": userId },
   });
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "memoryFiles");
 }
 
 export async function saveDigitalTwinMemoryFile(
@@ -5752,7 +5832,7 @@ export async function saveDigitalTwinMemoryFile(
     headers: { "x-user-id": userId, "Content-Type": "application/json" },
     body: JSON.stringify({ content: await sealedText("memory-file", { memoryFile: { agentSlug: "digital-twin", name, shared: false } }, content) }),
   });
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "memoryFiles");
 }
 
 export async function setDigitalTwinMemoryFileLoad(
@@ -5768,7 +5848,7 @@ export async function setDigitalTwinMemoryFileLoad(
       body: JSON.stringify({ load }),
     },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "memoryFiles");
 }
 
 export async function deleteDigitalTwinMemoryFile(
@@ -7010,7 +7090,7 @@ export function fetchMetricsJudge(scope: MetricsQueryScope, signal?: AbortSignal
 
 /** Exactly one agent must be selected — the server answers 400 otherwise. */
 export async function fetchMetricsSentiment(scope: MetricsQueryScope, signal?: AbortSignal): Promise<SentimentResponse> {
-  return openStoredTexts(await metricsGet<SentimentResponse>(scope.userId, metricsUrl("/sentiment", scope), signal));
+  return openStoredTexts(await metricsGet<SentimentResponse>(scope.userId, metricsUrl("/sentiment", scope), signal), "sentiment");
 }
 
 /** `status` goes out comma-joined (`status=failed,cancelled`). */
@@ -7590,7 +7670,7 @@ export async function getUsagePatternFile(slug: string): Promise<UsagePatternFil
   const data = await request<{ success: boolean; data: UsagePatternFile | null }>(
     `${AUTH_API_URL}/api/v1/agent-index/agents/${encodeURIComponent(slug)}/usage-patterns`,
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "memoryFiles");
 }
 
 /** Progress of a pass started on the server this request lands on. Null when
@@ -7607,9 +7687,9 @@ export async function getUsagePatternJob(slug: string): Promise<UsagePatternJob 
 export async function writeUsagePatternFile(slug: string, content: string): Promise<UsagePatternFile | null> {
   const data = await request<{ success: boolean; data: UsagePatternFile | null }>(
     `${AUTH_API_URL}/api/v1/agent-index/agents/${encodeURIComponent(slug)}/usage-patterns`,
-    { method: "PUT", body: JSON.stringify({ content: await sealedText("memory-file", { memoryFile: { agentSlug: slug, name: "usage-patterns.md", shared: true } }, content) }) },
+    { method: "PUT", body: JSON.stringify({ content: await sealedText("memory-file", { memoryFile: { agentSlug: slug, name: "usage-patterns.md", shared: true } }, content, undefined, textSlot.sharedMemoryFile(slug, "usage-patterns.md")) }) },
   );
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "memoryFiles");
 }
 
 /** One classifier (Jev) call in full: what it was told, asked, and answered. */
@@ -7708,16 +7788,15 @@ export async function listLoopCommandVersions(id: string): Promise<LoopCommandVe
   return data.data;
 }
 
-export async function rollbackLoopCommand(id: string, version: number): Promise<LoopCommandRow> {
-  // Each text the snapshot pins (`⟦text:t_…@n⟧`) becomes active on this device's text-activate signature.
-  const versions = await listLoopCommandVersions(id);
-  const snapshot = versions.find((v) => v.version === version)?.snapshot ?? {};
+export async function rollbackLoopCommand(id: string, { version, snapshot }: LoopCommandVersionInfo): Promise<LoopCommandRow> {
+  // Each text the listed version pins (`⟦text:t_…@n⟧`) becomes active on this device's text-activate signature.
   const deviceSignatures: Record<string, string> = {};
-  for (const ref of [snapshot.instruction, snapshot.judgeQuestion].map(parseTextMarker)) {
-    if (ref?.version) deviceSignatures[`${ref.id}@${ref.version}`] = await signForOrg((org) => textActivateSignature(org, ref.id, ref.version!, "activate"));
+  for (const [marker, part] of [[snapshot.instruction, "instruction"], [snapshot.judgeQuestion, "judge"]] as const) {
+    const ref = parseTextMarker(marker);
+    if (ref?.version) deviceSignatures[`${ref.id}@${ref.version}`] = await signForOrg((org) => textActivateSignature(org, { id: ref.id, kind: `loop-${part}`, slot: textSlot.loop(id, part) }, ref.version!, "activate"));
   }
   const data = await request<{ success: boolean; data: LoopCommandRow }>(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(id)}/rollback`, { method: "POST", body: JSON.stringify({ version, deviceSignatures }) });
-  return openStoredTexts(data.data);
+  return openStoredTexts(data.data, "loop");
 }
 
 export async function getLoopTemplates(): Promise<LoopTemplateCatalogue> {
@@ -7740,7 +7819,7 @@ export async function createLoopCommand(body: LoopCommandBody): Promise<LoopComm
 
 export async function updateLoopCommand(id: string, body: LoopCommandBody): Promise<LoopCommandRow> {
   const target = { loopCommandId: id };
-  const sealed = await withSealed(body, { instruction: ["loop-instruction", target], judgeQuestion: ["loop-judge", target] });
+  const sealed = await withSealed(body, { instruction: ["loop-instruction", target, textSlot.loop(id, "instruction")], judgeQuestion: ["loop-judge", target, textSlot.loop(id, "judge")] });
   const data = await request<{ success: boolean; data: LoopCommandRow }>(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(sealed) });
   return data.data;
 }

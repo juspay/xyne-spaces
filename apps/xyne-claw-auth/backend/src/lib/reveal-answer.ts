@@ -17,10 +17,11 @@
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import { citationIconKey, sanitizeCitations, type Citation } from "xyne-claw-shared";
-import { REF_MARKER_RE, REF_MARKER_START, collectRefMarkers, fillRefMarkers, fillSealedJson, isSealedJson, sealedJsonIds } from "xyne-claw-shared/text-refs";
+import { ANSWER_NOT_KEPT, REF_MARKER_RE, REF_MARKER_START, collectRefMarkers, fillRefMarkers, fillSealedJson, isSealedJson, sealedJsonIds } from "xyne-claw-shared/text-refs";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
-import { dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
+import { DataPlaneError, dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
+import { agentRunRepository } from "../repositories/agentRunRepository.js";
 import { answerWithFiles, noteFiles, ownFiles } from "./delivered-files.js";
 import { takeUnfinished, type ReplyDelta } from "./data-plane-reply.js";
 
@@ -260,8 +261,24 @@ export async function revealForDelivery<T>(sessionId: string | undefined, payloa
   return sanitizeAnswer(keepFiles ? withoutUnopenedCards(shown) : shown);
 }
 
-/** A runtime post (a result): the session it names. */
-const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined) });
+/** A runtime post (a result): the session it names, and for a finished run's replayed answer the one it was sealed in. */
+const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined), answerSession: z.string().optional().catch(undefined) });
+
+/**
+ * A stored result post as it is delivered (revealForDelivery). A replayed answer is opened from
+ * the attempt of the same run that wrote it; one that can't be opened any more says so.
+ */
+export async function deliveredPost<T>(payload: T, opts?: { keepFiles?: boolean }): Promise<T> {
+  const { sessionId, answerSession } = RuntimePost.safeParse(payload).data ?? {};
+  if (!sessionId || !answerSession) return revealForDelivery(sessionId, payload, opts);
+  const from = answerSession === sessionId || (await agentRunRepository.isSameRun(sessionId, answerSession)) ? answerSession : sessionId;
+  const delivered = await revealForDelivery(from, payload, opts).catch((err: unknown) => {
+    if (err instanceof DataPlaneError && err.reason === "run-expired") return payload;
+    throw err;
+  });
+  const lost = Answer.safeParse(delivered).data?.result?.includes(REF_MARKER_START) && !(await isTransitRun(from));
+  return lost ? { ...delivered, result: ANSWER_NOT_KEPT } : delivered;
+}
 
 /**
  * For a result route: `req.body` becomes the stored copy and `res.locals.delivered` the delivered
@@ -276,7 +293,7 @@ async function revealBody(req: Request, res: Response, next: NextFunction, keepF
   const sessionId = RuntimePost.safeParse(req.body).data?.sessionId;
   try {
     req.body = await storedAnswer(sessionId, req.body as unknown);
-    res.locals["delivered"] = await revealForDelivery(sessionId, req.body as unknown, { keepFiles });
+    res.locals["delivered"] = await deliveredPost(req.body as unknown, { keepFiles });
     next();
   } catch (err) {
     log.error(`[reveal-answer] session=${sessionId ?? "?"}: ${errMsg(err)}`);

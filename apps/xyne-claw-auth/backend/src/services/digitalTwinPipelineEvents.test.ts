@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClassifierExchange, UserMemoryCuratorTrace } from "xyne-claw-shared";
+import type { UserMemoryCuratorTrace } from "xyne-claw-shared";
 
 // Characterization tests: every pipeline-event write is best-effort (a failure is
 // logged + swallowed, never thrown), and the prisma args / warn meta (including
@@ -13,6 +13,8 @@ const h = vi.hoisted(() => {
     mode: "ok" as "ok" | "reject" | "throw" | "noid" | "noobject",
     calls: [] as Array<[string, any]>,
     warns: [] as Array<[string, unknown]>,
+    sealed: [] as unknown[],
+    sealFails: false,
   };
   // Plain functions (not vi.fn) so a lost `this` binding on the delegate is caught.
   const delegate: Record<string, (this: unknown, args: unknown) => Promise<unknown>> = {};
@@ -33,6 +35,13 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("../db.js", () => ({ prisma: { digitalTwinPipelineEvent: h.delegate } }));
+// A sealed value is `{ sealedJson: marker }`; the marker's id is its place in h.state.sealed.
+vi.mock("../lib/twin-texts.js", () => ({
+  sealTwinJson: async (value: unknown) => {
+    if (h.state.sealFails) throw new Error("no data plane");
+    return { sealedJson: `⟦ref:r_${(h.state.sealed.push(value) - 1).toString(16).padStart(24, "0")}⟧` };
+  },
+}));
 vi.mock("../logger.js", () => ({
   createTraceId: () => "trace",
   createLogger: () => ({
@@ -60,7 +69,16 @@ const PREFIX = "[digital-twin-pipeline-events]";
 const setMode = (mode: Mode) => {
   h.state.mode = mode;
 };
-const calls = (name?: string) => h.state.calls.filter(([n]) => !name || n === name).map(([, args]) => args);
+/** The prisma args as they were given. */
+const stored = (name?: string) => h.state.calls.filter(([n]) => !name || n === name).map(([, args]) => args);
+const opened = (v: any) => (v?.sealedJson ? h.state.sealed[parseInt(v.sealedJson.slice(7, -1), 16)] : v);
+/** The same with the sealed columns opened. */
+const calls = (name?: string) =>
+  stored(name).map((args) =>
+    args?.data
+      ? { ...args, data: Object.fromEntries(Object.entries(args.data).map(([k, v]) => [k, k === "records" || k === "trace" ? opened(v) : v])) }
+      : args,
+  );
 const warns = () => h.state.warns;
 const metaJson = (i = 0) => JSON.stringify(h.state.warns[i]?.[1]);
 
@@ -81,7 +99,7 @@ const FULL = {
   candidatesCreated: 1,
   autoApproved: 1,
   durationMs: 55,
-  error: "e",
+  error: "bad-json",
   trace: { emitted: [] } as unknown as UserMemoryCuratorTrace,
 };
 const SOURCE_KEYS = ["userId", "runType", "source", "sourceKind", "windowFrom", "windowTo"];
@@ -103,6 +121,8 @@ beforeEach(() => {
   h.state.mode = "ok";
   h.state.calls.length = 0;
   h.state.warns.length = 0;
+  h.state.sealed.length = 0;
+  h.state.sealFails = false;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
 });
@@ -162,7 +182,7 @@ describe("recordPipelineEvent", () => {
         candidatesCreated: 1,
         autoApproved: 1,
         durationMs: 55,
-        error: "e",
+        error: "bad-json",
         trace: { emitted: [] },
       },
       select: { id: true },
@@ -339,7 +359,8 @@ describe("finishSynthesisEvent", () => {
     await finishSynthesisEvent("e1", "daily", { files, durationMs: 2, error: "llm down" });
     const { data } = calls("update")[0];
     expect(data.status).toBe("error");
-    expect(data.error).toBe("llm down");
+    expect(data.error).toBe("The run failed");
+    expect(data.trace).toMatchObject({ kind: "synthesize", error: "llm down" });
   });
 
   it("swallows a failure and resolves undefined", async () => {
@@ -412,13 +433,13 @@ describe("updateCuratorBatchAttempt", () => {
     expect(Object.keys(args.data.trace)).toEqual(["kind", "running", "attempt", "maxAttempts", "lastError"]);
   });
 
-  it("attempt 1 -> running status, lastError null", async () => {
+  it("attempt 1 -> running status, no lastError", async () => {
     await updateCuratorBatchAttempt("e2", 1, 3);
     expect(calls("update")[0]).toStrictEqual({
       where: { id: "e2" },
       data: {
         status: "running",
-        trace: { kind: "curate", running: true, attempt: 1, maxAttempts: 3, lastError: null },
+        trace: { kind: "curate", running: true, attempt: 1, maxAttempts: 3 },
       },
     });
   });
@@ -500,22 +521,12 @@ describe("finishCuratorBatchEvent", () => {
 });
 
 describe("recordGateEvent", () => {
-  const full = {
-    userId: "u1",
-    incoming: "x".repeat(2500),
-    channelName: "eng",
-    senderName: "bob",
-    sourceMessageId: "m1",
-    decision: { respond: true, confidence: 0.8, reason: "r", source: "llm" },
-    llm: { systemPrompt: "s", userPrompt: "u", response: "r", thinking: "t", model: "m" },
-    classifier: [{} as unknown as ClassifierExchange],
-    durationMs: 12,
-  };
+  const ref = (n: number) => `⟦ref:r_${String(n).repeat(24)}⟧`;
+  const decided = { respond: true, confidence: 0.8, reason: ref(1), preview: ref(2), records: ref(3), trace: ref(4) };
 
-  it("full LLM decision -> ok row with truncated incoming + full trace", async () => {
-    await expect(recordGateEvent(full)).resolves.toBe("evt1");
-    const args = calls("create")[0];
-    expect(args).toStrictEqual({
+  it("an answered gate -> ok row, with the data plane's sealed records and trace", async () => {
+    await expect(recordGateEvent({ userId: "u1", channelName: "eng", senderName: "bob", sourceMessageId: "m1", decided, durationMs: 12 })).resolves.toBe("evt1");
+    expect(stored("create")[0]).toStrictEqual({
       data: {
         userId: "u1",
         runType: "gate",
@@ -523,136 +534,86 @@ describe("recordGateEvent", () => {
         sourceKind: null,
         windowFrom: NOW,
         windowTo: NOW,
-        status: "ok",
         recordCount: 1,
-        records: [
-          {
-            id: "m1",
-            type: "mention",
-            ts: "2026-03-03T03:03:03.000Z",
-            channelName: "eng",
-            textPreview: "x".repeat(300),
-          },
-        ],
         durationMs: 12,
-        trace: {
-          kind: "gate",
-          respond: true,
-          confidence: 0.8,
-          reason: "r",
-          decisionSource: "llm",
-          incoming: "x".repeat(2000),
-          channelName: "eng",
-          senderName: "bob",
-          classifier: [{}],
-          systemPrompt: "s",
-          userPrompt: "u",
-          response: "r",
-          thinking: "t",
-          model: "m",
-        },
+        status: "ok",
+        records: { sealedJson: ref(3) },
+        trace: { kind: "gate", respond: true, confidence: 0.8, decisionSource: "data-plane", sealedJson: ref(4) },
       },
       select: { id: true },
     });
-    expect(Object.keys(args.data)).toEqual([
-      "userId",
-      "runType",
-      "source",
-      "sourceKind",
-      "windowFrom",
-      "windowTo",
-      "status",
-      "recordCount",
-      "records",
-      "durationMs",
-      "trace",
-    ]);
-    expect(Object.keys(args.data.records[0])).toEqual(["id", "type", "ts", "channelName", "textPreview"]);
-    expect(Object.keys(args.data.trace)).toEqual([
-      "kind",
-      "respond",
-      "confidence",
-      "reason",
-      "decisionSource",
-      "incoming",
-      "channelName",
-      "senderName",
-      "classifier",
-      "systemPrompt",
-      "userPrompt",
-      "response",
-      "thinking",
-      "model",
-    ]);
   });
 
-  it("failed gate without an llm exchange -> error row keyed by the frozen clock", async () => {
-    await recordGateEvent({
-      userId: "u1",
-      incoming: "hi",
-      decision: { respond: false, confidence: 0.1, reason: "r", source: "rule" },
-      llm: null,
-      classifier: [],
-      error: "timeout",
-      durationMs: 1,
-    });
-    const args = calls("create")[0];
-    expect(args).toStrictEqual({
-      data: {
-        userId: "u1",
-        runType: "gate",
-        source: `gate:${NOW.getTime()}`,
-        sourceKind: null,
-        windowFrom: NOW,
-        windowTo: NOW,
-        status: "error",
-        recordCount: 1,
-        records: [{ id: "incoming", type: "mention", ts: "2026-03-03T03:03:03.000Z", textPreview: "hi" }],
-        durationMs: 1,
-        trace: {
-          kind: "gate",
-          respond: false,
-          confidence: 0.1,
-          reason: "r",
-          decisionSource: "rule",
-          incoming: "hi",
-          error: "timeout",
-        },
-      },
-      select: { id: true },
-    });
-    expect(Object.keys(args.data.trace)).toEqual(["kind", "respond", "confidence", "reason", "decisionSource", "incoming", "error"]);
+  it("a no -> empty status, keyed by the clock without a message id", async () => {
+    await recordGateEvent({ userId: "u1", decided: { ...decided, respond: false }, durationMs: 1 });
+    expect(stored("create")[0].data).toMatchObject({ status: "empty", source: `gate:${NOW.getTime()}` });
   });
 
-  it("silent decision -> empty status; llm without thinking omits the thinking key", async () => {
-    await recordGateEvent({
-      userId: "u1",
-      incoming: "hi",
-      decision: { respond: false, confidence: 0.5, reason: "r", source: "llm" },
-      llm: { systemPrompt: "s", userPrompt: "u", response: "r", model: "m" },
-      durationMs: 2,
-    });
+  it("a check that failed in the data plane -> error row, with its sealed trace", async () => {
+    await recordGateEvent({ userId: "u1", decided: { ...decided, respond: false, confidence: 0, failed: true }, durationMs: 1 });
+    expect(stored("create")[0].data).toMatchObject({ status: "error", trace: { respond: false, sealedJson: ref(4) } });
+  });
+
+  it("a gate with no answer -> error row, its error sealed", async () => {
+    await recordGateEvent({ userId: "u1", channelName: "eng", senderName: "bob", sourceMessageId: "m1", error: "timeout", durationMs: 1 });
     const { data } = calls("create")[0];
-    expect(data.status).toBe("empty");
-    expect(Object.keys(data.trace)).toEqual([
-      "kind",
-      "respond",
-      "confidence",
-      "reason",
-      "decisionSource",
-      "incoming",
-      "systemPrompt",
-      "userPrompt",
-      "response",
-      "model",
-    ]);
+    expect(data).toMatchObject({
+      status: "error",
+      records: [{ id: "m1", type: "mention", ts: "2026-03-03T03:03:03.000Z", channelName: "eng", textPreview: "" }],
+      trace: { kind: "gate", respond: false, confidence: 0, decisionSource: "fail-closed", channelName: "eng", senderName: "bob", error: "timeout" },
+    });
+    expect(JSON.stringify(stored("create"))).not.toMatch(/timeout|bob/);
   });
 
   it("swallows a failure and returns null", async () => {
     setMode("reject");
-    await expect(recordGateEvent(full)).resolves.toBeNull();
+    await expect(recordGateEvent({ userId: "u1", decided, durationMs: 1 })).resolves.toBeNull();
     expect(warns()).toEqual([[`${PREFIX} recordGateEvent failed`, { userId: "u1", err: "boom create" }]]);
     expect(metaJson()).toBe('{"userId":"u1","err":"boom create"}');
+  });
+});
+
+describe("stored rows", () => {
+  const marker = expect.stringMatching(/^⟦ref:r_[0-9a-f]{24}⟧$/);
+
+  it("hold a batch's records, trace and last error sealed", async () => {
+    await finishCuratorBatchEvent("e1", FULL);
+    await updateCuratorBatchAttempt("e1", 2, 3, "bad");
+    expect(stored("update").map((c) => [c.data.records, c.data.trace])).toEqual([
+      [{ sealedJson: marker }, { sealedJson: marker }],
+      [undefined, { kind: "curate", running: true, attempt: 2, maxAttempts: 3, sealedJson: marker }],
+    ]);
+  });
+
+  it("keep an unknown error's message in the sealed trace, and say only that the run failed", async () => {
+    const message = `Unexpected token 'S', "Sure, lunch"... is not valid JSON`;
+    await recordPipelineEvent({ ...BASE, status: "error", error: message });
+    await finishCuratorBatchEvent("e1", { ...FULL, error: message, trace: { emitted: [], error: message } as unknown as UserMemoryCuratorTrace });
+    await updateCuratorBatchAttempt("e1", 2, 3, message);
+    expect(stored().map((c) => c.data.error)).toEqual(["The run failed", "The run failed", undefined]);
+    expect(calls().map((c) => c.data.trace)).toEqual([
+      { kind: "curate", error: message },
+      { emitted: [], error: message },
+      { kind: "curate", running: true, attempt: 2, maxAttempts: 3, lastError: message },
+    ]);
+    expect(JSON.stringify(stored())).not.toContain("lunch");
+  });
+
+  it.each(["bad-json", "llm-http-503", "no-api-key", "2 persona files failed to compile", "The proposed memories could not be encrypted"])(
+    "keep the known error %j as it is",
+    async (error) => {
+      await recordPipelineEvent({ ...BASE, status: "error", error });
+      expect(stored("create")[0].data).toMatchObject({ error, trace: undefined });
+    },
+  );
+
+  it("are written without their texts when those can't be sealed", async () => {
+    h.state.sealFails = true;
+    await expect(recordGateEvent({ userId: "u1", error: "timeout", durationMs: 1 })).resolves.toBe("evt1");
+    const { data } = stored("create")[0];
+    expect(data.records).toBeUndefined();
+    expect(data.trace).toEqual({ kind: "gate", respond: false, confidence: 0, decisionSource: "fail-closed" });
+    expect(warns().map(([m]) => m)).toEqual([`${PREFIX} records not stored: sealing failed`, `${PREFIX} trace not stored: sealing failed`]);
   });
 });
 
@@ -697,7 +658,7 @@ describe("all writes failing", () => {
       await startCuratorBatchEvent({ userId: "u1", source: "daily:2026-01-01:messages", window: WINDOW, recordCount: 1, maxAttempts: 2 }),
       await updateCuratorBatchAttempt("e2", 2, 3, "bad"),
       await finishCuratorBatchEvent("e3", BASE),
-      await recordGateEvent({ userId: "u1", incoming: "hi", decision: { respond: true, confidence: 1, reason: "r", source: "rule" }, durationMs: 1 }),
+      await recordGateEvent({ userId: "u1", error: "timeout", durationMs: 1 }),
       await prunePipelineEvents(),
     ];
     expect(out).toEqual([null, null, undefined, null, undefined, null, null, 0]);

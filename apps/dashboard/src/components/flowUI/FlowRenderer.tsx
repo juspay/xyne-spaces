@@ -25,6 +25,12 @@ import {
   signedWriteAction,
 } from '@/services/flowActionService';
 import {
+  AGENT_CARD_APPROVE,
+  AGENT_EDITS_KEY,
+  withSealedDraftPrompt,
+} from '@/services/claw/agentDraftPrompt';
+import { cardOrigin, useOpenedCard, withOpenedDescription } from '@/services/claw/sealedCard';
+import {
   approveClawDevice,
   clawCardRunSignature,
   clawJobSignature,
@@ -240,6 +246,17 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     [],
   );
 
+  // Drawn from an opened copy; executeAction submits validatedFlow, whose texts stay sealed.
+  const {
+    shown: shownComponents,
+    ready: textsReady,
+    allShown,
+    show: showTexts,
+  } = useOpenedCard(
+    validatedFlow ? cardOrigin(validatedFlow) : {},
+    validatedFlow?.components ?? [],
+  );
+
   const executeAction = useCallback(
     async (action: FlowAction): Promise<boolean> => {
       if (!validatedFlow) {
@@ -316,19 +333,49 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       logger.info(LogEvent.INFO, {
         type: 'migrated_console_log',
         message: String(
-          `[FlowRenderer] → sending ${action.type} actionId=${action.actionId} values=`,
+          `[FlowRenderer] → sending ${action.type} actionId=${action.actionId} fields=`,
         ),
-        context: [stateRef.current.values],
+        context: [Object.keys(stateRef.current.values)],
       });
       try {
+        // Approving waits until every text of the card is on it: this click only shows them.
+        const approves =
+          action.type === 'submit' &&
+          (action.actionId === AGENT_CARD_APPROVE ||
+            signedWriteAction(validatedFlow, action.actionId, conversationId) !== null);
+        if (approves && !allShown) {
+          const failed = await showTexts();
+          if (failed) toast.error(failed);
+          else toast.info('The full text is shown now. Read it, then click again.');
+          return false;
+        }
+
         const draftValues =
           action.type === 'submit' && draftClaimsFlow
             ? draftScope?.valuesForSubmit?.(validatedFlow, action.actionId)
             : null;
 
-        const values = draftValues
+        const signingFailed = (reason: unknown): false => {
+          toast.error(
+            reason instanceof ClawDeviceSigningError
+              ? reason.message
+              : "Couldn't approve this from this browser. Try again.",
+          );
+          return false;
+        };
+        let values = draftValues
           ? { ...stateRef.current.values, ...draftValues }
           : stateRef.current.values;
+        if (action.type === 'submit') {
+          try {
+            values = await withOpenedDescription(validatedFlow, action.actionId, values);
+            if (values[AGENT_EDITS_KEY] !== undefined) {
+              values = await withSealedDraftPrompt(action.actionId, values);
+            }
+          } catch (sealError) {
+            return signingFailed(sealError);
+          }
+        }
 
         // A Claw write card's approve/retry runs the tool: this browser signs exactly that call
         // (approving the browser with the passkey first, from this click, when it has to). A click
@@ -345,14 +392,6 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             : null;
         const job =
           action.type === 'submit' ? scheduledJobOnCard(validatedFlow, action.actionId) : null;
-        const signingFailed = (reason: unknown): false => {
-          toast.error(
-            reason instanceof ClawDeviceSigningError
-              ? reason.message
-              : "Couldn't approve this from this browser. Try again.",
-          );
-          return false;
-        };
         const sign = async (): Promise<{ deviceSignature?: string; runSignature?: string }> => ({
           ...(writeCall ? { deviceSignature: await clawToolSignature(writeCall) } : {}),
           ...(job ? { deviceSignature: await clawJobSignature(job) } : {}),
@@ -456,6 +495,8 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       draftScope,
       draftClaimsFlow,
       showFlowActionError,
+      allShown,
+      showTexts,
     ],
   );
   executeActionRef.current = executeAction;
@@ -585,8 +626,10 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
   const signedJob = scheduledJobOnCard(validatedFlow, 'schedule-approve');
   const jobAgent = validatedFlow.data?.['agentSlug'];
   const components = signedJob
-    ? validatedFlow.components.filter(component => component.id !== JOB_CARD_ID)
-    : validatedFlow.components;
+    ? shownComponents.filter(component => component.id !== JOB_CARD_ID)
+    : shownComponents;
+  // A card that keeps its first texts as form values starts again once they are open.
+  const textsKey = allShown ? 'shown' : textsReady ? 'ready' : 'loading';
   const last = components.length > 0 ? components[components.length - 1] : undefined;
   // A trailing `row` is only an action bar if it actually holds buttons. A row of
   // two text columns at the end of a screen is content, and pulling it into the
@@ -620,7 +663,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
   if (compact) {
     return (
       <FlowContext.Provider value={contextValue}>
-        <div className='flow-ui-compact flex flex-col max-h-[70vh]'>
+        <div key={textsKey} className='flow-ui-compact flex flex-col max-h-[70vh]'>
           <div ref={bodyRef} className='flex-1 min-h-0 overflow-y-auto flex flex-col gap-3'>
             {title}
             {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
@@ -643,7 +686,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 
   return (
     <FlowContext.Provider value={contextValue}>
-      <div className='flow-ui-container max-w-2xl w-full flex flex-col gap-4'>
+      <div key={textsKey} className='flow-ui-container max-w-2xl w-full flex flex-col gap-4'>
         {title}
         {components.map(renderComponent)}
       </div>

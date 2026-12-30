@@ -275,14 +275,14 @@ export function ToolboxPicker({
     });
 
   /* ── AI suggestion flow ──────────────────────────────────────────── */
-  const fetchSuggestion = useCallback(async (payload: { systemPrompt?: string; description?: string }) => {
+  const fetchSuggestion = useCallback(async (payload: { systemPrompt?: string; description?: string }, clicked = true) => {
     setSuggestion(null);
     setSuggestionApplied(false);
     setSuggestionDismissed(false);
     setSuggestionError(null);
     setSuggestionLoading(true);
     try {
-      const data = await suggestTools(payload);
+      const data = await suggestTools(payload, clicked);
       setSuggestion(data);
     } catch (err) {
       setSuggestionError(err instanceof Error ? err.message : "Couldn't load suggestions");
@@ -306,7 +306,7 @@ export function ToolboxPicker({
     const intent = (suggestContext.systemPrompt || "").trim() || (suggestContext.description || "").trim();
     if (!intent) return;
     didAutoSuggest.current = true;
-    void fetchSuggestion(suggestPayload());
+    void fetchSuggestion(suggestPayload(), false);
   }, [autoSuggest, suggestContext, availableTools, value, fetchSuggestion, suggestPayload]);
 
   const reRollSuggestion = () => { if (suggestContext) void fetchSuggestion(suggestPayload()); };

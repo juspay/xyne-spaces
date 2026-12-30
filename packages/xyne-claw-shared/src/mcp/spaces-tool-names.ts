@@ -44,7 +44,7 @@ export const SPACES_BRAIN_CHAT_TOOL_NAMES: readonly string[] = ["spaces-brain-ad
  * write the person's brain without an approval card, so no other agent gets them (the runtime drops
  * them from every other agent's tools, claw-auth refuses the call), whatever its tool config says.
  */
-export const BRAIN_BUILD_AGENT_SLUG = "brain-builder";
+export { BRAIN_BUILD_AGENT_SLUG } from "../built-in-agents.js";
 
 /** Whether `name` is one of the brain's build tools, bare or as a server-prefixed MCP name ("<server>__<tool>"). */
 export function isBrainBuildTool(name: string): boolean {

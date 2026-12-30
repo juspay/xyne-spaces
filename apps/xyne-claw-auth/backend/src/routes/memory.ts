@@ -19,7 +19,7 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { pausedFor } from "../lib/http.js";
 import { runCallLimiter } from "../middleware/rate-limiters.js";
 import { errKind, errMsg } from "../lib/errors.js";
-import type { Prisma } from "@prisma/client";
+import { editAgentConfig } from "../lib/agent-config.js";
 import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem, MEMORY_ID } from "xyne-claw-shared";
 import type { MemoryRecord, EntityGraphEdge } from "xyne-claw-shared";
 import { prisma } from "../db.js";
@@ -48,6 +48,7 @@ import {
 import { twinWritesDirectly } from "../services/twinMemoryApproval.js";
 import { ensureTwinBank, twinObservationScopes, VERBATIM_IMPORT_STRATEGY } from "../services/twinMemoryBank.js";
 import { ensureText, isTextOf, textTarget } from "../lib/data-plane.js";
+import { sealTwinTexts } from "../lib/twin-texts.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
 /**
@@ -279,11 +280,8 @@ memoryInternalRouter.post("/twin-memory", requireAgentRun, guard({ who: ["run"],
     const { userId, sessionId } = p;
     const waits = !(await twinWritesDirectly(sessionId, userId));
     if (waits) {
-      const memory = { userId, subsystem, text: text.trim(), status: "pending" };
-      // The agent can't see what already waits, so it may write the same memory again.
-      if (!(await prisma.userMemoryCandidate.findFirst({ where: memory, select: { id: true } }))) {
-        await prisma.userMemoryCandidate.create({ data: { ...memory, sourceRefs: [], signalScore: AGENT_MEMORY_SCORE, source: `run:${sessionId}` } });
-      }
+      const sealed = (await sealTwinTexts([text.trim()]))[0]!;
+      await prisma.userMemoryCandidate.create({ data: { userId, subsystem, text: sealed, status: "pending", sourceRefs: [], signalScore: AGENT_MEMORY_SCORE, source: `run:${sessionId}` } });
     }
     res.json({ success: true, data: { waits } });
   } catch (err) {
@@ -1673,6 +1671,9 @@ const IMPORT_MAX_CONTENT_CHARS = 4_000;
 /** Per record. Hindsight's own extraction rarely exceeds a handful. */
 const IMPORT_MAX_ENTITIES = 32;
 
+/** The import waits until the memory store sits behind the data plane. The web app shows this text as it is. */
+const IMPORT_PAUSED = "Importing memories is paused for now.";
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -1694,7 +1695,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  * sending. The response counts records SUBMITTED, not memories created —
  * extraction is async and one record may yield several facts or merge into one.
  */
-memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.write } }), pausedFor(IMPORT_PAUSED), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
     const requesterId = caller(req).userId;
@@ -2451,16 +2452,14 @@ memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, guard({ who: ["us
       return;
     }
 
-    const config = { ...((agent.config as Record<string, unknown>) ?? {}) };
-    config["memoryEnabled"] = true;
-    if (typeof body.sharedAllowed === "boolean") config["memorySharedAllowed"] = body.sharedAllowed;
-    if (body.approvalStrategy && ["HUMAN_ONLY", "EVALS_ONLY", "EVALS_THEN_HUMAN"].includes(body.approvalStrategy)) {
-      config["memoryApprovalStrategy"] = body.approvalStrategy;
-    } else if (config["memoryApprovalStrategy"] === undefined) {
-      config["memoryApprovalStrategy"] = "HUMAN_ONLY";
-    }
-
-    await agentRepository.update(agentSlug, agent.orgId, { config: config as Prisma.InputJsonValue });
+    const { sharedAllowed, approvalStrategy } = body;
+    const chosen = approvalStrategy && ["HUMAN_ONLY", "EVALS_ONLY", "EVALS_THEN_HUMAN"].includes(approvalStrategy) ? approvalStrategy : undefined;
+    const config = await editAgentConfig(agent.id, (stored) => ({
+      ...stored,
+      memoryEnabled: true,
+      ...(typeof sharedAllowed === "boolean" ? { memorySharedAllowed: sharedAllowed } : {}),
+      memoryApprovalStrategy: chosen ?? stored["memoryApprovalStrategy"] ?? "HUMAN_ONLY",
+    })) ?? {};
 
     logger.info("[memory] Agent enrolled in memory", {
       agentSlug,
@@ -2491,10 +2490,7 @@ memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, guard({ who: ["u
       return;
     }
 
-    const config = { ...((agent.config as Record<string, unknown>) ?? {}) };
-    config["memoryEnabled"] = false;
-
-    await agentRepository.update(agentSlug, agent.orgId, { config: config as Prisma.InputJsonValue });
+    const config = await editAgentConfig(agent.id, (stored) => ({ ...stored, memoryEnabled: false })) ?? {};
 
     logger.info("[memory] Agent unenrolled from memory", {
       agentSlug,

@@ -438,6 +438,25 @@ describe('flowAction helpers', () => {
     assert.deepEqual(values['notes'], {});
   });
 
+  it('offers no Create for a drafted agent whose description only the web can open', () => {
+    const actions = (description: string): unknown[] =>
+      implicitActionsForComponent(
+        {
+          type: 'agent',
+          props: {
+            variant: 'draft',
+            phase: 'pending',
+            agent: { name: 'A', slug: 'a', description },
+          },
+        },
+        'agent',
+      ).map(button => (button.action as { actionId?: string }).actionId);
+    assert.deepEqual(actions('Sorts tickets'), ['agent-draft-decline', 'agent-draft-approve']);
+    // As it came, and as the thread shows it.
+    assert.deepEqual(actions(`sealed:r_${'a'.repeat(24)}`), ['agent-draft-decline']);
+    assert.deepEqual(actions('Sealed. Open it in Claw on the web.'), ['agent-draft-decline']);
+  });
+
   it('exposes draft agent approve and decline actions', () => {
     const buttons = implicitActionsForComponent(
       {

@@ -1,7 +1,7 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
-import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
-import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun, withOwnToolCalls } from "../data-plane.js";
+import { withUsageScope } from "../llm-usage.js";
+import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealArgsFor, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun, withOwnToolCalls } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -58,6 +58,7 @@ import { matchesDirectPick } from "../tool-resolution.js";
 import { describeFetchError } from "../run-deadline.js";
 import { SandboxUnavailableError } from "../sandbox-unavailable.js";
 import { isSafeId } from "../safe-id.js";
+import { activeReminders } from "../reminders.js";
 import { TurnParts } from "../turn-parts.js";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { transientProviderCallback } from "../transient-provider-callback.js";
@@ -100,21 +101,15 @@ import { reportUndeclaredBodyKeys, validate } from "./schema/common.js";
 import {
   clearSessionSchema,
   cloneSessionSchema,
-  generateOutputFormatSchema,
-  generatePromptSchema,
   generateRoutingCardSchema,
   internalRunPayloadSchema,
   providerProbeSchema,
   runSessionParamsSchema,
-  suggestToolsSchema,
   type ClearSessionBody,
   type CloneSessionBody,
-  type GenerateOutputFormatBody,
-  type GeneratePromptBody,
   type GenerateRoutingCardBody,
   type ProviderProbeBody,
   type RunSessionParams,
-  type SuggestToolsBody,
 } from "./schema/run.js";
 import {
   buildVerifiedResponseTool,
@@ -123,13 +118,13 @@ import {
 } from "../verified-response.js";
 import {
   parseModelSettings,
+  configText,
   parseOutputFormat,
   buildSubmitResultTool,
   buildSubmitResultInstruction,
   renderTemplate,
   type StructuredOutputRef,
 } from "../agent-model-settings.js";
-import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
 import { generateRoutingCard } from "../routing-card.js";
 import {
   asFollowUpPendingQuestion,
@@ -202,14 +197,14 @@ import {
   pushBranchesNote,
   branchPrefix,
 } from "xyne-claw-shared";
-import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
+import { SERVER, LITELLM, isAllowedCallbackUrl } from "../config.js";
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
 import { dedupePendingActions } from "../pending-actions.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
-import { buildTwinDeliverTool, type TwinDeliverRef } from "../twin-deliver.js";
+import { buildTwinDeliverTool, TWIN_DELIVER_SEALED_ARGS, TWIN_DELIVER_TOOL_NAME, type TwinDeliverRef } from "../twin-deliver.js";
 import { buildTwinDeliverMandate } from "../twin-prompts.js";
 import { buildTwinPersonaBlock } from "../twin-persona.js";
 import { buildProposePlanTool, PROPOSE_PLAN_TOOL_NAME, type ProposePlanRef } from "../propose-plan.js";
@@ -241,6 +236,8 @@ import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
 import { decidePlanTracking, isShortFollowUp, previousAgentReply } from "../plan-gate.js";
 import { producedNothingVisible, runWithProviderFallback } from "../provider-fallback.js";
+import { ANSWER_NOT_KEPT, ANSWER_NOT_SEALED, FILES_ONLY_ANSWER } from "xyne-claw-shared/text-refs";
+import { recordedAnswer, sealedAnswer } from "../result-record.js";
 import { isDraining } from "../drain.js";
 import {
   buildDesignSystemPromptInjection,
@@ -1656,7 +1653,8 @@ async function processBoundTask(
           agentSlug: agentSlug ?? null,
           fastMode: fastModeForCallback,
           status: marker.status === "failed" ? "failed" : "completed",
-          ...(marker.result !== undefined ? { result: marker.result } : {}),
+          ...(marker.status === "failed" ? {} : { result: marker.result ?? ANSWER_NOT_KEPT, answerSession: marker.sessionId }),
+          ...(marker.answerIsText ? { answerIsText: true } : {}),
           ...(marker.toolsUsed ? { toolsUsed: marker.toolsUsed } : {}),
         });
         return;
@@ -2162,25 +2160,7 @@ async function processBoundTask(
       .filter((t): t is NonNullable<typeof t> => t !== null);
 
     // Extract prompt injections (per-turn system reminders)
-    const rawInjections =
-      (agentConfig?.["promptInjections"] as Array<{
-        id: string;
-        label: string;
-        content: string;
-        enabled: boolean;
-      }>) ?? [];
-    const activeInjections = rawInjections
-      .filter(
-        (p) =>
-          p.enabled &&
-          typeof p.content === "string" &&
-          p.content.trim().length > 0,
-      )
-      .map((p) => ({
-        id: p.id,
-        label: p.label || "Reminder",
-        content: p.content,
-      }));
+    const activeInjections = activeReminders(agentConfig);
 
     // Digital Twin persona files — folded into the ACTUAL system prompt (via
     // runTask's twinPersona) rather than a per-turn reminder, so they read as
@@ -3157,7 +3137,9 @@ async function processBoundTask(
     const structuredOutputActive = !!outputFormat && !isPlanMode && !isDailyBrief;
     requiresStructuredDelivery = structuredOutputActive;
     if (structuredOutputActive && outputFormat) {
-      allTools.push(buildSubmitResultTool(outputFormat, structuredOutputRef));
+      const submitResult = buildSubmitResultTool(outputFormat, structuredOutputRef);
+      allTools.push(submitResult);
+      sealArgsFor(submitResult.name, submitResult.parameters, { reply: true });
       log(
         "outputFormat enabled — injected submit-result tool (JSON schema-constrained final answer)",
       );
@@ -3188,6 +3170,7 @@ async function processBoundTask(
       // itself via its Spaces tools (Vespa search + psql) and passes them to
       // twin_deliver's explicit id fields.
       allTools.push(buildTwinDeliverTool(agentSlug, twinDeliverRef));
+      sealArgsFor(TWIN_DELIVER_TOOL_NAME, TWIN_DELIVER_SEALED_ARGS, { reply: true });
       log(`Digital Twin mention flow — injected MANDATORY twin_deliver tool`);
     }
 
@@ -3199,9 +3182,7 @@ async function processBoundTask(
       !isDailyBrief;
     const evidenceRef: EvidenceRef = {};
     if (verifyResponses) {
-      const rawCriteria = agentConfig?.["verifyResponseCriteria"];
-      const verifyResponseCriteria =
-        typeof rawCriteria === "string" && rawCriteria.trim() ? rawCriteria.trim() : undefined;
+      const verifyResponseCriteria = configText(agentConfig, "verifyResponseCriteria");
       allTools.push(
         buildVerifiedResponseTool({
           getPendingResponses,
@@ -3621,11 +3602,7 @@ async function processBoundTask(
         "3. Do NOT do the work, do NOT write a final answer, do NOT call any tool after propose-plan. The user reviews your plan, picks the steps to keep, and approves — only then does execution begin (in a fresh turn where you'll have your full tools back).",
         "Set `trivial: true` ONLY for a genuinely simple, low-risk ask where an approval prompt would just be noise; then it starts immediately. When unsure, use `trivial: false`.",
       ].join("\n");
-      const customPlanModePrompt = agentConfig?.["planModePrompt"];
-      const planModePrimer =
-        typeof customPlanModePrompt === "string" && customPlanModePrompt.trim()
-          ? customPlanModePrompt.trim()
-          : defaultPlanModePrimer;
+      const planModePrimer = configText(agentConfig, "planModePrompt") ?? defaultPlanModePrimer;
       fullContext = fullContext ? `${fullContext}\n\n${planModePrimer}` : planModePrimer;
     } else if (isDailyBrief) {
       // Daily brief: SERVER-OWNED primer (not dashboard-overridable) describing the
@@ -4451,13 +4428,12 @@ async function processBoundTask(
     // user gets a real reply alongside the attachment.
     let finalResultText = result.text;
 
-    // Structured output: derive the chat-visible text from the captured payload
-    // and (for type "json") expose the raw JSON to machine consumers.
+    // Structured output: the answer is the captured payload as text.
     //   - markdown      → the agent's markdown string, posted as-is.
-    //   - json+template → render the template to markdown for the chat reply;
-    //                     raw JSON still flows to workflow/trigger consumers.
-    //   - json          → pretty-printed JSON in the chat (no template).
-    let structuredOutputPayload: unknown;
+    //   - json+template → the template rendered to markdown.
+    //   - json          → pretty-printed JSON (no template); a single string as it is.
+    let answerFromJson = false;
+    let answerIsText = false;
     if (
       structuredOutputActive &&
       outputFormat &&
@@ -4467,7 +4443,7 @@ async function processBoundTask(
       if (outputFormat.type === "markdown") {
         finalResultText = typeof v === "string" ? v : String(v);
       } else {
-        structuredOutputPayload = v;
+        answerFromJson = true;
         if (outputFormat.template) {
           try {
             finalResultText = renderTemplate(outputFormat.template, v);
@@ -4481,7 +4457,8 @@ async function processBoundTask(
             );
           }
         } else {
-          finalResultText = JSON.stringify(v, null, 2);
+          answerIsText = typeof v === "string";
+          finalResultText = typeof v === "string" ? v : JSON.stringify(v, null, 2);
         }
       }
     }
@@ -4493,7 +4470,10 @@ async function processBoundTask(
     ) {
       const fallback = customToolsResult.getLastAttachmentSummary();
       if (fallback && fallback.trim()) {
-        finalResultText = fallback.trim();
+        finalResultText = await sealedAnswer(fallback.trim()).catch((err: unknown) => {
+          logErr("the attachment summary could not be sealed:", err);
+          return FILES_ONLY_ANSWER;
+        });
         log(
           `Rescued empty result.text from attachment summary (length=${finalResultText.length})`,
         );
@@ -4525,17 +4505,6 @@ async function processBoundTask(
       `llmCitations retrieved: ${llmCitations?.length ?? 0} keypoint(s) for session ${sessionId}`,
     );
 
-    const automationStructuredResult =
-      eventType === "automation"
-        ? coerceAutomationResult(finalResultText)
-        : undefined;
-    // `result` is always the plain chat/markdown answer (the structured
-    // `{result:...}` object travels separately in `automationResult` /
-    // `structuredOutput` for machine consumers). We do NOT stringify the
-    // wrapper into `result`: the Spaces RUN_AGENT executor posts the `result`
-    // field verbatim, so a stringified `{"result":"…\n…"}` showed up in threads
-    // as raw escaped JSON instead of the rendered answer. The executor still
-    // gets the structured form via `automationResult`.
     // Digital Twin mention flow: the ONLY user-visible reply is the structured
     // twin_deliver message (clean, first-person) — the raw assistant transcript
     // (with any process narration) never travels as `result`. A react-only or a
@@ -4550,7 +4519,7 @@ async function processBoundTask(
     const explainerVideoAttached =
       taskCommand?.command === "/explainer" &&
       resultAttachments.some((attachment) => "mimeType" in attachment && attachment.mimeType === "video/mp4");
-    const callbackResultText = explainerVideoAttached ? "" : defaultCallbackResultText;
+    let callbackResultText = explainerVideoAttached ? "" : defaultCallbackResultText;
 
     // Honor an explicit user stop even when generation FINISHED before the abort
     // could interrupt it. Non-copilot agents (codex/spaces) deliver their final
@@ -4570,6 +4539,39 @@ async function processBoundTask(
         status: "cancelled",
       });
       return;
+    }
+
+    const recordFinished = (answer: { result?: string }) => gcsUploadResultMarker(
+      idempotencyKey ?? sessionId,
+      Buffer.from(
+        JSON.stringify({
+          idempotencyKey: idempotencyKey ?? sessionId,
+          sessionId,
+          ...markerRun({ userId, conversationId, agentSlug }),
+          status: "completed",
+          completedAt: new Date().toISOString(),
+          ...answer,
+          ...(answerIsText ? { answerIsText } : {}),
+          toolsUsed: combinedToolsUsed,
+          // Outbox-growth fields — not consumed yet; let this marker become the
+          // reconciler's record for idempotent delivery/ack later.
+          deliveredToUser: false,
+          recoveryAcked: false,
+        }),
+        "utf8",
+      ),
+    ).catch(() => {});
+
+    // The data plane sealed the texts submit-result lists; the rest of a JSON answer is sealed
+    // here. Without that the run ends in an error, recorded as finished so it isn't started again.
+    if (answerFromJson) {
+      try {
+        callbackResultText = await sealedAnswer(callbackResultText);
+      } catch (err) {
+        logErr("the answer could not be sealed:", err);
+        await recordFinished({});
+        throw new Error(ANSWER_NOT_SEALED);
+      }
     }
 
     if (activeRuns.get(sessionId)?.gracefulInterruptRequested === true) {
@@ -4605,25 +4607,8 @@ async function processBoundTask(
     // idempotencyKey (recovery rootSessionId) when present, else this run's
     // sessionId (= rootSessionId for the original dispatch). Best-effort: a
     // failed marker write just means a re-dispatch would re-run (current behavior).
-    await gcsUploadResultMarker(
-      idempotencyKey ?? sessionId,
-      Buffer.from(
-        JSON.stringify({
-          idempotencyKey: idempotencyKey ?? sessionId,
-          sessionId,
-          ...markerRun({ userId, conversationId, agentSlug }),
-          status: "completed",
-          completedAt: new Date().toISOString(),
-          result: callbackResultText,
-          toolsUsed: combinedToolsUsed,
-          // Outbox-growth fields — not consumed yet; let this marker become the
-          // reconciler's record for idempotent delivery/ack later.
-          deliveredToUser: false,
-          recoveryAcked: false,
-        }),
-        "utf8",
-      ),
-    ).catch(() => {});
+    // Its answer is markers; one that can't be sealed is left out (result-record.ts).
+    await recordFinished(await recordedAnswer(callbackResultText));
 
     // If the run delivered nothing user-visible AND we fell back between
     // providers, the blank is a provider failure (429/quota, a transient
@@ -4697,23 +4682,15 @@ async function processBoundTask(
       fastMode: fastModeForCallback,
       status: "completed",
       result: callbackResultText,
+      ...(answerIsText ? { answerIsText } : {}),
       ...(emptyReason ? { emptyReason } : {}),
       ...(emptyReasonDetail ? { emptyReasonDetail } : {}),
-      // Raw JSON for machine consumers. Present only
-      // for type "json" structured output; the chat `result` above may be the
-      // template-rendered markdown instead.
-      ...(structuredOutputPayload !== undefined
-        ? { structuredOutput: structuredOutputPayload }
-        : {}),
-      ...(automationStructuredResult !== undefined
-        ? { automationResult: automationStructuredResult }
-        : {}),
       // Digital Twin mention flow: the structured delivery claw-auth executes
       // (react and/or reply, and where) on approve. Absent ⇒ fail-closed silence.
       ...(twinDelivery !== undefined ? { twinDelivery } : {}),
       // The answer is markers: claw-auth sanitizes citations once it has filled it, against
       // these (the session's real tokens, kept readable in the history) and the filled tool cards.
-      ...(structuredOutputPayload === undefined && twinDelivery === undefined
+      ...(!answerFromJson && twinDelivery === undefined
         ? { citationTokens: result.sessionClfTokens ?? [] }
         : {}),
       toolsUsed: combinedToolsUsed,
@@ -4724,7 +4701,7 @@ async function processBoundTask(
         : {}),
       // The turn as ordered thinking / text / tool parts, ending in exactly the
       // answer delivered as `result`.
-      ...(result.parts?.length && structuredOutputPayload === undefined
+      ...(result.parts?.length && !answerFromJson
         ? { parts: TurnParts.alignFinalAnswer(result.parts, callbackResultText) }
         : {}),
       ...(result.latency ? { latency: result.latency } : {}),
@@ -4931,10 +4908,6 @@ async function processBoundTask(
       log(
         `Rescued result from ${pendingResponsesAtError.length} respond-to-user response(s) (length=${recoveredResultText.length})`,
       );
-      const automationResultAtError =
-        eventType === "automation"
-          ? coerceAutomationResult(recoveredResultText)
-          : undefined;
       await sendCallback(callbackUrl, sessionToken, {
         sessionId,
         userId,
@@ -4943,9 +4916,6 @@ async function processBoundTask(
         fastMode: fastModeForCallback,
         status: "completed",
         result: recoveredResultText,
-        ...(automationResultAtError !== undefined
-          ? { automationResult: automationResultAtError }
-          : {}),
         pendingResponses: pendingResponsesAtError,
         // A queued capability card must survive the copilot terminal path too,
         // or "what can you do?" silently loses its card on those agents.
@@ -5253,10 +5223,6 @@ async function processBoundTask(
   }
 }
 
-function coerceAutomationResult(text: string): Record<string, unknown> {
-  return { result: text };
-}
-
 function buildLateFollowUpCallbackUrl(callbackUrl: string): string | undefined {
   try {
     const url = new URL(callbackUrl);
@@ -5422,69 +5388,6 @@ router.post("/internal/provider-probe", requireClawAuthService, reportUndeclared
   res.json({ success: true, data: result });
 });
 
-// ── Generate agent prompt (called by xyne-claw-auth) ──────────────────────
-
-router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys(generatePromptSchema, "generate-prompt"), validate({ body: generatePromptSchema }), async (req, res: Response) => {
-  const { intent, agentName, existingPrompt } = req.body as GeneratePromptBody;
-
-  const isUpdate =
-    existingPrompt &&
-    typeof existingPrompt === "string" &&
-    existingPrompt.trim().length > 0;
-
-  const userMessage = isUpdate
-    ? `Here is the current system prompt for an agent${agentName ? ` called "${agentName}"` : ""}:\n\n---\n${existingPrompt}\n---\n\nThe user wants to update it with the following instructions:\n\n"${intent}"\n\nApply the requested changes to the existing prompt. Keep the parts that are not affected by the update. Return the full updated prompt.`
-    : `Generate a system prompt for an agent${agentName ? ` called "${agentName}"` : ""}. The user described it as:\n\n"${intent}"\n\nThe prompt should:\n- Define the agent's role and personality\n- List what the agent can and cannot do\n- Include guidelines for response style\n- Be concise but thorough (200-400 words)`;
-
-  try {
-    const startedAt = Date.now();
-    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${LITELLM.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: LITELLM.model,
-        messages: [
-          {
-            role: "system",
-            content:
-              "You generate and update system prompts for AI agents. Return ONLY the system prompt text, no explanation or markdown wrapping.",
-          },
-          {
-            role: "user",
-            content: userMessage,
-          },
-        ],
-        max_tokens: 2000,
-        temperature: 0.7,
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
-
-    if (!llmRes.ok) {
-      res
-        .status(500)
-        .json({ success: false, error: `LLM returned ${llmRes.status}` });
-      return;
-    }
-
-    const data = (await llmRes.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    recordChatCompletion("prompt_tools", LITELLM.model, data, { startedAt });
-    const prompt = data.choices?.[0]?.message?.content?.trim() ?? "";
-
-    res.json({ success: true, data: { prompt } });
-  } catch (err) {
-    clog.error("[generate-prompt] Failed:", err);
-    res
-      .status(500)
-      .json({ success: false, error: "Failed to generate prompt" });
-  }
-});
-
 // ── Routing card for agent proactivity (called by xyne-claw-auth) ────────
 
 router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBodyKeys(generateRoutingCardSchema, "generate-routing-card"), validate({ body: generateRoutingCardSchema }), async (req, res: Response) => {
@@ -5507,386 +5410,6 @@ router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBo
   } catch (err) {
     clog.error("[generate-routing-card] Failed:", err);
     res.status(502).json({ success: false, error: "Failed to generate routing card" });
-  }
-});
-
-// ── Generate structured-output schema + template from a plain-text
-//    description (called by xyne-claw-auth's dashboard proxy) ──────────────
-//
-// The user describes the output they want in normal language ("a report with
-// 5 KPIs, trend arrows and a 2-line summary"); the LLM produces the JSON
-// Schema for submit-result plus the matching {{placeholder}} markdown
-// template. Forced tool call so the response is structured; the schema is
-// parsed + sanity-checked server-side before returning, and template
-// placeholders are cross-checked against the schema's top-level properties.
-
-const OUTPUT_FORMAT_GENERATOR_SYSTEM = `
-You design structured-output contracts for AI agents on this platform.
-
-The platform mechanism: the agent's final answer is forced through a tool
-whose input schema IS the JSON Schema you produce. A markdown template then
-renders that JSON into the chat message. So: the schema captures the DATA
-FIELDS, the template owns ALL layout, labels and punctuation.
-
-Template language (STRICT — nothing else is supported):
-- {{path.to.field}} substitutes a value (dot paths allowed)
-- {{#each listField}}...{{/each}} iterates an array; inside, {{.}} is a
-  scalar item and {{field}} resolves against the item object
-- NO conditionals, NO else, NO formatting filters. For optional fragments,
-  add a string field that holds the full fragment ("" when absent) and place
-  it directly in the template.
-
-Design rules (follow ALL):
-1. Prefer "type":"string" for metric values so "n/a" stays representable —
-   never force a fake 0 for missing data. Say so in the description.
-2. Pre-format display strings in the schema fields (e.g. trend glyphs like
-   "up 12%"), so the template stays a dumb substitution.
-3. Every {{placeholder}} in the template MUST correspond to a schema field;
-   every required schema field SHOULD appear in the template.
-4. Keep descriptions one line each — they are instructions to the agent.
-5. Mark all fields required unless genuinely optional.
-6. No triple backticks anywhere in the template.
-`.trim();
-
-const EMIT_OUTPUT_FORMAT_TOOL = {
-  type: "function" as const,
-  function: {
-    name: "emit_output_format",
-    description: "Return the generated structured-output contract.",
-    parameters: {
-      type: "object",
-      properties: {
-        schema_json: {
-          type: "string",
-          description:
-            "The JSON Schema as a JSON-encoded string. Top level must be an object schema.",
-        },
-        template: {
-          type: "string",
-          description:
-            "The markdown render template using {{placeholders}}. Empty string when only a markdown outline was requested.",
-        },
-        notes: {
-          type: "string",
-          description:
-            "1-3 short lines explaining non-obvious design choices, for display under the form.",
-        },
-      },
-      required: ["schema_json", "template", "notes"],
-    },
-  },
-};
-
-/**
- * Top-level {{path}} placeholders that must exist as schema properties.
- * Placeholders INSIDE {{#each x}}…{{/each}} resolve against the array item,
- * not the root object, so they're excluded from the cross-check — only the
- * `each` target itself (x) is a root property. (Mirrors renderTemplate's scope
- * rules in agent-model-settings.ts.)
- */
-function templatePlaceholders(template: string): string[] {
-  const out = new Set<string>();
-  // The `each` targets are root properties.
-  for (const m of template.matchAll(/\{\{#each\s+([\w.]+)\s*\}\}/g)) {
-    out.add(m[1]!.split(".")[0]!);
-  }
-  // Strip each-block bodies, then collect the remaining (root-scoped) refs.
-  const rootScope = template.replace(
-    /\{\{#each\s+[\w.]+\s*\}\}[\s\S]*?\{\{\/each\}\}/g,
-    "",
-  );
-  for (const m of rootScope.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)) {
-    const p = m[1];
-    if (p && p !== ".") out.add(p.split(".")[0]!);
-  }
-  return [...out];
-}
-
-router.post(
-  "/generate-output-format",
-  requireClawAuthService,
-  reportUndeclaredBodyKeys(generateOutputFormatSchema, "generate-output-format"),
-  validate({ body: generateOutputFormatSchema }),
-  async (req, res: Response) => {
-    const { description, format, existingSchema, existingTemplate, agentName } =
-      req.body as GenerateOutputFormatBody;
-
-    const wantMarkdownOnly = format === "markdown";
-
-    const refining = Boolean(
-      (existingSchema && existingSchema.trim()) ||
-      (existingTemplate && existingTemplate.trim()),
-    );
-    const userMessage = [
-      wantMarkdownOnly
-        ? `Generate ONLY a markdown outline (no schema — set schema_json to "{}") that the agent${agentName ? ` "${agentName}"` : ""} will follow for its final answer.`
-        : `Generate the JSON Schema + markdown template pair for the agent${agentName ? ` "${agentName}"` : ""}'s final answer.`,
-      "",
-      `The user describes the desired output as:`,
-      `"${description.trim()}"`,
-      ...(refining
-        ? [
-            "",
-            "They already have a draft — apply the description as a refinement, keeping what still fits:",
-            ...(existingSchema?.trim()
-              ? ["Current schema:", existingSchema.trim()]
-              : []),
-            ...(existingTemplate?.trim()
-              ? ["Current template:", existingTemplate.trim()]
-              : []),
-          ]
-        : []),
-    ].join("\n");
-
-    try {
-      const startedAt = Date.now();
-      const llmRes = await fetchLiteLLMWithRetry(
-        litellmEndpoint("/v1/chat/completions"),
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${LITELLM.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: LITELLM.model,
-            messages: [
-              { role: "system", content: OUTPUT_FORMAT_GENERATOR_SYSTEM },
-              { role: "user", content: userMessage },
-            ],
-            tools: [EMIT_OUTPUT_FORMAT_TOOL],
-            tool_choice: {
-              type: "function",
-              function: { name: "emit_output_format" },
-            },
-            max_tokens: 4000,
-            temperature: 0.2,
-          }),
-        },
-        { timeoutMs: 45_000, label: "generate-output-format" },
-      );
-
-      if (!llmRes.ok) {
-        res
-          .status(500)
-          .json({ success: false, error: `LLM returned ${llmRes.status}` });
-        return;
-      }
-      const data = (await llmRes.json()) as {
-        choices?: Array<{
-          message?: {
-            tool_calls?: Array<{ function?: { arguments?: string } }>;
-          };
-        }>;
-      };
-      recordChatCompletion("prompt_tools", LITELLM.model, data, { startedAt });
-      const argsRaw =
-        data.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-      if (!argsRaw) {
-        res
-          .status(500)
-          .json({ success: false, error: "LLM returned no tool call" });
-        return;
-      }
-      const args = JSON.parse(argsRaw) as {
-        schema_json?: string;
-        template?: string;
-        notes?: string;
-      };
-      const template = (args.template ?? "").trim();
-      const notes = (args.notes ?? "").trim();
-
-      // Server-side sanity checks — catch generator mistakes before the user
-      // pastes a broken contract into the agent config.
-      const warnings: string[] = [];
-      let schemaOut = "";
-      if (!wantMarkdownOnly) {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(args.schema_json ?? "");
-        } catch {
-          res
-            .status(422)
-            .json({
-              success: false,
-              error:
-                "Generator produced an invalid JSON schema — try rephrasing the description",
-            });
-          return;
-        }
-        if (
-          !parsed ||
-          typeof parsed !== "object" ||
-          Array.isArray(parsed) ||
-          (parsed as Record<string, unknown>)["type"] !== "object"
-        ) {
-          res
-            .status(422)
-            .json({
-              success: false,
-              error:
-                "Generated schema is not an object-typed JSON Schema — try rephrasing",
-            });
-          return;
-        }
-        schemaOut = JSON.stringify(parsed, null, 2);
-        const props =
-          (parsed as { properties?: Record<string, unknown> }).properties ?? {};
-        for (const ph of templatePlaceholders(template)) {
-          if (!(ph in props))
-            warnings.push(
-              `Template references {{${ph}}} which is not a top-level schema property`,
-            );
-        }
-      }
-      if (/```/.test(template))
-        warnings.push(
-          "Template contains triple backticks — remove them before saving",
-        );
-
-      res.json({
-        success: true,
-        data: { schema: schemaOut, template, notes, warnings },
-      });
-    } catch (err) {
-      clog.error("[generate-output-format] Failed:", err);
-      res
-        .status(500)
-        .json({ success: false, error: "Failed to generate output format" });
-    }
-  },
-);
-
-// ── Suggest tools for an agent (called by xyne-claw-auth) ────────────────
-// Given the agent's intent (a short description or full system prompt) and a
-// catalog of available tools, ask the LLM to pick a small, sensible default
-// set. The endpoint is intentionally side-effect-free: it just returns a
-// proposal and the UI renders it as a diff for the user to accept.
-
-router.post("/suggest-tools", requireClawAuthService, reportUndeclaredBodyKeys(suggestToolsSchema, "suggest-tools"), validate({ body: suggestToolsSchema }), async (req, res: Response) => {
-  const { intent, catalog } = req.body as SuggestToolsBody;
-
-  // Compress the catalog into a token-cheap form. Tool descriptions are
-  // truncated; an LLM doesn't need 500 chars per tool to recognise intent.
-  // `unknown` + String(): the schema leaves catalog scalars untyped, and the
-  // `?? ""` guard only covered null/undefined — a numeric description reached
-  // `.trim()` and threw here, in a block that runs OUTSIDE the try below, so
-  // the request hung instead of failing. Coercing matches what the surrounding
-  // `${t.name}` / `${t.riskLevel}` interpolations already do.
-  const truncate = (s: unknown, n: number) => {
-    const trimmed = String(s ?? "").trim();
-    return trimmed.length <= n ? trimmed : trimmed.slice(0, n - 1) + "…";
-  };
-
-  const subagentList = (catalog.subagents ?? [])
-    .map((s) => `- ${s.name}: ${truncate(s.description, 120)}`)
-    .join("\n");
-
-  const integrationBlocks = (catalog.integrations ?? [])
-    .map((i) => {
-      const readLines = i.readTools
-        .map(
-          (t) =>
-            `    - ${t.name}${t.description ? ": " + truncate(t.description, 100) : ""}`,
-        )
-        .join("\n");
-      const writeLines = i.writeTools
-        .map(
-          (t) =>
-            `    - ${t.name} [${t.riskLevel}]${t.description ? ": " + truncate(t.description, 100) : ""}`,
-        )
-        .join("\n");
-      return [
-        `## ${i.label} (slug: ${i.slug})`,
-        readLines ? `  read tools:\n${readLines}` : "",
-        writeLines ? `  write tools:\n${writeLines}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    })
-    .join("\n\n");
-
-  const userMessage = [
-    "Select an appropriate, minimal set of tools for this agent based on its purpose.",
-    "",
-    "Agent intent / system prompt:",
-    "---",
-    intent,
-    "---",
-    "",
-    "Available subagents (specialists this agent can delegate to):",
-    subagentList || "(none)",
-    "",
-    "Available integrations and their tools:",
-    integrationBlocks || "(none)",
-    "",
-    "Rules:",
-    "- Be conservative. Prefer read-only tools. Only include write/destructive tools when the intent clearly demands them.",
-    "- Prefer subagents (delegation) over a long list of raw integration tools when a matching specialist exists.",
-    "- Aim for under 15 individual tools across all integrations unless intent demands more.",
-    "- For each pick, give a one-sentence reason citing what in the intent justifies it.",
-    "",
-    "Return a strict JSON object matching this shape (no prose, no markdown wrapping):",
-    `{
-  "subagents": ["subagent-name", ...],
-  "integrations": [
-    { "slug": "integration-slug", "readTools": ["tool_name", ...], "writeTools": ["tool_name", ...] },
-    ...
-  ],
-  "reasoning": { "subagent-or-tool-name": "one-sentence why", ... }
-}`,
-  ].join("\n");
-
-  try {
-    const startedAt = Date.now();
-    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${LITELLM.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: LITELLM.model,
-        messages: [
-          {
-            role: "system",
-            content:
-              "You select tools for AI agents. You return ONLY a JSON object — no prose, no markdown fences. Be conservative and prefer read-only tools.",
-          },
-          { role: "user", content: userMessage },
-        ],
-        // Response is a small JSON object; cap is mainly a safety bound.
-        max_tokens: 2000,
-        temperature: 0.2,
-        response_format: { type: "json_object" },
-      }),
-      signal: AbortSignal.timeout(45_000),
-    });
-
-    if (!llmRes.ok) {
-      res
-        .status(500)
-        .json({ success: false, error: `LLM returned ${llmRes.status}` });
-      return;
-    }
-
-    const data = (await llmRes.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    recordChatCompletion("prompt_tools", LITELLM.model, data, { startedAt });
-    const raw = data.choices?.[0]?.message?.content?.trim() ?? "";
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      res.status(502).json({ success: false, error: "LLM returned non-JSON" });
-      return;
-    }
-
-    res.json({ success: true, data: parsed });
-  } catch (err) {
-    clog.error("[suggest-tools] Failed:", err);
-    res.status(500).json({ success: false, error: "Failed to suggest tools" });
   }
 });
 

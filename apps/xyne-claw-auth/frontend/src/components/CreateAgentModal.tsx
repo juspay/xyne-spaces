@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { X, Sparkles, ChevronRight, ChevronLeft, Loader2, Check, AlertCircle } from "lucide-react";
-import { createAgent, checkAgentName, getAvailableTools, listSkills, type AvailableTools, type Skill } from "../lib/api";
+import { createAgent, checkAgentName, generatePrompt, getAvailableTools, listSkills, type AvailableTools, type Skill } from "../lib/api";
 import { isCurrentUser } from "../lib/identity";
 
 interface Props {
@@ -89,33 +89,31 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
   const formatServerLabel = (serverType: string): string =>
     serverType.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-  const generatePrompt = async () => {
+  const [generateError, setGenerateError] = useState<string | null>(null);
+  const runGenerate = async () => {
     if (!w.aiIntent.trim()) return;
     u({ generating: true });
+    setGenerateError(null);
     try {
-      const res = await fetch("/claw/api/v1/agents/generate-prompt", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intent: w.aiIntent, agentName: w.name }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { success: boolean; data?: { prompt: string } };
-        if (data.success && data.data?.prompt) u({ systemPrompt: data.data.prompt });
-      }
-    } catch (err) { console.error("[create-agent] generate prompt error:", err); } finally { u({ generating: false }); }
+      u({ systemPrompt: await generatePrompt({ intent: w.aiIntent, agentName: w.name }) });
+    } catch (err) {
+      console.error("[create-agent] generate prompt error:", err);
+      setGenerateError(err instanceof Error ? err.message : "Failed to generate prompt");
+    } finally { u({ generating: false }); }
   };
 
   const handleCreate = async () => {
     u({ creating: true, error: null });
     try {
-      await createAgent({ slug: effectiveSlug, name: w.name.trim(), description: w.description.trim(), systemPrompt: w.systemPrompt.trim(), color: w.color, ownerUserId: userId });
+      const created = await createAgent({ slug: effectiveSlug, name: w.name.trim(), description: w.description.trim(), systemPrompt: w.systemPrompt.trim(), color: w.color, ownerUserId: userId });
       const hasTools = w.subagents.length || w.direct.length || w.custom.length;
       const hasSkills = w.selectedSkillIds.length > 0;
       if (hasTools || hasSkills) {
         const { updateAgent } = await import("../lib/api");
-        const config: Record<string, unknown> = {};
+        const config: Record<string, unknown> = { revision: created.config["revision"] };
         if (hasTools) config["tools"] = { subagents: w.subagents, direct: w.direct, custom: w.custom };
         await updateAgent(effectiveSlug, {
-          ...(Object.keys(config).length > 0 ? { config } : {}),
+          ...(hasTools ? { config } : {}),
           ...(hasSkills ? { skills: w.selectedSkillIds } : {}),
         });
       }
@@ -194,12 +192,13 @@ export function CreateAgentModal({ userId, onClose, onCreated }: Props) {
                 <div className="flex gap-2">
                   <input value={w.aiIntent} onChange={(e) => u({ aiIntent: e.target.value })} placeholder="Describe what this agent should do..."
                     className="flex-1 rounded-lg border border-purple-800 bg-purple-950/30 px-3 py-2 text-sm text-purple-200 placeholder-purple-600 focus:border-purple-500 focus:outline-none"
-                    onKeyDown={(e) => { if (e.key === "Enter") generatePrompt(); }} />
-                  <button onClick={generatePrompt} disabled={w.generating || !w.aiIntent.trim()}
+                    onKeyDown={(e) => { if (e.key === "Enter") runGenerate(); }} />
+                  <button onClick={runGenerate} disabled={w.generating || !w.aiIntent.trim()}
                     className="flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-purple-500 disabled:opacity-50">
                     {w.generating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Generate
                   </button>
                 </div>
+                {generateError && <p className="mt-2 rounded bg-red-950 p-2 text-sm text-red-400">{generateError}</p>}
               </div>
               <div>
                 <label className="mb-1 block text-sm text-zinc-400">System Prompt</label>

@@ -113,6 +113,6 @@ describe("the Brain agent is kept in step with the code, but not its model setti
   it("never keeps tools or anything else added to it", async () => {
     db.agent!["config"] = { ...config(), tools: { subagents: ["coder"], direct: ["spaces-send-message"], custom: ["x"] }, surfaceDefaults: true, extra: 1 };
     await ensureBrainBuilderAgent("org-1");
-    expect(config()).toEqual({ ...code.config });
+    expect(config()).toEqual({ ...code.config, revision: expect.any(String) });
   });
 });

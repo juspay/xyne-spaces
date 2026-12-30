@@ -83,12 +83,12 @@ export const useCreateClawSubagent = (): UseMutationResult<
 };
 
 export const useUpdateClawSubagent = (
-  name: string,
+  def: Pick<SubagentDef, 'id' | 'name'>,
 ): UseMutationResult<SubagentDef, Error, SubagentInputBody> => {
   const { user } = useAuth();
-  const invalidate = useInvalidateSubagents(name);
+  const invalidate = useInvalidateSubagents(def.name);
   return useMutation({
-    mutationFn: payload => updateClawSubagent(name, payload, user!.id),
+    mutationFn: payload => updateClawSubagent(def, payload, user!.id),
     onSuccess: invalidate,
   });
 };

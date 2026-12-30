@@ -17,8 +17,8 @@ import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("llm-usage");
 
 export type LlmCallPurpose =
-  | "main" | "subagent" | "compaction" | "title" | "follow_up" | "judge" | "verify" | "prefetch" | "twin_gate"
-  | "curator" | "entity" | "routing" | "video" | "triage" | "probe" | "prompt_tools" | "xor";
+  | "main" | "subagent" | "compaction" | "title" | "follow_up" | "judge" | "verify" | "prefetch"
+  | "curator" | "entity" | "routing" | "video" | "triage" | "probe" | "xor";
 
 export type BillingBasis = "platform" | "api_key" | "subscription";
 

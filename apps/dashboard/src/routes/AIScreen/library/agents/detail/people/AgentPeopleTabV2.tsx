@@ -19,7 +19,6 @@ import {
   getClawUser,
   removeClawAgentShare,
   transferClawAgentOwnership,
-  updateClawAgent,
 } from '@/services/claw/clawAuthAgentsService';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import {
@@ -44,6 +43,7 @@ import {
 import type { AgentDetailActions } from '../useAgentDetailActions';
 import { AddMemberDialog } from './AddMemberDialog';
 import { PersonRow } from './PersonRow';
+import { readWhitelist, saveWhitelist } from './privacy';
 import { isShareRole, ROLE_OPTIONS, roleLabel } from './roles';
 
 const VISIBILITY_OPTIONS = [
@@ -57,14 +57,6 @@ const INVOKE_OPTIONS = [
 ];
 
 // Mirrors the backend's config.privacy contract; "everyone" is the absent key.
-function readWhitelist(config: Record<string, unknown>): string[] | null {
-  const raw = config['privacy'] as { mode?: unknown; whitelist?: unknown } | undefined;
-  if (raw?.mode !== 'whitelist') return null;
-  return Array.isArray(raw.whitelist)
-    ? raw.whitelist.filter((id): id is string => typeof id === 'string' && id.length > 0)
-    : [];
-}
-
 const ICON_BUTTON =
   'flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40';
 
@@ -98,6 +90,7 @@ export function AgentPeopleTabV2({
   const [transferring, setTransferring] = useState(false);
   const [invokeAddOpen, setInvokeAddOpen] = useState(false);
   const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const privacyBusy = useRef(false);
   const [knownUsers, setKnownUsers] = useState<Record<string, string>>({});
   const whitelist = readWhitelist(agent.config);
 
@@ -203,22 +196,20 @@ export function AgentPeopleTabV2({
     }
   };
 
-  // null clears config.privacy (back to "everyone"). Optimistic, rolled back on failure.
+  // null clears config.privacy (back to "everyone").
   const savePrivacy = async (next: string[] | null): Promise<boolean> => {
-    if (savingPrivacy) return false;
+    // A ref: an "Undo" runs with the state of an older render.
+    if (privacyBusy.current) return false;
+    privacyBusy.current = true;
     setSavingPrivacy(true);
-    const { privacy: _drop, ...rest } = agent.config;
-    const config = next ? { ...rest, privacy: { mode: 'whitelist', whitelist: next } } : rest;
-    queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, config });
     try {
-      const updated = await updateClawAgent(agent.slug, { config });
-      queryClient.setQueryData(clawAgentDetailKey(agent.slug), updated);
+      await saveWhitelist(queryClient, agent.slug, next);
       return true;
     } catch (err) {
-      queryClient.setQueryData(clawAgentDetailKey(agent.slug), agent);
       toast.error(clawErrorText(err, 'Could not save who can use this agent'));
       return false;
     } finally {
+      privacyBusy.current = false;
       setSavingPrivacy(false);
     }
   };

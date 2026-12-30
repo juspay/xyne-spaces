@@ -19,6 +19,7 @@ import { cancelRun, runFor } from "../lib/run-control.js";
 import { isOwnUrl, postRunCallback } from "../lib/internal-service-auth.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
+import { ANSWER_NOT_SEALED } from "xyne-claw-shared/text-refs";
 import { runToolLimitOf, type RunToolLimit } from "xyne-claw-shared";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { runAs, type Principal } from "../acl/principal.js";
@@ -263,7 +264,7 @@ function isNonRetryableFailure(error?: string | null): boolean {
   if (!error) return false;
   return (
     error.includes("Failed to restore newer GCS archive") ||
-    error.includes("refusing to run again")
+    error === ANSWER_NOT_SEALED
   );
 }
 
@@ -616,6 +617,9 @@ async function markExhausted(state: RunRecoveryState, reason: string): Promise<v
   if (state.sessionContext.agentSlug === BRAIN_BUILDER_AGENT_SLUG) {
     await brainBuildRunEnded(state.sessionContext.conversationId, [state.rootSessionId, state.activeSessionId], { completed: false }).catch(() => false);
   }
+
+  // It finished: the result's own handler says so.
+  if (reason === ANSWER_NOT_SEALED) return;
 
   // If any attempt actually answered, the user already has what they asked for
   // and a "recovery exhausted" card just tells them the service is broken while

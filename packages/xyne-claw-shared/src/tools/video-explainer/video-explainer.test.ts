@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { generateSceneHtml } from "./scene-html.js";
+import { createVideoExplainer } from "./tools.js";
 import {
   computeSegmentSeconds,
   isAnimatedScene,
   MAX_NARRATION_WORDS,
+  narrationReadSeconds,
   SEGMENT_PAD_SECONDS,
   validateStoryboard,
 } from "./storyboard.js";
 
 describe("validateStoryboard", () => {
-  it("accepts every supported scene kind and maps default voice to configuration", () => {
+  it("accepts every supported scene kind and drops a voice from an older storyboard", () => {
     const storyboard = validateStoryboard({
       title: "A safe <title>",
       voice: "default",
@@ -38,7 +40,7 @@ describe("validateStoryboard", () => {
       ],
     });
 
-    expect(storyboard.voice).toBeUndefined();
+    expect(storyboard).not.toHaveProperty("voice");
     expect(storyboard.scenes.map((scene) => scene.kind)).toEqual([
       "title",
       "diagram",
@@ -125,6 +127,21 @@ describe("validateStoryboard", () => {
   });
 });
 
+describe("narrationReadSeconds", () => {
+  it("gives a scene its narration's reading time, and at least three seconds", () => {
+    expect(narrationReadSeconds("Hello.")).toBe(3);
+    expect(narrationReadSeconds("x".repeat(150))).toBe(10);
+  });
+});
+
+describe("create-video-explainer's description", () => {
+  it("says the video is silent and offers no voice", () => {
+    expect(createVideoExplainer.description).toContain("silent MP4");
+    expect(JSON.stringify(createVideoExplainer)).not.toMatch(/TTS|narrated/);
+    expect(createVideoExplainer.inputSchema["properties"]).not.toHaveProperty("voice");
+  });
+});
+
 describe("computeSegmentSeconds", () => {
   it("uses narration plus the fixed tail for static scenes (no animation)", () => {
     expect(computeSegmentSeconds(4)).toBe(4 + SEGMENT_PAD_SECONDS);
@@ -134,7 +151,7 @@ describe("computeSegmentSeconds", () => {
   it("lets the longer of narration/animation drive, so neither is truncated", () => {
     // narration longer: animation freezes to fill
     expect(computeSegmentSeconds(10, 6)).toBe(10 + SEGMENT_PAD_SECONDS);
-    // animation longer: audio pads with silence
+    // animation longer: it plays to its end
     expect(computeSegmentSeconds(6, 10)).toBe(10 + SEGMENT_PAD_SECONDS);
   });
 

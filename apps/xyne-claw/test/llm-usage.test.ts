@@ -102,7 +102,7 @@ describe("recordPiCall compaction label", () => {
 
 describe("usage scope sources", () => {
   const scopeOf = (headers: Record<string, string>, body: unknown): Promise<LlmCallEvent | undefined> => {
-    usageScopeMiddleware({ headers, body }, null, () => recordChatCompletion("prompt_tools", "m", {}));
+    usageScopeMiddleware({ headers, body }, null, () => recordChatCompletion("curator", "m", {}));
     return drain().then((events) => events[0]);
   };
 

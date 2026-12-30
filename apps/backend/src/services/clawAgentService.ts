@@ -439,37 +439,6 @@ function clawServiceHeaders(method: string, url: string): Record<string, string>
   return serviceAuthHeaders('xyne-claw-auth', method, url);
 }
 
-export interface SynthesizedSpeechResult {
-  audioBase64: string;
-  mimeType: string;
-}
-
-export async function synthesizeSpeech(payload: {
-  text: string;
-  voice?: string;
-}): Promise<SynthesizedSpeechResult> {
-  const url = `${getClawBaseUrl()}/claw/api/v1/internal/tts`;
-  const response = await clawFetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...clawServiceHeaders('POST', url) },
-    body: JSON.stringify({ text: payload.text, ...(payload.voice ? { voice: payload.voice } : {}) }),
-  });
-  if (!response.ok) {
-    const errorText = await response.text();
-    logger.error(`[ClawAgentService] tts failed: ${response.status} ${errorText}`);
-    throw new Error('TTS synthesis failed');
-  }
-  const json = (await response.json()) as {
-    success: boolean;
-    data?: SynthesizedSpeechResult;
-    error?: string;
-  };
-  if (!json.success || !json.data) {
-    throw new Error(json.error || 'TTS synthesis failed');
-  }
-  return json.data;
-}
-
 function inferMimeType(filename: string | undefined, existingMimeType: string): string {
   if (existingMimeType && existingMimeType !== 'application/octet-stream') {
     return existingMimeType;

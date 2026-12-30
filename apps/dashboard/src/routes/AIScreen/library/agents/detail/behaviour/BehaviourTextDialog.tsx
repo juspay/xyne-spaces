@@ -1,5 +1,12 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button/index';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
+import { CONFIG_CHANGED } from '../../../../../../../../../packages/xyne-claw-shared/browser/agent-config';
+import {
+  hasAnyMarker,
+  textInput,
+} from '../../../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { V2Dialog } from '../../../shared/primitives/V2Dialog';
 
 interface BehaviourTextDialogProps {
@@ -30,10 +37,18 @@ export function BehaviourTextDialog({
   onSave,
 }: BehaviourTextDialogProps): ReactElement {
   const [draft, setDraft] = useState(value);
+  // Filled when it opens: a save that is refused, or a refetch, leaves what was typed.
+  const [filledFrom, setFilledFrom] = useState<string | null>(null);
+  if (open && filledFrom === null) {
+    setFilledFrom(value);
+    setDraft(value);
+  }
+  if (!open && filledFrom !== null) setFilledFrom(null);
 
-  useEffect(() => {
-    if (open) setDraft(value);
-  }, [open, value]);
+  const submit = (): void => {
+    if (value === filledFrom) onSave(draft);
+    else toast.error(CONFIG_CHANGED);
+  };
 
   return (
     <V2Dialog
@@ -55,7 +70,8 @@ export function BehaviourTextDialog({
             Cancel
           </Button>
           <Button
-            onClick={() => onSave(draft)}
+            onClick={submit}
+            disabled={hasAnyMarker(draft)}
             loading={saving}
             className='h-auto rounded-xl bg-foreground px-3 py-2.5 text-[15px] text-background hover:bg-foreground/90'
             data-track-category='Claw Agents'
@@ -75,9 +91,10 @@ export function BehaviourTextDialog({
         >
           {label}
         </label>
+        <ClawSealedText value={draft} />
         <textarea
           id={`${testId}-field`}
-          value={draft}
+          {...textInput(draft, saving)}
           onChange={e => setDraft(e.target.value)}
           placeholder={placeholder}
           data-track-category='Claw Agents'

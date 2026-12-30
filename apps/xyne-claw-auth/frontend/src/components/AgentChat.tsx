@@ -17,6 +17,7 @@ import {
   listCopilotModelsForUser,
   listCodexModelsForUser,
   approveChatAction,
+  openActionParams,
   cancelChatRun,
   type ChatMsg,
   type ConversationSummary,
@@ -1436,6 +1437,7 @@ export function AgentChat({ userId }: Props) {
                         } : {}),
                         ...(msgPending?.length ? {
                           pendingActions: msgPending,
+                          openActionParams: (params) => (slug ? openActionParams(slug, convId, params) : Promise.resolve(params)),
                           onApproveAction: (pa) => handleApproveAction(m.id, pa),
                           onDeclineAction: (pa) => handleDeclineAction(m.id, pa),
                         } : {}),

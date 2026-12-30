@@ -73,7 +73,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, forgetConnectorAddress } = await import("./data-plane.js");
+const { textTarget, openOwnToolCall, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, askForBrowser, askTwinGate, judgePass, forgetConnectorAddress } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -131,6 +131,7 @@ function fakePlane(status = 200) {
       if (path === "/v1/runs/title") return json({ made: titleMade });
       if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials" || path === "/v1/connectors/forget-address") return json({ ok: true });
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
+      if (path === "/v1/own-tools/open") return json({ params: { ...(body["params"] as object), description: "opened" } });
       if (path.startsWith("/v1/texts/")) return json(onTexts(path, body));
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
       if (path === "/v1/spaces/bot") return json({ status: 200, facts: { messageId: "m1" } });
@@ -650,6 +651,51 @@ describe("listRunCredential", () => {
   });
 });
 
+describe("small model tasks and a pass's judge", () => {
+  const answering = (reply: unknown) =>
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { headers: Record<string, string>; body: string }) => {
+      calls.push({ path: new URL(url).pathname, headers: init.headers, body: JSON.parse(init.body) as Record<string, unknown> });
+      return new Response(JSON.stringify(reply), { status: 200 });
+    }));
+
+  it("relays an ask as the browser sealed it, for the person and org named", async () => {
+    answering({ epk: "e", items: {} });
+    const ask = { task: "write-prompt" as const, input: { keyId: "ck_1", epk: "e", sealed: "s" }, key: { id: "bk_1", publicKey: "p" }, deviceSignature: "dev_1.p.s" };
+    await askForBrowser({ userId: "user-1", orgId: "org-a" }, ask);
+    expect(calls.map((c) => [c.path, c.body])).toEqual([["/v1/ask", { org: "org-a", user: "user-1", ...ask }]]);
+  });
+
+  it("judges a pass by its result's references, under a short scope of that run", async () => {
+    fakePlane();
+    const pass = { ...scope([]), conversationId: "conv-1" };
+    await prepareDataPlaneRun({ sessionId: "pass-1", scopeToken: "t", tokenScope: pass, task: "x", context: undefined, providerConfigs: undefined });
+    const refs = Array.from({ length: 60 }, (_, n) => `r_${n.toString(16).padStart(24, "0")}`);
+    mint.mockClear();
+    const judged = { answers: { fixtureErrors: { value: true, confidence: 0.9, unsure: false } }, unavailable: false };
+    answering(judged);
+    const result = `${refs.map((r) => `⟦ref:${r}⟧`).join(" ")}\n\nfooter words`;
+    expect(await judgePass("pass-1", result, { kind: "ui-test" })).toEqual(judged);
+    const call = calls.at(-1)!;
+    expect([call.path, call.body]).toEqual(["/v1/judge", { runId: "run_1", result: refs.slice(-50), judge: { kind: "ui-test" } }]);
+    expect(call.headers["x-claw-scope-token"]).toBeDefined();
+    const { userId, orgId, agentId, conversationId } = pass;
+    expect(mint).toHaveBeenCalledWith(expect.objectContaining({ userId, orgId, agentId, conversationId, ops: ["decrypt"] }));
+    await expect(judgePass("no-run", result, { kind: "ui-test" })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("asks the twin's gate as the twin's owner, and keeps only its decision and markers", async () => {
+    const answer = { respond: true, confidence: 0.8, reason: "⟦ref:a⟧", preview: "⟦ref:b⟧", records: "⟦ref:c⟧", trace: "⟦ref:d⟧" };
+    answering({ ...answer, source: "llm" });
+    const owner = { orgId: "org-a", userId: "u1", conversationId: "twin-memory" };
+    const known = { channelName: "eng", patterns: ["p"], inThread: false };
+    expect(await askTwinGate(owner, { content: "sealed", note: "signed" }, known)).toEqual(answer);
+    answering({ ...answer, failed: true });
+    expect(await askTwinGate(owner, { content: "sealed", note: "signed" }, known)).toEqual({ ...answer, failed: true });
+    expect([calls.at(-1)!.path, calls.at(-1)!.body]).toEqual(["/v1/twin-gate", { content: "sealed", note: "signed", ...known }]);
+    expect(mint).toHaveBeenCalledWith(expect.objectContaining({ ...owner, ops: ["encrypt", "decrypt"] }));
+  });
+});
+
 describe("runTools", () => {
   it("says which server was busy, and only when the data plane does", async () => {
     fakePlane();
@@ -769,6 +815,11 @@ describe("textTarget", () => {
     ["loop-judge", { orgId: "o1", commandId: "l1" }, "loop_command_definitions/l1/judge", { org: "o1", user: "org" }],
     ["draft", { orgId: "o1", requestId: "r1", requesterId: "u1" }, "agent_requests/r1", { org: "o1", user: "u1" }],
     ["request-note", { orgId: "o1", requestId: "r1" }, "agent_requests/r1/note", { org: "o1", user: "org" }],
+    ["agent-setting", { orgId: "o1", agentId: "a1", key: "trigger.t1" }, "agents/a1/setting/trigger.t1", { org: "o1", user: "agent", agent: "a1" }],
+    ["design-system", { orgId: "o1", designSystemId: "d1" }, "design_systems/d1/design", { org: "o1", user: "org" }],
+    ["design-tokens", { orgId: "o1", designSystemId: "d1" }, "design_systems/d1/tokens", { org: "o1", user: "org" }],
+    ["connector-note", { orgId: "o1", serverId: "s1" }, "custom_connectors/s1/note", { org: "o1", user: "org" }],
+    ["delegation-reason", { orgId: "o1", callerAgentId: "a1", calleeAgentId: "a2" }, "agent_delegation_grants/a1/a2/reason", { org: "o1", user: "org" }],
     ["schedule-task", { orgId: "o1", jobId: "j1", userId: "u1" }, "scheduled_jobs/j1/task", { org: "o1", user: "u1" }],
     ["schedule-context", { orgId: "o1", jobId: "j1", userId: "u1" }, "scheduled_jobs/j1/context", { org: "o1", user: "u1" }],
     ["schedule-label", { orgId: "o1", jobId: "j1", userId: "u1" }, "scheduled_jobs/j1/label", { org: "o1", user: "u1" }],
@@ -813,6 +864,56 @@ describe("texts client", () => {
     expect(calls).toEqual([expect.objectContaining({ path: "/v1/texts/copy", body: { from: "t_000000000000000000000009@3", to: target, reason: "clone" } })]);
     fakePlane(403);
     await expect(putText(actor, { target, source: { plain: "x", reason: "seed" } })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("sends a signed deletion as it was signed, and the texts it doesn't name on their own", async () => {
+    fakePlane();
+    onTexts = () => ({ deleted: 1 });
+    const [t1, t2, other] = ["1", "2", "3"].map((n) => `t_${n.repeat(24)}`) as [string, string, string];
+    const signed = (id: string) => ({ texts: [{ id, kind: "agent-setting", slot: "agents/a1/setting/designSystem", version: 2 }], deviceSignature: "d.s.g" });
+    await deleteTexts(actor, [t1, t2], signed(t1));
+    expect(calls.map((c) => [c.path, c.body])).toEqual([["/v1/texts/delete", signed(t1)], ["/v1/texts/delete", { ids: [t2] }]]);
+    calls.length = 0;
+    // One that names a text the save doesn't drop is left out.
+    await deleteTexts(actor, [t1], signed(other));
+    expect(calls.map((c) => c.body)).toEqual([{ ids: [t1] }]);
+  });
+});
+
+describe("a call to one of our own write tools", () => {
+  const owner = { orgId: "o1", userId: "u1", agentId: "ag-1", conversationId: "conv-1" };
+  const sealed = `sealed:r_${"a".repeat(24)}`;
+
+  it("is opened under a scope that only opens its conversation", async () => {
+    fakePlane();
+    const approved = { tool: "update-agent", params: { slug: "s", description: sealed }, deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper" };
+    expect(await openOwnToolCall(owner, approved)).toEqual({ slug: "s", description: "opened" });
+    expect(calls).toEqual([expect.objectContaining({ path: "/v1/own-tools/open", body: approved })]);
+    expect(mint).toHaveBeenLastCalledWith(expect.objectContaining({ ...owner, ops: ["decrypt"] }));
+  });
+
+  it("puts its prompt with what was signed, and the conversation its texts are from", async () => {
+    fakePlane();
+    onTexts = () => ({ id: "t_000000000000000000000001", version: 1, active: true, marker: "⟦text:t_000000000000000000000001⟧", versionMarker: "⟦text:t_000000000000000000000001@1⟧", facts: { chars: 3, tokens: 1, empty: false }, changed: true });
+    const target = textTarget("agent-prompt", { orgId: "o1", agentId: "ag-2" });
+    const approval = { params: { slug: "s", systemPrompt: sealed }, deviceSignature: "d.s.g", conversation: "conv-1", agent: "helper" };
+    const put = (madeIn?: typeof owner) => putText({ orgId: "o1", userId: "u1" }, { target, source: { plain: "opened", reason: "agent-tool-approved", approval: { ...approval, madeIn } } });
+    await put(owner);
+    await put();
+    expect(calls.map((c) => c.body)).toEqual([
+      { target, plain: "opened", reason: "agent-tool-approved", approval: { ...approval, conversationToken: "scope-u1-0-creds" } },
+      { target, plain: "opened", reason: "agent-tool-approved", approval },
+    ]);
+  });
+
+  it("puts a drafted prompt with the conversation it was written in", async () => {
+    fakePlane();
+    onTexts = () => ({ id: "t_000000000000000000000001", version: 1, active: true, marker: "⟦text:t_000000000000000000000001⟧", versionMarker: "⟦text:t_000000000000000000000001@1⟧", facts: { chars: 3, tokens: 1, empty: false }, changed: true });
+    const target = textTarget("draft", { orgId: "o1", requestId: "req-1", requesterId: "u1" } as never);
+    await putText({ orgId: "o1", userId: "u1" }, { target, source: { call: { tool: "create-agent", systemPrompt: sealed, owner } } });
+    await expect(putText({ orgId: "o1", userId: "u1" }, { target, source: { call: { tool: "create-agent", systemPrompt: sealed, owner: undefined } } })).rejects.toMatchObject({ status: 400 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toEqual({ target, call: { tool: "create-agent", systemPrompt: sealed, conversationToken: "scope-u1-0-creds" } });
   });
 });
 

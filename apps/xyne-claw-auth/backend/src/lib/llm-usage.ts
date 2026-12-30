@@ -4,6 +4,7 @@
  * provider's own counts; nothing here estimates.
  */
 
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { rawScope } from "../acl/raw-scope.js";
 import type { Request } from "express";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
@@ -761,7 +762,7 @@ export async function fetchUsageBreakdown(
     const row: BreakdownRow = {
       ...withTotal(rest),
       key: r.key,
-      label: groupBy === "pr" ? (prTitle || r.prUrl || r.key) : l?.label ?? fallbackLabel(groupBy, r.key),
+      label: groupBy === "pr" ? ((hasAnyMarker(prTitle) ? undefined : prTitle) || r.prUrl || r.key) : l?.label ?? fallbackLabel(groupBy, r.key),
       firstAt: firstAt.toISOString(),
       lastAt: lastAt.toISOString(),
     };

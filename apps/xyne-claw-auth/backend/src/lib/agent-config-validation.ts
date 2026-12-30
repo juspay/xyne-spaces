@@ -1,16 +1,114 @@
 /**
- * Validation for the model-related blocks of `Agent.config`:
+ * What `Agent.config` may hold. SETTINGS is the one list: a setting that isn't in it, at any depth,
+ * is refused by name. Its texts are markers by the time they get here (lib/agent-config-texts.ts);
+ * a json output format's schema and template and the proactivity texts stay readable.
+ * A new setting is added here first.
  *
- *   config.modelSettings — per-agent LLM overrides applied by the xyne-claw
- *     runtime (see xyne-claw/src/agent-model-settings.ts, which mirrors these
- *     clamps as a runtime backstop).
- *   config.outputFormat — structured JSON final answer: the schema becomes the
- *     input schema of the runtime's `submit-result` tool.
- *
- * The rest of `config` stays free-form (providerOrder, tools, skillTriggers, …
- * are validated where they're consumed); only these two keys are checked here
- * because a bad value breaks every run of the agent at the API-call layer.
+ * modelSettings, fastModeProfile and outputFormat also have their values checked, because a bad one
+ * breaks every run of the agent at the API-call layer (see xyne-claw/src/agent-model-settings.ts,
+ * which mirrors the clamps). An outputFormat's schema becomes the input schema of the runtime's
+ * `submit-result` tool.
  */
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+
+// The first Claw web keeps single values as strings.
+const FLAG = z.union([z.boolean(), z.enum(["true", "false"])]);
+const NUMBER = z.union([z.number(), z.string().regex(/^\d+(\.\d+)?$/)]);
+/** An id, a slug, a tool or model name. */
+const NAME = z.string().max(200);
+const NAMES = z.array(NAME).max(2000);
+/** A stored text's marker, or empty. */
+const TEXT = z.string();
+const ENTRY_ID = NAME.optional();
+/** Checked by its own function below. */
+const CHECKED = z.unknown();
+
+/** What happens when a run fails; also a person's own chain settings for an agent. */
+const CHAIN = z.strictObject({ onFailure: z.strictObject({ triggerAgent: NAME.nullish(), escalate: FLAG.optional() }).optional() });
+
+const SETTINGS = z.strictObject({
+  /** The state of the config (lib/agent-config.ts). */
+  revision: NAME,
+  // Tools
+  tools: z.strictObject({ subagents: NAMES, direct: NAMES, custom: NAMES, callableAgents: NAMES, gateway: NAMES, openPalette: NAME }).partial(),
+  toolPermissions: z.record(NAME, z.enum(["allow", "ask", "deny"])),
+  subagentSkills: z.record(NAME, NAMES),
+  skillTriggers: z.array(z.strictObject({ id: ENTRY_ID, toolName: NAME, skillSlug: NAME, when: z.enum(["before", "after"]), prompt: TEXT.optional() })),
+  maxDelegationsPerRun: NUMBER,
+  activeToolCap: NUMBER,
+  agentAuthoring: FLAG,
+  surfaceDefaults: FLAG,
+  // Behaviour
+  promptInjections: z.array(z.strictObject({ id: ENTRY_ID, label: TEXT.optional(), content: TEXT.optional(), enabled: FLAG.optional() })),
+  outputFormat: CHECKED,
+  planMode: FLAG,
+  planModePrompt: TEXT,
+  planTracking: z.union([FLAG, z.literal("always")]),
+  postTodos: FLAG,
+  verifyResponses: FLAG,
+  verifyResponseCriteria: TEXT,
+  citationReflection: FLAG,
+  autoToolCitations: FLAG,
+  suggestGoal: FLAG,
+  autoGoal: FLAG,
+  answerFromContext: FLAG,
+  dailyBriefMode: FLAG,
+  replyOptions: z.strictObject({ includeCitations: FLAG.optional() }),
+  optimizations: z.record(z.string().regex(/^[a-z0-9_]{1,64}$/), FLAG),
+  proactivity: z.strictObject({ enabled: z.boolean(), description: z.string(), generated: z.strictObject({ text: z.string(), sourceHash: NAME, generatedAt: NAME }).partial() }).partial(),
+  privacy: z.strictObject({ mode: z.enum(["everyone", "whitelist"]), whitelist: NAMES.optional() }),
+  chain: CHAIN,
+  designSystem: TEXT,
+  designSystemId: NAME,
+  // Models
+  modelSettings: CHECKED,
+  fastMode: FLAG,
+  fastModeProfile: CHECKED,
+  provider: NAME,
+  providerOrder: NAMES,
+  providerAlwaysOn: FLAG,
+  providerFallbackToSpaces: FLAG,
+  automationProvider: NAME,
+  subagentProviderMode: NAME,
+  localHarnessModels: z.record(NAME, NAME),
+  // Memory
+  memoryEnabled: FLAG,
+  memorySharedAllowed: FLAG,
+  memoryApprovalStrategy: z.enum(["HUMAN_ONLY", "EVALS_ONLY", "EVALS_THEN_HUMAN"]),
+  memoryAutoApprove: FLAG,
+  memoryAutoApproveMinConfidence: NUMBER,
+  memoryRetention: z.enum(["on", "off"]),
+  // Sandbox and repositories
+  sandboxRepo: NAME,
+  sbxGitRepos: NAMES,
+  forceReadOnlySandbox: FLAG,
+  allowWriteInReadOnlyJob: FLAG,
+  hideLivePreview: FLAG,
+  repoUrl: z.string().max(500),
+  product_id: NAME,
+  repository_id: NAME,
+  RESEARCH_AGENT_PRODUCT_ID: NAME,
+  RESEARCH_AGENT_REPOSITORY_ID: NAME,
+}).partial();
+
+/** `config` as a changed one: with a new revision. */
+export const withRevision = <T extends object>(config: T): T & { revision: string } => ({ ...config, revision: randomBytes(12).toString("hex") });
+
+/** The settings an agent's config can hold. */
+export const AGENT_CONFIG_SETTINGS: readonly string[] = Object.keys(SETTINGS.shape);
+
+/** The first problem `schema` has with `value`, by the setting's name. */
+function checkSettings(schema: z.ZodType, value: unknown, prefix: string[] = []): ConfigValidationResult {
+  const issue = schema.safeParse(value).error?.issues[0];
+  if (!issue) return { ok: true };
+  const path = [...prefix, ...issue.path];
+  if (issue.code === "unrecognized_keys") return fail(`${[...path, issue.keys[0]].join(".").slice(0, 200)} is not a recognized setting`);
+  return fail(`${path.join(".").slice(0, 200) || "config"} has a value that can't be saved`);
+}
+
+/** A person's own chain settings for an agent; null clears them. */
+export const validateChainConfig = (chain: unknown): ConfigValidationResult => checkSettings(CHAIN.nullable(), chain, ["chain"]);
 
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"] as const;
 // Provider fast mode (Anthropic `speed: "fast"`). Mirrors xyne-claw/src/model-speed.ts.
@@ -90,6 +188,12 @@ function validateOutputFormat(raw: unknown): ConfigValidationResult {
   if (raw === undefined || raw === null) return { ok: true };
   if (!isPlainObject(raw)) return fail("outputFormat must be an object");
 
+  for (const key of Object.keys(raw)) {
+    if (!["type", "template", "requireToolsBeforeSubmit"].includes(key) && !(key === "schema" && raw["type"] === "json")) {
+      return fail(`outputFormat.${key} is not a recognized setting`);
+    }
+  }
+
   const type = raw["type"];
   if (type !== "json" && type !== "markdown") return fail('outputFormat.type must be "json" or "markdown"');
 
@@ -113,10 +217,7 @@ function validateOutputFormat(raw: unknown): ConfigValidationResult {
     if (req.length > 50) return fail("outputFormat.requireToolsBeforeSubmit has too many entries (max 50)");
   }
 
-  if (type === "markdown") {
-    // No schema for markdown; a stray schema is harmless but flag obvious misuse.
-    return { ok: true };
-  }
+  if (type === "markdown") return { ok: true };
 
   // type "json" — schema required.
   const schema = raw["schema"];
@@ -146,7 +247,6 @@ function validateOutputFormat(raw: unknown): ConfigValidationResult {
   return { ok: true };
 }
 
-/** Validate the model-related keys of an agent `config` payload. */
 // Mirrors KNOWN_PROVIDERS in agent-provider-config.ts (kept local so this
 // module stays dependency-free).
 const PROFILE_PROVIDERS = new Set(["codex", "claude", "copilot", "openrouter", "litellm", "spaces"]);
@@ -191,8 +291,11 @@ function validateFastModeProfile(raw: unknown): ConfigValidationResult {
   return { ok: true };
 }
 
-export function validateAgentModelConfig(config: Record<string, unknown> | undefined): ConfigValidationResult {
+/** Validate an agent's whole `config`. An empty (null) setting counts as absent. */
+export function validateAgentConfig(config: Record<string, unknown> | undefined): ConfigValidationResult {
   if (!config) return { ok: true };
+  const known = checkSettings(SETTINGS, Object.fromEntries(Object.entries(config).filter(([, value]) => value !== null)));
+  if (!known.ok) return known;
   const ms = validateModelSettings(config["modelSettings"]);
   if (!ms.ok) return ms;
   const fp = validateFastModeProfile(config["fastModeProfile"]);

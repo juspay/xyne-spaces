@@ -1,3 +1,5 @@
+import { hasAnyMarker, textInput } from "../../lib/transit";
+import { SealedText } from "./DevicesCard";
 import { useEffect, useMemo, useState } from "react";
 import {
   FloppyDiskIcon,
@@ -107,9 +109,11 @@ export function DesignSystemSheet({
     };
   }, [agentSlug, open]);
 
-  const charCount = value.length;
+  const charCount = hasAnyMarker(value) ? 0 : value.length;
   const tooLong = charCount > MAX_DESIGN_SYSTEM_CHARS;
-  const canSave = !loading && !saving && !readOnly && !tooLong && agent !== null;
+  // One this browser couldn't open stays as it is.
+  const sealed = hasAnyMarker(value);
+  const canSave = !loading && !saving && !readOnly && !sealed && !tooLong && agent !== null;
   const countLabel = useMemo(
     () => `${charCount.toLocaleString()} / ${MAX_DESIGN_SYSTEM_CHARS.toLocaleString()}`,
     [charCount],
@@ -129,7 +133,7 @@ export function DesignSystemSheet({
     setSaved(false);
     try {
       const trimmed = value.trim();
-      const updated = await updateAgentDesignSystem(agent.slug, trimmed || null);
+      const updated = await updateAgentDesignSystem(agent, trimmed || null);
       setAgent(updated);
       setValue(designSystemFromAgent(updated));
       setSaved(true);
@@ -182,7 +186,7 @@ export function DesignSystemSheet({
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
-              disabled={readOnly || loading || saving}
+              disabled={readOnly || sealed || loading || saving}
               onClick={insertTemplate}
               className="inline-flex h-8 items-center gap-1.5 rounded-md border border-xyne-border-subtle px-2.5 text-[12px] font-medium text-xyne-fg-secondary hover:border-xyne-border-strong hover:text-xyne-fg-primary disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -192,13 +196,13 @@ export function DesignSystemSheet({
               {countLabel}
             </span>
           </div>
+          <SealedText value={value} />
           <textarea
-            value={loading ? "Loading design system..." : value}
+            {...textInput(loading ? "Loading design system..." : value, readOnly || loading)}
             onChange={(event) => {
               setValue(event.target.value);
               setSaved(false);
             }}
-            readOnly={readOnly || loading}
             spellCheck
             className="min-h-0 flex-1 resize-none rounded-md border border-xyne-border-subtle bg-xyne-surface-subtle p-3 font-mono text-[12px] leading-5 text-xyne-fg-primary outline-none focus:border-xyne-brand focus:ring-2 focus:ring-xyne-brand/15 disabled:opacity-60"
             placeholder="# Design System&#10;&#10;Define palette, typography, spacing, component rules, and voice."

@@ -63,9 +63,16 @@ function collect(value: unknown, start: string, re: RegExp): string[] {
   return [...keys];
 }
 
-/** `value` with each marker whose inside is in `texts` replaced by its text; other markers stay as they are. */
-function fill<T>(value: T, start: string, re: RegExp, texts: ReadonlyMap<string, string>): T {
-  return mapStrings(value, (s) => (s.includes(start) ? s.replace(re, (m) => texts.get(m.slice(start.length, -1)) ?? m) : s)) as T;
+/** `value` with each marker whose inside is in `texts` replaced by its text, written as `into` says for the string it is in; other markers stay as they are. */
+function fill<T>(value: T, start: string, re: RegExp, texts: ReadonlyMap<string, string>, into: (s: string) => (text: string) => string = () => (text) => text): T {
+  return mapStrings(value, (s) => {
+    if (!s.includes(start)) return s;
+    const written = into(s);
+    return s.replace(re, (m) => {
+      const text = texts.get(m.slice(start.length, -1));
+      return text === undefined ? m : written(text);
+    });
+  }) as T;
 }
 
 /** The distinct marker keys (`t_…` or `t_…@n`) in every string inside `value`, in first-seen order. */
@@ -83,6 +90,22 @@ const REF_WHOLE_RE = new RegExp(`^${REF_PATTERN}$`);
 const REF_ID_RE = new RegExp(`^${REF_ID}$`);
 const ANY_MARKER_RE = new RegExp(`${REF_PATTERN}|${TEXT_PATTERN}`, "g");
 
+/**
+ * The conversation id a person's Digital Twin rows are sealed under (proposed memories, pipeline
+ * events). No chat has it: the owner opens them with POST /digital-twin/twin-memory/open.
+ */
+export const TWIN_TEXTS_CONVERSATION = "twin-memory";
+
+/** A finished run's answer that can't be opened any more. The run isn't started again. */
+export const ANSWER_NOT_KEPT =
+  "I finished this, but my answer was lost before I could send it. What I did is done, so please ask me for the result instead of sending the request again.";
+
+/** How a run ends whose answer can't be sealed, as its error and as what the person reads. The run isn't started again. */
+export const ANSWER_NOT_SEALED = "I finished this, but my answer could not be sent. I won't run it again, so nothing is done twice.";
+
+/** The answer of a run that only delivered files, when its own words can't be sealed. */
+export const FILES_ONLY_ANSWER = "Here you go.";
+
 export const isRefId = (v: unknown): v is string => typeof v === "string" && REF_ID_RE.test(v);
 
 /** The id when `v` is exactly one reference marker (no whitespace around it), else undefined. */
@@ -91,8 +114,26 @@ export const refIdOf = (v: unknown): string | undefined => (typeof v === "string
 /** The distinct reference ids in every string inside `value`, in first-seen order. */
 export const collectRefMarkers = (value: unknown): string[] => collect(value, REF_MARKER_START, REF_MARKER_RE);
 
-/** `value` with each marker whose id is in `texts` replaced by its text; other markers stay as they are. */
-export const fillRefMarkers = <T>(value: T, texts: ReadonlyMap<string, string>): T => fill(value, REF_MARKER_START, REF_MARKER_RE, texts);
+/** True when `s` is a JSON object or array as text. */
+function isJsonText(s: string): boolean {
+  if (!/^\s*[{[]/.test(s)) return false;
+  try {
+    JSON.parse(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `text` as it stands inside a JSON string: quotes, backslashes and line breaks escaped. */
+const inJson = (text: string): string => JSON.stringify(text).slice(1, -1);
+
+/**
+ * `value` with each marker whose id is in `texts` replaced by its text; other markers stay as they
+ * are. A string that is JSON (an answer in an agent's output format) stays that JSON, its strings filled.
+ */
+export const fillRefMarkers = <T>(value: T, texts: ReadonlyMap<string, string>): T =>
+  fill(value, REF_MARKER_START, REF_MARKER_RE, texts, (s) => (isJsonText(s) ? inJson : (text) => text));
 
 /** True when a string inside `value` holds the start of a marker of either kind. */
 export function hasAnyMarker(value: unknown): boolean {
@@ -100,6 +141,54 @@ export function hasAnyMarker(value: unknown): boolean {
   eachString(value, (s) => void (found ||= s.includes(REF_MARKER_START) || s.includes(TEXT_MARKER_START)));
   return found;
 }
+
+const SEALED_TEXT_START = "sealed:";
+const SEALED_TEXT_RE = new RegExp(`${SEALED_TEXT_START}(${REF_ID})`, "g");
+const SEALED_TEXT_WHOLE_RE = new RegExp(`^${SEALED_TEXT_START}${REF_ID}$`);
+/** What stands on an approval card for a text this screen can't open. */
+export const SEALED_TEXT_NOTE = "(open Claw on the web to read this)";
+
+/** A reference as an approval card carries it (tools/own-write-tools.ts): no marker, so nothing on the way fills or refuses it. */
+export const sealedText = (id: string): string => `${SEALED_TEXT_START}${id}`;
+export const isSealedText = (v: unknown): v is string => typeof v === "string" && SEALED_TEXT_WHOLE_RE.test(v);
+/** `value` with each card text as the reference marker it stands for. */
+export const sealedTextMarkers = <T>(value: T): T => mapStrings(value, (s) => s.replace(SEALED_TEXT_RE, "⟦ref:$1⟧")) as T;
+export function hasSealedText(value: unknown): boolean {
+  let found = false;
+  eachString(value, (s) => void (found ||= s.search(SEALED_TEXT_RE) >= 0));
+  return found;
+}
+const FENCE_OR_SEALED_RE = new RegExp(`^(\`{3,})(\\w*)\\n([\\s\\S]*?)\\n\\1$|${SEALED_TEXT_RE.source}`, "gm");
+
+/**
+ * `value` with its card texts as `open` reads them (their markers, in the same order; a marker it
+ * can't open comes back as it was, and stays sealed here). `show` writes each text for display.
+ * A code block that holds one gets a fence none of its text can close.
+ */
+export async function openSealedTexts<T>(value: T, open: (markers: string[]) => Promise<string[]>, show = (text: string): string => text): Promise<T> {
+  const ids = new Set<string>();
+  eachString(value, (s) => { for (const m of s.matchAll(SEALED_TEXT_RE)) ids.add(m[1]!); });
+  const markers = [...ids].map((id) => `⟦ref:${id}⟧`);
+  if (markers.length === 0) return value;
+  const opened = await open(markers);
+  const texts = new Map([...ids].flatMap((id, i) => (opened[i] === undefined || opened[i] === markers[i] ? [] : [[sealedText(id), opened[i]] as const])));
+  const filled = (s: string): string => s.replace(SEALED_TEXT_RE, (whole) => (texts.has(whole) ? show(texts.get(whole)!) : whole));
+  return mapStrings(value, (s) =>
+    s.replace(FENCE_OR_SEALED_RE, (whole, _fence: string | undefined, lang: string | undefined, inner: string | undefined) => {
+      if (inner === undefined) return filled(whole);
+      if (inner.search(SEALED_TEXT_RE) < 0) return whole;
+      const text = filled(inner);
+      const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((run) => run.length + 1)));
+      return `${fence}${lang}\n${text}\n${fence}`;
+    }),
+  ) as T;
+}
+
+/** `value` with `note` for each card text. */
+export const withoutSealedTexts = <T>(value: T, note = SEALED_TEXT_NOTE): T => mapStrings(value, (s) => s.replace(SEALED_TEXT_RE, note)) as T;
+
+/** An input's props for a text: one that couldn't be opened stays empty and read-only, while the page keeps its marker. */
+export const textInput = (text: string, readOnly = false): { value: string; readOnly: boolean } => (hasAnyMarker(text) ? { value: "", readOnly: true } : { value: text, readOnly });
 
 /** `text.slice(start, end)`, except a marker (either kind) the cut would split is left out whole. */
 export function sliceOutsideMarkers(text: string, start: number, end: number = text.length): string {
@@ -118,6 +207,15 @@ export function sliceOutsideMarkers(text: string, start: number, end: number = t
 /** True when `text` holds only markers (either kind) and whitespace, or nothing: no stored text of its own. */
 export function isRefsOnly(text: string): boolean {
   return text.replace(ANY_MARKER_RE, "").trim() === "";
+}
+
+/** True for a stored answer: only markers, or a JSON object or list whose every text is only markers (an agent's output format keeps keys, numbers and yes/no values). */
+export function isSealedAnswer(text: string): boolean {
+  if (isRefsOnly(text)) return true;
+  if (!isJsonText(text)) return false;
+  let sealed = true;
+  eachString(JSON.parse(text), (s) => void (sealed &&= isRefsOnly(s)));
+  return sealed;
 }
 
 /**

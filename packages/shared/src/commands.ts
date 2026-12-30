@@ -111,7 +111,7 @@ export const COMMAND_REGISTRY: readonly CommandDef[] = [
   {
     name: "explainer",
     label: "Explainer",
-    help: "Narrated explainer video",
+    help: "Explainer video",
     argsHint: "<topic>",
     section: "producing",
     kind: "task-prefix",

@@ -33,7 +33,7 @@
  */
 import { z } from "zod";
 import { canonicalJson } from "../src/mcp/canonical-json";
-import { isTextMarker } from "../src/text-refs";
+import { hasAnyMarker, isTextMarker } from "../src/text-refs";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
 import { promptForCode } from "./code-dialog";
 import { aesSeal, sealingKey } from "./sealed-box";
@@ -1082,6 +1082,39 @@ export type KeyShare = { from: string; fromAgent?: string; to: string };
 /** claw-auth's answer to a share that copies a key: the shared key it made, and what to approve. */
 export type ShareStep = { needsApproval: true; sharedId: string; share: KeyShare };
 
+// ── One small model task: sealed here, answered to this browser (plane/asks.rs) ──
+
+/** The tasks the data plane has instructions for; what a person sends is only the task's fields. */
+export type AskTask = "write-prompt" | "output-format" | "suggest-tools" | "check";
+
+/** Who asks, as claw-auth's GET /ask/intake names them, with the intake key. */
+export const AskIntake = z.object({ keyId: z.string().min(1), publicKey: z.string().min(1), org: z.string().min(1), user: z.string().min(1) });
+export type AskIntake = z.infer<typeof AskIntake>;
+
+/** HKDF info, and the start of the AAD, for an ask's input (src/plane/asks.rs). */
+const ASK_INFO = "claw-ask/v1";
+
+/** What an ask's box is bound to: which intake key, the task and who asks. A compact JSON array (asks.rs). */
+export function askAad(intake: AskIntake, task: AskTask): string {
+  return JSON.stringify([ASK_INFO, intake.keyId, task, intake.org, intake.user]);
+}
+
+/** The box /v1/ask opens, the task's fields as JSON, and the SHA-256 hex of its bytes, which names the ask. */
+export async function sealAsk(intake: AskIntake, task: AskTask, input: Record<string, unknown>): Promise<{ box: IntakeBox; hash: string }> {
+  const { epk, key } = await sealingKey(unb64url(intake.publicKey), ASK_INFO);
+  const sealed = await aesSeal(key, askAad(intake, task), enc.encode(JSON.stringify(input)));
+  return { box: { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) }, hash: await sha256HexBytes(sealed) };
+}
+
+/**
+ * Asking once (op "ask"): `input` is sealAsk's `hash`, `intakeKey` the intake public key it was
+ * sealed to, as claw-auth relayed it (the data plane takes only its own), and `transitKey` the
+ * `x-claw-transit-key` value the answer is sealed to.
+ */
+export async function askSignature(a: { task: AskTask; org: string; input: string; intakeKey: string; transitKey: string }): Promise<string> {
+  return deviceSignature({ op: "ask", task: a.task, org: a.org, input: a.input, intakeKey: a.intakeKey, transitKey: a.transitKey });
+}
+
 // ── Agent texts: prompts, skills, instructions (plane/texts.rs) ───────────────
 // Typed here, sealed to the data plane's intake key under its own HKDF info and AAD (so a text box
 // never opens as a credential box), and the box signed by this device (op "text"); claw-auth relays it.
@@ -1113,6 +1146,55 @@ export async function sealText(intake: TextIntake, text: string): Promise<{ keyI
   return { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) };
 }
 
+/**
+ * The slot of a text whose row the page knows (textTarget in claw-auth, texts.rs). A page that edits a
+ * row it shows gives the slot itself, so the text goes to that row and no other.
+ */
+export const textSlot = {
+  agentPrompt: (agentId: string) => `agents/${agentId}/prompt`,
+  agentSetting: (agentId: string, key: string) => `agents/${agentId}/setting/${key}`,
+  subagentPrompt: (id: string) => `subagent_definitions/${id}/prompt`,
+  subagentSamples: (id: string) => `subagent_definitions/${id}/samples`,
+  skillBody: (skillId: string) => `skills/${skillId}/body`,
+  skillFile: async (skillId: string, path: string) => `skills/${skillId}/files/${(await sha256Hex(storedPath(path))).slice(0, 32)}`,
+  sharedMemoryFile: (agentSlug: string, name: string) => `agent_memory_files/${agentSlug}/-/${name}`,
+  project: (projectId: string) => `chat_projects/${projectId}`,
+  loop: (commandId: string, part: "instruction" | "judge") => `loop_command_definitions/${commandId}/${part}`,
+  scheduledJob: (jobId: string, part: "task" | "context" | "label") => `scheduled_jobs/${jobId}/${part}`,
+  requestNote: (requestId: string) => `agent_requests/${requestId}/note`,
+  connectorNote: (serverId: string) => `custom_connectors/${serverId}/note`,
+  delegationReason: (callerAgentId: string, calleeAgentId: string) => `agent_delegation_grants/${callerAgentId}/${calleeAgentId}/reason`,
+};
+
+/** The longest text the data plane keeps, in UTF-16 units (its MAX_UNITS): by kind, or by an agent setting's key. */
+const MAX_CHARS: Record<string, number> = {
+  "delegation-reason": 1_000,
+  "design-system": 32_000,
+  "design-tokens": 64_000,
+  designSystem: 32_000,
+  "outputFormat.template": 16_384,
+};
+
+/** Refuse `text` for `kind` (an agent's setting: its `key`) before anything is sealed: too long, or words beside a marker this browser couldn't open. */
+export function assertSealable(kind: string, text: unknown, key?: string): void {
+  if (isTextMarker(text) || typeof text !== "string") return;
+  if (hasAnyMarker(text)) throw new Error("This browser can't open one of these texts, so it can't change it. Approve this browser first, then reload the page.");
+  const max = MAX_CHARS[key ?? kind];
+  if (max && text.length > max) throw new Error(`This text is too long: ${text.length.toLocaleString("en-US")} characters, at most ${max.toLocaleString("en-US")}.`);
+}
+
+export const CONFIG_CHANGED = "These settings changed since you opened them. Reload the page and try again.";
+
+/**
+ * claw-auth's intake, once it is for the text asked for: `kind`, in `slot` when the browser knows it, aimed at
+ * `newRow` on a create. `base`: the version the page loaded, null for none; the text is refused when another one is active.
+ */
+export function intakeFor(intake: TextIntake, kind: string, slot?: string, newRow?: NewTextRow, base?: number | null): TextIntake {
+  if (intake.kind !== kind || (slot && intake.slot !== slot)) throw new Error("Claw answered for another text. Reload the page and try again.");
+  if (base !== undefined && (intake.base ?? null) !== base) throw new Error(CONFIG_CHANGED);
+  return newRow ? aimAtRow(intake, newRow) : intake;
+}
+
 /** The row a create call makes: its first text's intake (`create: true`) names the id the create sends. */
 export type NewTextRow = { id?: string };
 
@@ -1133,8 +1215,11 @@ export function aimAtRow(intake: TextIntake, row: NewTextRow): TextIntake {
   return { ...intake, rowId: to, slot: aim(intake.slot), owner: { ...intake.owner, ...(intake.owner.agent ? { agent: aim(intake.owner.agent) } : {}) } };
 }
 
+/** A payload's text fields: each one's kind and target, and its slot where the page knows the row. */
+export type TextFields<P> = Partial<Record<keyof P, [kind: string, target: Record<string, unknown>, slot?: string | undefined]>>;
+
 /** Kinds whose routes keep a field that sends back the marker the row holds; other routes keep a field left out. */
-const MARKER_SENT_BACK = new Set(["subagent-prompt", "subagent-samples", "skill-file", "loop-instruction", "loop-judge"]);
+const MARKER_SENT_BACK = new Set(["agent-setting", "subagent-prompt", "subagent-samples", "skill-file", "loop-instruction", "loop-judge"]);
 
 /**
  * `payload` with each named text field sealed by `seal` for its kind and target, one at a time (a
@@ -1143,15 +1228,17 @@ const MARKER_SENT_BACK = new Set(["subagent-prompt", "subagent-samples", "skill-
  */
 export async function withSealedTexts<P extends object>(
   payload: P,
-  fields: Partial<Record<keyof P, [kind: string, target: Record<string, unknown>]>>,
-  seal: (kind: string, target: Record<string, unknown>, text: string) => Promise<unknown>,
+  fields: TextFields<P>,
+  seal: (kind: string, target: Record<string, unknown>, text: string, slot: string | undefined) => Promise<unknown>,
 ): Promise<P> {
   const out = { ...payload } as Record<string, unknown>;
-  for (const [field, [kind, target]] of Object.entries(fields) as Array<[string, [string, Record<string, unknown>]]>) {
+  const named = Object.entries(fields) as Array<[string, [string, Record<string, unknown>, (string | undefined)?]]>;
+  for (const [field, [kind, target]] of named) assertSealable(kind, out[field], target["settingKey"] as string | undefined);
+  for (const [field, [kind, target, slot]] of named) {
     const text = out[field];
     if (isTextMarker(text)) {
       if (!MARKER_SENT_BACK.has(kind)) delete out[field];
-    } else if (typeof text === "string" && text) out[field] = await seal(kind, target, text);
+    } else if (typeof text === "string" && text) out[field] = await seal(kind, target, text, slot);
   }
   return out as unknown as P;
 }
@@ -1188,9 +1275,9 @@ export async function textOpenSignature(org: string | undefined, transitKey: str
   return deviceSignature({ op: "text-open", ...forOrg(org), transitKey, texts: await sha256Hex(ids.join("\n")) });
 }
 
-/** Making a saved or proposed version active (a rollback, an approved proposal), or rejecting a proposal. */
-export async function textActivateSignature(org: string | undefined, id: string, version: number, action: "activate" | "reject"): Promise<string> {
-  return deviceSignature({ op: "text-activate", ...forOrg(org), id, version, action });
+/** Making a saved or proposed version of `text` active (a rollback, an approved proposal), or rejecting a proposal. */
+export async function textActivateSignature(org: string | undefined, text: { id: string; kind: string; slot: string }, version: number, action: "activate" | "reject"): Promise<string> {
+  return deviceSignature({ op: "text-activate", ...forOrg(org), id: text.id, kind: text.kind, slot: text.slot, version, action });
 }
 
 /** Copying text `from` (`t_…` or `t_…@n`) into the text of slot `toSlot`. */
@@ -1201,15 +1288,31 @@ export async function textCopySignature(org: string | undefined, from: string, t
 /** A skill file's path as claw-auth stores it (normalizeSkillRelativePath). */
 const storedPath = (path: string) => path.trim().replace(/\\/g, "/").split("/").filter((s) => s && s !== ".").join("/");
 
-/** The texts of the files of a skill (as its file list names them) that an upload of `files` removes. */
-export function removedFileTexts(current: ReadonlyArray<{ relativePath: string; textId?: string | undefined }>, files: ReadonlyArray<{ relativePath: string }>): string[] {
+/** A stored text as its editor sees it: what it is, and the active version when they know it. */
+export type NamedText = { id: string; kind: string; slot: string; version?: number };
+/** The texts a save deletes, with its editor's signature over exactly these. */
+export type SignedTextDelete = { texts: NamedText[]; deviceSignature: string };
+
+/** The texts of the files of skill `skillId`, as the list `current` names them, that an upload of `files` removes. */
+export async function removedFileTexts(
+  skillId: string,
+  current: ReadonlyArray<{ relativePath: string; textId?: string | undefined; skillId?: string | undefined }>,
+  files: ReadonlyArray<{ relativePath: string }>,
+): Promise<NamedText[]> {
   const kept = new Set(files.map((f) => storedPath(f.relativePath)));
-  return current.flatMap((f) => (f.textId && !kept.has(f.relativePath) ? [f.textId] : []));
+  const out: NamedText[] = [];
+  for (const { relativePath, textId, skillId: of } of current) {
+    if (!textId) continue;
+    if (of !== skillId) throw new Error("Claw answered for another skill's files. Reload the page and try again.");
+    if (!kept.has(storedPath(relativePath))) out.push({ id: textId, kind: "skill-file", slot: await textSlot.skillFile(skillId, relativePath) });
+  }
+  return out;
 }
 
-/** Deleting texts `ids` with every version, whatever their order. */
-export async function textDeleteSignature(org: string | undefined, ids: readonly string[]): Promise<string> {
-  return deviceSignature({ op: "text-delete", ...forOrg(org), texts: await sha256Hex([...ids].sort().join("\n")) });
+/** Deleting `texts` with every version: only as the kind, slot and version named here (texts.rs, Doomed). */
+export async function signedTextDelete(org: string | undefined, texts: NamedText[]): Promise<SignedTextDelete> {
+  const lines = texts.map((t) => `${t.id}|${t.kind}|${t.slot}|${t.version ?? ""}`).sort();
+  return { texts, deviceSignature: await deviceSignature({ op: "text-delete", ...forOrg(org), texts: await sha256Hex(lines.join("\n")) }) };
 }
 
 /** Approving anchored edits on version `base` of text `id`: the signature names the edits' canonical SHA-256. */

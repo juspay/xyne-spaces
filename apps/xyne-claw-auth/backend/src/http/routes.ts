@@ -29,6 +29,7 @@ import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
 import { skillsInternalRouter, skillsRouter } from "../routes/skills.js";
 import { textsRouter } from "../routes/texts.js";
+import { askRouter } from "../routes/ask.js";
 import { knowledgeBaseRouter } from "../routes/knowledge-base.js";
 import subagentsRouter from "../routes/subagents.js";
 import loopCommandsRouter from "../routes/loop-commands.js";
@@ -46,7 +47,6 @@ import { organizationsRouter } from "../routes/organizations.js";
 // TEMPORARY — delete after backfill of agents.signingSecret is complete.
 // TEMPORARY — delete this import + its mount + the file once XYNE-66817's
 // backfill has run everywhere and `agent.config.designSystem` is dropped.
-import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-design-systems.js";
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
 import { deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
@@ -73,7 +73,6 @@ import { dailyBriefRouter } from "../routes/daily-brief.js";
 // Disabled: the Gmail inbox is off (see the mounts below).
 // import { proactiveInboxRouter, gmailPushRouter } from "../routes/proactive-inbox.js";
 import { pendingQuestionsRouter } from "../routes/pending-questions.js";
-import { ttsRouter } from "../routes/tts.js";
 import { settingsRouter } from "../routes/settings.js";
 import { localHarnessBridgeRouter, localHarnessRouter } from "../routes/local-harness.js";
 import { runsInternalRouter, runsRouter } from "../routes/runs.js";
@@ -169,6 +168,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, skillsRouter);
   app.use(`${BASE}/texts`, requireAuth, textsRouter); // stored texts: intake, open, versions (routes/texts.ts)
+  app.use(`${BASE}/ask`, requireAuth, askRouter); // small model tasks, sealed between the browser and the data plane (routes/ask.ts)
   app.use(`${BASE}/knowledge-base`, requireAuth, knowledgeBaseRouter);
   app.use(`${BASE}/subagents`, requireAuth, subagentsRouter);
   app.use(`${BASE}/loop-commands`, requireAuth, loopCommandsRouter);
@@ -182,7 +182,6 @@ function mountCoreApi(app: Express): void {
   // app.use(`${BASE}/admin/xyne-colleague`, requireAuth, requireOrgAdmin, adminXyneColleagueRouter);
   app.use(`${BASE}/admin`, requireAuth, adminRouter);
   extension?.mount(app, { base: BASE, requireAuth });
-  app.use(`${BASE}/admin`, requireAuth, adminBackfillDesignSystemsRouter);
   app.use(`${BASE}/dashboard`, requireAuth, dashboardRouter);
   app.use(`${BASE}/agent-chat`, requireAuth, agentChatRouter);
   app.use(`${BASE}/devices`, requireAuth, devicesRouter);
@@ -219,7 +218,6 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/spaces-sync`, requireSpacesService, spacesSyncRouter);
   // Off: Spaces thread mentions only (2026-11-12).
   // app.use(`${BASE}/internal/experiments`, requireRuntime, experimentsInternalRouter);
-  app.use(`${BASE}/internal/tts`, requireAnyService, ttsRouter);
   app.use(`${BASE}/internal/sandbox-repos`, requireAgentRun, sandboxReposInternalRouter); // the sandbox profiles of a run's org and workspace (the run's token)
   app.use(`${BASE}/internal/sandbox-profiles`, requireSpacesService, sandboxProfilesInternalRouter); // Spaces → sandbox profile editor
   app.use(`${BASE}/internal/connectors`, requireAgentRun, connectorsInternalRouter); // connector availability for a run's user and agent (the run's token)

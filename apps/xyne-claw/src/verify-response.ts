@@ -27,7 +27,7 @@
  * The main model is always accessible since the agent itself uses it.
  */
 import { LITELLM } from "./config.js";
-import { chatCompletionsEndpoint } from "./data-plane.js";
+import { chatCompletionsEndpoint, sealArgsFor } from "./data-plane.js";
 import { sliceOutsideMarkers } from "./markers.js";
 
 import { createLogger } from "./logger.js";
@@ -48,6 +48,7 @@ const EVIDENCE_MAX_CHARS = Number(process.env["RESPONSE_VERIFY_EVIDENCE_CHARS"] 
 const PER_RESULT_MAX_CHARS = 2_000;
 const DRAFT_MAX_CHARS = 8_000;
 
+/** In a run each of these is a reference the data plane sealed from the verdict (sealVerdictText). */
 export interface ResponseClaimError {
   /** The specific claim in the draft that failed (quote/paraphrase). */
   claim: string;
@@ -217,6 +218,17 @@ const VERDICT_TOOL = {
   },
 };
 
+/**
+ * Have the data plane seal the verdict's quotes and explanations in this run: claw reads `ok` and
+ * counts the errors, and the agent's next model call fills them into the rejection.
+ */
+export function sealVerdictText(): void {
+  const { parameters, name } = VERDICT_TOOL.function;
+  const { errors } = parameters.properties;
+  // `errors` itself too, for a model that writes it as one text.
+  sealArgsFor(name, { ...parameters, properties: { errors: { ...errors, type: ["array", "string"] } } });
+}
+
 export interface VerifyResponseDeps {
   ask?: PrecheckAsk;
   llm?: (input: VerifyResponseInput) => Promise<ResponseVerdict | null>;
@@ -293,8 +305,7 @@ async function llmVerify(input: VerifyResponseInput): Promise<ResponseVerdict | 
     });
 
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      log.warn(`[verify-response] LiteLLM ${res.status}: ${body.slice(0, 200)} — verifier unavailable`);
+      log.warn(`[verify-response] LiteLLM ${res.status} — verifier unavailable`);
       return null;
     }
 
@@ -310,7 +321,7 @@ async function llmVerify(input: VerifyResponseInput): Promise<ResponseVerdict | 
 
     return parseVerdict(raw);
   } catch (err) {
-    log.warn(`[verify-response] call failed: ${err instanceof Error ? err.message : String(err)} — verifier unavailable`);
+    log.warn(`[verify-response] call failed: ${err instanceof Error ? err.name : "error"} — verifier unavailable`);
     return null;
   }
 }

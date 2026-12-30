@@ -14,7 +14,7 @@ vi.hoisted(async () => {
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("./reveal-answer.js", () => ({
   storedAnswer: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, stored: true })),
-  revealForDelivery: vi.fn(async (_sid: unknown, body: Record<string, unknown>) => ({ ...body, revealed: true })),
+  deliveredPost: vi.fn(async (body: Record<string, unknown>) => ({ ...body, revealed: true })),
 }));
 vi.mock("./desk-canvas-callback.js", () => ({ handleDeskCanvasCallback: vi.fn(async () => ({ success: true, persisted: true })) }));
 
@@ -85,7 +85,7 @@ import { CONFIG } from "../config.js";
 import { mintSessionToken } from "./session-tokens.js";
 import { internalServiceHeaders, postRunCallback, serviceForUrl } from "./internal-service-auth.js";
 import { handleDeskCanvasCallback } from "./desk-canvas-callback.js";
-import { revealForDelivery } from "./reveal-answer.js";
+import { deliveredPost } from "./reveal-answer.js";
 import {
   agentChatCallback,
   agentConversationProgress,
@@ -187,7 +187,7 @@ describe("the route's checks, for the run", () => {
   });
 
   it("answers 503 and delivers nothing when the data plane can't reveal the answer", async () => {
-    vi.mocked(revealForDelivery).mockRejectedValueOnce(new Error("data plane down"));
+    vi.mocked(deliveredPost).mockRejectedValueOnce(new Error("data plane down"));
     expect((await runResult(runA, { sessionId: "sess-a", status: "completed" })).status).toBe(503);
     expect(called("handleRunResult")).toEqual([]);
   });

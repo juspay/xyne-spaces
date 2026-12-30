@@ -592,6 +592,7 @@ const ClawAgentCreateV2 = ({
 
             {agent && (
               <CallableAgentCapabilityRow
+                agentId={agent.id}
                 agentSlug={agent.slug}
                 agentOwnerUserId={agent.ownerUserId}
                 selected={state.tools.callableAgents}

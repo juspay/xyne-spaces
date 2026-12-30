@@ -5,7 +5,6 @@ import { distillUserMemory } from "../src/user-memory-curator.js";
 import { checkMemoryCandidates, type CandidateCheckSummary } from "../src/user-memory-candidate-check.js";
 import { synthesizeMemoryFile } from "../src/twin-soul-synthesizer.js";
 import { checkMemoryUpdate } from "../src/twin-soul-update-check.js";
-import { decideRespond } from "../src/twin-respond-gate.js";
 
 vi.mock("../src/user-memory-curator.js", () => ({ distillUserMemory: vi.fn() }));
 // Partial mock: applyClassifierToTrace stays real so the trace annotation is what the route ships.
@@ -15,7 +14,6 @@ vi.mock("../src/user-memory-candidate-check.js", async (orig) => ({
 }));
 vi.mock("../src/twin-soul-synthesizer.js", () => ({ synthesizeMemoryFile: vi.fn() }));
 vi.mock("../src/twin-soul-update-check.js", () => ({ checkMemoryUpdate: vi.fn() }));
-vi.mock("../src/twin-respond-gate.js", () => ({ decideRespond: vi.fn() }));
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
@@ -47,7 +45,6 @@ async function call(path: string, body: unknown): Promise<{ status: number; json
 
 const DISTILL = "/internal/user-memory/distill";
 const SYNTH = "/internal/user-memory/synthesize-file";
-const GATE = "/internal/user-memory/should-respond";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -367,102 +364,5 @@ describe("POST /internal/user-memory/synthesize-file", () => {
     const r = await call(SYNTH, { fileName: "soul.md", facts: ["a"] });
     expect(r.status).toBe(500);
     expect(r.json).toBe(JSON.stringify({ success: false, error: "synth exploded" }));
-  });
-});
-
-describe("POST /internal/user-memory/should-respond", () => {
-  const FAIL_CLOSED_EMPTY = JSON.stringify({ respond: false, confidence: 0, reason: "no incoming text", source: "fail-closed" });
-  const FAIL_CLOSED_ERROR = JSON.stringify({ respond: false, confidence: 0, reason: "gate error — stay silent", source: "fail-closed" });
-  const DECISION = { respond: true, confidence: 0.8, reason: "matches a learned pattern", source: "llm" } as const;
-
-  it.each([
-    ["no body", undefined],
-    ["no incoming", {}],
-    ["incoming not a string", { incoming: 5 }],
-    ["blank incoming", { incoming: "  \n " }],
-  ])("stays silent without calling the gate when %s", async (_name, body) => {
-    const r = await call(GATE, body);
-    expect(r.status).toBe(200);
-    expect(r.json).toBe(FAIL_CLOSED_EMPTY);
-    expect(decideRespond).not.toHaveBeenCalled();
-  });
-
-  it("forwards exactly the typed fields and returns the decision untouched", async () => {
-    vi.mocked(decideRespond).mockResolvedValue(DECISION);
-    const r = await call(GATE, {
-      incoming: " can you review? ",
-      channelName: "eng",
-      channelType: "public",
-      senderName: "Sam",
-      patterns: ["p1"],
-      relevantContext: ["c1"],
-      stats: "replied 4/5",
-      isDirectMessage: true,
-      isThreadParticipant: true,
-      includeTrace: true,
-      unknownField: "ignored",
-    });
-    expect(r.status).toBe(200);
-    expect(r.json).toBe(JSON.stringify(DECISION));
-    expect(vi.mocked(decideRespond).mock.calls[0]![0]).toStrictEqual({
-      incoming: " can you review? ",
-      channelName: "eng",
-      channelType: "public",
-      senderName: "Sam",
-      patterns: ["p1"],
-      relevantContext: ["c1"],
-      stats: "replied 4/5",
-      isDirectMessage: true,
-      isThreadParticipant: true,
-      includeTrace: true,
-    });
-  });
-
-  it("always sends patterns and relevantContext, defaulting to [] when absent or not an array", async () => {
-    vi.mocked(decideRespond).mockResolvedValue(DECISION);
-    await call(GATE, { incoming: "hi" });
-    await call(GATE, { incoming: "hi", patterns: "nope", relevantContext: {} });
-    for (const i of [0, 1]) {
-      const arg = vi.mocked(decideRespond).mock.calls[i]![0];
-      expect(Object.keys(arg)).toStrictEqual(["incoming", "patterns", "relevantContext"]);
-      expect(arg.patterns).toStrictEqual([]);
-      expect(arg.relevantContext).toStrictEqual([]);
-    }
-  });
-
-  it("keeps only string entries of patterns and relevantContext", async () => {
-    vi.mocked(decideRespond).mockResolvedValue(DECISION);
-    await call(GATE, { incoming: "hi", patterns: ["a", 1, null, "b"], relevantContext: [false, "c", { x: 1 }] });
-    const arg = vi.mocked(decideRespond).mock.calls[0]![0];
-    expect(arg.patterns).toStrictEqual(["a", "b"]);
-    expect(arg.relevantContext).toStrictEqual(["c"]);
-  });
-
-  it("omits mistyped optional fields instead of forwarding them", async () => {
-    vi.mocked(decideRespond).mockResolvedValue(DECISION);
-    await call(GATE, {
-      incoming: "hi",
-      channelName: 1,
-      channelType: {},
-      senderName: ["Sam"],
-      stats: 3,
-      isDirectMessage: "true",
-      isThreadParticipant: 1,
-      includeTrace: "true",
-    });
-    expect(vi.mocked(decideRespond).mock.calls[0]![0]).toStrictEqual({ incoming: "hi", patterns: [], relevantContext: [] });
-  });
-
-  it("does not forward false flags", async () => {
-    vi.mocked(decideRespond).mockResolvedValue(DECISION);
-    await call(GATE, { incoming: "hi", isDirectMessage: false, isThreadParticipant: false, includeTrace: false });
-    expect(vi.mocked(decideRespond).mock.calls[0]![0]).toStrictEqual({ incoming: "hi", patterns: [], relevantContext: [] });
-  });
-
-  it("fails closed with a 200 when the gate throws", async () => {
-    vi.mocked(decideRespond).mockRejectedValue(new Error("gate exploded"));
-    const r = await call(GATE, { incoming: "hi" });
-    expect(r.status).toBe(200);
-    expect(r.json).toBe(FAIL_CLOSED_ERROR);
   });
 });

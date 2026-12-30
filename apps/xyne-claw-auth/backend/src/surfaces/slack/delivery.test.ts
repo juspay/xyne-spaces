@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ANSWER_NOT_SEALED } from "xyne-claw-shared/text-refs";
 
 const mocks = vi.hoisted(() => ({
   install: { encryptedBotToken: "encrypted:xoxb-token" } as Record<string, unknown> | null,
@@ -79,6 +80,11 @@ describe("Slack result delivery", () => {
     const [{ text }] = mocks.postMessage.mock.calls[0]!;
     expect(text).toContain("couldn't complete");
     expect(text).not.toContain("sensitive");
+  });
+
+  it("says that the answer of a finished run could not be sent", async () => {
+    await deliverSlackResult({ target: TARGET, status: "failed", result: ANSWER_NOT_SEALED });
+    expect(mocks.postMessage.mock.calls[0]![0]).toMatchObject({ text: ANSWER_NOT_SEALED });
   });
 
   it("uploads result attachments into the same thread", async () => {

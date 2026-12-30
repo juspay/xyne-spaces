@@ -12,8 +12,8 @@ const mockConfig = {
     authUrl: 'http://claw-auth.internal:3003/',
     callbackUrl: 'http://spaces/',
     clawAuthCallbackUrlAutomation: 'http://claw-auth.internal:3003/claw/api/v1/webhook/result',
+    transitKeyVersion: 2 as number | undefined,
   },
-  digitalTwinAppEmail: 'twin@app.example',
 };
 const mockTwin = jest.fn(async (_args: unknown): Promise<{ id: string } | null> => null);
 jest.mock('@/config/env', () => ({ config: mockConfig }));
@@ -21,7 +21,6 @@ jest.mock('@xyne/shared', () => ({ UserType: { AGENT: 'AGENT' }, UserStatus: { A
 jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }));
 jest.mock('@/database/client', () => ({ db: { user: { findFirst: (args: unknown) => mockTwin(args) } } }));
 jest.mock('@/database/tenant/context', () => ({ runAsSystem: (fn: () => unknown) => fn() }));
-jest.mock('@/bypassAcl/workspace/claw', () => ({ findAgentBotInstall: async (install: object) => install }));
 jest.mock('./agentApps', () => ({ findAgentInstall: async (appId: string, workspaceId: string) => ({ appId, installedAppId: 'iid1', botUserId: 'bot1', workspaceId }) }));
 jest.mock('./workspaceFacts', () => ({ workspaceQuery: async (workspaceId: string) => `workspaceId=${workspaceId}`, isWorkspaceUnmapped: async () => false }));
 jest.mock('@/apps/core/eventSubscriptionUtils', () => ({}));
@@ -40,6 +39,10 @@ jest.mock('@/services/encryption/egress', () => ({
     return { status: res.status, body: await res.json() };
   },
 }));
+const mockSeal = jest.fn(async (body: { content: string }, _caller: unknown, _workspaceId: unknown) => ({ body: { content: `ENC:v1|tk-2|${body.content.length}` } }));
+jest.mock('@/services/encryption/transformForRecipient', () => ({ transformPayloadForClient: mockSeal }));
+const mockInstallRows = jest.fn();
+jest.mock('@/bypassAcl/workspace/claw', () => ({ findAgentBotInstall: async (install: object) => install, findActiveAgentInstallRows: mockInstallRows }));
 jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefined) }));
 
 import { UnreadableString } from '@xyne/spec';
@@ -48,7 +51,7 @@ import { runS2SClawAgent } from '@/services/clawAgentService';
 import { requestDraft } from '@/services/proactivity/dispatch';
 import { signEs256, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 import { personBotNote, readBotNote } from './botNote';
-import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, mintOwnRunToken, postAgentFlowAction } from './events';
+import { agentEventUrl, agentFlowActionUrl, agentInstallsForUsers, bodyHash, dispatchAgentEvent, mintEventToken, mintOwnRunToken, postAgentFlowAction } from './events';
 
 const agent = { appId: 'app1', installedAppId: 'iid1', botUserId: 'bot1', workspaceId: 'ws1' };
 
@@ -140,6 +143,65 @@ describe('claw events', () => {
     expect(JSON.parse(String(init!.body)).payload.content).toBe('<p>@prad hi</p>');
     expect(decode((init!.headers as Record<string, string>)['x-spaces-event']!).bh).toBe(bodyHash(String(init!.body)));
     fetchMock.mockRestore();
+  });
+
+  describe('a mention of a person', () => {
+    const payload = { userId: 'alice', workspaceId: 'ws1', messageId: 'm1', conversationId: 't1', senderName: 'Alice', mentionedUserIds: ['ana'], content: UnreadableString.make('ENC:v1|dek|lunch'), cleanContent: 'lunch' };
+    const sent = async (eventType = 'USER_MENTIONED') => {
+      const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+      await dispatchAgentEvent(agent, { eventType, payload, timestamp: 't' } as never);
+      const body = String(fetchMock.mock.calls[0]![1]!.body);
+      fetchMock.mockRestore();
+      return { body, payload: JSON.parse(body).payload };
+    };
+
+    it('goes to an agent with its text sealed, and a signed note of its message and people', async () => {
+      const got = await sent();
+      const { clawTwinMention, ...rest } = got.payload;
+      expect(rest).toEqual({ userId: 'alice', workspaceId: 'ws1', messageId: 'm1', conversationId: 't1', senderName: 'Alice', mentionedUserIds: ['ana'] });
+      expect(got.body).not.toContain('lunch');
+      expect(mockSeal).toHaveBeenLastCalledWith({ content: 'ENC:v1|dek|lunch' }, { proxyClient: { role: 'claw', version: 2 } }, 'ws1');
+      expect(clawTwinMention.content).toBe('ENC:v1|tk-2|16');
+      const note = verifyEs256(clawTwinMention.note, spacesPublicKey, { issuer: 'xyne-spaces', audience: 'xyne-claw-data-plane', typ: 'claw-twin-mention+jwt', maxLifetimeSeconds: 3600 });
+      expect(note).toMatchObject({ payload: { msg: 'm1', to: ['ana'], text: bodyHash('ENC:v1|tk-2|16') } });
+    });
+
+    it('goes to an agent without a text when that is not sealed', async () => {
+      const without = async () => {
+        const got = await sent();
+        expect(got.payload).toMatchObject({ messageId: 'm1' });
+        expect(got.payload.clawTwinMention).toBeUndefined();
+        expect(got.body).not.toContain('lunch');
+      };
+      mockSeal.mockImplementationOnce(async (body) => ({ body }));
+      await without();
+      mockSeal.mockRejectedValueOnce(new Error('down'));
+      await without();
+      mockConfig.xyneClaw.transitKeyVersion = undefined;
+      await without();
+      mockConfig.xyneClaw.transitKeyVersion = 2;
+    });
+
+    it('is sealed once for all the agents it goes to, found by their bots alone', async () => {
+      const row = (n: number) => ({ id: `i${n}`, appId: `a${n}`, userId: `b${n}`, user: { workspaceId: 'ws1' } });
+      mockInstallRows.mockResolvedValue([row(1), row(2)]);
+      const agents = await agentInstallsForUsers(['b1', 'b2']);
+      const posted: Array<{ payload: { content?: string; clawTwinMention?: { content: string } } }> = [];
+      const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+        posted.push(JSON.parse(String(init!.body)));
+        return new Response('{}', { status: 200 });
+      });
+      mockSeal.mockClear();
+      const event = { eventType: 'USER_MENTIONED', payload, timestamp: 't' } as never;
+      await Promise.all(agents.map((to) => dispatchAgentEvent(to, event)));
+      fetchMock.mockRestore();
+      expect(posted.map((e) => [e.payload.content, e.payload.clawTwinMention?.content])).toEqual([[undefined, 'ENC:v1|tk-2|16'], [undefined, 'ENC:v1|tk-2|16']]);
+      expect(mockSeal).toHaveBeenCalledTimes(1);
+    });
+
+    it('is the only event whose text is sealed', async () => {
+      expect((await sent('APP_MENTIONED')).payload).toEqual({ ...payload, content: 'ENC:v1|dek|lunch' });
+    });
   });
 
   it('a flow-card click goes to the agent route, signed as the clicking user', async () => {

@@ -24,6 +24,16 @@ function pending(
   return JSON.parse(JSON.stringify({ ...core, signature: signAction(core) }));
 }
 
+describe("a sealed text on the generic card", () => {
+  const sealed = `sealed:r_${"a".repeat(24)}`;
+
+  it("stands alone in a code block, for the browser to fill in", () => {
+    expect(formatActionDescription("create-mcp", { name: "docs", description: sealed })).toContain(`**name:** \`docs\`\n**description:**\n\`\`\`\n${sealed}\n\`\`\``);
+    const skill = formatActionDescription("create-skill", { name: "Notes", content: sealed });
+    expect(skill).toContain(`**Content:**\n\`\`\`\n${sealed}\n\`\`\``);
+  });
+});
+
 describe("write action signing — subagent binding", () => {
   it("keeps the four-field payload for a write no subagent decided", () => {
     const action = readPendingWriteAction(pending())!;
@@ -104,6 +114,18 @@ describe("mintWriteCardAction — carries the subagent onto the approval card", 
     expect(signed({ conversationId: "conv-2" })).toBe(false);
     expect(signed({ cardId: undefined })).toBe(false);
     expect((await mintWriteCardAction(action, identity)).cardId).not.toBe(card.cardId);
+  });
+
+  it("signs its run's conversation beside where it is posted, when its sealed texts were written elsewhere", async () => {
+    const sealed = readPendingWriteAction(pending(undefined, { serverType: "agent-tools", tool: "update-agent", params: { description: `sealed:r_${"a".repeat(24)}` } }))!;
+    const at = { ...identity, channelId: "dm-1", conversationId: "thread-1", runConversationId: "run-conv" };
+    const card = await mintWriteCardAction(sealed, at);
+    expect(card.runConversationId).toBe("run-conv");
+    const signed = (runConversationId: string | undefined) => verifyActionSignature({ ...writeActionPayload(card), ...writeCardBinding({ ...at, cardId: card.cardId, runConversationId }) }, card.signature);
+    expect([signed("run-conv"), signed("other"), signed(undefined)]).toEqual([true, false, false]);
+
+    expect(await mintWriteCardAction(sealed, { ...at, runConversationId: "thread-1" })).not.toHaveProperty("runConversationId");
+    expect(await mintWriteCardAction(readPendingWriteAction(pending())!, at)).not.toHaveProperty("runConversationId");
   });
 
   it("keeps it on the ticket proposal card too", async () => {

@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { parseTextMarker } from "xyne-claw-shared/text-refs";
-import { DataPlaneError, deleteTexts, storeText, type TextActor, type TextSource } from "../lib/data-plane.js";
+import { DataPlaneError, deleteTexts, storeText, type SignedDelete, type TextActor, type TextSource } from "../lib/data-plane.js";
 
 const log = createLogger("skill-repository");
 
@@ -126,11 +126,11 @@ export const skillRepository = {
    * plane (a file that sends back the marker it holds is kept as it is), then the rows are
    * swapped atomically and the removed files' texts deleted. A put whose rows were never
    * written is continued by the next upload (the data plane keeps one text per slot).
-   * `deleteSignature` is the browser's over the removed files' texts; without it those a person
+   * `signedDelete` is the removed files' texts as the browser signed them; without it those a person
    * signed stay at the data plane. The
    * SKILL.md in Skill.content is unaffected.
    */
-  replaceFiles: async (actor: TextActor, skill: { id: string; orgId: string }, files: SkillFileInput[], deleteSignature?: string): Promise<void> => {
+  replaceFiles: async (actor: TextActor, skill: { id: string; orgId: string }, files: SkillFileInput[], signedDelete?: SignedDelete): Promise<void> => {
     const existing = new Map((await prisma.skillFile.findMany({ where: { skillId: skill.id } })).map((f) => [f.relativePath, f]));
     const rows = [];
     for (const f of files) {
@@ -161,9 +161,9 @@ export const skillRepository = {
         : []),
     ]);
     // The files are saved either way: a refused text stays, and a file put back continues it.
-    await deleteTexts({ orgId: skill.orgId, userId: actor.userId }, removed, deleteSignature).catch((err: unknown) => {
+    await deleteTexts({ orgId: skill.orgId, userId: actor.userId }, removed, signedDelete).catch((err: unknown) => {
       if (!(err instanceof DataPlaneError && err.status === 403)) throw err;
-      log.warn(`[skills] ${skill.id}: removed files' texts stay: ${removed.join(", ")} (${err.reason ?? "refused"})`);
+      log.warn(`[skills] ${skill.id}: ${removed.length} removed files' texts stay (${err.reason ?? "refused"})`);
     });
   },
 };

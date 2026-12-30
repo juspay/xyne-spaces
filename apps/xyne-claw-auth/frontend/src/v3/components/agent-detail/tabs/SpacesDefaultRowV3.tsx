@@ -65,9 +65,10 @@ interface Props {
    *  to fast-mode runs; blank fields inherit the standard value. Mount with
    *  `key={view}` so the draft reseeds when the view switches. */
   view?: "standard" | "fast";
+  onAgentChange: (change: (loaded: Agent) => Agent) => void;
 }
 
-export function SpacesDefaultRowV3({ agent, view = "standard" }: Props) {
+export function SpacesDefaultRowV3({ agent, view = "standard", onAgentChange }: Props) {
   const isFast = view === "fast";
   const readStandard = (): ModelSettings => {
     const cfg = (agent.config ?? {}) as Record<string, unknown>;
@@ -162,7 +163,6 @@ export function SpacesDefaultRowV3({ agent, view = "standard" }: Props) {
     setSaving(true);
     try {
       const cfg = { ...((agent.config ?? {}) as Record<string, unknown>) };
-      const live = agent.config as Record<string, unknown>;
       if (isFast) {
         // Merge into the fast profile, preserving providers/providerOrder/models.
         const profile = { ...((cfg["fastModeProfile"] as Record<string, unknown> | undefined) ?? {}) };
@@ -170,18 +170,13 @@ export function SpacesDefaultRowV3({ agent, view = "standard" }: Props) {
         else delete profile["modelSettings"];
         if (Object.keys(profile).length > 0) cfg["fastModeProfile"] = profile;
         else delete cfg["fastModeProfile"];
-        await updateAgent(agent.slug, { config: cfg });
-        if (cfg["fastModeProfile"]) live["fastModeProfile"] = cfg["fastModeProfile"];
-        else delete live["fastModeProfile"];
       } else {
         if (Object.keys(settings).length > 0) cfg["modelSettings"] = settings as unknown as Record<string, unknown>;
         else delete cfg["modelSettings"];
-        await updateAgent(agent.slug, { config: cfg });
-        // Mutate the prop-derived config (same pattern as the provider-order
-        // card) so other saves in this mount merge against fresh values.
-        if (cfg["modelSettings"]) live["modelSettings"] = cfg["modelSettings"];
-        else delete live["modelSettings"];
       }
+      const updated = await updateAgent(agent.slug, { config: cfg });
+      // The page's other saves build on the saved config.
+      onAgentChange((a) => ({ ...a, config: updated.config }));
       setSavedSettings(settings);
       setEditing(false);
     } catch (err) {

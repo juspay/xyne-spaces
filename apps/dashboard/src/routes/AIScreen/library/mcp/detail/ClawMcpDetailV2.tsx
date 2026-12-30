@@ -31,6 +31,7 @@ import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import Tooltip from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
+import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import { openOAuthConsent } from '../../shared/pickers/mcp/openOAuthConsent';
 import { McpConnectDialog } from './McpConnectDialog';
 import { McpDefinitionDialog } from './McpDefinitionDialog';
@@ -404,10 +405,13 @@ const ClawMcpDetailV2 = (): ReactElement => {
             </div>
 
             {isPersonal && meta.publishStatus === 'rejected' && (
-              <p className='w-full text-xs leading-4 text-muted-foreground'>
+              <div className='w-full text-xs leading-4 text-muted-foreground'>
                 An admin declined this request
-                {meta.publishReviewNote ? `: ${meta.publishReviewNote}` : '.'}
-              </p>
+                {meta.publishReviewNote ? ': ' : '.'}
+                <ClawSealedText value={meta.publishReviewNote}>
+                  {meta.publishReviewNote}
+                </ClawSealedText>
+              </div>
             )}
 
             {connected && connection && !notApproved && (

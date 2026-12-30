@@ -36,6 +36,7 @@
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { isBlankArg } from "./data-plane.js";
 import { parseModelSpeed, type ModelSpeed } from "./model-speed.js";
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"] as const;
@@ -135,6 +136,12 @@ export interface OutputFormatConfig {
    *  the agent must run first, e.g. ["user-tickets", "sandbox-run"]. The gate
    *  fails open after a few rejections so a stuck model can't hang the run. */
   requireToolsBeforeSubmit?: string[] | undefined;
+}
+
+/** A text of the agent's config; one that is empty (a new one, until it is stored) is not set. */
+export function configText(agentConfig: Record<string, unknown> | undefined, key: "planModePrompt" | "verifyResponseCriteria"): string | undefined {
+  const text = agentConfig?.[key];
+  return typeof text === "string" && text.trim() ? text.trim() : undefined;
 }
 
 export function parseOutputFormat(agentConfig: Record<string, unknown> | undefined): OutputFormatConfig | undefined {
@@ -281,7 +288,7 @@ export function buildSubmitResultTool(outputFormat: OutputFormatConfig, ref: Str
       } as ToolDefinition["parameters"],
       async execute(_toolCallId: string, params: unknown) {
         const md = (params as Record<string, unknown> | undefined)?.["markdown"];
-        if (typeof md !== "string" || !md.trim()) {
+        if (typeof md !== "string" || isBlankArg(md)) {
           return {
             content: [{ type: "text" as const, text: "Rejected: `markdown` must be a non-empty string. Call submit-result again." }],
             details: {},

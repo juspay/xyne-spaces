@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { createLogger } from "../logger.js";
 import { copyStoredText } from "../lib/data-plane.js";
+import { withRevision } from "../lib/agent-config-validation.js";
 
 const log = createLogger("agent-repository");
 
@@ -116,6 +117,9 @@ export const agentRepository = {
 
   findById: (id: string) =>
     prisma.agent.findUnique({ where: { id } }),
+
+  findByIdWithSkills: (id: string) =>
+    prisma.agent.findUnique({ where: { id }, include: INCLUDE_TOOLS_SKILLS }),
 
   findByIds: (ids: string[]) =>
     ids.length === 0 ? Promise.resolve([]) : prisma.agent.findMany({ where: { id: { in: ids } } }),
@@ -245,6 +249,7 @@ export const agentRepository = {
           name,
           // The copy of the source's text at the data plane, below.
           systemPrompt: "",
+          config: withRevision({}),
           description: source.description,
           color: source.color,
           scope: "personal",

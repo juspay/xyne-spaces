@@ -73,7 +73,7 @@ export function SkillSlideOver({
   onDeleteRequest,
 }: SkillSlideOverProps) {
   const { show: showSnackbar } = useSnackbar();
-  const skill = useOpenedTexts(listed);
+  const skill = useOpenedTexts(listed, "skill");
 
   /* Meta editing */
   const [editingMeta, setEditingMeta] = useState(false);
@@ -136,7 +136,7 @@ export function SkillSlideOver({
     if (!skill || saving) return;
     setSaving(true);
     try {
-      await updateSkill(skill.slug, {
+      await updateSkill(skill, {
         name: editName,
         description: editDescription,
       });
@@ -162,7 +162,7 @@ export function SkillSlideOver({
     if (!skill || saving) return;
     setSaving(true);
     try {
-      await updateSkill(skill.slug, { content: editContent });
+      await updateSkill(skill, { content: editContent });
       setEditingContent(false);
       showSnackbar({ variant: "success", title: "Content saved" });
       onUpdated();
@@ -207,9 +207,9 @@ export function SkillSlideOver({
       setFilesLoading(true);
       try {
         const pending = await readSkillFilesFromFileList(browserFiles);
-        await replaceSkillFiles(skill.slug, pending.map(({ relativePath, content, contentType }) => ({
+        await replaceSkillFiles(skill, pending.map(({ relativePath, content, contentType }) => ({
           relativePath, content, ...(contentType ? { contentType } : {}),
-        })));
+        })), files);
         setFiles(await listSkillFiles(skill.slug));
         showSnackbar({ variant: "success", title: "Files uploaded" });
       } catch {
@@ -219,7 +219,7 @@ export function SkillSlideOver({
         if (inputEl) inputEl.value = "";
       }
     },
-    [skill, showSnackbar],
+    [skill, files, showSnackbar],
   );
 
   const canPublish =

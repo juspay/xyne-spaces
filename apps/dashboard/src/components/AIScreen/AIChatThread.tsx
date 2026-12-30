@@ -143,6 +143,7 @@ import { turnDurationLabel, turnFinishedAt } from '../Chat/XyneAISidebar/compone
 import { PendingActionBlock } from '../Chat/XyneAISidebar/components/PendingActionBlock';
 import {
   pendingActionErrorMessage,
+  pendingActionOrigin,
   respondToPendingAction,
 } from '../../services/XyneAI/XyneAIPendingActionService';
 import { AskAIDebugPanel } from '../Chat/XyneAISidebar/components/AskAIDebugPanel';
@@ -1289,6 +1290,7 @@ function ChatMessageBubble({
           {!isUser && visiblePendingActions.length > 0 && (
             <PendingActionBlock
               actions={visiblePendingActions}
+              origin={pendingActionOrigin(message, agentSlug || 'ask-ai')}
               onApprove={async action => {
                 await respondToPendingAction(
                   message,

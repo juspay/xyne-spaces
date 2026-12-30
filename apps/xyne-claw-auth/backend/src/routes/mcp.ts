@@ -2075,6 +2075,15 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         res.status(400).json({ success: false, error: `${tool} needs a person to approve it as their own, and this run has none.` });
         return;
       }
+      // The card and the signature carry each free text as `sealed:r_…`, for the person's browser to open.
+      const { sealedCardParams, OWN_WRITE_TOOL_UNAVAILABLE } = await import("xyne-claw-shared");
+      const card = sealedCardParams(tool, actionParams);
+      if (!card) {
+        log.warn(`[actions/sign] ${tool} refused: a free text isn't sealed`);
+        res.status(400).json({ success: false, error: OWN_WRITE_TOOL_UNAVAILABLE });
+        return;
+      }
+      actionParams = card;
       // Registry match is the validation; fall through to signing.
       if (tool === "create-skill") {
         // Signed with the action, so the approval links the skill to the hub it was proposed in.

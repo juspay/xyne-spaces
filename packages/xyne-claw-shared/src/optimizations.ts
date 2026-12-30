@@ -110,14 +110,6 @@ export const OPTIMIZATIONS = {
     defaultOn: false,
     scope: "agent",
   },
-  jev_twin_gate: {
-    label: "Twin respond/skip gate",
-    summary: "Before a twin replies, Jev scores the message: 0.7 or above runs the twin, 0.3 or below skips it as noise, anything between goes to the LLM gate.",
-    detail: "If Jev is unavailable, every message goes to the LLM gate as before.",
-    group: "twin",
-    defaultOn: true,
-    scope: "fleet",
-  },
   jev_twin_delivery_check: {
     label: "Twin delivery check",
     summary: "Every accepted twin delivery is scored by Jev (answers the ask, grounded, right destination) and the scores travel with it to the approver.",
