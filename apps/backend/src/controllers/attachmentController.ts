@@ -20,7 +20,7 @@ import {
   SDLC_TRACK_MEMBERSHIP_RELATION,
 } from '@xyne/shared/sdlc';
 import { assertAttachmentAccess as assertAttachmentAccessShared, type AttachmentAccessResult } from '../services/attachmentAccessService';
-import { enqueueRenditions, uploadFiles } from '../services/fileUploadService';
+import { uploadFiles } from '../services/fileUploadService';
 import { fileTrackItemsTx } from '@/bypassAcl/transactions/sdlcTrackItemFiling';
 import { config } from '../config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -329,7 +329,7 @@ export class AttachmentController {
         } catch (error) {
           const code = error instanceof HeicRenditionError ? error.code : 'CONVERSION_FAILED';
           if (code === 'PENDING') {
-            void heicRenditionQueue.enqueueRenditions({ storagePath: filePath, attachmentId: attachment.id });
+            void heicRenditionQueue.enqueueRenditions({ storagePath: filePath });
             throw new ContractError(503, { error: 'WebP rendition is being generated', code: 'PENDING' }, undefined, { 'Retry-After': '2' });
           }
           if (code === 'NOT_HEIC' || code === 'TOO_LARGE') {
@@ -419,7 +419,7 @@ export class AttachmentController {
           } catch (error) {
             const code = error instanceof HeicRenditionError ? error.code : 'CONVERSION_FAILED';
             if (code === 'PENDING') {
-              void heicRenditionQueue.enqueueRenditions({ storagePath: filePath, attachmentId: attachment.id });
+              void heicRenditionQueue.enqueueRenditions({ storagePath: filePath });
               throw new ContractError(503, { error: 'Thumbnail is being generated', code: 'PENDING' }, undefined, { 'Retry-After': '2' });
             }
             if (code === 'NOT_HEIC' || code === 'TOO_LARGE') {
@@ -610,7 +610,7 @@ export class AttachmentController {
         // consumed. If Redis is down or no worker is draining the queue, a 503 +
         // Retry-After would keep clients polling forever; 422 makes them stop
         // and show the original error instead.
-        const queued = await videoRenditionQueue.enqueue({ storagePath: originalPath, attachmentId: attachment.id });
+        const queued = await videoRenditionQueue.enqueue({ storagePath: originalPath });
         if (!queued) {
           logger.warn('[AttachmentController] Compat rendition could not be queued; answering FAILED', {
             attachmentId: forLog(attachment.id),
@@ -1020,7 +1020,6 @@ export class AttachmentController {
       }));
 
       await this.messageAttachmentRepository.createMany(attachmentData);
-      enqueueRenditions(attachmentData);
 
       // Read back exactly the rows this request wrote. Their ids were generated
       // above for that reason: entityId is the hub channel for SDLC_HUB, so

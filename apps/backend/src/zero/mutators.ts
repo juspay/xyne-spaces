@@ -252,8 +252,7 @@ import {
 import { ensureFlowSkippedStage } from '@/services/flowStageTransitionRecovery';
 import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
-// the org initialize route is off
-// import { getEncryptionProvider } from '@/services/encryption';
+import { getEncryptionProvider } from '@/services/encryption';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
 import { lockCanvasRow } from '@/bypassAcl/rowLockServices';
@@ -15322,8 +15321,7 @@ export function createMutators(
           );
           if (existing) throw new Error('Organization name already exists');
 
-          // the org initialize route is off
-          // await getEncryptionProvider().initializeOrg(orgId);
+          await getEncryptionProvider().initializeOrg(orgId);
 
           await tx.mutate.organizations.insert({
             orgId,

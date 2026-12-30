@@ -92,7 +92,7 @@ describe('workflow transit lane', () => {
 
   it('refuses to start without its keys', () => {
     mockConfig.workflows.transitClientKey = '';
-    expect(() => assertWorkflowTransitConfigured()).toThrow(/SERVICE_ENCRYPTION_KEY/);
+    expect(() => assertWorkflowTransitConfigured()).toThrow(/WORKFLOW_TRANSIT_CLIENT_KEY/);
     mockConfig.workflows.transitClientKey = 'not-a-key';
     expect(() => assertWorkflowTransitConfigured()).toThrow(/must be/);
   });

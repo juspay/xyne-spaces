@@ -1,11 +1,8 @@
-import { asService, asSystem } from './base';
-import { db } from '@/database/client';
+import { asService } from './base';
 import { externalSourceCore } from '@/integrations/core/core';
-import { ExternalSourcePlatform } from '@/integrations/core/types';
 import type { BitbucketWebhookService } from '@/services/bitbucketWebhookService';
 import type { BitbucketWebhookEnvelope } from '@/types/bitbucketWebhook';
 import type { GitHubWebhookService } from '@/services/githubWebhookService';
-import { runWithScopeParent } from '@/services/scopeContext';
 
 /**
  * Relocated from integrations/routes/external-source-sync.ts's sync route. Unauthenticated
@@ -13,23 +10,16 @@ import { runWithScopeParent } from '@/services/scopeContext';
  * session, so scope is opened explicitly before the ingest writes (tickets, conversations,
  * messages) run.
  */
-export async function ingestExternalSource(
+export function ingestExternalSource(
   workspaceId: string,
   ...args: Parameters<typeof externalSourceCore.ingest>
 ): ReturnType<typeof externalSourceCore.ingest> {
-  const source = args[3];
-  // What is ingested is for the source it came in on: with no source there is no record to run it for, so it is
-  // refused (callers answer an unknown source before getting here).
-  if (!source) {
-    throw new Error('External source ingest: no source to ingest for');
-  }
   return asService(
     ['EmailChannelPreference', 'User', 'Ticket', 'Conversation', 'Message', 'Channel'],
     'external source ingest: unauthenticated webhook, workspace resolved from the source row itself',
     'external-source-ingest',
     workspaceId,
-    // No user token: everything it writes is for the source.
-    () => runWithScopeParent({ kind: 'source', id: source.id }, () => externalSourceCore.ingest(...args)),
+    () => externalSourceCore.ingest(...args),
   );
 }
 
@@ -71,24 +61,5 @@ export function runGitHubWebhook(
     'github-webhook',
     workspaceId,
     () => service.processWebhookEvent(eventType, payload, workspaceId),
-  );
-}
-
-/**
- * Relocated from integrations/adapters/social-media/x/streamWorker.ts's loadXAppGroups. The X stream supervisor
- * runs one stream per tenant X app, and an app's accounts can sit in any workspace, so it lists every workspace's
- * active X sources (ids, credentials and desk channel only). Each event it reads is then ingested in its source's
- * own workspace (ingestExternalSource).
- */
-export function listActiveXSourcesInEveryWorkspace() {
-  return asSystem(
-    ['ExternalSource'],
-    'X activity streams: active X sources of every workspace, grouped by tenant X app (one stream per app)',
-    async () =>
-      await db.externalSource.findMany({
-        where: { sourceType: ExternalSourcePlatform.X, isActive: true },
-        select: { id: true, credentials: true, channelId: true },
-        orderBy: { createdAt: 'asc' },
-      }),
   );
 }

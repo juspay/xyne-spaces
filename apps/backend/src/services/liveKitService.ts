@@ -115,8 +115,6 @@ export interface LiveKitTokenOptions {
   metadata?: string;
   /** Restricts publishable track sources. */
   canPublishSources?: TrackSource[];
-  /** The call's workspace, for a caller with no request or workspace context (the meet bot's callbacks). */
-  workspaceId?: string;
 }
 
 /** A token lifetime as the SDK takes it (`10m`, `1h`), in seconds. */
@@ -696,7 +694,7 @@ export class LiveKitService {
         ...(options.userName !== undefined && { name: options.userName }),
         ...(options.metadata !== undefined && { metadata: options.metadata }),
         ...(options.canPublishSources && { canPublishSources: options.canPublishSources.map((source) => TrackSource[source].toLowerCase()) }),
-      }, options.workspaceId);
+      });
       logger.info(`[${options.roomName}] access_token_generated | user_id=${options.userIdentity}, ttl=${options.ttl || '10m'}`);
       return token;
     } catch (error) {

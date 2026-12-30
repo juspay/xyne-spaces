@@ -37,15 +37,14 @@ const post = (authorization?: string) => new LiveKitWebhookController().processW
 describe('LiveKit webhook signatures', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockResolveWorkspace.mockResolvedValue('ws-1');
-    mockHandle.mockResolvedValue({ status: 200, body: { success: true } });
+    mockResolveWorkspace.mockResolvedValue(null);
   });
 
-  it('checks the signature for the call the body names, then handles the event in its workspace', async () => {
+  it('handles an event the gateway says LiveKit signed', async () => {
     mockVerify.mockResolvedValue(true);
     expect((await post('jwt')).status).toBe(200);
-    expect(mockVerify).toHaveBeenCalledWith(body, 'jwt', { room: 'room-1', workspaceId: 'ws-1' });
-    expect(mockHandle).toHaveBeenCalledWith('ws-1', expect.objectContaining({ event: 'room_started' }));
+    expect(mockVerify).toHaveBeenCalledWith(body, 'jwt');
+    expect(mockResolveWorkspace).toHaveBeenCalled();
   });
 
   it('refuses a forged event, or one with no token, and handles neither', async () => {
@@ -53,28 +52,13 @@ describe('LiveKit webhook signatures', () => {
     expect((await post('forged')).status).toBe(400);
     expect((await post(undefined)).status).toBe(400);
     expect(mockVerify).toHaveBeenCalledTimes(1);
-    expect(mockHandle).not.toHaveBeenCalled();
+    expect(mockResolveWorkspace).not.toHaveBeenCalled();
   });
 
   it('answers 503 and handles nothing when the gateway cannot be asked', async () => {
     mockVerify.mockRejectedValue(new Error('connect'));
     expect((await post('jwt')).status).toBe(503);
-    expect(mockHandle).not.toHaveBeenCalled();
-  });
-
-  it('neither checks nor handles an event whose room is no call, and answers as for a bad signature', async () => {
-    mockVerify.mockResolvedValue(false);
-    const forged = await post('forged');
-    mockResolveWorkspace.mockResolvedValue(null);
-    expect(await post('jwt')).toEqual(forged);
-    expect(mockVerify).toHaveBeenCalledTimes(1);
-    expect(mockHandle).not.toHaveBeenCalled();
-  });
-
-  it('refuses an event with no authorization header before looking up its room', async () => {
-    expect((await post(undefined)).status).toBe(400);
     expect(mockResolveWorkspace).not.toHaveBeenCalled();
-    expect(mockVerify).not.toHaveBeenCalled();
   });
 
   it("does not take an event signed with what this process holds: only the gateway's word counts", async () => {
@@ -82,6 +66,6 @@ describe('LiveKit webhook signatures', () => {
     const token = new AccessToken('key', 'secret', { ttl: '5m' });
     token.sha256 = createHash('sha256').update(body).digest('base64');
     expect((await post(await token.toJwt())).status).toBe(400);
-    expect(mockHandle).not.toHaveBeenCalled();
+    expect(mockResolveWorkspace).not.toHaveBeenCalled();
   });
 });

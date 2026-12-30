@@ -21,8 +21,7 @@ import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { ensureGeneralChannelForWorkspace } from '@/utils/workspaceGeneralChannel';
 import { ensureUserInGeneralChannel as joinUserToGeneralChannel } from '@/utils/workspaceGeneralChannel';
 import { createId } from '@paralleldrive/cuid2';
-// no user token at signup
-// import { getEncryptionProvider } from '@/services/encryption';
+import { getEncryptionProvider } from '@/services/encryption';
 import { createOrganizationWithUserTx } from '@/bypassAcl/transactions/userService';
 import type { Db, DbUser } from '@/database/db';
 import {
@@ -740,8 +739,7 @@ export class UserService {
       }
 
       const orgId = createId();
-      // no user token at signup
-      // await getEncryptionProvider().initializeOrg(orgId);
+      await getEncryptionProvider().initializeOrg(orgId);
 
       const { organization, workspace } = await createOrganizationWithUserTx(this, orgId, orgName, userData, workspaceName);
 

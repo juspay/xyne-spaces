@@ -21,15 +21,6 @@ function recordBypass(meta: BypassMeta): void {
   logger.warn('[bypassAcl]', meta);
 }
 
-/** `open()`, with a scope refused when it is opened (a job opening another workspace's) as a rejection, not a throw. */
-function opened<T>(open: () => Promise<T>): Promise<T> {
-  try {
-    return open();
-  } catch (error) {
-    return Promise.reject(error);
-  }
-}
-
 export function asSystem<T>(tables: TableName[], reason: string, fn: () => Promise<T>): Promise<T> {
   recordBypass({ kind: 'system', tables, reason });
   return runAsSystem(fn);
@@ -43,7 +34,7 @@ export function asService<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   recordBypass({ kind: 'service', tables, reason });
-  return opened(() => runAsServiceActor(userId, workspaceId, fn));
+  return runAsServiceActor(userId, workspaceId, fn);
 }
 
 /**
@@ -61,7 +52,7 @@ export function inWorkspace<T>(
 ): Promise<T> {
   if (!scope) return fn();
   recordBypass({ kind: 'workspace', tables, reason });
-  return opened(() => runInWorkspace(scope, async () => await fn()));
+  return runInWorkspace(scope, async () => await fn());
 }
 
 /**

@@ -65,9 +65,10 @@ export type TransitKeyDevice = { platform?: string; userAgent?: string; ip?: str
 /**
  * `POST /internal/transit/register-key`: the encryption service checks the client's proof of
  * possession and, unless the key is already the workspace login's (`wsa`, else the session), emails a code (TRANSIT_KEY_OTP_MODE).
- * The session, member and the address the code goes to come from the request's access token (`x-scope-token`).
+ * The session, member and the address the code goes to come from `authToken`.
  */
 export type RegisterTransitKeyInput = {
+  authToken: string;
   /** Base64 P-256 point being registered. */
   clientKey: string;
   /** Proof of possession, opaque here. */
@@ -321,8 +322,6 @@ export type SealEventInput = {
    * a user typed is never taken for a placeholder.
    */
   transcript?: { callId: string; sealed: string; nonce: string };
-  /** The call is for no workspace and no user, and carries no scope token (ScopeTarget.noScope). */
-  noScope?: boolean;
 };
 
 /**
@@ -404,33 +403,26 @@ export type TransitKeyOwner =
   // Legacy (token without wsa): remove once every access token carries it.
   | { sessionId: string };
 
-/** A workspace login (`auth_session_workspace_access` row, the JWT `wsa`) and the workspace it is of. */
-export interface TransitKeyLogin {
-  workspaceAccessId: string;
-  workspaceId: string;
-}
-
-/**
- * Whom a transit operation is for. By default the user of the request it is made in: their access token goes
- * in `x-scope-token` (services/scopeHeaders.ts), and names the login whose registered key is used.
- */
+/** Whom a transit operation is for: `authToken` names the auth session whose registered key the encryption service uses. */
 export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
-   * a call, the transcription agent, the voice agent, Xyne Colleague, Claw's data plane for a
-   * Claw agent's token that asks (claw/agentApps.ts), the Vespa encryption gateway as the
-   * recipient of index documents (`transformResponse`, and `transformRequest` with operation
-   * vespaGateway.twins for the twins it seals back), or the workflow worker (its sealed writes
-   * only: `transformRequest` with the workflow.seal rule). Its pinned key is used instead of a login's.
+   * a call (`recording` row of service_keys), the transcription agent (`transcription` row of service_keys),
+   * the voice agent, Xyne Colleague (`voice-agent` row of service_keys), Claw's data plane for a
+   * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
+   * recipient of index documents (`vespa-gateway` row of service_keys; `transformResponse`, and
+   * `transformRequest` with operation vespaGateway.twins for the twins it seals back), or the
+   * workflow worker (its sealed writes only: `transformRequest` with the workflow.seal rule).
+   * The encryption service then uses its apps server keys and the key pinned for this role and
+   * version, and refuses an `authToken` alongside it.
    */
   proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'claw' | 'vespa-gateway' | 'workflow'; version: number };
+  authToken?: string;
   /**
-   * The answer is for another login than the request's user, e.g. a websocket push to one socket's
-   * login: it goes in the scope token signed for the call (`wsa`), never in the body.
+   * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
+   * token, which the socket keeps using after the token's lifetime.
    */
-  recipient?: { workspaceAccessId: string };
-  /** The call is for no workspace and no user, and carries no scope token (ScopeTarget.noScope). */
-  noScope?: boolean;
+  allowExpiredAuthToken?: boolean;
 };
 
 /**
@@ -454,7 +446,7 @@ export type GenerateKeyInput = {
  */
 export type WrappedKey = { wrappedKey: string };
 
-/** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the request user's login key; `null`: the canvas has none. */
+/** CanvasContentKey `{"canvasId","key"}` transit-encrypted to the `authToken` session's key; `null`: the canvas has none. */
 export type OpenCanvasContentKeyResult = { wrappedKey: string | null };
 
 /** `role`: whose pinned key the grant is sealed to (the ingress proxy, or claw-auth); `version`: the ingress proxy's key version. */
@@ -469,6 +461,7 @@ export type OpenCanvasContentKeyInput = {
   create: boolean;
   /** With `create`: the workspace's org, so Enc can make the workspace canvas DEK when it is missing. */
   orgId?: string;
+  authToken: string;
 };
 
 /** envelope of a canvas content blob (a version is a copy of one), sealed with CanvasContentKey. */
@@ -709,15 +702,15 @@ export interface EncryptionProvider {
   /** Registration with proof of possession; a key not yet the workspace login's needs an emailed code. */
   registerTransitKey(input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult>;
   /** The code for a challenge, sealed by the client with the key being verified. */
-  verifyTransitKey(input: { challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult>;
-  /** A new code for a challenge, to the caller's address; the old one stops working. */
-  resendTransitKeyCode(input: { challengeId: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
+  verifyTransitKey(input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult>;
+  /** A new code for a challenge, to the token's address; the old one stops working. */
+  resendTransitKeyCode(input: { authToken: string; challengeId: string; device?: TransitKeyDevice }): Promise<ResendTransitKeyCodeResult>;
   /** Drops a challenge whose email could not be delivered. */
-  discardTransitKeyChallenge(input: { challengeId: string }): Promise<void>;
+  discardTransitKeyChallenge(input: { authToken: string; challengeId: string }): Promise<void>;
   /** The transit public key registered for `owner`; `undefined` when none. */
   transitClientKey(owner: TransitKeyOwner): Promise<string | undefined>;
-  /** Forget the transit keys registered for these workspace logins (they were revoked). */
-  deleteTransitClientKeys(input: { logins: TransitKeyLogin[] }): Promise<void>;
+  /** Forget the transit keys registered for these workspace logins and auth sessions (they were revoked). */
+  deleteTransitClientKeys(ids: { workspaceAccessIds: string[] }): Promise<void>;
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
   // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
   // decryptBatch(values: string[]): Promise<string[]>;
@@ -848,8 +841,8 @@ export interface EncryptionProvider {
    */
   generateKey(input: GenerateKeyInput): Promise<WrappedKey>;
   /**
-   * the canvas's CanvasContentKey, transit-encrypted to the browser session of the
-   * request's user. The backend can't open it.
+   * the canvas's CanvasContentKey, transit-encrypted to the browser session of
+   * `authToken`. The backend can't open it.
    */
   openCanvasContentKey(input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult>;
   /**
