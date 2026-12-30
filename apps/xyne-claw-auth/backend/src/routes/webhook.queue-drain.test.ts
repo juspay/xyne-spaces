@@ -128,7 +128,7 @@ vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOri
   // Stands in for the data plane: what it was given comes back marked as encrypted.
   sealSpacesResult: vi.fn(async ({ body, workspace, path, agent }: { body: Record<string, unknown>; workspace: string; path: string; agent: { orgId: string } }) => {
     expect({ workspace, path, org: agent.orgId }).toEqual({ workspace: "ws-1", path: "/api/internal/automations/claw-callback/ex-1/step", org: "org-1" });
-    return { ...body, encrypted: true };
+    return { body: JSON.stringify({ ...body, encrypted: true }), ticket: "ticket" };
   }),
 }));
 vi.mock("../surfaces/spaces/client.js", async (importOriginal) => ({

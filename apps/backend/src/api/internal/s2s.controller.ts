@@ -7,7 +7,7 @@ import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback, waitingWorkflowRun } from '@/workflowsV2/agents/callback';
 import { waitingAutomationRun } from '@/automations/routes/claw-callback.handler';
-import { clawService, clawSignedBody } from './clawService';
+import { answeredBy, clawService, clawSignedBody, signedResultBody } from './clawService';
 import {
   checkConversationAccessForNamedUser,
   // The disabled callbacks' (fa30d7-10): handleAutoDraftClawCallbackInChannelWorkspace,
@@ -94,7 +94,7 @@ export const internalConversationAccess = controller(api.internal.conversationAc
 /** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */
 export const internalAutomationClawCallback = controller(
   api.internal.automationClawCallback,
-  { checks: { run: waitingAutomationRun } },
+  { ...signedResultBody, checks: { run: answeredBy(waitingAutomationRun) } },
   async ({ params, query, body, access }) =>
     handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId, workspaceId: access.run.workspaceId }, body),
 );
@@ -102,7 +102,7 @@ export const internalAutomationClawCallback = controller(
 /** POST /internal/workflows-v2/claw-callback/:executionId?runId=&nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
 export const internalWorkflowClawCallback = controller(
   api.internal.workflowClawCallback,
-  { checks: { run: waitingWorkflowRun } },
+  { ...signedResultBody, checks: { run: answeredBy(waitingWorkflowRun) } },
   async ({ params, query, body, access }) => handleWorkflowClawCallback(params, query, body, access.run.workspaceId),
 );
 

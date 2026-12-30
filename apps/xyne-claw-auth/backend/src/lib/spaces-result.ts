@@ -56,7 +56,7 @@ const NOT_DELIVERED = "The agent's answer could not be delivered.";
 export async function postSpacesResult(target: URL, result: SpacesResult, named?: { slug: string; orgId: string }): Promise<Response> {
   const workspace = z.string().min(1).parse(target.searchParams.get("workspaceId"));
   const agent = await agentOf(result.sessionId, named);
-  const json = target.searchParams.get("output") === "json";
+  const run = z.string().min(1).parse(target.searchParams.get("runId"));
   if (result.files > 0) log.warn(`[spaces-result] ${result.files} file(s) not sent session=${result.sessionId ?? "?"}`);
   // The data plane adds it to an answer that stays text; a JSON answer has the count beside it.
   const note = result.files > 0 ? `_${result.files} file(s) could not be attached._` : undefined;
@@ -68,7 +68,9 @@ export async function postSpacesResult(target: URL, result: SpacesResult, named?
     ...(result.toolsUsed?.length ? { toolsUsed: result.toolsUsed } : {}),
     ...(result.files > 0 ? { filesNotSent: result.files } : {}),
   };
-  const runId = collectRefMarkers(body).length > 0 && result.sessionId ? ((await dataPlaneRunFor(result.sessionId)) ?? undefined) : undefined;
+  // An answer is taken only from the run it is of. A failure needs none: its run may never have started, or be gone.
+  const ofRun = body.status !== "failed" || !!body.result || !!note || collectRefMarkers(body).length > 0;
+  const runId = ofRun && result.sessionId ? ((await dataPlaneRunFor(result.sessionId)) ?? undefined) : undefined;
   const url = new URL(target);
   if (CONFIG.spacesInternalUrl) {
     const internal = new URL(CONFIG.spacesInternalUrl);
@@ -76,11 +78,11 @@ export async function postSpacesResult(target: URL, result: SpacesResult, named?
     url.host = internal.host;
   }
   const send = async (manifest: string): Promise<Response> => {
-    const sealed = await sealSpacesResult({ agent, workspace, path: target.pathname, manifest, body, runId, json, note });
+    const sealed = await sealSpacesResult({ agent, workspace, path: target.pathname, run, manifest, body, runId, note });
     const res = await callbackFetch(url.toString(), {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-claw-transit-lane": String(CONFIG.spacesTransitLane), ...internalServiceHeaders("POST", url.toString()) },
-      body: JSON.stringify(sealed),
+      headers: { "Content-Type": "application/json", "x-claw-transit-lane": String(CONFIG.spacesTransitLane), "x-claw-result-ticket": sealed.ticket, ...internalServiceHeaders("POST", url.toString()) },
+      body: sealed.body,
     }, { timeoutMs: 60_000 });
     if (res.status === 409) throw new DataPlaneError(409, "stale-manifest", "stale-manifest");
     return res;

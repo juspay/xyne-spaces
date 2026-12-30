@@ -36,7 +36,7 @@ const sent = () => mocks.seal.mock.calls.map(([call]) => (call as { body: Record
 beforeEach(() => {
   mocks.waits.length = 0;
   mocks.post.mockReset();
-  mocks.seal.mockReset().mockResolvedValue({ status: "completed" });
+  mocks.seal.mockReset().mockResolvedValue({ body: "{}", ticket: "ticket" });
 });
 
 describe("deliverSpacesResult", () => {
