@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { ClawApiError } from '../../../services/claw/clawRequest';
-import { threadAppCardState, threadAppMeta, type ThreadAppData } from './threadAppCard.utils';
+import {
+  isPersonClick,
+  threadAppCardState,
+  threadAppMeta,
+  type ThreadAppData,
+} from './threadAppCard.utils';
 
 const link = { appId: 'app-1', versionId: 'ver-2', versionNumber: 2, title: 'Board' };
 const manifest = { title: 'Board' } as ThreadAppData['versions'][number]['manifest'];
@@ -98,5 +103,12 @@ describe('threadAppCardState', () => {
     );
     expect(teammate).toMatchObject({ openVersionId: 'ver-1', versionNumber: 1 });
     expect(threadAppMeta(link, teammate)).toBe('Published · Version 1');
+  });
+});
+
+describe('isPersonClick', () => {
+  it('accepts only a click the browser marks as trusted', () => {
+    expect(isPersonClick({ nativeEvent: { isTrusted: true } as Event })).toBe(true);
+    expect(isPersonClick({ nativeEvent: new Event('click') })).toBe(false);
   });
 });
