@@ -57,9 +57,7 @@ export function useSkillDetailActions(
   const clawUserId = useClawUserId();
   const libraryPath = workspaceId ? `/${workspaceId}/ai/library` : '/ai/library';
   const canEdit = Boolean(
-    skill &&
-    userId &&
-    (skill.ownerUserId === clawUserId || (isAgentAdmin && skill.scope === 'global')),
+    skill && userId && (skill.scope === 'global' ? isAgentAdmin : skill.ownerUserId === clawUserId),
   );
 
   const canRequestGlobal = Boolean(

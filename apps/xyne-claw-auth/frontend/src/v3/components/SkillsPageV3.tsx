@@ -222,12 +222,10 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
 
   /**
    * Whether the current user can manage (toggle/edit/delete) this skill.
-   * Owners always can; admins additionally can on **global-scope** skills.
-   * Mirrors V1 DashboardPage's `canManage = isOwner || isAgentAdmin` rule, which
-   * V1 only applied to the Global Skills section.
+   * An admin for a **global** skill, its owner for a personal one.
    */
   const canManage = (skill: Skill): boolean =>
-    isCurrentUser(skill.ownerUserId) || (isAgentAdmin && skill.scope === "global");
+    skill.scope === "global" ? isAgentAdmin : isCurrentUser(skill.ownerUserId);
 
   const mySkills = skills
     .filter(

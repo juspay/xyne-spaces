@@ -16,7 +16,8 @@ import type { SkillDetailActions } from '../useSkillDetailActions';
 
 const FIELD =
   'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
-const LOCK_NOTE = 'Only the person who created this skill, or an admin, can change it.';
+const LOCK_NOTE =
+  'Only an admin can change a skill the whole org uses. A personal skill is changed by its owner.';
 
 export function SkillOverviewTabV2({
   skill,

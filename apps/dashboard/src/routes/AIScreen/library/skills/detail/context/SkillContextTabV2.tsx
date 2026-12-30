@@ -19,7 +19,8 @@ import {
 } from '../../../shared/primitives/DetailPrimitives';
 import type { SkillDetailActions } from '../useSkillDetailActions';
 
-const LOCK_NOTE = 'Only the person who created this skill, or an admin, can change it.';
+const LOCK_NOTE =
+  'Only an admin can change a skill the whole org uses. A personal skill is changed by its owner.';
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

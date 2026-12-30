@@ -269,7 +269,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
                   <SkillCard
                     key={skill.id}
                     skill={skill}
-                    canDelete
+                    canDelete={skill.scope !== "global" || !!isAgentAdmin}
                     canRequestGlobal={skill.scope !== "global"}
                     deletingSkill={deletingSkill}
                     onDelete={() => handleDelete(skill)}
@@ -289,7 +289,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
                   <SkillCard
                     key={skill.id}
                     skill={skill}
-                    canDelete={isCurrentUser(skill.ownerUserId) || !!isAgentAdmin}
+                    canDelete={!!isAgentAdmin}
                     canRequestGlobal={false}
                     deletingSkill={deletingSkill}
                     onDelete={() => handleDelete(skill)}

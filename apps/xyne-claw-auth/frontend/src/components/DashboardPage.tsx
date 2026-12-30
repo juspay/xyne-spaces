@@ -567,7 +567,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                   <h3 className="mb-2 text-sm font-medium text-zinc-400">My Skills</h3>
                   <div className="space-y-2">
                     {skills.filter((s) => isCurrentUser(s.ownerUserId)).map((skill) => (
-                      <SkillCard key={skill.id} skill={skill} canDelete canEdit canRequestGlobal={skill.scope !== "global"} deletingSkill={deletingSkill} savingSkill={editingSkill}
+                      <SkillCard key={skill.id} skill={skill} canDelete={skill.scope !== "global" || !!isAgentAdmin} canEdit={skill.scope !== "global" || !!isAgentAdmin} canRequestGlobal={skill.scope !== "global"} deletingSkill={deletingSkill} savingSkill={editingSkill}
                         onDelete={async () => {
                           if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                           setDeletingSkill(skill.slug);
@@ -595,7 +595,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                   <h3 className="mb-2 text-sm font-medium text-zinc-400">Global Skills</h3>
                   <div className="space-y-2">
                     {skills.filter((s) => s.scope === "global").map((skill) => {
-                      const canManage = isCurrentUser(skill.ownerUserId) || !!isAgentAdmin;
+                      const canManage = !!isAgentAdmin;
                       return (
                         <SkillCard key={skill.id} skill={skill} canDelete={canManage} canEdit={canManage} canRequestGlobal={false} deletingSkill={deletingSkill} savingSkill={editingSkill}
                           onDelete={async () => {

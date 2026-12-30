@@ -120,7 +120,7 @@ export function SkillSlideOver({
   if (!skill) return null;
 
   const canEdit =
-    (isCurrentUser(skill.ownerUserId) || (isAgentAdmin && skill.scope === "global")) &&
+    (skill.scope === "global" ? isAgentAdmin : isCurrentUser(skill.ownerUserId)) &&
     skill.source !== "seeded";
   const isSeeded = skill.source === "seeded";
 
