@@ -54,13 +54,14 @@ export const organizations = route('/organizations', {
       ),
     }),
   },
-  addMember: {
-    method: 'POST',
-    path: '/:orgId/members',
-    params: orgId,
-    body: z.object({ userId: z.string().min(1), role }),
-    response: memberAnswer,
-  },
+  // Disabled: invitation is the only way to join an organisation and a workspace.
+  // addMember: {
+    // method: 'POST',
+    // path: '/:orgId/members',
+    // params: orgId,
+    // body: z.object({ userId: z.string().min(1), role }),
+    // response: memberAnswer,
+  // },
   updateMemberRole: {
     method: 'PUT',
     path: '/:orgId/members/:userId',

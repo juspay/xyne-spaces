@@ -514,7 +514,7 @@ export function migrateUserProviderIdAcrossWorkspaces(
     async () => {
       const result = await prisma.user.updateMany({
         where: {
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
           authProvider,
           providerUserId: oldProviderUserId,
         },

@@ -40,7 +40,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { OrgRole } from '@xyne/shared';
 import { usePlatform } from '../../hooks/usePlatform';
 import { apiInstance } from '../../services/clients/apiClient';
-import { JoinRequestsSection } from './JoinRequestsSection';
+// import { JoinRequestsSection } from './JoinRequestsSection';
 import { PendingInvitationsSection } from './PendingInvitationsSection';
 
 // ─── types ───────────────────────────────────────────────────────────────────
@@ -704,7 +704,7 @@ export const OrganisationsScreen = (): ReactElement => {
                 </div>
               </div>
 
-              {isOrgAdmin ? <JoinRequestsSection orgId={workspaceOrgId} /> : null}
+              {/* Disabled: join requests. {isOrgAdmin ? <JoinRequestsSection orgId={workspaceOrgId} /> : null} */}
 
               {isOrgAdmin ? <PendingInvitationsSection orgId={workspaceOrgId} /> : null}
 

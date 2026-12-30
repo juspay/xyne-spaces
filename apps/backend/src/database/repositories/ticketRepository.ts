@@ -1,3 +1,4 @@
+import { escapeLike } from '@/utils/sameEmail';
 import { emitDomainEvent } from '@/events/emitDomainEvent';
 import { Prisma } from '@prisma/client';
 import { extractEmailAddress } from '@/utils/email';
@@ -1079,7 +1080,7 @@ export class TicketRepository {
       where: {
         channelId: { in: channelIds },
         type: EmailType.DEFAULT,
-        from: { contains: normalizedSender, mode: 'insensitive' },
+        from: { contains: escapeLike(normalizedSender), mode: 'insensitive' },
       },
       select: { conversationId: true },
       distinct: ['conversationId'],
