@@ -90,19 +90,20 @@ export const internal = route('/internal', {
     body,
     response: z.object({ exists: z.boolean(), canAccess: z.boolean() }),
   },
-  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
-  // /**
-  //  * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
-  //  * conversation and channel; `persisted` is false when no such run is waiting.
-  //  */
-  // autodraftCallback: {
-  //   method: 'POST',
-  //   path: '/email/autodraft-callback/:conversationId/:channelId',
-  //   params: z.object({ conversationId: z.string(), channelId: z.string() }),
-  //   query: z.object({ runId: z.string().optional() }),
-  //   body,
-  //   response: callbackResponse,
-  // },
+  /**
+   * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
+   * conversation and channel; `persisted` is false when the draft wasn't kept.
+   */
+  autodraftCallback: {
+    method: 'POST',
+    path: '/email/autodraft-callback/:conversationId/:channelId',
+    params: z.object({ conversationId: z.string(), channelId: z.string() }),
+    query: z.object({ runId: z.string().optional(), workspaceId: z.string().optional() }),
+    body: clawRunResult,
+    // Nothing is derived from the texts.
+    sourceToDerived: { result: {}, error: {} },
+    response: callbackResponse,
+  },
   // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
   // /** Claw's result for a desk report run. */
   // deskReportCallback: {

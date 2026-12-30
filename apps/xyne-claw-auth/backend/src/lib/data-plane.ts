@@ -973,7 +973,9 @@ export async function spacesBotCall(input: {
   return call("/v1/spaces/bot", body, SpacesBotReply, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken }, input.timeoutMs ?? SPACES_BOT_TIMEOUT_MS);
 }
 
-const SpacesResultReply = z.object({ body: z.string(), ticket: z.string() });
+const ResultName = z.object({ kind: z.enum(["name", "email", "handle", "group"]), name: z.string() });
+export type ResultName = z.infer<typeof ResultName>;
+const SpacesResultReply = z.object({ body: z.string(), ticket: z.string(), names: z.array(ResultName).default([]) });
 
 /**
  * A run's result as its Spaces route takes it (POST /v1/spaces/result): the data plane fills the
@@ -991,7 +993,9 @@ export async function sealSpacesResult(input: {
   runId?: string | undefined;
   /** Added to an answer that stays text. */
   note?: string | undefined;
-}): Promise<{ body: string; ticket: string }> {
+  /** The ids found for the answer's @names, put in as mentions; empty to ask which names it has. */
+  mentions?: Array<ResultName & { id: string }> | undefined;
+}): Promise<z.infer<typeof SpacesResultReply>> {
   const { agent, runId, ...rest } = input;
   const scopeToken = mintEncryptionScopeToken({
     sessionId: `spaces-result-${randomUUID()}`,

@@ -25,6 +25,7 @@ vi.mock("../db.js", async () => {
 });
 vi.mock("../surfaces/spaces/client.js", () => ({ withClawManifest: (send: (manifest: string) => unknown) => send("manifest") }));
 vi.mock("../surfaces/external-api/delivery.js", () => ({ isInternalCallbackOrigin: (url: string) => url.startsWith("https://spaces.test/") }));
+vi.mock("../lib/mention-lookups.js", () => ({ idsOfNames: async (names: Array<{ name: string }>) => names.filter((n) => n.name === "Asha Rao").map((n) => ({ ...n, id: "user-1234" })) }));
 vi.mock("../lib/safe-fetch.js", () => ({ callbackFetch: mocks.post }));
 vi.mock("../lib/internal-service-auth.js", () => ({ internalServiceHeaders: () => ({}) }));
 vi.mock("../lib/data-plane.js", () => {
@@ -53,7 +54,7 @@ beforeEach(async () => {
   mocks.jobs.clear();
   mocks.as.length = 0;
   mocks.post.mockReset();
-  mocks.seal.mockReset().mockResolvedValue({ body: "{}", ticket: "ticket" });
+  mocks.seal.mockReset().mockResolvedValue({ body: "{}", ticket: "ticket", names: [] });
   await deliverSpacesResult(target, answer);
 });
 
@@ -66,6 +67,15 @@ describe("a result for a waiting step", () => {
     await run();
     expect(mocks.as).toEqual([{ kind: "run", orgId: "org-1", agentSlug: "helper" }]);
     expect(mocks.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("gets a mention for each @name that is one person", async () => {
+    mocks.post.mockResolvedValue(said(200));
+    const names = [{ kind: "name", name: "Asha Rao" }, { kind: "name", name: "Nobody Here" }];
+    mocks.seal.mockResolvedValueOnce({ body: "plain", ticket: "t", names }).mockResolvedValueOnce({ body: "mentions", ticket: "t", names });
+    await run();
+    expect(mocks.seal.mock.calls.map(([input]) => input.mentions)).toEqual([[], [{ kind: "name", name: "Asha Rao", id: "user-1234" }]]);
+    expect(mocks.post).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({ body: "mentions" }), expect.anything());
   });
 
   it("is tried again after an error that may pass", async () => {

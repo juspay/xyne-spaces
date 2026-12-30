@@ -121,7 +121,7 @@ test('a field whose texts are each encrypted is neither listed as plaintext nor 
   const schema = z.object({ answer: answer.optional(), a: z.object({ b: answer, c: z.number() }) });
   assert.deepEqual(requestPathsOf(schema), { unreadable: [], encryptedTexts: ['answer', 'a.b'], plaintext: ['a.c'], problems: [] });
   assert.equal(requestPathsOf(z.object({ m: z.record(z.string(), answer) })).problems.length, 1);
-  for (const callback of [api.internal.workflowClawCallback, api.internal.automationClawCallback]) {
+  for (const callback of [api.internal.workflowClawCallback, api.internal.automationClawCallback, api.internal.autodraftCallback]) {
     assert.deepEqual(requestPathsOf(callback.body), {
       unreadable: ['result', 'error'],
       encryptedTexts: ['resultJson'],

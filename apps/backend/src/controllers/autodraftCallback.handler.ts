@@ -2,7 +2,18 @@ import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { clearAutoDraftGeneratingFromCallback, persistAutoDraftFromCallback } from '@/bypassAcl/emailFetchServices';
-import { claimAutoDraftRun, isAutoDraftRunPending } from '@/services/autoDraftRunStore';
+import { autoDraftRunWorkspace, claimAutoDraftRun, isAutoDraftRunPending, releaseAutoDraftRun } from '@/services/autoDraftRunStore';
+import type { ClawRunResult } from '@/services/clawRunResult';
+
+/** The workspace recorded for the run this callback answers. 410 for a run that isn't waiting. */
+export async function waitingAutoDraftRun(input: { params: unknown; query: unknown }): Promise<{ workspaceId: string }> {
+  // Both checked against the route's contract before this runs.
+  const target = input.params as { conversationId: string; channelId: string };
+  const { runId } = input.query as { runId?: string };
+  const workspaceId = runId ? await autoDraftRunWorkspace({ ...target, runId }) : null;
+  if (!workspaceId) throw new ContractError(410, { success: false, error: 'not a waiting run' });
+  return { workspaceId };
+}
 
 /**
  * Claw's result for an auto-draft run (POST /api/internal/email/autodraft-callback/:conversationId/:channelId?runId=,
@@ -11,18 +22,10 @@ import { claimAutoDraftRun, isAutoDraftRunPending } from '@/services/autoDraftRu
  */
 export async function handleAutoDraftCallback(
   params: { conversationId: string; channelId: string; runId?: string },
-  body: unknown,
+  body: ClawRunResult & { sessionId?: string },
 ): Promise<{ success: true; persisted: boolean }> {
   const { conversationId, channelId, runId } = params;
-  const payload = (body ?? {}) as {
-    sessionId?: string;
-    status?: string;
-    result?: unknown;
-    error?: string;
-  };
-
-  const { sessionId, status, error } = payload;
-  const result = typeof payload.result === 'string' ? payload.result : '';
+  const { sessionId, status, result, error } = body;
 
   logger.info('[AutoDraft] callback received', {
     mode: 'autodraft',
@@ -30,10 +33,11 @@ export async function handleAutoDraftCallback(
     channelId,
     sessionId,
     status,
-    resultLen: result.length,
+    hasResult: !!result,
   });
 
-  const draft = status === 'completed' && result.trim() ? result : undefined;
+  const draft = status === 'completed' ? result : undefined;
+  let claimed: string | undefined;
 
   try {
     // Only a draft uses the run up: a failure writes nothing, so a later result of the run still counts.
@@ -50,6 +54,7 @@ export async function handleAutoDraftCallback(
       });
       return { success: true, persisted: false };
     }
+    if (draft) claimed = runId;
 
     // Webhook callback → no HTTP tenant scope. Resolve the channel's workspace and run the writes
     // (email_drafts create in persistAutoDraft) inside a tenant context so workspaceId is stamped.
@@ -76,7 +81,7 @@ export async function handleAutoDraftCallback(
         channelId,
         sessionId,
         status,
-        errorLen: typeof error === 'string' ? error.length : 0,
+        hasError: !!error,
       });
       await clearAutoDraftGeneratingFromCallback(channel.workspaceId, conversationId);
       return { success: true, persisted: false };
@@ -91,6 +96,7 @@ export async function handleAutoDraftCallback(
 
     return { success: true, persisted: true };
   } catch (err) {
+    if (claimed) await releaseAutoDraftRun({ conversationId, channelId, runId: claimed }).catch(() => undefined);
     logger.error('[AutoDraft] callback failed', {
       mode: 'autodraft',
       conversationId,

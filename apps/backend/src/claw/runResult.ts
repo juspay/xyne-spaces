@@ -9,7 +9,7 @@
  *   run, bh, iat, exp (+5 min), jti }: `bh` is the SHA-256 (hex) of the body's exact bytes.
  */
 /** The callbacks that take an encrypted answer. The data plane has the same list (plane/spaces_result.rs ROUTES). */
-const RESULT_PATH = /^\/api\/internal\/(?:workflows-v2\/claw-callback\/[^/]+|automations\/claw-callback\/[^/]+\/[^/]+)$/;
+const RESULT_PATH = /^\/api\/internal\/(?:workflows-v2\/claw-callback\/[^/]+|automations\/claw-callback\/[^/]+\/[^/]+|email\/autodraft-callback\/[^/]+\/[^/]+)$/;
 
 /** The step a run answers, as its note names it. */
 export interface ResultTarget {

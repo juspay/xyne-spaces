@@ -37,3 +37,9 @@ describe('textContains', () => {
     assert.deepEqual(await match('5', ['Infinity', '-Infinity'], 'lt', true), []);
   });
 });
+
+it('joinText makes an agent\'s markdown HTML, without its citations', async () => {
+  const sealed = 'Hi **Asha**,\n\nIt ships today. [clf-tool.1#2]<citation id="1">{"a":1}</citation>';
+  const html = await runComposeTemplate('joinText', { parts: [{ sealed, steps: ['stripCitations', 'markdownToHtml'] }] });
+  assert.equal(html, '<p>Hi <strong>Asha</strong>,</p>\n<p>It ships today. </p>\n');
+});

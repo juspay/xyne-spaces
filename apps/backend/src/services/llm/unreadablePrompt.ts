@@ -9,6 +9,7 @@ import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import type { UnreadablePart, UnreadableText } from '@/services/encryption/egress';
 
 type TextStep = 'trim' | 'stripHtml';
+type ShapeStep = TextStep | 'stripCitations' | 'markdownToHtml';
 
 /** A sealed value placed in a sealedJson input after these steps (HTML to text, trim, cut). */
 export class ShapedUnreadable {
@@ -149,7 +150,7 @@ export async function unreadableTextValue(
 /** One sealed value with steps applied (HTML to text, trim, cut), as a box: a prompt part. */
 export async function shapedText(
   value: UnreadableString,
-  options: { workspaceId: string; steps?: TextStep[]; maxLength?: number; fallback?: string },
+  options: { workspaceId: string; steps?: ShapeStep[]; maxLength?: number; fallback?: string },
 ): Promise<UnreadableString> {
   const result = await composeSafe(
     {

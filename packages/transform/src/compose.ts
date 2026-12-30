@@ -4,6 +4,8 @@
  * declared template (a missing or unknown name is a compile error). Builds get the inputs with the
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
+import { marked } from 'marked';
+import { stripCitations } from './utils/citations.js';
 import { emailTicketTitle } from './utils/deskEmail.js';
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
 import { htmlToSlackMrkdwn } from './utils/slack/htmlToMrkdwn.js';
@@ -163,6 +165,8 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
             : step === 'stripHtml' ? stripJoinedHtmlText(value)
             : step === 'stripTags' ? value.replace(/<[^>]*>/g, '')
             : step === 'stripReplyPrefix' ? stripReplyPrefix(value)
+            : step === 'stripCitations' ? stripCitations(value)
+            : step === 'markdownToHtml' ? (marked.parse(value, { async: false }) as string)
             : escapeHtmlText(value);
         }
         if (part.maxLength !== undefined) value = value.slice(0, part.maxLength);

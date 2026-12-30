@@ -13,13 +13,17 @@ import { withClawManifest } from "../surfaces/spaces/client.js";
 import { isInternalCallbackOrigin } from "../surfaces/external-api/delivery.js";
 import { callbackFetch } from "./safe-fetch.js";
 import { DataPlaneError, dataPlaneRunFor, sealSpacesResult } from "./data-plane.js";
+import { idsOfNames } from "./mention-lookups.js";
 import { prisma } from "../db.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
 
 const log = createLogger("spaces-result");
 
 /** Spaces' routes that take an encrypted result. */
-const ROUTES = /^\/api\/internal\/(?:workflows-v2\/claw-callback\/[^/]+|automations\/claw-callback\/[^/]+\/[^/]+)$/;
+const ROUTES = /^\/api\/internal\/(?:workflows-v2\/claw-callback\/[^/]+|automations\/claw-callback\/[^/]+\/[^/]+|email\/autodraft-callback\/[^/]+\/[^/]+)$/;
+
+/** An email draft names people as text. */
+const DRAFTS = "/api/internal/email/";
 
 /** `url` when it is one of them, on our own Spaces. */
 export function spacesResultRoute(url: string): URL | undefined {
@@ -84,7 +88,12 @@ async function post(target: URL, result: SpacesResult, named: ResultAgent): Prom
     url.host = internal.host;
   }
   const send = async (manifest: string): Promise<Response> => {
-    const sealed = await sealSpacesResult({ agent, workspace, path: target.pathname, run, manifest, body, runId, note });
+    const seal = (mentions?: Awaited<ReturnType<typeof idsOfNames>>) => sealSpacesResult({ agent, workspace, path: target.pathname, run, manifest, body, runId, note, mentions });
+    let sealed = await seal(target.pathname.startsWith(DRAFTS) ? undefined : []);
+    if (sealed.names.length > 0) {
+      const found = await idsOfNames(sealed.names, { clawAgentId: agent.id, workspaceId: workspace });
+      if (found.length > 0) sealed = await seal(found);
+    }
     const res = await callbackFetch(url.toString(), {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-claw-transit-lane": String(CONFIG.spacesTransitLane), "x-claw-result-ticket": sealed.ticket, ...internalServiceHeaders("POST", url.toString()) },

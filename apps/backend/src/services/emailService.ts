@@ -865,7 +865,7 @@ export class EmailService {
           });
       const clawTask = await unreadableTextValue(clawTaskText, { workspaceId });
       // The callback is accepted only for this run, so an unrecorded run is not dispatched.
-      const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}${await registerAutoDraftRun(conversationId, channelId)}`;
+      const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}${await registerAutoDraftRun(workspaceId, conversationId, channelId)}`;
       const dispatched = await clawClient.runAgentForAutomation({
         sessionId: randomUUID(),
         agentSlug: effectiveAgentSlug,
@@ -1093,7 +1093,7 @@ export class EmailService {
   async persistAutoDraft(params: {
     conversationId: string;
     channelId: string;
-    summary: string;
+    summary: string | UnreadableString;
     ticketId?: string;
     sessionId?: string;
     /**
@@ -1106,7 +1106,7 @@ export class EmailService {
   }): Promise<void> {
     const { conversationId, channelId, summary, ticketId, sessionId, tagSession } = params;
 
-    if (!summary.trim()) {
+    if (typeof summary === 'string' && !summary.trim()) {
       logger.warn('[AutoDraft] skip persist: empty summary', {
         mode: 'autodraft',
         ticketId,
@@ -1117,8 +1117,10 @@ export class EmailService {
       return;
     }
 
-    const cleanedSummary = stripCitationBlock(summary).replace(CLF_TOKEN_RE, '');
-    const html = await marked.parse(cleanedSummary);
+    // An encrypted draft is made HTML by the encryption service.
+    const html = typeof summary === 'string'
+      ? await marked.parse(stripCitationBlock(summary).replace(CLF_TOKEN_RE, ''))
+      : await shapedText(summary, { workspaceId: await this.channelRepository.getWorkspaceId(channelId), steps: ['stripCitations', 'markdownToHtml'] });
     const now = new Date();
     try {
       const existingSeed = await this.prisma.emailDraft.findFirst({
@@ -1167,7 +1169,7 @@ export class EmailService {
         ticketId,
         conversationId,
         sessionId,
-        htmlLen: html.length,
+        htmlLen: typeof html === 'string' ? html.length : undefined,
       });
     } catch (error) {
       logger.error('[AutoDraft] persist failed', {
@@ -1205,7 +1207,7 @@ export class EmailService {
       ticketId,
       conversationId,
       sessionId,
-      summaryLen: summary.length,
+      summaryLen: typeof summary === 'string' ? summary.length : undefined,
     });
   }
 

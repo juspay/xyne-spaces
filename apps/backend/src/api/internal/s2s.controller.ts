@@ -6,12 +6,13 @@ import { getEncryptionProvider } from '@/services/encryption';
 // import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService'; (disabled callback)
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback, waitingWorkflowRun } from '@/workflowsV2/agents/callback';
+import { waitingAutoDraftRun } from '@/controllers/autodraftCallback.handler';
 import { waitingAutomationRun } from '@/automations/routes/claw-callback.handler';
 import { answeredBy, clawService, clawSignedBody, signedResultBody } from './clawService';
 import {
   checkConversationAccessForNamedUser,
-  // The disabled callbacks' (fa30d7-10): handleAutoDraftClawCallbackInChannelWorkspace,
-  // handleDeskCanvasClawCallbackInCanvasWorkspace, handleDeskReportClawCallbackInChannelWorkspace, storeTwinReplyDraftInOwnerWorkspace.
+  handleAutoDraftClawCallbackInChannelWorkspace,
+  // The disabled callbacks' (fa30d7-10): handleDeskCanvasClawCallbackInCanvasWorkspace, handleDeskReportClawCallbackInChannelWorkspace, storeTwinReplyDraftInOwnerWorkspace.
   handleAutomationClawCallbackInExecutionWorkspace,
   readClawUserProfileForNamedUser,
 } from '@/bypassAcl/apiRouteServices';
@@ -73,11 +74,12 @@ export const internalConversationAccess = controller(api.internal.conversationAc
   }
 });
 
-// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
-// /** POST /internal/email/autodraft-callback/:conversationId/:channelId?runId=: Claw's auto-draft result. */
-// export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, query, body }) =>
-//   handleAutoDraftClawCallbackInChannelWorkspace({ ...params, runId: query.runId }, body),
-// );
+/** POST /internal/email/autodraft-callback/:conversationId/:channelId?runId=: Claw's auto-draft result. */
+export const internalAutodraftCallback = controller(
+  api.internal.autodraftCallback,
+  { ...signedResultBody, checks: { run: answeredBy(waitingAutoDraftRun) } },
+  async ({ params, query, body }) => handleAutoDraftClawCallbackInChannelWorkspace({ ...params, runId: query.runId }, body),
+);
 
 // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
 // /** POST /internal/desk-report/callback/:channelId/:attachmentId: Claw's desk report result. */
