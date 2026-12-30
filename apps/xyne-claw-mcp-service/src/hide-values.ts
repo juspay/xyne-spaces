@@ -1,6 +1,6 @@
 import { base64, encodedForms, hideForms, longestFirst } from "xyne-claw-mcp-common/encoded-forms";
 
-/** Error text without a connection's credential values: for replies and logs. */
+/** Error text without a connection's credential values: for replies. */
 export type Hide = (text: string) => string;
 
 /** How deep credentials may be nested; a JSON text's own values too. */

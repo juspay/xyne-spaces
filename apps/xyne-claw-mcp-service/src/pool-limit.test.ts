@@ -25,7 +25,7 @@ const dir = mkdtempSync(path.join(tmpdir(), "pool-limit-"));
 /** Calls the server of `key`; the answer is its pid. */
 const call = async (key: string, fingerprint = "f", until?: string, size?: number) => {
   const launch = { transport: "stdio" as const, cmd: process.execPath, args: [FIXTURE], env: {} };
-  const result = await poolCallTool({ key, serverType: "slow", fingerprint, launch, hide: (text) => text }, "data-plane", "wait", { until, size });
+  const result = await poolCallTool({ key, serverType: "slow", fingerprint, launch }, "data-plane", "wait", { until, size });
   return Number((result.content as Array<{ text: string }>)[0]!.text);
 };
 /** A call that runs until `finish`. */
@@ -141,7 +141,7 @@ it("keeps the place of a closed server until its process is gone", async () => {
 });
 
 it("frees a place at once when no process was started", async () => {
-  const missing = (key: string, cmd: string) => poolCallTool({ key, serverType: "slow", fingerprint: "f", launch: { transport: "stdio", cmd, args: ["-y", "not-installed@1.0.0"], env: {} }, hide: (text) => text }, "data-plane", "wait", {});
+  const missing = (key: string, cmd: string) => poolCallTool({ key, serverType: "slow", fingerprint: "f", launch: { transport: "stdio", cmd, args: ["-y", "not-installed@1.0.0"], env: {} } }, "data-plane", "wait", {});
   await expect(missing("x", path.join(dir, "no-such-command"))).rejects.toThrow("ENOENT");
   for (const key of ["y", "z"]) await expect(missing(key, "npx")).rejects.toThrow("not installed");
   const start = vi.spyOn(StdioClientTransport.prototype, "start");
@@ -193,7 +193,7 @@ it("starts a new HTTP session after the server no longer knows the old one", asy
   }).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
-  const ask = () => poolCallTool({ key: "h", serverType: "http", fingerprint: "f", launch: { transport: "http", url, headers: {} }, hide: (text) => text }, "data-plane", "wait", {});
+  const ask = () => poolCallTool({ key: "h", serverType: "http", fingerprint: "f", launch: { transport: "http", url, headers: {} } }, "data-plane", "wait", {});
   try {
     const first = await ask();
     expect(await ask()).toEqual(first);
@@ -237,7 +237,7 @@ it("says that an HTTP server's reply is too large, as JSON and as a stream, and 
   }).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
-  const ask = (args: Record<string, unknown>) => poolCallTool({ key: "h", serverType: "http", fingerprint: "f", launch: { transport: "http", url, headers: {} }, hide: (text) => text }, "data-plane", "wait", args);
+  const ask = (args: Record<string, unknown>) => poolCallTool({ key: "h", serverType: "http", fingerprint: "f", launch: { transport: "http", url, headers: {} } }, "data-plane", "wait", args);
   try {
     for (const stream of [false, true]) await expect(ask({ stream, events: 0, size: 21 }), String(stream)).rejects.toThrow(/larger than 20 MB/);
     expect(poolStats().sessions).toBe(0);
@@ -254,7 +254,7 @@ it("says that an HTTP server's reply is too large, as JSON and as a stream, and 
 it("gives back the places of callers that left, while they waited, joined a start or had a call running", async () => {
   const left = new AbortController();
   const leaving = (key: string, until?: string) =>
-    poolCallTool({ key, serverType: "slow", fingerprint: "f", launch: { transport: "stdio", cmd: process.execPath, args: [FIXTURE], env: {} }, hide: (text) => text }, "data-plane", "wait", { until }, undefined, left.signal);
+    poolCallTool({ key, serverType: "slow", fingerprint: "f", launch: { transport: "stdio", cmd: process.execPath, args: [FIXTURE], env: {} } }, "data-plane", "wait", { until }, undefined, left.signal);
   const [a, b] = [await call("a"), await call("b")];
   const never = path.join(dir, "never");
   const gone = Promise.allSettled([leaving("a", never), leaving("b", never), leaving("c")]);
@@ -266,7 +266,7 @@ it("gives back the places of callers that left, while they waited, joined a star
   expect([a, b].filter(alive)).toHaveLength(1);
   // A start goes on for the caller that stays.
   const other = new AbortController();
-  const target = { key: "e", serverType: "slow", fingerprint: "f", launch: { transport: "stdio" as const, cmd: process.execPath, args: [FIXTURE], env: {} }, hide: (text: string) => text };
+  const target = { key: "e", serverType: "slow", fingerprint: "f", launch: { transport: "stdio" as const, cmd: process.execPath, args: [FIXTURE], env: {} } };
   const quits = expect(poolCallTool(target, "data-plane", "wait", {}, undefined, other.signal)).rejects.toThrow();
   const stays = call("e");
   await vi.waitFor(() => expect(poolStats().starting).toBe(1));
@@ -278,7 +278,7 @@ it("gives back the places of callers that left, while they waited, joined a star
 it("gives back the place of a caller that left while its task waits for the next poll", async () => {
   const left = new AbortController();
   const work = vi.spyOn(Client.prototype, "callTool").mockReturnValueOnce(new Promise(() => {}));
-  const target = { key: "a", serverType: "slow", fingerprint: "f", launch: { transport: "stdio" as const, cmd: process.execPath, args: [FIXTURE], env: {} }, hide: (text: string) => text };
+  const target = { key: "a", serverType: "slow", fingerprint: "f", launch: { transport: "stdio" as const, cmd: process.execPath, args: [FIXTURE], env: {} } };
   const quits = expect(poolCallTool(target, "data-plane", "wait", {}, undefined, left.signal)).rejects.toThrow();
   await vi.waitFor(() => expect(work).toHaveBeenCalled());
   left.abort();
@@ -288,13 +288,12 @@ it("gives back the place of a caller that left while its task waits for the next
 });
 
 it("frees the place of a server that doesn't start", async () => {
-  const missing = { key: "x", serverType: "slow", fingerprint: "f", launch: { transport: "stdio" as const, cmd: process.execPath, args: [`${FIXTURE}.missing`], env: {} }, hide: (text: string) => text };
+  const missing = { key: "x", serverType: "slow", fingerprint: "f", launch: { transport: "stdio" as const, cmd: process.execPath, args: [`${FIXTURE}.missing`], env: {} } };
   for (let i = 0; i < 3; i++) await expect(poolCallTool(missing, "data-plane", "wait", {})).rejects.toThrow();
   expect(await Promise.all([call("a"), call("b")])).toHaveLength(2);
 });
 
-it("logs what a server writes without its credentials, a line too long to keep whole too", async () => {
-  const { hideValues } = await import("./hide-values.js");
+it("logs that a server wrote to its stderr with the line's length, not its text", async () => {
   const token = randomUUID();
   const written: string[] = [];
   const { _stdout } = console as unknown as { _stdout: NodeJS.WriteStream };
@@ -303,15 +302,15 @@ it("logs what a server writes without its credentials, a line too long to keep w
   logger.level = "debug";
   try {
     const launch = { transport: "stdio" as const, cmd: process.execPath, args: ["-e", `process.stderr.write("start " + "${token}".repeat(120)); setTimeout(() => process.stderr.write(" end\\n"), 200)`], env: {} };
-    await expect(poolCallTool({ key: "long", serverType: "slow", fingerprint: "f", launch, hide: hideValues({ token }) }, "data-plane", "wait", {})).rejects.toThrow();
+    await expect(poolCallTool({ key: "long", serverType: "slow", fingerprint: "f", launch }, "data-plane", "wait", {})).rejects.toThrow();
     await vi.waitFor(() => expect(written.join("")).toContain("stderr"));
   } finally {
     logger.level = level;
     spy.mockRestore();
   }
   const line = written.find((text) => text.includes("stderr"))!;
-  expect(line).toContain("start [hidden]");
-  expect(line.replaceAll("[hidden]", "")).not.toContain(token.slice(0, 4));
+  expect(line).toContain("long of data-plane stderr: 4330 chars");
+  expect(written.join("")).not.toContain(token.slice(0, 13));
 });
 
 it("takes 32 when MCP_MAX_SESSIONS is empty, and only a positive whole number", async () => {

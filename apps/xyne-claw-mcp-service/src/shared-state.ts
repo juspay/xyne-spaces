@@ -8,10 +8,10 @@
 import { randomUUID } from "node:crypto";
 import { Redis, type RedisOptions } from "ioredis";
 import { redisConnectionOptions } from "@xyne/redis-iam";
-import { createLogger } from "xyne-claw-shared";
+import { createCheckedLogger, id } from "xyne-claw-shared";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 
-const log = createLogger("mcp-shared-state");
+const log = createCheckedLogger("mcp-shared-state");
 
 const KEY_PREFIX = "claw-mcp:assertion:";
 const CLOSE_CHANNEL = "claw-mcp:close";
@@ -94,7 +94,7 @@ type Connection = Pick<Redis, "set" | "get" | "publish" | "subscribe" | "on" | "
 export function redisSharedState(commands: Connection, subscriber: Connection): SharedState {
   const self = randomUUID();
   for (const [name, conn] of [["commands", commands], ["subscriber", subscriber]] as const) {
-    conn.on("error", (err: Error) => log.error(`[redis] ${name}: ${err.message}`));
+    conn.on("error", (err: Error) => log.error`[redis] ${id(name)}: ${err}`);
   }
   return {
     async claimOnce(id, ttlMs) {
@@ -105,7 +105,7 @@ export function redisSharedState(commands: Connection, subscriber: Connection): 
         // The client sends a command again after a dropped connection: our own value is our claim.
         return (await commands.get(key)) === mine ? "fresh" : "replay";
       } catch (err) {
-        log.error(`[redis] can't check an assertion: ${errMsg(err)}`);
+        log.error`[redis] can't check an assertion: ${err}`;
         return "unavailable";
       }
     },
@@ -117,11 +117,11 @@ export function redisSharedState(commands: Connection, subscriber: Connection): 
         const got = parseClose(raw);
         if (!got) return void log.warn("[redis] ignored a malformed close message");
         if (got.from === self) return; // done here already
-        close(got.message).catch((err: unknown) => log.warn(`[redis] close failed: ${errMsg(err)}`));
+        close(got.message).catch((err: unknown) => log.warn`[redis] close failed: ${err}`);
       });
       // Subscribed again by the client after a reconnect. A close sent meanwhile is missed: that
       // session is only reused with the same credentials, and ends when idle.
-      subscriber.subscribe(CLOSE_CHANNEL).catch((err: unknown) => log.error(`[redis] can't listen for closes: ${errMsg(err)}`));
+      subscriber.subscribe(CLOSE_CHANNEL).catch((err: unknown) => log.error`[redis] can't listen for closes: ${err}`);
     },
     stop() {
       commands.disconnect();

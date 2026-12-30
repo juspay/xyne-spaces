@@ -14,7 +14,7 @@ import { sandboxed } from "./child-sandbox.js";
 import { resolveStdioCommand } from "./installed.js";
 import { numberSetting } from "./number-setting.js";
 import { Places, type Place } from "./places.js";
-import { createLogger } from "xyne-claw-shared";
+import { createCheckedLogger, id } from "xyne-claw-shared";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
 import { policyFromEnv } from "xyne-claw-mcp-common/launch-policy";
 import { givePlaces } from "xyne-claw-shared/mcp/file-places";
@@ -25,9 +25,8 @@ import {
   LaunchRequiredError,
   MCP_REQUEST_TIMEOUT_MS,
   type EvictRequest, type LaunchSpec, type SessionTarget, type ToolDescriptor } from "xyne-claw-shared/mcp/protocol";
-import type { Hide } from "./hide-values.js";
 
-const log = createLogger("mcp-pool");
+const log = createCheckedLogger("mcp-pool");
 
 /**
  * No-op validator for MCP tool output schemas. Client.listTools() compiles a
@@ -44,7 +43,7 @@ const passThroughSchemaValidator: Pick<AjvJsonSchemaValidator, "getValidator"> =
 const TSX_ESM_PATH = path.join(process.cwd(), "node_modules", "tsx", "dist", "esm", "index.mjs");
 const TSX_ESM_URL = `file://${TSX_ESM_PATH}`;
 // The production build runs builtin servers as plain JS and ships no tsx.
-if (!BUNDLED) log.info(`[mcp-pool] tsx loader path=${TSX_ESM_PATH} exists=${existsSync(TSX_ESM_PATH)} cwd=${process.cwd()}`);
+if (!BUNDLED) log.info`[mcp-pool] tsx loader path=${id(TSX_ESM_PATH)} exists=${existsSync(TSX_ESM_PATH)} cwd=${id(process.cwd())}`;
 
 /** Per-request ceiling for tools/call and tools/list (10 minutes). */
 
@@ -129,17 +128,14 @@ function materialiseFiles(launch: Extract<LaunchSpec, { transport: "stdio" }>): 
   };
 }
 
-/** A session to use or start; `hide` takes its credential values out of what is logged. */
-export type PoolTarget = SessionTarget & { hide: Hide };
-
 const TOO_LARGE = `The connector's server sent a reply larger than ${MAX_MESSAGE_BYTES / 1024 / 1024} MB and its session was closed. Ask for less at once; before sending a call that changes something again, check whether it was done.`;
 const CUT = "The connection was closed while its server was starting. Try again.";
 
 /** The longest line of a server's stderr kept in memory; of a longer one the rest is dropped. */
 const MAX_LINE = 65_536;
 
-/** A server's stderr into this service's debug log (it may hold what its tools read), each line (capped) marked with its session, without its credentials. */
-function logStderr(stream: Stream | null, key: string, hide: Hide): void {
+/** That a server wrote to its stderr, with each line's length, into this service's debug log: the text may hold what its tools read. */
+function logStderr(stream: Stream | null, key: string, owner: string): void {
   if (!stream) return;
   let rest = "";
   // Characters split over two chunks stay whole.
@@ -147,7 +143,7 @@ function logStderr(stream: Stream | null, key: string, hide: Hide): void {
     if (!log.isLevelEnabled("debug")) return void (rest = "");
     const lines = (rest + chunk).split("\n");
     rest = (lines.pop() ?? "").slice(0, MAX_LINE);
-    for (const line of lines) if (line.trim()) log.debug(`[mcp-pool] ${key} stderr: ${JSON.stringify(hide(line.slice(0, MAX_LINE)).slice(0, 2000))}`);
+    for (const line of lines) if (line.trim()) log.debug`[mcp-pool] ${id(key)} of ${id(owner)} stderr: ${line}`;
   });
 }
 
@@ -184,7 +180,7 @@ const slotOf = (owner: string, key: string) => `${owner}\n${key}`;
 
 const places = new Places(MAX_STDIO_SESSIONS, (count) => {
   const idle = [...sessions.values()].filter((session) => session.place && session.running === 0).sort((a, b) => a.lastUsedAt - b.lastUsedAt);
-  for (const session of idle.slice(0, count)) void closeSession(session, "session cap");
+  for (const session of idle.slice(0, count)) void closeSession(session, "session-cap");
 });
 
 function forget(session: PoolSession): void {
@@ -197,7 +193,7 @@ async function closeSession(session: PoolSession, reason: string): Promise<void>
   forget(session);
   if (session.place?.closing) return;
   if (session.place) session.place.closing = true;
-  log.info(`[mcp-pool] closing ${session.key} of ${session.owner} (${reason})`);
+  log.info`[mcp-pool] closing ${id(session.key)} of ${id(session.owner)} (${id(reason)})`;
   await session.transport.close().catch(() => {});
   removeDir(session.filesDir);
   if (session.place) places.freeAfterExit(session.place, session.key, EXIT_WAIT_MS);
@@ -218,7 +214,7 @@ function sweepIdleSessions(): void {
     evicted++;
     void closeSession(session, "idle");
   }
-  if (evicted > 0) log.info(`[mcp-pool] idle sweep: evicted ${evicted} session(s) (${sessions.size} cached)`);
+  if (evicted > 0) log.info`[mcp-pool] idle sweep: evicted ${evicted} session(s) (${sessions.size} cached)`;
 }
 
 const idleSweepTimer = setInterval(sweepIdleSessions, SESSION_SWEEP_INTERVAL_MS);
@@ -270,7 +266,7 @@ function limitedFetch(tooLarge: () => void): typeof fetch {
   };
 }
 
-async function startSession(target: PoolTarget, owner: string, launch: LaunchSpec, starting: Start, place?: Place): Promise<PoolSession> {
+async function startSession(target: SessionTarget, owner: string, launch: LaunchSpec, starting: Start, place?: Place): Promise<PoolSession> {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
   let session: PoolSession | undefined;
   let large = false;
@@ -279,14 +275,14 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     large = true;
     if (!session) return void transport.close().catch(() => {});
     session.tooLarge = true;
-    void closeSession(session, "reply too large");
+    void closeSession(session, "reply-too-large");
   };
   let filesDir: string | undefined;
   const readsFiles = launch.transport === "stdio" && launch.cmd === BUILTIN_SERVER_CMD && FILE_SERVERS.has(launch.args[0] ?? "");
   if (launch.transport === "http") {
     if (!launch.url) throw new Error(`Missing HTTP URL for ${target.serverType}`);
     transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: limitedFetch(tooLarge), requestInit: { headers: launch.headers } });
-    log.info(`[mcp-pool] connecting HTTP session for ${target.key} of ${owner}`);
+    log.info`[mcp-pool] connecting HTTP session for ${id(target.key)} of ${id(owner)}`;
   } else {
     if (!launch.cmd) throw new Error(`Missing stdio command for ${target.serverType}`);
     const prepared = materialiseFiles(launch);
@@ -312,10 +308,10 @@ async function startSession(target: PoolTarget, owner: string, launch: LaunchSpe
     const run = sandboxed(started.command, started.args, { env, filesDir });
     transport = new StdioClientTransport({ command: run.command, args: run.args, env, cwd: "/tmp", stderr: "pipe", maxBufferSize: MAX_MESSAGE_BYTES });
     // The server's stderr, line by line under its session: it can't write lines of its own here.
-    logStderr(transport.stderr, `${target.key} of ${owner}`, target.hide);
+    logStderr(transport.stderr, target.key, owner);
     // The client keeps this handler beside its own: the process is gone, also when the start fails.
     if (place) transport.onclose = () => places.free(place);
-    log.info(`[mcp-pool] spawning stdio session for ${target.key} of ${owner}`);
+    log.info`[mcp-pool] spawning stdio session for ${id(target.key)} of ${id(owner)}`;
   }
 
   const client = new Client(
@@ -409,7 +405,7 @@ async function join(slot: string, starting: Start, gone: AbortSignal | undefined
  * Live session for `target`, started from `target.launch` when needed, with this caller already
  * counted in `running`. Throws LaunchRequiredError when a start is needed and no launch was sent.
  */
-async function getSession(target: PoolTarget, owner: string, gone?: AbortSignal): Promise<PoolSession> {
+async function getSession(target: SessionTarget, owner: string, gone?: AbortSignal): Promise<PoolSession> {
   const slot = slotOf(owner, target.key);
   const existing = sessions.get(slot);
   // reused only with the very credentials it runs with: an empty fingerprint is a session with
@@ -451,7 +447,7 @@ async function getSession(target: PoolTarget, owner: string, gone?: AbortSignal)
 }
 
 /** Runs `use` on the target's session, which is not idle meanwhile. */
-async function withSession<T>(target: PoolTarget, owner: string, gone: AbortSignal | undefined, use: (client: Client) => Promise<T>): Promise<T> {
+async function withSession<T>(target: SessionTarget, owner: string, gone: AbortSignal | undefined, use: (client: Client) => Promise<T>): Promise<T> {
   const session = await getSession(target, owner, gone);
   try {
     // A task's next poll may be a while off: a caller that left doesn't wait for it.
@@ -472,7 +468,7 @@ const requestOptions = (gone: AbortSignal | undefined) => {
 };
 
 /** `owner`: the caller (app.ts), whose sessions alone this may use or start. `gone`: it no longer waits for the answer. */
-export async function poolListTools(target: PoolTarget, owner: string, gone?: AbortSignal): Promise<ToolDescriptor[]> {
+export async function poolListTools(target: SessionTarget, owner: string, gone?: AbortSignal): Promise<ToolDescriptor[]> {
   const result = await withSession(target, owner, gone, (client) => client.listTools(undefined, requestOptions(gone)));
   return result.tools.map((t) => ({
     name: t.name,
@@ -499,9 +495,9 @@ async function invokeToolCall(
     for await (const message of client.experimental.tasks.callToolStream(args, undefined, options)) {
       if (message.type === "taskCreated") {
         taskId = message.task.taskId;
-        log.info(`[mcp/task] server=${serverType} tool=${args.name} created task=${taskId} status=${message.task.status}`);
+        log.info`[mcp/task] server=${id(serverType)} tool=${id(args.name)} created task=${id(taskId)} status=${id(message.task.status)}`;
       } else if (message.type === "taskStatus") {
-        log.info(`[mcp/task] server=${serverType} tool=${args.name} task=${message.task.taskId} status=${message.task.status}`);
+        log.info`[mcp/task] server=${id(serverType)} tool=${id(args.name)} task=${id(message.task.taskId)} status=${id(message.task.status)}`;
       } else if (message.type === "result") {
         return message.result;
       } else if (message.type === "error") {
@@ -517,7 +513,7 @@ async function invokeToolCall(
 
 /** Raw MCP tools/call result; the caller interprets content, isError and _meta. `gone`: the caller no longer waits for the answer. */
 export async function poolCallTool(
-  target: PoolTarget,
+  target: SessionTarget,
   owner: string,
   tool: string,
   args: Record<string, unknown>,

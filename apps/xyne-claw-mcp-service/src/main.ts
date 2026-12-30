@@ -23,7 +23,7 @@
  *                               not passed to MCP servers)
  *   PUBLIC_SPACES_URL           public Spaces URL for links in Spaces tool output
  */
-import { createLogger } from "xyne-claw-shared";
+import { createCheckedLogger, id } from "xyne-claw-shared";
 import { callEnv } from "xyne-claw-shared/mcp/call-env";
 import { SPACES_HOST_RELAY_PATH, SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
 import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
@@ -39,7 +39,7 @@ import { checkChildSandbox, readerSandboxFailure, sandboxedReader } from "./chil
 import { childBaseEnv } from "./child-env.js";
 import { sharedStateFromEnv } from "./shared-state.js";
 
-const log = createLogger("mcp-service");
+const log = createCheckedLogger("mcp-service");
 
 // Identify this process in structured logs (overridden by deployment env).
 process.env["SERVICE_NAME"] ||= "xyne-claw-mcp-service";
@@ -50,7 +50,7 @@ if (!verifier.configured) {
   log.error("[mcp-service] no caller public keys (CLAW_DATA_PLANE_PUBLIC_KEYS); refusing to start");
   process.exit(1);
 }
-log.info(`[mcp-service] accepting calls from: ${verifier.callerNames.join(", ")}`);
+log.info`[mcp-service] accepting calls from: ${id(verifier.callerNames)}`;
 
 const clawAuthBase = clawAuthUrl();
 /** As long as claw-auth's attachment ingest may take (routes/attachments.ts). */
@@ -82,11 +82,11 @@ const port = numberSetting("CLAW_MCP_PORT", 3010, 0);
 checkChildSandbox(childBaseEnv());
 // So does each file and web page read here, without the network: where that can't start, they are refused.
 const noReader = readerSandboxFailure();
-if (noReader) log.error(`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${noReader}`);
+if (noReader) log.error`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${noReader}`;
 setUpReader({ sandbox: sandboxedReader, unavailable: noReader !== undefined });
 
 const server = createMcpServiceApp(verifier, undefined, undefined, shared).listen(port, () => {
-  log.info(`[mcp-service] listening on :${port}`);
+  log.info`[mcp-service] listening on :${port}`;
 });
 // For receiving a request, not for answering it (a tool call can run for up to 10 minutes): as long
 // as the data plane's assertion holds, 60 seconds and 30 of clock skew (auth.ts).
@@ -102,7 +102,7 @@ let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  log.info(`[mcp-service] ${signal}: finishing calls, then closing sessions`);
+  log.info`[mcp-service] ${id(signal)}: finishing calls, then closing sessions`;
   await finishCalls(server, SHUTDOWN_GRACE_MS);
   await within(poolCloseAll(), CLOSE_LIMIT_MS);
   shared.stop();

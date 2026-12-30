@@ -387,8 +387,8 @@ describe("xyne-claw-mcp service", () => {
       // What its process writes.
       const noisy = () => run({ serverType: "echo-noisy" }, { session: { key: "u40:noisy", serverType: "echo-noisy", fingerprint: "" } });
       await noisy();
-      expect(written.join("")).toContain("list acme failed (TypeError");
-      expect(written.join("")).toContain("dispatch echo-noisy/echo failed");
+      expect(written.join("")).toContain("list:acme failed (TypeError");
+      expect(written.join("")).toContain("dispatch:echo-noisy/echo failed");
       expect(written.join("")).not.toMatch(/stderr|invalid header value/);
       logger.level = "debug";
       await noisy();
