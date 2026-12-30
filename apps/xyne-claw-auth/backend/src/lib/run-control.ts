@@ -12,6 +12,7 @@ import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { HttpError } from "./http.js";
 import { noteRunStopped } from "./brain-run-stops.js";
 import { fetchClawRunWithRetry } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
@@ -122,7 +123,8 @@ async function asRunUser<T>(body: Record<string, unknown>, who: RunFor, fn: () =
 
 export type RunStream =
   | { ok: true; sessionId: string; task: string; stream: ReadableStream<Uint8Array> }
-  | { ok: false; status: number; error: string };
+  /** `raw`: `error` is the runtime's own reply, for the log; else a refusal's text. */
+  | { ok: false; status: number; error: string; raw?: boolean };
 
 /**
  * Start a run and return the runtime's event stream. The run is recorded before
@@ -171,7 +173,8 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     const errText = await clawRes.text().catch(() => "");
     log.error(`[run-control] claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
     await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
-    return notStarted(clawRes.status || 502, errText || "Failed to reach agent service");
+    await cancelDataPlaneRun(sessionId);
+    return { ok: false, status: clawRes.status || 502, error: errText || "Failed to reach agent service", ...(errText ? { raw: true } : {}) };
   }
 
   await persistUserMessage(prepared);
@@ -253,7 +256,11 @@ export async function consumeRunStream(
   opts: Omit<ConsumeClawStreamOptions, "url" | "body" | "extraHeaders">,
 ): Promise<ConsumeClawStreamResult> {
   const opened = await openRunStream(body, { ...who, ...(opts.signal ? { signal: opts.signal } : {}) });
-  if (!opened.ok) throw new Error(`Claw SSE upstream returned ${opened.status}: ${opened.error.slice(0, 500)}`);
+  if (!opened.ok) {
+    const message = `Claw SSE upstream returned ${opened.status}: ${opened.error.slice(0, 500)}`;
+    // A refusal's text reaches the page, which acts on some of them (approval-required).
+    throw opened.raw ? new Error(message) : new HttpError(opened.status, message);
+  }
   return consumeAlreadyOpenStream(opened.stream, opts.handlers, opts.onSeqGap, opts.artifactContext);
 }
 

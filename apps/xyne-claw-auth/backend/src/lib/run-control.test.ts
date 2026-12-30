@@ -42,7 +42,7 @@ vi.mock("./run-bridge.js", () => ({
   postBrokenSseTerminalCallback: m.postBrokenSseTerminalCallback,
 }));
 
-const { runFor, openRunStream, cancelRun, clearSession, cloneSession, interruptRun } = await import("./run-control.js");
+const { consumeRunStream, runFor, openRunStream, cancelRun, clearSession, cloneSession, interruptRun } = await import("./run-control.js");
 
 const sse = (...frames: string[]) =>
   new ReadableStream<Uint8Array>({
@@ -189,10 +189,22 @@ describe("run-control", () => {
   it("openRunStream closes the run's row when the runtime refuses or can't be reached", async () => {
     m.prepareRun.mockResolvedValue(prepared());
     m.fetchClawRunWithRetry.mockResolvedValue(new Response("busy", { status: 503 }));
-    await expect(openRunStream({ task: "hi" })).resolves.toEqual({ ok: false, status: 503, error: "busy" });
+    await expect(openRunStream({ task: "hi" })).resolves.toEqual({ ok: false, status: 503, error: "busy", raw: true });
     expect(m.failRunStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: "s1" }), "busy");
     expect(m.persistUserMessage).not.toHaveBeenCalled();
     expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("consumeRunStream passes a refusal's text on to the page, and keeps the runtime's own reply for the log", async () => {
+    const { publicError } = await import("./http.js");
+    const start = () => consumeRunStream({ task: "hi" }, {}, { handlers: {} as never }).catch((err: unknown) => err);
+    m.prepareRun.mockResolvedValueOnce({ ok: false, status: 403, error: "approval-required" });
+    expect(publicError(await start())).toContain("approval-required");
+    m.prepareRun.mockResolvedValueOnce({ ok: true, prepared: { sessionId: "s1", forwardBody: {} } });
+    m.fetchClawRunWithRetry.mockResolvedValueOnce(new Response("stack at worker.ts", { status: 500 }));
+    const failed = await start();
+    expect(String(failed)).toContain("stack at worker.ts");
+    expect(publicError(failed, "Internal error")).toBe("Internal error");
   });
 
   it("openRunStream ends the run at the data plane when the runtime can't be reached", async () => {

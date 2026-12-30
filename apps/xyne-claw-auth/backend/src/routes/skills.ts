@@ -31,7 +31,7 @@ import {
   searchSkillsSh,
   topSkillsSh,
 } from "../lib/skill-import.js";
-import { asyncHandler, ok, badRequest, notFound, conflict, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, notFound, conflict, HttpError, publicError, refusalStatus } from "../lib/http.js";
 import { TEXT_AGENT, activateText, ensureText, rejectText } from "../lib/data-plane.js";
 import { DeviceSignature } from "../lib/transit.js";
 import { TextInput, textSource } from "./texts.js";
@@ -198,7 +198,8 @@ router.post("/import", guard({ who: ["user"], check: org.member }), asyncHandler
       await skillRepository.replaceFiles(actor, created, files.map((f) => ({ ...f, content: { plain: f.content, reason: "skill-import" as const } })));
     } catch (err) {
       await skillRepository.delete(slug, ctx.orgId);
-      fail(errMsg(err));
+      log.error(`[skills] import of ${created.id} failed: ${errMsg(err)}`);
+      fail(publicError(err, "Could not import this skill"));
       continue;
     }
     imported.push(created);
@@ -548,7 +549,8 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
   try {
     await skillRepository.replaceFiles({ orgId: skill.orgId, userId: requesterId }, skill, sanitized, deleteSignature.data);
   } catch (err) {
-    throw badRequest(errMsg(err));
+    if (!refusalStatus(err)) throw err;
+    throw badRequest(publicError(err));
   }
 
   const files = await skillRepository.listFiles(skill.id);

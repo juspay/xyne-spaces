@@ -67,13 +67,13 @@ async function requireListAgrees(orgId: string, requesterId: string, targetUserI
 type OrgRole = "OWNER" | "ADMIN" | "MEMBER";
 
 /** One audit row for a change to an org's membership: ids and roles. */
-async function audit(orgId: string, actorUserId: string, targetId: string, granted: boolean, change: "added" | "role" | "agent-admin" | "removed", detail: Record<string, unknown>): Promise<void> {
+async function audit(orgId: string, actorUserId: string, targetId: string, granted: boolean, change: "added" | "role" | "agent-admin" | "removed", detail: Record<string, string | boolean>): Promise<void> {
   await writeAuditLog({
     orgId,
     actorUserId,
     eventType: granted ? "ROLE_GRANTED" : "ROLE_REVOKED",
     targetId,
-    description: `Org member: ${change}`,
+    description: `Org member ${targetId}: ${change} (${Object.entries(detail).map(([k, v]) => `${k} ${v}`).join(", ")})`,
     metadata: { kind: "orgMember", change, ...detail },
   });
 }
@@ -264,10 +264,10 @@ router.post("/:id/members", guard({ who: ["user"], params: { id: org.ownOrg }, c
     create: { orgId, userId: targetUser.id, role: requestedRole, invitedBy: requesterId },
     update: { role: requestedRole, leftAt: null },
   });
+  await audit(orgId, requesterId, targetUser.id, true, "added", { role: requestedRole });
   // Keep the denormalized pointer on User in sync (single-org phase 1).
   await prisma.user.update({ where: { id: targetUser.id }, data: { orgId } });
 
-  await audit(orgId, requesterId, targetUser.id, true, "added", { role: requestedRole });
   log.info(`[organizations] ${targetUser.email} added to org ${orgId} as ${requestedRole} by ${requesterId}`);
   res.status(201).json({ success: true, data: member });
 }));

@@ -8,7 +8,7 @@ const row = {
   tools: {}, mcpInstanceMap: null, fast: false, checks: null, checksVersion: 0, samples: null, model: null, budget: null, skills: [],
 };
 const mocks = vi.hoisted(() => ({
-  audit: vi.fn(), create: vi.fn(), update: vi.fn(), validate: vi.fn(), storeText: vi.fn(), unshare: vi.fn(), find: vi.fn(), replaceSkills: vi.fn(),
+  audit: vi.fn(), create: vi.fn(), update: vi.fn(), validate: vi.fn(), storeText: vi.fn(), unshare: vi.fn(), shares: vi.fn(), find: vi.fn(), replaceSkills: vi.fn(),
 }));
 
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: mocks.audit }));
@@ -19,7 +19,7 @@ vi.mock("../repositories/index.js", () => ({
     disable: async () => row, enable: async () => row, replaceSkills: mocks.replaceSkills,
   },
   subagentShareRepository: {
-    listBySubagent: async () => [],
+    listBySubagent: mocks.shares,
     upsert: async () => ({ userId: "user-2", role: "EDITOR", user: {}, createdAt: new Date(0) }),
     delete: mocks.unshare,
   },
@@ -61,28 +61,29 @@ beforeEach(() => {
   mocks.validate.mockResolvedValue(input);
   mocks.storeText.mockResolvedValue({ marker: "marker-2", facts: {}, changed: true });
   mocks.unshare.mockResolvedValue(row);
+  mocks.shares.mockResolvedValue([]);
 });
 
 describe("subagent audit rows", () => {
   it.each([
-    ["create", "SUBAGENT_CREATED", {}, () => call("post", "/", {}, input)],
-    ["clone", "SUBAGENT_CREATED", { templateId: SUBAGENT_TEMPLATES[0]!.id }, () => call("post", "/templates/:id/clone", { id: SUBAGENT_TEMPLATES[0]!.id })],
-    ["update", "SUBAGENT_UPDATED", { changed: ["description", "systemPrompt"] }, () => {
+    ["create", "SUBAGENT_CREATED", "", {}, () => call("post", "/", {}, input)],
+    ["clone", "SUBAGENT_CREATED", "", { templateId: SUBAGENT_TEMPLATES[0]!.id }, () => call("post", "/templates/:id/clone", { id: SUBAGENT_TEMPLATES[0]!.id })],
+    ["update", "SUBAGENT_UPDATED", " description, systemPrompt", { changed: ["description", "systemPrompt"] }, () => {
       mocks.validate.mockResolvedValue({ ...input, description: "Reviews plans" });
       return call("put", "/:name", name, { ...input });
     }],
-    ["disable", "SUBAGENT_UPDATED", {}, () => call("delete", "/:name", name)],
-    ["enable", "SUBAGENT_UPDATED", {}, () => {
+    ["disable", "SUBAGENT_UPDATED", "", {}, () => call("delete", "/:name", name)],
+    ["enable", "SUBAGENT_UPDATED", "", {}, () => {
       mocks.find.mockResolvedValue({ ...row, enabled: false });
       return call("post", "/:name/enable", name);
     }],
-    ["share", "SUBAGENT_UPDATED", { userId: "user-2", role: "EDITOR" }, () => call("post", "/:name/shares", name, { userIdOrEmail: "user-2" })],
-    ["unshare", "SUBAGENT_UPDATED", { userId: "user-2" }, () => call("delete", "/:name/shares/:userId", { ...name, userId: "user-2" })],
-  ])("%s writes one row with who, which and ids or field names only", async (kind, eventType, detail, act) => {
+    ["share", "SUBAGENT_UPDATED", " user-2", { userId: "user-2", role: "EDITOR" }, () => call("post", "/:name/shares", name, { userIdOrEmail: "user-2" })],
+    ["unshare", "SUBAGENT_UPDATED", " user-2", { userId: "user-2" }, () => call("delete", "/:name/shares/:userId", { ...name, userId: "user-2" })],
+  ])("%s writes one row with who, which and ids or field names only", async (kind, eventType, note, detail, act) => {
     await act();
     expect(mocks.audit).toHaveBeenCalledOnce();
     expect(mocks.audit).toHaveBeenCalledWith({
-      orgId: "org-1", actorUserId: "user-1", eventType, targetId: "sub-1", description: `Subagent: ${kind}`, metadata: { kind, ...detail },
+      orgId: "org-1", actorUserId: "user-1", eventType, targetId: "sub-1", description: `Subagent sub-1: ${kind}${note}`, metadata: { kind, ...detail },
     });
     expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain(PROMPT);
   });
@@ -111,6 +112,8 @@ describe("subagent audit rows", () => {
     expect(mocks.create).toHaveBeenCalledOnce();
     mocks.validate.mockResolvedValue({ ...input, systemPrompt: "marker-1" });
     await call("put", "/:name", name, input);
+    mocks.shares.mockResolvedValue([{ userId: "user-2", role: "EDITOR", user: {} }]);
+    await call("post", "/:name/shares", name, { userIdOrEmail: "user-2" });
     mocks.unshare.mockRejectedValue(new Error("no such share"));
     await call("delete", "/:name/shares/:userId", { ...name, userId: "user-2" });
     expect(mocks.audit).not.toHaveBeenCalled();

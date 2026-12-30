@@ -59,7 +59,7 @@ async function audit(req: Request, targetId: string, action: "enable" | "disable
     ...(actorUserId ? { actorUserId } : {}),
     eventType: "AGENT_CONFIG_UPDATED",
     targetId,
-    description: `Org admin action on a person's Digital Twin: ${action}`,
+    description: `Org admin action on the Digital Twin of ${targetId}: ${action}`,
     metadata: { kind: "digitalTwin", action, ...(backfill ? { from: new Date(backfill.from).toISOString(), to: backfill.to ? new Date(backfill.to).toISOString() : null } : {}) },
   });
 }

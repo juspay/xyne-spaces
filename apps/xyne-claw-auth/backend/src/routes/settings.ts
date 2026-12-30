@@ -403,6 +403,7 @@ router.get("/claude/models", guard({ who: ["user"], check: org.member }), asyncH
     const models = await fetchAnthropicModels({ orgId: cred.vaultScope.org, userId }, cred);
     ok(res, models);
   } catch (err) {
+    log.error("[settings] listing Claude models failed:", err);
     throw badRequest(publicError(err, "Failed to fetch Claude models"));
   }
 }));

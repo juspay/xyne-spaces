@@ -139,14 +139,14 @@ async function createWithTexts(req: Request, v: Pick<ValidatedSubagentInput, "sy
 type SubagentRow = Awaited<ReturnType<typeof subagentDefinitionRepository.update>>;
 
 /** One audit row for a change to a subagent: ids and field names, never a text. */
-async function audit(req: Request, row: Pick<SubagentRow, "id" | "orgId">, kind: "create" | "clone" | "update" | "disable" | "enable" | "share" | "unshare", detail: Record<string, unknown> = {}): Promise<void> {
+async function audit(req: Request, row: Pick<SubagentRow, "id" | "orgId">, kind: "create" | "clone" | "update" | "disable" | "enable" | "share" | "unshare", detail: { templateId?: string; changed?: string[]; userId?: string; role?: string } = {}): Promise<void> {
   const actorUserId = getRequesterId(req);
   await writeAuditLog({
     orgId: row.orgId,
     ...(actorUserId ? { actorUserId } : {}),
     eventType: kind === "create" || kind === "clone" ? "SUBAGENT_CREATED" : "SUBAGENT_UPDATED",
     targetId: row.id,
-    description: `Subagent: ${kind}`,
+    description: `Subagent ${row.id}: ${[kind, detail.changed?.join(", ") ?? detail.userId].filter(Boolean).join(" ")}`,
     metadata: { kind, ...detail },
   });
 }
@@ -778,8 +778,9 @@ router.post("/:name/shares", guard({ who: ["user"], params: { name: subagent.edi
     throw badRequest("owner is already the creator — no share needed");
   }
 
+  const shared = (await subagentShareRepository.listBySubagent(row.id)).some((s) => s.userId === target.id && s.role === role);
   const share = await subagentShareRepository.upsert(row.id, target.id, role, requesterId);
-  await audit(req, row, "share", { userId: target.id, role });
+  if (!shared) await audit(req, row, "share", { userId: target.id, role });
   res.status(201).json({
     success: true,
     data: {

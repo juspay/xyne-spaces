@@ -1,3 +1,4 @@
+import { badRequest } from "../lib/http.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
@@ -13,17 +14,17 @@ const log = createLogger("skill-repository");
  * `.` segments).
  */
 export function normalizeSkillRelativePath(input: string): string {
-  if (typeof input !== "string") throw new Error("relativePath must be a string");
+  if (typeof input !== "string") throw badRequest("relativePath must be a string");
   const trimmed = input.trim();
-  if (!trimmed) throw new Error("relativePath cannot be empty");
+  if (!trimmed) throw badRequest("relativePath cannot be empty");
   // Reject Windows-style drive letters as well as POSIX absolute paths.
   if (/^([a-zA-Z]:[\\/])|^[\\/]/.test(trimmed)) {
-    throw new Error("relativePath must not be absolute");
+    throw badRequest("relativePath must not be absolute");
   }
   const segs = trimmed.replace(/\\/g, "/").split("/").filter((s) => s.length > 0 && s !== ".");
-  if (segs.some((s) => s === "..")) throw new Error("relativePath must not contain '..'");
-  if (segs.length === 0) throw new Error("relativePath cannot be empty after normalization");
-  if (segs.some((s) => s.length > 255)) throw new Error("relativePath segment too long");
+  if (segs.some((s) => s === "..")) throw badRequest("relativePath must not contain '..'");
+  if (segs.length === 0) throw badRequest("relativePath cannot be empty after normalization");
+  if (segs.some((s) => s.length > 255)) throw badRequest("relativePath segment too long");
   return segs.join("/");
 }
 
@@ -139,11 +140,11 @@ export const skillRepository = {
       // from Skill.content and writing a separate row for it would create
       // two writers for the same path.
       if (relativePath === "SKILL.md") {
-        throw new Error('relativePath "SKILL.md" is reserved (use Skill.content)');
+        throw badRequest('relativePath "SKILL.md" is reserved (use Skill.content)');
       }
       const old = existing.get(relativePath);
       if ("marker" in f.content) {
-        if (!old || old.content !== f.content.marker) throw new Error(`${relativePath}: a kept file must send the marker it holds`);
+        if (!old || old.content !== f.content.marker) throw badRequest(`${relativePath}: a kept file must send the marker it holds`);
         rows.push({ skillId: skill.id, relativePath, content: old.content, contentType: f.contentType ?? old.contentType, sizeBytes: old.sizeBytes });
         continue;
       }

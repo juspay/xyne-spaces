@@ -43,25 +43,25 @@ beforeEach(() => {
 
 describe("org membership audit rows", () => {
   it.each([
-    ["added", "ROLE_GRANTED", { role: "MEMBER" }, () => {
+    ["added", "ROLE_GRANTED", "role MEMBER", { role: "MEMBER" }, () => {
       mocks.member.mockResolvedValue(null);
       return call("post", "/:id/members", { userIdOrEmail: "user-2" });
     }],
-    ["role", "ROLE_GRANTED", { from: "MEMBER", to: "ADMIN" }, () => {
+    ["role", "ROLE_GRANTED", "from MEMBER, to ADMIN", { from: "MEMBER", to: "ADMIN" }, () => {
       mocks.admins.add("user-2");
       return call("patch", MEMBER, { role: "ADMIN" });
     }],
-    ["role", "ROLE_REVOKED", { from: "OWNER", to: "ADMIN" }, () => {
+    ["role", "ROLE_REVOKED", "from OWNER, to ADMIN", { from: "OWNER", to: "ADMIN" }, () => {
       mocks.member.mockResolvedValue({ role: "OWNER", leftAt: null });
       return call("patch", MEMBER, { role: "ADMIN" });
     }],
-    ["agent-admin", "ROLE_GRANTED", { agentAdmin: true }, () => call("put", `${MEMBER}/agent-admin`, { agentAdmin: true })],
-    ["removed", "ROLE_REVOKED", { role: "MEMBER" }, () => call("delete", MEMBER)],
-  ])("%s writes one %s row with ids and roles only", async (change, eventType, detail, act) => {
+    ["agent-admin", "ROLE_GRANTED", "agentAdmin true", { agentAdmin: true }, () => call("put", `${MEMBER}/agent-admin`, { agentAdmin: true })],
+    ["removed", "ROLE_REVOKED", "role MEMBER", { role: "MEMBER" }, () => call("delete", MEMBER)],
+  ])("%s writes one %s row with ids and roles only", async (change, eventType, note, detail, act) => {
     await act();
     expect(mocks.audit).toHaveBeenCalledOnce();
     expect(mocks.audit).toHaveBeenCalledWith({
-      orgId: "org-1", actorUserId: "admin-1", eventType, targetId: "user-2", description: `Org member: ${change}`, metadata: { kind: "orgMember", change, ...detail },
+      orgId: "org-1", actorUserId: "admin-1", eventType, targetId: "user-2", description: `Org member user-2: ${change} (${note})`, metadata: { kind: "orgMember", change, ...detail },
     });
   });
 
