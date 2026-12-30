@@ -24,10 +24,12 @@ jest.mock('expo-file-system', () => {
   }
   return { File, Directory: File, Paths: { cache: 'file:///cache' } };
 });
-jest.mock('@react-native-async-storage/async-storage', () => ({
-  getItem: async () => null,
-  setItem: async () => {},
-}));
+jest.mock('@/src/hooks/useMtlsAttachmentFile', () => {
+  const { File } = require('expo-file-system') as { File: new (...parts: string[]) => unknown };
+  return {
+    pictureCacheFile: (kind: string, id: string) => new File('file:///cache', kind, `${id}.jpg`),
+  };
+});
 jest.mock('@/src/config', () => ({ API_BASE_URL: 'https://api.test' }));
 jest.mock('@/src/utils/mtlsDiskCache', () => ({
   cacheMtlsRemoteFile: (options: { url: string; localPath: string }) => mockDownload(options),

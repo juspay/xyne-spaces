@@ -56,6 +56,13 @@ describe('losing a channel', () => {
     assert.match(watch, /if \(lost\) void clearChannelPictures\(\)/);
   });
 
+  it('looks at saved chats only once they are loaded', () => {
+    assert.match(
+      read('src/providers/InitialStateLoader.tsx'),
+      /if \(hasQueryCacheHydrated\) void forgetUnreadableChats\(zero, channelIds, hasLostChannel\)/,
+    );
+  });
+
   it('is checked on every complete channel list, and the list is deleted at sign-out', () => {
     const loader = read('src/providers/InitialStateLoader.tsx');
     assert.match(

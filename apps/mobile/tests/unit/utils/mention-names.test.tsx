@@ -103,8 +103,8 @@ describe.each([
     );
   });
 
-  it('keeps the typed name when the person is not in the directory', () => {
-    expect(convert(mention('u2', 'Ravi'))).toBe('ask [@Ravi](xyne://user/u2) now');
+  it('shows a person who is not in the directory as text, once it has loaded', () => {
+    expect(convert(mention('u2', 'Ravi'))).toBe('ask @Ravi now');
     setUsers();
     expect(convert(mention('u1', 'Priya'))).toBe('ask [@Priya](xyne://user/u1) now');
   });
@@ -162,5 +162,28 @@ describe('chat rows', () => {
     expect(after.rows[0]?.body.markdown).toContain('@Priya Shah');
     expect(after.rows[1]).toBe(before.rows[1]);
     expect(build(after)).toBe(after);
+  });
+
+  it('turns a mention of nobody into text when the directory arrives, and back', () => {
+    // Typed as the name of a real person, which must not make it look like a mention either.
+    const conversations = [conversation('c1', mention('u2', 'Priya Shah'))];
+    const build = (previousState?: IncrementalChatPaintRowsState): IncrementalChatPaintRowsState =>
+      buildChatPaintRowsIncremental({ channelId: 'c', conversations, previousState });
+    const kinds = (state: IncrementalChatPaintRowsState): string[] | undefined =>
+      state.rows[0]?.body.segments.map(({ kind }) => kind);
+    setUsers();
+    const loading = build();
+    expect(kinds(loading)).toContain('mention');
+
+    setUsers(PRIYA);
+    const loaded = build(loading);
+    expect(loaded.rows[0]?.body).toMatchObject({
+      markdown: 'ask @Priya Shah now',
+      plainText: 'ask @Priya Shah now',
+      segments: [{ kind: 'text', text: 'ask @Priya Shah now' }],
+    });
+
+    setUsers(PRIYA, { id: 'u2', name: 'Ravi' });
+    expect(build(loaded).rows[0]?.body.markdown).toBe('ask [@Ravi](xyne://user/u2) now');
   });
 });

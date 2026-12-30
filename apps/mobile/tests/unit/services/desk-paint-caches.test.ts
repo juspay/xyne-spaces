@@ -51,8 +51,9 @@ describe('desk paint caches', () => {
 
   it('are emptied at sign-out and on a workspace change', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/contexts/AuthContext.tsx'), 'utf8');
-    const signOut = source.slice(source.indexOf("stage: 'clear_runtime_caches'"));
-    assert.match(signOut.slice(0, signOut.indexOf('stage:', 10)), /clearDeskPaintCaches\(\);/);
+    assert.match(source, /stage: 'clear_runtime_caches',\s*run: clearRuntimeCaches,/);
+    const signOut = source.slice(source.indexOf('async function clearRuntimeCaches('));
+    assert.match(signOut.slice(0, signOut.indexOf('\n}\n')), /clearDeskPaintCaches\(\);/);
     const start = source.indexOf('const clearWorkspaceRuntimeCaches = ');
     assert.match(
       source.slice(start, source.indexOf('\n  };\n', start)),

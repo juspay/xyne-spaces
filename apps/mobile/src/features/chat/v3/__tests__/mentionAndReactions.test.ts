@@ -106,11 +106,13 @@ describe('buildRows mention names', (): void => {
     }
   });
 
-  it('keeps the typed name of a person who is not in the directory', (): void => {
-    setUsers(priya);
+  it('shows a person who is not in the directory as text, once it has loaded', (): void => {
     const html = typed.replace('u1', 'u7');
-    const model = message(buildRows([base({ markdown: '', html })], ctx));
-    assert.ok(model.body.markdown.includes('[@CEO](xyne://user/u7)'));
+    const markdown = (): string =>
+      message(buildRows([base({ markdown: '', html })], ctx)).body.markdown;
+    assert.equal(markdown(), 'ask [@CEO](xyne://user/u7)');
+    setUsers(priya);
+    assert.equal(markdown(), 'ask @CEO');
   });
 
   it('shows the name from the directory in the text of a card', (): void => {

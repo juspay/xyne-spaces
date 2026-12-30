@@ -29,6 +29,19 @@ describe('attachment file session guards', () => {
     assert.match(hookSource, /if \(getAuthSessionGeneration\(\) !== startedGeneration\)/);
   });
 
+  it('clears saved files at a start that finds no login, but not while the stores are locked', () => {
+    const auth = readFileSync(resolve(process.cwd(), 'src/contexts/AuthContext.tsx'), 'utf8');
+    const start = auth.slice(auth.indexOf('const initializeAuth = '));
+    for (const branch of ['if (!storedUserId) {', '      if (!storedToken) {']) {
+      const body = start.slice(start.indexOf(branch));
+      assert.match(body.slice(0, body.indexOf('return;')), /await clearLeftoverCaches\(\)/);
+    }
+    assert.match(
+      auth.slice(auth.indexOf('async function clearLeftoverCaches(')),
+      /^[^{]*\{\s*if \(!areStoresReadable\) return;\s*await clearRuntimeCaches\(\)/,
+    );
+  });
+
   it('leaves video streaming on its existing generation guard', () => {
     assert.match(videoSource, /buildAttachmentResourceUrl\(API_BASE_URL, attachmentId, 'stream'\)/);
     assert.match(
