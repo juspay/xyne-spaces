@@ -5,7 +5,15 @@
 #
 # Pure Node stdlib (http + global fetch) — no npm dependencies, no package.json needed.
 # Hardened runtime: distroless (no shell, package manager or npm), pinned by digest.
-FROM gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e
+#
+# Debian 13, not 12: the distroless debian12 images are no longer being rebuilt against
+# Debian's security updates, so the newest nodejs22-debian12:nonroot digest still ships
+# libssl3 3.0.18-1~deb12u2 and libc6 2.36-9+deb12u13 — CVE-2026-31789 (CRITICAL) plus
+# CVE-2026-28387/-28388/-28389/-28390/-45447/-84782 (libssl3) and CVE-2026-136270 (libc6).
+# Debian published fixes for bookworm (3.0.19-1~deb12u2 and later), but the image does not
+# carry them, so re-pinning within debian12 cannot clear them — only the distro move can.
+# This proxy is pure Node stdlib with no native dependencies, so the glibc bump is inert here.
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533
 
 WORKDIR /app
 # Root-owned and read-only to the runtime user.
