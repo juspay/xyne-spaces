@@ -71,7 +71,7 @@ spec:
         runAsUser: 0
       containers:
         - name: verdaccio
-          image: verdaccio/verdaccio:5
+          image: verdaccio/verdaccio:5@sha256:9d622d256378c6e7ae09f384774ee2f0f8ac67a66c066db55921a0b7218abc4c
           # NOTE: pod still runs as runAsUser:0 above — verdaccio's PVC data is
           # root-owned, so dropping to non-root needs an fsGroup + one-time chown
           # migration (tracked as a follow-up). These guards are safe regardless.

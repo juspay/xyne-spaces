@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: sandbox-router
-          image: us-central1-docker.pkg.dev/k8s-staging-images/agent-sandbox/sandbox-router:latest-main
+          image: us-central1-docker.pkg.dev/k8s-staging-images/agent-sandbox/sandbox-router:latest-main@sha256:7aa826e21c82423dee44d9f9a8eff79eaaf31ef9176f7aeb0e6e09ef76838816
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

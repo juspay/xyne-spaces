@@ -30,7 +30,7 @@ spec:
       hostPID: true
       containers:
       - name: kube-kata
-        image: quay.io/kata-containers/kata-deploy:3.3.0
+        image: quay.io/kata-containers/kata-deploy:3.3.0@sha256:cc9d7719026032976872b3bf6f2c061f16453db146bb3873a44fbbf22a969f64
         imagePullPolicy: IfNotPresent
         command: ["bash", "-c", "/opt/kata-artifacts/scripts/kata-deploy.sh install"]
         lifecycle:
