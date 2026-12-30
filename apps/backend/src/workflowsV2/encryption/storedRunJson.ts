@@ -30,7 +30,7 @@ import {
   markSealed,
   urlPieceCiphertext,
 } from './embeddedSealed';
-import { encryptWorkspaceTexts, workflowTransitRequired } from './workflowTransit';
+import { encryptWorkspaceTexts, withoutCiphertext, workflowTransitRequired } from './workflowTransit';
 
 /** Where the rule is in the client manifests: tag and RUN_JSON rule name. */
 const RULE_TAG = 'default';
@@ -195,11 +195,11 @@ export function checkRunJsonSteps(
   if (rule) reportUncoveredEnums(rule);
 }
 
-/** Whether every text in `value` is ciphertext, and there is at least one. */
+/** Whether every text in `value` is ciphertext or empty, and there is at least one ciphertext. */
 function allTextSealed(value: unknown): boolean {
   let sealed = 0;
   const walk = (node: unknown): boolean => {
-    if (typeof node === 'string') return isCiphertextValue(node) && ++sealed > 0;
+    if (typeof node === 'string') return node === '' || (isCiphertextValue(node) && ++sealed > 0);
     if (Array.isArray(node)) return node.every(walk);
     if (node && typeof node === 'object') return Object.values(node).every(walk);
     return true;
@@ -431,7 +431,11 @@ export function sealStepOutputs(steps: ReadonlyArray<object>): void {
         const runtime = (args[args.length - 1] as StepContext | undefined)?.runtime;
         const executionId = typeof runtime?.executionId === 'string' ? runtime.executionId : null;
         if (executionId && unsealedRuns.has(executionId)) throw new Error(UNSEALED_RUN_REASON);
-        const output: unknown = await original.apply(this, args);
+        const output: unknown = await (original.apply(this, args) as Promise<unknown>).catch((err: unknown) => {
+          // An answer that didn't fit is quoted in the reason.
+          if (err instanceof Error) err.message = withoutCiphertext(err.message);
+          throw err;
+        });
         if (!output || typeof output !== 'object') return output;
         const attributes = runtime?.attributes as { workspaceId?: unknown } | undefined;
         if (typeof attributes?.workspaceId !== 'string' || !attributes.workspaceId) {

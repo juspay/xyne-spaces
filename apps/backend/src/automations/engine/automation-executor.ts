@@ -1,4 +1,6 @@
 import { finishUnreadableConfig, withUnreadableEmailText } from './unreadable-template';
+import { assertAgentTextAllowed } from './agent-text';
+import { resolveAutomationPath } from './variable-resolver';
 import type { z } from 'zod';
 import { type Workflow } from '@prisma/client';
 import { repositories } from '@/database/repositories';
@@ -278,11 +280,13 @@ export class AutomationExecutor {
             type?: StepType;
             input?: Record<string, unknown>;
             output?: unknown;
+            agentTextIn?: string[];
           };
           initialCtx.steps[stepConfig.id] = {
             type: fromRow.type ?? stepConfig.type,
             ...(fromRow.input !== undefined ? { input: fromRow.input } : {}),
             output: (fromRow.output ?? {}) as Record<string, unknown>,
+            ...(fromRow.agentTextIn ? { agentTextIn: fromRow.agentTextIn } : {}),
           };
         }
       }
@@ -521,7 +525,7 @@ export class AutomationExecutor {
             where: { id: runId },
             data: { status: EXTERNAL_WAIT_STATUS },
           });
-          if (err.start) await this.startWaitedFor(runId, err.start, [stepName, ...err.branchPath.map(s => s.stepName)]);
+          if (err.start) await this.startWaitedFor(runId, err.start, err.statePatch?.['waitsFor'], [stepName, ...err.branchPath.map(s => s.stepName)]);
           return { kind: 'paused', atIndex: i, externalRef: err.externalRef };
         }
         const errMessage = err instanceof Error ? err.message : String(err);
@@ -533,11 +537,17 @@ export class AutomationExecutor {
   }
 
   /** Runs a parked step's `start`. A failure fails the step (and those it is nested in), then throws. */
-  private async startWaitedFor(runId: string, start: () => Promise<unknown>, stepNames: string[]): Promise<void> {
+  private async startWaitedFor(runId: string, start: () => Promise<unknown>, waitsFor: unknown, stepNames: string[]): Promise<void> {
     try {
       await start();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // This start's answer is stored already, or the step waits for a later run.
+      const step = await this.readStepData(runId, stepNames[0]!);
+      if (waitsFor && (step['waitsFor'] !== waitsFor || 'agentRawResult' in step)) {
+        logger.warn(`[automations] run ${runId} no longer waits for this start, ignoring its failure: ${message}`);
+        return;
+      }
       // The answer may have come although the start reported a failure: then the run has moved on.
       const failed = await this.prisma.workflowExecution.updateMany({
         where: { id: runId, status: EXTERNAL_WAIT_STATUS },
@@ -766,6 +776,7 @@ export class AutomationExecutor {
 
     // UnreadableString trigger text (an email's subject / body) only for the fields that can send it.
     const unreadableTextFields = (stepImpl as { unreadableTextFields?: readonly string[] }).unreadableTextFields ?? [];
+    const agentTextIn = assertAgentTextAllowed(step.config as Record<string, unknown>, path => resolveAutomationPath(context, path), (stepImpl as { agentTextFields?: readonly string[] }).agentTextFields ?? unreadableTextFields);
     const { config: settledConfig, unreadable } = await finishUnreadableConfig(
       this.resolver.resolve(
         step.config,
@@ -801,7 +812,7 @@ export class AutomationExecutor {
     const redactedInput = stepImpl.redactInput ? stepImpl.redactInput(resolvedInput) : resolvedInput;
     // The run's stored state holds no UnreadableString text.
     const persistedInput = { ...redactedInput, ...Object.fromEntries(Object.keys(unreadable).map(key => [key, null])) };
-    context.steps[step.id] = { type: step.type, input: persistedInput, output: {} };
+    context.steps[step.id] = { type: step.type, input: persistedInput, output: {}, ...(agentTextIn.length ? { agentTextIn } : {}) };
     const execInput =
       step.type === 'TRIGGER_WEBHOOK'
         ? {
@@ -828,7 +839,7 @@ export class AutomationExecutor {
             ? this.invokeResume(actionImpl, callCtx.runId, callCtx.stepName, execInput, context)
             : actionImpl.execute(execInput, context),
       );
-      context.steps[step.id] = { type: step.type, input: persistedInput, output };
+      context.steps[step.id] = { type: step.type, input: persistedInput, output, ...(agentTextIn.length ? { agentTextIn } : {}) };
       logger.info(
         `[automations] step OK    id=${step.id} type=${step.type} elapsedMs=${Date.now() - t0}`,
       );

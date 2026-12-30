@@ -23,7 +23,7 @@
  */
 import { createCipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto';
 import { GATEWAY_ANSWERS, UnreadableString, openForEncryptionService } from '@xyne/spec';
-import { isCiphertextValue, isTransitCiphertextValue } from '@xyne/shared';
+import { isCiphertextValue, isTransitCiphertextValue } from '@xyne/crypto';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type {
@@ -162,6 +162,9 @@ export function sealTransitValue(text: string): string {
 }
 
 /** Storage ciphertext under a workspace DEK, whole and well-formed (@xyne/shared isCiphertextValue); transit ciphertext (`tk-…`) is not. */
+/** `text` (an error's) with any ciphertext in it replaced by a word. */
+export const withoutCiphertext = (text: string): string => text.replace(/ENC:v[^\s"',}\]]+/g, '(encrypted)');
+
 export function isStorageCiphertext(value: unknown): value is string {
   return isCiphertextValue(value) && !isTransitCiphertextValue(value);
 }
@@ -174,10 +177,23 @@ export function isStorageCiphertext(value: unknown): value is string {
  */
 export function storedOf(value: unknown): string | null {
   if (value instanceof UnreadableString) {
-    const inner = openForEncryptionService(value);
+    const inner = innerOf(value);
     return isStorageCiphertext(inner) ? inner : null;
   }
   return isStorageCiphertext(value) ? value : null;
+}
+
+const innerOf = (value: UnreadableString): string => openForEncryptionService(value);
+
+/**
+ * An agent's text as a run's saved data holds it: storage ciphertext, or with encryption off the
+ * text itself. Throws for anything else, so readable text is never saved while encryption is on.
+ */
+export function savedTextOf(value: UnreadableString): string {
+  const inner = innerOf(value);
+  if (inner !== '' && workflowTransitRequired() && !isStorageCiphertext(inner))
+    throw new WorkflowTransitError("an agent's result must be stored ciphertext");
+  return inner;
 }
 
 /**

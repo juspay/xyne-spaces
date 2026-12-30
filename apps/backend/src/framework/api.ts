@@ -13,6 +13,7 @@ import {
   forEachLeaf,
   formatRequestPath,
   makeUnreadable,
+  requestPathsOf,
   mapAtPath,
   parseRequestPath,
   requestContractOf,
@@ -45,6 +46,7 @@ import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
 import { authenticateClawService, authenticateService } from '@/claw/serviceAuth';
 import { typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
+import { clawTransitLane } from '@/claw/agentApps';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
 import { recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
@@ -195,6 +197,9 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   `x-service-assertion`, bound to the request's method and path (authenticateClawService,
  *   claw/serviceAuth.ts; 401 `{ error: 'Unauthorized' }`, 503 `{ error: 'Service unavailable' }`
  *   when the replay check cannot run). Sets req.clawService, no user.
+ * - `claw-result`: claw-auth, as `claw-service`, bringing a run's result that Claw's data plane
+ *   encrypted on its lane (clawResultLane). No user: the route's access check finds the run and
+ *   names its workspace.
  * - `guest`: someone without an account (the call lobby's guests), through the ingress transit
  *   proxy, which encrypts their requests and decrypts their answers as it does for bots
  *   (guestGatewayCaller). No user: the route checks the guest itself (lobby cookie).
@@ -222,6 +227,20 @@ function guestGatewayCaller(req: Request, _res: Response, next: NextFunction): v
   next();
 }
 
+/**
+ * The lane of a `claw-result` call: Claw's data plane encrypted its fields. Without one the call is
+ * refused while encryption is on.
+ */
+function clawResultLane(req: Request, res: Response, next: NextFunction): void {
+  const lane = clawTransitLane(req);
+  if (lane) req.proxyClient = lane;
+  else if (config.enc.enableDbEncryption) {
+    res.status(400).json({ error: 'Bad request', code: 'CLAW_LANE_REQUIRED' });
+    return;
+  }
+  next();
+}
+
 /** The `session` routes claw-auth may also call for a signed-in user (the spec's clawSessionRoutes). */
 const CLAW_SESSION_ROUTES: ReadonlySet<AnyRouteContract> = new Set<AnyRouteContract>(clawSessionRoutes);
 /** Their login: the session cookie, or claw-auth's assertion with the user's Claw session token. */
@@ -237,6 +256,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
+  'claw-result': [authenticateClawService as RequestHandler, clawResultLane],
   'claw-session': [authenticateClawService as RequestHandler, authMiddleware.authenticateClawSession as RequestHandler],
   guest: [guestGatewayCaller],
   public: [] };
@@ -264,6 +284,7 @@ const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
   'sam-service': 'none',
   'ysweet-token': 'none',
   'claw-service': 'none',
+  'claw-result': 'none',
 };
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */
@@ -797,7 +818,7 @@ function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
  *   validate's checked copy already. An answer that does not fit is the service's doing: a server
  *   error, logged with the issues.
  * - Form: a field the contract keeps plain must not hold ciphertext, at any depth; an
- *   `unreadableString()` field must be ciphertext once the encryption service transformed the
+ *   `unreadableString()` field, and each text under an `encryptedTexts()` one, must be ciphertext once the encryption service transformed the
  *   body. Without the transform (client encryption off, a bot without the proxy) everything is
  *   plaintext and is encrypted at rest on write.
  * - Facts: only from encrypted fields. When the encryption service extracted none (it did not
@@ -807,7 +828,7 @@ function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
 function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestContract): RequestHandler {
   const factNames = derivedNames(encryption);
   const encrypted = encryption.unreadableFields.length > 0;
-  const unreadablePaths = encryption.unreadableFields.map((field) => parseRequestPath(field) ?? [field]);
+  const unreadablePaths = [...encryption.unreadableFields, ...requestPathsOf(encryption.schema).encryptedTexts].map((field) => parseRequestPath(field) ?? [field]);
   return function contractFieldsAndFactsMiddleware(req, res, next) {
     let body: Record<string, unknown>;
     if (encrypted) {
@@ -824,7 +845,7 @@ function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestC
       body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     }
     const transformed = res.locals.encTransformRequest !== undefined;
-    // Every leaf, at any depth, against the contract: a leaf under an unreadableString() path is encrypted, every other one plaintext.
+    // Every leaf, at any depth, against the contract: a leaf under an unreadableString() or encryptedTexts() path is encrypted, every other one plaintext.
     let mismatch: { field: string; unreadable: boolean; problem: string } | undefined;
     forEachLeaf(body, (path, value) => {
       if (mismatch) return;
@@ -893,7 +914,7 @@ const defOf = (schema: unknown): ZodDef | undefined => (schema as { _zod?: { def
  * and the manifest keeps their rules (skipTransform ones too) under `apps`.
  */
 function manifestTagOf(auth: MountAuth): 'apps' | 'claw' | 'default' {
-  if (auth === 'claw-user') return 'claw';
+  if (auth === 'claw-user' || auth === 'claw-result') return 'claw';
   return viaTransitProxy(auth) ? 'apps' : 'default';
 }
 
@@ -1013,7 +1034,7 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
   const encryption = encryptionContractOf(contract);
   return encryptedRoute(encryption, {
     operation: name,
-    resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
+    resolveWorkspaceId: auth === 'guest' || auth === 'claw-result' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
     serviceLogin: serviceLogin(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),

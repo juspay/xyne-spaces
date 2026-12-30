@@ -3,7 +3,8 @@ import { marked } from 'marked';
 import type { AutomationContext } from '../types/context';
 import { tokenize, isPureRef, extractRefPath } from '../util/variable-ref';
 import { UnreadableString } from '@xyne/spec';
-import { UnreadableTemplate } from './unreadable-template';
+import { JsonPart, UnreadableTemplate } from './unreadable-template';
+import { assertKept, holdsUnreadable, isAgentStep, openAgentAnswer } from './agent-text';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -12,6 +13,7 @@ export function resolveAutomationPath(context: AutomationContext, path: string):
   if (segments.length === 0) return undefined;
   if (segments.some(s => FORBIDDEN_KEYS.has(s))) return undefined;
 
+  assertKept(context, segments);
   const head = segments[0];
   if (head === undefined) return undefined;
   let current: unknown;
@@ -30,7 +32,7 @@ export function resolveAutomationPath(context: AutomationContext, path: string):
     if (!Object.prototype.hasOwnProperty.call(current, segment)) return undefined;
     current = (current as Record<string, unknown>)[segment];
   }
-  return current;
+  return isAgentStep(context, head) ? openAgentAnswer(current) : current;
 }
 
 export class VariableResolver {
@@ -69,7 +71,7 @@ export class VariableResolver {
     const tokens = tokenize(value);
     let result = '';
     // UnreadableString refs (an email's subject / body) are kept apart from the text around them.
-    const unreadableParts: (string | UnreadableString)[] = [];
+    const unreadableParts: (string | UnreadableString | JsonPart)[] = [];
     let stripNextSpanClose = false;
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -82,6 +84,11 @@ export class VariableResolver {
       const resolvedValue = resolveAutomationPath(context, token.path);
       if (resolvedValue instanceof UnreadableString) {
         unreadableParts.push(result, resolvedValue);
+        result = '';
+        continue;
+      }
+      if (holdsUnreadable(resolvedValue)) {
+        unreadableParts.push(result, new JsonPart(resolvedValue));
         result = '';
         continue;
       }

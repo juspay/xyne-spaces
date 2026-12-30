@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '../client';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import type { DbEmailDraft } from '@/database/db';
@@ -54,11 +55,11 @@ export class EmailDraftRepository {
   }
 
   // Upsert a draft scoped to a channel + conversation (no user). There's no
-  // unique index on (channelId, conversationId), so this finds-then-writes.
+  // unique index on (channelId, conversationId), so this finds-then-writes. A person's own draft stays.
   async upsertForChannelConversation(data: {
     channelId: string;
     conversationId: string;
-    draftContent: string;
+    draftContent: string | UnreadableString;
   }): Promise<DbEmailDraft> {
     if (!data.conversationId) {
       throw new Error('conversationId is required');
@@ -71,7 +72,7 @@ export class EmailDraftRepository {
     }
 
     const existing = await this.db.emailDraft.findFirst({
-      where: { channelId: data.channelId, conversationId: data.conversationId },
+      where: { channelId: data.channelId, conversationId: data.conversationId, userId: null },
     });
     if (existing) {
       return await this.db.emailDraft.update({

@@ -40,6 +40,13 @@ jest.mock('@/services/encryption/egress', () => ({
     return { status: res.status, body: await res.json() };
   },
 }));
+jest.mock('@/framework/api', () => ({
+  ContractError: class extends Error {
+    constructor(readonly status: number) {
+      super('refused');
+    }
+  },
+}));
 jest.mock('./runApproval', () => ({ runApprovalFor: jest.fn(async () => undefined) }));
 
 import { UnreadableString } from '@xyne/spec';
@@ -48,6 +55,8 @@ import { runS2SClawAgent } from '@/services/clawAgentService';
 import { requestDraft } from '@/services/proactivity/dispatch';
 import { signEs256, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 import { personBotNote, readBotNote } from './botNote';
+import { resultTargetOf } from './runResult';
+import { answeredBy } from '@/api/internal/clawService';
 import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, mintOwnRunToken, postAgentFlowAction } from './events';
 
 const agent = { appId: 'app1', installedAppId: 'iid1', botUserId: 'bot1', workspaceId: 'ws1' };
@@ -109,6 +118,31 @@ describe('claw events', () => {
     const generated = `automation-${createHash('sha256').update(String(posted[2]!.sessionId)).digest('hex').slice(0, 32)}`;
     expect(posted.map(conv)).toEqual([automation, automation, generated, 'proactivity_ep-1_helper']);
     expect(conv({ clawRunAgent: mintOwnRunToken(agent) })).toBeUndefined();
+  });
+
+  it("the note for an agent's own run names the step that waits for its answer", () => {
+    const step = 'http://spaces/api/internal/workflows-v2/claw-callback/exec-1?runId=r-1&nodePath=a&output=json';
+    const res = (callbackUrl: string) => JSON.parse(Buffer.from(mintOwnRunToken(agent, 'c-1', resultTargetOf(callbackUrl))!.split('.')[1]!, 'base64url').toString()).res;
+    expect(res(step)).toEqual({ path: '/api/internal/workflows-v2/claw-callback/exec-1', run: 'r-1', json: true });
+    expect(res('http://spaces/api/internal/automations/claw-callback/exec-1/step_0?runId=r-1')).toMatchObject({ run: 'r-1', json: false });
+    expect(res('https://example.org/cb?runId=r-1')).toBeUndefined();
+  });
+
+  it("a result is taken with the data plane's ticket for its body, run and workspace", async () => {
+    const path = '/api/internal/workflows-v2/claw-callback/exec-1';
+    const rawBody = Buffer.from('{"status":"completed"}');
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { iss: 'xyne-claw-data-plane', aud: 'xyne-spaces-api', ws: 'ws1', path, run: 'r-1', bh: bodyHash(rawBody), iat: now, exp: now + 300 };
+    const check = (over: object, key = dataPlane.privateKey, typ = 'claw-run-result+jwt') =>
+      answeredBy(async () => ({ workspaceId: 'ws1' }))({
+        headers: { 'x-claw-result-ticket': signEs256({ ...claims, ...over } as never, key, 'data-plane-1', typ) }, query: { runId: 'r-1' }, route: { method: 'POST', path }, rawBody,
+      } as never);
+    await expect(check({})).resolves.toEqual({ workspaceId: 'ws1' });
+    for (const over of [{ ws: 'ws2' }, { path: `${path}x` }, { run: 'r-2' }, { bh: bodyHash('{}') }, { iat: now - 900, exp: now - 600 }, { exp: now + 3600 }]) {
+      await expect(check(over)).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(check({}, spaces.privateKey)).rejects.toMatchObject({ status: 403 });
+    await expect(check({}, dataPlane.privateKey, 'claw-job-ticket+jwt')).rejects.toMatchObject({ status: 403 });
   });
 
   it('targets the fixed claw-auth agent endpoint', () => {

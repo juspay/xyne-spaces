@@ -1,3 +1,5 @@
+import { UnreadableString } from '@xyne/spec';
+import { buildBotMarkdown } from '@/apps/core/botMessageContent';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
 import { authorCanSeeChannel } from '../util/author-access';
 import { db } from '@/database/client';
@@ -31,6 +33,7 @@ export class CreateEmailDraftStep extends BaseActionStep<
   CreateEmailDraftOutput
 > {
   readonly type = 'CREATE_EMAIL_DRAFT';
+  override readonly unreadableTextFields = ['draftContent'] as const;
   readonly configSchema = CreateEmailDraftConfigSchema;
   readonly outputSchema = CreateEmailDraftOutputSchema;
   readonly name = 'Create an email draft';
@@ -63,10 +66,14 @@ export class CreateEmailDraftStep extends BaseActionStep<
     ) {
       throw new Error('[CREATE_EMAIL_DRAFT] channel is private and the automation author is not a participant');
     }
+    const content = config.draftContent as string | UnreadableString;
     const draft = await repositories.emailDrafts.upsertForChannelConversation({
       channelId: config.channelId as string,
       conversationId: config.conversationId as string,
-      draftContent: sanitizeMessageContent(config.draftContent as string),
+      // Sanitized by the encryption service when it is encrypted.
+      draftContent: content instanceof UnreadableString
+        ? await buildBotMarkdown(content, undefined, context.automation.workspaceId)
+        : sanitizeMessageContent(content),
     });
 
     return {

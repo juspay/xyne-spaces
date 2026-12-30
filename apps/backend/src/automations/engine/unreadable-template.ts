@@ -1,6 +1,6 @@
 import { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
-import { unreadableTextValue } from '@/services/llm/unreadablePrompt';
+import { unreadableJson, unreadableTextValue } from '@/services/llm/unreadablePrompt';
 import type { AutomationContext } from '../types/context';
 
 /**
@@ -9,7 +9,17 @@ import type { AutomationContext } from '../types/context';
  * step field that sends UnreadableString text, and into its literal text (UnreadableString parts empty) anywhere else.
  */
 export class UnreadableTemplate {
-  constructor(readonly parts: readonly (string | UnreadableString)[]) {}
+  constructor(readonly parts: readonly (string | UnreadableString | JsonPart)[]) {}
+}
+
+/** An object or list with UnreadableString text in it, placed in a template as its JSON text. */
+export class JsonPart {
+  constructor(readonly value: unknown) {}
+}
+
+async function templateText(template: UnreadableTemplate, workspaceId: string): Promise<string | UnreadableString> {
+  const parts = await Promise.all(template.parts.map(part => (part instanceof JsonPart ? unreadableJson(part.value, { workspaceId }) : part)));
+  return unreadableTextValue(parts, { workspaceId });
 }
 
 /** The trigger fields that are UnreadableStrings: never in the stored payload, read again for a step that can send them. */
@@ -57,7 +67,7 @@ export async function finishUnreadableConfig(
   const config: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(resolved)) {
     if (unreadableTextFields.includes(key) && (value instanceof UnreadableTemplate || value instanceof UnreadableString)) {
-      const settled = value instanceof UnreadableTemplate ? await unreadableTextValue([...value.parts], { workspaceId }) : value;
+      const settled = value instanceof UnreadableTemplate ? await templateText(value, workspaceId) : value;
       if (settled instanceof UnreadableString) unreadable[key] = settled;
       config[key] = settled;
     } else {

@@ -141,6 +141,8 @@ import {
   clearPlanLastTodos,
 } from "../lib/session-context.js";
 import { emitAgentWorkingSignal } from "../surfaces/spaces/client.js";
+import { spacesResultRoute } from "../lib/spaces-result.js";
+import { deliverSpacesResult } from "../queue/spaces-result-queue.js";
 import { emitAgentProgressDone, emitAgentProgressWorking } from "../surfaces/spaces/agent-progress.js";
 import { isProactivityRun } from "../agent-proactivity/tool-policy.js";
 import { systemNote } from "../lib/notice-format.js";
@@ -233,8 +235,10 @@ export async function scheduleCapacityRetryIfNeeded(
   if (!isPlatform) return false;
   // channelId is only needed to POST the card — a channel-less automation
   // (pure API caller) must still get the silent retry.
-  if (!ctx.agentSlug || !ctx.agentOrgId || !ctx.conversationId || !ctx.senderId) return false;
-  if (interactive && !ctx.channelId) return false;
+  // An agent's own run retries in its own conversation, where its text is sealed; the session's is the Spaces thread, if any.
+  const conversationId = isAgentRunUser(ctx.senderId) ? payload.conversationId || ctx.conversationId : ctx.conversationId;
+  if (!ctx.agentSlug || !ctx.agentOrgId || !conversationId || !ctx.senderId) return false;
+  if (interactive && (!ctx.channelId || !ctx.conversationId)) return false;
 
   const retryToken = crypto.randomUUID();
   const redispatch = {
@@ -242,8 +246,7 @@ export async function scheduleCapacityRetryIfNeeded(
     task: ctx.task ?? "",
     agentSlug: ctx.agentSlug,
     orgId: ctx.agentOrgId,
-    // An agent's own run retries in its own conversation, where its text is sealed; the session's is the Spaces thread.
-    conversationId: isAgentRunUser(ctx.senderId) ? payload.conversationId ?? ctx.conversationId : ctx.conversationId,
+    conversationId,
     channelId: ctx.channelId ?? "",
     ...(ctx.runApproval ? { runApproval: ctx.runApproval } : {}),
     ...(ctx.runMessage ? { message: ctx.runMessage } : {}),
@@ -264,7 +267,8 @@ export async function scheduleCapacityRetryIfNeeded(
     ...(ctx.mode ? { mode: ctx.mode } : {}),
   };
 
-  await expectProviderRetry(retryToken, ctx.conversationId, ctx.agentSlug);
+  const stoppedIn = ctx.conversationId || conversationId;
+  await expectProviderRetry(retryToken, stoppedIn, ctx.agentSlug);
   let card: { messageId: string; spacesAppId?: string } | undefined;
   if (interactive) {
     try {
@@ -298,7 +302,7 @@ export async function scheduleCapacityRetryIfNeeded(
     automation: !!ctx.resultForwardUrl,
     redispatch,
     ...(card ? { card } : {}),
-    stoppedIn: ctx.conversationId,
+    stoppedIn,
   });
   clog.info(`[capacity-retry] scheduled token=${retryToken} interactive=${interactive} automation=${!!ctx.resultForwardUrl} conv=${ctx.conversationId}`);
   return true;
@@ -1937,7 +1941,7 @@ class QueuedApprovalAsked extends Error {}
 /** Queued automations that will never run: tell their callers, which wait for a result. */
 export async function failQueuedAutomations(messages: readonly QueuedMessage[], error: string): Promise<void> {
   for (const m of messages) {
-    if (m.resultForwardUrl) await forwardResult(m.resultForwardUrl, { status: "failed", error }, "");
+    if (m.resultForwardUrl) await forwardResult(m.resultForwardUrl, { status: "failed", error }, "", m.orgId ? { agent: { slug: m.agentSlug, orgId: m.orgId } } : {});
   }
 }
 
@@ -2020,7 +2024,11 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
     ...(msg.runToolLimit ? { runToolLimit: msg.runToolLimit } : {}),
   };
+  // A run that answers a step can end at once: where its result goes is kept before it starts.
+  const sessionId = own && msg.resultForwardUrl ? crypto.randomUUID() : undefined;
+  if (sessionId) await setSession(sessionId, queuedContext);
   const res = await runFor({
+    ...(sessionId ? { sessionId } : {}),
     userId: msg.userId,
     task: msg.task,
     conversationId: own ? msg.runConversationId! : msg.conversationId,
@@ -2237,7 +2245,7 @@ setAutomationRunDispatcher(async (run) => {
   if (typeof callbackSecretEnc === "string") {
     await sendStoredExternalResultCallback({ url: callbackUrl, encryptedSecret: callbackSecretEnc }, { sessionId: run.sessionId, status: "failed", result: "", error });
   } else {
-    await forwardResult(callbackUrl, { sessionId: run.sessionId, status: "failed", error }, "");
+    await forwardResult(callbackUrl, { sessionId: run.sessionId, status: "failed", error }, "", run.orgId ? { agent: { slug: run.agentSlug, orgId: run.orgId } } : {});
   }
 });
 
@@ -2458,6 +2466,12 @@ async function handleAutomationWebhookAs(
   // direct-callback behavior (no interposition, no mention resolution).
   const automationBot: BotRef = { clawAgentId: agent.id, workspaceId: payload.workspaceId ?? null };
   const automationBotUserId = callbackUrl ? await botUserIdFor(automationBot) : "";
+  // Only claw-auth can have the data plane seal an answer for Spaces: such a run can't call back directly.
+  if (callbackUrl && !automationBotUserId && spacesResultRoute(callbackUrl)) {
+    clog.error(`[webhook/automation-run] no bot for agent=${agentSlug} session=${sessionId}: its answer could not be delivered`);
+    res.status(503).json({ success: false, error: "the agent's bot is not available" });
+    return;
+  }
   const interpose = Boolean(callbackUrl && automationBotUserId);
   let automationSlotToken: string | null = null;
   const releaseAutomationSlot = async (): Promise<void> => {
@@ -2816,6 +2830,7 @@ async function handleAutomationWebhookAs(
       // no interpose) otherwise carries NEITHER forward flag, and a recovery
       // replay of it would be indistinguishable from an interactive run.
       isAutomation: true,
+      ...(runToolLimit ? { runToolLimit } : {}),
       // Carry the automation's forward target through recovery. claw calls back
       // with its own sessionId (misses the Redis session keyed by the dispatch
       // id), so /webhook/result resolves ctx from THIS recovery context. Mirror
@@ -2859,6 +2874,8 @@ export async function forwardResult(
     toolsUsed?: string[];
   },
   result: string,
+  /** `stored`: the answer in markers, for a route that takes it encrypted; `agent`: whose run it is, when no run row says so. */
+  { stored, agent }: { stored?: string | undefined; agent?: { slug: string; orgId: string } | undefined } = {},
 ): Promise<void> {
   // The Spaces automation RUN_AGENT executor (backend/src/automations/steps/
   // run-agent.step.ts) reads the forwarded `result` field, runs JSON.parse on it
@@ -2900,6 +2917,13 @@ export async function forwardResult(
   };
   if (!forwardToInternal && !isAllowedExternalCallbackUrl(url)) {
     forwardFailure("refused_origin", "target origin is neither internal nor an allowed external callback — result DROPPED");
+    return;
+  }
+  const encryptedRoute = spacesResultRoute(url);
+  if (encryptedRoute) {
+    const { sessionId, status, error, toolsUsed, attachments } = payload;
+    await deliverSpacesResult(encryptedRoute, { sessionId, status, error, toolsUsed, result: stored ?? result, files: attachments?.length ?? 0 }, agent)
+      .catch((err) => forwardFailure("not_sent", errMsg(err)));
     return;
   }
   const files = await openFiles(payload.attachments, forwardToInternal && !isOwnUrl(url) ? MAX_CALLBACK_BYTES : MAX_OPENED_BYTES);
@@ -3548,6 +3572,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         });
         await deleteSession(sessionId);
       }
+      if (ctx?.resultForwardUrl && spacesResultRoute(ctx.resultForwardUrl)) {
+        await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", error: "The agent was busy in this conversation." }, "", ctx.agentSlug && ctx.agentOrgId ? { agent: { slug: ctx.agentSlug, orgId: ctx.agentOrgId } } : {});
+      }
     }
     // Release OUR busy marker so it doesn't leak for BUSY_TTL_MS (20m) and
     // stall the queue — but do NOT drainNextQueued here: that would instantly
@@ -3702,7 +3729,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       // forwarding, so an over-capacity model self-heals overnight instead of
       // the user finding it undone hours later. The retry is a fresh dispatch
       // carrying the same resultForwardUrl, so its eventual success forwards on.
-      await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      const retried = await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      // Spaces takes one result per run: the retry's, or its giving up (provider-retry-worker.ts).
+      if (retried && spacesResultRoute(ctx.resultForwardUrl)) return;
       await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "");
       return;
     }
@@ -3945,9 +3974,19 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // silent retry as the failed path before forwarding, so the automation
     // self-heals instead of its caller receiving a blank and nobody retrying.
     if (payload.emptyReason === "provider_capacity" && !forwardText.trim()) {
-      await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      const retried = await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      if (spacesResultRoute(ctx.resultForwardUrl)) {
+        // Recovery is done with this run: the retry goes on, or the step is told here.
+        if (deferCompletedRecoveryForEmptyResult) await handleRunCompletion(sessionId, "completed").catch((err) => log.warn(`[webhook/result] recovery not ended for ${sessionId}: ${errMsg(err)}`));
+        if (!retried) await forwardResult(ctx.resultForwardUrl, { ...(sessionId ? { sessionId } : {}), status: "failed", error: "The model provider is over capacity." }, "", ctx.agentSlug && ctx.agentOrgId ? { agent: { slug: ctx.agentSlug, orgId: ctx.agentOrgId } } : {});
+        return;
+      }
     }
-    await forwardResult(ctx.resultForwardUrl, payload, forwardText);
+    const storedText = stored.pendingResponses?.length
+      ? stored.pendingResponses.map((pr) => pr.message).join("\n\n")
+      // An email may well begin with what its writer will do.
+      : ctx.resultForwardUrl.includes("/api/internal/email/") ? stored.result ?? "" : stripWorkingNote(stored.result ?? "");
+    await forwardResult(ctx.resultForwardUrl, payload, forwardText, { stored: storedText, ...(ctx.agentSlug && ctx.agentOrgId ? { agent: { slug: ctx.agentSlug, orgId: ctx.agentOrgId } } : {}) });
     if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
     return;
   }

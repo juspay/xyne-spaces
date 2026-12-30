@@ -704,11 +704,11 @@ export const auth = defineAuth(api, {
     // twinReplyDraft: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     clawCanvasKey: 'public',
     conversationAccess: 'public',
-    // autodraftCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    autodraftCallback: 'claw-result',
     // deskReportCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     // deskCanvasCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
-    // automationClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
-    // workflowClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    automationClawCallback: 'claw-result',
+    workflowClawCallback: 'claw-result',
     // callAiClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     brainBuildEnded: 'public',
     brainRetryGivenUp: 'public',

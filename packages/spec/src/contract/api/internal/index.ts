@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { encryptedTexts, unreadableString } from '../../../core/unreadable-string.js';
 import { sdlc } from './sdlc/index.js';
 import { transitProxy } from './transit-proxy/index.js';
 
@@ -9,6 +10,21 @@ import { transitProxy } from './transit-proxy/index.js';
 // ─── with the same answers. Their plaintext bodies are never logged. ────────────────────────────
 
 const body = z.unknown();
+/**
+ * A finished Claw run's result, encrypted by Claw's data plane on its lane (login `claw-result`).
+ * `resultJson` stands in for `result` when the step asked for JSON: each text in it is encrypted on
+ * its own; its keys, numbers and booleans are readable.
+ */
+const clawRunResult = z.object({
+  sessionId: z.string().optional(),
+  status: z.string().optional(),
+  result: unreadableString().optional(),
+  resultJson: encryptedTexts(z.record(z.string(), z.unknown())).optional(),
+  error: unreadableString().optional(),
+  toolsUsed: z.array(z.string()).optional(),
+  /** Files of the answer that were not sent. */
+  filesNotSent: z.number().optional(),
+});
 /** A Claw run callback's answer once the run's fate is recorded. */
 const callbackResponse = z.object({ success: z.literal(true), persisted: z.boolean() });
 
@@ -72,19 +88,20 @@ export const internal = route('/internal', {
     body,
     response: z.object({ exists: z.boolean(), canAccess: z.boolean() }),
   },
-  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
-  // /**
-  //  * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
-  //  * conversation and channel; `persisted` is false when no such run is waiting.
-  //  */
-  // autodraftCallback: {
-  //   method: 'POST',
-  //   path: '/email/autodraft-callback/:conversationId/:channelId',
-  //   params: z.object({ conversationId: z.string(), channelId: z.string() }),
-  //   query: z.object({ runId: z.string().optional() }),
-  //   body,
-  //   response: callbackResponse,
-  // },
+  /**
+   * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
+   * conversation and channel; `persisted` is false when the draft wasn't kept.
+   */
+  autodraftCallback: {
+    method: 'POST',
+    path: '/email/autodraft-callback/:conversationId/:channelId',
+    params: z.object({ conversationId: z.string(), channelId: z.string() }),
+    query: z.object({ runId: z.string().optional(), workspaceId: z.string().optional() }),
+    body: clawRunResult,
+    // Nothing is derived from the texts.
+    sourceToDerived: { result: {}, error: {} },
+    response: callbackResponse,
+  },
   // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
   // /** Claw's result for a desk report run. */
   // deskReportCallback: {
@@ -104,38 +121,44 @@ export const internal = route('/internal', {
   //   body,
   //   response: callbackResponse,
   // },
-  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
-  // /** Claw's result for an automation's parked RUN_AGENT step: stored on the step, and the run resumed. */
-  // automationClawCallback: {
-  //   method: 'POST',
-  //   path: '/automations/claw-callback/:executionId/:stepName',
-  //   params: z.object({ executionId: z.string(), stepName: z.string() }),
-  //   query: z.object({ runId: z.string().optional() }),
-  //   body,
-  //   response: z.object({ success: z.literal(true) }),
-  // },
-  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
-  // /**
-  //  * Claw's completion callback for a workflow's parked RUN_AGENT step. `nodePath` and `attempt`
-  //  * (required, checked by the controller) say which gate it answers and whether that gate is
-  //  * still current; `turn`, which turn of the step's conversation. `ignored`: why nothing resumed.
-  //  */
-  // workflowClawCallback: {
-  //   method: 'POST',
-  //   path: '/workflows-v2/claw-callback/:executionId',
-  //   params: z.object({ executionId: z.string() }),
-  //   query: z.object({
-  //     runId: z.string().optional(),
-  //     nodePath: z.unknown().optional(),
-  //     attempt: z.unknown().optional(),
-  //     turn: z.unknown().optional(),
-  //     // The run's workspace and creator, so the run is read as that user. Absent on older callbacks.
-  //     workspaceId: z.string().optional(),
-  //     userId: z.string().optional(),
-  //   }),
-  //   body,
-  //   response: z.object({ success: z.literal(true), ignored: z.string().optional() }),
-  // },
+  /**
+   * Claw's result for an automation's parked RUN_AGENT step: `resultJson` always, an answer that is
+   * plain text as `{ result: text }`.
+   */
+  automationClawCallback: {
+    method: 'POST',
+    path: '/automations/claw-callback/:executionId/:stepName',
+    params: z.object({ executionId: z.string(), stepName: z.string() }),
+    query: z.object({ runId: z.string().optional(), workspaceId: z.string().optional() }),
+    body: clawRunResult,
+    // Nothing is derived from the texts.
+    sourceToDerived: { result: {}, error: {} },
+    response: z.object({ success: z.literal(true) }),
+  },
+  /**
+   * Claw's completion callback for a workflow's parked RUN_AGENT step. `nodePath` and `attempt`
+   * (required, checked by the controller) say which gate it answers and whether that gate is
+   * still current; `turn`, which turn of the step's conversation. `ignored`: why nothing resumed.
+   */
+  workflowClawCallback: {
+    method: 'POST',
+    path: '/workflows-v2/claw-callback/:executionId',
+    params: z.object({ executionId: z.string() }),
+    query: z.object({
+      runId: z.string().optional(),
+      nodePath: z.unknown().optional(),
+      attempt: z.unknown().optional(),
+      turn: z.unknown().optional(),
+      // Read by claw-auth: the step asked for a JSON answer.
+      output: z.string().optional(),
+      workspaceId: z.string().optional(),
+      userId: z.string().optional(),
+    }),
+    body: clawRunResult,
+    // Nothing is derived from the texts.
+    sourceToDerived: { result: {}, error: {} },
+    response: z.object({ success: z.literal(true), ignored: z.string().optional() }),
+  },
   // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
   // /** Claw's terminal result for a call AI run (CALL_AI_USE_CLAW_AGENT); `persisted` is false when nothing waits for it. */
   // callAiClawCallback: {

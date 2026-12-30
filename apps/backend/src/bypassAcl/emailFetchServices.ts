@@ -187,7 +187,7 @@ export function clearAutoDraftGeneratingFromCallback(workspaceId: string, conver
     'auto-draft callback: service-authenticated callback has no user session, scope opened off the channel\'s workspaceId',
     'autodraft-callback',
     workspaceId,
-    () => emailService.clearAutoDraftGenerating(conversationId),
+    () => emailService.clearAutoDraftGenerating(conversationId, { orThrow: true }),
   );
 }
 

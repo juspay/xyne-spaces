@@ -23,7 +23,7 @@ import {
 } from '@/automations/services/agent-attachment.service';
 import { workflowAgentRuns } from './agent-runs';
 import { listDispatchableClawAgents, resolveClawRunIdentity } from './identity';
-import { workflowTransitRequired } from '../encryption/workflowTransit';
+import { isStorageCiphertext, withoutCiphertext, workflowTransitRequired } from '../encryption/workflowTransit';
 import { listClawAgentTools, toClawAllowedTools } from './allowed-tools';
 import type { XyneCtx, XyneResourceAttrs } from '../types';
 
@@ -120,12 +120,12 @@ export class ClawAgentProvider
     const attachments = isFirstTurn ? await readInputFiles(input.attachments, ctx) : [];
 
     const callbackUrl = buildCallbackUrl(
-      await workflowAgentRuns.register(ctx.runtime.executionId, ctx.runtime.stepName),
+      await workflowAgentRuns.registerIn(workspaceId, ctx.runtime.executionId, ctx.runtime.stepName, String(attempt), String(input.conversation?.turn ?? '')),
       ctx.runtime.executionId,
       ctx.runtime.stepName,
       attempt,
       input.conversation?.turn,
-      { workspaceId, userId: run?.createdBy ?? undefined },
+      { workspaceId, userId: run?.createdBy ?? undefined, json: input.expectJson === true },
     );
     const response = await dispatchWithBusyRetry(Boolean(conversationId), () => runS2SClawAgent({
       sessionId,
@@ -214,7 +214,8 @@ export async function collectClawResult(
   }
 
   if (envelope.status && envelope.status !== 'completed') {
-    const detail = envelope.error ?? `agent run ${String(envelope.status)}`;
+    // An encrypted reason is no text for an error message; the run's page in Claw has it.
+    const detail = envelope.error && !isStorageCiphertext(envelope.error) ? envelope.error : `agent run ${String(envelope.status)}`;
     throw new Error(
       `[workflows] claw run ${record.externalRef} status=${String(envelope.status)}: ${String(detail)}`,
     );
@@ -222,7 +223,7 @@ export async function collectClawResult(
 
   const raw = typeof envelope.result === 'string'
     ? envelope.result
-    : JSON.stringify(envelope.result ?? '');
+    : envelope.result === undefined ? '' : JSON.stringify(envelope.result);
   // The SDK passes the whole step config, outputType included.
   const expectJson = 'outputType' in stepConfig && stepConfig.outputType === 'json';
   const text = expectJson ? (jsonAtEnd(raw) ?? raw) : raw;
@@ -292,14 +293,16 @@ export function buildCallbackUrl(
   nodePath: string,
   attempt: number,
   turn?: number,
-  run?: { workspaceId: string; userId?: string },
+  run?: { workspaceId: string; userId?: string; json?: boolean },
 ): string {
   const base = config.xyneClaw.callbackUrl.replace(/\/$/, '');
   return `${base}/api/internal/workflows-v2/claw-callback/${encodeURIComponent(executionId)}`
     + `?runId=${runId}&nodePath=${encodeURIComponent(nodePath)}&attempt=${String(attempt)}`
     + (turn !== undefined ? `&turn=${String(turn)}` : '')
     + (run ? `&workspaceId=${encodeURIComponent(run.workspaceId)}` : '')
-    + (run?.userId ? `&userId=${encodeURIComponent(run.userId)}` : '');
+    + (run?.userId ? `&userId=${encodeURIComponent(run.userId)}` : '')
+    // Claw's data plane then encrypts each text of the JSON on its own.
+    + (run?.json ? '&output=json' : '');
 }
 
 function safeClawId(raw: string): string {
@@ -360,7 +363,7 @@ export function buildTask(input: AgentRunInput): string {
       '---',
       '',
       'Your previous response could not be accepted. Reason: '
-      + `${input.repair.reason}${input.repair.error ? ` — ${input.repair.error}` : ''}`,
+      + `${input.repair.reason}${input.repair.error ? ` — ${withoutCiphertext(input.repair.error)}` : ''}`,
     );
   }
 

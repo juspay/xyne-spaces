@@ -49,9 +49,10 @@ export const joinTextPartSchema = z.union([
     /**
      * Applied in order to the sealed value's text: trim, escapeHtml (for HTML output), stripHtml
      * (HTML to readable plain text), stripTags (only the tags removed, as `cleanContent` always was),
+     * stripCitations (an agent's citation blocks and tokens), markdownToHtml,
      * stripReplyPrefix (an email subject's leading `Re:` / `Fwd:` / `Fw:`, repeated, any case; then trimmed).
      */
-    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml', 'stripTags', 'stripReplyPrefix'])).optional(),
+    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml', 'stripTags', 'stripReplyPrefix', 'stripCitations', 'markdownToHtml'])).optional(),
     /** Cut to this many characters after the steps. */
     maxLength: z.number().int().positive().optional(),
     /** Used when the sealed value is null or empty after the steps. */

@@ -2448,6 +2448,9 @@ importers:
       jsonata:
         specifier: 2.3.3
         version: 2.3.3
+      marked:
+        specifier: 17.0.6
+        version: 17.0.6
       node-html-markdown:
         specifier: 2.0.0
         version: 2.0.0

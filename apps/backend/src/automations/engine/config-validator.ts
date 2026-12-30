@@ -18,9 +18,12 @@ import { ValidationIssueCode } from '../types/validation';
 import type { ValidationIssue, ValidationResult } from '../types/validation';
 import type { TriggerRegistry } from '../triggers/trigger-registry';
 import type { StepRegistry } from '../steps/step-registry';
-import { collectRefs, isPureRef } from '../util/variable-ref';
+import { collectRefs, extractRefPath, isPureRef } from '../util/variable-ref';
 import { WEBHOOK_EVENT } from '../triggers/webhook.trigger';
 import { buildAskJevOutputSchema } from '../steps/ask-jev.step';
+import { workflowTransitRequired } from '@/workflowsV2/encryption/workflowTransit';
+import { agentTextNotKept, agentTextRefused, takesAgentText, wholeAnswerRefused } from './agent-text';
+import { ConditionOperator } from '../types/operators';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -67,6 +70,9 @@ function buildWebhookTriggerOutputSchema(triggerConfig: unknown): z.ZodTypeAny {
     .passthrough();
 }
 
+/** What a webhook with an agent's text in its body answers: the reply's text isn't kept. */
+const StatusOnlySchema = z.object({ status: z.number(), ok: z.boolean() });
+
 function buildWebhookActionOutputSchema(stepConfig: unknown): z.ZodTypeAny {
   const cfg = (stepConfig ?? {}) as { responseSchema?: unknown };
   return z
@@ -79,9 +85,32 @@ function buildWebhookActionOutputSchema(stepConfig: unknown): z.ZodTypeAny {
     .passthrough();
 }
 
+/** The operators the encryption service can answer on an agent's text (condition-evaluator.ts), and whether there is one. */
+const AGENT_TEXT_OPERATORS: readonly ConditionOperator[] = [
+  ConditionOperator.CONTAINS,
+  ConditionOperator.EQ,
+  ConditionOperator.NEQ,
+  ConditionOperator.STARTS_WITH,
+  ConditionOperator.EXISTS,
+];
+
+/** Output schemas of agent steps: their texts are encrypted. */
+const agentAnswers = new WeakSet<z.ZodTypeAny>();
+
+/** Marks a step's setting that holds an agent's text, among the schemas of what later steps can refer to. */
+const sealedInputKey = (stepId: string, field: string): string => `${stepId}.input.${field}:sealed`;
+
+/** Whether a declared answer (or part of one) is a text, or an object with one in it. */
+function declaresText(schema: z.ZodTypeAny): boolean {
+  if (schema instanceof z.ZodObject) return Object.values(schema.shape as Record<string, z.ZodTypeAny>).some(declaresText);
+  return schema instanceof z.ZodString;
+}
+
 function buildRunAgentOutputSchema(stepConfig: unknown): z.ZodTypeAny {
   const cfg = (stepConfig ?? {}) as { outputSchema?: unknown };
-  return declaredToZod(cfg.outputSchema);
+  const schema = declaredToZod(cfg.outputSchema);
+  agentAnswers.add(schema);
+  return schema;
 }
 
 /** Strips one optional/nullable/default wrapper, or returns null when `schema` is not one. */
@@ -345,7 +374,21 @@ export class ConfigValidator {
         stepImpl.configSchema,
         outputSchemas,
         issues,
+        (stepImpl as { agentTextFields?: readonly string[] }).agentTextFields ??
+          (stepImpl as { unreadableTextFields?: readonly string[] }).unreadableTextFields,
       );
+      const sealedInputs = workflowTransitRequired()
+        ? new Set(collectRefs(step.config, 'config').filter(ref => this.isAgentText(ref.refPath, outputSchemas)).map(ref => ref.location.split(/[.[]/)[1] ?? ''))
+        : new Set<string>();
+      // A GET sends no body, and reads the reply as usual.
+      if (step.type === 'TRIGGER_WEBHOOK' && (step.config as { method?: unknown }).method === 'GET') sealedInputs.delete('body');
+      if (step.type === 'TRIGGER_WEBHOOK' && sealedInputs.has('body') && (step.config as { encoding?: unknown }).encoding === 'FORM') {
+        issues.push({
+          path: `${stepPath}.config.encoding`,
+          code: ValidationIssueCode.TYPE_MISMATCH,
+          message: "A form body can't carry an agent's text answer, which is encrypted. Use JSON or RAW encoding.",
+        });
+      }
 
       if (step.type === 'SEND_MESSAGE') {
         const attachments = (step.config as { attachments?: unknown }).attachments;
@@ -362,16 +405,26 @@ export class ConfigValidator {
                 issues,
                 null,
               );
+              if (workflowTransitRequired() && this.isAgentText(path, outputSchemas)) {
+                issues.push({
+                  path: `${stepPath}.config.attachments[${attachmentIndex}].templatePaths[${pathIndex}]`,
+                  code: ValidationIssueCode.TYPE_MISMATCH,
+                  message: agentTextRefused('attachments', path),
+                });
+              }
             });
           });
         }
       }
 
       outputSchemas.set(`${step.id}.input`, stepImpl.configSchema);
+      for (const field of sealedInputs) outputSchemas.set(sealedInputKey(step.id, field), z.never());
       outputSchemas.set(
         `${step.id}.output`,
         step.type === 'TRIGGER_WEBHOOK'
-          ? buildWebhookActionOutputSchema(step.config)
+          ? sealedInputs.has('body')
+            ? StatusOnlySchema
+            : buildWebhookActionOutputSchema(step.config)
           : step.type === 'RUN_AGENT'
             ? buildRunAgentOutputSchema(step.config)
             : step.type === 'ASK_JEV'
@@ -437,6 +490,7 @@ export class ConfigValidator {
   ): void {
     if ('variable' in condition && 'operator' in condition) {
       this.checkRef(condition.variable, `${path}.variable`, outputSchemas, issues, null);
+      this.checkAgentTextCondition(condition, path, outputSchemas, issues);
       // The value operand may itself be a variable reference (variable-to-variable
       // comparison). Validate its existence when it's a pure reference; literals
       // (numbers, booleans, plain strings) are left untouched.
@@ -458,17 +512,69 @@ export class ConfigValidator {
     }
   }
 
+  /** An agent's text can only be asked about with some operators, and never be what is compared with. */
+  private checkAgentTextCondition(
+    condition: { variable: string; operator: ConditionOperator; value?: unknown },
+    path: string,
+    outputSchemas: Map<string, z.ZodSchema>,
+    issues: ValidationIssue[],
+  ): void {
+    if (!workflowTransitRequired()) return;
+    const isAgentRef = (ref: unknown): boolean =>
+      typeof ref === 'string' && isPureRef(ref) && this.isAgentText(extractRefPath(ref) ?? '', outputSchemas);
+    const whole = isPureRef(condition.variable) && this.agentPart(extractRefPath(condition.variable) ?? '', outputSchemas) instanceof z.ZodObject;
+    const allowed = whole ? [ConditionOperator.EXISTS] : AGENT_TEXT_OPERATORS;
+    if (isAgentRef(condition.variable) && !allowed.includes(condition.operator)) {
+      issues.push({
+        path: `${path}.operator`,
+        code: ValidationIssueCode.TYPE_MISMATCH,
+        message: `"${condition.operator}" can't be checked on an agent's text answer, which is encrypted. Use contains, equals, not equals or starts with, or have the agent answer a number or true/false.`,
+      });
+    }
+    if (isAgentRef(condition.value)) {
+      issues.push({
+        path: `${path}.value`,
+        code: ValidationIssueCode.TYPE_MISMATCH,
+        message: "A condition can't compare with an agent's text answer, which is encrypted. Compare with a fixed value.",
+      });
+    }
+  }
+
   private validateRefs(
     config: Record<string, unknown>,
     prefix: string,
     configSchema: z.ZodSchema,
     outputSchemas: Map<string, z.ZodSchema>,
     issues: ValidationIssue[],
+    unreadableTextFields?: readonly string[],
   ): void {
     for (const { refPath, location } of collectRefs(config, prefix)) {
       const consumerInner = this.getConsumerInnerSchema(configSchema, location, prefix);
       this.checkRef(`{{context.${refPath}}}`, location, outputSchemas, issues, consumerInner);
+      const setting = location.slice(prefix.length + 1);
+      if (workflowTransitRequired() && !takesAgentText(setting, unreadableTextFields) && this.isAgentText(refPath, outputSchemas)) {
+        issues.push({ path: location, code: ValidationIssueCode.TYPE_MISMATCH, message: agentTextRefused(setting, refPath) });
+      }
+      const raw = config[setting];
+      if (workflowTransitRequired() && takesAgentText(setting, unreadableTextFields) && typeof raw === 'string' && isPureRef(raw) && this.agentPart(refPath, outputSchemas) instanceof z.ZodObject && this.isAgentText(refPath, outputSchemas)) {
+        issues.push({ path: location, code: ValidationIssueCode.TYPE_MISMATCH, message: wholeAnswerRefused(setting, refPath) });
+      }
     }
+  }
+
+  /** Whether a ref names a text of an agent's answer, as the agent step declares it. */
+  private isAgentText(refPath: string, outputSchemas: Map<string, z.ZodSchema>): boolean {
+    const part = this.agentPart(refPath, outputSchemas);
+    return !!part && declaresText(part);
+  }
+
+  /** The part of an agent's declared answer that a ref names; null for any other ref. */
+  private agentPart(refPath: string, outputSchemas: Map<string, z.ZodSchema>): z.ZodTypeAny | null {
+    const [step = '', ...rest] = refPath.replace(/^context\./, '').split('.');
+    if (rest[0] === 'input') return null;
+    const answer = outputSchemas.get(`${step}.output`) as z.ZodTypeAny | undefined;
+    if (!answer || !agentAnswers.has(answer)) return null;
+    return walkSchemaPath(answer, rest[0] === 'output' ? rest.slice(1) : rest);
   }
 
   private checkRef(
@@ -522,6 +628,11 @@ export class ConfigValidator {
         code: ValidationIssueCode.UNKNOWN_REFERENCE,
         message: `"${refString}" — path "${pathSegments.join('.')}" does not exist in the schema of "${resolverKey}".`,
       });
+      return;
+    }
+
+    if (resolverKey.endsWith('.input') && (pathSegments[0] ? outputSchemas.has(sealedInputKey(sourceKey, pathSegments[0])) : [...outputSchemas.keys()].some(key => key.startsWith(`${sourceKey}.input.`) && key.endsWith(':sealed')))) {
+      issues.push({ path: location, code: ValidationIssueCode.TYPE_MISMATCH, message: agentTextNotKept(refPath) });
       return;
     }
 

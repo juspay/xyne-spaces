@@ -11,6 +11,7 @@ import { normalizeStoragePath } from '@xyne/storage';
 import { logger } from '@/utils/logger';
 import type { AutomationContext } from '../types/context';
 import { resolveAutomationPath } from '../engine/variable-resolver';
+import { holdsUnreadable } from '../engine/agent-text';
 import { tokenize } from '../util/variable-ref';
 import { releaseAutomationTemplateTx } from '@/bypassAcl/transactions/automationTemplateService';
 
@@ -240,7 +241,10 @@ export async function readAutomationTemplate(params: {
   };
 }
 
-function stringifyTemplateValue(value: unknown): string {
+function stringifyTemplateValue(value: unknown, path: string): string {
+  if (holdsUnreadable(value)) {
+    throw new Error(`An attachment can't be filled with {{${path}}}: an agent's text answer is encrypted. Put it in the message's text.`);
+  }
   if (value === null || value === undefined) return '';
   if (typeof value === 'object' && !(value instanceof Date)) {
     return JSON.stringify(value, null, 2);
@@ -253,7 +257,7 @@ export function renderAutomationTemplate(content: string, context: AutomationCon
     .map((token) =>
       token.kind === 'literal'
         ? token.text
-        : stringifyTemplateValue(resolveAutomationPath(context, token.path))
+        : stringifyTemplateValue(resolveAutomationPath(context, token.path), token.path)
     )
     .join('');
 }

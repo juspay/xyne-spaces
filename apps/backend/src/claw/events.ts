@@ -18,7 +18,7 @@
  *
  * A run Spaces starts itself (an automation, a desk report, a draft), with no person in it, carries
  * Spaces' word for that instead, in the same body field (mintOwnRunToken): typ "claw-own-run+jwt",
- * claims { iss "xyne-spaces", aud "xyne-claw-data-plane", app, ws, conv?, iat, exp (+1 day), jti }.
+ * claims { iss "xyne-spaces", aud "xyne-claw-data-plane", app, ws, conv?, res?, iat, exp (+1 day), jti }.
  *
  * An event that starts a run also carries a bot note (claw/botNote.ts) for the agent's replies.
  */
@@ -31,6 +31,7 @@ import { logger } from '@/utils/logger';
 import { AppEventType, type BaseAppEvent } from '@/apps/types';
 import { db } from '@/database/client';
 import { externalBody } from '@/services/encryption/egress';
+import type { ResultTarget } from './runResult';
 import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, bodyHash, signSpacesJwt } from './jwt';
 import type { AgentInstall } from './agentApps';
 import { BOT_NOTE_LIFETIME_SECONDS, botNoteHeader } from './botNote';
@@ -72,12 +73,13 @@ const CLAW_OWN_RUN_TYP = 'claw-own-run+jwt';
  * Spaces' word to Claw's data plane that an event of its own starts one run of the agent installed as
  * `install` (plane/devices.rs check_own_run). One per run asked for, good as long as its bot note: the run
  * may wait in claw-auth's queues and be retried. `conversation`, when given, is the one the run starts
- * in (ownRunConversation.ts). Undefined when Spaces has no signing key.
+ * in (ownRunConversation.ts); `result`, the step that waits for its answer (runResult.ts). Undefined when
+ * Spaces has no signing key.
  */
-export function mintOwnRunToken(install: Pick<AgentInstall, 'appId' | 'workspaceId'>, conversation?: string): string | undefined {
+export function mintOwnRunToken(install: Pick<AgentInstall, 'appId' | 'workspaceId'>, conversation?: string, result?: ResultTarget): string | undefined {
   const now = Math.floor(Date.now() / 1000);
   return signSpacesJwt(
-    { iss: SPACES_ISSUER, aud: DATA_PLANE_AUDIENCE, app: install.appId, ws: install.workspaceId, ...(conversation ? { conv: conversation } : {}), iat: now, exp: now + BOT_NOTE_LIFETIME_SECONDS, jti: randomUUID() },
+    { iss: SPACES_ISSUER, aud: DATA_PLANE_AUDIENCE, app: install.appId, ws: install.workspaceId, ...(conversation ? { conv: conversation } : {}), ...(result ? { res: result } : {}), iat: now, exp: now + BOT_NOTE_LIFETIME_SECONDS, jti: randomUUID() },
     CLAW_OWN_RUN_TYP
   );
 }

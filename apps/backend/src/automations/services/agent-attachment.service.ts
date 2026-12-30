@@ -10,6 +10,7 @@
 import { z } from 'zod';
 import { uploadFiles, type UploadedFileResult } from '@/services/fileUploadService';
 import { logger } from '@/utils/logger';
+import { holdsUnreadable, openAgentAnswer } from '../engine/agent-text';
 import type { AutomationContext } from '../types/context';
 
 export const AGENT_ATTACHMENT_MAX_FILES = 10;
@@ -38,7 +39,7 @@ export function parseAgentAttachments(value: unknown): AgentAttachment[] {
   if (!Array.isArray(value)) {
     // Usually an unresolved variable reference; don't fail silently.
     logger.warn(
-      `[agent-attachments] expected an array of attachments, got ${typeof value} — ignoring: ${String(value).slice(0, 200)}`,
+      `[agent-attachments] expected an array of attachments, got ${typeof value} — ignoring`,
     );
     return [];
   }
@@ -66,7 +67,10 @@ export function agentAttachmentsFromContext(context: AutomationContext): AgentAt
   let found: AgentAttachment[] = [];
   let fromStep = '';
   for (const [stepId, entry] of Object.entries(context.steps)) {
-    const parsed = parseAgentAttachments(entry.output?.['attachments']);
+    const attachments = entry.output?.['attachments'];
+    // Encrypted texts are the agent's own field of that name, not files.
+    if (holdsUnreadable(openAgentAnswer(attachments))) continue;
+    const parsed = parseAgentAttachments(attachments);
     if (parsed.length > 0) {
       found = parsed;
       fromStep = stepId;

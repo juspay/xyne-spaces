@@ -14,9 +14,9 @@ import { clawClient } from '../services/claw-client';
 import { parseAgentAttachments } from '../services/agent-attachment.service';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { isStorageCiphertext } from '@/workflowsV2/encryption/workflowTransit';
 
 const DEFAULT_MAX_RETRIES = 3;
-const AGENT_RESULT_LOG_LIMIT = 2_000;
 
 const RunAgentConfigSchema = z.object({
   agentSlug: variableRef(z.string().min(1).describe('Claw agent slug (display/logging only)')),
@@ -48,6 +48,8 @@ type RunAgentOutput = z.infer<typeof RunAgentOutputSchemaPermissive> & Record<st
 export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, RunAgentOutput> {
   readonly type = 'RUN_AGENT';
   override readonly unreadableTextFields = ['prompt'] as const;
+  // Claw can't open an answer Spaces has stored.
+  override readonly agentTextFields = [] as const;
   readonly configSchema = RunAgentConfigSchema;
   readonly outputSchema = RunAgentOutputSchemaPermissive;
   readonly name = 'Run an agent';
@@ -70,14 +72,15 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     const stepName = store.stepName ?? `step_${Math.max(0, Object.keys(context.steps).length - 1)}`;
 
     const sessionId = `${store.runId}:${stepName}`;
-    const callbackUrl = await buildCallbackUrl(store.runId, stepName);
+    const workspaceId = context.automation.workspaceId;
+    const callbackUrl = await buildCallbackUrl(workspaceId, store.runId, stepName);
+    const waitsFor = new URL(callbackUrl).searchParams.get('runId');
 
     const agentSlug = cfg.agentSlug as string;
     // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
     const prompt = cfg.prompt as string | UnreadableString;
     // The run is the agent's own: an automation fires on events nobody triggered, so no user's
     // identity goes with it (claw-client.ts RunAutomationAgentRequest).
-    const workspaceId = context.automation.workspaceId;
     const visibleContext = resolveVisibleConversationContext(context);
 
     logger.info(
@@ -102,7 +105,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
         throw err;
       }
     };
-    throw new PauseStep(`waiting on claw agent ${agentSlug}`, { externalRef: sessionId, start });
+    throw new PauseStep(`waiting on claw agent ${agentSlug}`, { externalRef: sessionId, start, statePatch: { waitsFor } });
   }
 
   async onResume(
@@ -117,8 +120,9 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
 
     const envelopeStatus = (agentRawResult as { status?: unknown }).status;
     if (envelopeStatus && envelopeStatus !== 'completed') {
-      const envErr =
-        (agentRawResult as { error?: unknown }).error ?? `agent run ${String(envelopeStatus)}`;
+      const reason = (agentRawResult as { error?: unknown }).error;
+      // An encrypted reason is no text for an error message; the run's page in Claw has it.
+      const envErr = reason && !isStorageCiphertext(reason) ? reason : `agent run ${String(envelopeStatus)}`;
       throw new Error(`[RUN_AGENT] claw run status=${String(envelopeStatus)}: ${String(envErr)}`);
     }
 
@@ -128,12 +132,18 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       (agentRawResult as { attachments?: unknown }).attachments,
     );
     logger.info(
-      `[RUN_AGENT] callback result — status=${String(envelopeStatus ?? '∅')} rawType=${typeof rawResult} attachments=${attachments.length} raw=${formatForLog(rawResult)}`,
+      `[RUN_AGENT] callback result — status=${String(envelopeStatus ?? '∅')} rawType=${typeof rawResult} attachments=${attachments.length} keys=${rawResult && typeof rawResult === 'object' ? Object.keys(rawResult).length : 0}`,
     );
 
     try {
       const parsed = parseAgentJson(rawResult);
+      if (Object.keys(parsed).length === 1 && parsed['result'] === '') throw new Error('the answer is empty');
       assertMatchesSchema(parsed, declaredSchema);
+      const filesNotSent = (agentRawResult as { filesNotSent?: unknown }).filesNotSent;
+      if (typeof filesNotSent === 'number' && !('filesNotSent' in parsed)) {
+        logger.warn(`[RUN_AGENT] ${filesNotSent} file(s) of the answer were not attached`);
+        return { ...parsed, filesNotSent } as RunAgentOutput;
+      }
       if (attachments.length === 0) return parsed as RunAgentOutput;
       if ('attachments' in parsed) {
         logger.warn(
@@ -184,7 +194,8 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       buildRetryPrompt(originalPrompt, validationError, cfg.outputSchema ?? {}),
       { workspaceId },
     );
-    const callbackUrl = await buildCallbackUrl(store.runId, stepName);
+    const callbackUrl = await buildCallbackUrl(workspaceId, store.runId, stepName);
+    const waitsFor = new URL(callbackUrl).searchParams.get('runId');
     const visibleContext = resolveVisibleConversationContext(context);
 
     logger.info(
@@ -212,6 +223,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       externalRef: retrySessionId,
       start,
       statePatch: {
+        waitsFor,
         agentRetryCount: nextRetry,
         lastValidationError: validationError,
       },
@@ -243,8 +255,8 @@ function asNonEmptyString(value: unknown): string | null {
 }
 
 /** Where claw sends this dispatch's result: a new URL each time, good for one result. */
-async function buildCallbackUrl(executionId: string, stepName: string): Promise<string> {
-  return `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}${await registerAgentRun(executionId, stepName)}`;
+async function buildCallbackUrl(workspaceId: string, executionId: string, stepName: string): Promise<string> {
+  return `${config.xyneClaw.callbackUrl.replace(/\/$/, '')}${await registerAgentRun(workspaceId, executionId, stepName)}`;
 }
 
 function deriveStepNameFromCtx(context: AutomationContext): string | null {
@@ -275,7 +287,9 @@ function buildRetryPrompt(
   ];
 }
 
+/** The answer: an object already (the claw-callback route gets it as one), or JSON text saved before that. */
 function parseAgentJson(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
   if (typeof raw !== 'string') throw new Error(`result is not a string (got ${typeof raw})`);
   const text = stripJsonFence(raw.trim());
   const parsed: unknown = JSON.parse(text);
@@ -288,12 +302,4 @@ function parseAgentJson(raw: unknown): Record<string, unknown> {
 function stripJsonFence(text: string): string {
   const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
   return fence?.[1]?.trim() ?? text;
-}
-
-function formatForLog(value: unknown): string {
-  const text = typeof value === 'string' ? JSON.stringify(value) : JSON.stringify(value);
-  if (text === undefined) return 'undefined';
-  return text.length > AGENT_RESULT_LOG_LIMIT
-    ? `${text.slice(0, AGENT_RESULT_LOG_LIMIT)}...[truncated ${text.length - AGENT_RESULT_LOG_LIMIT} chars]`
-    : text;
 }

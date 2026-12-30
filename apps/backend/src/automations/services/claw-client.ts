@@ -129,7 +129,7 @@ class ClawClient {
   /** Start an automation step's agent run, signed as Spaces (RunAutomationAgentRequest). */
   async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
     const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
-    const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId }, undefined, automationRunConversation(req.sessionId));
+    const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId }, undefined, automationRunConversation(req.sessionId), req.callbackUrl);
     let res: Response;
     try {
       res = await fetch(url, {
