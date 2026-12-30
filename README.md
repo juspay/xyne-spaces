@@ -177,7 +177,7 @@ there.
 [Kata Containers](https://katacontainers.io/) QEMU microVM with its own kernel, driven by
 the gateway through `sandbox-*` control-plane calls. That VM has **egress closed** — no
 network, no gateway credentials — so it is safe by isolation rather than by permission.
-Setup lives in `claw-deployments/kata-infra/`.
+Setup is described in `deployment/docs/features/claw-and-sandbox.md`.
 
 **Writes need a human.** Read tools run freely. Tools that create a ticket, schedule a call,
 edit a canvas or send a message *as you* post an approve/decline card in the thread and wait
