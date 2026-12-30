@@ -168,7 +168,7 @@ const transferTicketToBoard = async (params: { ticketId: string; targetBoardId: 
  * the bot is in. Optional: the message text, priority, assignee (by email) or group (by alias),
  * stage, ETA, ticket type and custom fields (`dynamicFields`).
  */
-export const createTicket = controller(api.apps.ticket.createTicket, { checks: writeChecks }, async ({ body, user }, reply) => {
+export const createTicket = controller(api.apps.ticket.createTicket, { checks: writeChecks, parent: { kind: 'channel', from: 'access.channel.channelId' } }, async ({ body, user }, reply) => {
   try {
     const {
       title,
@@ -185,6 +185,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
       eta: etaString,
       ticketType,
       dynamicFields,
+      textFields,
     } = body;
 
     const userId = user!.id;
@@ -218,7 +219,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
 
     let customFieldValues: CustomFieldWritePayload | undefined;
     try {
-      customFieldValues = await buildCustomFieldWritePayload(boardId, user!.workspaceId!, dynamicFields);
+      customFieldValues = await buildCustomFieldWritePayload(boardId, user!.workspaceId!, dynamicFields, { textFields });
     } catch (error) {
       throw new ContractError(400, {
         error: error instanceof Error ? error.message : 'Invalid custom field values',
@@ -228,7 +229,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
 
     const duplicateScopeValues: DuplicateScopeFieldValue[] | undefined =
       customFieldValues && customFieldValues.fieldValues.length > 0
-        ? customFieldValues.fieldValues.map(fv => ({ fieldId: fv.fieldId, value: fv.value }))
+        ? customFieldValues.fieldValues.map(fv => ({ fieldId: fv.fieldId, value: fv.value, textHash: fv.textHash }))
         : undefined;
 
     // Resolve channelId from channelName if not provided
@@ -365,7 +366,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
  * POST /apps/ticket/updateTicket: any of assignee (id or email), stage, group (id or alias), board,
  * title, description, priority, ETA, ticket type, status, archive flag, tags and custom fields.
  */
-export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: writeChecks }, async ({ body, user }) => {
+export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: writeChecks, parent: { kind: 'ticket', from: 'body.ticketId' } }, async ({ body, user }) => {
   try {
     logger.info(`[TicketController] Received update ticket request`, { ticketId: body.ticketId, fields: Object.keys(body) });
 
@@ -386,6 +387,7 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
       isArchived,
       tags,
       dynamicFields,
+      textFields,
     } = body;
 
     const userId = user!.id;
@@ -495,6 +497,7 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
       customFieldValues = await buildCustomFieldWritePayload(targetBoardId, user!.workspaceId!, dynamicFields, {
         requireAllRequiredFields: false,
         ticketId: ticket.id,
+        textFields,
       });
     } catch (error) {
       throw new ContractError(400, {
@@ -686,7 +689,7 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
  * external systems (like Genius); emits ADDITIONAL_FORM_FIELD_UPDATED to the channel's apps and
  * TICKET_UPDATED to automations.
  */
-export const updateFormField = controller(api.apps.ticket.updateFormField, { checks: writeChecks }, async ({ body, user }) => {
+export const updateFormField = controller(api.apps.ticket.updateFormField, { checks: writeChecks, parent: { kind: 'ticket', from: 'body.ticketId' } }, async ({ body, user }) => {
   try {
     const { ticketId, fieldName, fieldValue, channelId, channelName, conversationId } = body;
 
@@ -959,11 +962,11 @@ async function setEmailReplyEnabled(
 }
 
 /** POST /apps/ticket/disableEmailSend */
-export const disableEmailSend = controller(api.apps.ticket.disableEmailSend, { checks: writeChecks }, async ({ body }) =>
+export const disableEmailSend = controller(api.apps.ticket.disableEmailSend, { checks: writeChecks, parent: { kind: 'ticket', from: 'body.ticketId' } }, async ({ body }) =>
   setEmailReplyEnabled(body, false),
 );
 
 /** POST /apps/ticket/enableEmailSend */
-export const enableEmailSend = controller(api.apps.ticket.enableEmailSend, { checks: writeChecks }, async ({ body }) =>
+export const enableEmailSend = controller(api.apps.ticket.enableEmailSend, { checks: writeChecks, parent: { kind: 'ticket', from: 'body.ticketId' } }, async ({ body }) =>
   setEmailReplyEnabled(body, true),
 );

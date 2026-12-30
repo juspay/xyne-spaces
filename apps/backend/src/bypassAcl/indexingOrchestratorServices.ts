@@ -1,8 +1,11 @@
-import { processJob, type IndexJob, type PipelineDeps } from '@xyne/orchestrator';
+import { buildDocument, processJob, type BuildDeps, type BuildItem, type DocFields, type IndexJob, type PipelineDeps, type WriteItem } from '@xyne/orchestrator';
 import { IngestionStatus } from '@xyne/shared';
 import { asService } from '@/bypassAcl/base';
+import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
-import { fileSchema } from '@/vespa/src/types';
+import { decodeRow } from '@/services/indexing/wireRow';
+import type { CRUDService } from '@/vespa/src/services/crudService';
+import { fileSchema, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
 
 /** The tables one index job reads (its row and the thread, channel and people around it) or sets the status of. */
 const INDEX_JOB_TABLES = ['Message', 'Conversation', 'Channel', 'Ticket', 'User', 'Project'] as const;
@@ -56,4 +59,36 @@ export async function setIndexJobStatusInWorkspace(
     job.workspaceId,
     update,
   );
+}
+
+/** `fn` as the Vespa worker's service actor in `workspaceId`; without one it runs as it is. */
+function inIndexWorkspace<T>(workspaceId: string | undefined, reason: string, fn: () => Promise<T>): Promise<T> {
+  if (!workspaceId) return fn();
+  return asService([...INDEX_JOB_TABLES], reason, 'vespa-worker', workspaceId, fn);
+}
+
+/**
+ * The orchestrator server's build of one fetched row (POST /index `build`), in the job's workspace. The server reads
+ * no database: the scope is the one the document's encryption calls (shape, seal, twins) are made in.
+ */
+export function buildIndexItemInWorkspace(item: BuildItem, deps: BuildDeps): Promise<void> {
+  const row = decodeRow(item.row) as DocFields;
+  return inIndexWorkspace(item.job.workspaceId, 'indexing orchestrator server: build one fetched row, in its workspace', async () => {
+    await buildDocument(item.job, row, deps);
+  });
+}
+
+/** The orchestrator server's put / update of one document, sealed for the gateway first, in its workspace. */
+export function writeIndexItemInWorkspace(crud: CRUDService, item: WriteItem, schema: VespaSchema) {
+  return inIndexWorkspace(item.workspaceId, 'indexing orchestrator server: seal and write one document, in its workspace', async () => {
+    const fields = await sealForVespaGateway(item.fields ?? {}, { workspaceId: item.workspaceId });
+    if (item.op === 'put') {
+      const document = { ...fields, docId: item.docId } as unknown as InsertDocument;
+      const [result] = await crud.insert([document], schema, { workspaceId: item.workspaceId });
+      return result;
+    }
+    const update = { docId: item.docId, fields, workspaceId: item.workspaceId };
+    const [result] = await crud.update([update], schema, item.create ? { create: true } : undefined);
+    return result;
+  });
 }

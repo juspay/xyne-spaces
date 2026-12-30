@@ -77,6 +77,9 @@ export const flowComponentStyleSchema = z.object({
   borderRadius: z.string().optional(),
   border: z.string().optional(),
   borderLeft: z.string().optional(),
+  flexWrap: z.enum(['wrap', 'nowrap']).optional(),
+  justifyContent: z.enum(['flex-start', 'center', 'flex-end', 'space-between']).optional(),
+  alignItems: z.enum(['flex-start', 'center', 'flex-end', 'stretch']).optional(),
 });
 
 // ============================================================================
@@ -202,6 +205,17 @@ export const dateComponentSchema = baseComponentSchema.extend({
     min: z.string().optional(),
     max: z.string().optional(),
   }).strict().optional(),
+});
+
+export const workflowFilesComponentSchema = baseComponentSchema.extend({
+  type: z.literal('workflow_files'),
+  props: z.object({
+    name: z.string(),
+    label: z.string().optional(),
+    required: z.boolean().optional(),
+    multiple: z.boolean().optional(),
+    accept: z.array(z.string()).optional(),
+  }).strict(),
 });
 
 export const buttonComponentSchema = baseComponentSchema.extend({
@@ -1032,6 +1046,7 @@ export const flowComponentSchema: z.ZodType<any> = z.lazy(() =>
     selectComponentSchema,
     multiselectComponentSchema,
     dateComponentSchema,
+    workflowFilesComponentSchema,
     buttonComponentSchema,
     dividerComponentSchema,
     imageComponentSchema,
@@ -1087,7 +1102,7 @@ export const flowComponentSchema: z.ZodType<any> = z.lazy(() =>
 // worse bug than the one this shim fixes.
 const KNOWN_COMPONENT_TYPES = new Set([
   'text', 'heading', 'input', 'textarea', 'dropdown', 'select', 'multiselect',
-  'date', 'button', 'divider', 'image', 'link', 'table', 'plan', 'pr',
+  'date', 'workflow_files', 'button', 'divider', 'image', 'link', 'table', 'plan', 'pr',
   'pr_approval', 'call_schedule', 'agent', 'agent_summary', 'mcpConfigure', 'mcp_suggest', 'provider_suggest', 'row', 'column', 'card',
 ]);
 

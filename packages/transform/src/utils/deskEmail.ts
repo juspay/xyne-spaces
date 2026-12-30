@@ -2,13 +2,19 @@
 // plaintext, now run here as facts (extract.ts) and compose templates (compose.ts).
 import type { SubjectPriority, TelephonyCallState } from '@xyne/spec';
 import DOMPurify from 'isomorphic-dompurify';
+import { MAX_SCANNED_TEXT, removeElements, replaceTags } from './htmlScan.js';
 
 /** Leading `Re:` / `Fwd:` / `Fw:` (repeated, any case), as emailService's SUBJECT_PREFIX_REGEX. */
-export const SUBJECT_PREFIX_REGEX = /^(\s*(re|fwd|fw)\s*:\s*)+/i;
+export const SUBJECT_PREFIX_REGEX = /^\s*(?:(?:re|fwd|fw)\s*:\s*)+/i;
 
 /** A subject without its reply / forward prefixes, trimmed. */
 export function stripReplyPrefix(subject: string): string {
   return subject.replace(SUBJECT_PREFIX_REGEX, '').trim();
+}
+
+/** A new ticket's title for an email subject. */
+export function emailTicketTitle(subject: string): string {
+  return subject.replace(SUBJECT_PREFIX_REGEX, '').trim() || subject;
 }
 
 /** A ticket's priority from keywords in its email subject (emailService.derivePriorityFromSubject). */
@@ -23,11 +29,18 @@ export function subjectPriority(subject: string): SubjectPriority {
 /** Every `cid:<value>` an `<img>` tag of the HTML references (reattachTrailImages). */
 export function imgCids(html: string): string[] {
   const cids = new Set<string>();
-  const imgRe = /<img\b[^>]*>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = imgRe.exec(html)) !== null) {
-    const srcMatch = /src=["']cid:([^"'\s>]+)["']/i.exec(match[0]);
+  const lower = html.toLowerCase();
+  let at = lower.indexOf('<img');
+  while (at !== -1) {
+    if (/[a-z0-9_]/.test(lower.charAt(at + 4))) {
+      at = lower.indexOf('<img', at + 1);
+      continue;
+    }
+    const end = lower.indexOf('>', at);
+    if (end === -1) break;
+    const srcMatch = /src=["']cid:([^"'\s>]+)["']/i.exec(html.slice(at, end + 1));
     if (srcMatch?.[1]) cids.add(srcMatch[1].trim());
+    at = lower.indexOf('<img', end + 1);
   }
   return [...cids];
 }
@@ -178,15 +191,13 @@ export function buildTelephonyCallBody(input: { previous: string | null; payload
 /** An email's own new text for tag generation: quotes, attributions, tags and disclaimers removed (tags/deskEmail.ts). */
 export function tagContextText(html: string): string {
   // Remove Gmail attribution lines ("On Tue, Jun 23... wrote:") before blockquotes
-  let text = html.replace(/<div[^>]*class="[^"]*gmail_attr[^"]*"[^>]*>[\s\S]*?<\/div>/gi, '');
+  let text = removeSpans(html.slice(0, MAX_SCANNED_TEXT), '<div', '</div>', isGmailAttr);
   // Remove blockquote blocks (quoted previous emails in replies)
-  text = text.replace(/<blockquote[\s\S]*?<\/blockquote>/gi, '');
-  // Convert block-level closing tags to newlines before stripping
-  text = text.replace(/<\/?(br|p|div|tr)[^>]*>/gi, '\n');
-  // Strip all remaining HTML tags
-  text = text.replace(/<[^>]+>/g, '');
+  text = removeSpans(text, '<blockquote', '</blockquote>');
+  // Block-level tags become newlines, every other tag goes
+  text = replaceTags(text, (tag) => (tag === '<>' ? null : /^<\/?(br|p|div|tr)/i.test(tag) ? '\n' : ''));
   // Fallback: remove "On <date> <person> wrote:" lines from non-Gmail clients (Outlook, Apple Mail, etc.)
-  text = text.replace(/On .+ wrote:\s*$/gm, '');
+  text = text.split('\n').map(withoutWroteLine).join('\n');
   // Decode common HTML entities
   text = text
     .replace(/&nbsp;/g, ' ')
@@ -196,19 +207,42 @@ export function tagContextText(html: string): string {
     .replace(/&apos;/g, "'")
     .replace(/&quot;/g, '"');
   // Remove corporate email disclaimers (legal footers from various email clients/companies)
-  const disclaimerPatterns = [
-    /The information contained in this electronic mail[\s\S]*?$/i,
-    /This e-?mail (and any attachments?)?[\s\S]*?confidential[\s\S]*?$/i,
-    /This message (and any attachments?)?[\s\S]*?intended for[\s\S]*?$/i,
-    /DISCLAIMER:[\s\S]*?$/i,
-    /CONFIDENTIALITY NOTICE:[\s\S]*?$/i,
-    /WARNING:[\s\S]*?virus[\s\S]*?$/i,
+  const disclaimers: [RegExp, string?][] = [
+    [/The information contained in this electronic mail/i],
+    [/This e-?mail /i, 'confidential'],
+    [/This message /i, 'intended for'],
+    [/DISCLAIMER:/i],
+    [/CONFIDENTIALITY NOTICE:/i],
+    [/WARNING:/i, 'virus'],
   ];
-  for (const pattern of disclaimerPatterns) {
-    text = text.replace(pattern, '');
+  for (const [start, then] of disclaimers) {
+    text = withoutDisclaimer(text, start, then);
   }
   // Collapse excessive blank lines
   return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** The `<div` at `at` has a class naming gmail_attr (only its first KB is read). */
+function isGmailAttr(lower: string, at: number): boolean {
+  const head = lower.slice(at, at + 1024);
+  const end = head.indexOf('>');
+  return end !== -1 && /^<div[^>]*class="[^"]*gmail_attr/.test(head.slice(0, end));
+}
+
+/** `line` without its "On … wrote:" ending, as `/On .+ wrote:\s*$/` removed it. */
+function withoutWroteLine(line: string): string {
+  const end = line.trimEnd();
+  const wrote = end.length - ' wrote:'.length;
+  const on = line.indexOf('On ');
+  return on !== -1 && end.endsWith(' wrote:') && on + 3 < wrote ? line.slice(0, on) : line;
+}
+
+/** `text` cut where a disclaimer starts (`start`, then `then` somewhere after it), as `/start[\s\S]*?then[\s\S]*?$/i` did. */
+function withoutDisclaimer(text: string, start: RegExp, then?: string): string {
+  const found = start.exec(text);
+  if (!found) return text;
+  const after = found.index + found[0].length;
+  return then === undefined || text.toLowerCase().indexOf(then, after) !== -1 ? text.slice(0, found.index) : text;
 }
 
 /** A ticket thread as tag generation reads it: the subject, then each email (label, sender, date, own text). */
@@ -251,31 +285,6 @@ function removeSpans(html: string, open: string, close: string, opensHere: (lowe
   return out + html.slice(from);
 }
 
-/** `<tag` starts a tag of that name: the next character ends the name (`\b`), so `<styles>` is not `<style>`. */
-const tagNameEnds = (tag: string) => (lower: string, at: number): boolean => !/[a-z0-9_]/.test(lower.charAt(at + tag.length));
-
-/** `<tag …>…</tag …>` spans removed: the closing tag may carry spaces before its `>` (`</script >`). */
-function removeElements(html: string, tag: string): string {
-  const open = `<${tag}`;
-  const lower = html.toLowerCase();
-  let out = '';
-  let from = 0;
-  let at = lower.indexOf(open, from);
-  while (at !== -1) {
-    if (!tagNameEnds(open)(lower, at)) {
-      at = lower.indexOf(open, at + 1);
-      continue;
-    }
-    const closeAt = lower.indexOf(`</${tag}`, lower.indexOf('>', at));
-    const closeEnd = closeAt === -1 ? -1 : lower.indexOf('>', closeAt);
-    if (lower.indexOf('>', at) === -1 || closeEnd === -1) break;
-    out += html.slice(from, at);
-    from = closeEnd + 1;
-    at = lower.indexOf(open, from);
-  }
-  return out + html.slice(from);
-}
-
 export function cleanEmailBodyHtml(html: string): string {
   if (!html?.trim()) return html;
 
@@ -283,6 +292,12 @@ export function cleanEmailBodyHtml(html: string): string {
   const working = removeElements(removeElements(removeSpans(html, '<!--', '-->'), 'style'), 'script');
 
   return sanitizeEmailBodyHtml(working);
+}
+
+/** A line with `From:` and, after it, `Sent:` and a space, as `/\bFrom:.*\bSent:\s/i` found it. */
+function sentAfterFrom(line: string): boolean {
+  const from = /\bfrom:/i.exec(line);
+  return from !== null && /\bsent:\s/i.test(line.slice(from.index + from[0].length));
 }
 
 export function cleanEmailBodyText(text: string): string {
@@ -298,7 +313,7 @@ export function cleanEmailBodyText(text: string): string {
       (trimmed.startsWith('From:') &&
         i + 1 < lines.length &&
         lines[i + 1].trim().startsWith('Sent:')) ||
-      /\bFrom:.*\bSent:\s/i.test(trimmed)
+      sentAfterFrom(trimmed)
     ) {
       break;
     }

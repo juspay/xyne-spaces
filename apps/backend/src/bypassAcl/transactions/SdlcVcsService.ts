@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { transaction } from '../base';
 import { VcsProviderError } from '@/sdlc/vcs/types';
 import type { ValidatedCredential } from '@/sdlc/vcs/types';
@@ -9,7 +10,7 @@ import { Prisma } from '@prisma/client';
 import type { RepositoryRow } from '@/sdlc/vcs/SdlcVcsService';
 import type { DbTx } from '@/database/db';
 
-export function updateCredentialTx(self: SdlcVcsService, credentialId: string, actor: SdlcActor, input: { name?: string | undefined; token?: string | undefined; }, validation: ValidatedCredential | undefined) {
+export function updateCredentialTx(self: SdlcVcsService, credentialId: string, actor: SdlcActor, input: { name?: string | undefined; token?: UnreadableString | undefined; }, validation: ValidatedCredential | undefined) {
   return transaction(['ExternalSource', 'Repo'], 'updateCredential: credential save and linked repo capability reset must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     await self.credentialStore.lock(tx, credentialId);
     const current = await self.requireCredential(actor.workspaceId, credentialId, tx);

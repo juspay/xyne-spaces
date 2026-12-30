@@ -4,13 +4,16 @@ import { Prisma } from '@prisma/client';
 import { BookmarkEntityType, NotificationType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { notificationService } from '@/services/notificationService';
+import { composeNotificationPreview } from '@/services/encryption/notificationPreview';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import type { UnreadableString } from '@xyne/spec';
 
 type ReminderStatus = 'PENDING' | 'SENT' | 'DISMISSED';
 
+// The message text is not kept here: messages.content is an UnreadableString, so the reminder
+// reads the message when it fires (messagePreviewOf). Older rows may still hold `messagePreview`.
 interface ReminderNotificationContext {
-  messagePreview?: string | undefined;
   conversationId?: string | undefined;
   initialMessageId?: string | undefined;
   channelId?: string | undefined;
@@ -80,7 +83,10 @@ class BookmarkReminderService {
     this.queue.on('failed', (job, err) => {
       logger.error('[BOOKMARK-REMINDER] Job failed', {
         jobId: job.id,
-        data: job.data,
+        // Named fields only: the job's data also carries its scope token.
+        entityType: job.data?.entityType,
+        entityId: job.data?.entityId,
+        workspaceId: job.data?.workspaceId,
         error: err.message,
       });
     });
@@ -201,6 +207,7 @@ class BookmarkReminderService {
       reminder: activeReminder,
       workspaceId,
     });
+    const preview = entityType === BookmarkEntityType.MESSAGE ? await this.messagePreviewOf(entityId, workspaceId) : undefined;
 
     await notificationService.createNotification(
       bookmark.userId,
@@ -212,6 +219,8 @@ class BookmarkReminderService {
         relatedEntityId: bookmark.entityId,
         actionUrl,
         metadata,
+        workspaceId,
+        ...(preview && { preview }),
       },
       { sendDesktop: true, sendMobile: true },
     );
@@ -226,6 +235,18 @@ class BookmarkReminderService {
         error: error,
       });
     }
+  }
+
+  /** The bookmarked message as its notification shows it (composed, never read here); undefined when gone. */
+  private async messagePreviewOf(messageId: string, workspaceId: string): Promise<UnreadableString | undefined> {
+    const message = await db.message.findUnique({
+      where: { messageId },
+      select: { content: true, msgType: true, hasAttachment: true, isDeleted: true },
+    });
+    if (!message || message.isDeleted) {
+      return undefined;
+    }
+    return composeNotificationPreview(message, workspaceId);
   }
 
   private async markReminderAsSent(bookmarkId: string, metadata: Prisma.JsonValue | null): Promise<void> {
@@ -279,9 +300,7 @@ class BookmarkReminderService {
     const initialMessageId = reminderContext?.initialMessageId;
     const isDirectMessageScope = channelScopeType === 'DM' || channelScopeType === 'GROUP_DM';
 
-    const title = reminderContext?.messagePreview?.trim()
-      ? `Reminder: ${reminderContext.messagePreview.trim()}`
-      : 'Reminder: Bookmarked Message';
+    const title = 'Reminder: Bookmarked Message';
 
     const hasContext = Boolean(channelId && conversationId);
     const message = hasContext

@@ -45,6 +45,7 @@ import {
 import { buildGoogleEventBody, hashEventBody, joinBlock } from '@/services/calendarEventPayload';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { normalizeCalendarOwnerEmail } from '@/services/calendarCallStore.utils';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { syncCallToGoogleCalendarAsCreator } from '@/bypassAcl/callServices';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { logger } from '@/utils/logger';
@@ -145,10 +146,12 @@ async function removePushedEvent(
 
   // sendUpdates:'none' — Xyne notifies participants itself; Google must not
   // also email a cancellation for a call that was cancelled inside Xyne.
-  await deleteGoogleEvent(resolved.credentials.accessToken, pushState.eventId, {
-    sendUpdates: 'none',
-    workspaceId: resolved.credentials.workspaceId,
-  });
+  await runWithScopeParent({ kind: 'source', id: resolved.credentials.sourceId }, () =>
+    deleteGoogleEvent(resolved.credentials.accessToken, pushState.eventId, {
+      sendUpdates: 'none',
+      workspaceId: resolved.credentials.workspaceId,
+    }),
+  );
   await repositories.calls.setGoogleCalendarPushState(callId, null);
 
   logger.info(`${TAG} Deleted pushed event`, { callId: callExternalId, eventId: pushState.eventId });
@@ -264,13 +267,15 @@ export async function pushCallToCalendar(call: CalendarPushCall): Promise<void> 
   // still lands on each invitee's calendar; Google just does not send the
   // invitation/update emails — Xyne owns participant notification.
   const write = (eventId?: string) =>
-    writeGoogleEventSealed({
-      accessToken: resolved.credentials.accessToken,
-      body,
-      sendUpdates: 'none',
-      workspaceId: call.workspaceId,
-      ...(eventId && { eventId }),
-    });
+    runWithScopeParent({ kind: 'source', id: resolved.credentials.sourceId }, () =>
+      writeGoogleEventSealed({
+        accessToken: resolved.credentials.accessToken,
+        body,
+        sendUpdates: 'none',
+        workspaceId: call.workspaceId,
+        ...(eventId && { eventId }),
+      }),
+    );
   let event;
   if (currentPush?.eventId) {
     try {

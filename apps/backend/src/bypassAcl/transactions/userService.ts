@@ -1,5 +1,6 @@
 import { transaction } from '../base';
-import { getEncryptionProvider } from '@/services/encryption';
+// no user token at signup
+// import { getEncryptionProvider } from '@/services/encryption';
 import { UserService } from '@/services/userService';
 import { Status, WorkspaceType } from '@xyne/shared';
 
@@ -26,21 +27,22 @@ export function createOrganizationWithUserTx(self: UserService, orgId: string, o
         workspaceType: WorkspaceType.ENTERPRISE,
       }
     });
-    await getEncryptionProvider().provisionEntity({
-      entityId: workspace.id,
-      orgId: workspace.orgId,
-      entityType: 'WORKSPACE',
-    });
-    await getEncryptionProvider().provisionEntity({
-      entityId: workspace.id,
-      orgId: workspace.orgId,
-      entityType: 'WORKSPACE_STORAGE',
-    });
-    await getEncryptionProvider().provisionEntity({
-      entityId: workspace.id,
-      orgId: workspace.orgId,
-      entityType: 'WORKSPACE_CALLS',
-    });
+    // no user token at signup
+    // await getEncryptionProvider().provisionEntity({
+    //   entityId: workspace.id,
+    //   orgId: workspace.orgId,
+    //   entityType: 'WORKSPACE',
+    // });
+    // await getEncryptionProvider().provisionEntity({
+    //   entityId: workspace.id,
+    //   orgId: workspace.orgId,
+    //   entityType: 'WORKSPACE_STORAGE',
+    // });
+    // await getEncryptionProvider().provisionEntity({
+    //   entityId: workspace.id,
+    //   orgId: workspace.orgId,
+    //   entityType: 'WORKSPACE_CALLS',
+    // });
     return { organization, workspace };
   });
 }

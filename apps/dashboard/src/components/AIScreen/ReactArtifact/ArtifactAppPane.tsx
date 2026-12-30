@@ -26,7 +26,9 @@ import { IconPicker } from '../../AppIcon/IconPicker';
 import { Button } from '../../ui/Button';
 import { ArtifactAppPublishButton } from '../../ArtifactApp/ArtifactAppPublishButton';
 import { ArtifactAppSettings } from './ArtifactAppSettings';
-import { ReactArtifactView } from './ReactArtifactView';
+// Disabled (Artifact apps)
+// import { ReactArtifactView } from './ReactArtifactView';
+import { ReactArtifactView } from './ReactArtifactDisabled';
 import type { ReactArtifactRef } from './ReactArtifact.types';
 import type { AppCreationMode } from './useAppCreationMode';
 import {

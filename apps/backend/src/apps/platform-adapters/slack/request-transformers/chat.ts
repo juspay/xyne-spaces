@@ -14,8 +14,7 @@ import type {
 	SlackChatUpdateRequest,
 } from "../types";
 import type { FlowDefinition } from "@xyne/shared";
-import { flowFallbackLabel } from "@xyne/shared";
-import { encodeHtmlAttr } from "@/utils/contentUtils";
+import { flowMessageContent } from "@/utils/contentUtils";
 
 export interface PostMessageArgs {
 	channelId: string;
@@ -71,9 +70,8 @@ async function processContent(
 		}, botToken, workspaceId);
 
 		if (flowJSON) {
-			const escapedJSON = JSON.stringify(flowJSON).replace(/"/g, "&quot;");
 			return {
-				content: `<div data-flow-json="${escapedJSON}">${encodeHtmlAttr(flowFallbackLabel(flowJSON))}</div>`,
+				content: flowMessageContent(flowJSON),
 				isMarkdown: false,
 			};
 		}

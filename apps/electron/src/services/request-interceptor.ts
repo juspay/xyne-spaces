@@ -282,14 +282,8 @@ function installFrontendCsp(): void {
   const googleApis = 'https://apis.google.com https://accounts.google.com';
   const googleFontsCss = 'https://fonts.googleapis.com';
   const googleFontsFiles = 'https://fonts.gstatic.com';
-  // Sandpack (agent-generated React artifacts in Ask AI) does NOT bundle
-  // in-page: its preview is an iframe whose document is served by the
-  // CodeSandbox bundler, and the client talks to that frame. Without both
-  // frame-src and connect-src the preview silently never loads.
-  // Revisit when the artifact data-bridge lands — at that point real workspace
-  // data enters the frame and the bundler should be self-hosted on xyneHosts
-  // (Sandpack's `bundlerURL` option) instead of allowlisting a third party.
-  const sandpackBundler = 'https://*.codesandbox.io';
+  // Disabled (Artifact apps): no CodeSandbox host is allowed. Apps come back only
+  // with a self-hosted bundler on xyneHosts (Sandpack's `bundlerURL` option).
   const cspDirectives = [
     `default-src 'self' ${xyneHosts}`,
     // 'wasm-unsafe-eval' lets WebAssembly compile (call background effects run MediaPipe
@@ -298,9 +292,9 @@ function installFrontendCsp(): void {
     `style-src 'self' 'unsafe-inline' ${xyneHosts} ${googleFontsCss}`,
     `img-src 'self' data: blob: https:`,
     `media-src 'self' blob: ${xyneHosts}`,
-    `connect-src 'self' ${xyneHosts} ${xyneWs} https://o4507796893925376.ingest.us.sentry.io https://accounts.google.com https://*.googleapis.com ${sandpackBundler}`,
+    `connect-src 'self' ${xyneHosts} ${xyneWs} https://o4507796893925376.ingest.us.sentry.io https://accounts.google.com https://*.googleapis.com`,
     `font-src 'self' data: ${xyneHosts} ${googleFontsFiles}`,
-    `frame-src 'self' blob: ${xyneHosts} https://www.youtube.com https://player.vimeo.com https://www.loom.com https://accounts.google.com https://docs.google.com ${sandpackBundler}`,
+    `frame-src 'self' blob: ${xyneHosts} https://www.youtube.com https://player.vimeo.com https://www.loom.com https://accounts.google.com https://docs.google.com`,
     `worker-src 'self' blob:`,
     `object-src 'none'`,
     `base-uri 'none'`,

@@ -19,7 +19,7 @@ export function PanelPageTab({
     setOpened(true);
   }, [item.id]);
   if (opened) {
-    return <AiBrowserItemView item={item} shown={shown} pageTools={false} />;
+    return <AiBrowserItemView item={item} shown={shown} />;
   }
   return (
     <div data-component='PanelPageGate' className='h-full min-h-0 bg-background'>

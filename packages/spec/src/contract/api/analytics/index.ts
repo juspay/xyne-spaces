@@ -48,26 +48,4 @@ export const analytics = route('/analytics', {
   ),
   totalCallsDuration: analyticsContract('total-calls-duration', countOrSeries),
   usersOnboarded: analyticsContract('users-onboarded', countOrSeries),
-  // Disabled (unused route)
-  // /**
-  //  * The pull requests of the configured Bitbucket repositories from the last `days` (1 to 30,
-  //  * default 3; parsed as the controller always did). Each pull request passes through as
-  //  * Bitbucket's service shapes it.
-  //  */
-  // multiPullRequests: {
-  //   method: 'GET',
-  //   path: '/multi-pull-requests',
-  //   query: z.object({ days: z.unknown().optional() }),
-  //   response: z.object({
-  //     success: z.literal(true),
-  //     data: z.array(z.unknown()),
-  //     metadata: z.object({
-  //       count: z.number(),
-  //       days: z.number(),
-  //       repositories: z.array(z.string()),
-  //       dateRange: z.object({ from: z.string(), to: z.string() }),
-  //     }),
-  //     timestamp: z.string(),
-  //   }),
-  // },
 });

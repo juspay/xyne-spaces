@@ -297,7 +297,12 @@ export async function searchMemory(
     }
   }
 
-  logger.info(`[Memory] Search payload: ${JSON.stringify(payload)}`);
+  logger.info('[Memory] Search payload', {
+    hits: payload.hits,
+    offset: payload.offset,
+    hasQuery: payload.query !== undefined,
+    defaultIndex: payload['model.defaultIndex'],
+  });
 
   const response = await vespaClient.search<VespaSearchResponse>(payload);
 

@@ -1,6 +1,9 @@
 import { CollectionRole, IngestionStatus } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import type { Db, DbCollection } from '@/database/db';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
+import { logger } from '@/utils/logger';
+import { fileSchema } from '@/vespa/src/types';
 
 /**
  * Centralised collection-permission logic.
@@ -83,7 +86,7 @@ async function getUserChannelIds(db: Db, userId: string): Promise<string[]> {
 export async function resolveCollectionAccess(
     userId: string,
     collection: Pick<DbCollection, 'ownerId' | 'isPrivate'> & {
-        permissions?: Array<{ userId: string | null; userGroupId: string | null; channelId?: string | null; role: CollectionRole }>;
+        permissions?: Array<{ userId: string | null; userGroupId: string | null; channelId?: string | null; role: string }>;
     },
     options?: { userGroupIds?: string[]; userChannelIds?: string[] }
 ): Promise<ResolvedRoleResult> {
@@ -99,11 +102,12 @@ export async function resolveCollectionAccess(
 
     let role: CollectionRole | null = null;
     for (const p of collection.permissions ?? []) {
-        if (p.userId === userId) role = maxRole(role, p.role);
-        if (p.userGroupId && groupSet.has(p.userGroupId)) role = maxRole(role, p.role);
+        const granted = p.role as CollectionRole;
+        if (p.userId === userId) role = maxRole(role, granted);
+        if (p.userGroupId && groupSet.has(p.userGroupId)) role = maxRole(role, granted);
         // Channel grants are always stored as VIEWER (enforced in
         // grantPermission), so this can never elevate anyone above VIEWER.
-        if (p.channelId && channelSet.has(p.channelId)) role = maxRole(role, p.role);
+        if (p.channelId && channelSet.has(p.channelId)) role = maxRole(role, granted);
     }
 
     if (!role && !collection.isPrivate) {
@@ -218,7 +222,7 @@ export async function listAccessibleRootCollections(
     for (const row of rows) {
         const { role } = await resolveCollectionAccess(
             userId,
-            { ownerId: row.ownerId, isPrivate: row.isPrivate, permissions: row.permissions as Array<{ userId: string | null; userGroupId: string | null; channelId: string | null; role: CollectionRole }> },
+            { ownerId: row.ownerId, isPrivate: row.isPrivate, permissions: row.permissions },
             { userGroupIds, userChannelIds }
         );
         if (!role) continue;
@@ -307,4 +311,36 @@ export async function expandCollectionTrees(
     }
 
     return roots.map(r => nodeById.get(r.id)!);
+}
+
+/** Write a collection's sharing and visibility onto its files' Vespa documents, after either changed. */
+export async function syncCollectionAccessToVespa(collectionId: string, label: string): Promise<void> {
+    const db = DatabaseClient.getInstance();
+    try {
+        const collection = await db.collection.findUnique({
+            where: { id: collectionId },
+            select: { isPrivate: true, permissions: { select: { userId: true } } },
+        });
+        if (!collection) return;
+        const fields = {
+            isPrivate: collection.isPrivate,
+            permissions: collection.permissions.map(p => p.userId).filter((id): id is string => id !== null),
+        };
+        const files = await db.collectionItem.findMany({
+            where: { rootCollectionId: collectionId, isLatest: true, deletedAt: null },
+            select: { fileId: true },
+        });
+        await Promise.all(
+            files.map(file =>
+                orchestratorWrites.update([{ docId: file.fileId, fields }], fileSchema).catch(err => {
+                    logger.warn(`[${label}] Vespa update failed for ${file.fileId}`, {
+                        error: err instanceof Error ? err.message : String(err),
+                    });
+                }),
+            ),
+        );
+        logger.info(`[${label}] Synced Vespa access for ${files.length} files in collection ${collectionId}`);
+    } catch (error) {
+        logger.error(`[${label}] Failed to sync Vespa access for collection ${collectionId}:`, error);
+    }
 }

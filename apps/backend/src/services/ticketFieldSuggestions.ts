@@ -1,10 +1,7 @@
-import {
-  ClassifiableTicketTypes,
-  countTicketWords,
-  TICKET_FIELD_SUGGESTION_MIN_WORDS,
-  type ClassifiableTicketType,
-} from '@xyne/shared';
+import { ClassifiableTicketTypes, type ClassifiableTicketType } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { BOARD_TASK_INSTRUCTION, buildPrompt } from '@/agents/ticket-board';
+import { unreadableTextValue } from '@/services/llm/unreadablePrompt';
 import { TICKET_TYPE_DESCRIPTIONS } from '@/services/agents/prompts';
 import { isPrivateDecisionEngineConfigured } from '@/services/decision/targets';
 import { askDecision } from '@/services/decision/ask';
@@ -16,8 +13,8 @@ const BOARD_MIN_CONFIDENCE = 0.9;
 const TICKET_TYPE_MIN_CONFIDENCE = 0.8;
 
 export interface TicketFieldSuggestionInput {
-  title: string;
-  description: string;
+  title: UnreadableString;
+  description?: UnreadableString;
   boards: { id: string; name: string; description?: string }[];
 }
 
@@ -34,11 +31,16 @@ function confidentChoice(
   return answer.confidence >= minConfidence ? { choice: answer.choice, confidence: answer.confidence } : undefined;
 }
 
+/**
+ * The board and ticket type the model is confident about. The title and description are
+ * UnreadableStrings: the dashboard sends only tickets of TICKET_FIELD_SUGGESTION_MIN_WORDS words or more.
+ */
 export async function suggestTicketFields(
   { title, description, boards }: TicketFieldSuggestionInput,
+  workspaceId: string,
   signal?: AbortSignal,
 ): Promise<TicketFieldSuggestions> {
-  if (!isPrivateDecisionEngineConfigured() || countTicketWords(`${title} ${description}`) < TICKET_FIELD_SUGGESTION_MIN_WORDS) {
+  if (!isPrivateDecisionEngineConfigured()) {
     return {};
   }
 
@@ -59,8 +61,8 @@ export async function suggestTicketFields(
     };
   }
 
-  const state = buildPrompt({ title, description, candidates: boards });
-  const answers = await askDecision('ticket_fields', state, questions, XOR_TIMEOUT_MS, signal, { partial: true });
+  const state = await unreadableTextValue(await buildPrompt({ title, description, candidates: boards }, workspaceId), { workspaceId });
+  const answers = await askDecision('ticket_fields', state, questions, XOR_TIMEOUT_MS, signal, { partial: true, workspaceId });
 
   const board = confidentChoice(answers?.board, BOARD_MIN_CONFIDENCE);
   const ticketType = confidentChoice(answers?.ticketType, TICKET_TYPE_MIN_CONFIDENCE);

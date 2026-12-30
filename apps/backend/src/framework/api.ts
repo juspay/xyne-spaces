@@ -39,18 +39,19 @@ import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
 import { rateLimitStep, type RateLimitName } from '@/middleware/rateLimiters';
 import { authenticateSdk } from '@/middleware/sdkAuth';
-import { internalServiceAuth } from '@/middleware/internalServiceAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
-import { authenticateClawService } from '@/claw/serviceAuth';
-import { typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
+import { authenticateClawService, authenticateService } from '@/claw/serviceAuth';
+import { typedRouteGuestCallWorkspace, typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
 import { recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decryptionMiddleware';
 import type { TransitCaller } from '@/services/encryption/types';
+import { runWithScopeParent } from '@/services/scopeContext';
+import { workspaceOfParent, type Parent, type ParentKind } from '@/services/scopeParent';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import multer from 'multer';
 import { authenticateApp, parseTransitProxyHeader, TRANSIT_PROXY_HEADER } from '@/apps/middelware/authenticator';
@@ -186,8 +187,8 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   key the Claw callbacks use). Sets no user; a route that acts as one resolves it itself.
  * - `transcription-agent`: the Python transcription agent, `x-api-key` against
  *   TRANSCRIPTION_AGENT_API_KEY (verifyTranscriptionAgent).
- * - `internal-service`: `x-internal-service-secret` against INTERNAL_SERVICE_SECRET
- *   (internalServiceAuth).
+ * - `mtls-service`: the mTLS certificate service, its signed one-shot service assertion, as
+ *   `claw-service`.
  * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
  *   (verifySamCallback).
  * - `ysweet-token`: the y-sweet server, its signed service assertion
@@ -234,7 +235,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'slack-app': [slackAuthenticateApp as RequestHandler],
   's2s': [validateS2SKey as RequestHandler],
   'transcription-agent': [verifyTranscriptionAgent as RequestHandler],
-  'internal-service': [internalServiceAuth as RequestHandler],
+  'mtls-service': [authenticateService('xyne-mtls-auth') as RequestHandler],
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
@@ -258,7 +259,7 @@ const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
   public: 'public',
   s2s: 'none',
   'transcription-agent': 'none',
-  'internal-service': 'none',
+  'mtls-service': 'none',
   'sam-service': 'none',
   'ysweet-token': 'none',
   'claw-service': 'none',
@@ -266,6 +267,22 @@ const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */
 export type InvalidRequest = (issues: z.core.$ZodIssue[]) => ContractError;
+
+/**
+ * Where an `app` / `slack-app` route finds the id of the record it acts on: `params.X`, `query.X`,
+ * `body.X` (the checked request), or `access.<check>.<field>` (an id an access check resolved,
+ * e.g. the channel a `channelName` names).
+ */
+export type ParentSource = { kind: ParentKind; from: `${'params' | 'query' | 'body' | 'access'}.${string}` };
+
+/**
+ * The record an `app` / `slack-app` route acts on: every internal call the route makes is for it
+ * (services/scopeHeaders.ts). A list is tried in order: the first entry whose id is present is used.
+ * `'none'`: the route names no one record (a list, a search, a create): its calls are for the
+ * caller's own user row, the app's bot user in the login's workspace.
+ */
+export type RouteParent = ParentEntry | readonly ParentEntry[] | 'none';
+export type ParentEntry = ParentSource;
 
 /** The Xyne App behind an `app` route's bot token (authenticateApp). */
 export type AppCaller = {
@@ -468,6 +485,11 @@ export type ControllerOptions<_C, A extends AccessChecks> = {
   workspaceScoped?: boolean;
   invalidRequest?: InvalidRequest;
   /**
+   * The record the route acts on (RouteParent). Every `app` and `slack-app` route declares one, its
+   * own or its group's, or `'none'` (the caller's own user row): startup stops without it. Other routes have none.
+   */
+  parent?: RouteParent;
+  /**
    * The answer carries stored content (rows, search hits) but the request has no encrypted field.
    * The answer step converts any DEK ciphertext in it to the caller's key, as for every route.
    * `seal` lists answer fields that hold stored-encrypted content as plaintext under a name the
@@ -488,6 +510,7 @@ type RouteImpl = {
   bodyLimit?: string;
   checks?: AccessChecks;
   invalidRequest?: InvalidRequest;
+  parent?: RouteParent;
   encryptAnswer?: boolean | { seal: readonly SealPath[] };
   /** An SDK API route's own steps (mountSdkApi, mountSdkCopy). */
   sdk?: SdkRouteSteps;
@@ -740,6 +763,57 @@ function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHan
     next();
   };
 }
+
+/** The record the entries name in this request: the first entry whose id is present, or undefined. */
+function parentOf(entries: readonly ParentEntry[], req: Request): Parent | undefined {
+  const parts = checked.get(req) as Record<string, unknown> | undefined;
+  for (const entry of entries) {
+    const id = entry.from.split('.').reduce<unknown>((at, key) => (at && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined), parts);
+    if (typeof id === 'string' && id.trim() !== '') return { kind: entry.kind, id };
+  }
+  return undefined;
+}
+
+/**
+ * An `app` / `slack-app` route's record (its `parent`): read from the request (400 in the route's
+ * wire format when absent), it must be in the app's workspace (403), and every later step and
+ * the handler run with it as the record their internal calls are for (runWithScopeParent).
+ */
+function parentStep(declared: Exclude<RouteParent, 'none'>, auth: MountAuth, invalidRequest?: InvalidRequest): RequestHandler {
+  const entries = (Array.isArray(declared) ? declared : [declared]) as readonly ParentEntry[];
+  const named = entries.map((entry) => entry.from).join(' or ');
+  const forbidden = (kind: string) =>
+    auth === 'slack-app'
+      ? new ContractError(200, { ok: false, error: 'access_denied' })
+      : new ContractError(403, { error: 'Forbidden', code: 'FORBIDDEN', message: `The ${kind} is not in this app's workspace` });
+  return async function parentMiddleware(req, res, next) {
+    let parent: Parent | undefined;
+    try {
+      const workspaceId = req.user?.workspaceId;
+      if (!workspaceId) throw forbidden('request');
+      parent = parentOf(entries, req);
+      if (!parent) {
+        throw refusal([{ code: 'custom', path: [], message: `${named} is required`, input: undefined } as z.core.$ZodIssue], invalidRequest);
+      }
+      if ((await workspaceOfParent(parent)) !== workspaceId) throw forbidden(parent.kind);
+    } catch (error) {
+      if (!(error instanceof ContractError)) return next(error);
+      res.status(error.status).json(error.body);
+      return;
+    }
+    runWithScopeParent(parent, () => next());
+  };
+}
+
+/**
+ * An `app` / `slack-app` route that names no record (`parent: 'none'`): every later step and the
+ * handler run with the caller's own user row as the record their internal calls are for.
+ */
+const callerParentStep: RequestHandler = (req, _res, next) => {
+  const id = req.user?.id;
+  if (!id) return next();
+  runWithScopeParent({ kind: 'user', id }, () => next());
+};
 
 /**
  * Sends a JSON body through the answer step (answerEncryption.ts): storage (DEK) ciphertext in
@@ -1011,8 +1085,15 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
     operation: name,
     resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
+    serviceLogin: serviceLogin(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
+}
+
+/** The logins of other Xyne services: they hold no transit key, so their encrypted fields arrive as plaintext. */
+function serviceLogin(auth: MountAuth): boolean {
+  return auth === 's2s' || auth === 'transcription-agent' || auth === 'mtls-service' || auth === 'sam-service'
+    || auth === 'ysweet-token' || auth === 'claw-service' || auth === 'claw-session';
 }
 
 /** A Claw user route's door step: the route's transform-request, made before its login (clawUserLogin). */
@@ -1022,6 +1103,7 @@ function clawDoorStep(contract: AnyRouteContract, name: string | undefined) {
     operation: name,
     resolveWorkspaceId: loginWorkspace,
     transitProxyIngress: false,
+    serviceLogin: false,
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
 }
@@ -1252,7 +1334,8 @@ function behindTransitProxy(path: string, auth: MountAuth): boolean {
  * body) → response encryption (encryptResponseBodyMiddleware) → (an SDK API route's start steps) →
  * login (the Claw user login for a Claw route's /internal/claw/user copy, the SDK API's login for
  * an SDK API route) → rate limit → workspace scope → upload parsing → (an SDK API route's own
- * checks) → validation → access checks →
+ * checks) → validation → access checks → the record an `app` / `slack-app` route acts on
+ * (parentStep: every later step runs with it) →
  * the route's manifest rule (requestRuleGate: skip, transform-request, or refused) → encryption
  * pipeline → handler → response (its stored ciphertext re-encrypted for the caller:
  * answerEncryption.ts), and the error answer for anything a step passes on.
@@ -1263,6 +1346,10 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
   const steps = encryptionSteps(contract, auth, ruleName);
   if (impl.keepRawBody && (impl.rawBody || impl.bodyLimit)) {
     throw new Error(`[api] ${contract.key}: keepRawBody parses the body itself; it cannot be combined with rawBody or bodyLimit`);
+  }
+  const appRoute = auth === 'app' || auth === 'slack-app';
+  if (appRoute && !impl.parent) {
+    throw new Error(`[api] ${contract.key}: an \`${auth}\` route must declare the record it acts on, or \`'none'\` (\`parent\` in its controller's options or its group's)`);
   }
   const handlers: RequestHandler[] = [
     // Every step after this one (and what it calls) counts its metrics under this route.
@@ -1293,6 +1380,8 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
     ...(impl.sdk?.before ?? []),
     validate(contract, impl.invalidRequest),
     ...(impl.checks && Object.keys(impl.checks).length > 0 ? [runAccess(impl.checks, contract)] : []),
+    ...(appRoute && impl.parent ? [impl.parent === 'none' ? callerParentStep : parentStep(impl.parent, auth, impl.invalidRequest)] : []),
+    ...(auth === 'guest' ? [typedRouteGuestCallWorkspace(contract.key)] : []),
     ...requestRuleGate(contract, auth, ruleName, steps),
     ...(impl.encryptAnswer ? answerSteps(contract, auth, impl.encryptAnswer === true ? [] : impl.encryptAnswer.seal) : []),
     respond(contract, impl),
@@ -1426,6 +1515,8 @@ export type GroupDefaults = {
   enabled?: () => boolean;
   /** Every route in the group acts for the workspace (see ControllerOptions.workspaceScoped). */
   workspaceScoped?: boolean;
+  /** The record every route in the group acts on, unless the route names its own (see ControllerOptions.parent). */
+  parent?: RouteParent;
 };
 
 declare const groupBrand: unique symbol;
@@ -1473,6 +1564,7 @@ function mergeDefaults(parent: GroupDefaults, child: GroupDefaults, where: strin
     checks,
     invalidRequest: child.invalidRequest ?? parent.invalidRequest,
     workspaceScoped: child.workspaceScoped || parent.workspaceScoped,
+    parent: child.parent ?? parent.parent,
   };
 }
 
@@ -1487,7 +1579,11 @@ function isController(node: unknown): node is Controller<AnyRouteContract> {
 /** A controller's route setup, with its login and its groups' settings. */
 function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: GroupDefaults): RouteImpl {
   const options = ctrl.options as ControllerOptions<AnyRouteContract, AccessChecks>;
-  const merged = mergeDefaults(defaults, { checks: options.checks, invalidRequest: options.invalidRequest, workspaceScoped: options.workspaceScoped }, ctrl.contract.key);
+  const merged = mergeDefaults(
+    defaults,
+    { checks: options.checks, invalidRequest: options.invalidRequest, workspaceScoped: options.workspaceScoped, parent: options.parent },
+    ctrl.contract.key,
+  );
   return {
     auth,
     workspaceScoped: merged.workspaceScoped,
@@ -1499,6 +1595,7 @@ function implOf(ctrl: Controller<AnyRouteContract>, auth: RouteAuth, defaults: G
     encryptAnswer: options.encryptAnswer,
     checks: merged.checks,
     invalidRequest: merged.invalidRequest,
+    parent: merged.parent,
     run: ctrl.fn as RouteImpl['run'] };
 }
 

@@ -13,7 +13,6 @@ import {
 } from '../../workspaceItems';
 import { artifactKindIcon, linkHost, providerLabel } from './artifactKinds';
 import { safeHttpUrl } from './safeHttpUrl';
-import { registerWorkspacePage, showWorkspaceTab } from './workspaceBrowserTools';
 import { SignInImportBar, looksLikeSignIn } from './SignInImportBar';
 import { UnmountWhenCovered } from '../../../hooks/usePageCoverage';
 
@@ -39,7 +38,6 @@ interface AiBrowserItemViewProps {
   /** On screen. Kept out of sight, the page stays as it was, and the agent can still
    *  work in it; the toolbar's action is the shown one's. */
   shown?: boolean;
-  pageTools?: boolean;
 }
 
 /**
@@ -57,11 +55,7 @@ export function AiBrowserItemView(props: AiBrowserItemViewProps): ReactElement {
   );
 }
 
-function AiBrowserItem({
-  item,
-  shown = true,
-  pageTools = true,
-}: AiBrowserItemViewProps): ReactElement {
+function AiBrowserItem({ item, shown = true }: AiBrowserItemViewProps): ReactElement {
   const url = safeHttpUrl(item.url ?? null);
   const [atSignIn, setAtSignIn] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -71,17 +65,6 @@ function AiBrowserItem({
   const [openThread, setOpenThread] = useState<InlineCommentTarget | null>(null);
 
   const onView = useCallback((next: ElectronWebviewElement | null) => setView(next), []);
-
-  // Every open tab's page is within the agent's reach, kept alive out of sight; the
-  // one shown is where a page tool without a tab acts.
-  useEffect(() => {
-    if (!view || !pageTools) return undefined;
-    return registerWorkspacePage(item.id, { view, url: item.url ?? '' });
-  }, [view, item.id, item.url, pageTools]);
-  useEffect(
-    () => (shown && pageTools ? showWorkspaceTab(item.id) : undefined),
-    [shown, pageTools, item.id],
-  );
 
   const onPlaying = useCallback(
     (playing: boolean) => {

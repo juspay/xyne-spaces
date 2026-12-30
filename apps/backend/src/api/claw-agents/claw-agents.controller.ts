@@ -1,10 +1,11 @@
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
+import { syncCollectionAccessToVespa } from '@/services/collectionAccess';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
-import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
+import { ClawAgentError, mintAgentAppToken, shareCollectionsWithAgentBot } from '@/claw/agentApps';
 import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
 
 /**
@@ -30,6 +31,7 @@ import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
  * claw-auth for a user (`claw-session` login: its assertion and that user's Claw session token):
  *   POST /claw-user-binding                          bind the user's Claw user id to them { clawUserId }
  *   POST /bot-note                                   a one-day bot note for the user's workspace
+ *   POST /share-collections                          the agent's granted collections: what its bot can view
  *
  * Adding an agent to a workspace uses the normal app routes (/api/app-management create,
  * permissions, install, upload-picture): installApp makes the bot AGENT when claw-auth says the
@@ -182,5 +184,15 @@ export const clawAgentPersonBotNote = controller(api.clawAgents.botNote, async (
     const note = personBotNote({ id: user!.id, workspaceId: user!.workspaceId });
     if (!note) throw new ClawAgentError('Spaces signing key not configured', 503);
     return { success: true as const, note };
+  }),
+);
+
+/** POST /api/claw-agents/share-collections: an agent's bot can view the private collections the agent is granted, and no others Claw shared. */
+export const clawAgentShareCollections = controller(api.clawAgents.shareCollections, async ({ body, user }) =>
+  answering(async () => {
+    const changed = await shareCollectionsWithAgentBot({ id: user!.id, workspaceId: user!.workspaceId }, body.appId, body.collectionIds);
+    if (!changed) throw new ClawAgentError('the agent is not in this workspace', 404);
+    for (const id of [...changed.shared, ...changed.unshared]) void syncCollectionAccessToVespa(id, 'CLAW-AGENT-SHARE');
+    return { success: true as const, ...changed };
   }),
 );

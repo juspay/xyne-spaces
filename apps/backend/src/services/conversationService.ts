@@ -22,7 +22,7 @@ import { UserRepository } from '@/database/repositories/users';
 import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd } from '@xyne/shared';
 import { initialMessageMdTemplate, storedMessageContentTemplate, type ComposeInputs } from '@xyne/spec';
 import { derive, UnreadableString } from '@xyne/spec';
-import { uploadFiles, UploadedFileResult } from '@/services/fileUploadService';
+import { enqueueRenditions, uploadFiles, UploadedFileResult } from '@/services/fileUploadService';
 import { openForSocket, websocketService } from './websocketService';
 import { redisService } from './redisService';
 import { isRegisteredBot, getBotInfo } from '@/bots/core/bot-utils';
@@ -674,6 +674,7 @@ export class ConversationService {
         ...(createdAt && { createdAt }),
       }));
       await this.messageAttachmentRepository.createMany(attachmentData);
+      enqueueRenditions(attachmentData);
 
       // Fetch created attachments from database to get their real IDs for Vespa indexing
       // This ensures we have the correct DB entries ready before triggering ingestion
@@ -931,6 +932,7 @@ export class ConversationService {
       }));
 
       await this.messageAttachmentRepository.createMany(attachmentData);
+      enqueueRenditions(attachmentData);
 
       // Fetch created attachments from database to get their real IDs for Vespa indexing
       const savedAttachments = await this.messageAttachmentRepository.findByMessageId(message.messageId);
@@ -1182,6 +1184,7 @@ export class ConversationService {
         metadata: file.metadata || {},
       }));
       await this.messageAttachmentRepository.createMany(attachmentData);
+      enqueueRenditions(attachmentData);
 
       // Fetch created attachments from database to get their real IDs for Vespa indexing
       const savedAttachments = await this.messageAttachmentRepository.findByMessageId(message.messageId);

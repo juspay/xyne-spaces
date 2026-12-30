@@ -34,15 +34,13 @@ vi.mock("../redis.js", async () => {
 
 const { sealEvent } = await import("./channel-events.js");
 const { inRootContext } = await import("./root-context.js");
-const { onPageCall } = await import("./panel-signals.js");
+const { onArtifacts } = await import("./panel-signals.js");
 const { subscribeLive } = await import("./live-conversation-bus.js");
-const { onDeviceWake } = await import("./device-push.js");
 
 const A: Principal = { kind: "user", userId: "a", ids: ["a"], orgId: "org-1" };
 const B: Principal = { kind: "user", userId: "b", ids: ["b"], orgId: "org-1" };
-const PAGE = "sealed:claw:page-panel:wake:run-1";
+const PAGE = "sealed:claw:page-panel:artifacts:conv-1";
 const LIVE = "sealed:claw:live:conv-1";
-const DEVICE = "sealed:claw:device-push:dev-1";
 
 describe("inRootContext", () => {
   it("runs with no principal, even when called inside a request", () => {
@@ -54,22 +52,20 @@ describe("pod-wide subscribers", () => {
   it("are created with no principal, and each listener runs as the request that registered it", async () => {
     const seen: Array<[string, unknown]> = [];
     runAs(A, () => {
-      onPageCall("run-1", () => seen.push(["page", currentPrincipal()]));
+      onArtifacts("conv-1", () => seen.push(["page", currentPrincipal()]));
       subscribeLive("conv-1", () => seen.push(["live", currentPrincipal()]));
-      onDeviceWake("dev-1", () => seen.push(["device", currentPrincipal()]));
     });
-    expect(subs).toHaveLength(3);
-    expect(subs.map((s) => s.createdAs)).toEqual([undefined, undefined, undefined]);
+    expect(subs).toHaveLength(2);
+    expect(subs.map((s) => s.createdAs)).toEqual([undefined, undefined]);
 
     // Messages arrive in whatever context the socket fires in: here, another person's request.
     runAs(B, () => {
       for (const { emitter } of subs) {
         emitter.emit("pmessage", "*", PAGE, sealEvent(PAGE, 1));
         emitter.emit("pmessage", "*", LIVE, sealEvent(LIVE, { type: "done" }));
-        emitter.emit("pmessage", "*", DEVICE, sealEvent(DEVICE, "wake"));
       }
     });
-    expect(seen.map(([kind]) => kind).sort()).toEqual(["device", "live", "page"]);
+    expect(seen.map(([kind]) => kind).sort()).toEqual(["live", "page"]);
     for (const [, p] of seen) expect(p).toBe(A);
   });
 });

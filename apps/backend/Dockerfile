@@ -45,7 +45,6 @@ RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts --filter xyne-s
 
 # Linux-native canvas binary; optional, tolerated if unavailable for the arch.
 RUN pnpm --filter xyne-spaces-backend add -O @napi-rs/canvas-linux-arm64-gnu || true
-RUN npm install -g @xyne/xyne-cli@latest || echo "xyne-cli installation failed, continuing..."
 
 COPY packages/shared        packages/shared
 COPY packages/spec     packages/spec

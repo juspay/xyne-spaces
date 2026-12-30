@@ -23,7 +23,8 @@ export const internal = route('/internal', {
   /**
    * The encryption service's check before it uses or deletes registered transit keys: which of these
    * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) are gone or expired. Only the
-   * ids answered may lose their key; the rest are live logins. Only the encryption service's signed
+   * ids answered may lose their key; the rest are live logins. With `workspaceId`, an id whose row is of
+   * another workspace is never answered. Only the encryption service's signed
    * service assertion for this body is accepted (the controller's check).
    */
   deadTransitKeyOwners: {
@@ -31,6 +32,7 @@ export const internal = route('/internal', {
     path: '/transit-key-owners/dead',
     body: z.object({
       workspaceAccessIds: z.array(z.string().min(1)).max(1000),
+      workspaceId: z.string().min(1).optional(),
     }),
     response: z.object({ workspaceAccessIds: z.array(z.string()) }),
   },
@@ -45,13 +47,14 @@ export const internal = route('/internal', {
     body: z.object({ workspaceAccessId: z.string().min(1), workspaceId: z.string().min(1) }),
     response: z.object({ active: z.boolean() }),
   },
-  /** Stores a twin reply draft for the user to review. */
-  twinReplyDraft: {
-    method: 'POST',
-    path: '/twin-reply-draft',
-    body,
-    response: z.object({ ok: z.literal(true) }),
-  },
+  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+  // /** Stores a twin reply draft for the user to review. */
+  // twinReplyDraft: {
+  //   method: 'POST',
+  //   path: '/twin-reply-draft',
+  //   body,
+  //   response: z.object({ ok: z.literal(true) }),
+  // },
   /**
    * A canvas's CanvasContentKey for claw-auth, as a grant sealed to claw-auth's own key (role `claw-auth`
    * in the encryption service's service_keys): the backend asks the encryption service and relays the
@@ -71,73 +74,79 @@ export const internal = route('/internal', {
     body,
     response: z.object({ exists: z.boolean(), canAccess: z.boolean() }),
   },
-  /**
-   * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
-   * conversation and channel; `persisted` is false when no such run is waiting.
-   */
-  autodraftCallback: {
-    method: 'POST',
-    path: '/email/autodraft-callback/:conversationId/:channelId',
-    params: z.object({ conversationId: z.string(), channelId: z.string() }),
-    query: z.object({ runId: z.string().optional() }),
-    body,
-    response: callbackResponse,
-  },
-  /** Claw's result for a desk report run. */
-  deskReportCallback: {
-    method: 'POST',
-    path: '/desk-report/callback/:channelId/:attachmentId',
-    params: z.object({ channelId: z.string(), attachmentId: z.string() }),
-    body,
-    response: callbackResponse,
-  },
-  /** Claw's result for a desk thread canvas run. `runId` is the run Spaces dispatched for this canvas. */
-  deskCanvasCallback: {
-    method: 'POST',
-    path: '/desk-canvas/callback/:canvasId',
-    params: z.object({ canvasId: z.string() }),
-    query: z.object({ runId: z.string().optional() }),
-    body,
-    response: callbackResponse,
-  },
-  /** Claw's result for an automation's parked RUN_AGENT step: stored on the step, and the run resumed. */
-  automationClawCallback: {
-    method: 'POST',
-    path: '/automations/claw-callback/:executionId/:stepName',
-    params: z.object({ executionId: z.string(), stepName: z.string() }),
-    query: z.object({ runId: z.string().optional() }),
-    body,
-    response: z.object({ success: z.literal(true) }),
-  },
-  /**
-   * Claw's completion callback for a workflow's parked RUN_AGENT step. `nodePath` and `attempt`
-   * (required, checked by the controller) say which gate it answers and whether that gate is
-   * still current; `turn`, which turn of the step's conversation. `ignored`: why nothing resumed.
-   */
-  workflowClawCallback: {
-    method: 'POST',
-    path: '/workflows-v2/claw-callback/:executionId',
-    params: z.object({ executionId: z.string() }),
-    query: z.object({
-      runId: z.string().optional(),
-      nodePath: z.unknown().optional(),
-      attempt: z.unknown().optional(),
-      turn: z.unknown().optional(),
-      // The run's workspace and creator, so the run is read as that user. Absent on older callbacks.
-      workspaceId: z.string().optional(),
-      userId: z.string().optional(),
-    }),
-    body,
-    response: z.object({ success: z.literal(true), ignored: z.string().optional() }),
-  },
-  /** Claw's terminal result for a call AI run (CALL_AI_USE_CLAW_AGENT); `persisted` is false when nothing waits for it. */
-  callAiClawCallback: {
-    method: 'POST',
-    path: '/call-ai/claw-callback/:runKey',
-    params: z.object({ runKey: z.string() }),
-    body,
-    response: callbackResponse,
-  },
+  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+  // /**
+  //  * Claw's result for an email auto-draft run. `runId` is the run Spaces dispatched for this
+  //  * conversation and channel; `persisted` is false when no such run is waiting.
+  //  */
+  // autodraftCallback: {
+  //   method: 'POST',
+  //   path: '/email/autodraft-callback/:conversationId/:channelId',
+  //   params: z.object({ conversationId: z.string(), channelId: z.string() }),
+  //   query: z.object({ runId: z.string().optional() }),
+  //   body,
+  //   response: callbackResponse,
+  // },
+  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+  // /** Claw's result for a desk report run. */
+  // deskReportCallback: {
+  //   method: 'POST',
+  //   path: '/desk-report/callback/:channelId/:attachmentId',
+  //   params: z.object({ channelId: z.string(), attachmentId: z.string() }),
+  //   body,
+  //   response: callbackResponse,
+  // },
+  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+  // /** Claw's result for a desk thread canvas run. `runId` is the run Spaces dispatched for this canvas. */
+  // deskCanvasCallback: {
+  //   method: 'POST',
+  //   path: '/desk-canvas/callback/:canvasId',
+  //   params: z.object({ canvasId: z.string() }),
+  //   query: z.object({ runId: z.string().optional() }),
+  //   body,
+  //   response: callbackResponse,
+  // },
+  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+  // /** Claw's result for an automation's parked RUN_AGENT step: stored on the step, and the run resumed. */
+  // automationClawCallback: {
+  //   method: 'POST',
+  //   path: '/automations/claw-callback/:executionId/:stepName',
+  //   params: z.object({ executionId: z.string(), stepName: z.string() }),
+  //   query: z.object({ runId: z.string().optional() }),
+  //   body,
+  //   response: z.object({ success: z.literal(true) }),
+  // },
+  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+  // /**
+  //  * Claw's completion callback for a workflow's parked RUN_AGENT step. `nodePath` and `attempt`
+  //  * (required, checked by the controller) say which gate it answers and whether that gate is
+  //  * still current; `turn`, which turn of the step's conversation. `ignored`: why nothing resumed.
+  //  */
+  // workflowClawCallback: {
+  //   method: 'POST',
+  //   path: '/workflows-v2/claw-callback/:executionId',
+  //   params: z.object({ executionId: z.string() }),
+  //   query: z.object({
+  //     runId: z.string().optional(),
+  //     nodePath: z.unknown().optional(),
+  //     attempt: z.unknown().optional(),
+  //     turn: z.unknown().optional(),
+  //     // The run's workspace and creator, so the run is read as that user. Absent on older callbacks.
+  //     workspaceId: z.string().optional(),
+  //     userId: z.string().optional(),
+  //   }),
+  //   body,
+  //   response: z.object({ success: z.literal(true), ignored: z.string().optional() }),
+  // },
+  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+  // /** Claw's terminal result for a call AI run (CALL_AI_USE_CLAW_AGENT); `persisted` is false when nothing waits for it. */
+  // callAiClawCallback: {
+  //   method: 'POST',
+  //   path: '/call-ai/claw-callback/:runKey',
+  //   params: z.object({ runKey: z.string() }),
+  //   body,
+  //   response: callbackResponse,
+  // },
   /**
    * A person's brain build run ended, however it ended (xyne-claw-auth, when the run's result comes
    * back or its recovery gives up). The backend stops the batch the run left unfinished, so the

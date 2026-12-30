@@ -37,7 +37,7 @@ export async function preDownloadGraphAttachments(params: {
   let parts: GraphAttachment[];
   try {
     const res = await graphFetchWithRetry(
-      `${config.microsoftGraph.baseUrl}/me/messages/${graphMessageId}/attachments?$top=50`,
+      `${config.microsoftGraph.baseUrl}/me/messages/${encodeURIComponent(graphMessageId)}/attachments?$top=50`,
       { headers: { Authorization: `Bearer ${accessToken}` } },
     );
     if (!res.ok) {

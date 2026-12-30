@@ -103,7 +103,6 @@ import {
   REMINDER_TIME_OPTIONS,
   calculateCustomReminderTime,
   calculateReminderTime,
-  createReminderMessagePreview,
   formatReminderDueIn,
   getReminderFromMetadata,
   upsertReminderMetadataWithContext,
@@ -607,7 +606,6 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       existingBookmark?.metadata,
       remindAtISO,
       {
-        messagePreview: createReminderMessagePreview(message.content),
         conversationId: message.conversationId,
         initialMessageId: conversation?.initialMessageId,
         ...(channel?.id && { channelId: channel.id }),

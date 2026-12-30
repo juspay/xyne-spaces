@@ -16,6 +16,7 @@ import { logger } from '@/utils/logger';
 import { workflowsQueue } from '@/queues/workflowsQueue';
 import { workflowsCronQueue } from '@/queues/workflowsCronQueue';
 import { conversationalFlowQueue } from '@/queues/conversationalFlowQueue';
+import { workflowChatEvents } from '@/services/workflowChat/core/runEvents';
 // DISABLED for now: @xyne/connector-sdk (GitHub, Bitbucket). Its steps send stored credentials out,
 // which run-data encryption does not cover yet. Re-enable by uncommenting here and below.
 // import { BitbucketConnector } from '@xyne/connector-sdk/bitbucket';
@@ -55,7 +56,7 @@ const sdkLogger: ExecutorLogger = {
 const BASE_URL = config.workflows.baseUrl;
 
 export const persistence = new PrismaPersistenceAdapter();
-export const eventBus = new RedisEventBus();
+export const eventBus = new RedisEventBus(workflowChatEvents(persistence));
 
 const storage = workflowStorage;
 /** Code-execution sandbox (Kata, through xyne-claw) for the CODE step and `run_code`; undefined when not configured. */
@@ -209,6 +210,8 @@ const executor = new WorkflowExecutor(persistence, connectors, services, {
   api: new SpacesApiAdapter(),
 });
 
+const authorizer = new XyneWorkflowAuthorizer();
+
 export const workflowRuntime = new WorkflowRuntime<Record<string, unknown>, XyneCtx, XyneFilter>({
   persistence,
   queue: new BullQueueAdapter(),
@@ -219,7 +222,7 @@ export const workflowRuntime = new WorkflowRuntime<Record<string, unknown>, Xyne
   storage,
   // ...(sandbox ? { sandbox } : {}),
   eventBus,
-  authorizer: new XyneWorkflowAuthorizer(),
+  authorizer,
   logger: sdkLogger,
   config: {
     baseUrl: BASE_URL,

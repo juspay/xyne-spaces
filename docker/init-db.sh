@@ -56,6 +56,13 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "xyne_common" <<-EO
     CREATE SCHEMA IF NOT EXISTS common AUTHORIZATION ${POSTGRES_USER};
 EOSQL
 
+# prisma db push builds tables from the schema and never runs migration SQL, so
+# extensions the schema's indexes need are created here (Brain's per-person GIN
+# indexes hold a plain text column, which only btree_gin allows).
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
+    CREATE EXTENSION IF NOT EXISTS btree_gin;
+EOSQL
+
 # Zero replicates from the application database, which needs logical decoding.
 # These are cluster-wide and need a restart, which the entrypoint does after the
 # init scripts finish.

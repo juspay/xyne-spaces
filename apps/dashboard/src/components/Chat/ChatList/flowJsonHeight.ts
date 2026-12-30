@@ -98,6 +98,7 @@ const TEXTAREA_LINE = 20;
 const TEXTAREA_CHROME_Y = 8 + 8 + 1 + 1;
 const TEXTAREA_CHROME_X = 12 + 12 + 1 + 1;
 const SELECT_CONTROL = 36; // SelectTrigger: h-9
+const WORKFLOW_FILES_CONTROL = 50;
 
 // 'select' → RadioNode, 'multiselect' → CheckboxNode: option lists, not dropdowns.
 // Outer space-y-2; label `block text-sm` (20); each option row text-sm (20) with
@@ -238,6 +239,8 @@ function nodeHeight(node: FlowComponent, widthPx: number, values: FieldValues): 
     }
     case 'link':
       return LINK_LINE + padY;
+    case 'workflow_files':
+      return (props['label'] ? FIELD_LABEL : 0) + WORKFLOW_FILES_CONTROL;
     case 'button':
       return BUTTON_HEIGHT;
     case 'divider':

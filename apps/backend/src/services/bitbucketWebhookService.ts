@@ -283,7 +283,6 @@ export class BitbucketWebhookService {
     return await pullRequestValidationService.validatePullRequest({
       prTitle: context.pr.title,
       prId: context.prId,
-      commitHash: context.pr.fromRef.latestCommit,
       sourceBranch: context.sourceBranch,
       destinationBranch: context.destinationBranch,
       workspaceId: context.workspace,

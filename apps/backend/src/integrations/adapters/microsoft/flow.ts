@@ -101,14 +101,16 @@ export class MicrosoftFlow extends BaseFlow {
     }
 
     const messageId = item.resourceData?.id;
-    if (!messageId) {
-      throw new Error('Notification missing resourceData.id');
+    // The id comes from the webhook body and goes into a URL called with the mailbox's token.
+    // Encoding keeps it to one path segment; dot segments survive encoding, so refuse them.
+    if (!messageId || messageId === '.' || messageId === '..') {
+      throw new Error('Notification has no usable resourceData.id');
     }
 
     logger.info(`Microsoft flow: fetching email ${messageId}`);
 
     const response = await graphFetchWithRetry(
-      `${config.microsoftGraph.baseUrl}/me/messages/${messageId}?$select=${GRAPH_MESSAGE_FIELDS}`,
+      `${config.microsoftGraph.baseUrl}/me/messages/${encodeURIComponent(messageId)}?$select=${GRAPH_MESSAGE_FIELDS}`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
 

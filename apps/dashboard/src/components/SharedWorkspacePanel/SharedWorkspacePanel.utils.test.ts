@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
-import type { PanelFile, PanelTab } from './SharedWorkspacePanel.types';
+import type { PanelFile } from './SharedWorkspacePanel.types';
 import { clearPanelTabs } from './panelTabsStorage';
 import {
   MAX_PANEL_TABS,
@@ -30,7 +30,6 @@ import {
   readPanelTabs,
   setBrowserTabUrl,
   showHomeTab,
-  tabToClose,
   withAppItems,
   writePanelTabs,
   pictureShape,
@@ -515,32 +514,6 @@ describe('showHomeTab', () => {
     const next = showHomeTab(state, 'new');
     expect(next.activeId).toBe('new');
     expect(next.tabs.some(tab => tab.id === 'new' && tab.kind === 'home')).toBe(true);
-  });
-});
-
-describe('tabToClose', () => {
-  const state = openBrowserTab(
-    openArtifactTab(openHomeTab(homeState('home'), 'home-2'), 'a1', 'tab-csv'),
-    'https://react.dev/learn',
-    'tab-web',
-  );
-  const names = (tab: PanelTab): string[] => {
-    if (tab.kind === 'home') return ['home', 'new tab'];
-    if (tab.kind === 'browser') return ['browser', 'react.dev', tab.url ?? ''];
-    return ['tasks.csv'];
-  };
-
-  it('picks the current tab when no name is given', () => {
-    expect(tabToClose(state, '  ', names)).toBe(state.activeId);
-  });
-
-  it('prefers an exact name, then part of one, ignoring case', () => {
-    expect(tabToClose(state, 'TASKS.CSV', names)).toBe('tab-csv');
-    expect(tabToClose(state, 'react', names)).toBe('tab-web');
-  });
-
-  it('finds nothing for an unknown name', () => {
-    expect(tabToClose(state, 'slides', names)).toBeNull();
   });
 });
 

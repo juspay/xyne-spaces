@@ -1,8 +1,4 @@
-import type {
-  AppFetchConfig,
-  AppFetchResponseMapping,
-  FetchConfigTestResult,
-} from '../../../services/Apps/appsService';
+import type { AppFetchConfig, AppFetchResponseMapping } from '../../../services/Apps/appsService';
 
 export interface AppFetchSectionProps {
   installedAppId: string;
@@ -17,4 +13,4 @@ export interface AppFetchSectionProps {
  */
 export type AppFetchFormValue = Record<string, unknown>;
 
-export type { AppFetchConfig, AppFetchResponseMapping, FetchConfigTestResult };
+export type { AppFetchConfig, AppFetchResponseMapping };

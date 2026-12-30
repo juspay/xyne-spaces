@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { derive } from '../../../core/extractors.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
@@ -131,7 +132,6 @@ export const canvas = route('/canvas', {
       mentionId: z.unknown().optional(),
       blockId: z.unknown().optional(),
       commentThreadId: z.unknown().optional(),
-      canvasTitle: z.unknown().optional(),
       mentionContext: z.unknown().optional(),
       slackUrl: z.unknown().optional(),
     }),
@@ -171,20 +171,21 @@ export const canvas = route('/canvas', {
     }),
     response: z.object({ id: z.string(), title: unreadableString(), url: z.string() }),
   },
-  /** A new canvas from `title` and `markdown`, owned by the caller (201). */
+  /** A new canvas from `title` and `markdown`, owned by the caller (201). `title` is an UnreadableString: the handler checks it is not empty on facts. */
   create: {
     method: 'POST',
     path: '/create',
     body: z.object({
-      title: z.unknown().optional(),
+      title: unreadableString().optional(),
       markdown: z.unknown().optional(),
       visibility: z.unknown().optional(),
       channelId: z.unknown().optional(),
       sdlcFolderId: z.unknown().optional(),
     }),
+    sourceToDerived: { title: { textIsEmpty: derive.textIsEmpty } },
     response: z.object({
       id: z.string(),
-      title: z.string(),
+      title: unreadableString(),
       url: z.string(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']),
       channelId: z.string().nullable(),

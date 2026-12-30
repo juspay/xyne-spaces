@@ -35,7 +35,7 @@ async function loadReadableCall(user: AuthenticatedUser, callId: string) {
 }
 
 /** GET /apps/calls/:callId: call detail plus participants, behind the native read check. */
-export const getCall = controller(api.apps.calls.get, { checks: { permission: appPermission('calls:read') } }, async (input) => {
+export const getCall = controller(api.apps.calls.get, { checks: { permission: appPermission('calls:read') }, parent: { kind: 'call', from: 'params.callId' } }, async (input) => {
   const user = requireUser(input.user);
   const { callId } = input.params;
   try {
@@ -101,7 +101,7 @@ export const getCall = controller(api.apps.calls.get, { checks: { permission: ap
 });
 
 /** GET /apps/calls/summary-templates: summary rows only (prompt bodies come from the single-template route). */
-export const listSummaryTemplates = controller(api.apps.calls.summaryTemplates, { checks: { permission: appPermission('summaries:read') } }, async (input) => {
+export const listSummaryTemplates = controller(api.apps.calls.summaryTemplates, { checks: { permission: appPermission('summaries:read') }, parent: 'none' }, async (input) => {
   const user = requireUser(input.user);
   try {
     const templates = await summaryTemplateService.list(user.workspaceId, user.id);
@@ -127,7 +127,7 @@ export const listSummaryTemplates = controller(api.apps.calls.summaryTemplates, 
 });
 
 /** GET /apps/calls/summary-templates/:templateId: full template detail. */
-export const getSummaryTemplate = controller(api.apps.calls.summaryTemplate, { checks: { permission: appPermission('summaries:read') } }, async (input) => {
+export const getSummaryTemplate = controller(api.apps.calls.summaryTemplate, { checks: { permission: appPermission('summaries:read') }, parent: 'none' }, async (input) => {
   const user = requireUser(input.user);
   const { templateId } = input.params;
   try {
@@ -146,16 +146,17 @@ export const getSummaryTemplate = controller(api.apps.calls.summaryTemplate, { c
  */
 export const scheduleAppCall = controller(
   api.apps.calls.schedule,
-  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidScheduleRequest },
-  async ({ body, user, app }) => {
+  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidScheduleRequest, parent: 'none' },
+  async ({ body, derived, user, app }) => {
     const caller = requireUser(user);
     try {
       const startsAt = typeof body.startsAt === 'number' ? body.startsAt : Date.now() + DEFAULT_START_LEAD_MS;
       const endsAt = typeof body.endsAt === 'number' ? body.endsAt : startsAt + DEFAULT_DURATION_MS;
-      const parsed = api.calls.schedule.create.body.safeParse({ ...body, startsAt, endsAt });
+      // The title is already an UnreadableString: the native check gets a placeholder and the title goes on as it came.
+      const parsed = api.calls.schedule.create.body.safeParse({ ...body, title: '', startsAt, endsAt });
       if (!parsed.success) throw invalidScheduleRequest(parsed.error.issues);
 
-      const created = await scheduleCallController.schedule(caller, parsed.data);
+      const created = await scheduleCallController.schedule(caller, { ...parsed.data, title: body.title! }, derived?.fields.title);
       if (app?.installedAppId) await stampOwningApp(created.callId, created.externalId, app.installedAppId);
       return created;
     } catch (error) {
@@ -171,7 +172,7 @@ export const scheduleAppCall = controller(
  */
 export const getCallTranscript = controller(
   api.apps.calls.transcript,
-  { checks: { permission: appPermission('calls:read') }, encryptAnswer: { seal: [['transcript']] } },
+  { checks: { permission: appPermission('calls:read') }, encryptAnswer: { seal: [['transcript']] }, parent: { kind: 'call', from: 'params.callId' } },
   async (input) => {
     const user = requireUser(input.user);
     const { callId } = input.params;
@@ -200,7 +201,7 @@ export const getCallTranscript = controller(
  */
 export const getCallSummary = controller(
   api.apps.calls.summary,
-  { checks: { permission: appPermission('summaries:read') } },
+  { checks: { permission: appPermission('summaries:read') }, parent: { kind: 'call', from: 'params.callId' } },
   async (input) => {
     const user = requireUser(input.user);
     const { callId } = input.params;
@@ -264,10 +265,10 @@ export const getCallSummary = controller(
  */
 export const updateAppCall = controller(
   api.apps.calls.update,
-  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidEditRequest },
-  async ({ params, body, user }) => {
+  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidEditRequest, parent: { kind: 'call', from: 'params.callId' } },
+  async ({ params, body, derived, user }) => {
     try {
-      return await scheduleCallController.updateCall(requireUser(user), params.callId, body);
+      return await scheduleCallController.updateCall(requireUser(user), params.callId, body, derived?.fields.title);
     } catch (error) {
       if (!(error instanceof ContractError)) logger.error(`[AppCallController] [${params.callId}] Failed to update scheduled call:`, error);
       throw error;
@@ -282,7 +283,7 @@ export const updateAppCall = controller(
  */
 export const cancelAppCall = controller(
   api.apps.calls.cancel,
-  { checks: { permission: appPermission('calls:write') } },
+  { checks: { permission: appPermission('calls:write') }, parent: { kind: 'call', from: 'params.callId' } },
   async ({ params, query, user }) => {
     const notify = query.notifyParticipantsByEmail;
     try {

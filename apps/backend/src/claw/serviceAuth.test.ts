@@ -5,6 +5,8 @@ const pem = (k: KeyObject, type: 'pkcs8' | 'spki') => k.export({ type, format: '
 const spaces = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const claw = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const runtime = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const mtls = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const spacesMtls = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
 const mockConfig = {
   xyneClaw: {
@@ -12,6 +14,11 @@ const mockConfig = {
     delegationKeyId: 'spaces-1',
     servicePublicKeys: JSON.stringify({ 'claw-1': pem(claw.publicKey, 'spki') }),
     runtimePublicKeys: JSON.stringify({ 'runtime-1': pem(runtime.publicKey, 'spki') }),
+  },
+  mtlsService: {
+    spacesPrivateKey: pem(spacesMtls.privateKey, 'pkcs8'),
+    spacesKeyId: 'spaces-mtls-1',
+    servicePublicKeys: JSON.stringify({ 'mtls-1': pem(mtls.publicKey, 'spki') }),
   },
 };
 jest.mock('@/config/env', () => ({ config: mockConfig }));
@@ -21,8 +28,8 @@ jest.mock('@/services/redisService', () => ({
   redisService: { set: jest.fn(async (k: string) => (seen.has(k) ? false : (seen.add(k), true))) },
 }));
 
-import { authenticateService, serviceAuthHeaders, verifyServiceAssertion } from './serviceAuth';
-import { verifyEs256, spacesPublicKey } from './jwt';
+import { authenticateService, scopeTokenHash, serviceAuthHeaders, verifyServiceAssertion } from './serviceAuth';
+import { mtlsKeysReady, verifyEs256, spacesPublicKey } from './jwt';
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function assertion(key: typeof claw.privateKey, kid: string, claims: Record<string, unknown> = {}) {
@@ -30,8 +37,8 @@ function assertion(key: typeof claw.privateKey, kid: string, claims: Record<stri
   const input = `${b64({ alg: 'ES256', typ: 'xyne-service+jwt', kid })}.${b64({ iss: 'xyne-claw-auth', aud: 'xyne-spaces', iat: now, exp: now + 60, jti: randomUUID(), htm: 'POST', htu: '/api/claw-agents/service/token', ...claims })}`;
   return `${input}.${sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
 }
-async function call(gate: ReturnType<typeof authenticateService>, token: string) {
-  const req = { headers: { 'x-service-assertion': token }, method: 'POST', originalUrl: '/api/claw-agents/service/token' } as unknown as Request;
+async function call(gate: ReturnType<typeof authenticateService>, token: string, query = '') {
+  const req = { headers: { 'x-service-assertion': token }, method: 'POST', originalUrl: `/api/claw-agents/service/token${query}` } as unknown as Request;
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
   const next = jest.fn() as unknown as NextFunction;
   await gate(req, res, next);
@@ -57,6 +64,31 @@ describe('authenticateService', () => {
     expect((await call(authenticateService('xyne-claw-auth'), t)).res.status).toHaveBeenCalledWith(401);
   });
 
+  it('has its own key pair for each direction with the mTLS service', async () => {
+    const gate = authenticateService('xyne-mtls-auth');
+    expect((await call(gate, assertion(mtls.privateKey, 'mtls-1', { iss: 'xyne-mtls-auth' }))).next).toHaveBeenCalled();
+    expect((await call(gate, assertion(claw.privateKey, 'mtls-1', { iss: 'xyne-mtls-auth' }))).res.status).toHaveBeenCalledWith(401);
+    expect((await call(gate, assertion(spacesMtls.privateKey, 'spaces-mtls-1', { iss: 'xyne-mtls-auth' }))).res.status).toHaveBeenCalledWith(401);
+
+    expect(mtlsKeysReady()).toBe(true);
+    mockConfig.mtlsService.servicePublicKeys = '<placeholder>';
+    expect(mtlsKeysReady()).toBe(false);
+
+    const token = serviceAuthHeaders('xyne-mtls-auth', 'POST', 'http://mtls:3000/internal/users/a%40x.com/deactivate')['x-service-assertion'];
+    const options = { issuer: 'xyne-spaces', audience: 'xyne-mtls-auth', typ: 'xyne-service+jwt', maxLifetimeSeconds: 120 };
+    expect(verifyEs256(token, () => spacesMtls.publicKey, options)).toMatchObject({ payload: { htu: '/internal/users/a%40x.com/deactivate' } });
+    expect(verifyEs256(token, () => spaces.publicKey, options)).toBe('bad-signature');
+  });
+
+  it('refuses another query than the signed one', async () => {
+    const gate = authenticateService('xyne-claw-auth');
+    const signed = () => assertion(claw.privateKey, 'claw-1', { qh: createHash('sha256').update('email=a%40x.com').digest('hex') });
+    expect((await call(gate, signed(), '?email=a%40x.com')).next).toHaveBeenCalled();
+    expect((await call(gate, signed(), '?email=b%40x.com')).res.status).toHaveBeenCalledWith(401);
+    expect((await call(gate, signed())).res.status).toHaveBeenCalledWith(401);
+    expect((await call(gate, assertion(claw.privateKey, 'claw-1'), '?email=b%40x.com')).next).toHaveBeenCalled();
+  });
+
   it("Spaces signs its outbound calls with its own key, bound to the path", () => {
     const h = serviceAuthHeaders('xyne-claw-auth', 'post', 'http://claw-auth:3003/claw/api/v1/internal/agents/check?x=1');
     const v = verifyEs256(h['x-service-assertion'], spacesPublicKey, { issuer: 'xyne-spaces', audience: 'xyne-claw-auth', typ: 'xyne-service+jwt', maxLifetimeSeconds: 120 });
@@ -75,6 +107,18 @@ describe('authenticateService', () => {
       qh: createHash('sha256').update(query).digest('hex'),
     });
     expect(read('http://claw-auth:3003/claw/api/v1/internal/agents/installed')?.qh).toBeUndefined();
+  });
+
+  it('carries the hash of the scope token sent with the call, and none without one', () => {
+    const read = (scopeToken?: string) => {
+      const v = verifyEs256(serviceAuthHeaders('xyne-claw-auth', 'POST', 'http://claw-auth:3003/x', '{}', scopeToken)['x-service-assertion'], spacesPublicKey, { issuer: 'xyne-spaces', audience: 'xyne-claw-auth', typ: 'xyne-service+jwt', maxLifetimeSeconds: 120 });
+      return typeof v === 'string' ? undefined : v.payload;
+    };
+    // SHA-256("abc"), base64url without padding.
+    expect(scopeTokenHash('abc')).toBe('ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0');
+    expect(read('a.b.c')?.sth).toBe(createHash('sha256').update('a.b.c').digest('base64url'));
+    expect(read()?.sth).toBeUndefined();
+    expect(read('')?.sth).toBeUndefined();
   });
 
   it('takes a call that needs a signed body only with the body its assertion signed', async () => {

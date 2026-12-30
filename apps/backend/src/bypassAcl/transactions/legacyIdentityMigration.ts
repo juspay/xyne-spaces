@@ -21,7 +21,7 @@ const LEGACY_PROVIDER_USER_IDS = new Set([
 
 const LEGACY_CUID_PROVIDER_USER_ID_PATTERN = /^c[a-z0-9]{24}$/;
 
-function isLegacyProviderUserId(providerUserId: string): boolean {
+export function isLegacyProviderUserId(providerUserId: string): boolean {
   return (
     LEGACY_PROVIDER_USER_IDS.has(providerUserId) ||
     LEGACY_CUID_PROVIDER_USER_ID_PATTERN.test(providerUserId) ||

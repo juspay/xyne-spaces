@@ -12,7 +12,6 @@ import { haptics } from '@/src/utils/haptics';
 import {
   CUSTOM_REMINDER_DEFAULT_DELAY_MS,
   REMINDER_PRESETS,
-  buildReminderMessagePreview,
   isFutureReminder,
   mergeDatePart,
   mergeTimePart,
@@ -48,7 +47,6 @@ export function ReminderOptionsHost({
       return null;
     }
     return {
-      messagePreview: buildReminderMessagePreview(target.html, target.attachments.length > 0),
       conversationId: model.conversationId,
       initialMessageId: model.messageId,
       channelId: model.channelId,

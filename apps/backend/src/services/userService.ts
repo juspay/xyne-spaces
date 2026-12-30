@@ -21,7 +21,8 @@ import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { ensureGeneralChannelForWorkspace } from '@/utils/workspaceGeneralChannel';
 import { ensureUserInGeneralChannel as joinUserToGeneralChannel } from '@/utils/workspaceGeneralChannel';
 import { createId } from '@paralleldrive/cuid2';
-import { getEncryptionProvider } from '@/services/encryption';
+// no user token at signup
+// import { getEncryptionProvider } from '@/services/encryption';
 import { createOrganizationWithUserTx } from '@/bypassAcl/transactions/userService';
 import type { Db, DbUser } from '@/database/db';
 import {
@@ -199,7 +200,7 @@ export class UserService {
       });
 
       logger.info(
-        `Created new user: ${user.email} (${user.id}) without assigning to a default group.`
+        `Created new user: ${user.id} (workspace: ${user.workspaceId}) without assigning to a default group.`
       );
 
       // grantPermissionsForRole swallows errors internally — user creation must not rollback on grant failure
@@ -242,7 +243,7 @@ export class UserService {
         data: updateData,
       });
 
-      logger.info(`Updated user: ${user.email} (${user.id})`);
+      logger.info(`Updated user: ${user.id}`);
       return user;
     } catch (error) {
       logger.error('Error updating user:', error);
@@ -307,7 +308,7 @@ export class UserService {
       );
 
       if (channelId) {
-        logger.info(`[GENERAL_CHANNEL] ✅ Successfully added user ${user.email} to general channel ${channelId}`);
+        logger.info(`[GENERAL_CHANNEL] ✅ Successfully added user ${user.id} to general channel ${channelId}`);
       } else {
         logger.warn(`[GENERAL_CHANNEL] ❌ General channel not found in workspace ${user.workspaceId}`);
       }
@@ -685,7 +686,7 @@ export class UserService {
         role: ChannelRole.MEMBER,
       });
 
-      logger.info(`Created workspace user for ${userData.email} in workspace ${userData.workspaceId}`);
+      logger.info(`Created workspace user ${workspaceUser.id} in workspace ${userData.workspaceId}`);
       return { user: workspaceUser, isNewUser: !hasCompletedOnboarding };
     } catch (error) {
       logger.error('Error creating workspace user:', error);
@@ -739,7 +740,8 @@ export class UserService {
       }
 
       const orgId = createId();
-      await getEncryptionProvider().initializeOrg(orgId);
+      // no user token at signup
+      // await getEncryptionProvider().initializeOrg(orgId);
 
       const { organization, workspace } = await createOrganizationWithUserTx(this, orgId, orgName, userData, workspaceName);
 
@@ -849,7 +851,7 @@ export class UserService {
       // Sync all hardcoded bots into the new workspace
       await unifiedBotUserService.syncAllBotUsers(workspace.id);
 
-      logger.info(`Created organization ${orgName} with workspace ${workspaceName} for ${userData.email}`);
+      logger.info(`Created organization ${organization.orgId} with workspace ${workspace.id} for user ${workspaceUser.id}`);
       return { organization, workspace, workspaceUser, isNewUser: !hasCompletedOnboarding };
     } catch (error) {
       logger.error('Error creating organization:', error);

@@ -2,6 +2,9 @@ import { Prisma } from '@prisma/client'
 import { CollectionRole } from '@xyne/shared'
 import type { Db } from '@/database/db';
 
+/** Starts the id of a permission row Claw made for an agent's bot (claw/agentApps.ts), never one a person made. */
+export const CLAW_SHARE_ID = 'claw-share-'
+
 /**
  * The real collection-permission rule (owner / direct / group / channel grant / public
  * fallback) — previously implemented only in the REST controller's getCollectionOrRole and

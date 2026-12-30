@@ -181,9 +181,11 @@ export function renderTwinFeedbackRecord(
       break;
     case "accepted_edited":
       body = [
-        { text: `The Digital Twin proposed${reactNote}:\n"${draft}"\nThe user EDITED it before posting, to:` },
-        { text: `"${final}"`, own: !!final },
-        { text: "Learn from what the user changed — that delta is how their real voice differs from the draft." },
+        { text: `The Digital Twin proposed${reactNote}:\n"${draft}"\nThe user EDITED it before posting` },
+        // Spaces no longer sends the edited text: only that the draft was changed.
+        ...(final
+          ? [{ text: ", to:" }, { text: `"${final}"`, own: true }, { text: "Learn from what the user changed — that delta is how their real voice differs from the draft." }]
+          : [{ text: ". What they changed it to is not recorded: the draft was close, but not how this user would say it." }]),
       ];
       break;
     case "declined":

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import type { Message } from '../../Chat/XyneAISidebar/utils/XyneAITypes';
-import { ReactArtifactView } from './ReactArtifactView';
+// Disabled (Artifact apps)
+// import { ReactArtifactView } from './ReactArtifactView';
+import { ReactArtifactView } from './ReactArtifactDisabled';
 import { ReactArtifactDialog } from './ReactArtifactDialog';
 import { toArtifactRef, type ReactArtifactRef } from './ReactArtifact.types';
 import { useAppCreationModeSignal, useIsShownInPane } from './appCreationModeContext';

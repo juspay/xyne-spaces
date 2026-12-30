@@ -9,6 +9,17 @@ import { zql } from '../../queries';
 import { hasProjectAdminAccess } from '../core/admin-access';
 import { assertGuestWriteBlocked } from '../core/guest-access';
 
+export async function assertStageInWorkspace(
+  stageId: string,
+  workspaceId: string,
+  tx: Transaction<Schema>
+): Promise<void> {
+  const row = await tx.run(zql.stages.where('id', stageId).one());
+  if (!row || row.workspaceId !== workspaceId) {
+    throw new MutationACLError('Stage not found in this workspace', 'stages');
+  }
+}
+
 export class StageAcl extends BaseACL<'stages'> {
 
     private async verifyBoardWorkspace(boardId: string, tx: Transaction<Schema>): Promise<{ board: any }> {

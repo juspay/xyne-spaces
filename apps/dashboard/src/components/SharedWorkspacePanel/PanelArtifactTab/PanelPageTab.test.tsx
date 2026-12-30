@@ -7,8 +7,8 @@ import type { WorkspaceItem } from '../../workspaceItems';
 const loaded = vi.hoisted(() => vi.fn());
 
 vi.mock('../../AIScreen/Workspace/AiBrowserItemView', () => ({
-  AiBrowserItemView: ({ item, pageTools }: { item: WorkspaceItem; pageTools?: boolean }) => {
-    loaded(item.url, pageTools);
+  AiBrowserItemView: ({ item }: { item: WorkspaceItem }) => {
+    loaded(item.url);
     return <div>{item.url}</div>;
   },
 }));
@@ -49,7 +49,7 @@ it('shows the full address and loads nothing until the person opens it', () => {
   expect(loaded).not.toHaveBeenCalled();
 
   act(() => openButton()?.click());
-  expect(loaded).toHaveBeenCalledWith(ADDRESS, false);
+  expect(loaded).toHaveBeenCalledWith(ADDRESS);
 });
 
 it('remembers a page the person already opened', () => {
@@ -60,7 +60,7 @@ it('remembers a page the person already opened', () => {
   loaded.mockClear();
   render(page('page-2'));
   expect(openButton()).toBeUndefined();
-  expect(loaded).toHaveBeenCalledWith(ADDRESS, false);
+  expect(loaded).toHaveBeenCalledWith(ADDRESS);
 });
 
 it('asks again for a different page', () => {

@@ -25,7 +25,10 @@ const TOOL_GROUPS: { label: string; tools: McpTool[] }[] = [
   {
     label: 'Identity and search',
     tools: [
-      { name: 'spaces_login', description: 'Sign in with Xyne SSO.' },
+      {
+        name: 'spaces_login',
+        description: 'Sign in with Xyne SSO, or verify a sign-in with its emailed code.',
+      },
       { name: 'spaces_whoami', description: 'Who the session acts as, and when it expires.' },
       {
         name: 'spaces_search',
@@ -88,6 +91,12 @@ const TOOL_GROUPS: { label: string; tools: McpTool[] }[] = [
       { name: 'spaces_calls_list', description: 'Calls and meetings.' },
       { name: 'spaces_canvases_list', description: 'Canvases: design notes, RFCs, meeting notes.' },
       { name: 'spaces_canvas_get', description: 'One canvas, as markdown.' },
+      { name: 'spaces_canvas_create', description: 'Create a canvas from markdown.', write: true },
+      {
+        name: 'spaces_canvas_update',
+        description: "Replace a canvas's content with new markdown.",
+        write: true,
+      },
       {
         name: 'spaces_notifications_mark_read',
         description: 'Mark a notification as read.',
@@ -95,74 +104,75 @@ const TOOL_GROUPS: { label: string; tools: McpTool[] }[] = [
       },
     ],
   },
-  {
-    label: 'Xyne Claw agents',
-    tools: [
-      {
-        name: 'spaces_claw_list_agents',
-        description: 'Claw agents you can see, and which ones can be run.',
-      },
-      {
-        name: 'spaces_claw_agent_get',
-        description: 'One agent in full: prompt, model, tools, skills, connections, sharing.',
-      },
-      { name: 'spaces_claw_subagents', description: 'Subagents, or one in full.' },
-      { name: 'spaces_claw_skills', description: 'Skills, or one with its SKILL.md and files.' },
-      { name: 'spaces_claw_tools_search', description: 'Tools an agent can be given.' },
-      { name: 'spaces_claw_runs', description: 'Your run history, or a search over it.' },
-      {
-        name: 'spaces_claw_get_run',
-        description: 'One run: status, result, tools used, tokens, time.',
-      },
-      { name: 'spaces_claw_conversations', description: 'Your Claw chats, or one’s messages.' },
-      {
-        name: 'spaces_claw_memory',
-        description: 'What an agent remembers, or would recall for a question.',
-      },
-      { name: 'spaces_claw_schedules', description: 'Scheduled agent jobs.' },
-      {
-        name: 'spaces_claw_run',
-        description: 'Hand a task to a Claw agent and wait for the answer.',
-        write: true,
-      },
-      { name: 'spaces_claw_run_cancel', description: 'Stop a run.', write: true },
-      {
-        name: 'spaces_claw_agent_create',
-        description: 'Create an agent, with skills and tools attached.',
-        write: true,
-      },
-      {
-        name: 'spaces_claw_agent_update',
-        description: 'Change an agent and attach or detach skills and tools, in one call.',
-        write: true,
-      },
-      {
-        name: 'spaces_claw_agent_share',
-        description: 'Share, unshare or hand over an agent, by email.',
-        write: true,
-      },
-      {
-        name: 'spaces_claw_subagent_upsert',
-        description: 'Create or update a subagent.',
-        write: true,
-      },
-      {
-        name: 'spaces_claw_skill_upsert',
-        description: 'Create or update a skill and its files.',
-        write: true,
-      },
-      {
-        name: 'spaces_claw_schedule',
-        description: 'Schedule a task, or pause, resume, change or cancel one.',
-        write: true,
-      },
-      {
-        name: 'spaces_claw_delete',
-        description: 'Delete an agent, subagent, skill or scheduled job.',
-        write: true,
-      },
-    ],
-  },
+  // Coming in 0.5.0: Claw.
+  //   {
+  //     label: 'Xyne Claw agents',
+  //     tools: [
+  //       {
+  //         name: 'spaces_claw_list_agents',
+  //         description: 'Claw agents you can see, and which ones can be run.',
+  //       },
+  //       {
+  //         name: 'spaces_claw_agent_get',
+  //         description: 'One agent in full: prompt, model, tools, skills, connections, sharing.',
+  //       },
+  //       { name: 'spaces_claw_subagents', description: 'Subagents, or one in full.' },
+  //       { name: 'spaces_claw_skills', description: 'Skills, or one with its SKILL.md and files.' },
+  //       { name: 'spaces_claw_tools_search', description: 'Tools an agent can be given.' },
+  //       { name: 'spaces_claw_runs', description: 'Your run history, or a search over it.' },
+  //       {
+  //         name: 'spaces_claw_get_run',
+  //         description: 'One run: status, result, tools used, tokens, time.',
+  //       },
+  //       { name: 'spaces_claw_conversations', description: 'Your Claw chats, or one’s messages.' },
+  //       {
+  //         name: 'spaces_claw_memory',
+  //         description: 'What an agent remembers, or would recall for a question.',
+  //       },
+  //       { name: 'spaces_claw_schedules', description: 'Scheduled agent jobs.' },
+  //       {
+  //         name: 'spaces_claw_run',
+  //         description: 'Hand a task to a Claw agent and wait for the answer.',
+  //         write: true,
+  //       },
+  //       { name: 'spaces_claw_run_cancel', description: 'Stop a run.', write: true },
+  //       {
+  //         name: 'spaces_claw_agent_create',
+  //         description: 'Create an agent, with skills and tools attached.',
+  //         write: true,
+  //       },
+  //       {
+  //         name: 'spaces_claw_agent_update',
+  //         description: 'Change an agent and attach or detach skills and tools, in one call.',
+  //         write: true,
+  //       },
+  //       {
+  //         name: 'spaces_claw_agent_share',
+  //         description: 'Share, unshare or hand over an agent, by email.',
+  //         write: true,
+  //       },
+  //       {
+  //         name: 'spaces_claw_subagent_upsert',
+  //         description: 'Create or update a subagent.',
+  //         write: true,
+  //       },
+  //       {
+  //         name: 'spaces_claw_skill_upsert',
+  //         description: 'Create or update a skill and its files.',
+  //         write: true,
+  //       },
+  //       {
+  //         name: 'spaces_claw_schedule',
+  //         description: 'Schedule a task, or pause, resume, change or cancel one.',
+  //         write: true,
+  //       },
+  //       {
+  //         name: 'spaces_claw_delete',
+  //         description: 'Delete an agent, subagent, skill or scheduled job.',
+  //         write: true,
+  //       },
+  //     ],
+  //   },
 ];
 
 const ALL_TOOLS = TOOL_GROUPS.flatMap(group => group.tools);
@@ -308,11 +318,11 @@ export function McpDoc(): ReactElement {
   return (
     <>
       <Callout>
-        <strong>A new version is available.</strong> The Spaces MCP now uses Spaces API v3, so what
-        your agents read and send is encrypted between them and Spaces, and its sign-in is kept in
-        your computer&apos;s credential store instead of a file. The setup below runs the latest
-        release from npm: restart your agent to pick it up. A sign-in from an earlier version moves
-        across by itself the first time the new one starts.
+        <strong>Version 0.4.0 is available.</strong> Where Spaces asks for it, a new sign-in is now
+        verified with a 6-digit code emailed to you, and your agents can create and update canvases.
+        The Xyne Claw tools are switched off in this version and come back in 0.5.0. The setup below
+        runs the latest release from npm: restart your agent to pick it up. If a tool then says this
+        computer must be verified, ask the agent to run <InlineCode>spaces_login</InlineCode>.
       </Callout>
 
       <StatRow
@@ -342,10 +352,9 @@ export function McpDoc(): ReactElement {
               example: '“Read XYNE-1234 and find the code it is about.”',
             },
             {
-              title: 'Build and run Claw agents',
-              body: 'Hand work to a Claw agent, or create and tune agents, skills, subagents and schedules from the editor.',
-              example:
-                '“Make a release-notes agent with the changelog skill and run it every Friday.”',
+              title: 'Read and write canvases (with writes on)',
+              body: 'Pull a design note into the conversation, or turn what you worked out into a canvas for the team.',
+              example: '“Write this plan up as a canvas in #platform.”',
             },
             {
               title: 'Close the loop (with writes on)',

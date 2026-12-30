@@ -4,23 +4,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AGENT_ITEMS_OPEN_MODE_KEY } from '../../utils/agentItemsOpenMode';
-import type {
-  ConversationArtifact,
-  PanelFocusCommand,
-  ThreadPreference,
-} from '../../services/XyneAI/XyneAIArtifactsService';
+import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
 
 const announce = vi.hoisted(() => vi.fn());
 const loadFailed = vi.hoisted(() => vi.fn());
-const browser = vi.hoisted(() => vi.fn());
-const setSidebar = vi.hoisted(() => vi.fn());
 
 interface ListState {
   artifacts: ConversationArtifact[];
   isLoading: boolean;
   isError: boolean;
-  commands?: PanelFocusCommand[];
-  preference?: ThreadPreference | null;
 }
 
 const listState = vi.hoisted(() => ({
@@ -29,27 +21,15 @@ const listState = vi.hoisted(() => ({
 
 vi.mock('../useThreadArtifactsPane', () => ({
   announceNewThreadArtifact: announce,
-  announceThreadBrowser: browser,
   requestThreadPanel: vi.fn(),
-  sendThreadPanelCommand: vi.fn(),
-  closeThreadPanel: vi.fn(),
   setThreadArtifactCount: vi.fn(),
   setThreadArtifactsLoadFailed: loadFailed,
-}));
-
-vi.mock('../useShowChannelAgentThreads', () => ({
-  useShowChannelAgentThreads: () => ({
-    showChannelAgentThreads: true,
-    setShowChannelAgentThreads: setSidebar,
-  }),
 }));
 
 vi.mock('../../services/clients/apiClient', () => ({ apiInstance: { get: vi.fn() } }));
 
 vi.mock('../../components/AIScreen/Workspace/useConversationArtifacts', () => ({
   useConversationArtifacts: () => ({
-    commands: [],
-    preference: null,
     ...listState.current,
     retry: vi.fn(),
     patch: vi.fn(),
@@ -87,8 +67,6 @@ beforeEach(() => {
   root = createRoot(container);
   announce.mockClear();
   loadFailed.mockClear();
-  browser.mockClear();
-  setSidebar.mockClear();
   const stored = new Map<string, string>([[AGENT_ITEMS_OPEN_MODE_KEY, 'side-panel']]);
   Object.defineProperty(window, 'localStorage', {
     configurable: true,
@@ -160,22 +138,4 @@ it('keeps what it knew when a refetch fails, so nothing reopens after it recover
   render({ artifacts: [], isLoading: false, isError: true });
   render({ artifacts: [existing], isLoading: false, isError: false });
   expect(announce).not.toHaveBeenCalled();
-});
-
-it('applies a panel command from the fetched data once, even when the same data comes back', () => {
-  const commands: PanelFocusCommand[] = [{ id: 'cmd-1', at: 50, target: { browser: true } }];
-  render({ artifacts: [], isLoading: false, isError: false, commands });
-  expect(browser).toHaveBeenCalledWith('thread-1');
-  render({ artifacts: [], isLoading: false, isError: false, commands: [...commands] });
-  expect(browser).toHaveBeenCalledTimes(1);
-});
-
-it('applies a newer sidebar preference from the fetched data', () => {
-  render({
-    artifacts: [],
-    isLoading: false,
-    isError: false,
-    preference: { showChannelAgentThreads: false, at: 70 },
-  });
-  expect(setSidebar).toHaveBeenCalledWith(false);
 });

@@ -29,7 +29,6 @@ import type {
   PanelTab,
   SharedWorkspacePanelProps,
 } from './SharedWorkspacePanel.types';
-import type { PanelTabCommand } from '../../services/XyneAI/XyneAIArtifactsService';
 import { useShortcutById } from '../../shortcuts';
 import {
   channelPanelFile,
@@ -44,7 +43,7 @@ const TAB_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 
 function needsArtifacts(request: PanelRequest): boolean {
   if (request.kind === 'file') return Boolean(request.file.liveArtifact);
-  return request.kind === 'artifact' || request.kind === 'command';
+  return request.kind === 'artifact';
 }
 
 function isLivePage(artifact: ConversationArtifact | undefined): boolean {
@@ -69,9 +68,9 @@ function SharedWorkspacePanelInner({
 }: SharedWorkspacePanelProps): ReactElement {
   registerArtifactCommentStore();
   const panel = useSharedWorkspacePanelTabs(panelKey);
-  const { tabs, activeTab, openArtifact, openBrowser, openHome, openLink, openFile, prune } = panel;
+  const { tabs, activeTab, openArtifact, openHome, openLink, openFile, prune } = panel;
   const { openCard } = panel;
-  const { showHome, closeNamed } = panel;
+  const { showHome } = panel;
   const { artifacts: rows, isLoading, isError, retry } = useConversationArtifacts(conversationId);
   const artifacts = useMemo(() => withAppItems(rows), [rows]);
   const reviewGuide = useReviewGuide(rows);
@@ -120,32 +119,6 @@ function SharedWorkspacePanelInner({
   );
   const clearSectionRequest = useCallback(() => setSectionRequest(null), []);
 
-  const tabNames = useCallback(
-    (tab: PanelTab): readonly string[] => {
-      if (tab.kind === 'home') return ['home', 'new tab'];
-      if (tab.kind === 'browser') return ['browser', hostOf(tab.url ?? undefined), tab.url ?? ''];
-      if (tab.kind === 'card') return [tab.card.title, tab.card.kind];
-      const artifact = tabArtifact(tab);
-      return artifact ? [artifact.title, artifact.url ?? ''] : [];
-    },
-    [tabArtifact],
-  );
-  const runCommand = useCallback(
-    (command: PanelTabCommand): void => {
-      if ('newTab' in command) {
-        openHome();
-      } else if ('closeTab' in command) {
-        closeNamed(command.closeTab, tabNames);
-      } else {
-        showHome();
-        if ('section' in command) {
-          const entryId: HomeEntryId = command.section === 'files' ? 'artifacts' : command.section;
-          setSectionRequest(previous => ({ entryId, seq: (previous?.seq ?? 0) + 1 }));
-        }
-      }
-    },
-    [openHome, closeNamed, showHome, tabNames],
-  );
   const openFileRequest = useCallback(
     (requested: PanelFile): void => {
       const { liveArtifact, ...file } = requested;
@@ -163,20 +136,14 @@ function SharedWorkspacePanelInner({
       if (request.kind === 'artifact') {
         openArtifact(openTargetId(artifacts, request.artifactId));
       } else if (request.kind === 'link') {
-        if (request.url) {
-          openLink(request.url);
-        } else {
-          openBrowser(null);
-        }
+        openLink(request.url);
       } else if (request.kind === 'file') {
         openFileRequest(request.file);
-      } else if (request.kind === 'card') {
-        openCard(request.card);
       } else {
-        runCommand(request.command);
+        openCard(request.card);
       }
     },
-    [artifacts, openArtifact, openLink, openBrowser, openFileRequest, openCard, runCommand],
+    [artifacts, openArtifact, openLink, openFileRequest, openCard],
   );
   const handledRequest = useRef(0);
   useEffect(() => {

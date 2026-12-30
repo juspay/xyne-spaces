@@ -25,6 +25,7 @@
  *
  * @see docs/guidelines/workflows/PERSISTENCE.md
  */
+import { randomUUID } from 'node:crypto';
 import type {
   AuditEntry,
   AuthSpecificValues,
@@ -49,19 +50,21 @@ import type {
   ResourceAttributes,
   ScreenAnsweredData,
   StepRecord,
+  TemplateData,
+  TemplateRecord,
   TriggerDraftRecord,
   TriggerDraftWithWorkflow,
+  WorkflowConfig,
   WorkflowContext,
   WorkflowRecord,
 } from '@xyne/workflow-sdk';
-import { GateCategory } from '@xyne/workflow-sdk';
+import { ExecutionStatus, GateCategory } from '@xyne/workflow-sdk';
 import { validateCredentialAuth, validateCredentialValues, WorkflowStatus } from '@xyne/workflow-sdk';
 import type { ApprovalAnalyticsResult } from '@xyne/workflow-sdk/client';
 import type { ResumePayload } from '@xyne/workflow-sdk/common';
 import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
-import { listAllActiveWorkflowsData } from '@/bypassAcl/appCoreServices';
 import {
   findActiveWorkflowsQuery,
   countWorkflowsInFolderQuery,
@@ -94,6 +97,7 @@ import {
   toCredentialSummary,
   toExecutionRecord,
   toFolderRecord,
+  toTemplateRecord,
   toAuditEntry,
   toStepRecord,
   toTriggerDraftRecord,
@@ -108,7 +112,7 @@ import {
   replaceCredentialAccessTx,
 } from '@/bypassAcl/transactions/adaptersPersistence';
 import { sealRunJson } from '../encryption/storedRunJson';
-import { credentialDataToStore, storedCredentialValues } from '../encryption/sealedCredential';
+import { credentialDataToStore, sendableCredentialValues } from '../encryption/sealedCredential';
 import {
   assignedGates,
   credentialPermissionId,
@@ -119,6 +123,24 @@ import {
 } from '../permissions';
 import { collectStepAssignees } from '../stepAssignees';
 import { WorkflowResourceType } from '../rolePolicy';
+
+/** A template's contents as its row keeps them. */
+const templateRow = ({ config, variables, ...rest }: TemplateData) => ({
+  ...rest,
+  config: JSON.stringify(config),
+  variables: JSON.stringify(variables),
+});
+
+/** All of a template but its config, which can be large. */
+const TEMPLATE_WITHOUT_CONFIG = {
+  id: true,
+  workspaceId: true,
+  name: true,
+  description: true,
+  variables: true,
+  layout: true,
+  createdBy: true,
+} as const satisfies Prisma.WorkflowTemplateSelect;
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
 
@@ -290,6 +312,11 @@ const approvalInboxScope = async (
       isPublic || granted.has(workflowId) || mine.has(gateKey(workflowId, gateStepId(stepName))),
   };
 };
+
+interface FailedStep {
+  stepName: string;
+  error?: string;
+}
 
 export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> {
   // ── Workflow definitions ───────────────────────────────────────────────────
@@ -664,16 +691,6 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     return findActiveWorkflowsQuery(eventType, eventScope);
   }
 
-  /**
-   * Every ACTIVE SDK workflow across all workspaces. Not part of the SDK interface —
-   * the worker's cold-start cron recovery needs it to re-register schedules after a
-   * restart, which is inherently cross-tenant.
-   */
-  async listAllActiveWorkflows(): Promise<WorkflowRecord[]> {
-    // One workspace at a time, each read inside that workspace's scope.
-    return await listAllActiveWorkflowsData();
-  }
-
   async createWorkflow(data: {
     id?: string;
     status: string;
@@ -813,6 +830,49 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     await db.workflowFolder.deleteMany({ where: { id } });
     await deleteGrantsFor(WorkflowResourceType.Folder, id);
   }
+
+  // ── Templates ──────────────────────────────────────────────────────────────
+
+  async getTemplate(id: string): Promise<(TemplateRecord & Pick<TemplateData, 'config'>) | null> {
+    const row = await db.workflowTemplate.findUnique({ where: { id } });
+    return row && { ...toTemplateRecord(row), config: JSON.parse(row.config) as WorkflowConfig };
+  }
+
+  async listTemplates({ workspaceId }: XyneFilter): Promise<TemplateRecord[]> {
+    const rows = await db.workflowTemplate.findMany({
+      where: { workspaceId },
+      orderBy: { updatedAt: 'desc' },
+      select: TEMPLATE_WITHOUT_CONFIG,
+    });
+    return rows.map(toTemplateRecord);
+  }
+
+  async createTemplate({ attributes, ...data }: TemplateData & { attributes?: ResourceAttributes<'template'> }): Promise<string> {
+    const workspaceId = requireWorkspaceId(attributes, 'createTemplate');
+    const createdBy = attributes?.createdByUserId;
+    if (!createdBy) throw new Error('workflows persistence: createTemplate called without attributes.createdByUserId');
+    const now = new Date();
+    const { id } = await db.workflowTemplate.create({
+      data: {
+        ...templateRow(data),
+        id: randomUUID(),
+        workspaceId,
+        createdBy,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    return id;
+  }
+
+  async updateTemplate(id: string, data: TemplateData): Promise<void> {
+    await db.workflowTemplate.updateMany({ where: { id }, data: { ...templateRow(data), updatedAt: new Date() } });
+  }
+
+  async deleteTemplate(id: string): Promise<void> {
+    await db.workflowTemplate.deleteMany({ where: { id } });
+  }
+
   // ── Execution lifecycle ────────────────────────────────────────────────────
 
   /**
@@ -849,6 +909,30 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: { workflowExecutionId: executionId },
       data: { endReason: reason },
     });
+  }
+
+  /** The person who started a run; none for a webhook, a schedule or an event. */
+  async startedBy(executionId: string): Promise<string | undefined> {
+    const entries = await this.listAuditEntries(executionId);
+    return entries.find(({ kind }) => kind === 'run_started')?.actor?.userId;
+  }
+
+  /** Whether a run's own step of this type posted the message. */
+  async postedMessage(executionId: string, stepType: string, messageId: string): Promise<boolean> {
+    return (await this.getStepRows(executionId)).some(({ data }) => {
+      const step = JSON.parse(data ?? '{}') as { type?: string; output?: { messageId?: string } };
+      return step.type === stepType && step.output?.messageId === messageId;
+    });
+  }
+
+  async findFailedStep(executionId: string): Promise<FailedStep | undefined> {
+    const isTopLevel = (stepName: string): boolean => leafStepId(stepName) === stepName;
+    const step = (await this.getStepRows(executionId)).filter(
+      ({ status, stepName }) => status === ExecutionStatus.FAILED && isTopLevel(stepName),
+    ).at(-1);
+    if (!step) return undefined;
+    const error = step.data ? (JSON.parse(step.data) as { error?: string }).error : undefined;
+    return { stepName: step.stepName, error };
   }
 
   /**
@@ -1007,6 +1091,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const rows = await db.workflowStep.findMany({
       where: { workflowExecutionId: executionId },
       select: { stepName: true, status: true, stepExecutorType: true, data: true, stepSubType: true },
+      orderBy: { createdAt: 'asc' },
     });
     return rows.map(toStepRecord);
   }
@@ -1117,7 +1202,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         name: input.name,
         credType: input.credType,
         authType: input.authType,
-        data: await credentialDataToStore(input.authType, values, workspaceId),
+        data: await credentialDataToStore(input.authType, values, workspaceId, [], 'all'),
         status: CREDENTIAL_ACTIVE,
         createdAt: now,
         updatedAt: now,
@@ -1177,7 +1262,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
           existing.authType as CredentialAuthType,
           validated,
           workspaceId,
-          existing.allowedHosts
+          existing.allowedHosts,
+          'all'
         ),
         status: CREDENTIAL_ACTIVE,
         updatedAt: new Date(),
@@ -1243,7 +1329,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     if (!row || row.status !== CREDENTIAL_ACTIVE) return null;
     if (!(await allowsWorkflow(workspaceId, row.id, workflowId))) return null;
 
-    const values = storedCredentialValues(row.data);
+    // A row still in the old form is not limited to hosts: refused while run data is encrypted.
+    const values = sendableCredentialValues(row.name, row.authType, row.data);
     const auth = validateCredentialAuth(row.authType as CredentialAuthType, values);
     return { name: row.name, credType: row.credType, status: row.status as CredentialStatus, ...auth };
   }

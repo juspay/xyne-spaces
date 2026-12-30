@@ -4,6 +4,7 @@ import { z } from 'zod/v3';
 import { BaseAgentProvider } from '@xyne/workflow-sdk/agents/host';
 import type {
   AgentDescriptor,
+  AgentToolDescriptor,
   AgentDispatchRecord,
   AgentRunInput,
   AgentRunResult,
@@ -15,9 +16,15 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { runS2SClawAgent } from '@/services/clawAgentService';
-import { parseAgentAttachments } from '@/automations/services/agent-attachment.service';
+import {
+  AGENT_ATTACHMENT_MAX_TOTAL_BYTES,
+  parseAgentAttachments,
+  type AgentAttachment,
+} from '@/automations/services/agent-attachment.service';
 import { workflowAgentRuns } from './agent-runs';
 import { listDispatchableClawAgents, resolveClawRunIdentity } from './identity';
+import { workflowTransitRequired } from '../encryption/workflowTransit';
+import { listClawAgentTools, toClawAllowedTools } from './allowed-tools';
 import type { XyneCtx, XyneResourceAttrs } from '../types';
 
 /**
@@ -57,6 +64,13 @@ export class ClawAgentProvider
 {
   readonly name = 'Xyne Claw';
   readonly configSchema = ClawAgentConfigSchema;
+
+  /** Backs the step's `allowedTools` picker: what the agent the form names can use. */
+  override async listAgentTools(ctx: XyneCtx, stepConfig: Readonly<Record<string, unknown>>): Promise<AgentToolDescriptor[]> {
+    const agentSlug = stepConfig['agentSlug'];
+    if (typeof agentSlug !== 'string' || !agentSlug) return [];
+    return listClawAgentTools(ctx.workspaceId, agentSlug);
+  }
 
   /** Backs the agent picker on `agentSlug` (served through the step's `getOptions`). */
   override async listAgents(ctx: XyneCtx): Promise<AgentDescriptor[]> {
@@ -102,6 +116,9 @@ export class ClawAgentProvider
       + `node=${ctx.runtime.stepName} agent=${stepConfig.agentSlug} session=${sessionId}`,
     );
 
+    const isFirstTurn = turn === 0;
+    const attachments = isFirstTurn ? await readInputFiles(input.attachments, ctx) : [];
+
     const callbackUrl = buildCallbackUrl(
       await workflowAgentRuns.register(ctx.runtime.executionId, ctx.runtime.stepName),
       ctx.runtime.executionId,
@@ -115,6 +132,7 @@ export class ClawAgentProvider
       ...(conversationId ? { conversationId } : {}),
       agentSlug: stepConfig.agentSlug,
       task: buildTask(input),
+      attachments,
       workspaceId,
       userId: identity.userId,
       userName: identity.userName,
@@ -123,6 +141,8 @@ export class ClawAgentProvider
       spacesOrgId: identity.spacesOrgId,
       spacesOrgMemberId: identity.spacesOrgMemberId,
       callbackUrl,
+      // The step's list goes with every turn: claw runs the agent with only these of its own.
+      ...(input.allowedTools ? { allowedTools: toClawAllowedTools(input.allowedTools) } : {}),
     }));
 
     if (!response.success) {
@@ -345,6 +365,29 @@ export function buildTask(input: AgentRunInput): string {
   }
 
   return parts.join('\n');
+}
+
+async function readInputFiles(
+  files: readonly Attachment[],
+  ctx: StepExecutionContext,
+): Promise<AgentAttachment[]> {
+  if (files.length > 0 && workflowTransitRequired()) {
+    throw new Error(
+      '[workflows] files cannot be given to an agent yet with encryption on. Remove them from the step.',
+    );
+  }
+  const read: AgentAttachment[] = [];
+  let remainingBytes = AGENT_ATTACHMENT_MAX_TOTAL_BYTES;
+  for (const file of files) {
+    const bytes = await ctx.files.buffer(file, { maxBytes: remainingBytes });
+    remainingBytes -= bytes.byteLength;
+    read.push({
+      fileName: file.name,
+      mimeType: file.mimeType,
+      data: Buffer.from(bytes).toString('base64'),
+    });
+  }
+  return read;
 }
 
 /**

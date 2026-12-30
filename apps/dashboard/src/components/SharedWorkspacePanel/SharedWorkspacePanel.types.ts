@@ -1,8 +1,5 @@
 import type { LiveArtifactLink } from '../../utils/clawLiveArtifacts';
-import type {
-  ConversationArtifact,
-  PanelTabCommand,
-} from '../../services/XyneAI/XyneAIArtifactsService';
+import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
 import type { PanelCardRef } from '../../utils/threadPanelCards';
 
 export interface PanelFile {
@@ -27,10 +24,9 @@ export interface PanelTabsState {
 
 export type PanelRequestBody =
   | { kind: 'artifact'; artifactId: string }
-  | { kind: 'link'; url: string | null }
+  | { kind: 'link'; url: string }
   | { kind: 'file'; file: PanelFile }
-  | { kind: 'card'; card: PanelCardRef }
-  | { kind: 'command'; command: PanelTabCommand };
+  | { kind: 'card'; card: PanelCardRef };
 
 export type PanelRequest = PanelRequestBody & { seq: number };
 

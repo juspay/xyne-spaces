@@ -6,10 +6,11 @@ export const splitJsonTexts = async (
   json: UnreadableString,
   keys: readonly string[],
   workspaceId: string,
+  options: { any?: boolean } = {},
 ): Promise<UnreadableString[]> => {
   if (keys.length === 0) return [];
   const composed = await composeBatch(
-    keys.map(key => ({ template: jsonTextTemplate, inputs: { json, key } })),
+    keys.map(key => ({ template: jsonTextTemplate, inputs: { json, key, ...options } })),
     { workspaceId },
   );
   return composed.map(result => {

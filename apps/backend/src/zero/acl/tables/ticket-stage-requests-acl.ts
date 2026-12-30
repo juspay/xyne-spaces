@@ -4,6 +4,8 @@ import { BaseACL } from '../core/base-acl';
 import { MutationACLError, type TableSchema } from '../core/types';
 import { assertWorkspaceMatch } from '../core/workspace-match';
 import { zql } from '../../queries';
+import { assertFormNotForeign } from './forms-acl';
+import { assertStageInWorkspace } from './stage-acl';
 
 export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
 
@@ -38,14 +40,31 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
     }
   }
 
+  // The ids come from the client: the actor is the caller, and the stage is one of this workspace.
+  private async verifyActorAndStage(
+    args: { updatedBy?: string | null; reviewedBy?: string | null; stageId?: string },
+    tx: Transaction<Schema>,
+  ): Promise<void> {
+    for (const actorId of [args.updatedBy, args.reviewedBy]) {
+      if (actorId != null && actorId !== this.ctx.userID) {
+        throw new MutationACLError('Ticket stage request failed: you can only act as yourself', 'ticket_stage_requests');
+      }
+    }
+    if (args.stageId !== undefined) await assertStageInWorkspace(args.stageId, this.ctx.workspaceId, tx);
+  }
+
   async canInsert(args: InsertValue<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
+    await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
+    await this.verifyActorAndStage(args, tx);
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'ticket_stage_requests');
     await this.verifyTicketAccess(args.ticketId, tx);
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
+    await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
+    await this.verifyActorAndStage(args, tx);
     const row = await tx.run(zql.ticket_stage_requests.where('id', args.id).one());
     if (!row) {
       throw new MutationACLError('Ticket stage request update failed: request does not exist', 'ticket_stage_requests');
@@ -69,12 +88,18 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
 
   async canUpsert(args: UpsertValue<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
+    await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
+    await this.verifyActorAndStage(args, tx);
     // On an existing row, require the stored row to belong to the caller's workspace
     // (mirrors canUpdate); on a new row, enforce the caller's workspace.
     const existing = await tx.run(zql.ticket_stage_requests.where('id', args.id).one());
     if (existing) {
       assertWorkspaceMatch(this.ctx, existing.workspaceId, 'ticket_stage_requests');
       await this.verifyTicketAccess(existing.ticketId, tx);
+      // ticketId can be repointed here too — re-verify access to the new ticket, as canUpdate does.
+      if (args.ticketId !== existing.ticketId) {
+        await this.verifyTicketAccess(args.ticketId, tx);
+      }
       return;
     }
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'ticket_stage_requests');

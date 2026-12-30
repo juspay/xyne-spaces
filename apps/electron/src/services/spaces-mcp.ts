@@ -1,7 +1,7 @@
 /**
  * Spaces MCP sign-in from the desktop app.
  *
- * The Spaces MCP (`@xyne/spaces-mcp` 0.3+) keeps its sign-in, the session and its transit
+ * The Spaces MCP (`@xyne/spaces-mcp` 0.4+) keeps its sign-in, the session and its transit
  * key, in the operating system's credential store through `@xyne/spaces-sdk`: the macOS
  * Keychain, Windows DPAPI, or the Linux Secret Service or kernel keyring, under the
  * credential scope `mcp`. Nothing is kept in a plaintext file. These run in the main
@@ -11,9 +11,13 @@
  * - `signInSpacesMcp` runs the SDK's own sign-in (`credentials.login`, as `spaces_login`
  *   does), but approves it with the app's own login (the button press is the consent).
  *   The SDK saves the session and a new transit key to the store. Running MCP servers
- *   pick it up on their next call.
+ *   pick it up on their next call. The new key is then verified.
+ * - `verifySpacesMcpKey` verifies the saved sign-in's transit key. Where Spaces requires it,
+ *   it emails the user a 6-digit code: the status then carries what the page shows to ask for
+ *   it (`code`), `submitSpacesMcpCode` takes the code, and `resendSpacesMcpCode` has a new one
+ *   sent. A code that is never entered leaves the sign-in saved, to verify later.
  * - `getSpacesMcpStatus` reads the store and asks Spaces who the session is
- *   (`users.me`, over API v3 with transit encryption).
+ *   (`users.me`, over API v3 with transit encryption). It never has a code sent.
  * - `signOutSpacesMcp` ends the sign-in on Spaces and removes it from the store.
  *
  * `~/.xyne/agent/spaces.json` keeps only settings: a sign-in here saves this deployment's
@@ -21,16 +25,23 @@
  * build or MCP left there is moved into the store and removed from the file, as the MCP
  * itself does.
  *
- * The page passes nothing in — no path, no address, no token — and gets back only an
- * outcome, never the session: the address is worked out here, so a page cannot have a
- * session sent somewhere else, and the token stays in this process.
+ * The page passes in only the emailed code — no path, no address, no token — and gets back
+ * only an outcome, never the session: the address is worked out here, so a page cannot have
+ * a session sent somewhere else, and the token stays in this process.
  */
 
 import { net } from 'electron';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { AuthError, createClient, type SpacesClient } from '@xyne/spaces-sdk';
+import {
+  AuthError,
+  createClient,
+  SdkError,
+  type SpacesClient,
+  type TransitKeyCodePrompt,
+  type TransitKeyCodeRequest,
+} from '@xyne/spaces-sdk';
 import { config } from '../app/config';
 import { getMainWindow } from '../window/manager';
 import { errorLogger } from './logger/Logger';
@@ -49,6 +60,18 @@ interface SsoSession {
   refreshExpiresAt?: number;
 }
 
+/** The emailed code a key verification is waiting for, as the page shows it. */
+export interface SpacesMcpCodeRequest {
+  /** Where the code was sent, masked (`p***@example.com`). */
+  maskedEmail: string;
+  /** When the code stops working, in epoch milliseconds. */
+  expiresAt: number;
+  /** Tries left, once a wrong code was entered. */
+  attemptsLeft?: number;
+  /** Whether the code entered last was wrong. */
+  wrongCode: boolean;
+}
+
 export type SpacesMcpStatus =
   | {
       state: 'signed_in';
@@ -58,6 +81,13 @@ export type SpacesMcpStatus =
       /** Where the sign-in is kept, e.g. "macOS Keychain". */
       storedIn?: string;
     }
+  /** Signed in, but the sign-in's transit key is not verified, so the MCP cannot use it yet. */
+  | {
+      state: 'unverified';
+      /** Set while Spaces waits for the code it emailed. */
+      code?: SpacesMcpCodeRequest;
+      storedIn?: string;
+    }
   | { state: 'signed_out' }
   /** Spaces no longer accepts the saved session: signed out elsewhere, or the user was removed */
   | { state: 'invalid' }
@@ -65,7 +95,8 @@ export type SpacesMcpStatus =
 
 export type SpacesMcpSignInResult =
   | { ok: true; status: SpacesMcpStatus }
-  | { ok: false; message: string };
+  /** With `status` when the sign-in is saved but its key could not be verified. */
+  | { ok: false; message: string; status?: SpacesMcpStatus };
 
 export type SpacesMcpSignOutResult =
   | { ok: true; status: SpacesMcpStatus; notice?: string }
@@ -84,6 +115,9 @@ const SIGN_OUT_WAIT_MS = 5_000;
 /** How often the sign-in asks Spaces whether the request was approved, and for how long. */
 const POLL_INTERVAL_MS = 1_000;
 const LOGIN_TIMEOUT_MS = 60_000;
+
+/** How long a code is waited for past its own expiry, for a computer whose clock is off. */
+const CODE_EXPIRY_GRACE_MS = 60_000;
 
 /** Store names as people know them. */
 const STORE_NAMES: Record<string, string> = {
@@ -312,13 +346,150 @@ async function approveWithAppLogin(userCode: string): Promise<string | undefined
   }
 }
 
+/** A code Spaces emailed, waiting for the page to pass it in. */
+interface PendingCode {
+  request: TransitKeyCodeRequest;
+  expiresAt: number;
+  attemptsLeft?: number;
+  wrongCode: boolean;
+  resolve: (code: string) => void;
+  reject: (error: Error) => void;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/** One verification of the saved sign-in's key, from its start until it is verified or fails. */
+interface Verification {
+  code?: PendingCode;
+  cancelled: boolean;
+  /** Told when Spaces asks for a code, then forgotten: the calls waiting for the next step. */
+  waiting: (() => void)[];
+  /** Settles when the key is verified, or with why it was not. */
+  ended: Promise<void>;
+}
+
+/** The verification in progress, if any: there is one sign-in, so at most one. */
+let verification: Verification | undefined;
+
+/** Give up on the code once it has expired with none entered; the page can start again. */
+function armExpiry(code: PendingCode): void {
+  if (code.timer) clearTimeout(code.timer);
+  code.timer = setTimeout(
+    () => code.reject(new Error('The code expired before it was entered.')),
+    Math.max(0, code.expiresAt - Date.now()) + CODE_EXPIRY_GRACE_MS,
+  );
+}
+
+/** Verify the key of the sign-in `client` is for. Nothing is sent when it is already registered. */
+function startVerification(client: SpacesClient): Verification {
+  const current: Verification = { cancelled: false, waiting: [], ended: Promise.resolve() };
+  const onVerificationCode: TransitKeyCodePrompt = (request) =>
+    new Promise<string>((resolve, reject) => {
+      if (current.cancelled) {
+        reject(new Error('The verification was cancelled.'));
+        return;
+      }
+      const take = <T>(settle: (value: T) => void) => (value: T): void => {
+        if (code.timer) clearTimeout(code.timer);
+        if (current.code === code) current.code = undefined;
+        settle(value);
+      };
+      const code: PendingCode = {
+        request,
+        expiresAt: request.expiresAt,
+        attemptsLeft: request.attemptsLeft,
+        wrongCode: request.wrongCode,
+        resolve: take(resolve),
+        reject: take(reject),
+      };
+      current.code = code;
+      armExpiry(code);
+      for (const told of current.waiting.splice(0)) told();
+    });
+  current.ended = client.credentials.verifyKey({ onVerificationCode }).finally(() => {
+    if (verification === current) verification = undefined;
+  });
+  current.ended.catch(() => undefined); // reported by the call waiting on it, if any
+  verification = current;
+  return current;
+}
+
+/** Drop the verification in progress: its sign-in is being replaced or removed. */
+function cancelVerification(): void {
+  const current = verification;
+  if (!current) return;
+  verification = undefined;
+  current.cancelled = true;
+  current.code?.reject(new Error('The verification was cancelled.'));
+}
+
+/** Resolves once `current` is verified or asks for a code; rejects if it fails. Call it before passing a code in. */
+function nextStep(current: Verification): Promise<void> {
+  const asked = new Promise<void>((resolve) => {
+    current.waiting.push(resolve);
+  });
+  return Promise.race([current.ended, asked]);
+}
+
+/** Why a key could not be verified, for someone who can press Verify again. */
+function verificationErrorText(error: unknown): string {
+  const reason = error instanceof SdkError ? error.reason : undefined;
+  if (reason === 'TRANSIT_KEY_CHALLENGE_EXPIRED') return 'The code expired. Verify again to get a new one.';
+  if (reason === 'TRANSIT_KEY_CHALLENGE_LOCKED') return 'Too many wrong codes. Verify again to get a new one.';
+  return errorText(error);
+}
+
+/** The outcome of a step: the status, which carries the code to enter when there is one. */
+async function outcomeOf(step: Promise<void>): Promise<SpacesMcpSignInResult> {
+  try {
+    await step;
+    return { ok: true, status: await getSpacesMcpStatus() };
+  } catch (error) {
+    errorLogger.warn('[spaces-mcp] Key verification failed', { error: errorText(error) });
+    return { ok: false, message: verificationErrorText(error), status: await getSpacesMcpStatus() };
+  }
+}
+
+const NO_CODE = 'There is no code to enter any more. Verify again to get a new one.';
+
+/** Verify the saved sign-in's key, or join the verification in progress. */
+export async function verifySpacesMcpKey(): Promise<SpacesMcpSignInResult> {
+  if (verification?.code) return { ok: true, status: await getSpacesMcpStatus() };
+  return outcomeOf(nextStep(verification ?? startVerification(mcpClient(spacesMcpBaseUrl()))));
+}
+
+/** Pass in the code the user received. A wrong one comes back as a status asking again. */
+export async function submitSpacesMcpCode(code: string): Promise<SpacesMcpSignInResult> {
+  const current = verification;
+  if (!current?.code) return { ok: false, message: NO_CODE, status: await getSpacesMcpStatus() };
+  const step = nextStep(current);
+  current.code.resolve(code);
+  return outcomeOf(step);
+}
+
+/** Have a new code emailed; the previous one stops working. */
+export async function resendSpacesMcpCode(): Promise<SpacesMcpSignInResult> {
+  const code = verification?.code;
+  if (!code) return { ok: false, message: NO_CODE, status: await getSpacesMcpStatus() };
+  try {
+    code.expiresAt = (await code.request.resend()).expiresAt;
+    code.attemptsLeft = undefined;
+    code.wrongCode = false;
+    if (verification?.code === code) armExpiry(code);
+    return { ok: true, status: await getSpacesMcpStatus() };
+  } catch (error) {
+    return { ok: false, message: verificationErrorText(error), status: await getSpacesMcpStatus() };
+  }
+}
+
 /**
  * Sign the Spaces MCP in as the user signed in to the app, with the SDK's own sign-in
  * (`credentials.login`: Xyne SSO, then the session and a new transit key saved to the
  * credential store), approving the request with the app's login: the button press is the
- * consent. The sign-in it replaces is ended on Spaces.
+ * consent. The sign-in it replaces is ended on Spaces, and the new key is verified last, so
+ * a code that is not entered does not undo the sign-in.
  */
 export async function signInSpacesMcp(): Promise<SpacesMcpSignInResult> {
+  cancelVerification();
   const baseUrl = spacesMcpBaseUrl();
   const client = mcpClient(baseUrl);
   let replaced: string | undefined;
@@ -343,17 +514,18 @@ export async function signInSpacesMcp(): Promise<SpacesMcpSignInResult> {
     await saveBaseUrl(baseUrl).catch((error: unknown) =>
       errorLogger.warn('[spaces-mcp] Could not save the address', { error: errorText(error) }),
     );
-    return { ok: true, status: await getSpacesMcpStatus() };
   } catch (error) {
     // A failed approval explains the failure better than the poll that followed it.
     const refused = await approval;
     errorLogger.warn('[spaces-mcp] Sign-in failed', { error: refused ?? errorText(error) });
     return { ok: false, message: refused ?? `Could not sign in to Spaces at ${baseUrl}: ${errorText(error)}` };
   }
+  return outcomeOf(nextStep(startVerification(client)));
 }
 
 /**
- * Whether the MCP's saved sign-in works for this deployment. Asking Spaces may renew the
+ * Whether the MCP's saved sign-in works for this deployment. A sign-in whose key is not
+ * verified is not asked about: any request with it would have a code emailed. Asking Spaces may renew the
  * session first when it is about to expire; the SDK does that under the store's lock, so
  * a running MCP server sharing the sign-in picks the renewal up rather than renewing twice.
  */
@@ -370,11 +542,30 @@ export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
     return { state: 'unreachable', message: `This computer's credential store could not be used: ${errorText(error)}` };
   }
 
+  const unverified = (): SpacesMcpStatus => {
+    const code = verification?.code;
+    return {
+      state: 'unverified',
+      ...(storedIn ? { storedIn } : {}),
+      ...(code
+        ? {
+            code: {
+              maskedEmail: code.request.maskedEmail,
+              expiresAt: code.expiresAt,
+              ...(code.attemptsLeft !== undefined ? { attemptsLeft: code.attemptsLeft } : {}),
+              wrongCode: code.wrongCode,
+            },
+          }
+        : {}),
+    };
+  };
+
   const session = client.getSession() as (SsoSession & { refreshExpiresAt?: number }) | undefined;
   const renewable = !!session?.refreshToken && !!session.refreshExpiresAt;
   const until = (renewable ? session?.refreshExpiresAt : session?.expiresAt) ?? 0;
 
   try {
+    if (!(await client.credentials.isKeyVerified())) return unverified();
     const me = (await client.users.me()) as unknown as Record<string, unknown>;
     const name = me.displayName || me.name;
     const email = me.email;
@@ -387,6 +578,8 @@ export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
     };
   } catch (error) {
     if (error instanceof AuthError) return { state: 'invalid' };
+    // Registered once, but Spaces no longer has the key
+    if (error instanceof SdkError && error.code === 'verification_required') return unverified();
     return { state: 'unreachable', message: errorText(error) };
   }
 }
@@ -398,6 +591,7 @@ export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
  * until Spaces refuses it.
  */
 export async function signOutSpacesMcp(): Promise<SpacesMcpSignOutResult> {
+  cancelVerification();
   try {
     await moveLegacySession();
     await mcpClient(spacesMcpBaseUrl()).credentials.logout();

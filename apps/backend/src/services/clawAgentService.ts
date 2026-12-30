@@ -24,11 +24,11 @@ import { randomUUID } from 'crypto';
 import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
-import { decrypt } from '@/services/encryptionService';
 import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
 import type { CmdkAnswerContext } from '@/services/cmdkAnswer/context';
+import type { AgentAttachment } from '@/automations/services/agent-attachment.service';
 import { externalBody, isEgressGatewayOn, sendExternal, type UnreadableText } from '@/services/encryption/egress';
 import { holdsUnreadable, unreadableTextValue } from '@/services/llm/unreadablePrompt';
 
@@ -360,10 +360,36 @@ export interface S2SRunAgentRequest {
   ticketIds?: string[];
   webSearchEnabled?: boolean;
   context?: string;
+  attachments?: AgentAttachment[];
   workspaceId?: string;
   executionProfile?: 'sdlc';
   sdlcContext?: Record<string, unknown>;
   allowWriteInReadOnlyJob?: boolean;
+  /**
+   * Only these of the agent's own tools, skills, sub-agents and knowledge for this run (a workflow
+   * step's `allowedTools`, workflowsV2/agents/allowed-tools.ts). Absent: all of the agent's own.
+   */
+  allowedTools?: ClawRunToolLimit;
+}
+
+/** A run's tool limit, in claw's own ids (xyne-claw-shared run-tool-limit.ts). Empty lists allow none. */
+export interface ClawRunToolLimit {
+  subagents: string[];
+  direct: string[];
+  custom: string[];
+  callableAgents: string[];
+  skills: string[];
+  collections: string[];
+  allKnowledge: boolean;
+}
+
+/** What a run of one installed agent can be limited to (claw-auth GET /internal/agents/run-tools). */
+export interface ClawAgentRunTools {
+  /** null: an orchestrator with nothing selected, which gets everything and has no list to pick from. */
+  tools: { subagents: string[]; direct: string[]; custom: string[]; callableAgents: string[] } | null;
+  skills: Array<{ slug: string; name: string }>;
+  kbScope: 'USER' | 'COLLECTIONS';
+  collections: string[];
 }
 
 export interface S2SRunAgentResponse {
@@ -2141,7 +2167,6 @@ export async function downloadClawAttachment(
   contentType: string;
   contentDisposition: string | null;
   contentLength: string | null;
-  contentSecurityPolicy: string | null;
 }> {
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/attachments/${attachmentId}/download`;
   logger.info(`[ClawAgentService] Downloading attachment: ${attachmentId}`);
@@ -2165,7 +2190,6 @@ export async function downloadClawAttachment(
     contentType: response.headers.get('content-type') || 'application/octet-stream',
     contentDisposition: response.headers.get('content-disposition'),
     contentLength: response.headers.get('content-length'),
-    contentSecurityPolicy: response.headers.get('content-security-policy'),
   };
 }
 
@@ -2365,6 +2389,23 @@ async function fetchS2SClawAgents(workspaceId: string): Promise<S2SClawAgent[]> 
     );
   }
   return json.data.filter((a) => a.enabled);
+}
+
+/** What a run of `slug` can be limited to, or null when it is not added to the workspace. */
+export async function fetchClawAgentRunTools(workspaceId: string, slug: string): Promise<ClawAgentRunTools | null> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/run-tools?${await workspaceQuery(workspaceId)}&${new URLSearchParams({ slug })}`;
+  const res = await clawFetch(url, {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json', ...clawServiceHeaders('GET', url) },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new ClawAgentsHttpError(res.status, `[ClawAgentService] fetchClawAgentRunTools: HTTP ${res.status} — ${await safeReadText(res)}`);
+  }
+  const json = (await res.json()) as { success: boolean; data?: ClawAgentRunTools };
+  if (!json.success || !json.data) throw new Error('[ClawAgentService] fetchClawAgentRunTools: bad response shape');
+  return json.data;
 }
 
 /** The skills a user can see: global ones and their own personal ones. */
@@ -2606,10 +2647,12 @@ async function dispatchClawAgent(
     ...(req.conversationId ? { conversationId: req.conversationId } : {}),
     ...(req.channelId ? { channelId: req.channelId } : {}),
     ...(req.context ? { context: req.context } : {}),
+    ...(req.attachments?.length ? { attachments: req.attachments } : {}),
     workspaceId,
     ...(req.executionProfile ? { executionProfile: req.executionProfile } : {}),
     ...(req.sdlcContext ? { sdlcContext: req.sdlcContext } : {}),
     ...(req.allowWriteInReadOnlyJob ? { allowWriteInReadOnlyJob: true } : {}),
+    ...(req.allowedTools ? { allowedTools: req.allowedTools } : {}),
     ...notes.body,
   };
   if (isEgressGatewayOn() && typeof task !== 'string') {
@@ -2774,7 +2817,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
           webhookUrl: { contains: '/claw/api/v1/webhook/' },
         },
         // Signing secret is app-level now (apps.signingSecret); the per-install column is deprecated.
-        select: { webhookUrl: true, app: { select: { signingSecret: true } } },
+        select: { webhookUrl: true, app: { select: { signingSecret: true, workspaceId: true } } },
       })
     : null;
 
@@ -2785,7 +2828,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
         user: { workspaceId: req.workspaceId },
         webhookUrl: { endsWith: `/webhook/${req.agentSlug}` },
       },
-      select: { webhookUrl: true, app: { select: { signingSecret: true } } },
+      select: { webhookUrl: true, app: { select: { signingSecret: true, workspaceId: true } } },
     });
   }
 
@@ -2798,8 +2841,8 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
     });
     return { dispatched: false };
   }
-  const signingSecretEnc = installedApp.app?.signingSecret;
-  if (!signingSecretEnc) {
+  const app = installedApp.app;
+  if (!app?.signingSecret) {
     logger.warn('[ClawAgentService] runClawAgent: app has no signing secret', {
       agentSlug: req.agentSlug,
       channelId: req.channelId,
@@ -2826,7 +2869,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
     },
     timestamp: new Date().toISOString(),
   };
-  await sendWebhookNotification(installedApp.webhookUrl, event, decrypt(signingSecretEnc));
+  await sendWebhookNotification(installedApp.webhookUrl, event, app);
   return { dispatched: true };
 }
 

@@ -17,7 +17,6 @@ import {
   toOpenRef,
   updateConversationArtifact,
 } from "../lib/conversation-artifacts.js";
-import { readPanelCommands, readThreadPreference } from "../lib/panel-focus.js";
 
 const log = createLogger("conversation-artifacts-routes");
 
@@ -150,23 +149,11 @@ conversationArtifactsRouter.get(
       const p = caller(req);
       const canReadThread = checked<boolean>(req, "conversationId");
       const rows = await listConversationArtifacts(conversationId, p.orgId, p.ids, canReadThread);
-      const [files, commands, preference] = await Promise.all([
-        clawFileDetails(rows, req).catch((err: unknown) => {
-          log.warn("file details lookup failed", err);
-          return new Map<string, ClawFileDetails>();
-        }),
-        canReadThread ? readPanelCommands(conversationId, p.ids).catch(() => []) : [],
-        canReadThread ? readThreadPreference(conversationId, p.ids).catch(() => null) : null,
-      ]);
-      const visibleCommands = commands.filter(
-        (command) => !("artifactId" in command) || rows.some((row) => row.id === command.artifactId),
-      );
-      res.json({
-        success: true,
-        artifacts: await serializeAll(rows, files),
-        ...(visibleCommands.length > 0 ? { commands: visibleCommands } : {}),
-        ...(preference ? { preference } : {}),
+      const files = await clawFileDetails(rows, req).catch((err: unknown) => {
+        log.warn("file details lookup failed", err);
+        return new Map<string, ClawFileDetails>();
       });
+      res.json({ success: true, artifacts: await serializeAll(rows, files) });
     } catch (err) {
       log.error("list failed", err);
       res.status(500).json({ success: false, error: "Failed to list conversation artifacts" });

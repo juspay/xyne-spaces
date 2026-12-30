@@ -167,7 +167,7 @@ import {
 } from "xyne-claw-shared";
 import { expectProviderRetry, scheduleProviderRetry, stopProviderRetries } from "../queue/provider-retry-worker.js";
 import type { TwinDelivery, UiWidget, PrProvider, PrStatus, FlowDefinition } from "xyne-claw-shared";
-import { isAgentInvocableBy } from "xyne-claw-shared";
+import { isAgentInvocableBy, parseRunToolLimit, RUN_TOOL_LIMIT_KEY } from "xyne-claw-shared";
 import { isSupportedInboundAttachment } from "xyne-claw-shared";
 import type { Todo } from "xyne-claw-shared";
 
@@ -256,6 +256,8 @@ export async function scheduleCapacityRetryIfNeeded(
     ...(ctx.runMessage ? { message: ctx.runMessage } : {}),
     ...(ctx.spacesAgent ? { spacesAgent: ctx.spacesAgent } : {}),
     ...(ctx.recordingRefs?.length ? { recordingRefs: ctx.recordingRefs } : {}),
+    // A retry is limited as the run it retries was.
+    ...(ctx.runToolLimit ? { runToolLimit: ctx.runToolLimit } : {}),
     // Automation retries MUST re-declare their run type: claw's read-only tool
     // gating (isReadOnlyJob) keys on eventType, and losing it would hand the
     // retried automation write tools the original never had.
@@ -2029,6 +2031,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
     ...(msg.mode ? { mode: msg.mode } : {}),
     ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
+    ...(msg.runToolLimit ? { runToolLimit: msg.runToolLimit } : {}),
   };
   const res = await runFor({
     userId: msg.userId,
@@ -2052,6 +2055,8 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     // Redis under the fresh sessionId; without this the retried run's
     // analyze-skill-recording finds no registered recordings (404).
     ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
+    // A queued run is limited as it was when it was queued.
+    ...(msg.runToolLimit ? { agentConfig: { [RUN_TOOL_LIMIT_KEY]: msg.runToolLimit } } : {}),
     // A lock-contention retry already persisted its user message on the first
     // dispatch — skip re-persisting so the retry doesn't create a duplicate
     // root user row (branch). Proactively-queued mentions leave this unset and
@@ -2091,6 +2096,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           ...(msg.alreadyPersisted ? { alreadyPersisted: true } : {}),
           ...(msg.mode ? { mode: msg.mode } : {}),
           ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
+          ...(msg.runToolLimit ? { runToolLimit: msg.runToolLimit } : {}),
         },
         spacesUserId: msg.spacesUserId,
         context: queuedContext,
@@ -2288,6 +2294,9 @@ async function handleAutomationWebhookAs(
     allowWriteInReadOnlyJob?: boolean;
     executionProfile?: "sdlc";
     sdlcContext?: Record<string, unknown>;
+    attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+    /** Only these of the agent's tools, skills, sub-agents and knowledge (xyne-claw-shared run-tool-limit.ts). */
+    allowedTools?: unknown;
     /** "agent": the run is the agent's own, no person in it (POST /automation, lib/agent-owned-run.ts). */
     runAs?: "agent";
     /** Spaces' note for the run, which the data plane checks. */
@@ -2316,6 +2325,12 @@ async function handleAutomationWebhookAs(
   if (!callbackUrl) missing.push("callbackUrl");
   if (missing.length > 0) {
     res.status(400).json({ success: false, error: `missing required fields: ${missing.join(", ")}` });
+    return;
+  }
+  // A limit that is not one is refused: running the agent with all its tools instead is what it exists to stop.
+  const runToolLimit = parseRunToolLimit(payload.allowedTools);
+  if (runToolLimit === "invalid") {
+    res.status(400).json({ success: false, error: "allowedTools is not a tool limit" });
     return;
   }
   if (callbackSecret !== undefined && (typeof callbackSecret !== "string" || callbackSecret.length > 256)) {
@@ -2480,6 +2495,7 @@ async function handleAutomationWebhookAs(
         eventType: "automation",
         runConversationId,
         ...runNote,
+        ...(runToolLimit ? { runToolLimit } : {}),
         ...(context ? { context } : {}),
         resultForwardUrl: callbackUrl!,
         resolveMentions: true,
@@ -2534,6 +2550,8 @@ async function handleAutomationWebhookAs(
       // MCP swap on this (not on the resolveMentions proxy).
       isAutomation: true,
       triggerSource: "automation",
+      // Kept for retries and re-queues; the MCP gate reads the session's note (lib/run-tool-limit-note.ts).
+      ...(runToolLimit ? { runToolLimit } : {}),
       // Forward the resolved result to the automation's original callback (so
       // step-1.output.result carries clickable mentions) instead of posting a
       // bot message, and turn on mention resolution for that forward.
@@ -2582,11 +2600,13 @@ async function handleAutomationWebhookAs(
   const baseAgentConfig = (agent.config as Record<string, unknown> | null) ?? {};
   // SDLC tools are merged in start-run for any run carrying hub context.
   const forwardedAgentConfig: Record<string, unknown> | undefined =
-    agent.config || allowSandboxWrite
+    agent.config || allowSandboxWrite || runToolLimit
       ? {
           ...baseAgentConfig,
           ...(allowSandboxWrite ? { allowWriteInReadOnlyJob: true } : {}),
           ...(sdlcProfile ? { sdlcContext: payload.sdlcContext } : {}),
+          // start-run narrows the run to it (lib/start-run.ts), and claw again (routes/run.ts).
+          ...(runToolLimit ? { [RUN_TOOL_LIMIT_KEY]: runToolLimit } : {}),
         }
       : undefined;
   const resultToken = interpose
@@ -2700,6 +2720,7 @@ async function handleAutomationWebhookAs(
         ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
         ...(providerOrder.length > 1 ? { providerOrder } : {}),
         ...(context ? { context } : {}),
+        ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
         // The agent's own run gets its own conversation: the Spaces thread's history is the
         // people's who mentioned the agent there, sealed for them.
         conversationId: runConversationId,
@@ -2783,6 +2804,7 @@ async function handleAutomationWebhookAs(
       // retried run silently downgrades to the platform default.
       ...(providerParent ? { provider: providerParent } : {}),
       ...(context ? { context } : {}),
+      ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     };
     const recoveryCtx: RecoverySessionContext = {
       mentionedUserId: automationBotUserId,
@@ -3541,6 +3563,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         ...(ctx.resolveMentions ? { resolveMentions: ctx.resolveMentions } : {}),
         ...(ctx.mode ? { mode: ctx.mode } : {}),
         ...(ctx.recordingRefs?.length ? { recordingRefs: ctx.recordingRefs } : {}),
+        // Queued again, it runs limited as it was.
+        ...(ctx.runToolLimit ? { runToolLimit: ctx.runToolLimit } : {}),
         startedByPerson: await agentRunRepository.startedByPerson(sessionId, ctx.senderId).catch(() => false),
         // Its first dispatch kept the user's message.
         alreadyPersisted: true,

@@ -21,7 +21,6 @@ import { BaseRefetch, RefetchOptions, RefetchResult } from '../../core/baseRefet
 import { resolveAppDeskInstalledAppId, scopeExternalMessageIdToSource } from '../../core/deskSources';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { decrypt } from '@/services/encryptionService';
 import { repositories } from '@/database/repositories';
 import { ExternalSourceRepository, MAILBOX_SOURCE_TYPES } from '@/database/repositories/externalSourceRepository';
 import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
@@ -37,6 +36,7 @@ import {
 import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
 import type { UploadedFileResult } from '@/services/fileUploadService';
 import {
+  readableFieldNames,
   buildPartialCustomFieldWritePayload,
   CustomFieldWritePayload,
   syncCustomFieldValues,
@@ -44,7 +44,7 @@ import {
 import { extractEmailAddress } from '@/utils/email';
 import {
   AppFetchResponseTooLargeError,
-  dispatchAppFetch,
+  dispatchSealedAppFetch,
   readCappedText,
 } from '@/apps/core/appFetchDispatch';
 import {
@@ -55,9 +55,13 @@ import {
   parseFetchConfig,
 } from '@/apps/core/appFetchConfig';
 import { config } from '@/config/env';
+import { downloadFileThroughGateway } from '@/services/encryption/egress';
+import type { SealedFileSource } from '@/services/storage';
 import { AppDeskExportMessage, AppDeskExportPage } from './types';
+import { mapSealedExportPage } from './sealedExport';
 import { AppDeskExportError, AppDeskExportThrottledError } from './errors';
 import { DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
+import type { AppSecret } from '@/services/encryption/appSecret';
 
 const TAG = '[AppDeskRefetch]';
 const MAX_PAGES = 500;
@@ -194,7 +198,7 @@ export class AppDeskRefetch extends BaseRefetch {
         appId: true,
         webhookUrl: true,
         userId: true,
-        app: { select: { signingSecret: true } },
+        app: { select: { signingSecret: true, workspaceId: true } },
       },
     });
     if (!installedApp) {
@@ -207,7 +211,7 @@ export class AppDeskRefetch extends BaseRefetch {
         `${TAG} app backing source ${source.name} has no signing secret — cannot authenticate export`,
       );
     }
-    const signingSecret = decrypt(installedApp.app.signingSecret);
+    const app = installedApp.app;
     // How to call the app — URL, method, headers, body template — is per-install
     // configuration, not something this adapter derives. A missing or malformed
     // config is a hard stop: there is no default endpoint to fall back to.
@@ -398,10 +402,11 @@ export class AppDeskRefetch extends BaseRefetch {
         try {
           page = await this.fetchPage(
             fetchConfig,
-            signingSecret,
+            app,
             buildVars(cursor, offset),
             deadline,
-            installedApp.webhookUrl,
+            source.workspaceId,
+            ctx.boardId,
           );
         } catch (error) {
           // Throttled beyond what this run can wait out. Stop cleanly rather
@@ -576,30 +581,31 @@ export class AppDeskRefetch extends BaseRefetch {
    */
   private async fetchPage(
     fetchConfig: AppFetchConfig,
-    signingSecret: string,
+    app: AppSecret,
     vars: AppFetchVariables,
     deadline: number,
-    ownWebhookUrl: string | null,
+    workspaceId: string,
+    boardId: string,
   ): Promise<AppDeskExportPage> {
     for (let attempt = 0; ; attempt += 1) {
       // Rebuilt every attempt rather than hoisted: X-Xyne-Timestamp ages while
       // we back off, and the contract has apps reject signatures outside a
       // ±5 min skew window. The body is re-rendered with it so it stays the
       // body the fresh signature covers.
-      const request = buildSignedFetchRequest({ config: fetchConfig, vars, signingSecret });
+      const request = await buildSignedFetchRequest({ config: fetchConfig, vars, app });
 
       let response: Response;
+      let sealed: boolean;
       try {
         // Clamped to what is left of the run budget: timeoutMs may be up to
         // 10 minutes, which on a late page would outlive the Bull lock. The job
         // would then be marked stalled and re-run while this one is still
         // ingesting, giving two concurrent exports over the same window.
         const remainingMs = deadline - Date.now();
-        response = await dispatchAppFetch(
+        ({ response, sealed } = await dispatchSealedAppFetch(
           request,
           Math.max(1_000, Math.min(fetchConfig.timeoutMs, remainingMs)),
-          { ownWebhookUrl },
-        );
+        ));
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         throw new AppDeskExportError(`${TAG} export request failed: ${msg}`);
@@ -625,7 +631,8 @@ export class AppDeskRefetch extends BaseRefetch {
       }
 
       if (!response.ok) {
-        const detail = (await readCappedText(response).catch(() => '')).slice(0, 200);
+        // A sealed answer's error text can't be shown: only its status is.
+        const detail = sealed ? '' : (await readCappedText(response).catch(() => '')).slice(0, 200);
         throw new AppDeskExportError(
           `${TAG} export returned ${response.status}${detail ? `: ${detail}` : ''}`,
           response.status,
@@ -647,7 +654,9 @@ export class AppDeskRefetch extends BaseRefetch {
       // match ours — see AppFetchResponseMappingSchema. A mapping that points at
       // a field the app does not send fails with that path named.
       try {
-        return mapExportPage(raw, fetchConfig.response, fetchConfig.pagination);
+        return sealed
+          ? await mapSealedExportPage(raw, fetchConfig.response, fetchConfig.pagination, workspaceId, await readableFieldNames(boardId))
+          : mapExportPage(raw, fetchConfig.response, fetchConfig.pagination);
       } catch (error) {
         throw new AppDeskExportError(
           `${TAG} ${error instanceof Error ? error.message : String(error)}`,
@@ -775,7 +784,8 @@ export class AppDeskRefetch extends BaseRefetch {
         ? `${ctx.actingUser.name} <${ctx.actingUser.email}>`
         : ctx.actingUser.name ?? 'External user';
     }
-    const emailSubject = message.subject?.trim() || '(no subject)';
+    const emailSubject =
+      (typeof message.subject === 'string' ? message.subject.trim() : message.subject) || '(no subject)';
     const recipients = (message.recipients ?? []).map(r => r.trim()).filter(Boolean);
     const emailTo = recipients.length > 0 ? recipients : [ctx.recipientEmail];
 
@@ -817,6 +827,7 @@ export class AppDeskRefetch extends BaseRefetch {
         conversationId: threadEmail.conversationId,
         emailSubject,
         emailBody: message.body ?? '',
+        meetLinks: message.meetLinks,
         emailTo,
         emailFrom,
         externalSourceId: source.id,
@@ -842,11 +853,14 @@ export class AppDeskRefetch extends BaseRefetch {
       userId: ctx.actingUser.id,
       emailSubject,
       emailBody: message.body ?? '',
+      meetLinks: message.meetLinks,
       emailFrom,
       emailTo,
       externalSourceId: source.id,
       externalThreadId,
       externalMessageId,
+      ...(message.ticketTitle && { ticketTitle: message.ticketTitle }),
+      ...(message.subjectPriority && { subjectPriority: message.subjectPriority }),
       ticketMetadata: {
         deskSource: {
           type: 'app',
@@ -914,6 +928,15 @@ export class AppDeskRefetch extends BaseRefetch {
     try {
       const fetched: ExternalAttachment[] = [];
       for (const a of attachments) {
+        if (a.sealedName) {
+          fetched.push({
+            fileName: a.fileName,
+            fileUrl: a.fileUrl,
+            mimeType: a.mimeType,
+            sealed: { file: this.sealedAttachment(ctx, a.fileUrl), name: a.sealedName, extension: a.extension ?? null, workspaceId: ctx.workspaceId },
+          });
+          continue;
+        }
         const bytes = await this.fetchAttachmentBytes(ctx, message, a);
         if (bytes) {
           fetched.push({
@@ -944,10 +967,22 @@ export class AppDeskRefetch extends BaseRefetch {
   }
 
   /**
+   * A sealed export's attachment: the egress gateway downloads it and streams it back encrypted, straight into
+   * storage, so the backend never reads it. One that cannot be fetched fails alone, as it is stored.
+   */
+  private sealedAttachment(ctx: IngestContext, url: string): SealedFileSource {
+    return {
+      kind: 'transit',
+      container: () => downloadFileThroughGateway({ url, workspaceId: ctx.workspaceId, timeoutMs: ATTACHMENT_TIMEOUT_MS, operation: 'app_desk.history.attachment' }),
+      caller: { proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion } },
+    };
+  }
+
+  /**
    * One attachment's bytes and served content type, or null if it must not or
    * cannot be fetched.
    *
-   * `safeWebhookFetch` is the same guard `dispatchAppFetch` applies to the export
+   * `safeWebhookFetch` is the same guard the export request's dispatch applies to the export
    * URL: it DNS-pins against private, loopback, link-local and cloud-metadata
    * addresses so a second DNS answer cannot swing the connection after the check.
    * `redirect: 'manual'` is mandatory with it — a 3xx target is a fresh URL it has
@@ -1022,6 +1057,8 @@ export class AppDeskRefetch extends BaseRefetch {
         ? customFieldValues.fieldValues.map(fv => ({
             fieldId: fv.fieldId,
             value: fv.value,
+            // A sealed text is matched for duplicates by its hash.
+            textHash: fv.textHash,
           }))
         : undefined;
     return { customFieldValues, scopeFieldValues, validationErrors };

@@ -7,6 +7,7 @@
  * routes/webhook.ts (2026-07-22 refactor session 1, commit 1) — this state is
  * surface-agnostic and must not live inside any one surface's route file.
  */
+import type { RunToolLimit } from "xyne-claw-shared";
 import { readNote, signNote } from "./session-note.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
@@ -37,6 +38,8 @@ export interface SessionContext {
   spacesAgent?: string;
   /** The message's /record-skill recordings, as references, for a run that starts again. */
   recordingRefs?: RecordingRef[];
+  /** The run's tool limit (xyne-claw-shared run-tool-limit.ts), carried so a run that starts again keeps it. */
+  runToolLimit?: RunToolLimit;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run

@@ -151,18 +151,21 @@ export const createScheduledMessage = controller(api.scheduledMessages.create, a
   if (!userId) throw new ContractError(401, { error: 'Unauthorized' });
 
   const { channelId, title, messageContent, scheduledTime } = input.body;
+  // title and messageContent are UnreadableStrings: checked on their facts (none = empty).
+  const titleLength = input.derived?.fields.title?.rawLength ?? 0;
+  const messageLength = input.derived?.fields.messageContent?.rawLength ?? 0;
 
   // Basic validation
-  if (!channelId || !title || !messageContent || !scheduledTime) {
+  if (!channelId || !title || !titleLength || !messageContent || !messageLength || !scheduledTime) {
     throw new ContractError(400, { error: 'Missing required fields' });
   }
   if (!/^\d{2}:\d{2}$/.test(scheduledTime)) {
     throw new ContractError(400, { error: 'scheduledTime must be HH:mm format' });
   }
-  if (title.length > 100) {
+  if (titleLength > 100) {
     throw new ContractError(400, { error: 'Title must be at most 100 characters' });
   }
-  if (messageContent.length > 4000) {
+  if (messageLength > 4000) {
     throw new ContractError(400, { error: 'Message must be at most 4000 characters' });
   }
 

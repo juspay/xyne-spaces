@@ -7,6 +7,7 @@ import { Schema } from '@xyne/shared';
 import { hasUserGroupsAdminAccess } from '../core/admin-access';
 import { BaseACL } from '../core/base-acl';
 import { zql } from '../../queries';
+import { assertBoardInWorkspace } from './boards-acl';
 
 export class UserExpertiseMappingsACL extends BaseACL<'user_expertise_mappings'> {
 
@@ -19,6 +20,7 @@ export class UserExpertiseMappingsACL extends BaseACL<'user_expertise_mappings'>
 
   async canInsert(args: InsertValue<TableSchema<'user_expertise_mappings'>>, tx: Transaction<Schema>): Promise<void> {
     await this.verifyUserGroupInWorkspace(args.userGroupId, tx);
+    await assertBoardInWorkspace(args.boardId, this.ctx.workspaceId, tx);
     // Check if user is a group member
     const membership = await tx.run(
       zql.user_group_mappings
@@ -123,6 +125,7 @@ export class UserExpertiseMappingsACL extends BaseACL<'user_expertise_mappings'>
       throw new MutationACLError('User expertise mapping upsert failed: you can only modify your own expertise unless you have ADMIN access to USER-GROUPS', 'user_expertise_mappings');
     }
     const existing = await tx.run(zql.user_expertise_mappings.where('id', args.id).one());
+    if (args.boardId !== existing?.boardId) await assertBoardInWorkspace(args.boardId, this.ctx.workspaceId, tx);
     if (existing) {
       await this.verifyUserGroupInWorkspace(existing.userGroupId, tx);
     }

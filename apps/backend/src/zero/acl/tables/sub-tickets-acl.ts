@@ -7,6 +7,7 @@ import { ChannelVisibility, Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { zql } from '../../queries';
 import { hasGuestTicketAccess } from '../core/guest-access';
+import { getUserInWorkspaceOrThrow } from './users-acl';
 
 export class SubTicketsACL extends BaseACL<'sub_tickets'> {
 
@@ -15,6 +16,7 @@ export class SubTicketsACL extends BaseACL<'sub_tickets'> {
       throw new MutationACLError('Sub-ticket not in this workspace', 'sub_tickets');
     }
     if (args.conversationId) await this.verifyConversationNotForeign(args.conversationId, tx);
+    if (args.assignedTo) await getUserInWorkspaceOrThrow(args.assignedTo, this.ctx.workspaceId, tx);
   }
 
   // Queries join the conversation by id with no workspace filter. A missing row is allowed: it may not be created yet.
@@ -42,6 +44,13 @@ export class SubTicketsACL extends BaseACL<'sub_tickets'> {
 
   async canUpdate(args: UpdateValue<TableSchema<'sub_tickets'>>, tx: Transaction<Schema>): Promise<void> {
     if (args.conversationId) await this.verifyConversationNotForeign(args.conversationId, tx);
+    // Stage moves write the current assignee back, so only a new one is checked.
+    if (args.assignedTo) {
+      const current = await tx.run(zql.sub_tickets.where('id', args.id).one());
+      if (args.assignedTo !== current?.assignedTo) {
+        await getUserInWorkspaceOrThrow(args.assignedTo, this.ctx.workspaceId, tx);
+      }
+    }
     if (this.ctx.role === 'GUEST') {
       await this.verifyGuestScope(args.id, tx);
       // verifyGuestScope only covers the CURRENT mapping - re-pointing needs the new target.

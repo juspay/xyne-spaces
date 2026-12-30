@@ -65,12 +65,6 @@ import { AboutAgentPanel } from './AboutAgentPanel';
 import { AgentByline } from './ConversationAgents';
 import { FollowUpSuggestions } from './FollowUpSuggestions';
 import {
-  anchorFromArgs,
-  documentIdFromArgs,
-  isDocEditTool,
-  revealDocEdit,
-} from './Workspace/revealDocEdit';
-import {
   designChatContent,
   hasDesignHtml,
   htmlToBase64,
@@ -1791,23 +1785,7 @@ export const AIChatThread = forwardRef<AIChatThreadHandle, AIChatThreadProps>(fu
     return () => timers.forEach(id => window.clearTimeout(id));
   }, [isV2, conversationId, invalidateSessions, generatedTitle]);
   const designStudio = useDesignStudio();
-  const revealedEditsRef = useRef<Set<string>>(new Set());
 
-  useEffect(() => {
-    for (const message of displayMessages) {
-      for (const invocation of message.toolInvocations ?? []) {
-        if (invocation.status !== 'completed' || invocation.isError) continue;
-        if (!isDocEditTool(invocation.toolName)) continue;
-        const key = invocation.toolCallId ?? `${message.id}:${invocation.toolName}`;
-        if (revealedEditsRef.current.has(key)) continue;
-        revealedEditsRef.current.add(key);
-        const args = invocation.args ?? {};
-        const anchor = anchorFromArgs(args);
-        if (!anchor) continue;
-        void revealDocEdit(documentIdFromArgs(args), anchor);
-      }
-    }
-  }, [displayMessages]);
   const pageSelection = usePageSelection();
   const publishDesignMessages = designStudio?.publishMessages;
   useEffect(() => {

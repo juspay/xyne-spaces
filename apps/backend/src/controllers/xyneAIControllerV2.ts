@@ -61,6 +61,7 @@ import {
   buildSdlcAskAiContext,
   resolveSdlcAskAiSelectedArtifact,
 } from '@/sdlc/sdlcAskAiContext';
+import { setSafeDownloadHeaders } from '@/utils/safeAttachmentDownload';
 
 const emptyToUndefined = (val: unknown) => (val === '' ? undefined : val);
 
@@ -315,7 +316,6 @@ const FeedbackRequestSchema = z.object({
  * logs for a Spaces session that is perfectly valid.
  */
 const PASSTHROUGH_CLAW_STATUSES = new Set([400, 404, 409]);
-const SCRIPT_CAPABLE_TYPE = /html|svg|xml/i;
 
 const designShareBodySchema = z.object({
   attachmentId: z.string().trim().min(1).max(200),
@@ -1645,17 +1645,11 @@ export class XyneAIControllerV2 {
 
     try {
       const result = await downloadClawAttachment({ headers: input.headers, userId }, attachmentId);
-      reply.header('Content-Type', result.contentType);
-      reply.header('X-Content-Type-Options', 'nosniff');
-      const policy =
-        result.contentSecurityPolicy ??
-        (SCRIPT_CAPABLE_TYPE.test(result.contentType) ? 'sandbox allow-same-origin' : null);
-      if (policy) {
-        reply.header('Content-Security-Policy', policy);
-      }
-      if (result.contentDisposition) {
-        reply.header('Content-Disposition', result.contentDisposition);
-      }
+      const encodedName = /filename="([^"]*)"/.exec(result.contentDisposition ?? '')?.[1];
+      setSafeDownloadHeaders(reply, {
+        mimetype: result.contentType,
+        filename: encodedName ? decodeURIComponent(encodedName) : 'download',
+      });
       if (result.contentLength) {
         reply.header('Content-Length', result.contentLength);
       }

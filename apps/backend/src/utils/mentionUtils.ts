@@ -46,6 +46,14 @@ export interface SpecialMentions {
 }
 
 /**
+ * The opening `<span ...>` tags of `content` that match `attribute`. Each tag is read on its own: the scan
+ * is linear in the content, where one pattern over the whole text backtracks (a long message took cubic time).
+ */
+function spanTags(content: string, attribute: RegExp): string[] {
+  return (content.match(/<span\b[^<>]*>/gi) ?? []).filter((tag) => attribute.test(tag));
+}
+
+/**
  * Extract mentions from message content
  * Handles both zero-width space delimited mentions and HTML span mentions
  */
@@ -70,19 +78,14 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
 
   // Method 1: Extract from HTML span elements with data-user-id attribute
   // Matches both TipTap format (double quotes) and BlockKit-parsed format (single quotes)
-  const spanTagRegex = /<span\b[^>]*\bdata-user-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi;
-  let spanMatch;
-
-  while ((spanMatch = spanTagRegex.exec(content)) !== null) {
-    const spanTag = spanMatch[0];
-    
+  for (const spanTag of spanTags(content, /\bdata-user-id=["'][^"']+["']/i)) {
     const userIdMatch = spanTag.match(/data-user-id=["']([^"']+)["']/i);
     const usernameMatch = spanTag.match(/data-username=["']([^"']+)["']/i);
     const userEmailMatch = spanTag.match(/data-user-email=["']([^"']*)["']/i);
     const userPictureMatch = spanTag.match(/data-user-picture=["']([^"']*)["']/i);
 
     if (!userIdMatch || !usernameMatch) {
-      logger.warn(`⚠️ [MENTION-HTML] Skipping span tag missing required attributes: ${spanTag.substring(0, 100)}`);
+      logger.warn(`⚠️ [MENTION-HTML] Skipping span tag missing required attributes`);
       continue;
     }
 
@@ -107,7 +110,7 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
       userPicture: userPicture || undefined,
     });
 
-    logger.info(`✅ [MENTION-HTML] Extracted mention from HTML span: @${username} -> ${userId}`);
+    logger.info(`✅ [MENTION-HTML] Extracted mention from HTML span: ${userId}`);
   }
 
   // Method 2: Fallback to zero-width space delimited mentions (legacy format)
@@ -149,12 +152,12 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
           userPicture: user.picture || undefined,
         });
 
-        logger.info(`✅ [MENTION-ZWSP] Resolved @${username} to user ${user.id}`);
+        logger.info(`✅ [MENTION-ZWSP] Resolved a name to user ${user.id}`);
       } else {
-        logger.warn(`⚠️ [MENTION-ZWSP] Could not resolve username: ${username}`);
+        logger.warn(`⚠️ [MENTION-ZWSP] Could not resolve a username`);
       }
     } catch (error) {
-      logger.error(`❌ [MENTION-ZWSP] Error resolving username ${username}:`, error);
+      logger.error(`❌ [MENTION-ZWSP] Error resolving a username:`, error);
     }
   }
 
@@ -168,8 +171,7 @@ export async function extractMentionsFromContent(rawContent: string): Promise<Ex
  */
 export function hasMentions(content: string): boolean {
   // Check for HTML span mentions (TipTap format) - handle attributes in any order
-  const spanMentionRegex = /<span[^>]*class="[^"]*chat-input-mention[^"]*"[^>]*>/;
-  if (spanMentionRegex.test(content)) {
+  if (spanTags(content, /\bclass="[^"]*chat-input-mention/).length > 0) {
     return true;
   }
 
@@ -209,18 +211,13 @@ export async function extractGroupMentionsFromContent(
   // Method 1: Extract from HTML span elements with data-group-id attribute
   // Matches both TipTap format (double quotes, class="chat-input-group-mention")
   // and BlockKit-parsed format (single quotes, data-mention data-mention-type='group')
-  const spanTagRegex = /<span\b[^>]*\bdata-group-id=["'][^"']+["'][^>]*>(?:[^<]*)<\/span>/gi;
-  let spanMatch;
-
-  while ((spanMatch = spanTagRegex.exec(content)) !== null) {
-    const spanTag = spanMatch[0];
-    
+  for (const spanTag of spanTags(content, /\bdata-group-id=["'][^"']+["']/i)) {
     const groupIdMatch = spanTag.match(/data-group-id=["']([^"']+)["']/i);
     const groupNameMatch = spanTag.match(/data-group-name=["']([^"']+)["']/i);
     const memberCountMatch = spanTag.match(/data-member-count=["']([^"']*)["']/i);
 
     if (!groupIdMatch || !groupNameMatch) {
-      logger.warn(`⚠️ [GROUP-MENTION-HTML] Skipping span tag missing required attributes: ${spanTag.substring(0, 100)}`);
+      logger.warn(`⚠️ [GROUP-MENTION-HTML] Skipping span tag missing required attributes`);
       continue;
     }
 
@@ -240,7 +237,7 @@ export async function extractGroupMentionsFromContent(
       memberCount,
     });
 
-    logger.info(`✅ [GROUP-MENTION-HTML] Extracted group mention from HTML span: @${groupName} -> ${groupId} (${memberCount} members)`);
+    logger.info(`✅ [GROUP-MENTION-HTML] Extracted group mention from HTML span: ${groupId} (${memberCount} members)`);
   }
 
   // Method 2: Fallback to zero-width space delimited group mentions (legacy format)
@@ -285,12 +282,12 @@ export async function extractGroupMentionsFromContent(
         });
 
         const resolvedAs = group.alias === groupName ? 'alias' : 'name';
-        logger.info(`✅ [GROUP-MENTION-ZWSP] Resolved @${groupName} to group ${group.id} (${group.name}) via ${resolvedAs}`);
+        logger.info(`✅ [GROUP-MENTION-ZWSP] Resolved a name to group ${group.id} via ${resolvedAs}`);
       } else {
-        logger.warn(`⚠️ [GROUP-MENTION-ZWSP] Could not resolve group alias or name: ${groupName}`);
+        logger.warn(`⚠️ [GROUP-MENTION-ZWSP] Could not resolve a group alias or name`);
       }
     } catch (error) {
-      logger.error(`❌ [GROUP-MENTION-ZWSP] Error resolving group name ${groupName}:`, error);
+      logger.error(`❌ [GROUP-MENTION-ZWSP] Error resolving a group name:`, error);
     }
   }
 
@@ -335,12 +332,12 @@ export async function extractAllUsersForNotification(
   // Expand group mentions to individual users
   for (const groupMention of groupMentions) {
     try {
-      logger.info(`🏷️ [MENTION-EXPANSION] Expanding group @${groupMention.groupName} (${groupMention.groupId}) to individual users`);
+      logger.info(`🏷️ [MENTION-EXPANSION] Expanding group ${groupMention.groupId} to individual users`);
 
       // Get all group members
       const groupMembers = await getGroupMembersForNotification(groupMention.groupId);
 
-      logger.info(`🏷️ [MENTION-EXPANSION] Found ${groupMembers.length} members in group ${groupMention.groupName}`);
+      logger.info(`🏷️ [MENTION-EXPANSION] Found ${groupMembers.length} members in group ${groupMention.groupId}`);
 
       // Add each group member (avoid duplicates)
       for (const member of groupMembers) {
@@ -358,7 +355,7 @@ export async function extractAllUsersForNotification(
         }
       }
     } catch (error) {
-      logger.error(`❌ [MENTION-EXPANSION] Error expanding group @${groupMention.groupName}:`, error);
+      logger.error(`❌ [MENTION-EXPANSION] Error expanding group ${groupMention.groupId}:`, error);
       // Continue with other groups if one fails
     }
   }
@@ -370,7 +367,6 @@ export async function extractAllUsersForNotification(
     logger.info('🏷️ [SPECIAL-MENTION-DEBUG] extractSpecialMentions result', {
       hasChannel: specialMentions.hasChannel,
       hasHere: specialMentions.hasHere,
-      contentSnippet: content.slice(0, 200),
       hasAtChannel: content.includes('@channel'),
       hasBroadcastToken: content.includes('<broadcast:channel>'),
     });
@@ -500,7 +496,7 @@ export async function extractAllUsersForNotificationFromDerived(
         }
       }
     } catch (error) {
-      logger.error(`❌ [MENTION-EXPANSION] Error expanding group @${groupMention.groupName}:`, error);
+      logger.error(`❌ [MENTION-EXPANSION] Error expanding group ${groupMention.groupId}:`, error);
     }
   }
 
@@ -532,8 +528,7 @@ export async function extractAllUsersForNotificationFromDerived(
  */
 export function hasGroupMentions(content: string): boolean {
   // Check for HTML span group mentions - handle attributes in any order
-  const spanGroupMentionRegex = /<span[^>]*class="[^"]*chat-input-group-mention[^"]*"[^>]*>/;
-  if (spanGroupMentionRegex.test(content)) {
+  if (spanTags(content, /\bclass="[^"]*chat-input-group-mention/).length > 0) {
     return true;
   }
 

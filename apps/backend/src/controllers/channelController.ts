@@ -28,7 +28,7 @@ import {
   type AddGroupDmParticipantsResponse,
 } from '@xyne/shared';
 import { forwardedMessageTemplate } from '@xyne/spec';
-import { derive, UnreadableString, api } from '@xyne/spec';
+import { derive, UnreadableString, api, type RouteDerived } from '@xyne/spec';
 import '../types/express'; // Import to enable Express types augmentation
 import { unreadService } from '../services/unreadService';
 import { redisService } from '../services/redisService';
@@ -51,7 +51,7 @@ import { db } from '@/database/client';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import {logger} from '@/utils/logger';
 import { messageMetadataService } from '@/services/messageMetadataService';
-import { extractAllUsersForNotification, extractSpecialMentions, getChannelParticipantsForMention, getOnlineChannelParticipants } from '@/utils/mentionUtils';
+import { extractAllUsersForNotificationFromDerived, getChannelParticipantsForMention, getOnlineChannelParticipants } from '@/utils/mentionUtils';
 import { mentionActivities, mentionRecipients, notifyMentioned } from '@/zero/side-effects/tables/mention-delivery';
 import { formatDmChannelName } from '@/zero/side-effects/tables/messages-handler';
 import { activityService } from '@/services/activity/activityService';
@@ -74,6 +74,11 @@ const DM_PARTICIPANTS_REQUIRED = {
   error: 'participantIds array is required and cannot be empty',
   details: 'Provide at least one participant ID',
 };
+
+/** The new-DM route's facts: of the first message, and of a forward's optional text. */
+type CreateDmFacts = NonNullable<RouteDerived<typeof api.users.createDm>>['fields'];
+type DmMessageFacts = NonNullable<CreateDmFacts['message']>;
+type DmOptionalMessageFacts = NonNullable<CreateDmFacts['forwardedMessage.optionalMessage']>;
 
 export class ChannelController {
   channelRepository: ChannelRepository;
@@ -332,7 +337,8 @@ export class ChannelController {
   private async sendInitialMessage(
     channelId: string,
     senderId: string,
-    messageContent: string
+    messageContent: UnreadableString,
+    facts: DmMessageFacts
   ): Promise<{
     conversationId: string;
     initialMessage: {
@@ -359,9 +365,10 @@ export class ChannelController {
       const messageData: CreateMessageInput = {
         conversationId: conversation.conversationId,
         senderId: senderId,
-        content: messageContent.trim(),
+        content: messageContent,
         msgType: MessageType.USER,
-        hasAttachment: false
+        hasAttachment: false,
+        contentLength: facts.textLength,
       };
 
       const createdMessage = await this.messageRepository.create(messageData);
@@ -414,15 +421,14 @@ export class ChannelController {
         // channel-wide mention notification. This REST path bypasses the Zero
         // mutator pipeline, so the MessagesSideEffectHandler (which normally
         // handles special mentions) never runs — replicate its GROUP_DM branch here.
-        const { hasChannel, hasHere } = extractSpecialMentions(messageContent);
-        const mentionType = hasChannel ? '@channel' : hasHere ? '@here' : undefined;
+        const mentionType = facts.mentionsChannel ? '@channel' : facts.mentionsHere ? '@here' : undefined;
 
         if (isGroupDm && mentionType) {
           const channel = await this.channelRepository.findById(channelId);
           // Personally mentioned members are sent without mentionType so the
           // @channel/@here toggle can't suppress their mention.
           const personalIds = mentionRecipients(
-            await extractAllUsersForNotification(messageContent, workspaceId),
+            await extractAllUsersForNotificationFromDerived(facts, workspaceId),
             { participantIds: new Set(recipientIds), senderId },
           ).map(u => u.userId);
           const personalSet = new Set(personalIds);
@@ -546,7 +552,8 @@ export class ChannelController {
   private async sendForwardedMessage(
     channelId: string,
     senderId: string,
-    forwardedMessage: { originalMessageId: string; optionalMessage?: string }
+    forwardedMessage: { originalMessageId: string; optionalMessage?: UnreadableString },
+    optionalFacts: DmOptionalMessageFacts | undefined
   ): Promise<{
     conversationId: string;
     forwardedMessage: {
@@ -643,9 +650,7 @@ export class ChannelController {
             originalChannelId: originalConversation?.channelId || null,
             originalMsgType: originalMessage.msgType ?? null,
             originalContent: originalMessage.content,
-            // This untyped route receives the optional text as plain text; it is boxed as the
-            // template's input (until the route moves to a contract that hands it over sealed).
-            optionalText: forwardedMessage.optionalMessage ? UnreadableString.make(forwardedMessage.optionalMessage) : null,
+            optionalText: forwardedMessage.optionalMessage && optionalFacts?.textIsEmpty === false ? forwardedMessage.optionalMessage : null,
           },
         },
         { workspaceId: originalMessage.workspaceId },
@@ -677,10 +682,10 @@ export class ChannelController {
       // Send notifications to recipients (skip for self-DMs)
       if (recipientIds.length > 0) {
         const mentionedIds = new Set<string>();
-        if (channelParticipants.length > 2 && forwardedMessage.optionalMessage) {
+        if (channelParticipants.length > 2 && optionalFacts) {
           try {
             const mentioned = mentionRecipients(
-              await extractAllUsersForNotification(forwardedMessage.optionalMessage, workspaceId),
+              await extractAllUsersForNotificationFromDerived(optionalFacts, workspaceId),
               { participantIds: new Set(recipientIds), senderId },
             );
             if (mentioned.length > 0) {
@@ -1648,9 +1653,12 @@ export class ChannelController {
       const workspaceId = input.user!.workspaceId!;
       const { participantIds, message, forwardedMessage, silent }: {
         participantIds: string[],
-        message?: string,
-        forwardedMessage?: { originalMessageId: string; optionalMessage?: string }
+        message?: UnreadableString,
+        forwardedMessage?: { originalMessageId: string; optionalMessage?: UnreadableString }
         silent?: boolean } = input.body as never;
+      // The texts are UnreadableString: the handler decides on their facts.
+      const messageFacts = input.derived?.fields.message;
+      const optionalMessageFacts = input.derived?.fields['forwardedMessage.optionalMessage'];
 
       // When a DM is auto-created without an initial message, keep it hidden from
       // the creator's list until the first message is actually sent.
@@ -1729,9 +1737,9 @@ export class ChannelController {
           // Send message or forwarded message if provided, even for existing self-DM
           let initialConversation = null;
           if (forwardedMessage) {
-            initialConversation = await this.sendForwardedMessage(existingSelfDm.id, currentUserId, forwardedMessage);
-          } else if (message && message.trim()) {
-            initialConversation = await this.sendInitialMessage(existingSelfDm.id, currentUserId, message);
+            initialConversation = await this.sendForwardedMessage(existingSelfDm.id, currentUserId, forwardedMessage, optionalMessageFacts);
+          } else if (message && messageFacts?.textIsEmpty === false) {
+            initialConversation = await this.sendInitialMessage(existingSelfDm.id, currentUserId, message, messageFacts);
           }
 
           const currentUserInfo = await this.getUserInfo(currentUserId);
@@ -1780,9 +1788,9 @@ export class ChannelController {
         // If message or forwarded message is provided, create initial conversation and message
         let initialConversation = null;
         if (forwardedMessage) {
-          initialConversation = await this.sendForwardedMessage(channel.id, currentUserId, forwardedMessage);
-        } else if (message && message.trim()) {
-          initialConversation = await this.sendInitialMessage(channel.id, currentUserId, message);
+          initialConversation = await this.sendForwardedMessage(channel.id, currentUserId, forwardedMessage, optionalMessageFacts);
+        } else if (message && messageFacts?.textIsEmpty === false) {
+          initialConversation = await this.sendInitialMessage(channel.id, currentUserId, message, messageFacts);
         }
 
         const currentUserInfo = await this.getUserInfo(currentUserId);
@@ -1842,9 +1850,9 @@ export class ChannelController {
           // Send message or forwarded message if provided, even for existing DM
           let initialConversation = null;
           if (forwardedMessage) {
-            initialConversation = await this.sendForwardedMessage(existingDM.id, currentUserId, forwardedMessage);
-          } else if (message && message.trim()) {
-            initialConversation = await this.sendInitialMessage(existingDM.id, currentUserId, message);
+            initialConversation = await this.sendForwardedMessage(existingDM.id, currentUserId, forwardedMessage, optionalMessageFacts);
+          } else if (message && messageFacts?.textIsEmpty === false) {
+            initialConversation = await this.sendInitialMessage(existingDM.id, currentUserId, message, messageFacts);
           }
 
           const existingDMStats = await db.channelStats.findUnique({ where: { channelId: existingDM.id } });
@@ -1901,9 +1909,9 @@ export class ChannelController {
         // If message or forwarded message is provided, create initial conversation and message using helper method
         let initialConversation = null;
         if (forwardedMessage) {
-          initialConversation = await this.sendForwardedMessage(channel.id, currentUserId, forwardedMessage);
-        } else if (message && message.trim()) {
-          initialConversation = await this.sendInitialMessage(channel.id, currentUserId, message);
+          initialConversation = await this.sendForwardedMessage(channel.id, currentUserId, forwardedMessage, optionalMessageFacts);
+        } else if (message && messageFacts?.textIsEmpty === false) {
+          initialConversation = await this.sendInitialMessage(channel.id, currentUserId, message, messageFacts);
         }
 
         const response = {
@@ -1963,9 +1971,9 @@ export class ChannelController {
           // Send message or forwarded message if provided, even for existing Group DM
           let initialConversation = null;
           if (forwardedMessage) {
-            initialConversation = await this.sendForwardedMessage(existingGroupDM.id, currentUserId, forwardedMessage);
-          } else if (message && message.trim()) {
-            initialConversation = await this.sendInitialMessage(existingGroupDM.id, currentUserId, message);
+            initialConversation = await this.sendForwardedMessage(existingGroupDM.id, currentUserId, forwardedMessage, optionalMessageFacts);
+          } else if (message && messageFacts?.textIsEmpty === false) {
+            initialConversation = await this.sendInitialMessage(existingGroupDM.id, currentUserId, message, messageFacts);
           }
 
           const existingGroupDMStats = await db.channelStats.findUnique({ where: { channelId: existingGroupDM.id } });
@@ -2035,9 +2043,9 @@ export class ChannelController {
         // If message or forwarded message is provided, create initial conversation and message using helper method
         let initialConversation = null;
         if (forwardedMessage) {
-          initialConversation = await this.sendForwardedMessage(channel.id, currentUserId, forwardedMessage);
-        } else if (message && message.trim()) {
-          initialConversation = await this.sendInitialMessage(channel.id, currentUserId, message);
+          initialConversation = await this.sendForwardedMessage(channel.id, currentUserId, forwardedMessage, optionalMessageFacts);
+        } else if (message && messageFacts?.textIsEmpty === false) {
+          initialConversation = await this.sendInitialMessage(channel.id, currentUserId, message, messageFacts);
         }
 
         const response = {

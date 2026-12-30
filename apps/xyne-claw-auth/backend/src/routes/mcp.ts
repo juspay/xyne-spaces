@@ -56,7 +56,8 @@ import { callerService, requireRuntime, requireService } from "../lib/service-as
 import { validateWriteAction, validatorCredentials } from "../mcp/validators.js";
 import { KB_TOOLS, KB_TOOL_NAMES } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/tools";
 import { createLogger } from "../logger.js";
-import { buildAgentCallProposalFlow, isEmptyToolsSelection, parseToolsConfig, resolveAgentToolsConfig, type AgentToolsConfig } from "xyne-claw-shared";
+import { buildAgentCallProposalFlow, isEmptyToolsSelection, parseToolsConfig, resolveAgentToolsConfig, limitToolsConfig, runToolLimitAllows, type AgentToolsConfig } from "xyne-claw-shared";
+import { runToolLimitFor } from "../lib/run-tool-limit-note.js";
 import { findUnresolvedConfiguredServers, visibleConnectors, type UnresolvedConfiguredServer } from "../lib/connector-access.js";
 import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.js";
 import { loadKnownMcpTools } from "../lib/mcp-tool-name-index.js";
@@ -134,6 +135,8 @@ async function loadSessionAgentToolsContext(
   agentSlug: string | undefined,
   spacesAppId: string | undefined,
   agentOrgId: string | undefined,
+  /** The run's session: a limited run (lib/run-tool-limit-note.ts) keeps only its listed custom subagents' tools. */
+  sessionId?: string,
 ): Promise<SessionAgentToolsContext | null> {
   if (!agentSlug && !spacesAppId) return null;
   const agent = spacesAppId
@@ -152,8 +155,10 @@ async function loadSessionAgentToolsContext(
   const toolsConfig = resolveAgentToolsConfig(storedConfig, agent.delegationTier);
 
   let subagentToolRefs: SubagentToolRefs[] = [];
+  // A limited run's custom-subagent escape hatch covers only the subagents on its limit.
+  const limit = sessionId ? await runToolLimitFor(sessionId) : undefined;
   const subagentNames = (toolsConfig?.subagents ?? []).filter(
-    (name) => typeof name === "string" && name.trim().length > 0,
+    (name) => typeof name === "string" && name.trim().length > 0 && runToolLimitAllows(limit, "subagents", name),
   );
   if (isStrictAgentToolsEnabled() && subagentNames.length > 0) {
     try {
@@ -709,6 +714,18 @@ async function withSurfaceDefaultToolsConfig(
   sessionId: string,
   sessionSpacesAppId?: string,
 ): Promise<AgentToolsConfig | undefined> {
+  // A limited run (lib/run-tool-limit-note.ts) gets only what is both its own, surface defaults
+  // and SDLC tools included, and on its limit: never "unrestricted". An unreadable note throws.
+  const limit = await runToolLimitFor(sessionId);
+  const effective = await surfaceDefaultToolsConfig(config, sessionId, sessionSpacesAppId);
+  return limit ? limitToolsConfig(effective, limit) : effective;
+}
+
+async function surfaceDefaultToolsConfig(
+  config: AgentToolsConfig | undefined,
+  sessionId: string,
+  sessionSpacesAppId?: string,
+): Promise<AgentToolsConfig | undefined> {
   if (!config) return undefined;
 
   const { getSession } = await import("./webhook.js");
@@ -1153,7 +1170,7 @@ async function listStoredForRun(
 async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId }: McpListingContext) {
   const listingStartedAt = Date.now();
   const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
-  const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
+  const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId, sessionId);
   const strictAgentToolsConfig = isStrictAgentToolsEnabled()
     ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, sessionId, spacesAppId)
     : undefined;
@@ -1384,7 +1401,12 @@ export async function listSessionMcpTools(run: { userId: string; sessionId: stri
         : null;
     const isUserScoped = agentRow?.kbScope === "USER";
     const kbCount = agentRow?._count.collections ?? 0;
-    if (isUserScoped || kbCount > 0) {
+    // A limited run lists the knowledge base only when its limit lets it search some of it. This
+    // counts grants, not which ones: a listed collection the agent lacks still lists the tools, and
+    // the dispatch (in-process-dispatch.ts, limitKnowledgeScope) then refuses the search.
+    const limit = await runToolLimitFor(run.sessionId);
+    const limitAllowsKnowledge = !limit || (isUserScoped ? limit.allKnowledge : kbCount > 0 && limit.collections.length > 0);
+    if ((isUserScoped || kbCount > 0) && limitAllowsKnowledge) {
       data.push({
         serverType: KNOWLEDGE_BASE_SERVER_TYPE,
         serverName: "Knowledge Base",
@@ -1531,7 +1553,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
     const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
-    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
+    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId, req.params.sessionId);
     const strictAgentToolsConfig = isStrictAgentToolsEnabled()
       ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId)
       : undefined;
@@ -1573,7 +1595,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // never come here. Before the connector and credential checks: it has neither.
     // - All kb-* tools are read-only (writeTools []), so none goes through the approval below.
     // - agentSlug and userId come from the signed session token (require-session-token.ts).
-    // - Every call re-reads what the agent's bot can see in Spaces, so a revoked permission
+    // - Every call re-reads what its caller (the person or the agent's bot) can see in Spaces, so a revoked permission
     //   stops working at once.
     if (serverType === KNOWLEDGE_BASE_SERVER_TYPE) {
       if (!(KB_TOOL_NAMES as readonly string[]).includes(tool)) {
@@ -1584,7 +1606,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         res.status(400).json({ success: false, error: "agentSlug is required for KB tools" });
         return;
       }
-      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool);
+      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool, req.params.sessionId, await runToolLimitFor(req.params.sessionId));
       res.json({ success: true, data: "error" in dispatch ? { content: dispatch.error, isError: true } : { dispatch } });
       return;
     }
@@ -2158,7 +2180,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
     // dropped — search must not advertise what the Connect card cannot offer.
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
-    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, orgId);
+    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, orgId, req.params.sessionId);
     const { entries } = await buildMcpResolutionEntries({
       userId,
       sessionId: req.params.sessionId,

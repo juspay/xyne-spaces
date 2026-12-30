@@ -186,6 +186,7 @@ const isSuccess = (response: RouteResponse): boolean => response.status >= 200 &
 function triggerOptions<C extends typeof contracts.trigger | typeof contracts.triggerSealed>() {
   return {
     ...common,
+    parent: { kind: 'workflow', from: 'params.workflowId' } as const,
     upload: workflowUpload(KEYS.trigger, (params) => Promise.resolve(params['workflowId'])),
     checks: { permission, workflow: attachedWorkflow<C>(KEYS.trigger, ({ params }) => Promise.resolve(params.workflowId)) },
   };
@@ -195,6 +196,7 @@ function triggerOptions<C extends typeof contracts.trigger | typeof contracts.tr
 function waitOptions<C extends typeof contracts.wait | typeof contracts.waitSealed>() {
   return {
     ...common,
+    parent: { kind: 'workflowRun', from: 'params.execId' } as const,
     upload: workflowUpload(KEYS.wait, (params) => workflowOfExecution(params['execId'])),
     checks: { permission, workflow: attachedWorkflow<C>(KEYS.wait, ({ params }) => workflowOfExecution(params.execId)) },
   };
@@ -288,6 +290,11 @@ export const converse = controller(
   contracts.converse,
   {
     ...common,
+    // A conversation id is its run's id; workflowId only starts one (the check's precedence).
+    parent: [
+      { kind: 'workflowRun', from: 'body.conversationId' },
+      { kind: 'workflow', from: 'body.workflowId' },
+    ],
     checks: {
       permission,
       // Same precedence as the SDK: a conversationId wins, and workflowId is only read to
@@ -312,6 +319,7 @@ export const getConversation = controller(
   contracts.get,
   {
     ...common,
+    parent: { kind: 'workflowRun', from: 'params.id' },
     checks: {
       permission,
       workflow: attachedWorkflow<typeof contracts.get>(KEYS.get, ({ params }) => workflowOfExecution(params.id)),
@@ -326,6 +334,7 @@ export const endConversation = controller(
   contracts.end,
   {
     ...common,
+    parent: { kind: 'workflowRun', from: 'params.id' },
     checks: {
       permission,
       workflow: attachedWorkflow<typeof contracts.end>(KEYS.end, ({ params }) => workflowOfExecution(params.id)),

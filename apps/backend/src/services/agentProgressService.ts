@@ -13,12 +13,13 @@ import { serviceAuthHeaders } from '@/claw/serviceAuth';
  * client computes the same key and drops the matching entry.
  */
 export async function clearConversationAgentProgress(
+  workspaceId: string,
   conversationId: string,
   channelId: string,
   /** Limit the clear to these agents (hash fields); every agent when omitted. */
   onlyAgentUserIds?: readonly string[],
 ): Promise<void> {
-  const key = `agent_progress:conversation:${conversationId}`;
+  const key = agentProgressKey(workspaceId, conversationId);
   const raw = await redisService.getAllHashFields(key);
   const fields = Object.keys(raw).filter(field => !onlyAgentUserIds || onlyAgentUserIds.includes(field));
   if (fields.length === 0) return;
@@ -35,7 +36,7 @@ export async function clearConversationAgentProgress(
     // repopulate the hash (which would cause a ghost spinner on the next rehydrate).
     const storedSessionId = typeof stored.sessionId === 'string' ? stored.sessionId : null;
     if (storedSessionId) {
-      await redisService.set(`agent_progress_done_session:${storedSessionId}`, new Date().toISOString(), 120);
+      await redisService.set(agentProgressDoneKey(workspaceId, storedSessionId), new Date().toISOString(), 120);
     }
     const payload = { ...stored, conversationId, channelId, agentUserId, status: 'done', timestamp: new Date().toISOString() };
     await redisService.broadcastMessageToSession(channelId, {
@@ -53,9 +54,10 @@ export async function clearConversationAgentProgress(
 
 /** The runs currently showing a "working" pill on a conversation, one per agent. */
 export async function listConversationAgentProgress(
+  workspaceId: string,
   conversationId: string,
 ): Promise<Array<{ agentUserId: string; agentSlug: string | null; sessionId: string | null }>> {
-  const raw = await redisService.getAllHashFields(`agent_progress:conversation:${conversationId}`);
+  const raw = await redisService.getAllHashFields(agentProgressKey(workspaceId, conversationId));
   return Object.entries(raw).map(([agentUserId, value]) => {
     let stored: Record<string, unknown> = {};
     try {
@@ -103,7 +105,7 @@ export function requestClawAgentCancel(params: {
  * Read-side of the ephemeral "agent is working" signal.
  *
  * xyne-claw-auth writes one hash field per running agent to
- * `agent_progress:conversation:<id>` (see chatController.publishAgentProgress). This
+ * `agent_progress:conversation:<workspaceId>:<id>` (see chatController.publishAgentProgress). This
  * module is the single reader of that hash, shared by the HTTP rehydrate
  * endpoint (old clients) and the socket snapshot (`agent_progress_sync`), so
  * the two can never disagree on what "running" means.
@@ -111,18 +113,20 @@ export function requestClawAgentCancel(params: {
 
 export type AgentProgressEntry = Record<string, unknown>;
 
-export const agentProgressKey = (conversationId: string): string =>
-  `agent_progress:conversation:${conversationId}`;
+// Both ids come from the app's request, so each key is also bound to the workspace of whoever is asking.
+export const agentProgressKey = (workspaceId: string, conversationId: string): string =>
+  `agent_progress:conversation:${workspaceId}:${conversationId}`;
 
-const doneSessionKey = (sessionId: string): string => `agent_progress_done_session:${sessionId}`;
+export const agentProgressDoneKey = (workspaceId: string, sessionId: string): string =>
+  `agent_progress_done_session:${workspaceId}:${sessionId}`;
 
 /**
  * Current in-flight entries for a conversation — latest state only, one per
  * running agent. Entries whose run already emitted `done` (tombstoned) and
  * malformed fields are dropped and proactively deleted from the hash.
  */
-export async function readAgentProgress(conversationId: string): Promise<AgentProgressEntry[]> {
-  const key = agentProgressKey(conversationId);
+export async function readAgentProgress(workspaceId: string, conversationId: string): Promise<AgentProgressEntry[]> {
+  const key = agentProgressKey(workspaceId, conversationId);
   const raw = await redisService.getAllHashFields(key);
 
   // Parse all entries first, separating malformed ones immediately.
@@ -142,7 +146,7 @@ export async function readAgentProgress(conversationId: string): Promise<AgentPr
   const tombstoneResults = await Promise.all(
     parsed.map(({ entry }) => {
       const sid = typeof entry.sessionId === 'string' ? entry.sessionId : null;
-      return sid ? redisService.get(doneSessionKey(sid)) : Promise.resolve(null);
+      return sid ? redisService.get(agentProgressDoneKey(workspaceId, sid)) : Promise.resolve(null);
     }),
   );
 

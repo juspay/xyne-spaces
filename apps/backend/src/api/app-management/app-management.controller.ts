@@ -34,6 +34,13 @@ async function isAclAdmin(userId: string): Promise<boolean> {
 
 // ─── App setup ──────────────────────────────────────────────────────────────
 
+/** An app row for an answer: the secret is only given by `signing-secret`. */
+function withoutSecret<T extends { signingSecret: unknown }>(app: T): Omit<T, 'signingSecret'> {
+  const copy: Partial<T> = { ...app };
+  delete copy.signingSecret;
+  return copy as Omit<T, 'signingSecret'>;
+}
+
 /** POST /app-management/create */
 export const createApp = controller(api.appManagement.create, { checks: xyneApps(AccessType.WRITE) }, async (input, reply) => {
   const user = requireUser(input.user);
@@ -61,7 +68,7 @@ export const createApp = controller(api.appManagement.create, { checks: xyneApps
       .addJob({ schema: appSchema, jobType: 'feed', docId: app.id })
       .catch((err) => logger.error(`Failed to queue Vespa feed for app ${app.id}:`, err));
     reply.status(201);
-    return app;
+    return withoutSecret(app);
   } catch (error) {
     if (error instanceof ContractError) throw error;
     logger.error('Error creating external app:', error);
@@ -121,7 +128,7 @@ export const promoteApp = controller(api.appManagement.promote, { checks: xyneAp
       throw new ContractError(403, { error: 'You can only promote apps owned by your organization', code: 'FORBIDDEN' });
     }
     // A plain update: the Apps ACL lets an XYNE-APPS admin write any app of their org.
-    return await repositories.apps.update(appId, { scope: 'GLOBAL' });
+    return withoutSecret(await repositories.apps.update(appId, { scope: 'GLOBAL' }));
   } catch (error) {
     throw internal(error, 'Error promoting app:');
   }

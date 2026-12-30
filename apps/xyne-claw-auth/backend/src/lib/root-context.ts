@@ -1,6 +1,6 @@
 /**
  * Pod-wide listeners (the Redis pub/sub subscribers in panel-signals, live-conversation-bus,
- * device-push, run-stream and agent-chat) must not run as whoever happened to create them. A
+ * run-stream and agent-chat) must not run as whoever happened to create them. A
  * socket runs its callbacks in the async context it was created in, so a subscriber opened lazily
  * inside a request would answer every later message as that request's principal, grants and all.
  *
