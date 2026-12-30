@@ -22,6 +22,7 @@ import {
   removedFileTexts,
   clawOrg,
   forgetClawOrg,
+  sha256Hex,
   aimAtRow,
   withSealedTexts,
   type NewTextRow,
@@ -173,6 +174,15 @@ export function onAdminPasskey(notice: typeof passkeyNotice): () => void {
   return () => { if (passkeyNotice === notice) passkeyNotice = () => () => {}; };
 }
 
+/** Why the passkey didn't approve an admin's change, in words; the reason is the code. */
+function notApproved(err: unknown): ApiError {
+  const reason = err instanceof HttpError ? err.reason : "";
+  return new ApiError(403, ADMIN_ACTION_FAILURES[reason] ?? "Your passkey couldn't be used. Try again.", reason);
+}
+
+/** An admin's prompt is open: a second click must not open another. */
+let passkeyAsked = false;
+
 /**
  * An admin's change. claw-auth checks it first and says when it needs the passkey; then the admin
  * approves exactly `change`, as this page knows it, and it is sent again. Call from a click.
@@ -184,17 +194,20 @@ async function adminRequest<T>(userId: string, change: AdminAction, url: string,
   } catch (err) {
     if (!(err instanceof ApiError && err.code === "admin-passkey-required")) throw err;
   }
+  if (passkeyAsked) throw new ApiError(409, "Finish the passkey prompt that is open first.");
+  passkeyAsked = true;
   const done = passkeyNotice(change.words);
   let approval: string;
   try {
     const account = currentPasskeyAccount(userId);
+    forgetClawOrg(); // a workspace switch changes it
     approval = change.role === "agent-admin"
       ? await devices.agentAdminPasskey(account, (await clawOrg(`${AUTH_API_URL}/api/v1`)) ?? "", change.action, change.target)
       : await devices.adminPasskey(account, change.action, change.target);
   } catch (err) {
-    const reason = err instanceof HttpError ? err.reason : "";
-    throw new ApiError(403, ADMIN_ACTION_FAILURES[reason] ?? "Your passkey couldn't be used. Try again.", reason);
+    throw notApproved(err);
   } finally {
+    passkeyAsked = false;
     done();
   }
   return request<T>(url, { ...init, headers: { ...headers, "x-claw-admin-passkey": approval } });
@@ -302,9 +315,12 @@ export async function createServer(
   },
   userId: string,
 ): Promise<CreateServerResult> {
-  const data = await request<{ success: boolean; data: unknown }>(
+  // Saving over another person's connector is an admin's change.
+  const data = await adminRequest<{ success: boolean; data: unknown }>(
+    userId,
+    { role: "org-admin", action: "mcp-connector-edit", target: payload.type, words: `change the connector ${payload.name}` },
     `${AUTH_API_URL}/api/v1/servers`,
-    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify(payload) },
+    { method: "POST", body: JSON.stringify(payload) },
   );
   return { kind: "saved", server: data.data as McpServer };
 }
@@ -728,10 +744,13 @@ export async function createAgent(
   return openStoredTexts(data.data);
 }
 
+/** An agent admin deleting another person's agent approves it with their passkey; its owner isn't asked. */
 export async function deleteAgent(slug: string, userId: string): Promise<void> {
-  await request<{ success: boolean }>(
+  await adminRequest(
+    userId,
+    { role: "agent-admin", action: "agent-delete", target: slug, words: `delete the agent ${slug}` },
     `${AUTH_API_URL}/api/v1/agents/${slug}`,
-    { method: "DELETE", headers: { "x-user-id": userId } },
+    { method: "DELETE" },
   );
 }
 
@@ -1046,11 +1065,12 @@ type AgentRef = { id: string; slug: string };
 /** Promote this agent's credential to an org-level shared credential and bind
  *  the given agents to it (re-call with more agentIds to extend). */
 export async function shareAgentProviderCredential(
+  userId: string,
   agent: AgentRef,
   provider: string,
   payload: { name?: string; agentIds: string[] },
 ): Promise<{ sharedCredentialId: string; results: Array<{ agentId: string; slug?: string; ok: boolean; error?: string }> }> {
-  return approvedShare(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/${encodeURIComponent(provider)}/share`, {}, credentialPlace.agentKey(agent.id, provider), payload);
+  return approvedShare(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/${encodeURIComponent(provider)}/share`, userId, { role: "org-admin", name: `${agent.slug} ${provider}` }, credentialPlace.agentKey(agent.id, provider), payload);
 }
 
 export async function listAgentProviderCredentials(
@@ -1861,7 +1881,7 @@ export async function addOrgMember(
  * admin there. Done before claw-auth's own role change, which follows it.
  */
 export async function setOrgAdmin(userId: string, orgId: string, targetUserId: string, admin: boolean): Promise<void> {
-  await devices.changeOrgAdmin(currentPasskeyAccount(userId), orgId, admin ? "add" : "remove", targetUserId);
+  await devices.changeOrgAdmin(currentPasskeyAccount(userId), orgId, admin ? "add" : "remove", targetUserId).catch((err: unknown) => { throw notApproved(err); });
 }
 
 /**
@@ -3186,10 +3206,18 @@ async function connectProof(key: string, userId = ""): Promise<{ flow: string; d
 
 /**
  * A two-step share of the key at `from`: the first call makes the shared row, the second copies the
- * key there on the person's passkey. A key shared before only gets more agents, in the first call.
+ * key there on the person's passkey. A key shared before only gets more agents, in the first call,
+ * which asks an admin's passkey when some are other people's.
  */
-async function approvedShare<T extends object>(url: string, headers: Record<string, string>, from: CredentialPlace, payload: object, userId = ""): Promise<T> {
-  const { data: step } = await request<{ success: boolean; data: T | ShareStep }>(url, { method: "POST", headers, body: JSON.stringify(payload) });
+async function approvedShare<T extends object>(url: string, userId: string, key: { role: AdminAction["role"]; name: string }, from: CredentialPlace, payload: { name?: string; agentIds: string[] }): Promise<T> {
+  const headers = { "x-user-id": userId };
+  const change: AdminAction = {
+    role: key.role,
+    action: "shared-key-share",
+    target: `${key.name} ${await sha256Hex(payload.agentIds.join(" "))}`,
+    words: `share this key with ${payload.agentIds.length === 1 ? "the agent" : `the ${payload.agentIds.length} agents`} you chose`,
+  };
+  const { data: step } = await adminRequest<{ success: boolean; data: T | ShareStep }>(userId, change, url, { method: "POST", body: JSON.stringify(payload) });
   if (!("needsApproval" in step)) return step;
   const approval = await devices.approveShare(currentPasskeyAccount(userId), from, step).catch(passkeyInWords);
   const second = await request<{ success: boolean; data: T }>(url, { method: "POST", headers, body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) });
@@ -4076,8 +4104,11 @@ export async function updateSkill(slug: string, payload: { name?: string; descri
   return data.data;
 }
 
-export async function deleteSkill(slug: string): Promise<void> {
-  await request<{ success: boolean }>(
+/** Another person's asks an agent admin for their passkey, as deleteAgent. */
+export async function deleteSkill(slug: string, userId: string): Promise<void> {
+  await adminRequest(
+    userId,
+    { role: "agent-admin", action: "skill-delete", target: slug, words: `delete the skill ${slug}` },
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}`,
     { method: "DELETE" },
   );
@@ -4199,7 +4230,7 @@ export async function shareMyProviderCredential(
   provider: string,
   payload: { name?: string; agentIds: string[] },
 ): Promise<{ sharedCredentialId: string; results: Array<{ agentId: string; ok: boolean; error?: string }> }> {
-  return approvedShare(`${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/share`, { "x-user-id": userId }, credentialPlace.userKey(provider), payload, userId);
+  return approvedShare(`${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/share`, userId, { role: "agent-admin", name: `own ${provider}` }, credentialPlace.userKey(provider), payload);
 }
 
 export async function listLitellmModelsForUser(userId: string): Promise<Array<{ id: string; name: string }>> {

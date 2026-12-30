@@ -278,6 +278,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   if (existing.custom.ownerUserId !== requesterId && !(await isOrgAdmin(requesterId, orgId))) {
     throw forbidden("Only the connector's author or an org admin can edit it");
   }
+  if (existing.custom.ownerUserId !== requesterId) await requireAdminPasskey(req, "mcp-connector-edit", existing.type);
   await takeBackAddress(orgId, existing.type);
   const server = await prisma.mcpServer.update({
     where: { id: existing.id },

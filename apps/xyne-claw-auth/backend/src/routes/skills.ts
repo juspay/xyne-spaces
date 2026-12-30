@@ -340,6 +340,8 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }
     }
 
     const requesterId = getRequesterId(req);
+    // An agent admin deleting another person's skill.
+    if (!isSelf(principalOf(req), existing.ownerUserId)) await requireAdminPasskey(req, "skill-delete", existing.slug, "agent-admin");
 
     // Rows keep no FK to the skill, so close its share request or it lingers in the admin queue.
     const closed = await agentRequestRepository.closePendingSkill(existing.id, "Skill deleted");
@@ -354,6 +356,10 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }
     }
     res.json({ success: true });
   } catch (err: unknown) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ success: false, error: err.message });
+      return;
+    }
     if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {
       res.status(404).json({ success: false, error: "Skill not found" });
       return;

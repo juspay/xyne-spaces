@@ -411,7 +411,8 @@ export interface McpDefinitionPatch {
 /**
  * Submit a definition change. The connector is identified by `type`, matching
  * the server's own upsert-by-type behaviour. The definition is sent whole:
- * what `patch` doesn't change goes back as it is.
+ * what `patch` doesn't change goes back as it is. An admin changing another person's connector
+ * approves it with their passkey.
  */
 export function updateMcpDefinition(
   userId: string,
@@ -419,25 +420,34 @@ export function updateMcpDefinition(
   patch: McpDefinitionPatch,
 ): Promise<McpServer> {
   const url = patch.url !== undefined && patch.url !== server.url ? patch.url : undefined;
-  return clawApiRequest<McpServer>('/servers', {
-    method: 'POST',
-    body: JSON.stringify({
-      type: server.type,
-      transport: server.transport,
-      name: patch.name,
-      ...(patch.description !== undefined ? { description: patch.description } : {}),
-      url: url ?? server.url,
-      ...(server.httpConfigTemplate
-        ? {
-            httpConfigTemplate: {
-              ...server.httpConfigTemplate,
-              ...(url !== undefined ? { url } : {}),
-            },
-          }
-        : {}),
-    }),
+  return clawAdminRequest<McpServer>(
     userId,
-  });
+    {
+      role: 'org-admin',
+      action: 'mcp-connector-edit',
+      target: server.type,
+      words: `change the connector ${server.name}`,
+    },
+    '/servers',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        type: server.type,
+        transport: server.transport,
+        name: patch.name,
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+        url: url ?? server.url,
+        ...(server.httpConfigTemplate
+          ? {
+              httpConfigTemplate: {
+                ...server.httpConfigTemplate,
+                ...(url !== undefined ? { url } : {}),
+              },
+            }
+          : {}),
+      }),
+    },
+  );
 }
 
 export interface McpConnectorDraft {

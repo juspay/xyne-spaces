@@ -187,7 +187,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await deleteSkill(deleteTarget.slug);
+      await deleteSkill(deleteTarget.slug, userId);
       setDeleteTarget(null);
       setSelectedSlug(null);
       showSnackbar({
@@ -195,10 +195,10 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
         title: `${deleteTarget.name || deleteTarget.slug} deleted`,
       });
       reload();
-    } catch {
+    } catch (err) {
       showSnackbar({
         variant: "error",
-        title: "Failed to delete skill",
+        title: err instanceof Error ? err.message : "Failed to delete skill",
       });
     }
   };

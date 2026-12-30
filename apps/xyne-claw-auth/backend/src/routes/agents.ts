@@ -34,6 +34,7 @@ import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { sharesWithOthers, shareTarget } from "../lib/shared-key-share.js";
 import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../lib/new-agent-tool-defaults.js";
 import { grantRequests } from "../lib/agent-grants.js";
 import { CONFIG } from "../config.js";
@@ -630,14 +631,13 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
 }));
 
 router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
-  const { id: sealedRowId, slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
+  const { id: sealedRowId, slug, name, description, systemPrompt, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
     /** A sealed prompt's row id (texts/intake with create): the agent is made with it. */
     id?: unknown;
     slug?: string;
     name?: string;
     description?: string;
     systemPrompt?: unknown; // TextInput
-    scope?: string;
     ownerUserId?: string;
     color?: string;
     modelId?: string;
@@ -672,10 +672,8 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     throw badRequest(configCheck.error);
   }
 
-  // Determine scope: only admins can create global agents
   const requesterId = getRequesterId(req);
   const admin = requesterId ? await isRequestAgentAdmin(req) : false;
-  const effectiveScope = scope === "global" && admin ? "global" : "personal";
 
   // The auth boundary retains both representations of the caller, so accept
   // either the canonical Claw id or the verified Spaces id from the session.
@@ -691,8 +689,8 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     if (matchesAuthenticatedUserId(req, ownerUserId)) return requesterId ?? ownerUserId;
     return ownerUserId; // admin setting a different owner
   })();
-  if (effectiveScope === "personal" && !effectiveOwner) {
-    throw badRequest("ownerUserId or x-user-id header required for personal agents");
+  if (!effectiveOwner) {
+    throw badRequest("ownerUserId or x-user-id header required");
   }
 
   // Normalize the KB scoping mode. Anything other than "USER" → "COLLECTIONS"
@@ -702,7 +700,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
 
   const createOrgId = getOrgId(req);
   if (!createOrgId) {
-    log.warn(`[agents/create] orgId is required requesterId=${requesterId ?? "none"} ownerUserId=${ownerUserId ?? "none"} slug=${slug.trim()} scope=${scope ?? "none"}`);
+    log.warn(`[agents/create] orgId is required requesterId=${requesterId ?? "none"} ownerUserId=${ownerUserId ?? "none"} slug=${slug.trim()}`);
     throw badRequest("orgId is required");
   }
 
@@ -725,7 +723,8 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     description: description?.trim() ?? "",
     // Filled with the marker once the data plane holds the text (below).
     systemPrompt: "",
-    scope: effectiveScope,
+    // Every agent starts personal; an agent admin promotes it (POST /:slug/promote).
+    scope: "personal",
     color: color ?? "#6366f1",
     modelId: modelId ?? "",
     config: (normalizedConfig ?? {}) as Prisma.InputJsonValue,
@@ -1796,6 +1795,8 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: edit } }), requir
       return;
     }
 
+    // An agent admin deleting another person's agent.
+    if (!isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "agent-delete", agent.slug, "agent-admin");
     await agentRepository.delete(req.params.slug, agent.orgId);
 
     // An index that still answers for a deleted agent is worse than one missing
@@ -1813,6 +1814,7 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: edit } }), requir
 
     res.json({ success: true });
   } catch (err: unknown) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {
       logAgentScopedMiss(req, "agents/delete", req.params.slug);
       res.status(404).json({ success: false, error: "Agent not found" });
@@ -1894,6 +1896,9 @@ router.get("/requests/pending", guard({ who: ["user"], check: agentAdmin }), asy
       return {
         ...r,
         ...(scope.allOrgs ? withOrgLabel({ orgId: r.orgId }, orgNames) : {}),
+        // As they are called now: approving names them (a handle can change after the request).
+        agentSlug: agent?.slug ?? r.agentSlug,
+        skillSlug: skill?.slug ?? r.skillSlug,
         agentName: agent?.name ?? r.agentSlug,
         skillName: skill?.name,
         requesterName: requester?.name,
@@ -4057,7 +4062,11 @@ router.post(
       }
 
       let sharedId = raw.sharedCredentialId;
-      if (!sharedId) {
+      if (sharedId) {
+        // Shared before, so nothing is copied; an admin adding others' agents confirms which.
+        const others = admin && (await sharesWithOthers(principalOf(req), agent.orgId, targetAgentIds));
+        if (others) await requireAdminPasskey(req, "shared-key-share", shareTarget(`${agent.slug} ${provider}`, targetAgentIds));
+      } else {
         if (!raw.encryptedKey) {
           res.status(400).json({ success: false, error: `Agent's ${provider} credential has no key material — reconnect it first` });
           return;

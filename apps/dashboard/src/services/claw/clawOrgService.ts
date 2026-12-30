@@ -1,5 +1,5 @@
 import { changeClawOrgAdmin, clawAdminRequest } from './clawDevice';
-import { clawApiRequest, clawRequest } from './clawRequest';
+import { clawApiRequest, clawErrorText, clawRequest, isPasskeyCancelled } from './clawRequest';
 import type {
   AddableOrgRole,
   ConnectedSurface,
@@ -71,7 +71,10 @@ export const addClawOrganizationMember = async (
   );
 };
 
-/** Becoming or stopping being an admin changes the org's list of admins first, as adding one does. */
+/**
+ * Becoming or stopping being an admin changes the org's list of admins first, as adding one does.
+ * A member becomes an owner in two steps, an admin first: each is approved on its own.
+ */
 export const updateClawOrganizationMemberRole = async (
   orgId: string,
   member: OrgMemberRow,
@@ -84,17 +87,30 @@ export const updateClawOrganizationMemberRole = async (
     await clawApiRequest<unknown>(`${path}?check=1`, { ...init, userId });
     await changeClawOrgAdmin(orgId, isAdminRole(role) ? 'add' : 'remove', member.userId);
   }
-  await clawAdminRequest(
+  const name = member.name || member.email;
+  const change = {
+    role: 'org-admin',
+    action: 'org-member-role',
+    target: `${member.userId} ${role}`,
+    words: `change ${name}’s role to ${role.toLowerCase()}`,
+  } as const;
+  if (role !== 'OWNER' || member.role !== 'MEMBER') {
+    await clawAdminRequest(userId, change, path, init);
+    return;
+  }
+  await clawApiRequest<unknown>(path, {
+    method: 'PATCH',
+    body: JSON.stringify({ role: 'ADMIN' }),
     userId,
-    {
-      role: 'org-admin',
-      action: 'org-member-role',
-      target: `${member.userId} ${role}`,
-      words: `change ${member.name || member.email}’s role to ${role.toLowerCase()}`,
-    },
-    path,
-    init,
-  );
+  });
+  try {
+    await clawAdminRequest(userId, change, path, init);
+  } catch (err) {
+    const why = isPasskeyCancelled(err)
+      ? 'Choose Owner again to finish.'
+      : clawErrorText(err, 'Try again.');
+    throw new Error(`${name} is now an admin, but not an owner yet. ${why}`);
+  }
 };
 
 export const removeClawOrganizationMember = async (

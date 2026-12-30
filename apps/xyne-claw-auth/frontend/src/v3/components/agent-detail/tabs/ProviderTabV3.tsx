@@ -402,7 +402,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
     setShareBusy(true);
     setShareErr(null);
     try {
-      const { results } = await shareAgentProviderCredential(agent, shareProvider, {
+      const { results } = await shareAgentProviderCredential(userId, agent, shareProvider, {
         name: shareName.trim() || undefined,
         agentIds: [...shareSelected],
       });

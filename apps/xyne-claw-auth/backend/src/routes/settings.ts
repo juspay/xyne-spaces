@@ -28,6 +28,8 @@ import {
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { guard } from "../acl/guard.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { sharesWithOthers, shareTarget } from "../lib/shared-key-share.js";
 import { isSelf, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import { createLogger } from "../logger.js";
@@ -244,7 +246,11 @@ router.post("/provider-credentials/:provider/share", guard({ who: ["user"], chec
   }
 
   let sharedId = raw.sharedCredentialId;
-  if (!sharedId) {
+  if (sharedId) {
+    // Shared before, so nothing is copied; an agent admin adding others' agents confirms which.
+    const others = admin && (await sharesWithOthers(principalOf(req), user.orgId, targetAgentIds));
+    if (others) await requireAdminPasskey(req, "shared-key-share", shareTarget(`own ${provider}`, targetAgentIds), "agent-admin");
+  } else {
     if (!raw.encryptedKey) {
       throw badRequest(`Your ${provider} credential has no key material — reconnect it first`);
     }

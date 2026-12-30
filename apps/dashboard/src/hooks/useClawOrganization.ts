@@ -174,7 +174,8 @@ export const useUpdateClawOrganizationMemberRole = (
   return useMutation({
     mutationFn: ({ member, role }) =>
       updateClawOrganizationMemberRole(orgId, member, role, user!.id),
-    onSuccess: invalidate,
+    // Also when it stops half way: the member may be an admin already.
+    onSettled: invalidate,
   });
 };
 

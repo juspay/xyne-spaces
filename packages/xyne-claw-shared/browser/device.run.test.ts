@@ -392,6 +392,16 @@ describe("deviceClient: what needs a passkey", () => {
     expect(signed).toHaveLength(1);
   });
 
+  it("an agent admin's action, for the org it is in", async () => {
+    const header = await client().agentAdminPasskey(user, "org-1", "agent-promote", "helper");
+    expect(sent("challenge")).toEqual([{ purpose: "agent-admin", action: "agent-promote", target: "helper" }]);
+    // The same lines as the data plane's bound_challenge: the purpose, the org, the action, the target, the nonce.
+    const text = "claw-webauthn/v1\nagent-admin\norg-1\nagent-promote\nhelper\nn";
+    expect(signed).toEqual([Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toString("base64url")]);
+    expect(JSON.parse(Buffer.from(header, "base64url").toString())).toMatchObject({ challenge: signed[0], assertion: { id: "b2xk" } });
+    await expect(client().agentAdminPasskey(user, "org-2", "agent-promote", "helper")).rejects.toMatchObject({ reason: "challenge-not-bound" });
+  });
+
   it("each revoke names the one thing it ends", async () => {
     const cases = [
       [{ deviceId: "dev_1" }, "device:dev_1"],

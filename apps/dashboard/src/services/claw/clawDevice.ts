@@ -19,6 +19,7 @@ import {
   textActivateSignature,
   textDeleteSignature,
   clawOrg,
+  ADMIN_ACTION_FAILURES,
   forgetClawOrg,
   textSignature,
   type NewTextRow,
@@ -603,21 +604,33 @@ export async function setClawConnectionDelegation(
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
 export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
 
+/** Why the passkey didn't approve an admin's change: a reason clawErrorText puts in words, or words. */
+const notApprovedByPasskey = (err: unknown): unknown => {
+  if (!(err instanceof HttpError)) return err;
+  return ADMIN_ACTION_FAILURES[err.reason]
+    ? new ClawApiError(403, err.reason)
+    : new Error("Your passkey couldn't be used. Try again.");
+};
+
 /**
  * An admin's change. claw-auth checks it first and says when it needs the passkey; then the admin
  * approves exactly `change`, as this page knows it, and it is sent again. Call from a click.
+ * `init` as a function is made for each send: a device signature in it is short-lived.
  */
-export async function clawAdminRequest(
+export async function clawAdminRequest<T = unknown>(
   userId: string,
   change: AdminAction,
   path: string,
-  init: RequestInit,
-): Promise<void> {
-  const send = (headers: Record<string, string> = {}) =>
-    clawApiRequest<unknown>(path, { ...init, userId, headers });
+  init: RequestInit | (() => Promise<RequestInit>),
+): Promise<T> {
+  const send = async (headers: Record<string, string> = {}): Promise<T> =>
+    clawApiRequest<T>(path, {
+      ...(typeof init === 'function' ? await init() : init),
+      userId,
+      headers,
+    });
   try {
-    await send();
-    return;
+    return await send();
   } catch (err) {
     if (!(err instanceof ClawApiError && err.message === 'admin-passkey-required')) throw err;
   }
@@ -625,6 +638,8 @@ export async function clawAdminRequest(
   let approval: string;
   try {
     const user = passkeyUser(signedInPasskeyUser());
+    // Asked for afresh: a workspace switch changes it.
+    forgetClawOrg();
     approval =
       change.role === 'agent-admin'
         ? await devices.agentAdminPasskey(
@@ -635,12 +650,12 @@ export async function clawAdminRequest(
           )
         : await devices.adminPasskey(user, change.action, change.target);
   } catch (err) {
-    throw err instanceof HttpError ? new ClawApiError(403, err.reason) : err;
+    throw notApprovedByPasskey(err);
   } finally {
     toast.dismiss(notice);
   }
   // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
-  await send({ 'x-claw-admin-passkey': approval });
+  return send({ 'x-claw-admin-passkey': approval });
 }
 
 /** Put `targetUserId` on the org's list of admins, or take them off it, with the admin's passkey. */
@@ -652,7 +667,7 @@ export async function changeClawOrgAdmin(
   try {
     await devices.changeOrgAdmin(passkeyUser(signedInPasskeyUser()), orgId, change, targetUserId);
   } catch (err) {
-    throw err instanceof HttpError ? new ClawApiError(403, err.reason) : err;
+    throw notApprovedByPasskey(err);
   }
 }
 
