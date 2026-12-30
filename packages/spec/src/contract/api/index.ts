@@ -388,7 +388,7 @@ export const auth = defineAuth(api, {
   csat: {
     form: 'public',
     record: 'public',
-    recordExternal: 'public',
+    // recordExternal: 'public', DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace. Re-enable with its contract.
   },
   drive: {
     googleCallback: 'public',

@@ -7,6 +7,7 @@ import type {
   ObjectInfo,
   ObjectKeyOptions,
   ObjectRead,
+  ReadBufferOptions,
   ReadStreamOptions,
   StorageService,
   UploadOptions,
@@ -14,6 +15,7 @@ import type {
   UploadToPathOptions,
   UploadV2Options,
 } from '@xyne/storage';
+import { assertBufferable } from '@xyne/storage';
 import { createWriteStream } from 'fs';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -158,16 +160,22 @@ export class SafeStorageService implements StorageService {
    * The object's bytes for the encryption service to open (`extractFile`): a container as stored,
    * which only that service can read; anything else as `getFileBuffer` reads it.
    */
-  async getStoredBuffer(path: string): Promise<Buffer> {
+  async getStoredBuffer(path: string, options?: Pick<ReadBufferOptions, 'maxBytes'>): Promise<Buffer> {
     const stored = await this.storedAs(path);
-    if (stored.kind === 'container') return this.inner.getFileBuffer(path);
-    return this.inner.getFileBuffer(path, undefined, csekKey(stored));
+    const maxBytes = options?.maxBytes;
+    if (stored.kind === 'container') return this.inner.getFileBuffer(path, undefined, { maxBytes });
+    return this.inner.getFileBuffer(path, undefined, { ...csekKey(stored), maxBytes });
   }
 
-  async getFileBuffer(path: string, maxRetries?: number): Promise<Buffer> {
+  async getFileBuffer(path: string, maxRetries?: number, options?: Pick<ReadBufferOptions, 'maxBytes'>): Promise<Buffer> {
     const stored = await this.storedAs(path);
-    if (stored.kind === 'container') return collect(await this.openContainer(path));
-    return this.inner.getFileBuffer(path, maxRetries, csekKey(stored));
+    const maxBytes = options?.maxBytes;
+    if (stored.kind === 'container') {
+      // The stored size (a little over the file's own): refused before the container is opened.
+      assertBufferable(path, (await this.inner.headObject(path))?.size, { maxBytes });
+      return collect(await this.openContainer(path));
+    }
+    return this.inner.getFileBuffer(path, maxRetries, { ...csekKey(stored), maxBytes });
   }
 
   async downloadFile(remotePath: string, localPath: string): Promise<void> {

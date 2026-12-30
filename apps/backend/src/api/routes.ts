@@ -1482,7 +1482,7 @@ export const routes = implement(api, {
     issueWebhook,
   },
   csat: {
-    recordExternal: csatController.recordExternal,
+    // recordExternal: csatController.recordExternal, DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace. Re-enable with its contract.
     form: csatController.showForm,
     record: csatController.record,
   },
