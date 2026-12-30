@@ -405,6 +405,7 @@ describe("a card with another time for a scheduled job", async () => {
     m.enqueue.mockRejectedValueOnce(new Error("redis"));
     const data = card();
     expect(await approve(data)).toMatchObject({ type: "error" });
+    expect((await click("user-a", data, "reschedule-decline")).body).toMatchObject({ type: "error", message: expect.stringContaining("already has the new time") });
     expect((await approve(data)).finalMessage).toContain("new time");
     expect(m.enqueue).toHaveBeenCalledTimes(2);
   });

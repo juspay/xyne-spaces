@@ -25,8 +25,10 @@ export const timeOf = (job: JobTime): string => (job.type === "cron" ? job.cronE
 export function timeInWords(type: string, time: string): string {
   if (type !== "cron") return time ? ist(new Date(time)) : "not set";
   try {
-    // cronstrue and the scheduler read `1/2` (a start and a step) differently: no words for it.
-    if (/(^|[\s,])\d+\//.test(time)) return `\`${time}\` (IST)`;
+    // No words where cronstrue's differ from the scheduler: a start with a step (`1/2`), and a date
+    // together with a weekday, which runs on either.
+    const [date, , weekday] = time.split(/\s+/).slice(-3);
+    if (/(^|[\s,])\d+\//.test(time) || (date !== "*" && weekday !== "*")) return `\`${time}\` (IST)`;
     return `${cronstrue.toString(time)}, IST (\`${time}\`)`;
   } catch {
     return `\`${time}\` (IST)`;

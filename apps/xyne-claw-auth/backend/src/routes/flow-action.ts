@@ -83,7 +83,7 @@ import { revealForRun } from "../lib/reveal-answer.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
 import * as job from "../acl/policies/scheduled-job.js";
-import { moveJob } from "../lib/scheduled-job-time.js";
+import { moveJob, timeOf } from "../lib/scheduled-job-time.js";
 import { currentPrincipal, enterAs, isSelf, personInOrg, principalOf, type PersonPrincipal } from "../acl/principal.js";
 import { cardSealed, hasCardSignature } from "../lib/card-signing.js";
 import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
@@ -1573,6 +1573,12 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         void replaceFlowCardWithText(messageId, cardAgentSlug, `**${finalMessage}**`, conversationId, undefined, cardSpacesAppId);
       };
       if (actionId === "reschedule-decline") {
+        // Approved before, though this card is still up (the queue failed, or Spaces didn't replace it).
+        const now = await prisma.scheduledJob.findUnique({ where: { id: scheduledJobId! } });
+        if (now && timeOf(now) === to) {
+          res.json({ type: "error", message: "This job already has the new time. Approve again to make sure it's started, or change it in the agent's schedules." } satisfies AppActionResponse);
+          return;
+        }
         finish("Declined. The job keeps its time.");
         return;
       }
