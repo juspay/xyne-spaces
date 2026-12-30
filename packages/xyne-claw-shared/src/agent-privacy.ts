@@ -66,15 +66,12 @@ export function isAgentInvocableBy(
  * Normalize a privacy block submitted from the agent-settings UI into the
  * canonical stored shape (or undefined to clear it → back to "everyone").
  * Dedupes the whitelist and drops non-string ids. "whitelist" with an empty
- * list is preserved intentionally (a deliberately locked agent).
+ * list is preserved intentionally (a deliberately locked agent), and a block
+ * that says something else stays nobody's, as parseAgentPrivacy reads it.
  */
 export function normalizeAgentPrivacy(input: unknown): AgentPrivacy | undefined {
-  if (!input || typeof input !== "object") return undefined;
-  const obj = input as { mode?: unknown; whitelist?: unknown };
-  if (obj.mode === "everyone") return { mode: "everyone", whitelist: [] };
-  if (obj.mode !== "whitelist") return undefined;
-  const whitelist = Array.isArray(obj.whitelist)
-    ? Array.from(new Set(obj.whitelist.filter((u): u is string => typeof u === "string" && u.length > 0)))
-    : [];
-  return { mode: "whitelist", whitelist };
+  if (input === undefined || input === null) return undefined;
+  if (typeof input === "object" && !Array.isArray(input) && Object.keys(input).length === 0) return undefined;
+  const { mode, whitelist } = parseAgentPrivacy({ privacy: input });
+  return { mode, whitelist: [...new Set(whitelist)] };
 }

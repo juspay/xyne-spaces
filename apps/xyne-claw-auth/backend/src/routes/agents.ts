@@ -943,9 +943,8 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     // OFF) a silent no-op, so disabled toggles snap back on. Any future
     // partial-PUT caller must spread the full existing config first.
 
-    // Canonicalize the invocation-privacy block so a malformed/junk value can
-    // never be stored (which could silently lock or unlock the agent). A junk
-    // `privacy` is dropped → default "everyone"; a valid one is deduped/cleaned.
+    // Canonicalize the invocation-privacy block: a valid one is deduped/cleaned, an
+    // absent or empty one is "everyone", and any other lets nobody in until it is set again.
     // See isAgentInvocableBy — enforced at every dispatch chokepoint.
     if (config && "privacy" in config) {
       const normalizedPrivacy = normalizeAgentPrivacy(config["privacy"]);
