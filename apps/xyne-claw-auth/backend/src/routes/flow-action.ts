@@ -1576,7 +1576,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         // Approved before, though this card is still up (the queue failed, or Spaces didn't replace it).
         const now = await prisma.scheduledJob.findUnique({ where: { id: scheduledJobId! } });
         if (now && timeOf(now) === to) {
-          res.json({ type: "error", message: "This job already has the new time. Approve again to make sure it's started, or change it in the agent's schedules." } satisfies AppActionResponse);
+          res.json({ type: "error", message: "This job already has the new time. You can change it back in the agent's schedules." } satisfies AppActionResponse);
           return;
         }
         finish("Declined. The job keeps its time.");

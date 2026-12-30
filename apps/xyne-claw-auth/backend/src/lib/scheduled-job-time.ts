@@ -28,7 +28,7 @@ export function timeInWords(type: string, time: string): string {
     // No words where cronstrue's differ from the scheduler: a start with a step (`1/2`), and a date
     // together with a weekday, which runs on either.
     const [date, , weekday] = time.split(/\s+/).slice(-3);
-    if (/(^|[\s,])\d+\//.test(time) || (date !== "*" && weekday !== "*")) return `\`${time}\` (IST)`;
+    if (/(^|[\s,])\w+\//.test(time) || (date !== "*" && weekday !== "*")) return `\`${time}\` (IST)`;
     return `${cronstrue.toString(time)}, IST (\`${time}\`)`;
   } catch {
     return `\`${time}\` (IST)`;
@@ -75,8 +75,8 @@ export async function moveJob(id: string, from: string, to: string): Promise<str
 
   const once = job.type !== "cron";
   const at = once ? new Date(to) : null;
-  if (at && at.getTime() - Date.now() < MIN_ONCE_DELAY_MS) return "The new time has already passed, so nothing was changed. Ask the agent for another time.";
-  if (once && job.status === "active" && job.nextRunAt && job.nextRunAt.getTime() <= Date.now()) return "This job has already started, so its time wasn't changed.";
+  if (at && at.getTime() - Date.now() < MIN_ONCE_DELAY_MS) return "The new time has passed or is only seconds away, so nothing was changed. Ask the agent for another time.";
+  if (once && job.status === "active" && job.nextRunAt && job.nextRunAt.getTime() <= Date.now()) return "This job's old time has come, so it wasn't changed.";
 
   const time = at ? { nextRunAt: at, delayMs: BigInt(at.getTime() - Date.now()) } : { cronExpression: to };
   const { count } = await prisma.scheduledJob.updateMany({
@@ -84,9 +84,9 @@ export async function moveJob(id: string, from: string, to: string): Promise<str
     data: time,
   });
   if (!count) {
-    // Another click of this card may have moved it just now.
+    // Another click of this card may have moved it just now: this one queues it too, or says it failed.
     const moved = await prisma.scheduledJob.findUnique({ where: { id } });
-    return moved && timeOf(moved) === to ? null : changed;
+    return moved && timeOf(moved) === to ? moveJob(id, from, to) : changed;
   }
   if (job.status === "active") await queueAtSavedTime({ ...job, ...time });
   return null;
