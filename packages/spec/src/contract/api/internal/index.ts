@@ -22,6 +22,8 @@ const clawRunResult = z.object({
   resultJson: z.record(z.string(), z.unknown()).optional(),
   error: unreadableString().optional(),
   toolsUsed: z.array(z.string()).optional(),
+  /** Files of the answer that were not sent. */
+  filesNotSent: z.number().optional(),
 });
 /** A Claw run callback's answer once the run's fate is recorded. */
 const callbackResponse = z.object({ success: z.literal(true), persisted: z.boolean() });
@@ -120,16 +122,20 @@ export const internal = route('/internal', {
   //   body,
   //   response: callbackResponse,
   // },
-  // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
-  // /** Claw's result for an automation's parked RUN_AGENT step: stored on the step, and the run resumed. */
-  // automationClawCallback: {
-  //   method: 'POST',
-  //   path: '/automations/claw-callback/:executionId/:stepName',
-  //   params: z.object({ executionId: z.string(), stepName: z.string() }),
-  //   query: z.object({ runId: z.string().optional() }),
-  //   body,
-  //   response: z.object({ success: z.literal(true) }),
-  // },
+  /**
+   * Claw's result for an automation's parked RUN_AGENT step: `resultJson` always, an answer that is
+   * plain text as `{ result: text }`.
+   */
+  automationClawCallback: {
+    method: 'POST',
+    path: '/automations/claw-callback/:executionId/:stepName',
+    params: z.object({ executionId: z.string(), stepName: z.string() }),
+    query: z.object({ runId: z.string().optional(), workspaceId: z.string().optional() }),
+    body: clawRunResult,
+    // Nothing is derived from the texts.
+    sourceToDerived: { result: {}, error: {} },
+    response: z.object({ success: z.literal(true) }),
+  },
   /**
    * Claw's completion callback for a workflow's parked RUN_AGENT step. `nodePath` and `attempt`
    * (required, checked by the controller) say which gate it answers and whether that gate is

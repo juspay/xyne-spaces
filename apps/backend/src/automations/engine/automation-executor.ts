@@ -1,4 +1,6 @@
 import { finishUnreadableConfig, withUnreadableEmailText } from './unreadable-template';
+import { assertAgentTextAllowed } from './agent-text';
+import { resolveAutomationPath } from './variable-resolver';
 import type { z } from 'zod';
 import { type Workflow } from '@prisma/client';
 import { repositories } from '@/database/repositories';
@@ -766,6 +768,7 @@ export class AutomationExecutor {
 
     // UnreadableString trigger text (an email's subject / body) only for the fields that can send it.
     const unreadableTextFields = (stepImpl as { unreadableTextFields?: readonly string[] }).unreadableTextFields ?? [];
+    assertAgentTextAllowed(step.config as Record<string, unknown>, path => resolveAutomationPath(context, path), unreadableTextFields);
     const { config: settledConfig, unreadable } = await finishUnreadableConfig(
       this.resolver.resolve(
         step.config,

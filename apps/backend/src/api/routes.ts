@@ -352,6 +352,7 @@ import {
   installAppHandler,
   internalClawCanvasKey,
   internalConversationAccess,
+  internalAutomationClawCallback,
   internalWorkflowClawCallback,
   internalBrainBuildEnded,
   internalBrainRetryGivenUp,
@@ -2242,7 +2243,7 @@ export const routes = implement(api, {
     // autodraftCallback: internalAutodraftCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
     // deskReportCallback: internalDeskReportCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
     // deskCanvasCallback: internalDeskCanvasCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
-    // automationClawCallback: internalAutomationClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    automationClawCallback: internalAutomationClawCallback,
     workflowClawCallback: internalWorkflowClawCallback,
     // callAiClawCallback: internalCallAiClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
     brainBuildEnded: internalBrainBuildEnded,

@@ -6,11 +6,13 @@ import { getEncryptionProvider } from '@/services/encryption';
 // import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService'; (disabled callback)
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback, waitingWorkflowRun } from '@/workflowsV2/agents/callback';
+import { waitingAutomationRun } from '@/automations/routes/claw-callback.handler';
 import { clawService, clawSignedBody } from './clawService';
 import {
   checkConversationAccessForNamedUser,
-  // The disabled callbacks' (fa30d7-10): handleAutoDraftClawCallbackInChannelWorkspace, handleAutomationClawCallbackInExecutionWorkspace,
+  // The disabled callbacks' (fa30d7-10): handleAutoDraftClawCallbackInChannelWorkspace,
   // handleDeskCanvasClawCallbackInCanvasWorkspace, handleDeskReportClawCallbackInChannelWorkspace, storeTwinReplyDraftInOwnerWorkspace.
+  handleAutomationClawCallbackInExecutionWorkspace,
   readClawUserProfileForNamedUser,
 } from '@/bypassAcl/apiRouteServices';
 import { endBuildRunInWorkspace, retryGivenUpInWorkspace } from '@/bypassAcl/brainServices';
@@ -89,11 +91,13 @@ export const internalConversationAccess = controller(api.internal.conversationAc
 //   handleDeskCanvasClawCallbackInCanvasWorkspace({ ...params, runId: query.runId }, body),
 // );
 
-// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
-// /** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */
-// export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, query, body }) =>
-//   handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId }, body),
-// );
+/** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */
+export const internalAutomationClawCallback = controller(
+  api.internal.automationClawCallback,
+  { checks: { run: waitingAutomationRun } },
+  async ({ params, query, body, access }) =>
+    handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId, workspaceId: access.run.workspaceId }, body),
+);
 
 /** POST /internal/workflows-v2/claw-callback/:executionId?runId=&nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
 export const internalWorkflowClawCallback = controller(

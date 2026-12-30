@@ -13,12 +13,11 @@ import { callbackFetch } from "./safe-fetch.js";
 import { DataPlaneError, dataPlaneRunFor, sealSpacesResult } from "./data-plane.js";
 import { prisma } from "../db.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
-import { noteFiles } from "./delivered-files.js";
 
 const log = createLogger("spaces-result");
 
 /** Spaces' routes that take an encrypted result. */
-const ROUTES = /^\/api\/internal\/workflows-v2\/claw-callback\/[^/]+$/;
+const ROUTES = /^\/api\/internal\/(?:workflows-v2\/claw-callback\/[^/]+|automations\/claw-callback\/[^/]+\/[^/]+)$/;
 
 /** `url` when it is one of them, on our own Spaces. */
 export function spacesResultRoute(url: string): URL | undefined {
@@ -53,15 +52,15 @@ export async function postSpacesResult(target: URL, result: SpacesResult, named?
   const agent = await agentOf(result.sessionId, named);
   const json = target.searchParams.get("output") === "json";
   if (result.files > 0) log.warn(`[spaces-result] ${result.files} file(s) not sent session=${result.sessionId ?? "?"}`);
-  // A JSON answer takes no note: the step reads the object it ends with.
-  const note = result.files > 0 && !json ? `_${result.files} file(s) could not be attached._` : "";
-  const text = noteFiles({ attachments: [], result: result.result }, note).result;
+  // The data plane adds it to an answer that stays text; a JSON answer has the count beside it.
+  const note = result.files > 0 ? `_${result.files} file(s) could not be attached._` : undefined;
   const body = {
     ...(result.sessionId ? { sessionId: result.sessionId } : {}),
     ...(result.status ? { status: result.status } : {}),
-    result: text,
+    result: result.result,
     ...(result.error ? { error: result.error } : {}),
     ...(result.toolsUsed?.length ? { toolsUsed: result.toolsUsed } : {}),
+    ...(result.files > 0 ? { filesNotSent: result.files } : {}),
   };
   const runId = collectRefMarkers(body).length > 0 && result.sessionId ? ((await dataPlaneRunFor(result.sessionId)) ?? undefined) : undefined;
   const url = new URL(target);
@@ -71,7 +70,7 @@ export async function postSpacesResult(target: URL, result: SpacesResult, named?
     url.host = internal.host;
   }
   const send = async (manifest: string): Promise<Response> => {
-    const sealed = await sealSpacesResult({ agent, workspace, path: target.pathname, manifest, body, runId, json });
+    const sealed = await sealSpacesResult({ agent, workspace, path: target.pathname, manifest, body, runId, json, note });
     const res = await callbackFetch(url.toString(), {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-claw-transit-lane": String(CONFIG.spacesTransitLane), ...internalServiceHeaders("POST", url.toString()) },

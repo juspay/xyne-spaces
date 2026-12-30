@@ -4,6 +4,7 @@ import type { AutomationContext } from '../types/context';
 import { tokenize, isPureRef, extractRefPath } from '../util/variable-ref';
 import { UnreadableString } from '@xyne/spec';
 import { UnreadableTemplate } from './unreadable-template';
+import { holdsUnreadable, isAgentStep, jsonParts, openAgentAnswer } from './agent-text';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -30,7 +31,7 @@ export function resolveAutomationPath(context: AutomationContext, path: string):
     if (!Object.prototype.hasOwnProperty.call(current, segment)) return undefined;
     current = (current as Record<string, unknown>)[segment];
   }
-  return current;
+  return isAgentStep(context, head) ? openAgentAnswer(current) : current;
 }
 
 export class VariableResolver {
@@ -82,6 +83,12 @@ export class VariableResolver {
       const resolvedValue = resolveAutomationPath(context, token.path);
       if (resolvedValue instanceof UnreadableString) {
         unreadableParts.push(result, resolvedValue);
+        result = '';
+        continue;
+      }
+      if (holdsUnreadable(resolvedValue)) {
+        const [first = '', ...rest] = jsonParts(resolvedValue);
+        unreadableParts.push(result, first, ...rest);
         result = '';
         continue;
       }

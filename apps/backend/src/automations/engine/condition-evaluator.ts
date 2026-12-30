@@ -1,11 +1,12 @@
 import type { Condition, LeafCondition } from '../types/automation-config';
+import { holdsUnreadable, isAgentStep, openAgentAnswer } from './agent-text';
 import type { AutomationContext } from '../types/context';
 import { ConditionOperator } from '../types/operators';
 import { extractRefPath, isPureRef } from '../util/variable-ref';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { matchTextSafe } from '@/services/encryption/unreadableBuilder';
-import type { UnreadableString } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -207,12 +208,21 @@ const UNREADABLE_TEXT_FIELDS: Record<string, UnreadableTextField> = {
 export type UnreadableTextAnswers = WeakMap<LeafCondition, boolean>;
 
 /** The text operators the encryption service can answer on an UnreadableString, as its match mode. */
-const TEXT_MATCH_MODES: Partial<Record<ConditionOperator, { mode: 'contains' | 'equals' | 'startsWith'; negate?: boolean }>> = {
+type TextMatch = { mode: 'contains' | 'equals' | 'startsWith'; negate?: boolean };
+const TEXT_MATCH_MODES: Partial<Record<ConditionOperator, TextMatch>> = {
   [ConditionOperator.CONTAINS]: { mode: 'contains' },
   [ConditionOperator.EQ]: { mode: 'equals' },
   [ConditionOperator.NEQ]: { mode: 'equals', negate: true },
   [ConditionOperator.STARTS_WITH]: { mode: 'startsWith' },
 };
+
+/** A condition compares with readable values only: an agent's text on its right side is refused. */
+function refuseAgentOperand(leaf: LeafCondition, context: AutomationContext): void {
+  const path = typeof leaf.value === 'string' && isPureRef(leaf.value) ? extractRefPath(leaf.value) : null;
+  if (path && isAgentStep(context, path.split('.')[0] ?? '') && holdsUnreadable(openAgentAnswer(resolveVariable(leaf.value as string, context)))) {
+    throw new Error(`A condition can't compare with {{${path}}}: an agent's text answer is encrypted. Compare with a fixed value.`);
+  }
+}
 
 /** The id at `path` in the trigger payload, if it is a string. */
 function triggerId(context: AutomationContext, path: readonly string[]): string | null {
@@ -242,6 +252,7 @@ export async function answerUnreadableTextConditions(
   context: AutomationContext,
 ): Promise<UnreadableTextAnswers> {
   const answers: UnreadableTextAnswers = new WeakMap();
+  const agentLeaves: { leaf: LeafCondition; texts: UnreadableString[]; needle: string; match: TextMatch }[] = [];
   const leaves: { leaf: LeafCondition; path: string; needle: string; match: { mode: 'contains' | 'equals' | 'startsWith'; negate?: boolean } }[] = [];
   const walk = (condition: Condition): void => {
     if ('all' in condition) condition.all.forEach(walk);
@@ -250,12 +261,37 @@ export async function answerUnreadableTextConditions(
       const path = extractRefPath(condition.variable);
       const needle = resolveOperand(condition.value, context);
       const match = TEXT_MATCH_MODES[condition.operator];
+      if (path && isAgentStep(context, path.split('.')[0] ?? '')) {
+        const value = openAgentAnswer(resolveVariable(condition.variable, context));
+        if (condition.operator === ConditionOperator.EXISTS || !holdsUnreadable(value)) {
+          refuseAgentOperand(condition, context);
+          return;
+        }
+        const list = Array.isArray(value) && condition.operator === ConditionOperator.CONTAINS;
+        const texts = (list ? value : [value]).filter((text): text is UnreadableString => text instanceof UnreadableString);
+        if (!match || (!list && texts.length === 0)) {
+          throw new Error(`The condition "${condition.operator}" on {{${path}}} can't be checked: an agent's text answer is encrypted. Use contains, equals, not equals or starts with, or have the agent answer a number or true/false.`);
+        }
+        refuseAgentOperand(condition, context);
+        agentLeaves.push({ leaf: condition, texts, needle: String(needle), match: list ? { mode: 'equals' } : match });
+        return;
+      }
+      refuseAgentOperand(condition, context);
       if (path && UNREADABLE_TEXT_FIELDS[path] && match && (typeof needle === 'string' || typeof needle === 'number')) {
         leaves.push({ leaf: condition, path, needle: String(needle), match });
       }
     }
   };
   conditions.forEach(walk);
+  await Promise.all(
+    agentLeaves.map(async ({ leaf, texts, needle, match }) => {
+      const found = await Promise.all(
+        texts.map(text => matchTextSafe(text, [needle], { workspaceId: context.automation.workspaceId, caseSensitive: true, mode: match.mode })),
+      );
+      const matched = found.some(hits => hits.length > 0);
+      answers.set(leaf, match.negate ? !matched : matched);
+    }),
+  );
   if (leaves.length === 0) return answers;
 
   // One read per field path.

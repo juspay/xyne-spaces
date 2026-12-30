@@ -23,7 +23,7 @@
  */
 import { createCipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto';
 import { GATEWAY_ANSWERS, UnreadableString, openForEncryptionService } from '@xyne/spec';
-import { isCiphertextValue, isTransitCiphertextValue } from '@xyne/shared';
+import { isCiphertextValue, isTransitCiphertextValue } from '@xyne/crypto';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type {

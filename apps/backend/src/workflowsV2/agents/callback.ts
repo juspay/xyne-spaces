@@ -6,8 +6,7 @@ import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
 import { resumeWorkflowClawCallback } from '@/bypassAcl/workflowOperations';
 import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
-import type { UnreadableString } from '@xyne/spec';
-import { savedTextOf } from '@/workflowsV2/encryption/workflowTransit';
+import { savedClawResult, type ClawRunResult } from '@/services/clawRunResult';
 import { workflowAgentRuns } from './agent-runs';
 
 /**
@@ -37,7 +36,7 @@ import { workflowAgentRuns } from './agent-runs';
 export async function handleWorkflowClawCallback(
   params: { executionId: string },
   query: { runId?: string; nodePath?: unknown; attempt?: unknown; turn?: unknown; userId?: string },
-  body: WorkflowAgentResult,
+  body: ClawRunResult,
   workspaceId: string,
 ): Promise<{ success: true; ignored?: string }> {
   const { executionId } = params;
@@ -46,7 +45,7 @@ export async function handleWorkflowClawCallback(
   const attempt = Number(query.attempt);
   // Which turn of a step's conversation this answers, when the step keeps one.
   const turn = typeof query.turn === 'string' ? Number(query.turn) : undefined;
-  const payload = savedResult(body);
+  const payload = savedClawResult(body);
 
   if (!nodePath || !Number.isInteger(attempt)) {
     throw new ContractError(400, { success: false, error: 'missing nodePath or attempt' });
@@ -90,23 +89,6 @@ export async function handleWorkflowClawCallback(
     );
     throw new ContractError(500, { success: false, error: 'failed to resume execution' });
   }
-}
-
-/** The callback's body (spec `clawRunResult`): its texts encrypted for the run's workspace. */
-export type WorkflowAgentResult = {
-  status?: string;
-  result?: UnreadableString;
-  resultJson?: Record<string, unknown>;
-  error?: UnreadableString;
-};
-
-/** The result as the run's saved data holds it. */
-function savedResult({ status, result, resultJson, error }: WorkflowAgentResult): Record<string, unknown> {
-  return {
-    ...(status !== undefined ? { status } : {}),
-    ...(resultJson ? { result: resultJson } : result ? { result: savedTextOf(result) } : {}),
-    ...(error ? { error: savedTextOf(error) } : {}),
-  };
 }
 
 /**

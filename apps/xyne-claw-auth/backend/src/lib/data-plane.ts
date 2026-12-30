@@ -988,6 +988,8 @@ export async function sealSpacesResult(input: {
   body: Record<string, unknown>;
   runId?: string | undefined;
   json: boolean;
+  /** Added to an answer that stays text. */
+  note?: string | undefined;
 }): Promise<Record<string, unknown>> {
   const { agent, runId, ...rest } = input;
   const scopeToken = mintEncryptionScopeToken({

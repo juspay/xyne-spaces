@@ -706,7 +706,7 @@ export const auth = defineAuth(api, {
     // autodraftCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     // deskReportCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     // deskCanvasCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
-    // automationClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    automationClawCallback: 'claw-result',
     workflowClawCallback: 'claw-result',
     // callAiClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     brainBuildEnded: 'public',

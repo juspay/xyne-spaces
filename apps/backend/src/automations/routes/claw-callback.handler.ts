@@ -3,6 +3,23 @@ import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { automationQueue } from '../queue/automation.queue';
 import { agentRuns } from '../services/agent-run-store';
+import { savedClawResult, type ClawRunResult } from '@/services/clawRunResult';
+
+/**
+ * The workspace recorded for the run this callback answers: its texts are stored under that
+ * workspace's key. 410 for a run that isn't waiting (answered already, too old, or unknown).
+ */
+export async function waitingAutomationRun(input: { params: unknown; query: unknown }): Promise<{ workspaceId: string }> {
+  // Both checked against the route's contract before this runs.
+  const { executionId, stepName } = input.params as { executionId: string; stepName: string };
+  const { runId } = input.query as { runId?: string };
+  const workspaceId = runId ? await agentRuns.workspaceOf(runId, executionId, stepName) : null;
+  if (!workspaceId) {
+    logger.warn(`[automations] claw-callback refused: not a run waiting for execution=${executionId} step=${stepName} hasRunId=${!!runId}`);
+    throw new ContractError(410, { success: false, error: 'not a waiting run' });
+  }
+  return { workspaceId };
+}
 
 /**
  * Claw's result for an automation's parked RUN_AGENT step (POST
@@ -11,11 +28,11 @@ import { agentRuns } from '../services/agent-run-store';
  * dispatched for this execution and step (agent-run-store). Throws ContractError for the 500.
  */
 export async function handleClawCallback(
-  params: { executionId: string; stepName: string; runId?: string },
-  body: unknown,
+  params: { executionId: string; stepName: string; runId?: string; workspaceId: string },
+  body: ClawRunResult,
 ): Promise<{ success: true }> {
-  const { executionId, stepName, runId } = params;
-  const payload = (body ?? {}) as Record<string, unknown>;
+  const { executionId, stepName, runId, workspaceId } = params;
+  const payload = savedClawResult(body);
 
   let claimed = false;
   try {
@@ -37,6 +54,7 @@ export async function handleClawCallback(
         select: { workspaceId: true },
       }),
     ]);
+    if (workflowExecution.workspaceId !== workspaceId) throw new Error('the run is not of its recorded workspace');
     if (!existingRow) {
       logger.warn(
         `[automations] claw-callback: no workflow_step row for execution=${executionId} step=${stepName} — proceeding with empty existing data`,

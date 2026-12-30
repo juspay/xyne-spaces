@@ -1,6 +1,8 @@
 import { redactSensitiveUrl } from '@/utils/redact';
+import { randomBytes } from 'node:crypto';
+import { UnreadableString } from '@xyne/spec';
 import { workflowAgentRuns } from './agent-runs';
-import { handleWorkflowClawCallback } from './callback';
+import { handleWorkflowClawCallback, waitingWorkflowRun } from './callback';
 
 const mockStore = new Map<string, string>();
 const mockResume = jest.fn();
@@ -33,9 +35,11 @@ jest.mock('@/framework/api', () => ({
 }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 
-const result = { status: 'completed', result: 'done' };
-const send = (runId: string | undefined, { executionId = 'exec-1', nodePath = 'a/b#0' } = {}) =>
-  handleWorkflowClawCallback({ executionId }, { ...(runId ? { runId } : {}), nodePath, attempt: '0' }, result);
+const text = `ENC:v1|dek-1|${randomBytes(48).toString('base64')}`;
+const result = { status: 'completed', result: UnreadableString.make(text) };
+const saved = { status: 'completed', result: text };
+const send = (runId: string | undefined, { executionId = 'exec-1', nodePath = 'a/b#0', workspaceId = 'ws-1' } = {}) =>
+  handleWorkflowClawCallback({ executionId }, { ...(runId ? { runId } : {}), nodePath, attempt: '0' }, result, workspaceId);
 
 beforeEach(() => {
   mockStore.clear();
@@ -43,11 +47,26 @@ beforeEach(() => {
 });
 
 it('resumes the step with the result of its dispatched run, once', async () => {
-  const runId = await workflowAgentRuns.register('exec-1', 'a/b#0');
+  const runId = await workflowAgentRuns.registerIn('ws-1', 'exec-1', 'a/b#0');
   await expect(send(runId)).resolves.toEqual({ success: true });
   await expect(send(runId)).resolves.toEqual({ success: true, ignored: 'not a waiting run' });
   expect(mockResume).toHaveBeenCalledTimes(1);
-  expect(mockResume.mock.calls[0].slice(1)).toEqual(['exec-1', 'a/b#0', 0, undefined, result]);
+  expect(mockResume.mock.calls[0].slice(1)).toEqual(['exec-1', 'a/b#0', 0, undefined, saved]);
+});
+
+it('saves a JSON answer with its texts encrypted one by one', async () => {
+  const runId = await workflowAgentRuns.registerIn('ws-1', 'exec-1', 'a/b#0');
+  const resultJson = { decision: text, amount: 500 };
+  await handleWorkflowClawCallback({ executionId: 'exec-1' }, { runId, nodePath: 'a/b#0', attempt: '0' }, { status: 'completed', resultJson, filesNotSent: 1 }, 'ws-1');
+  expect(mockResume.mock.calls[0][5]).toEqual({ status: 'completed', result: resultJson, filesNotSent: 1 });
+});
+
+it('names the workspace of a waiting run, and refuses any other', async () => {
+  const runId = await workflowAgentRuns.registerIn('ws-1', 'exec-1', 'a/b#0');
+  const params = { executionId: 'exec-1' };
+  await expect(waitingWorkflowRun({ params, query: { runId, nodePath: 'a/b#0' } })).resolves.toEqual({ workspaceId: 'ws-1' });
+  for (const query of [{ nodePath: 'a/b#0' }, { runId: 'unknown', nodePath: 'a/b#0' }, { runId, nodePath: 'a/c#0' }])
+    await expect(waitingWorkflowRun({ params, query })).rejects.toMatchObject({ status: 410 });
 });
 
 it.each([
@@ -56,7 +75,7 @@ it.each([
   ['another execution', 'own', { executionId: 'exec-2' }],
   ['another node', 'own', { nodePath: 'a/c#0' }],
 ])('ignores %s', async (_name, id, target) => {
-  const own = await workflowAgentRuns.register('exec-1', 'a/b#0');
+  const own = await workflowAgentRuns.registerIn('ws-1', 'exec-1', 'a/b#0');
   await expect(send(id === 'own' ? own : id, target)).resolves.toMatchObject({ ignored: 'not a waiting run' });
   expect(mockResume).not.toHaveBeenCalled();
 });
@@ -65,7 +84,7 @@ it.each([
   ['ignored', () => mockResume.mockResolvedValueOnce({ kind: 'ignored', reason: 'gate not open' })],
   ['failed', () => mockResume.mockRejectedValueOnce(new Error('db down'))],
 ])('leaves the run waiting when the resume is %s', async (_name, arrange) => {
-  const runId = await workflowAgentRuns.register('exec-1', 'a/b#0');
+  const runId = await workflowAgentRuns.registerIn('ws-1', 'exec-1', 'a/b#0');
   arrange();
   await send(runId).catch((err: unknown) => expect(err).toMatchObject({ status: 500 }));
   await expect(send(runId)).resolves.toEqual({ success: true });

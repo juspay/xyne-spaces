@@ -1,4 +1,5 @@
-import { handleClawCallback } from './claw-callback.handler';
+import { randomBytes } from 'node:crypto';
+import { handleClawCallback, waitingAutomationRun } from './claw-callback.handler';
 import { registerAgentRun } from '../services/agent-run-store';
 import { redactSensitiveUrl } from '@/utils/redact';
 
@@ -10,6 +11,7 @@ const mockEnqueue = jest.fn();
 jest.mock('@/services/redisService', () => ({
   redisService: {
     set: async (key: string, value: string) => void mockStore.set(key, value),
+    get: async (key: string) => mockStore.get(key) ?? null,
     // Stands in for the store's compare-and-delete script.
     getClient: () => ({
       eval: async (_script: string, _keys: number, key: string, value: string) => {
@@ -35,12 +37,14 @@ jest.mock('@/framework/api', () => ({
 }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 
-const step = { executionId: 'exec-1', stepName: 'step_0' };
-const result = { status: 'completed', result: '{"ok":true}' };
+const step = { executionId: 'exec-1', stepName: 'step_0', workspaceId: 'ws-1' };
+const text = `ENC:v1|dek-1|${randomBytes(48).toString('base64')}`;
+const result = { status: 'completed', resultJson: { ok: true, note: text } };
+const saved = { status: 'completed', result: { ok: true, note: text } };
 
 /** Dispatches a run and reads its id back from the callback path, as the route does. */
 async function dispatch(): Promise<string> {
-  const url = new URL(await registerAgentRun(step.executionId, step.stepName), 'http://spaces');
+  const url = new URL(await registerAgentRun(step.workspaceId, step.executionId, step.stepName), 'http://spaces');
   expect(url.pathname).toBe('/api/internal/automations/claw-callback/exec-1/step_0');
   return url.searchParams.get('runId') ?? '';
 }
@@ -56,7 +60,7 @@ it('stores the result of a dispatched run and resumes the automation', async () 
   const runId = await dispatch();
   await expect(handleClawCallback({ ...step, runId }, result)).resolves.toEqual({ success: true });
   const { update } = mockUpsert.mock.calls[0][0] as { update: { data: string } };
-  expect(JSON.parse(update.data)).toEqual({ agentRetryCount: 1, agentRawResult: result });
+  expect(JSON.parse(update.data)).toEqual({ agentRetryCount: 1, agentRawResult: saved });
   expect(mockEnqueue).toHaveBeenCalledWith({ executionId: 'exec-1' });
 });
 
@@ -79,6 +83,22 @@ it.each([
   expect(mockUpsert).not.toHaveBeenCalled();
   await handleClawCallback({ ...step, runId }, result);
   expect(mockUpsert).toHaveBeenCalledTimes(1);
+});
+
+it('names the workspace of a waiting run, and refuses any other', async () => {
+  const runId = await dispatch();
+  await expect(waitingAutomationRun({ params: step, query: { runId } })).resolves.toEqual({ workspaceId: 'ws-1' });
+  for (const input of [
+    { params: step, query: {} },
+    { params: step, query: { runId: 'unknown' } },
+    { params: { ...step, stepName: 'step_1' }, query: { runId } },
+  ]) await expect(waitingAutomationRun(input)).rejects.toMatchObject({ status: 410 });
+});
+
+it('stores nothing for an execution of another workspace', async () => {
+  const runId = await dispatch();
+  await expect(handleClawCallback({ ...step, runId, workspaceId: 'ws-2' }, result)).rejects.toMatchObject({ status: 500 });
+  expect(mockUpsert).not.toHaveBeenCalled();
 });
 
 it('takes one result per run, while a retry of the step has its own', async () => {
@@ -107,6 +127,6 @@ it('answers 500 and records nothing when the run cannot be checked', async () =>
 });
 
 it('keeps the run id out of logged URLs', async () => {
-  const path = await registerAgentRun(step.executionId, step.stepName);
-  expect(redactSensitiveUrl(path)).toBe('/api/internal/automations/claw-callback/exec-1/step_0?runId=[REDACTED]');
+  const path = await registerAgentRun(step.workspaceId, step.executionId, step.stepName);
+  expect(redactSensitiveUrl(path)).toBe('/api/internal/automations/claw-callback/exec-1/step_0?runId=[REDACTED]&workspaceId=ws-1');
 });

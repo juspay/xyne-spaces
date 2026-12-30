@@ -21,6 +21,8 @@ import type { StepRegistry } from '../steps/step-registry';
 import { collectRefs, isPureRef } from '../util/variable-ref';
 import { WEBHOOK_EVENT } from '../triggers/webhook.trigger';
 import { buildAskJevOutputSchema } from '../steps/ask-jev.step';
+import { workflowTransitRequired } from '@/workflowsV2/encryption/workflowTransit';
+import { agentTextRefused, takesAgentText } from './agent-text';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -79,9 +81,20 @@ function buildWebhookActionOutputSchema(stepConfig: unknown): z.ZodTypeAny {
     .passthrough();
 }
 
+/** Output schemas of agent steps: their texts are encrypted. */
+const agentAnswers = new WeakSet<z.ZodTypeAny>();
+
+/** Whether a declared answer (or part of one) is a text, or an object with one in it. */
+function declaresText(schema: z.ZodTypeAny): boolean {
+  if (schema instanceof z.ZodObject) return Object.values(schema.shape as Record<string, z.ZodTypeAny>).some(declaresText);
+  return schema instanceof z.ZodString;
+}
+
 function buildRunAgentOutputSchema(stepConfig: unknown): z.ZodTypeAny {
   const cfg = (stepConfig ?? {}) as { outputSchema?: unknown };
-  return declaredToZod(cfg.outputSchema);
+  const schema = declaredToZod(cfg.outputSchema);
+  agentAnswers.add(schema);
+  return schema;
 }
 
 /** Strips one optional/nullable/default wrapper, or returns null when `schema` is not one. */
@@ -345,6 +358,7 @@ export class ConfigValidator {
         stepImpl.configSchema,
         outputSchemas,
         issues,
+        (stepImpl as { unreadableTextFields?: readonly string[] }).unreadableTextFields,
       );
 
       if (step.type === 'SEND_MESSAGE') {
@@ -464,11 +478,26 @@ export class ConfigValidator {
     configSchema: z.ZodSchema,
     outputSchemas: Map<string, z.ZodSchema>,
     issues: ValidationIssue[],
+    unreadableTextFields?: readonly string[],
   ): void {
     for (const { refPath, location } of collectRefs(config, prefix)) {
       const consumerInner = this.getConsumerInnerSchema(configSchema, location, prefix);
       this.checkRef(`{{context.${refPath}}}`, location, outputSchemas, issues, consumerInner);
+      const setting = location.slice(prefix.length + 1);
+      if (workflowTransitRequired() && !takesAgentText(setting, unreadableTextFields) && this.isAgentText(refPath, outputSchemas)) {
+        issues.push({ path: location, code: ValidationIssueCode.TYPE_MISMATCH, message: agentTextRefused(setting, refPath) });
+      }
     }
+  }
+
+  /** Whether a ref names a text of an agent's answer, as the agent step declares it. */
+  private isAgentText(refPath: string, outputSchemas: Map<string, z.ZodSchema>): boolean {
+    const [step = '', ...rest] = refPath.replace(/^context\./, '').split('.');
+    if (rest[0] === 'input') return false;
+    const answer = outputSchemas.get(`${step}.output`) as z.ZodTypeAny | undefined;
+    if (!answer || !agentAnswers.has(answer)) return false;
+    const leaf = walkSchemaPath(answer, rest[0] === 'output' ? rest.slice(1) : rest);
+    return !!leaf && declaresText(leaf);
   }
 
   private checkRef(
