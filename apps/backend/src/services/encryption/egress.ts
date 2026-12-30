@@ -12,11 +12,17 @@ import { Readable } from 'stream';
  * - Egress proxy off (local, the public build: nothing is encrypted): the request goes direct, with
  *   the text the boxes hold, as webhooks and call AI already do.
  *
+ * DLP tokens never leave: every string of the body goes out with each token as its placeholder
+ * (`[PHONE]`). Real values go out only where a sender asks the seal for them itself (an app
+ * event, a mail built by compose). Through the gateway the encryption service does this inside the seal, after it opens the
+ * boxes; direct, it is done here (services/dlp/egress).
+ *
  * The gateway opens only whole string values of the body, never ciphertext inside a longer string,
  * so text mixing plain parts and boxes is a UnreadableText list, kept apart until here (see chatMessages).
  */
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { assertHostIsExternal } from '@/utils/ssrfGuard';
+import { stripDlpInValue } from '@xyne/transform/utils/dlpTokens';
 import { config } from '@/config/env';
 import { isKmsEnabled } from '@/config/kmsSecrets';
 import { livekitDirect, livekitOrigin, type LivekitPair } from '@/services/encryption/livekitDirect';
@@ -24,6 +30,7 @@ import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { LivekitOperation, SealEventInput, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
+import { applyDlpToBody, dlpEgressOptions, type DlpEgressCounts } from '@/services/dlp/egress';
 
 /** One part of a text: plain, or a sealed value. */
 export type UnreadablePart = string | UnreadableString;
@@ -142,8 +149,13 @@ export function chatMessages(messages: readonly UnreadableChatMessage[], viaGate
  * which is workspace-DEK ciphertext the egress gateway opens inside its seal when it is on, or the
  * text when nothing is encrypted. Each box must be a whole JSON value.
  */
-export function externalBody(value: unknown): string {
-  return JSON.stringify(withStoredValues(value));
+export function externalBody(value: unknown, options: { keepDlpTokens?: boolean } = {}): string {
+  const stored = withStoredValues(value);
+  // DLP tokens in plain values go out as placeholders. Values that are still ciphertext are
+  // handled by the gateway's seal, which does the same after it opens them. `keepDlpTokens`: the
+  // caller restores real values itself afterwards (an app event that carries them), so the
+  // tokens must still be there.
+  return JSON.stringify(options.keepDlpTokens ? stored : stripDlpInValue(stored));
 }
 
 export interface ExternalRequest {
@@ -198,6 +210,8 @@ export interface ExternalResponse {
   headers?: Record<string, string>;
   /** True when the request went through the gateway. */
   viaGateway: boolean;
+  /** What happened to the DLP tokens in the body, when it held any: for the reveal log (auditDlpEgress). */
+  dlp?: DlpEgressCounts;
 }
 
 /** Sends one request out: through the egress gateway when it is on, direct when it is off. */
@@ -385,12 +399,29 @@ async function deliverSealed(sealed: string, operation: string, target: string, 
 }
 
 async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
-  const json = JSON.stringify(withStoredValues(request.body));
+  const viaGateway = isEgressGatewayOn() && !request.inCluster;
+  let stored = withStoredValues(request.body);
+  let dlp: DlpEgressCounts | undefined;
+  if (!viaGateway) {
+    // Direct: the boxes hold text, so the tokens become placeholders here.
+    const rewritten = await applyDlpToBody(stored, dlpEgressOptions(request.workspaceId, undefined), request.operation);
+    stored = rewritten.body;
+    if (rewritten.restored > 0 || rewritten.placeholders > 0) {
+      dlp = { restored: rewritten.restored, placeholders: rewritten.placeholders, degraded: rewritten.degraded };
+    }
+  }
+  if (viaGateway) {
+    // Through the gateway the seal rewrites tokens after it opens the sealed values. The values
+    // that are already plain here get their placeholders now as well, so a gateway whose DLP step
+    // is off (or older) still never sends a token that the backend itself could see.
+    stored = stripDlpInValue(stored);
+  }
+  const json = JSON.stringify(stored);
   // A raw body goes direct as its text; through the gateway as one JSON string, opened there.
-  const body = request.rawBody && !(isEgressGatewayOn() && !request.inCluster) ? String(withStoredValues(request.body) ?? '') : json;
+  const body = request.rawBody && !viaGateway ? String(stored ?? '') : json;
   const timeout = AbortSignal.timeout(request.timeoutMs ?? config.internal.transitProxyEgressTimeoutMs);
 
-  if (isEgressGatewayOn() && !request.inCluster) {
+  if (viaGateway) {
     const target: SealEventTarget = request.target ?? {
       type: 'request',
       url: request.direct.url,
@@ -401,13 +432,15 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       ...(request.replyAsText && { replyAsText: true }),
       ...(request.replyFile && { replyFile: request.replyFile }),
     };
-    const { sealed } = await getEncryptionProvider().sealEvent({
+    const { sealed, dlp: sealedDlp } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       body,
       ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
       target,
     });
-    return deliver(sealed, request.operation, target.type, timeout);
+    const delivered = await deliver(sealed, request.operation, target.type, timeout);
+    // What the seal did with DLP tokens (restored or replaced), for the egress record.
+    return sealedDlp ? { ...delivered, dlp: sealedDlp } : delivered;
   }
 
   // With encryption on, a request out of the cluster goes only through the gateway, as sendLivekit does.
@@ -432,7 +465,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
     // Not JSON: returned as text.
   }
   const headers = safeHeaders((name) => response.headers.get(name));
-  return { status: response.status, body: parsed, viaGateway: false, ...(headers ? { headers } : {}) };
+  return { status: response.status, body: parsed, viaGateway: false, ...(headers ? { headers } : {}), ...(dlp && { dlp }) };
 }
 
 /** The SAFE_ANSWER_HEADERS `get` finds, or undefined when none: the same list either way out. */

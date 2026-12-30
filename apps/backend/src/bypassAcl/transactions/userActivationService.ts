@@ -1,10 +1,12 @@
 import { transaction } from '../base';
 import { UserActivationService } from '@/services/userActivationService';
 import { UserStatus } from '@xyne/shared';
+import { db } from '@/database/client';
+import { revokeGrantsOnRemoval } from '@/services/dlp/grantRevocation';
 
 
 export function bulkUpdateUserStatusTx(self: UserActivationService, batch: string[], workspaceId: string, status: UserStatus) {
-  return transaction(['User', 'UserAssignmentState', 'UserExpertiseMapping', 'UserGroupMapping'], 'bulkUpdateUserStatus: user status update with assignment-state teardown must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
+  return transaction(['User', 'UserAssignmentState', 'UserExpertiseMapping', 'UserGroupMapping', 'PiiRevealGrant'], 'bulkUpdateUserStatus: user status update with assignment-state teardown must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     await tx.user.updateMany({
       where: { id: { in: batch }, workspaceId },
       data: {
@@ -29,6 +31,24 @@ export function bulkUpdateUserStatusTx(self: UserActivationService, batch: strin
       await tx.userExpertiseMapping.deleteMany({
         where: { userId: { in: batch } }
       });
+      // DLP: a deactivated user loses every reveal grant; reactivating does not bring them back.
+      for (const userId of batch) {
+        await revokeGrantsOnRemoval(tx, { kind: 'WORKSPACE', workspaceId, userId });
+      }
     }
+  });
+}
+
+/**
+ * A user's name and/or status from an external directory sync (Mettle). When the status becomes
+ * INACTIVE, the user's DLP reveal grants are revoked in the same transaction.
+ */
+export function updateSyncedUserTx(userId: string, data: { name?: string; status?: UserStatus }) {
+  return transaction(['User', 'PiiRevealGrant'], 'directory sync: a status change to INACTIVE and the revoke of the reveal grants must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+    const user = await tx.user.update({ where: { id: userId }, data, select: { id: true, workspaceId: true } });
+    if (data.status === UserStatus.INACTIVE) {
+      await revokeGrantsOnRemoval(tx, { kind: 'WORKSPACE', workspaceId: user.workspaceId, userId: user.id });
+    }
+    return user;
   });
 }

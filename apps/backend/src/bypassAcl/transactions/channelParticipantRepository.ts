@@ -1,3 +1,4 @@
+import { revokeGrantsOnRemoval } from '@/services/dlp/grantRevocation';
 import { transaction } from '../base';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import { ChannelParticipantRepository, CreateChannelParticipantInput } from '@/database/repositories/channelParticipantRepository';
@@ -59,11 +60,15 @@ export function addParticipantTx(self: ChannelParticipantRepository, channelId: 
   );
 }
 export function removeParticipantTx(self: ChannelParticipantRepository, participant: any, channelId: string, userId: string) {
-  return transaction(['ChannelParticipant', 'ChannelStats', 'ChannelUserStatus'], 'removeParticipant: participant, status and stats decrement must commit atomically; tx is not ACL-wrapped', self.db, async (tx) => {
+  return transaction(['ChannelParticipant', 'ChannelStats', 'ChannelUserStatus', 'PiiRevealGrant'], 'removeParticipant: participant, status and stats decrement must commit atomically; tx is not ACL-wrapped', self.db, async (tx) => {
     // Delete participant
-    await tx.channelParticipant.delete({
-      where: { id: participant.id }
+    const removed = await tx.channelParticipant.delete({
+      where: { id: participant.id },
+      select: { workspaceId: true },
     });
+
+    // DLP: the user's reveal grants that depend on this channel go with the membership.
+    await revokeGrantsOnRemoval(tx, { kind: 'CHANNEL', workspaceId: removed.workspaceId, userId, channelId });
 
     // Also delete the status record
     await tx.channelUserStatus.deleteMany({

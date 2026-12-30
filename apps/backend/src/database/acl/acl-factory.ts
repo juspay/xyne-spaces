@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from './base-acl'
+import { PiiRevealAuditACL } from './tables/pii-reveal-audit-acl'
 import {
   ActivitiesACL,
   AppsACL,
@@ -416,6 +417,15 @@ export class ACLFactory {
       // Person-level (org member), not workspace-scoped: each person sees and binds only their own.
       return new ClawUserBindingsACL(ctx, prisma)
     case 'auditLogChange':
+      return new BaseQueryACL(ctx, prisma)
+    case 'dlpFieldState':
+      return new BaseQueryACL(ctx, prisma)
+    case 'piiRevealGrant':
+      return new BaseQueryACL(ctx, prisma)
+    case 'piiRevealAudit':
+      // Append-only: no update, no delete.
+      return new PiiRevealAuditACL(ctx, prisma)
+    case 'piiAccessRequest':
       return new BaseQueryACL(ctx, prisma)
     case 'activityAlias':
       return new UnscopedACL(ctx, prisma)

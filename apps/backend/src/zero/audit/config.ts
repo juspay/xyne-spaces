@@ -491,6 +491,50 @@ export const AUDIT_TABLE_CONFIG: Record<string, AuditTableConfig> = {
     deleteSummary: { field: 'hasExpertise' },
   },
 
+  // DLP reveal grants: every grant given (grants page or a share from a thread) and every revoke
+  // (by hand or automatic), under the workspace's DLP scope. Written by Prisma only.
+  pii_reveal_grants: {
+    resolveScope: async row => ({ entityType: AuditEntityType.DLP, entityId: rowString(row, 'workspaceId') }),
+    resolveTargetName: async (row, res) => {
+      const userId = rowString(row, 'userId');
+      if (userId) {
+        await res.warmUsers([userId]);
+        return res.userName(userId);
+      }
+      const groupId = rowString(row, 'userGroupId');
+      await res.warmUserGroups([groupId]);
+      return res.userGroupName(groupId);
+    },
+    prewarm: async (beforeRow, afterRow, res) => {
+      await res.warmUsers(
+        [afterRow?.createdBy, afterRow?.revokedBy, beforeRow?.revokedBy].filter(id => id && id !== 'system').map(String),
+      );
+    },
+    fieldFormatters: {
+      createdBy: (value, res) => (value ? res.userName(String(value)) : null),
+      revokedBy: (value, res) => (!value ? null : value === 'system' ? 'system' : res.userName(String(value))),
+    },
+    ignoreFields: ['userId', 'userGroupId', 'workspaceId', 'channelId', 'activeKey'],
+  },
+
+  // DLP access requests: every request made and every decision on it (approve, deny, cancel, and
+  // the automatic cancel after 30 days), under the workspace's DLP scope. Written by Prisma only.
+  pii_access_requests: {
+    resolveScope: async row => ({ entityType: AuditEntityType.DLP, entityId: rowString(row, 'workspaceId') }),
+    resolveTargetName: async (row, res) => {
+      const requesterId = rowString(row, 'requesterId');
+      await res.warmUsers([requesterId]);
+      return res.userName(requesterId);
+    },
+    prewarm: async (beforeRow, afterRow, res) => {
+      await res.warmUsers([afterRow?.decidedBy, beforeRow?.decidedBy].filter(id => id && id !== 'system').map(String));
+    },
+    fieldFormatters: {
+      decidedBy: (value, res) => (!value ? null : value === 'system' ? 'system' : res.userName(String(value))),
+    },
+    ignoreFields: ['workspaceId', 'requesterId', 'entityType', 'entityId', 'tokenId', 'contextId', 'channelId', 'ticketId', 'pendingKey', 'grantId'],
+  },
+
   // One row per desk: Inbox, Assignment & Routing, Agent and Metrics settings.
   // Deletes aren't recorded — the row only goes away with its desk.
   email_channel_preferences: {

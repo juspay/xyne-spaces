@@ -19,6 +19,7 @@ import { askDecision } from '@/services/decision/ask';
 import { isPrivateDecisionEngineConfigured, decisionEngineModel } from '@/services/decision/targets';
 import type { RunRole } from '@/services/otel/decisionMetrics';
 import type { DecisionQuestion } from '@/services/decision/types';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 const MAX_TITLE_LENGTH = 500;
 const MAX_DESCRIPTION_LENGTH = 4000;
@@ -113,7 +114,8 @@ const truncateText = (value: string, maxLength: number): string => {
 };
 
 const normalizePromptText = (value: string, maxLength: number): string =>
-  truncateText(extractPlainTextFromHtml(value), maxLength);
+  // DLP tokens become placeholders before the cut: a cut can split a token.
+  truncateText(extractPlainTextFromHtml(stripDlpTokens(value)), maxLength);
 
 /** Text as the prompt shows it: HTML to text and cut; a sealed value is shaped in a compose. */
 const promptText = async (

@@ -14,6 +14,7 @@ import { shapedText } from '@/services/llm/unreadablePrompt';
 import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import type { UnreadableString } from '@xyne/spec';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 const MAX_TITLE_LENGTH = 500;
 const MAX_DESCRIPTION_LENGTH = 4000;
@@ -78,7 +79,8 @@ const truncateText = (value: string, maxLength: number): string => {
 };
 
 const normalizePromptText = (value: string, maxLength: number): string =>
-  truncateText(extractPlainTextFromHtml(value), maxLength);
+  // DLP tokens become placeholders before the cut: a cut can split a token.
+  truncateText(extractPlainTextFromHtml(stripDlpTokens(value)), maxLength);
 
 const formatCandidateList = (candidates: readonly TicketBoardCandidateInput[]): string =>
   candidates

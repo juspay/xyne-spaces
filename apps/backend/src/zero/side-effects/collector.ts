@@ -1,3 +1,4 @@
+import { updateEndsReveal } from '@/services/dlp/revealRules';
 import { isCiphertextValue, readFormEntityValue, type Schema } from '@xyne/shared';
 import type { TableName } from '../acl/core/types';
 import {
@@ -22,6 +23,11 @@ export async function collectSideEffectJobs(
 ): Promise<void> {
   const operations = SIDE_EFFECT_OPERATION_CONFIG[table];
   if (!operations || !operations.includes(operation)) {
+    return;
+  }
+  // Users are updated often (profile, presence fields); only an update that takes the user out of
+  // the workspace has a side effect (DLP: their reveal grants are revoked).
+  if (table === 'users' && !isUserRemoval(args)) {
     return;
   }
   const entityId = extractEntityId(table, args);
@@ -254,6 +260,20 @@ export async function collectSideEffectJobs(
     }
   }
 
+  // A removed thread participant: the handler needs who and where once the row is gone.
+  if (operation === 'delete' && table === 'conversation_participants') {
+    const entity = await tx.run(zql.conversation_participants.where('id', entityId).one());
+    if (entity) {
+      previousValue = {
+        lastReadAt: entity.lastReadAt,
+        lastReplyAt: entity.lastReplyAt,
+        conversationId: entity.conversationId,
+        userId: entity.userId,
+        participationType: entity.participationType,
+      };
+    }
+  }
+
   if (operation === 'update' && table === 'conversation_participants') {
     const entity = await tx.run(zql.conversation_participants.where('id', entityId).one());
     if (entity) {
@@ -294,6 +314,11 @@ export async function collectSideEffectJobs(
     args,
     previousValue,
   });
+}
+
+/** A users update that marks the user as left, inactive, or of a role that never reveals (guest, community member). */
+export function isUserRemoval(args: unknown): boolean {
+  return updateEndsReveal((args ?? {}) as { leftAt?: unknown; status?: unknown; role?: unknown });
 }
 
 function extractEntityId(table: TableName, args: any): string | null {

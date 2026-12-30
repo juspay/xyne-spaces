@@ -27,6 +27,8 @@ import { RcasSideEffectHandler } from './tables/rcas-handler';
 import { TicketSubTicketMappingsSideEffectHandler } from './tables/ticket-sub-ticket-mappings-handler';
 import { TicketReferenceMappingsSideEffectHandler } from './tables/ticket-reference-mappings-handler';
 import { TicketStageRequestsSideEffectHandler } from './tables/ticket-stage-requests-handler';
+import { UserGroupsSideEffectHandler } from './tables/user-groups-handler';
+import { UsersSideEffectHandler } from './tables/users-handler';
 
 export class SideEffectHandlerFactory {
 
@@ -49,6 +51,10 @@ export class SideEffectHandlerFactory {
         return new ViewAccessSideEffectHandler(ctx);
       case 'user_group_mappings':
         return new UserGroupMappingsSideEffectHandler(ctx);
+      case 'user_groups':
+        return new UserGroupsSideEffectHandler(ctx);
+      case 'users':
+        return new UsersSideEffectHandler(ctx);
       case 'calls':
         return new CallSideEffectHandler(ctx);
       case 'tickets':

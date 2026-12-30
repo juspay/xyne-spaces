@@ -20,6 +20,7 @@ import { EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, 
 import { api, joinTextTemplate, UnreadableString } from '@xyne/spec';
 import { imgCids } from '@xyne/transform';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { beginCustomerReplyDlp } from '@/services/dlp/customerReply';
 import { db } from '@/database/client';
 import { websocketService } from '@/services/websocketService';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
@@ -335,6 +336,18 @@ export class EmailController {
 
       let result: { threadId: string; messageId?: string };
 
+      // A reply to the customer: hidden values that belong to this channel may go out as
+      // themselves (dlp.egressRestore); everything else in the mail goes out as placeholders.
+      const replyDlp = await beginCustomerReplyDlp({
+        workspaceId: conversation.workspaceId,
+        actorUserId: userId,
+        entityType: 'conversation',
+        entityId: conversationId,
+        destination: 'mail',
+        kind: 'MAIL',
+        conversationId,
+      });
+
       if (isFirstEmail) {
         // No provider thread exists yet, so every provider takes the same
         // path: send a new mail and let its thread id become this ticket's.
@@ -343,7 +356,8 @@ export class EmailController {
             error: `Provider ${externalSource.sourceType} cannot start a new email thread on an existing ticket`,
           });
         }
-        result = await adapter.sendMailNew({
+        const sendMailNew = adapter.sendMailNew.bind(adapter);
+        result = await replyDlp.run(() => sendMailNew({
           encryptedCredentials: externalSource.credentials,
           sourceId: externalSource.id,
           subject: replySubject,
@@ -353,13 +367,13 @@ export class EmailController {
           bcc: bccRecipients,
           ...(fromEmailAddress && { fromEmailAddress }),
           ...(fileAttachments.length > 0 && { fileAttachments }),
-        });
+        }));
       } else if (externalSource.sourceType === ExternalSourcePlatform.MICROSOFT) {
         const sender = MicrosoftDeskService.createEmailSender(
           externalSource.credentials,
           externalSource.id
         );
-         result = await sender.replyToConversation({
+        result = await replyDlp.run(() => sender.replyToConversation({
           content: outboundBody,
           subject: replySubject,
           to: toRecipients,
@@ -369,11 +383,11 @@ export class EmailController {
           threadId: latestEmail.externalThreadId,
           ...(fromEmailAddress && { fromEmailAddress }),
           ...(fileAttachments.length > 0 && { attachments: fileAttachments }),
-        });
+        }));
       } else if (externalSource.sourceType === ExternalSourcePlatform.GOOGLE) {
         const sender = GoogleService.createEmailSender(externalSource);
         try {
-          result = await sender.replyToConversation({
+          result = await replyDlp.run(() => sender.replyToConversation({
             content: outboundBody,
             subject: replySubject,
             to: toRecipients,
@@ -383,7 +397,7 @@ export class EmailController {
             latestExternalMessageId: latestEmail.externalMessageId,
             ...(fromEmailAddress && { fromEmailAddress }),
             ...(fileAttachments.length > 0 && { attachments: fileAttachments }),
-          });
+          }));
         } catch (sendErr: any) {
           logger.error('[EmailController] Google replyToConversation failed', {
             conversationId,
@@ -401,7 +415,7 @@ export class EmailController {
           sourceId
         );
 
-        const zohoResult = await zohoService.sendReply({
+        const zohoResult = await replyDlp.run(() => zohoService.sendReply({
           ticketId,
           content: safeBody,
           to: toRecipients,
@@ -412,9 +426,10 @@ export class EmailController {
           inReplyToThreadId: latestEmail.externalMessageId !== latestEmail.externalThreadId
             ? latestEmail.externalMessageId
             : undefined,
-        });
+        }));
         result = { threadId: zohoResult.threadId };
       }
+      await replyDlp.finish();
 
       logger.info('[EmailController] email_sent', {
         event: 'email_sent',

@@ -76,6 +76,11 @@ async function applyChanges(
       results.failed.push({ resourceName, error: `Invalid action: ${action}. Must be 'grant' or 'revoke'` });
       continue;
     }
+    // The DLP resource is held by workspace owners only (the permission matrix): it cannot be given here.
+    if (resourceName === 'DLP' && action === 'grant') {
+      results.failed.push({ resourceName, error: 'The Data protection resource cannot be given: workspace owners hold it' });
+      continue;
+    }
     if (!(await canChangeAccess(caller, resourceName, accessType as AccessType, await currentLevels(target, resourceName)))) {
       results.failed.push({ resourceName, error: `Forbidden: you need at least ${accessType} access on ${resourceName} to change it` });
       continue;

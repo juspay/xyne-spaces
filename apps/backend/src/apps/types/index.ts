@@ -138,6 +138,8 @@ export interface EmailEventPayload {
     /** emails.subject / emails.body (sealed): opened only as the event goes out (externalBody). */
     subject: UnreadableString;
     content: UnreadableString;
+    /** The desk channel the email belongs to. */
+    channelId?: string;
     to : string[];
     from : string;
     recipients: string[];

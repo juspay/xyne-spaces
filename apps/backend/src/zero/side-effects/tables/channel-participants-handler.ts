@@ -5,6 +5,7 @@ import { notificationService } from '@/services/notificationService';
 import { logger } from '@/utils/logger';
 import { ChannelScopeType } from '@xyne/shared';
 import { refreshCanvasPermissionsForChannel } from '@/services/canvasPermissionSync';
+import { revokeGrantsAfterZeroRemoval } from '@/services/dlp/grantRevocation';
 import { refreshRecordingTranscriptPermissionsForChannel } from '@/services/recordingTranscriptPermissionSync';
 
 export class ChannelParticipantsSideEffectHandler extends BaseSideEffectHandler {
@@ -21,6 +22,8 @@ export class ChannelParticipantsSideEffectHandler extends BaseSideEffectHandler 
       logger.warn(`[ChannelParticipantsHandler] No previousValue for deleted participant ID: ${job.entityId}`);
       return;
     }
+    // DLP: the reveal grants this user held through the channel go with the membership.
+    await revokeGrantsAfterZeroRemoval({ kind: 'CHANNEL', workspaceId: this.ctx.workspaceId, userId: previousValue.userId, channelId: previousValue.channelId });
     await Promise.all([
       refreshCanvasPermissionsForChannel(previousValue.channelId).catch(err =>
         logger.error(`[ChannelParticipantsHandler] canvas ACL refresh failed for channel ${previousValue.channelId}: ${err}`),

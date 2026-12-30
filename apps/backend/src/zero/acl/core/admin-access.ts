@@ -1,6 +1,7 @@
 import { Transaction } from '@rocicorp/zero';
 import { Schema, AccessType, WorkspaceRole, type UserGroup } from '@xyne/shared';
 import { zql } from '../../queries';
+import { userGroupHoldsRevealGrant } from '@/bypassAcl/dlpServices';
 import { MutationACLError, QueryContext } from './types';
 import type { AnyTransaction } from '../../unreadableTransaction';
 
@@ -93,7 +94,8 @@ type UserGroupManagementOperation = 'details' | 'members';
  *
  * USER-GROUPS admins may perform either operation. Non-admin creators may edit
  * group details, but may manage members only while the group has no resource
- * grants.
+ * grants and no active DLP reveal grant: adding yourself to such a group would
+ * give you what the group was given.
  */
 export async function canManageUserGroup(
   ctx: UserGroupManagementContext,
@@ -111,7 +113,8 @@ export async function canManageUserGroup(
   if (!isCreator) return false;
 
   const resourceGrant = await tx.run(zql.resource_access.where('groupId', userGroup.id).one());
-  return !resourceGrant;
+  if (resourceGrant) return false;
+  return !(await userGroupHoldsRevealGrant(userGroup.id, ctx.workspaceId));
 }
 
 /**

@@ -27,6 +27,7 @@ import { Prisma } from '@prisma/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
 import { plainMailText, type MailText } from '@/services/email/unreadableMail';
+import { withCustomerReplyDlp } from '@/services/dlp/customerReply';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
@@ -1957,6 +1958,11 @@ export class EmailService {
   async sendReplyOnConversation(
     params: {
       conversationId: string;
+      /**
+       * The user this automatic reply is sent for (a call's organiser, an automation's creator,
+       * the desk owner): hidden values go out as themselves only for the types that user may see.
+       */
+      actorUserId: string;
       /** HTML sent; may hold sealed parts (a call invite's title). */
       body: MailText;
       /**
@@ -2028,7 +2034,19 @@ export class EmailService {
     logger.info(
       `[emailService.sendReplyOnConversation] ${params.type} via ${externalSource.sourceType} conv=${params.conversationId}`,
     );
-    const sent = await adapter.sendMailReply({
+    // A reply to the customer: hidden values that belong to this channel may go out as themselves.
+    const sendMailReply = adapter.sendMailReply.bind(adapter);
+    const sent = await withCustomerReplyDlp(
+      {
+        workspaceId: conversation.workspaceId,
+        actorUserId: params.actorUserId,
+        entityType: ticket ? 'ticket' : 'conversation',
+        entityId: ticket?.id ?? params.conversationId,
+        destination: 'mail',
+        kind: 'MAIL',
+        conversationId: params.conversationId,
+      },
+      () => sendMailReply({
       encryptedCredentials: externalSource.credentials,
       sourceId: externalSource.id,
       body: params.body,
@@ -2039,7 +2057,8 @@ export class EmailService {
       latestExternalMessageId: latestEmail.externalMessageId,
       fromEmailAddress,
       ...(params.fileAttachments && { fileAttachments: params.fileAttachments }),
-    });
+      }),
+    );
 
     const externalMessageId = sent.messageId || sent.threadId;
     // `Re: <first mail's subject>`; that subject is sealed, so the stored one is composed.

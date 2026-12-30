@@ -70,6 +70,7 @@ import { callLobby } from './call-lobby/index.js';
 import { queues } from './queues/index.js';
 import { admin } from './admin/index.js';
 import { auditLogs } from './audit-logs/index.js';
+import { dlp } from './dlp/index.js';
 import { transit } from './transit/index.js';
 import { encryption } from './encryption/index.js';
 import { encryptionManifest } from './encryption-manifest/index.js';
@@ -168,6 +169,7 @@ export const api = route('', {
   queues,
   admin,
   auditLogs,
+  dlp,
   transit,
   encryption,
   encryptionManifest,
@@ -579,6 +581,7 @@ export const auth = defineAuth(api, {
   queues: 'session',
   admin: 'session',
   auditLogs: 'session',
+  dlp: 'session',
   transit: 'session',
   encryption: 'session',
   encryptionManifest: 'session',

@@ -1,9 +1,9 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { FormFieldType } from '@xyne/shared';
+import { FormFieldType, containsDlpToken } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
-import { comparableFormValue, formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { comparableFormValue, filterTextHash } from '@/utils/formEntityValueHash';
 import { findFormEntityValues, type StoredFormValue } from '@/database/repositories/formEntityValueRepository';
 import {
   buildKanbanTicketWhere,
@@ -17,6 +17,8 @@ const MAX_FALLBACK_TICKETS = 10_000;
 
 export const TICKET_ENTITY_TYPE = 'TICKET';
 export const NO_VALUE_GROUP = 'No Value';
+/** The group of a hidden (DLP-tokenized) value whose fingerprint is not stored yet. The dashboard uses the same name (kanbanHiddenValues.ts). */
+const HIDDEN_VALUE_GROUP = 'Hidden value';
 export const UNASSIGNED_GROUP = 'Unassigned';
 export const ALL_TICKETS_GROUP = 'All Tickets';
 export const UNKNOWN_CREATOR_GROUP = 'Unknown';
@@ -127,7 +129,7 @@ const matchesDynamicFilter = (
   const value = comparableFormValue(entry);
   if (Array.isArray(filterValue)) {
     // Text is sealed: its hash already folds case and compares the whole value.
-    if (entry.value instanceof UnreadableString) return filterValue.some(text => formEntityValueTextHash(text) === value);
+    if (entry.value instanceof UnreadableString) return filterValue.some(text => filterTextHash(text) === value);
 
     const normalizedValues = getJsonValueStrings(value);
     if (normalizedValues.length === 0) return false;
@@ -213,6 +215,13 @@ export const getFormFieldGroupKeys = (
     // groupTicketsByFormField uses.
     const text = fieldEntry?.value;
     if (text instanceof UnreadableString) return [{ groupKey: scalarValue, displayName: text }];
+    // Plain text that holds a DLP token: every stored copy of one hidden value has its own token,
+    // so the text would give one group per ticket. Its fingerprint (textHash, of the original
+    // value) is the same for all of them, and is what sealed text is grouped by above.
+    if (containsDlpToken(scalarValue)) {
+      const fingerprint = fieldEntry?.textHash;
+      return [{ groupKey: fingerprint && /^[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : HIDDEN_VALUE_GROUP, displayName: scalarValue }];
+    }
     return [{ groupKey: scalarValue.toLowerCase(), displayName: scalarValue }];
   }
 

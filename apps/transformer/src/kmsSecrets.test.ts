@@ -48,3 +48,18 @@ test('a missing or undecryptable secret fails startup, never falls back to env',
   const mounted = { ...env, KMS_CIPHERTEXT_DIR: dirWith({ TRANSFORMER_S2S_KEY: sealed('k') }) };
   await assert.rejects(loadKmsSecrets(mounted, broken), /KMS decryption failed for TRANSFORMER_S2S_KEY: permission denied/);
 });
+
+test('the DLP key is optional: decrypted when its file is there, never taken from plain env with KMS on', async () => {
+  const withKey = dirWith({ TRANSFORMER_S2S_KEY: sealed('k'), DLP_S2S_KEY_TRANSFORMER: sealed('dlp-key') });
+  const env = { SECRETS_KMS_KEY_NAME: KEY, KMS_CIPHERTEXT_DIR: withKey, DLP_SERVICE_URL: 'http://dlp:3010', DLP_S2S_KEY_TRANSFORMER: 'plain-in-env' };
+  assert.equal(loadConfig(env, await loadKmsSecrets(env, fakeKms)).dlp.s2sKey, 'dlp-key');
+
+  // Without its file the transformer still starts...
+  const withoutKey = dirWith({ TRANSFORMER_S2S_KEY: sealed('k') });
+  const bare = { SECRETS_KMS_KEY_NAME: KEY, KMS_CIPHERTEXT_DIR: withoutKey };
+  assert.deepEqual(await loadKmsSecrets(bare, fakeKms), { TRANSFORMER_S2S_KEY: 'k' });
+  // ...but a DLP URL then has no key, and the plain env value is not used in its place.
+  const envOnly = { ...bare, DLP_SERVICE_URL: 'http://dlp:3010', DLP_S2S_KEY_TRANSFORMER: 'plain-in-env' };
+  const secrets = await loadKmsSecrets(envOnly, fakeKms);
+  assert.throws(() => loadConfig(envOnly, secrets), /DLP_S2S_KEY_TRANSFORMER/);
+});
