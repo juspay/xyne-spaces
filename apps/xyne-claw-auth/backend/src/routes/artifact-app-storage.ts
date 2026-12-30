@@ -43,6 +43,7 @@
 
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
+import { ownedBy } from "../acl/policies/artifact-app.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { getRequesterId, requireOrg } from "../middleware/agent-acl.js";
@@ -135,7 +136,7 @@ async function resolveApp(
   });
   if (!app || app.isArchived) return { ok: false, status: 404, error: "App not found" };
 
-  if (app.ownerUserId !== requesterId) {
+  if (!(await ownedBy(app, requesterId))) {
     const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-app-storage", workspaceHint);
     const sameWorkspace = workspaceId !== null && workspaceId === app.workspaceId;
     if (!sameWorkspace || app.visibility !== VISIBILITY_WORKSPACE) {

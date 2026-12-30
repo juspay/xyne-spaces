@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * its person's current one, and not at all without one.
  */
 
-const state = vi.hoisted(() => ({ apps: [] as Array<Record<string, unknown>>, currentWorkspace: null as string | null }));
+const state = vi.hoisted(() => ({ apps: [] as Array<Record<string, unknown>>, currentWorkspace: null as string | null, memberOf: [] as string[] }));
 
 vi.mock("../../db.js", () => ({
   prisma: {
@@ -17,11 +17,12 @@ vi.mock("../../db.js", () => ({
   },
 }));
 vi.mock("../../lib/spaces-db.js", () => ({
-  getWorkspaceIdForUser: vi.fn(async () => state.currentWorkspace),
+  // A named workspace: whether they are in it. None named: the one they have open.
+  getWorkspaceIdForUser: vi.fn(async (_u: string, _c: string, named?: string) => (named ? (state.memberOf.includes(named) ? named : null) : state.currentWorkspace)),
   requestWorkspaceHint: vi.fn(() => undefined),
 }));
 
-const { view } = await import("./artifact-app.js");
+const { own, view } = await import("./artifact-app.js");
 const { runPrincipal } = await import("../identity.js");
 type Principal = import("../principal.js").Principal;
 
@@ -37,6 +38,22 @@ beforeEach(() => {
     { id: "app-ws2", ownerUserId: "u-a", workspaceId: "ws-2", visibility: "WORKSPACE" },
   ];
   state.currentWorkspace = "ws-2";
+});
+
+describe("an app's owner", () => {
+  const owner: Principal = { kind: "user", userId: "u-a", ids: ["u-a"], orgId: "org-1" };
+
+  it("has it while they are in its workspace, whichever one they have open", async () => {
+    state.memberOf = ["ws-1"];
+    expect([await own(owner, "app-ws1"), await view(owner, "app-ws1", req)]).toEqual([true, true]);
+    expect(await own(user, "app-ws1")).toBe(false);
+  });
+
+  it("loses it, published or not, once they left that workspace", async () => {
+    state.memberOf = ["ws-2"];
+    state.apps.push({ id: "app-private", ownerUserId: "u-a", workspaceId: "ws-1", visibility: "PRIVATE" });
+    for (const id of ["app-ws1", "app-private"]) expect([await own(owner, id), await view(owner, id, req)]).toEqual([false, false]);
+  });
 });
 
 describe("artifact-app.view of a WORKSPACE app", () => {

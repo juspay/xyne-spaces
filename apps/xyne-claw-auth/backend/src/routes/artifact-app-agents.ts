@@ -176,7 +176,7 @@ async function resolveAppContext(
     const app = await prisma.artifactApp.findUnique({ where: { id: input.appId } });
     if (!app || app.isArchived) return { ok: false, status: 404, error: "App not found" };
 
-    const isOwner = app.ownerUserId === requesterId;
+    const isOwner = await artifactApp.ownedBy(app, requesterId);
     if (!isOwner) {
       const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-app-agents", workspaceHint);
       const sameWorkspace = workspaceId !== null && workspaceId === app.workspaceId;

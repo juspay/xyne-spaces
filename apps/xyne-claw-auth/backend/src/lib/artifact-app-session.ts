@@ -17,6 +17,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { ownedBy } from "../acl/policies/artifact-app.js";
 import { actingOrg } from "../acl/principal.js";
 import { prisma } from "../db.js";
 import { gcsService } from "../services/storageService.js";
@@ -145,7 +146,7 @@ export async function attachArtifactToApp(input: {
       });
     }
 
-    if (existing.isArchived || existing.ownerUserId !== userId) {
+    if (existing.isArchived || !(await ownedBy(existing, userId))) {
       log.warn(`user ${userId} cannot write app ${appId}; not versioning`);
       return null;
     }
