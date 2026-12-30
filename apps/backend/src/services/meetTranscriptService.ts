@@ -1,6 +1,7 @@
 import { AuthProvider } from '@xyne/shared';
 import {
   findMeetTranscriptCallInWorkspace,
+  meetTranscriptOptedInInWorkspace,
   processMeetTranscriptAsOwner,
   storeMeetTranscriptAsOwner,
 } from '@/bypassAcl/meetTranscriptServices';
@@ -232,13 +233,18 @@ class MeetTranscriptService {
     return [...pick(starting, true, 'enable'), ...pick(live, false, 'capture'), ...pick(ended, null, 'save')];
   }
 
-  /** One job of the pass, for the Call it names, re-read in the Call's workspace. True when it did something. */
+  /**
+   * One job of the pass, for the Call it names, re-read in the Call's workspace. The pass's filters hold here as
+   * well: the organiser has opted in, and `enable` is for the organiser's own meeting, `capture` for an attendee's.
+   * True when it did something.
+   */
   async runJob({ action, callId, workspaceId }: MeetTranscriptJob): Promise<boolean> {
     if (!this.enabled) return false;
     const call = await findMeetTranscriptCallInWorkspace(callId, workspaceId);
-    if (!call) return false;
-    if (action === 'enable') return await this.enableTranscription(call);
-    if (action === 'capture') return await this.captureLiveConference(call);
+    if (!call || !(await meetTranscriptOptedInInWorkspace(call.createdByUserId, workspaceId))) return false;
+    const organiser = organisesMeeting(call);
+    if (action === 'enable') return organiser && (await this.enableTranscription(call));
+    if (action === 'capture') return !organiser && (await this.captureLiveConference(call));
     return await this.saveTranscript(call);
   }
 

@@ -21,6 +21,10 @@ jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
   findMeetTranscriptCallInWorkspace: jest.fn(async (externalId: string) =>
     mockCalls.find((c: { externalId: string }) => c.externalId === externalId) ?? null,
   ),
+  // As the real one: the opt-in set the test gives findMeetTranscriptUserIds.
+  meetTranscriptOptedInInWorkspace: jest.fn(async (userId: string) =>
+    (await jest.requireMock('@/services/meetTranscriptQueries').findMeetTranscriptUserIds([userId])).has(userId),
+  ),
   // As the real ones: run the operation (here the mocked services) as the call's owner.
   storeMeetTranscriptAsOwner: jest.fn((call: { externalId: string }, entries: unknown) =>
     jest.requireMock('@/services/transcriptService').transcriptService.storeRawTranscript(call.externalId, entries),
@@ -175,6 +179,20 @@ describe('the per-call jobs', () => {
     (redisService.set as jest.Mock).mockResolvedValue(false); // already tried
     await expect(runJob('enable', upcoming)).resolves.toEqual({ enabled: 0, saved: 0 });
     expect(enableMeetAutoTranscription).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves users who did not opt in alone, and never changes settings for a guest', async () => {
+    const guest = call({ id: 'g', startsAt: at(10), endsAt: at(40), metadata: { calendarOwnerEmail: 'me@juspay.in', organizer: { email: 'boss@other.com' } } });
+    const notOptedIn = call({ id: 'n', createdByUserId: 'u2', startsAt: at(10), endsAt: at(40) });
+    await expect(runJob('enable', guest)).resolves.toEqual({ enabled: 0, saved: 0 });
+    await expect(runJob('enable', notOptedIn)).resolves.toEqual({ enabled: 0, saved: 0 });
+    await expect(runJob('capture', notOptedIn)).resolves.toEqual({ enabled: 0, saved: 0 });
+    await expect(runJob('save', notOptedIn)).resolves.toEqual({ enabled: 0, saved: 0 });
+    // The organiser's own live meeting is not captured as an attendee's: Meet records it for them.
+    await runJob('capture', call({ startsAt: at(-10), endsAt: at(20) }));
+    expect(enableMeetAutoTranscription).not.toHaveBeenCalled();
+    expect(getMeetSpace).not.toHaveBeenCalled();
+    expect(listMeetConferenceRecords).not.toHaveBeenCalled();
   });
 
   it("captures the sitting in progress for an attendee's live meeting", async () => {

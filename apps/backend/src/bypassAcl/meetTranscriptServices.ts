@@ -3,7 +3,7 @@ import { transcriptService } from '@/services/transcriptService';
 import type { ComposedTranscript } from '@/services/encryption/unreadableBuilder';
 import { asService } from './base';
 import type { DbCall } from '@/database/db';
-import { findCalendarMeetCallByExternalId, type MeetTranscriptCall } from '@/services/meetTranscriptQueries';
+import { findCalendarMeetCallByExternalId, findMeetTranscriptUserIds, type MeetTranscriptCall } from '@/services/meetTranscriptQueries';
 
 /**
  * Database access for the Google Meet transcript worker (services/meetTranscriptService.ts),
@@ -51,5 +51,16 @@ export function findMeetTranscriptCallInWorkspace(externalId: string, workspaceI
     'meet-transcript-worker',
     workspaceId,
     async () => await findCalendarMeetCallByExternalId(externalId),
+  );
+}
+
+/** Whether `userId` has Meet transcripts on, read in `workspaceId` (the job runs for no user). */
+export function meetTranscriptOptedInInWorkspace(userId: string, workspaceId: string): Promise<boolean> {
+  return asService(
+    ['UserPreference'],
+    "meet transcript worker: checks that a queued job's organiser has Meet transcripts on, in its workspace",
+    'meet-transcript-worker',
+    workspaceId,
+    async () => (await findMeetTranscriptUserIds([userId])).has(userId),
   );
 }
