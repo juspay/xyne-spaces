@@ -38,7 +38,7 @@ import { TextInput, textSource } from "./texts.js";
 import type { SkillFileInput } from "../repositories/skillRepository.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
-import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { contentTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("skills");
@@ -298,6 +298,12 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   ok(res, skill);
 }));
 
+/** An agent admin changing another person's skill that everyone uses: their passkey for exactly this `content`. */
+async function requireOthersGlobal(req: Request, skill: { slug: string; scope: string; ownerUserId: string | null }, action: string, content: unknown): Promise<void> {
+  if (skill.scope !== "global" || isSelf(principalOf(req), skill.ownerUserId)) return;
+  await requireAdminPasskey(req, action, `${skill.slug} ${contentTarget(content)}`, "agent-admin");
+}
+
 // Update a skill (owner or admin)
 router.put("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const existing = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -320,6 +326,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), 
   // A legacy client resends an unchanged legacy body with every save: no new version for it.
   const contentInput = content === undefined ? undefined : TextInput.safeParse(typeof content === "string" ? content.trim() : content);
   if (contentInput && !contentInput.success) throw badRequest("content must be text or a sealed text");
+  await requireOthersGlobal(req, existing, "skill-edit", { name, description, content, enabled });
   if (contentInput?.success && contentInput.data !== existing.content) {
     const { source, base } = textSource(req, contentInput.data);
     await skillRepository.putBody({ orgId: existing.orgId, userId: getRequesterId(req) ?? TEXT_AGENT }, existing, source, base);
@@ -554,6 +561,7 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
     throw new HttpError(413, `total bundle exceeds the ${MAX_BUNDLE_BYTES}-byte limit`);
   }
 
+  await requireOthersGlobal(req, skill, "skill-files", rawFiles);
   try {
     await skillRepository.replaceFiles({ orgId: skill.orgId, userId: requesterId }, skill, sanitized, deleteSignature.data);
   } catch (err) {

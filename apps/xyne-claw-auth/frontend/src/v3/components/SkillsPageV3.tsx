@@ -162,7 +162,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
   ) => {
     setTogglingSlug(skill.slug);
     try {
-      await updateSkill(skill.slug, { enabled: value });
+      await updateSkill(skill.slug, { enabled: value }, userId);
       showSnackbar({
         variant: "success",
         title: value
@@ -171,13 +171,10 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
       });
       reload();
     } catch (err) {
-      const status = (err as { status?: number })?.status;
       showSnackbar({
         variant: "error",
-        title:
-          status === 403
-            ? "Only the owner can modify this skill"
-            : "Failed to update skill",
+        title: "Failed to update skill",
+        description: err instanceof Error ? err.message : undefined,
       });
     } finally {
       setTogglingSlug(null);
@@ -497,6 +494,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
       <CreateSkillDialog
         open={showCreateDialog}
         onOpenChange={(open) => setShowCreateDialog(open)}
+        userId={userId}
         onCreated={() => {
           setShowCreateDialog(false);
           reload();

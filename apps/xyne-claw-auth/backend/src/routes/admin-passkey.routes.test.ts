@@ -171,6 +171,7 @@ const org = (action: string, target: string): Approval => ({ action, target });
 const agentAdmin = (action: string, target: string): Approval => ({ action, target, role: "agent-admin" });
 
 const THEIRS = { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", ownerUserId: "user-2" };
+const GLOBAL_SKILL = { id: "skill-1", orgId: "org-1", slug: "report", scope: "global", ownerUserId: "user-2", content: "" };
 const CLONE = { id: "req-1", orgId: "org-1", status: "pending", requestType: "clone", agentId: "agent-1", requesterId: "user-3", count: 1 };
 
 const CASES: Case[] = [
@@ -196,6 +197,8 @@ const CASES: Case[] = [
   ["add another person's agent to an agent's shared key", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2", "agent-3"] } }, org("shared-key-share", `helper codex 2 ${sha256("agent-2\nagent-3")}`), { agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
   ["add another person's agent to one's own shared key", settingsRouter, "POST /provider-credentials/:provider/share", { params: { provider: "codex" }, body: { agentIds: ["agent-2"] } }, agentAdmin("shared-key-share", `own codex 1 ${sha256("agent-2")}`), { user: { orgId: "org-1" }, userProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" } }],
   ["delete another person's agent", agentsRouter, "DELETE /:slug", { params: { slug: "helper" } }, agentAdmin("agent-delete", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", ownerUserId: "user-2" } }],
+  ["turn off another person's skill that everyone uses", skillsRouter, "PUT /:slug", { params: { slug: "report" }, body: { enabled: false } }, agentAdmin("skill-edit", `report ${sha256('{"enabled":false}')}`), { skillRepository: GLOBAL_SKILL }],
+  ["change its files", skillsRouter, "PUT /:slug/files", { params: { slug: "report" }, body: { files: [{ relativePath: "a.txt", content: "A" }] } }, agentAdmin("skill-files", `report ${sha256('[{"relativePath":"a.txt","content":"A"}]')}`), { skillRepository: GLOBAL_SKILL }],
   ["delete another person's skill", skillsRouter, "DELETE /:slug", { params: { slug: "report" } }, agentAdmin("skill-delete", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", ownerUserId: "user-2" } }],
   ["change another person's connector", serversRouter, "POST /", { body: CONNECTOR }, org("mcp-connector-edit", "acme"), { mcpServer: { id: "server-1", type: "acme", custom: { orgId: "org-1", ownerUserId: "user-2", updatedAt: new Date() } } }],
   ["promote an agent", agentsRouter, "POST /:slug/promote", { params: { slug: "helper" } }, agentAdmin("agent-promote", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "personal", skills: [], tools: [] } }],
@@ -408,6 +411,13 @@ describe("what needs no passkey here", () => {
     await free(subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "admin-1" } });
     await free(loopCommandsRouter, "DELETE /:id", { params: { id: "loop-1" } }, { loopCommandDefinition: { id: "loop-1", name: "tidy", createdByUserId: "admin-1" } });
     await free(designSystemsRouter, "DELETE /:id", { params: { id: "ds-1" } }, { designSystemRepository: { id: "ds-1", name: "Brand", createdBy: "admin-1" } });
+  });
+
+  it("editing one's own skill that everyone uses, or another person's that only they use", async () => {
+    for (const skill of [{ ...GLOBAL_SKILL, ownerUserId: "admin-1" }, { ...GLOBAL_SKILL, scope: "personal" }]) {
+      await free(skillsRouter, "PUT /:slug", { params: { slug: "report" }, body: { enabled: false } }, { skillRepository: skill });
+      await free(skillsRouter, "PUT /:slug/files", { params: { slug: "report" }, body: { files: [] } }, { skillRepository: skill });
+    }
   });
 
   it("the owner deleting their own connector, though they are an admin", async () => {

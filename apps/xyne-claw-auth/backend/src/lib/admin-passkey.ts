@@ -31,6 +31,9 @@ export const LIST_CONCURRENCY = 5;
 export const listTarget = (ids: readonly string[]): string =>
   `${ids.length} ${crypto.createHash("sha256").update([...ids].sort().join("\n")).digest("hex")}`;
 
+/** One approval of exactly this content of a request, by its SHA-256 (browser/device.ts contentTarget). */
+export const contentTarget = (content: unknown): string => crypto.createHash("sha256").update(JSON.stringify(content) ?? "").digest("hex");
+
 /** The list a request sends in `field`: ids, each once and at most MAX_LIST. */
 export function listOf(body: unknown, field: string): string[] {
   const sent = (body as Record<string, unknown> | undefined)?.[field];
