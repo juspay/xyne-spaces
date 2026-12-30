@@ -363,7 +363,7 @@ async function runDistillAttempt(
     }
   } catch (err) {
     log.warn(`[user-memory-curator] LLM call failed userId=${userId}: ${errorName(err)}`);
-    return { ok: false, error: err instanceof Error ? err.message : String(err), retryable: true, meta };
+    return { ok: false, error: errorName(err), retryable: true, meta };
   }
 
   return parseCandidates(raw, cited, userId, meta);

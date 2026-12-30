@@ -15,7 +15,7 @@
  */
 
 import { CONFIG } from "../config.js";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
 import type { MemoryProvider, SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
@@ -118,7 +118,7 @@ export async function classifySessionSubsystemForBank(
     logger.warn("[curator-client] subsystem taxonomy/classification failed open", {
       sessionId: args.sessionId,
       bankId,
-      err: errMsg(err),
+      err: errKind(err),
     });
     return null;
   }

@@ -12,7 +12,7 @@
  */
 
 import { Agent } from "undici";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
 import { baseRecordId, packRecordsIntoBatches } from "./userMemoryBatcher.js";
 import { CONFIG } from "../config.js";
@@ -209,7 +209,7 @@ async function fetchExistingUserMemories(userId: string): Promise<ExistingUserMe
   } catch (err) {
     logger.warn("[user-memory-curator-client] fetchExistingUserMemories failed — curator will create-only", {
       userId,
-      err: errMsg(err),
+      err: errKind(err),
     });
     return [];
   }
@@ -402,7 +402,7 @@ export async function curateAndPersistBatch(args: {
             source,
             subsystem: row.subsystem,
             signalScore: row.signalScore,
-            err: errMsg(err),
+            err: errKind(err),
           },
         );
       }
