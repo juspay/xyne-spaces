@@ -123,10 +123,10 @@ async function sendUnreadableBody(request: {
 }): Promise<TriggerWebhookOutput> {
   const { method, logUrl } = request;
   if (request.encoding === 'FORM') {
-    throw new Error('[TRIGGER_WEBHOOK] a form body cannot carry an email\'s text; use JSON or RAW encoding');
+    throw new Error('[TRIGGER_WEBHOOK] a form body cannot carry encrypted text (an email\'s or an agent\'s); use JSON or RAW encoding');
   }
   if (!isEgressGatewayOn()) {
-    throw new Error('[TRIGGER_WEBHOOK] a body with an email\'s text is sent only through the egress gateway, which is off');
+    throw new Error('[TRIGGER_WEBHOOK] a body with encrypted text (an email\'s or an agent\'s) is sent only through the egress gateway, which is off');
   }
   const response = await sendExternal({
     operation: 'automation:trigger-webhook',

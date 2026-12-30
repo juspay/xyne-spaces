@@ -35,6 +35,7 @@ jest.mock('@/framework/api', () => ({
     }
   },
 }));
+jest.mock('@/workflowsV2/encryption/workflowTransit', () => ({ workflowTransitRequired: () => true }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 
 const step = { executionId: 'exec-1', stepName: 'step_0', workspaceId: 'ws-1' };

@@ -195,11 +195,11 @@ export function checkRunJsonSteps(
   if (rule) reportUncoveredEnums(rule);
 }
 
-/** Whether every text in `value` is ciphertext, and there is at least one. */
+/** Whether every text in `value` is ciphertext or empty, and there is at least one ciphertext. */
 function allTextSealed(value: unknown): boolean {
   let sealed = 0;
   const walk = (node: unknown): boolean => {
-    if (typeof node === 'string') return isCiphertextValue(node) && ++sealed > 0;
+    if (typeof node === 'string') return node === '' || (isCiphertextValue(node) && ++sealed > 0);
     if (Array.isArray(node)) return node.every(walk);
     if (node && typeof node === 'object') return Object.values(node).every(walk);
     return true;

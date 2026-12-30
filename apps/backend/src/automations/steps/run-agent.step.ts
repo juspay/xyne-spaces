@@ -48,6 +48,8 @@ type RunAgentOutput = z.infer<typeof RunAgentOutputSchemaPermissive> & Record<st
 export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, RunAgentOutput> {
   readonly type = 'RUN_AGENT';
   override readonly unreadableTextFields = ['prompt'] as const;
+  // Claw can't open an answer Spaces has stored.
+  override readonly agentTextFields = [] as const;
   readonly configSchema = RunAgentConfigSchema;
   readonly outputSchema = RunAgentOutputSchemaPermissive;
   readonly name = 'Run an agent';
@@ -134,6 +136,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
 
     try {
       const parsed = parseAgentJson(rawResult);
+      if (Object.keys(parsed).length === 1 && parsed['result'] === '') throw new Error('the answer is empty');
       assertMatchesSchema(parsed, declaredSchema);
       const filesNotSent = (agentRawResult as { filesNotSent?: unknown }).filesNotSent;
       if (typeof filesNotSent === 'number' && !('filesNotSent' in parsed)) {

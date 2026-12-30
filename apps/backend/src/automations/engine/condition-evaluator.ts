@@ -252,7 +252,7 @@ export async function answerUnreadableTextConditions(
   context: AutomationContext,
 ): Promise<UnreadableTextAnswers> {
   const answers: UnreadableTextAnswers = new WeakMap();
-  const agentLeaves: { leaf: LeafCondition; texts: UnreadableString[]; needle: string; match: TextMatch }[] = [];
+  const agentLeaves: { leaf: LeafCondition; texts: UnreadableString[]; plainHit: boolean; needle: string; match: TextMatch }[] = [];
   const leaves: { leaf: LeafCondition; path: string; needle: string; match: { mode: 'contains' | 'equals' | 'startsWith'; negate?: boolean } }[] = [];
   const walk = (condition: Condition): void => {
     if ('all' in condition) condition.all.forEach(walk);
@@ -273,7 +273,8 @@ export async function answerUnreadableTextConditions(
           throw new Error(`The condition "${condition.operator}" on {{${path}}} can't be checked: an agent's text answer is encrypted. Use contains, equals, not equals or starts with, or have the agent answer a number or true/false.`);
         }
         refuseAgentOperand(condition, context);
-        agentLeaves.push({ leaf: condition, texts, needle: String(needle), match: list ? { mode: 'equals' } : match });
+        const plainHit = list && value.some(item => item === needle);
+        agentLeaves.push({ leaf: condition, texts, plainHit, needle: String(needle), match: list ? { mode: 'equals' } : match });
         return;
       }
       refuseAgentOperand(condition, context);
@@ -284,11 +285,11 @@ export async function answerUnreadableTextConditions(
   };
   conditions.forEach(walk);
   await Promise.all(
-    agentLeaves.map(async ({ leaf, texts, needle, match }) => {
+    agentLeaves.map(async ({ leaf, texts, plainHit, needle, match }) => {
       const found = await Promise.all(
         texts.map(text => matchTextSafe(text, [needle], { workspaceId: context.automation.workspaceId, caseSensitive: true, mode: match.mode })),
       );
-      const matched = found.some(hits => hits.length > 0);
+      const matched = plainHit || found.some(hits => hits.length > 0);
       answers.set(leaf, match.negate ? !matched : matched);
     }),
   );

@@ -28,23 +28,11 @@ export function holdsUnreadable(value: unknown): boolean {
   return !!value && typeof value === 'object' && Object.values(value).some(holdsUnreadable);
 }
 
-/** An answer's object or list as JSON text, its unreadable texts kept apart. */
-export function jsonParts(value: unknown): (string | UnreadableString)[] {
-  const texts: UnreadableString[] = [];
-  const marked = (inner: unknown): unknown => {
-    if (inner instanceof UnreadableString) return `\uE000${texts.push(inner) - 1}\uE001`;
-    if (Array.isArray(inner)) return inner.map(marked);
-    if (inner && typeof inner === 'object') return Object.fromEntries(Object.entries(inner).map(([k, v]) => [k, marked(v)]));
-    return inner;
-  };
-  return JSON.stringify(marked(value)).split(/\uE000(\d+)\uE001/).map((part, i) => (i % 2 === 0 ? part : (texts[Number(part)] ?? '')));
-}
-
 /** Why a setting can't be filled with an agent's text, for the author. */
 export const agentTextRefused = (setting: string, ref: string): string =>
-  `"${setting}" can't be filled with {{${ref}}}: an agent's text answer is encrypted, so an automation can only put it in the text of a message, an email, a webhook or an agent's prompt. Choose a fixed value here.`;
+  `"${setting}" can't be filled with {{${ref}}}: an agent's text answer is encrypted, so an automation can only put it in the text of a message, an email or a webhook. Choose a fixed value here.`;
 
-/** Whether a step's field at `location` (`title`, `headers.X`) takes an agent's text: its `unreadableTextFields` name it. */
+/** Whether a step's field at `location` (`title`, `headers.X`) takes an agent's text: its `agentTextFields` (else its `unreadableTextFields`) name it. */
 export const takesAgentText = (location: string, unreadableTextFields: readonly string[] | undefined): boolean =>
   !!unreadableTextFields?.includes(location);
 

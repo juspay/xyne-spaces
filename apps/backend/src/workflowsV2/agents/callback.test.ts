@@ -33,6 +33,7 @@ jest.mock('@/framework/api', () => ({
     }
   },
 }));
+jest.mock('@/workflowsV2/encryption/workflowTransit', () => ({ ...jest.requireActual<object>('@/workflowsV2/encryption/workflowTransit'), workflowTransitRequired: () => true }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 
 const text = `ENC:v1|dek-1|${randomBytes(48).toString('base64')}`;

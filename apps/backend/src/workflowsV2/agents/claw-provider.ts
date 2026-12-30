@@ -363,7 +363,7 @@ export function buildTask(input: AgentRunInput): string {
       '---',
       '',
       'Your previous response could not be accepted. Reason: '
-      + `${input.repair.reason}${input.repair.error ? ` — ${input.repair.error}` : ''}`,
+      + `${input.repair.reason}${input.repair.error ? ` — ${input.repair.error.replace(/ENC:v[^\s"',}\]]+/g, '(encrypted)')}` : ''}`,
     );
   }
 

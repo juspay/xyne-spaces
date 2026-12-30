@@ -3,8 +3,8 @@ import { marked } from 'marked';
 import type { AutomationContext } from '../types/context';
 import { tokenize, isPureRef, extractRefPath } from '../util/variable-ref';
 import { UnreadableString } from '@xyne/spec';
-import { UnreadableTemplate } from './unreadable-template';
-import { holdsUnreadable, isAgentStep, jsonParts, openAgentAnswer } from './agent-text';
+import { JsonPart, UnreadableTemplate } from './unreadable-template';
+import { holdsUnreadable, isAgentStep, openAgentAnswer } from './agent-text';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -70,7 +70,7 @@ export class VariableResolver {
     const tokens = tokenize(value);
     let result = '';
     // UnreadableString refs (an email's subject / body) are kept apart from the text around them.
-    const unreadableParts: (string | UnreadableString)[] = [];
+    const unreadableParts: (string | UnreadableString | JsonPart)[] = [];
     let stripNextSpanClose = false;
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -87,8 +87,7 @@ export class VariableResolver {
         continue;
       }
       if (holdsUnreadable(resolvedValue)) {
-        const [first = '', ...rest] = jsonParts(resolvedValue);
-        unreadableParts.push(result, first, ...rest);
+        unreadableParts.push(result, new JsonPart(resolvedValue));
         result = '';
         continue;
       }

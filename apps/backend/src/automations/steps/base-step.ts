@@ -55,6 +55,9 @@ export abstract class BaseActionStep<
    */
   readonly unreadableTextFields?: readonly string[];
 
+  /** The fields that take an agent's encrypted text, when they aren't the `unreadableTextFields`. */
+  readonly agentTextFields?: readonly string[];
+
   abstract execute(config: z.infer<TConfig>, context: AutomationContext): Promise<TOutput>;
 
   onResume?(

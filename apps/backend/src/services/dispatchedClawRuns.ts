@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { redisService } from '@/services/redisService';
+import { workflowTransitRequired } from '@/workflowsV2/encryption/workflowTransit';
 
 /**
  * Claw runs Spaces has dispatched and not yet had a result for. A callback names its target in the
@@ -30,8 +31,9 @@ export function dispatchedClawRuns(keyPrefix: string) {
       await save(runId, target);
       return runId;
     },
-    /** `register`, with the workspace the run belongs to (`workspaceOf`). */
+    /** `register`, with the workspace the run belongs to (`workspaceOf`). Its answer comes back encrypted only. */
     async registerIn(workspaceId: string, ...target: string[]): Promise<string> {
+      if (!workflowTransitRequired()) throw new Error('An agent step needs encryption, which is switched off here.');
       const runId = randomUUID();
       await redisService.set(`${key(runId)}:workspace`, workspaceId, RUN_TTL_SECONDS);
       await save(runId, target);
