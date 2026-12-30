@@ -9130,11 +9130,15 @@ interface WorkflowRow {
   stepCount?: number;
   updatedAt?: string;
   permittedActions?: string[];
-  versions?: { published: number | null; draft: { version: number; config: string } | null };
+  liveVersion?: number | null;
+  editable?: { version: number; status: string; config: string } | null;
 }
 
+/** On, off, or a draft when nothing was published yet. */
+const wfStatus = (w: WorkflowRow): string => (w.liveVersion === null ? (w.editable?.status ?? "DRAFT") : w.status);
+
 const wfRow = (w: WorkflowRow, tz: string): string =>
-  `- ${w.id} — ${wfNameOf(w.metadata)} [${w.status}] trigger=${w.eventType} folder=${w.folderId}` +
+  `- ${w.id} — ${wfNameOf(w.metadata)} [${wfStatus(w)}] trigger=${w.eventType} folder=${w.folderId}` +
   `${w.stepCount !== undefined ? ` steps=${w.stepCount}` : ""}${w.updatedAt ? ` updated=${wfAt(w.updatedAt, tz)}` : ""}`;
 
 const wfIdProp = { type: "string", description: "Workflow id (from spaces-workflows-list)." };
@@ -9234,12 +9238,12 @@ function flowTurn(t: FlowTurn): string {
   return wfClip(out.join("\n"), WF_MAX_FLOW);
 }
 
-/** The definition an edit starts from: the draft holding the edits not published yet, else the published one. */
-const wfEdited = (w: WorkflowRow): unknown => wfParsed(w.versions?.draft?.config ?? w.config);
+/** The definition an edit starts from: the version holding edits not published yet, else the live one. */
+const wfEdited = (w: WorkflowRow): unknown => wfParsed(w.editable?.config ?? w.config);
 
 /** Says so when a workflow's edits wait in a draft. */
 const wfDraftNote = (w: WorkflowRow): string =>
-  w.versions?.draft ? ` The edits are in draft v${w.versions.draft.version}: runs use v${w.versions.published} until someone publishes the draft in the workflow builder.` : "";
+  w.editable && w.liveVersion != null ? ` The edits are in draft v${w.editable.version}: runs use v${w.liveVersion} until someone publishes the draft in the workflow builder.` : "";
 
 const flowOf = (config: unknown): ConversationalFlow | null => (wfIsObj(config) ? (readConversationalFlow(config as unknown as FlowConfig) ?? null) : null);
 
@@ -9274,7 +9278,7 @@ const spacesWorkflowsList: ToolDef = {
     for (let page = 0; page < (needle || status ? WF_MAX_SCAN_PAGES : 1); page++) {
       if (cursor) q.set("cursor", cursor);
       const res = (await wfCall(`/workflows?${q}`)) as { workflows?: WorkflowRow[]; nextCursor?: string };
-      rows.push(...(res.workflows ?? []).filter((w) => (!needle || wfNameOf(w.metadata).toLowerCase().includes(needle)) && (!status || w.status === status)));
+      rows.push(...(res.workflows ?? []).filter((w) => (!needle || wfNameOf(w.metadata).toLowerCase().includes(needle)) && (!status || wfStatus(w) === status)));
       cursor = res.nextCursor ?? "";
       if (!cursor || rows.length >= 50) break;
     }
@@ -9301,16 +9305,16 @@ const spacesWorkflowGet: ToolDef = {
   handler: withToolErrors("Workflow get error", async (args) => {
     const id = wfStr(args["workflowId"]);
     if (!id) return err("workflowId is required");
-    const w = (await wfCall(`/workflows/${wfEnc(id)}`)) as WorkflowRow;
+    const w = (await wfCall(`/workflows/${wfEnc(id)}?editable=1`)) as WorkflowRow;
     const config = wfEdited(w);
     const flow = flowOf(config);
     const only = Array.isArray(args["screenIds"]) ? args["screenIds"].map(wfStr) : undefined;
     const webhook = wfIsObj(config) && wfIsObj(config["trigger"]) && config["trigger"]["type"] === "WEBHOOK_V2";
     return ok(
-      `${wfNameOf(w.metadata)} (${w.id}) [${w.status}] trigger=${w.eventType} folder=${w.folderId}\n` +
+      `${wfNameOf(w.metadata)} (${w.id}) [${wfStatus(w)}] trigger=${w.eventType} folder=${w.folderId}\n` +
         `permittedActions: ${(w.permittedActions ?? []).join(", ") || "none"}\n` +
         `${webhook ? `webhook: POST ${WF_BASE}/webhooks/${id} (on the Spaces backend host; no login — the trigger verifies the sender)\n` : ""}` +
-        `${w.summary ? `summary: ${w.summary}\n` : ""}metadata: ${wfJson(wfParsed(w.metadata), 2000)}\n${w.versions?.draft ? `Shown below is the draft.${wfDraftNote(w)}\n` : ""}\n` +
+        `${w.summary ? `summary: ${w.summary}\n` : ""}metadata: ${wfJson(wfParsed(w.metadata), 2000)}\n${wfDraftNote(w) ? `Shown below is the draft.${wfDraftNote(w)}\n` : ""}\n` +
         (flow && args["raw"] !== true ? `conversational flow:\n${flowDescribe(flow, only)}` : `config:\n${wfJson(config, flow ? WF_MAX_FLOW : Infinity)}`),
     );
   }),
@@ -9421,7 +9425,7 @@ const spacesWorkflowSave: ToolDef = {
     "With workflowId it EDITS: any of name, config (the WHOLE new definition, not a patch), summary, metadata (merged) or folderId (a move). " +
     "REQUIRED FIRST: spaces-workflow-schema for real types, fields, options and variables, then its kind=validate on the config — skip it and you will invent fields. " +
     "`folder` instead works on a FOLDER: { name, parentId? } makes one (top level when parentId is omitted), { id, name?, parentId?, topLevel? } renames and/or moves it; folders cannot be deleted. " +
-    "Once a workflow has been turned on, a config edit is saved as a draft and runs keep the published version until someone publishes it in the builder. " +
+    "Once a workflow has been turned on, a config edit is saved as a draft and runs keep the live version until someone publishes it in the builder. " +
     "You cannot publish, activate, approve, deactivate or delete: the workflow is left in the status the server gives it, which is returned.",
   inputSchema: {
     type: "object",
@@ -9462,7 +9466,7 @@ const spacesWorkflowSave: ToolDef = {
     if (id) {
       if (Object.keys(body).length === 0) return err("Nothing to change: pass at least one of name, config, summary, metadata, folderId.");
       const w = (await wfCall(`/workflows/${wfEnc(id)}`, body, "PUT")) as WorkflowRow;
-      return withFacts(ok(`Updated workflow ${w.id} "${wfNameOf(w.metadata)}", status ${w.status}.${config ? wfDraftNote(w) : ""}`), { id: w.id, kind: "workflow" });
+      return withFacts(ok(`Updated workflow ${w.id} "${wfNameOf(w.metadata)}", status ${wfStatus(w)}.${config ? wfDraftNote(w) : ""}`), { id: w.id, kind: "workflow" });
     }
     if (!body["name"] || !body["folderId"]) return err("name and folderId are required to create");
     const tpl = args["conversational"];
@@ -9473,7 +9477,7 @@ const spacesWorkflowSave: ToolDef = {
     } else if (!config) return err("config must be an object (or pass conversational for a conversational flow)");
     const w = (await wfCall("/workflows", body)) as WorkflowRow;
     const flow = flowOf(wfParsed(w.config));
-    return withFacts(ok(`Created workflow ${w.id} "${String(body["name"])}" with status ${w.status}.${flow ? `\n\n${CONVERSATIONAL_FLOW_KIND}:\n${flowDescribe(flow)}` : ""}`), { id: w.id, kind: "workflow" });
+    return withFacts(ok(`Created workflow ${w.id} "${String(body["name"])}" with status ${wfStatus(w)}.${flow ? `\n\n${CONVERSATIONAL_FLOW_KIND}:\n${flowDescribe(flow)}` : ""}`), { id: w.id, kind: "workflow" });
   }),
 };
 
@@ -9667,7 +9671,7 @@ const spacesFlowEdit: ToolDef = {
     const action = wfStr(args["action"]);
     if (!id) return err("workflowId is required");
     if (!Object.keys(FLOW_EDITS).includes(action)) return err(`Unknown action "${action}". See the tool description.`);
-    const w = (await wfCall(`/workflows/${wfEnc(id)}`)) as WorkflowRow;
+    const w = (await wfCall(`/workflows/${wfEnc(id)}?editable=1`)) as WorkflowRow;
     const config = wfEdited(w);
     const before = flowOf(config);
     if (!before) return err("This workflow is not a conversational flow: edit its config with spaces-workflow-save.");
@@ -9678,7 +9682,7 @@ const spacesFlowEdit: ToolDef = {
     const changed = (flow?.screens ?? []).filter((s) => was.get(s.id) !== flowScreen(s)).map((s) => s.id);
     // An approved write answers with its facts alone: what it made goes there, the screens are read back.
     return withFacts(
-      ok(`Saved "${wfNameOf(w.metadata)}" (${saved.status}).${wfDraftNote(saved)}${"made" in res ? ` Made: ${res.made}.` : ""}\n\n${flow && changed.length ? flowDescribe(flow, changed) : "No screen reads differently."}`),
+      ok(`Saved "${wfNameOf(w.metadata)}" (${wfStatus(saved)}).${wfDraftNote(saved)}${"made" in res ? ` Made: ${res.made}.` : ""}\n\n${flow && changed.length ? flowDescribe(flow, changed) : "No screen reads differently."}`),
       "made" in res ? { id: res.made, kind: "made in the flow" } : { id, kind: "workflow" },
     );
   }),
@@ -9689,7 +9693,7 @@ const spacesFlowEdit: ToolDef = {
 const spacesWorkflowRun: ToolDef = {
   name: "spaces-workflow-run",
   description:
-    "Run a workflow, to test it: always its published version, not a draft waiting to be published. `action`: 'start' (default){workflowId,payload?} starts a normal workflow by hand with its trigger's input ({} if none) and returns the executionId · " +
+    "Run a workflow, to test it: its live version, not a draft waiting to be published (one never published runs as a test, for someone who may edit it). `action`: 'start' (default){workflowId,payload?} starts a normal workflow by hand with its trigger's input ({} if none) and returns the executionId · " +
     "'start-conversation'{workflowId,context?} starts a conversation on a conversational flow and returns its conversationId: the flow really runs from here (its lookups and handoffs happen), so read and answer it with spaces-flow-converse · " +
     "'rerun'{executionId,fromStepId,configOverrides?} runs again from one step, as a new run · 'cancel'{executionId} stops a running or paused run. " +
     "Follow a run with spaces-workflow-runs. Needs workflow:run on it.",

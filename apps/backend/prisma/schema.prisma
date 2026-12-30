@@ -548,7 +548,8 @@ model WorkflowExecutionState {
   fireAt              DateTime?
   origin              String?
   endReason           String?
-  workflowVersion     Int? // SDK runs: the WorkflowVersion it is on; null before it starts, or when it began before any was stored (read as 1)
+  workflowVersion     Int? // SDK runs: the WorkflowVersion it is on; null until a scheduled one starts
+  testConfig          String? // SDK runs: a test of an unpublished version keeps its own copy of the definition
 
   workflowExecution WorkflowExecution @relation(fields: [workflowExecutionId], references: [id], onDelete: Cascade)
 
@@ -804,23 +805,25 @@ model WorkflowTriggerDraft {
   @@schema("workflow")
 }
 
-/// One version of a workflow's definition (@xyne/workflow-sdk WorkflowVersion). `workflows.context` is the published
-/// one; at most one row, the newest, is unpublished: the draft every edit overwrites until it is published.
+/// One version of a workflow's definition (@xyne/workflow-sdk WorkflowVersion), and the only place an SDK workflow's
+/// definition is stored: `workflows.context` is not read or written for them. Two partial unique indexes, which Prisma
+/// cannot express, keep one ACTIVE and one editable version per workflow (see the migration that adds the table).
 model WorkflowVersion {
   workspaceId String // denormalized tenant key (the workflow's)
   workflowId  String
   version     Int // 1, 2, 3, ... per workflow
+  status      String // ACTIVE (live), ARCHIVED (was live), or editable: DRAFT, PENDING_APPROVAL, REJECTED
   title       String? // what its author called it when publishing
   config      String // JSON: the definition
-  publishedAt DateTime? // null while it is still being edited
-  submittedAt DateTime? // set while it waits for a reviewer; the published version runs on meanwhile
+  publishedAt DateTime? // null until it went live
   events      String // JSON: who submitted, decided on and published it, oldest first (WorkflowVersionEvent[])
-  revision    Int // raised by every write, so two of them cannot overwrite each other unseen
+  revision    Int // raised by every write, so nothing is published that changed after it was read
+  updatedAt   DateTime @updatedAt
 
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 
   @@id([workflowId, version])
-  @@index([workspaceId])
+  @@index([workspaceId, status])
   @@map("workflow_versions")
   @@schema("workflow")
 }

@@ -92,7 +92,7 @@ export const executionRecord = z.object({
   workflowName: z.string().optional(),
   /** How far it has got, for a list row; absent when the store does not work it out. */
   progress: runProgress.optional(),
-  /** The workflow version it is on; absent before it starts, and on a run begun before any was stored. */
+  /** The workflow version it is on; absent on a scheduled one that has not started. */
   workflowVersion: z.number().nullable().optional(),
 });
 
@@ -533,7 +533,7 @@ export const executions = route('', {
   converse: {
     method: 'POST',
     path: '/conversations',
-    /** `draft=1` starts it on the workflow's draft version, for someone who may edit it. */
+    /** `draft=1` starts it on the workflow's editable version, for someone who may edit it. */
     query: z.object(draftRun),
     /** As a bot's (apps' converse), from the browser: the typed answer encrypted, the form's `values` and the page's `context` each sealed whole. */
     body: appWorkflows.converse.body,

@@ -40,14 +40,16 @@ import type { XyneCtx } from '@/workflowsV2/types';
 // the package: an SDK bump that changes one fails the build, not the answer (shapeAnswer would
 // otherwise strip a new field, or refuse the answer as a contract violation).
 // Exact (an optional field one side lacks is a difference too), once `readonly` and intersections
-// are flattened away: they change nothing on the wire.
+// are flattened away: they change nothing on the wire. A package enum is its string values on the wire.
 type Plain<T> = T extends Date
   ? T
-  : T extends readonly (infer U)[]
-    ? Plain<U>[]
-    : T extends object
-      ? { -readonly [K in keyof T]: Plain<T[K]> }
-      : T;
+  : T extends string
+    ? `${T}`
+    : T extends readonly (infer U)[]
+      ? Plain<U>[]
+      : T extends object
+        ? { -readonly [K in keyof T]: Plain<T[K]> }
+        : T;
 type Same<A, B> = (<T>() => T extends Plain<A> ? 1 : 2) extends <T>() => T extends Plain<B> ? 1 : 2 ? true : false;
 
 const contracts = api.workflowsV2.workflows;
@@ -254,8 +256,8 @@ export const validateWorkflow = controller(contracts.validate, { ...common }, as
 );
 
 /** GET /workflows-v2/workflows/:id: one workflow, with what the caller may do with it. */
-export const getWorkflow = controller(contracts.get, { ...common }, async ({ params, body, headers, user }, reply) =>
-  answer<Out<'get'>>('get', { params, query: undefined, body, headers, user }, reply),
+export const getWorkflow = controller(contracts.get, { ...common }, async ({ params, query, body, headers, user }, reply) =>
+  answer<Out<'get'>>('get', { params, query, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows: create a workflow (201). */
@@ -300,7 +302,7 @@ export const deleteWorkflow = controller(contracts.delete, { ...common }, async 
 
 // ── Versions ──
 
-/** GET /workflows-v2/workflows/:id/versions: a workflow's published versions, newest first. */
+/** GET /workflows-v2/workflows/:id/versions: a workflow's versions, newest first. */
 export const listWorkflowVersions = controller(contracts.listVersions, { ...common }, async ({ params, query, body, headers, user }, reply) =>
   answer<Out<'listVersions'>>('listVersions', { params, query, body, headers, user }, reply),
 );
@@ -310,12 +312,12 @@ export const getWorkflowVersion = controller(contracts.getVersion, { ...common }
   answer<Out<'getVersion'>>('getVersion', { params, query: undefined, body, headers, user }, reply),
 );
 
-/** POST /workflows-v2/workflows/:id/submit: send the draft version to a reviewer. */
+/** POST /workflows-v2/workflows/:id/submit: send the editable version to a reviewer. */
 export const submitWorkflowDraft = controller(contracts.submit, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'submit'>>('submit', { params, query: undefined, body, headers, user }, reply),
 );
 
-/** POST /workflows-v2/workflows/:id/publish: make the draft version the live one. */
+/** POST /workflows-v2/workflows/:id/publish: make the editable version the live one. */
 export const publishWorkflow = controller(contracts.publish, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'publish'>>('publish', { params, query: undefined, body, headers, user }, reply),
 );

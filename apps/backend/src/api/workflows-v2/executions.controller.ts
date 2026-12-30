@@ -61,8 +61,10 @@ type Out<K extends keyof typeof contracts> = z.output<(typeof contracts)[K]['res
 /** The package runtime as this host instantiates it (its ctx is the session's user and workspace). */
 type Runtime = WorkflowRuntime<Record<string, unknown>, XyneCtx>;
 type ExecutionDetail = NonNullable<Awaited<ReturnType<Runtime['getExecutionDetail']>>>;
+/** A run as the package answers it: a test run's own copy of its definition stays on the server. */
+type RunRecord = Omit<ExecutionRecord, 'testConfig'>;
 /** What GET /executions/:execId answers: the run, its detail beside it (the package's spread). */
-type ExecutionAnswer = ExecutionRecord & Omit<ExecutionDetail, 'execution'>;
+type ExecutionAnswer = RunRecord & Omit<ExecutionDetail, 'execution'>;
 type Frame<F, E extends string> = Extract<F, { event: E }>;
 type ExecutionFrame = Out<'executionStream'>;
 /** A resume's decision as the contract hands it over: its form and feedback still sealed (resumeDecision). */
@@ -78,11 +80,11 @@ const contractIsThePackage: {
   count: Same<Out<'pendingApprovalsCount'>['count'], Awaited<ReturnType<Runtime['countPendingApprovals']>>>;
   facets: Same<Out<'pendingApprovalsFacets'>, PendingApprovalFacets>;
   pending: Same<Out<'pendingApprovals'>, Paged<PendingApprovalRow>>;
-  list: Same<Out<'listExecutions'>, Paged<ExecutionRecord>>;
+  list: Same<Out<'listExecutions'>, Paged<RunRecord>>;
   detail: Same<Omit<Out<'getExecution'>, 'config'>, Omit<ExecutionAnswer, 'config'>>;
   resume: Same<ResumeTaken, ResumePayload>;
   stepEvents: Same<Out<'executionStepEvents'>['events'], Awaited<ReturnType<Runtime['getStepEvents']>>>;
-  snapshot: Same<Omit<Frame<ExecutionFrame, 'snapshot'>['data'], 'config'>, Omit<ExecutionRecord & Omit<ExecutionDetail, 'execution' | 'permittedActions'>, 'config'>>;
+  snapshot: Same<Omit<Frame<ExecutionFrame, 'snapshot'>['data'], 'config'>, Omit<RunRecord & Omit<ExecutionDetail, 'execution' | 'permittedActions'>, 'config'>>;
   executionEvents: Same<Exclude<ExecutionFrame, { event: 'snapshot' }>, ExecutionStreamEvent>;
   changeEvents: Same<Exclude<EventsFrame, { event: 'ready' }>, WorkflowChangeEvent | RunChangeEvent>;
 } = {

@@ -317,6 +317,7 @@ export const workflowExecutionStateTable = table("workflow_execution_states")
     origin: string().optional(),
     endReason: string().optional(),
     workflowVersion: number().optional(),
+    testConfig: string().optional(),
   })
   .primaryKey("id");
 

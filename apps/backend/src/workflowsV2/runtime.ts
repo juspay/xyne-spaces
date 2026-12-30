@@ -159,7 +159,7 @@ if (runDataEncrypted()) logger.info("[workflows] run data is stored encrypted, b
  * steps that reach outside the workspace (every GitHub and Bitbucket step, read or write), or
  * run arbitrary code.
  * While such a workflow is live, its edits wait in a draft version, which its author submits and
- * the same people approve; the published version runs on. Anything else its author publishes.
+ * the same people approve; the live version runs on. Anything else its author publishes.
  */
 const REVIEWED = ApprovalRequirement.REQUIRED;
 const APPROVAL_POLICY = {
