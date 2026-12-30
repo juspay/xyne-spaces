@@ -45,6 +45,17 @@ describe("hydrateAttachmentRefs — both attachment shapes are accepted", () => 
     expect(out[0]!.data).toBe(Buffer.from("hello attachments").toString("base64"));
   });
 
+  it("leaves out one whose size doesn't fit with those before it, without fetching it", async () => {
+    gcsDownloadObject.mockResolvedValue(Buffer.from("small"));
+    const ref = (fileName: string, sizeBytes: number) => ({ fileName, mimeType: "image/png", gcsRef: `run-attachments/c/${fileName}`, sizeBytes });
+    const leftOut: string[] = [];
+
+    const out = await hydrateAttachmentRefs([ref("a", 5), ref("b", 200 * 1024 * 1024), ref("c", 5)], log, leftOut);
+
+    expect([out.map((a) => a.fileName), leftOut]).toEqual([["a", "c"], ["b"]]);
+    expect(gcsDownloadObject).toHaveBeenCalledTimes(2);
+  });
+
   it("handles a mixed batch of both shapes in order", async () => {
     gcsDownloadObject.mockResolvedValue(Buffer.from("remote"));
 

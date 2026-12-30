@@ -5261,6 +5261,8 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   // revoke on removal / after upload completes.
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const openChatRef = useRef("");
+  openChatRef.current = `${activeAgentSlug}:${conversationId}`;
 
   const pendingCount = pendingFiles.length;
   const handleAddFiles = useCallback((files: File[]) => {
@@ -5990,13 +5992,18 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     if (mode === "design" && manualEditsSnapshot.length === 0) setActiveVersionIndex(null);
 
     // So the user can retry / edit without losing work.
+    const sentFrom = openChatRef.current;
     const restoreComposer = () => {
+      if (openChatRef.current !== sentFrom) {
+        setUploadError(`Your message in the other chat wasn't sent${text ? `: ${text}` : "."}`);
+        return;
+      }
       setPendingFiles((prev) => [
         ...filesSnapshot.map((f) => ({ file: f, previewUrl: f.type.startsWith("image/") ? URL.createObjectURL(f) : null })),
         ...prev,
       ]);
-      setSelectedContext((prev) => [...selectedSnapshot, ...prev]);
-      setInputValue((prev) => prev || text);
+      setSelectedContext((prev) => [...selectedSnapshot, ...prev.filter((p) => !selectedSnapshot.some((s) => s.type === p.type && s.id === p.id))]);
+      setInputValue((prev) => [text, prev].filter(Boolean).join("\n\n"));
     };
 
     const dispatch = async () => {
@@ -6008,9 +6015,9 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
           uploadedIds = uploaded.map((a) => a.id);
         } catch (err) {
           console.error("[chat] upload failed:", err);
+          setUploadError(err instanceof Error ? err.message : String(err));
           restoreComposer();
           previewsToRevoke.forEach((u) => { if (u) URL.revokeObjectURL(u); });
-          setUploadError(err instanceof Error ? err.message : String(err));
           return;
         }
       }

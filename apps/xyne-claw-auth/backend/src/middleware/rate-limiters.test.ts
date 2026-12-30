@@ -301,7 +301,9 @@ describe("atOnceLimiter", () => {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`;
     const ask = (person: string, signal?: AbortSignal) => fetch(url, { headers: { "x-person": person }, ...(signal ? { signal } : {}) });
     const client = new AbortController();
-    const waiting = [ask("a"), ask("a", client.signal).catch(() => undefined)];
+    const waiting: Promise<unknown>[] = [ask("a")];
+    await vi.waitFor(() => expect(open).toHaveLength(1));
+    waiting.push(ask("a", client.signal).catch(() => undefined));
     await vi.waitFor(() => expect(open).toHaveLength(2));
     const refused = await ask("a");
     expect([refused.status, await refused.json()]).toEqual([429, { success: false, error: "wait" }]);
@@ -311,8 +313,9 @@ describe("atOnceLimiter", () => {
     client.abort();
     open[0]!.json({ ok: true });
     await vi.waitFor(() => expect(open[1]!.destroyed).toBe(true));
-    waiting.push(ask("a"));
-    await vi.waitFor(() => expect(open).toHaveLength(4));
+    // Both places are free again.
+    waiting.push(ask("a"), ask("a"));
+    await vi.waitFor(() => expect(open).toHaveLength(5));
     for (const res of open.slice(2)) res.json({ ok: true });
     await Promise.all(waiting);
   });

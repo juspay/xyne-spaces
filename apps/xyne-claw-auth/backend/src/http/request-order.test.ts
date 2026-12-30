@@ -144,6 +144,7 @@ describe("the API limit", () => {
     const path = `${BASE}/probe`;
     for (const iss of ["xyne-claw", "xyne-claw-data-plane"]) {
       expect(await statuses(610, () => post(path, service(iss, path), "{}")), iss).toEqual({ 200: 610 });
+      expect((await post(path, service(iss, path), "{}")).headers.get("ratelimit-limit"), iss).toBeNull();
     }
   });
 });

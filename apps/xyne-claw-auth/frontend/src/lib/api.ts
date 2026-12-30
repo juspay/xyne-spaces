@@ -3396,8 +3396,9 @@ export async function sendChatMessage(
     const error = ((await res.json().catch(() => null)) as { error?: unknown } | null)?.error;
     forgetTaskIntake();
     // An out-of-date page (xyne-claw-auth transit.ts REFRESH_REQUIRED).
-    if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new Error(error.slice("refresh-required: ".length));
-    if ((res.status === 400 || res.status === 429) && typeof error === "string") throw new MessageRefusedError(error);
+    if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new MessageRefusedError(error.slice("refresh-required: ".length));
+    // The server answers these before it saves the message or starts a run.
+    if (res.status < 500) throw new MessageRefusedError((res.status === 400 || res.status === 429) && typeof error === "string" ? error : `HTTP ${res.status}`);
     throw new Error(`HTTP ${res.status}`);
   }
 
