@@ -1,8 +1,10 @@
+import { changeClawOrgAdmin, clawAdminRequest } from './clawDevice';
 import { clawApiRequest, clawRequest } from './clawRequest';
 import type {
   AddableOrgRole,
   ConnectedSurface,
   OrgDetail,
+  OrgMemberRow,
   OrgRole,
   OrgSummary,
 } from './clawOrgTypes';
@@ -35,42 +37,85 @@ export const storeClawSlackConfigToken = async (
   });
 };
 
+const isAdminRole = (role: OrgRole): boolean => role !== 'MEMBER';
+
+const memberPath = (orgId: string, userId: string): string =>
+  `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`;
+
+/**
+ * Add `person` (named `name` on the page). An admin is put on the org's list of admins first, with
+ * the passkey, once claw-auth said it would add them.
+ */
 export const addClawOrganizationMember = async (
   orgId: string,
-  userIdOrEmail: string,
+  person: { id: string; name: string },
   role: AddableOrgRole,
   userId: string,
 ): Promise<void> => {
-  await clawApiRequest<unknown>(`/organizations/${encodeURIComponent(orgId)}/members`, {
-    method: 'POST',
+  const path = `/organizations/${encodeURIComponent(orgId)}/members`;
+  const init = { method: 'POST', body: JSON.stringify({ userIdOrEmail: person.id, role }) };
+  if (isAdminRole(role)) {
+    const added = await clawApiRequest<{ userId: string }>(`${path}?check=1`, { ...init, userId });
+    await changeClawOrgAdmin(orgId, 'add', added.userId);
+  }
+  await clawAdminRequest(
     userId,
-    body: JSON.stringify({ userIdOrEmail, role }),
-  });
+    {
+      role: 'org-admin',
+      action: 'org-member-add',
+      target: `${person.id} ${role}`,
+      words: `add ${person.name} to the organization`,
+    },
+    path,
+    init,
+  );
 };
 
+/** Becoming or stopping being an admin changes the org's list of admins first, as adding one does. */
 export const updateClawOrganizationMemberRole = async (
   orgId: string,
-  targetUserId: string,
+  member: OrgMemberRow,
   role: OrgRole,
   userId: string,
 ): Promise<void> => {
-  await clawApiRequest<unknown>(
-    `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(targetUserId)}`,
+  const path = memberPath(orgId, member.userId);
+  const init = { method: 'PATCH', body: JSON.stringify({ role }) };
+  if (isAdminRole(role) !== isAdminRole(member.role)) {
+    await clawApiRequest<unknown>(`${path}?check=1`, { ...init, userId });
+    await changeClawOrgAdmin(orgId, isAdminRole(role) ? 'add' : 'remove', member.userId);
+  }
+  await clawAdminRequest(
+    userId,
     {
-      method: 'PATCH',
-      userId,
-      body: JSON.stringify({ role }),
+      role: 'org-admin',
+      action: 'org-member-role',
+      target: `${member.userId} ${role}`,
+      words: `change ${member.name || member.email}’s role to ${role.toLowerCase()}`,
     },
+    path,
+    init,
   );
 };
 
 export const removeClawOrganizationMember = async (
   orgId: string,
-  targetUserId: string,
+  member: OrgMemberRow,
   userId: string,
 ): Promise<void> => {
-  await clawApiRequest<unknown>(
-    `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(targetUserId)}`,
-    { method: 'DELETE', userId },
+  const path = memberPath(orgId, member.userId);
+  if (isAdminRole(member.role)) {
+    await clawApiRequest<unknown>(`${path}?check=1`, { method: 'DELETE', userId });
+    await changeClawOrgAdmin(orgId, 'remove', member.userId);
+  }
+  await clawAdminRequest(
+    userId,
+    {
+      role: 'org-admin',
+      action: 'org-member-remove',
+      target: member.userId,
+      words: `remove ${member.name || member.email} from the organization`,
+    },
+    path,
+    { method: 'DELETE' },
   );
 };

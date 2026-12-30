@@ -61,6 +61,8 @@ vi.mock("../repositories/index.js", () => ({
   userRepository: { findById: vi.fn(async () => ({ id: "u", name: "U", email: "u@x" })) },
 }));
 
+/** Asked for a skill everyone uses only; admin-passkey.routes.test.ts covers it. */
+const requirePasskey = vi.fn(async () => {});
 const OWNER = "owner-1";
 const OTHER = "other-2";
 const BASE = "# Skill\nold body\n";
@@ -103,7 +105,7 @@ describe("resolveSkillUpdateRequest", () => {
   });
 
   it("an admin's approve activates the reviewed version on their device and keeps the active marker", async () => {
-    const r = await resolveSkillUpdateRequest("req1", OTHER, "approve", "sig");
+    const r = await resolveSkillUpdateRequest("req1", OTHER, "approve", "sig", requirePasskey);
     expect(r).toMatchObject({ ok: true, status: "approved" });
     expect(state.claimCalls[0]).toMatchObject({ id: "req1", status: "approved", reviewerId: OTHER });
     expect(state.activateText).toHaveBeenCalledWith({ orgId: "org1", userId: OTHER }, { id: "t_0123456789abcdef01234567", version: 9, base: 8, deviceSignature: "sig" });
@@ -112,7 +114,7 @@ describe("resolveSkillUpdateRequest", () => {
   });
 
   it("a card click without a device signature is sent to Claw on the web, and nothing is claimed", async () => {
-    const r = await resolveSkillUpdateRequest("req1", OWNER, "approve", undefined);
+    const r = await resolveSkillUpdateRequest("req1", OWNER, "approve", undefined, requirePasskey);
     expect(r).toMatchObject({ ok: false, code: 409 });
     expect(state.claimCalls).toHaveLength(0);
   });
@@ -120,7 +122,7 @@ describe("resolveSkillUpdateRequest", () => {
   it("the skill's owner, not an admin, can neither approve nor decline: the skill keeps its version", async () => {
     state.isAdmin = false;
     for (const decision of ["approve", "reject"] as const) {
-      expect(await resolveSkillUpdateRequest("req1", OWNER, decision, "sig")).toMatchObject({ ok: false, code: 403 });
+      expect(await resolveSkillUpdateRequest("req1", OWNER, decision, "sig", requirePasskey)).toMatchObject({ ok: false, code: 403 });
     }
     expect(state.updateCalls).toHaveLength(0);
     expect(state.claimCalls).toHaveLength(0);
@@ -128,7 +130,7 @@ describe("resolveSkillUpdateRequest", () => {
 
   it("an admin of another org cannot approve", async () => {
     state.skill = makeSkill({ orgId: "org2" });
-    const r = await resolveSkillUpdateRequest("req1", OTHER, "approve", "sig");
+    const r = await resolveSkillUpdateRequest("req1", OTHER, "approve", "sig", requirePasskey);
     expect(r).toMatchObject({ ok: false, code: 403 });
     expect(state.updateCalls).toHaveLength(0);
   });
@@ -136,15 +138,15 @@ describe("resolveSkillUpdateRequest", () => {
   it("global skill requires an admin approver", async () => {
     state.isAdmin = false;
     state.skill = makeSkill({ scope: "global", ownerUserId: OWNER });
-    const nonAdmin = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig");
+    const nonAdmin = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig", requirePasskey);
     expect(nonAdmin).toMatchObject({ ok: false, code: 403 });
     state.isAdmin = true;
-    const admin = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig");
+    const admin = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig", requirePasskey);
     expect(admin).toMatchObject({ ok: true, status: "approved" });
   });
 
   it("decline claims the row as rejected and never writes content", async () => {
-    const r = await resolveSkillUpdateRequest("req1", OWNER, "reject", "sig");
+    const r = await resolveSkillUpdateRequest("req1", OWNER, "reject", "sig", requirePasskey);
     expect(r).toMatchObject({ ok: true, status: "rejected" });
     expect(state.claimCalls[0]).toMatchObject({ status: "rejected" });
     expect(state.updateCalls).toHaveLength(0);
@@ -152,7 +154,7 @@ describe("resolveSkillUpdateRequest", () => {
 
   it("is idempotent when the request was already resolved", async () => {
     state.request = makeRequest({ status: "approved" });
-    const r = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig");
+    const r = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig", requirePasskey);
     expect(r).toMatchObject({ ok: true, status: "approved", alreadyResolved: true });
     expect(state.claimCalls).toHaveLength(0);
     expect(state.updateCalls).toHaveLength(0);
@@ -167,24 +169,24 @@ describe("resolveSkillUpdateRequest", () => {
     (repo.agentRequestRepository.findById as any)
       .mockResolvedValueOnce(makeRequest({ status: "pending" }))
       .mockResolvedValueOnce(makeRequest({ status: "approved" }));
-    const r = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig");
+    const r = await resolveSkillUpdateRequest("req1", OWNER, "approve", "sig", requirePasskey);
     expect(r).toMatchObject({ ok: true, alreadyResolved: true });
     expect(state.updateCalls).toHaveLength(0);
   });
 
   it("a refused activation or rejection reverts the claim", async () => {
     state.activateText.mockRejectedValueOnce(new Error("text-changed"));
-    await expect(resolveSkillUpdateRequest("req1", OWNER, "approve", "sig")).rejects.toThrow("text-changed");
+    await expect(resolveSkillUpdateRequest("req1", OWNER, "approve", "sig", requirePasskey)).rejects.toThrow("text-changed");
     expect(state.updateCalls).toHaveLength(0);
     expect(state.revertCalls).toEqual(["req1"]);
     state.rejectText.mockRejectedValueOnce(new Error("signature-used"));
-    await expect(resolveSkillUpdateRequest("req1", OWNER, "reject", "sig")).rejects.toThrow("signature-used");
+    await expect(resolveSkillUpdateRequest("req1", OWNER, "reject", "sig", requirePasskey)).rejects.toThrow("signature-used");
     expect(state.revertCalls).toEqual(["req1", "req1"]);
   });
 
   it("404 when request is missing or not a skill_update", async () => {
     state.request = null;
-    const r = await resolveSkillUpdateRequest("nope", OWNER, "approve", "sig");
+    const r = await resolveSkillUpdateRequest("nope", OWNER, "approve", "sig", requirePasskey);
     expect(r).toMatchObject({ ok: false, code: 404 });
   });
 });

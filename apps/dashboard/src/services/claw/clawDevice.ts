@@ -4,6 +4,7 @@
  * (WebAuthn); the stream worker signs.
  */
 import axios from 'axios';
+import { toast } from 'sonner';
 import {
   aimAtRow,
   cardRunSignature,
@@ -40,6 +41,7 @@ import {
   type ConnectionDelegation,
   type ConnectionFeature,
   type ConnectionOwner,
+  type AdminAction,
   type DeviceList,
   type ToolCall,
   withSealedTexts,
@@ -49,7 +51,7 @@ import { apiInstance, tabWorkspaceId } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
-import { CLAW_API_BASE, clawApiRequest, clawErrorText } from './clawRequest';
+import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawErrorText } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
 async function spacesVouch(challenge: string, passkey: string): Promise<string> {
@@ -600,6 +602,59 @@ export async function setClawConnectionDelegation(
 
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
 export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
+
+/**
+ * An admin's change. claw-auth checks it first and says when it needs the passkey; then the admin
+ * approves exactly `change`, as this page knows it, and it is sent again. Call from a click.
+ */
+export async function clawAdminRequest(
+  userId: string,
+  change: AdminAction,
+  path: string,
+  init: RequestInit,
+): Promise<void> {
+  const send = (headers: Record<string, string> = {}) =>
+    clawApiRequest<unknown>(path, { ...init, userId, headers });
+  try {
+    await send();
+    return;
+  } catch (err) {
+    if (!(err instanceof ClawApiError && err.message === 'admin-passkey-required')) throw err;
+  }
+  const notice = toast.loading('Confirm with your passkey', { description: `To ${change.words}.` });
+  let approval: string;
+  try {
+    const user = passkeyUser(signedInPasskeyUser());
+    approval =
+      change.role === 'agent-admin'
+        ? await devices.agentAdminPasskey(
+            user,
+            (await clawOrg(`${CLAW_API_BASE}/api/v1`)) ?? '',
+            change.action,
+            change.target,
+          )
+        : await devices.adminPasskey(user, change.action, change.target);
+  } catch (err) {
+    throw err instanceof HttpError ? new ClawApiError(403, err.reason) : err;
+  } finally {
+    toast.dismiss(notice);
+  }
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
+  await send({ 'x-claw-admin-passkey': approval });
+}
+
+/** Put `targetUserId` on the org's list of admins, or take them off it, with the admin's passkey. */
+export async function changeClawOrgAdmin(
+  orgId: string,
+  change: 'add' | 'remove',
+  targetUserId: string,
+): Promise<void> {
+  try {
+    await devices.changeOrgAdmin(passkeyUser(signedInPasskeyUser()), orgId, change, targetUserId);
+  } catch (err) {
+    throw err instanceof HttpError ? new ClawApiError(403, err.reason) : err;
+  }
+}
 
 /**
  * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's

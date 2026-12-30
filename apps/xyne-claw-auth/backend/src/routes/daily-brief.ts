@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
 import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { withGlobalLlmSlot } from "../lib/llm-slot.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
@@ -369,6 +370,7 @@ router.put("/settings", guard({ who: ["user"], check: agentAdmin }), asyncHandle
     if (!agent.enabled) throw badRequest(`Agent '${slug}' is disabled`);
   }
 
+  await requireAdminPasskey(req, "daily-brief-agent", slug || "default", "agent-admin");
   await prisma.organization.update({
     where: { id: orgId },
     data: { dailyBriefAgentSlug: slug || null },

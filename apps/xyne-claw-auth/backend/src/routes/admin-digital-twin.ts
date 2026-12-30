@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
-import { pausedFor } from "../lib/http.js";
+import { HttpError, pausedFor } from "../lib/http.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { requireOrgAdmin, getRequesterId, getOrgId } from "../middleware/agent-acl.js";
@@ -45,6 +46,10 @@ function sendControlError(res: Response, error: unknown): void {
     res.status(error.status).json({ success: false, error: error.message, code: error.code });
     return;
   }
+  if (error instanceof HttpError) {
+    res.status(error.status).json({ success: false, error: error.message });
+    return;
+  }
   log.error("Admin Digital Twin control failed", {
     error: errMsg(error),
   });
@@ -65,6 +70,10 @@ function parseBackfill(raw: unknown, required: boolean): AdminBackfillWindowInpu
   }
   return { from: value["from"], ...(typeof value["to"] === "string" ? { to: value["to"] } : {}) };
 }
+
+/** What the passkey approves: the person and, with a backfill, its window. */
+const twinTarget = (userId: string, backfill: AdminBackfillWindowInput | null | undefined): string =>
+  backfill ? `${userId} ${backfill.from} ${backfill.to ?? "now"}` : userId;
 
 router.get("/users", guard({ who: ["user"], check: org.admin }), async (req: Request, res: Response) => {
   try {
@@ -167,6 +176,7 @@ router.post("/users/:userId/enable", guard({ who: ["user"], params: { userId: tw
     // normalize when resolvable; the service layer rejects unknown ids.
     const userId = await userInOrg(req);
     const backfill = parseBackfill((req.body as { backfill?: unknown } | undefined)?.backfill, false);
+    await requireAdminPasskey(req, "digital-twin-enable", twinTarget(userId, backfill));
     const result = await adminEnableDigitalTwin({
       userId,
       ...(backfill !== undefined ? { backfill } : {}),
@@ -185,6 +195,7 @@ router.post("/users/:userId/enable", guard({ who: ["user"], params: { userId: tw
 router.post("/users/:userId/disable", guard({ who: ["user"], params: { userId: twin.orgUser }, check: org.admin }), async (req: Request<{ userId: string }>, res: Response) => {
   try {
     const userId = await userInOrg(req);
+    await requireAdminPasskey(req, "digital-twin-disable", userId);
     const result = await adminDisableDigitalTwin(userId);
     log.info("Org admin disabled Digital Twin for user", {
       actorUserId: getRequesterId(req),
@@ -201,6 +212,7 @@ router.post("/users/:userId/backfill", guard({ who: ["user"], params: { userId: 
   try {
     const userId = await userInOrg(req);
     const backfill = parseBackfill((req.body as { backfill?: unknown } | undefined)?.backfill, true)!;
+    await requireAdminPasskey(req, "digital-twin-backfill", twinTarget(userId, backfill));
     const result = await adminStartDigitalTwinBackfill({ userId, backfill });
     log.info("Org admin started Digital Twin backfill for user", {
       actorUserId: getRequesterId(req),

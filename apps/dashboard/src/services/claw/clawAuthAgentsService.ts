@@ -147,20 +147,6 @@ export async function searchClawUsers(query: string, requesterId: string): Promi
   });
 }
 
-export async function promoteClawAgent(slug: string, userId: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/promote`, {
-    method: 'POST',
-    userId,
-  });
-}
-
-export async function demoteClawAgent(slug: string, userId: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/demote`, {
-    method: 'POST',
-    userId,
-  });
-}
-
 export function listIncomingCloneRequests(userId: string): Promise<CloneRequestItem[]> {
   return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/incoming', { userId });
 }

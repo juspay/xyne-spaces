@@ -38,6 +38,7 @@ import { TextInput, textSource } from "./texts.js";
 import type { SkillFileInput } from "../repositories/skillRepository.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("skills");
@@ -372,6 +373,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: skillAcl.ad
   }
   if (skill.scope === "global") throw badRequest("Skill is already global");
 
+  await requireAdminPasskey(req, "skill-promote", skill.slug, "agent-admin");
   const updated = await skillRepository.update(req.params.slug, skill.orgId, { scope: "global", promotedBy: requesterId, promotedAt: new Date() });
 
   await writeAuditLog({
@@ -394,6 +396,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: skillAcl.adm
   }
   if (skill.scope !== "global") throw badRequest("Skill is not global");
 
+  await requireAdminPasskey(req, "skill-demote", skill.slug, "agent-admin");
   const updated = await skillRepository.update(req.params.slug, skill.orgId, { scope: "personal", promotedBy: null, promotedAt: null });
 
   await writeAuditLog({
@@ -783,6 +786,8 @@ export async function resolveSkillUpdateRequest(
   decision: "approve" | "reject",
   /** The approver's device signature (op text-activate / text-reject): the data plane decides the version on it. */
   deviceSignature: string | undefined,
+  /** Throws unless the admin's passkey approved `target`, the proposed version: asked for a skill everyone uses. */
+  requirePasskey: (target: string) => Promise<void>,
 ): Promise<
   | { ok: true; status: "approved" | "rejected"; alreadyResolved?: boolean }
   | { ok: false; code: 400 | 403 | 404 | 409; error: string }
@@ -827,6 +832,8 @@ export async function resolveSkillUpdateRequest(
     return { ok: true, status: "rejected" };
   }
 
+  if (skill.scope === "global") await requirePasskey(`${skill.slug} ${proposal.id}@${proposal.version}`);
+
   // approve → claim first so two concurrent approvals can't double-apply.
   const claim = await agentRequestRepository.claimPendingSkillUpdate(request.id, "approved", callerUserId);
   if (claim.count === 0) return alreadyResolved();
@@ -855,14 +862,15 @@ const deviceSignatureIn = (req: Request): string | undefined => {
 // flow-action.ts calls resolveSkillUpdateRequest directly.
 router.post("/skill-update-requests/:requestId/approve", guard({ who: ["user"], params: { requestId: skillAcl.updateRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   const callerUserId = requireRequester(req, "x-user-id required");
-  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "approve", deviceSignatureIn(req));
+  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "approve", deviceSignatureIn(req), (target) =>
+    requireAdminPasskey(req, "skill-update-approve", target, "agent-admin"));
   if (!result.ok) throw new HttpError(result.code, result.error);
   ok(res, { alreadyResolved: result.alreadyResolved ?? false });
 }));
 
 router.post("/skill-update-requests/:requestId/reject", guard({ who: ["user"], params: { requestId: skillAcl.updateRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   const callerUserId = requireRequester(req, "x-user-id required");
-  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "reject", deviceSignatureIn(req));
+  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "reject", deviceSignatureIn(req), () => Promise.resolve());
   if (!result.ok) throw new HttpError(result.code, result.error);
   ok(res, { alreadyResolved: result.alreadyResolved ?? false });
 }));

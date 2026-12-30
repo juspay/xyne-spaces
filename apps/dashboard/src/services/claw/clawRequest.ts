@@ -13,6 +13,8 @@ import {
   type RunTextRow,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
 
+import { ADMIN_ACTION_FAILURES } from '../../../../../packages/xyne-claw-shared/browser/device';
+
 // Same base as the other claw services: same-origin `/claw` by default (the
 // dashboard host routes `/claw/*` to claw-auth; local dev uses the Vite proxy
 // for `/claw/api/v1`).
@@ -29,8 +31,17 @@ export class ClawApiError extends Error {
   }
 }
 
+/** Whether the user closed the passkey prompt that an admin's change asked for. */
+export const isPasskeyCancelled = (error: unknown): boolean =>
+  error instanceof ClawApiError && error.message === 'passkey-cancelled';
+
 /** Converts a claw request failure to safe, consistent user-facing copy. */
 export const clawErrorText = (error: unknown, fallback: string): string => {
+  // An admin's change that their passkey didn't approve says why.
+  if (error instanceof ClawApiError && error.status === 403) {
+    const refused = ADMIN_ACTION_FAILURES[error.message];
+    if (refused) return refused;
+  }
   if (error instanceof ClawApiError && error.status === 403) {
     return 'You don’t have permission to do that';
   }

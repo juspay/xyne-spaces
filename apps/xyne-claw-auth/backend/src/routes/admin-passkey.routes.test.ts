@@ -1,0 +1,247 @@
+/**
+ * Every change an admin makes needs their passkey for exactly that change (lib/admin-passkey.ts):
+ * each route is called without an approval, with one for another target, and with its own. Only the
+ * last one changes anything. The data plane's admin-confirm is played here; its own rules are
+ * tested with it.
+ */
+import type { Request, Response } from "express";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+type Approval = { action: string; target: string; role?: string };
+type Row = Record<string, unknown>;
+
+const m = vi.hoisted(() => {
+  // Callable, and every property and result is another one: what a route file needs at import only.
+  const anything: unknown = new Proxy(function () {}, {
+    get: (_t, k) => (k === "then" || typeof k === "symbol" ? undefined : anything),
+    apply: () => anything,
+  });
+  const stub = (extra: Record<string, unknown> = {}) =>
+    new Proxy(extra, {
+      has: (t, k) => k !== "then" && (k in t || typeof k === "string"),
+      get: (t, k) => (k in t ? t[k as string] : k === "then" ? undefined : anything),
+    });
+  const state = {
+    writes: [] as string[],
+    approval: undefined as Approval | undefined,
+    asked: [] as Approval[],
+    rows: {} as Record<string, Row>,
+    listed: new Set<string>(),
+  };
+  /** A model or repository: `find…` answers the row in state.rows, anything that changes is written down. */
+  const table = (name: string) =>
+    new Proxy({}, {
+      get: (_t, method) => async () => {
+        const op = String(method);
+        if (op === "findMany" || op.startsWith("list")) return [];
+        if (op.startsWith("find")) return state.rows[name] ?? null;
+        if (op.startsWith("count")) return op === "count" ? 2 : 0;
+        state.writes.push(`${name}.${op}`);
+        return { count: 1, ...state.rows[name] };
+      },
+    });
+  const tables = () => new Proxy({} as Row, { get: (_t, name) => (name === "then" ? undefined : name === "$transaction" ? async (all: unknown[]) => Promise.all(all) : table(String(name))) });
+  const write = (name: string, result: unknown = {}) => async () => { state.writes.push(name); return result; };
+  return { stub, state, table, tables, write };
+});
+const { state } = m;
+
+vi.mock("../db.js", () => ({ prisma: m.tables() }));
+vi.mock("../repositories/index.js", () => m.stub(Object.fromEntries(
+  ["agentRepository", "agentRequestRepository", "skillRepository", "userRoleRepository", "sharedProviderCredentialRepository", "agentProviderCredentialsRepository"].map((name) => [name, m.table(name)]),
+)));
+vi.mock("../repositories/localHarnessRepository.js", () => m.stub({ localHarnessRepository: m.table("localHarnessRepository") }));
+vi.mock("../middleware/agent-acl.js", () => m.stub({
+  getRequesterId: () => "admin-1",
+  requireRequester: () => "admin-1",
+  getOrgId: () => "org-1",
+  isOrgAdmin: async () => true,
+  isOrgOwner: async () => true,
+  isAgentAdmin: async () => true,
+  orgAdmins: async () => state.listed,
+}));
+vi.mock("../middleware/require-auth.js", () => m.stub({ verifiedUser: () => ({ userId: "admin-1", orgId: "org-1", via: "session" }) }));
+vi.mock("../lib/data-plane.js", () => {
+  class DataPlaneError extends Error {
+    override readonly name = "DataPlaneError";
+    constructor(readonly status: number, message: string, readonly reason?: string) { super(message); }
+  }
+  return m.stub({
+    DataPlaneError,
+    deviceCall: async (_op: string, _user: unknown, { action, target, role }: Approval) => {
+      state.asked.push({ action, target, ...(role ? { role } : {}) });
+      if (JSON.stringify(state.approval) !== JSON.stringify(state.asked.at(-1))) throw new DataPlaneError(403, "refused", "challenge-wrong-action");
+      return { ok: true };
+    },
+    activateText: m.write("activateText"),
+    rejectText: m.write("rejectText"),
+    forgetConnectorAddress: m.write("forgetConnectorAddress"),
+  });
+});
+vi.mock("../services/adminDigitalTwinControl.js", () => ({
+  AdminDigitalTwinControlError: class extends Error {},
+  adminEnableDigitalTwin: m.write("twin.enable", { backfillJobIds: [] }),
+  adminDisableDigitalTwin: m.write("twin.disable"),
+  adminStartDigitalTwinBackfill: m.write("twin.backfill"),
+  summarizeAdminBackfill: () => ({}),
+}));
+vi.mock("../lib/connector-credentials.js", () => ({ connectorBox: () => ({}), connectorIntake: async () => ({}), sealTypedConnector: m.write("sealTypedConnector") }));
+vi.mock("../lib/llm-endpoints.js", () => m.stub({ setOrgCustomLlmEndpoints: m.write("setOrgCustomLlmEndpoints") }));
+vi.mock("../lib/users-jit.js", () => m.stub({
+  findUserByAnyId: async () => ({ id: "user-2", orgId: "org-1", email: "two@example.com" }),
+  resolveCanonicalUserIdOrSelf: async (id: string) => id,
+}));
+vi.mock("../lib/connector-visibility.js", () => m.stub({ isUsableInOrg: () => true, isVisibleInOrg: () => true, clearConnectorTools: async () => undefined }));
+vi.mock("../lib/connector-availability.js", () => m.stub({ orgCredentialsFallBack: () => true }));
+vi.mock("../lib/audit.js", () => ({ writeAuditLog: async () => undefined }));
+vi.mock("../acl/guard.js", () => m.stub());
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }));
+for (const path of [
+  "../config.js", "../crypto.js", "../redis.js", "../tool-sync.js", "../validation.js", "./texts.js", "./tools.js", "../mcp/runner.js",
+  "../mcp/connector-definitions.js", "../lib/mcp-restart-signal.js", "../lib/admin-org-scope.js", "../lib/model-credential-flows.js",
+  "../lib/spaces-db.js", "../lib/spaces-bot.js", "../lib/spaces-api.js", "../lib/spaces-kb.js", "../lib/spaces-agent-client.js", "../lib/service-assertion.js",
+  "../lib/agent-draft-card.js", "../lib/agent-grants.js", "../lib/subagent-resolver.js", "../lib/claude-creds.js", "../lib/codex-creds.js",
+  "../lib/claude-models-credential.js", "../lib/provider-credential-verify.js", "../lib/model-settings-audit.js", "../lib/mcp-connection-relay.js",
+  "../lib/mcp-credential-vault.js", "../lib/safe-fetch.js", "../services/agent-index/index.js", "../agent-proactivity/card.js", "../agent-proactivity/config.js",
+  "../awakening/lifecycle.js", "../middleware/pin-user-id-param.js", "../lib/llm-slot.js", "../lib/spaces-request-auth.js", "./oauth-token.js",
+  "../repositories/localHarnessSessionRepository.js", "../lib/conversation-artifact-signals.js", "../lib/agent-run-health.js",
+]) {
+  vi.doMock(path, () => m.stub());
+}
+
+const { organizationsRouter } = await import("./organizations.js");
+const { adminRouter } = await import("./admin.js");
+const { adminDigitalTwinRouter } = await import("./admin-digital-twin.js");
+const { agentsRouter } = await import("./agents.js");
+const { skillsRouter } = await import("./skills.js");
+const { serversRouter } = await import("./servers.js");
+const { dailyBriefRouter } = await import("./daily-brief.js");
+const { localHarnessRouter } = await import("./local-harness.js");
+const { errorMiddleware } = await import("../lib/http.js");
+
+type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (req: Request, res: Response, next: (err?: unknown) => void) => unknown }> } };
+type Sent = { params?: Record<string, string>; body?: unknown; query?: Record<string, string> };
+
+/** Run the route's own handler (its guard is tested elsewhere); the approval goes in the header as the browser sends it. */
+async function call(router: unknown, route: string, { params = {}, body = {}, query = {} }: Sent, approval?: Approval): Promise<{ status: number; body: Row }> {
+  const [method, path] = route.split(" ") as [string, string];
+  const layer = (router as { stack: Layer[] }).stack.find((l) => l.route?.path === path && l.route.methods[method.toLowerCase()]);
+  if (!layer?.route) throw new Error(`no route ${route}`);
+  state.approval = approval;
+  const proof = { challenge: "Y2hhbA", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
+  const req = { method, params, body, query, headers: approval ? { "x-claw-admin-passkey": Buffer.from(JSON.stringify(proof)).toString("base64url") } : {} } as unknown as Request;
+  return new Promise((resolve) => {
+    let status = 200;
+    const res = {
+      headersSent: false,
+      status(code: number) { status = code; return this; },
+      json(sent: Row) { resolve({ status, body: sent }); return this; },
+    } as unknown as Response;
+    void Promise.resolve(layer.route!.stack.at(-1)!.handle(req, res, (err) => errorMiddleware(err, req, res, () => {}))).catch((err: unknown) => errorMiddleware(err, req, res, () => {}));
+  });
+}
+
+const PROPOSED = { id: "req-1", status: "pending", requestType: "skill_update", skillId: "skill-1", proposedContent: "⟦text:t_0123456789abcdef01234567@9⟧", baseContentHash: "v:8" };
+const SHARED_KEY = { id: "key-1", orgId: "org-1", provider: "codex", name: "Team" };
+const person = { id: "org-1", userId: "user-2" };
+const twin = { userId: "user-2" };
+const window = { from: "2026-12-01T00:00:00.000Z", to: "2026-12-30T00:00:00.000Z" };
+
+type Case = [name: string, router: unknown, route: string, sent: Sent, approval: Approval, rows?: Record<string, Row>];
+const org = (action: string, target: string): Approval => ({ action, target });
+const agentAdmin = (action: string, target: string): Approval => ({ action, target, role: "agent-admin" });
+
+const CASES: Case[] = [
+  ["add a member", organizationsRouter, "POST /:id/members", { params: person, body: { userIdOrEmail: "two@example.com" } }, org("org-member-add", "two@example.com MEMBER"), { orgMember: { leftAt: new Date() } }],
+  ["change an admin to owner", organizationsRouter, "PATCH /:id/members/:userId", { params: person, body: { role: "OWNER" } }, org("org-member-role", "user-2 OWNER"), { orgMember: { role: "ADMIN", leftAt: null } }],
+  ["make someone an agent admin", organizationsRouter, "PUT /:id/members/:userId/agent-admin", { params: person, body: { agentAdmin: true } }, org("agent-admin-add", "user-2"), { orgMember: { leftAt: null } }],
+  ["stop someone being an agent admin", organizationsRouter, "PUT /:id/members/:userId/agent-admin", { params: person, body: { agentAdmin: false } }, org("agent-admin-remove", "user-2"), { orgMember: { leftAt: null } }],
+  ["remove a member", organizationsRouter, "DELETE /:id/members/:userId", { params: person }, org("org-member-remove", "user-2"), { orgMember: { role: "MEMBER", leftAt: null } }],
+  ["grant a role", adminRouter, "POST /roles", { body: { userId: "two@example.com", role: "SEARCH_EVAL_ACCESS" } }, org("role-grant", "two@example.com SEARCH_EVAL_ACCESS")],
+  ["remove a role", adminRouter, "DELETE /roles/:userId", { params: twin, query: { role: "SEARCH_EVAL_ACCESS" } }, org("role-revoke", "user-2 SEARCH_EVAL_ACCESS")],
+  ["change the AI endpoint policy", adminRouter, "PUT /llm-endpoints/policy", { body: { customEndpoints: true } }, org("custom-llm-endpoints", "on")],
+  ["save the org's shared connection", adminRouter, "PUT /mcp-servers/:type/global-credentials", { params: { type: "grafana" } }, org("org-connection-save", "grafana"), { organization: { id: "org-1" }, mcpServer: { id: "server-1", type: "grafana" } }],
+  ["delete the org's shared connection", adminRouter, "DELETE /mcp-servers/:type/global-credentials", { params: { type: "grafana" } }, org("org-connection-remove", "grafana"), { mcpServer: { id: "server-1", type: "grafana" } }],
+  ["bind a shared key", adminRouter, "POST /provider-credentials/:id/bind", { params: { id: "key-1" }, body: { agentId: "agent-1", model: "gpt-5" } }, agentAdmin("shared-key-bind", "key-1 agent-1 gpt-5 -"), { sharedProviderCredentialRepository: SHARED_KEY, agent: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
+  ["unbind a shared key", adminRouter, "POST /provider-credentials/:id/unbind", { params: { id: "key-1" }, body: { agentId: "agent-1" } }, agentAdmin("shared-key-unbind", "key-1 agent-1"), { sharedProviderCredentialRepository: SHARED_KEY }],
+  ["delete a shared key", adminRouter, "DELETE /provider-credentials/:id", { params: { id: "key-1" } }, agentAdmin("shared-key-delete", "key-1"), { sharedProviderCredentialRepository: SHARED_KEY }],
+  ["turn on someone's twin", adminDigitalTwinRouter, "POST /users/:userId/enable", { params: twin }, org("digital-twin-enable", "user-2"), { user: { id: "user-2" } }],
+  ["turn on someone's twin with a backfill", adminDigitalTwinRouter, "POST /users/:userId/enable", { params: twin, body: { backfill: window } }, org("digital-twin-enable", `user-2 ${window.from} ${window.to}`), { user: { id: "user-2" } }],
+  ["turn off someone's twin", adminDigitalTwinRouter, "POST /users/:userId/disable", { params: twin }, org("digital-twin-disable", "user-2"), { user: { id: "user-2" } }],
+  ["backfill someone's twin", adminDigitalTwinRouter, "POST /users/:userId/backfill", { params: twin, body: { backfill: window } }, org("digital-twin-backfill", `user-2 ${window.from} ${window.to}`), { user: { id: "user-2" } }],
+  ["approve a request for an agent", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global agent helper"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "agent", agentId: "agent-1" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
+  ["approve a request for a skill", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global skill report"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "skill", skillId: "skill-1" }, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report" } }],
+  ["promote an agent", agentsRouter, "POST /:slug/promote", { params: { slug: "helper" } }, agentAdmin("agent-promote", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "personal", skills: [], tools: [] } }],
+  ["demote an agent", agentsRouter, "POST /:slug/demote", { params: { slug: "helper" } }, agentAdmin("agent-demote", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "global", skills: [], tools: [] } }],
+  ["promote a skill", skillsRouter, "POST /:slug/promote", { params: { slug: "report" } }, agentAdmin("skill-promote", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "personal" } }],
+  ["demote a skill", skillsRouter, "POST /:slug/demote", { params: { slug: "report" } }, agentAdmin("skill-demote", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "global" } }],
+  ["update a skill everyone uses", skillsRouter, "POST /skill-update-requests/:requestId/approve", { params: { requestId: "req-1" }, body: { deviceSignature: "sig" } }, agentAdmin("skill-update-approve", "report t_0123456789abcdef01234567@9"), { agentRequestRepository: PROPOSED, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "global" } }],
+  ["delete another person's connector", serversRouter, "DELETE /:id", { params: { id: "server-1" } }, org("mcp-connector-delete", "acme"), { mcpServer: { id: "server-1", type: "acme", custom: { orgId: "org-1", ownerUserId: "user-2" } } }],
+  ["choose the daily brief's agent", dailyBriefRouter, "PUT /settings", { body: { agentSlug: "helper" } }, agentAdmin("daily-brief-agent", "helper"), { agent: { slug: "helper", enabled: true } }],
+  ["change the local harness mode", localHarnessRouter, "PUT /workspace-settings", { body: { mode: "all" } }, org("local-harness-mode", "all")],
+];
+
+beforeEach(() => {
+  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set() });
+});
+
+describe("an admin's change", () => {
+  it.each(CASES)("%s: only with the passkey's approval of exactly that", async (_name, router, route, sent, approval, rows = {}) => {
+    state.rows = rows;
+
+    const without = await call(router, route, sent);
+    expect(without).toMatchObject({ status: 403, body: { error: "admin-passkey-required" } });
+    const other = await call(router, route, sent, { ...approval, target: `${approval.target}-other` });
+    expect(other).toMatchObject({ status: 403, body: { error: "challenge-wrong-action" } });
+    expect(state.writes).toEqual([]);
+
+    const approved = await call(router, route, sent, approval);
+    expect(approved.status, JSON.stringify(approved.body)).toBeLessThan(300);
+    expect(state.writes).not.toEqual([]);
+    expect(state.asked).toEqual([approval, approval]);
+  });
+});
+
+describe("what needs no passkey here", () => {
+  const free = async (router: unknown, route: string, sent: Sent, rows: Record<string, Row>) => {
+    state.rows = rows;
+    const answer = await call(router, route, sent);
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    expect(state.asked).toEqual([]);
+  };
+
+  it("becoming or stopping being an admin: the change of the org's list of admins was approved", async () => {
+    state.listed = new Set(["user-2"]);
+    await free(organizationsRouter, "POST /:id/members", { params: person, body: { userIdOrEmail: "user-2", role: "ADMIN" } }, { orgMember: { leftAt: new Date() } });
+    await free(organizationsRouter, "PATCH /:id/members/:userId", { params: person, body: { role: "ADMIN" } }, { orgMember: { role: "MEMBER", leftAt: null } });
+    state.listed = new Set();
+    await free(organizationsRouter, "PATCH /:id/members/:userId", { params: person, body: { role: "MEMBER" } }, { orgMember: { role: "ADMIN", leftAt: null } });
+    await free(organizationsRouter, "DELETE /:id/members/:userId", { params: person }, { orgMember: { role: "ADMIN", leftAt: null } });
+    expect(state.writes.length).toBeGreaterThan(3);
+  });
+
+  it("asks for an owner's own approval: the list only says who is an admin", async () => {
+    state.listed = new Set(["user-2"]);
+    state.rows = { orgMember: { role: "MEMBER", leftAt: null } };
+    expect(await call(organizationsRouter, "PATCH /:id/members/:userId", { params: person, body: { role: "OWNER" } })).toMatchObject({ status: 403, body: { error: "admin-passkey-required" } });
+    expect(state.writes).toEqual([]);
+  });
+
+  it("asking whether a change is allowed, which changes nothing", async () => {
+    const check = { check: "1" };
+    await free(organizationsRouter, "POST /:id/members", { params: person, body: { userIdOrEmail: "two@example.com", role: "ADMIN" }, query: check }, { orgMember: { leftAt: new Date() } });
+    await free(organizationsRouter, "PATCH /:id/members/:userId", { params: person, body: { role: "OWNER" }, query: check }, { orgMember: { role: "MEMBER", leftAt: null } });
+    expect(state.writes).toEqual([]);
+  });
+
+  it("the owner deleting their own connector, though they are an admin", async () => {
+    await free(serversRouter, "DELETE /:id", { params: { id: "server-1" } }, { mcpServer: { id: "server-1", type: "acme", custom: { orgId: "org-1", ownerUserId: "admin-1" } } });
+  });
+
+  it("updating a personal skill, and rejecting an update of any", async () => {
+    const sent = { params: { requestId: "req-1" }, body: { deviceSignature: "sig" } };
+    const skill = { id: "skill-1", orgId: "org-1", slug: "report" };
+    await free(skillsRouter, "POST /skill-update-requests/:requestId/approve", sent, { agentRequestRepository: PROPOSED, skillRepository: { ...skill, scope: "personal" } });
+    await free(skillsRouter, "POST /skill-update-requests/:requestId/reject", sent, { agentRequestRepository: PROPOSED, skillRepository: { ...skill, scope: "global" } });
+  });
+});

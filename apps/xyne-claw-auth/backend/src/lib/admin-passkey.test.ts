@@ -42,6 +42,11 @@ describe("requireAdminPasskey", () => {
     expect(state.calls).toEqual([{ op: "admin-confirm", body: { ...proof, action: "mcp-connector-off", target: "grafana" } }]);
   });
 
+  it("says when it is an agent admin's action, which the org's admin list isn't asked about", async () => {
+    await requireAdminPasskey(req(encoded), "agent-promote", "helper", "agent-admin");
+    expect(state.calls).toEqual([{ op: "admin-confirm", body: { ...proof, action: "agent-promote", target: "helper", role: "agent-admin" } }]);
+  });
+
   it("refuses without the header, or with one that isn't a passkey approval", async () => {
     await expect(requireAdminPasskey(req(), "mcp-connector-off", "grafana")).rejects.toMatchObject({ status: 403, message: "admin-passkey-required" });
     await expect(requireAdminPasskey(req("not-json"), "mcp-connector-off", "grafana")).rejects.toMatchObject({ status: 403 });

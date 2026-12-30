@@ -896,7 +896,7 @@ export function MCPPageV3({ userId }: Props) {
         onConfirm={async () => {
           if (!deleteTarget) return;
           try {
-            await deleteServer(deleteTarget.id);
+            await deleteServer(userId, deleteTarget);
             setDeleteTarget(null);
             setSelectedServer(null);
             setSelectedConnection(null);

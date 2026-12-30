@@ -7,6 +7,7 @@ import type {
 } from './clawMcpTypes';
 import { clawApiRequest } from './clawRequest';
 import {
+  clawAdminRequest,
   clawConnectionHeaders,
   clawConnectorBox,
   clawOAuthStartSignature,
@@ -501,9 +502,25 @@ export function createMcpConnector(userId: string, draft: McpConnectorDraft): Pr
   });
 }
 
-/** Owner or CLAW_ADMIN only; the server removes the definition and its connections. */
-export async function deleteMcpServer(userId: string, serverId: string): Promise<void> {
-  await clawApiRequest(`/servers/${encodeURIComponent(serverId)}`, { method: 'DELETE', userId });
+/**
+ * Its owner or an org admin; the server removes the definition and its connections. An admin
+ * deleting another person's approves it with their passkey.
+ */
+export async function deleteMcpServer(
+  userId: string,
+  server: { id: string; type: string; name: string },
+): Promise<void> {
+  await clawAdminRequest(
+    userId,
+    {
+      role: 'org-admin',
+      action: 'mcp-connector-delete',
+      target: server.type,
+      words: `delete the connector ${server.name}`,
+    },
+    `/servers/${encodeURIComponent(server.id)}`,
+    { method: 'DELETE' },
+  );
 }
 
 /** Author-only; flips `publishStatus` to pending for the Admin -> Requests queue. */

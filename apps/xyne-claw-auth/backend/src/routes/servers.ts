@@ -399,6 +399,8 @@ router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id:
 router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
+  // An admin deleting another person's connector; its owner needs none.
+  if (server.custom.ownerUserId !== requesterId) await requireAdminPasskey(req, "mcp-connector-delete", server.type);
   await takeBackAddress(orgId, server.type);
   await prisma.mcpServer.delete({ where: { id: server.id } });
   // The definition as it was, so a deleted connector can be restored from the audit log.
