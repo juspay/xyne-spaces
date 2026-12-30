@@ -54,6 +54,7 @@ import { redisService } from '@/services/redisService';
 import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { ContractError, controller, type CookieWriter, redirect } from '@/framework/api';
+import { assertJsonBody } from '@/utils/assertJsonBody';
 import { orgCreationEnabled, resourceAccess } from '@/framework/dashboardAccess';
 
 const canCreateWorkspace = resourceAccess('WORKSPACE', AccessType.WRITE);
@@ -683,6 +684,7 @@ export class AuthV2Controller {
   exchangeElectronCode = controller(api.authV2.exchangeElectron, { rateLimit: 'login' }, async (input, reply) => {
     let flowId = 'electron-login';
     const tag = (): string => authTag(flowId);
+    assertJsonBody(input);
 
     try {
       logger.info(`${tag()} Google OAuth callback received (electron exchange)`);
@@ -961,49 +963,25 @@ export class AuthV2Controller {
   });
 
   exchangeMobileCode = controller(api.authV2.exchangeMobile, { rateLimit: 'login' }, async (input, reply) => {
-    // Native mobile carries no OAuth state (PKCE happens in the Google SDK), so there is no
-    // flowId to recover — it stays `native-mobile` (set once native is detected below). The
-    // web-mobile branch DOES have state and adopts its real flowId after validation.
-    let flowId = 'mobile-login';
-    const tag = (): string => authTag(flowId);
+    // Native only: the Google SDK does PKCE on the device, so there is no OAuth state here.
+    const tag = (): string => authTag('native-mobile');
     const frontendUrl = getFrontendUrl(input);
 
-    // Select the native branch via the `x-platform` header. `?platform=mobile` is kept for
-    // older mobile builds, but only when the request carries no browser cross-site markers;
-    // otherwise it is treated as a web request and must pass state + PKCE.
+    // The app is recognised by the `x-platform` header (`?platform=mobile` for older builds) and
+    // by sending neither Origin nor Sec-Fetch-Site. A browser is refused: this route has nothing
+    // tying a code to the person who asked for it, so a page could sign its visitor in as someone else.
     const secFetchSite = input.headers['sec-fetch-site'];
     const looksBrowserInitiated =
       !!input.headers.origin ||
       (typeof secFetchSite === 'string' && secFetchSite !== 'none');
-    const nativeByHeader = input.headers['x-platform'] === 'mobile';
-    const nativeByQuery = input.query.platform === 'mobile' && !looksBrowserInitiated;
-    if (input.query.platform === 'mobile' && !nativeByHeader) {
-      logger.warn(
-        `${tag()} mobile-exchange selected via query parameter without the x-platform header (browserInitiated=${looksBrowserInitiated})`,
-      );
-    }
-    // The native branch is only selectable by a genuine native client, which sends neither
-    // Origin nor Sec-Fetch-Site. Anything browser-initiated takes the web branch.
-    const isMobileNative = (nativeByHeader || nativeByQuery) && !looksBrowserInitiated;
-    // Native has no OAuth state → no flowId ever; mark it so its logs are still attributable.
-    if (isMobileNative) flowId = 'native-mobile';
-    if ((nativeByHeader || nativeByQuery) && looksBrowserInitiated) {
-      logger.warn(
-        `${tag()} native mobile-exchange requested from a browser-initiated request; falling back to the web branch`,
-      );
+    const claimsNative = input.headers['x-platform'] === 'mobile' || input.query.platform === 'mobile';
+    if (!claimsNative || looksBrowserInitiated) {
+      logger.warn(`${tag()} mobile-exchange refused (browserInitiated=${looksBrowserInitiated})`);
+      return redirect(`${frontendUrl}?error=invalid_request&message=${encodeURIComponent('This sign-in is only for the mobile app')}`);
     }
 
-    // Helper to send error response (JSON for mobile, redirect for web)
-    const sendError = (errorCode: string, message: string, statusCode = 400) => {
-      if (isMobileNative) {
-        throw new ContractError(statusCode, {
-          success: false,
-          error: errorCode,
-          message,
-        });
-      } else {
-        return redirect(`${frontendUrl}?error=${errorCode}&message=${encodeURIComponent(message)}`);
-      }
+    const sendError = (errorCode: string, message: string, statusCode = 400): never => {
+      throw new ContractError(statusCode, { success: false, error: errorCode, message });
     };
 
     try {
@@ -1011,7 +989,7 @@ export class AuthV2Controller {
       const code = (input.query.code || input.body?.code) as string | undefined;
       const error = input.query.error as string | undefined;
 
-      logger.info(`${tag()} Google OAuth callback received (mobile exchange, native=${isMobileNative})`);
+      logger.info(`${tag()} Google OAuth callback received (mobile exchange)`);
 
       if (error) {
         logger.error(`${tag()} Google OAuth provider returned error: ${error}`);
@@ -1029,49 +1007,15 @@ export class AuthV2Controller {
         return sendError('code_reused', 'Authorization code already used');
       }
 
-      // Native does PKCE inside the Google SDK, so only the web branch verifies it server-side.
-      let codeVerifier: string | undefined;
-      // Only the web branch carries OAuth state, so enterpriseLogin is captured there and stays
-      // undefined for native (same effect as an absent flag on the web callback).
-      let enterpriseLogin: boolean | undefined;
-      if (!isMobileNative) {
-        const state = (input.query.state || input.body?.state) as string | undefined;
-        if (!state) {
-          logger.error(`${tag()} Missing state on web mobile-exchange`);
-          return sendError('missing_params', 'Missing state');
-        }
-        const stateData = await oauthStateServiceV2.validateState(state, false);
-        if (!stateData) {
-          logger.error(`${tag()} Invalid or expired state`);
-          return sendError('invalid_state', 'Invalid or expired state');
-        }
-        // Web-mobile carries state — adopt the flowId minted in initiateLogin for the trace.
-        flowId = stateData.flowId ?? 'mobile-login';
-        enterpriseLogin = stateData.enterpriseLogin;
-        logger.info(`${tag()} Google OAuth state validated (platform=${stateData.platform})`);
-        await oauthStateServiceV2.deleteState(state);
-        codeVerifier = (await pkceServiceV2.getAndDeleteVerifier(state)) ?? undefined;
-        if (!codeVerifier) {
-          logger.error(`${tag()} PKCE verifier not found`);
-          return sendError('pkce_failed', 'PKCE verification failed');
-        }
-      }
-
       await oauthStateServiceV2.markCodeAsUsed(code as string);
-
-      // For mobile native apps using serverAuthCode, use empty string as redirect_uri
-      // For web OAuth flow, use the backend callback URL
-      const redirectUri = isMobileNative ? '' : this.getGoogleRedirectUri(input);
-
-      logger.info(`${tag()} Redirect URI: ${redirectUri}`);
 
       logger.info(`${tag()} Exchanging code for tokens`);
       // Through the egress gateway: Google's ID token is checked there (RS256 signature against Google's keys,
       // issuer, audience, expiry) and every token dropped (googleSignInToken), so a sign-in keeps no Google token.
       const identity = await signInWithGoogleCode({
         code: code as string,
-        redirectUri,
-        ...(codeVerifier ? { codeVerifier } : {}),
+        // A serverAuthCode from the Google SDK has no redirect URI.
+        redirectUri: '',
         audience: [config.email.clientId, config.email.iosClientId].filter(Boolean),
       });
 
@@ -1127,30 +1071,16 @@ export class AuthV2Controller {
       let domainConflictError = null;
 
       if (workspaces.length === 0 && !userExistsButRemoved) {
-        if (enterpriseLogin) {
-          try {
-            await organizationDomainService.assertCanCreateOrgForEmail(googleUserData.email);
-          } catch (error) {
-            if (error instanceof ContractError) throw error;
-            if (error instanceof OrganizationDomainConflictError) {
-              domainConflictError = error;
-            }
-          }
-        }
-
-        if (!domainConflictError) {
-          domainConflict = await organizationDomainService.findEnterpriseWorkspaceByEmailDomain(googleUserData.email);
-          domainConflictError = domainConflict
-            ? new OrganizationDomainConflictError(domainConflict.domain, domainConflict)
-            : null;
-        }
+        domainConflict = await organizationDomainService.findEnterpriseWorkspaceByEmailDomain(googleUserData.email);
+        domainConflictError = domainConflict
+          ? new OrganizationDomainConflictError(domainConflict.domain, domainConflict)
+          : null;
       }
 
-      const isProduction = config.env === 'production';
       const cookieOptions = {
         httpOnly: true,
-        secure: isProduction || isMobileNative, // Must be secure for sameSite: 'none'
-        sameSite: (isMobileNative ? 'none' : 'strict') as 'none' | 'strict',
+        secure: true, // Must be secure for sameSite: 'none'
+        sameSite: 'none' as const,
         path: '/',
         maxAge: 10 * 60 * 1000, // 10 minutes
       };
@@ -1171,7 +1101,7 @@ export class AuthV2Controller {
        * AUTO-LOGIN SINGLE WORKSPACE USERS (Mobile)
        * Mirrors web behavior exactly - auto-login when user has exactly 1 workspace
        */
-      if (isMobileNative && workspaces.length === 1) {
+      if (workspaces.length === 1) {
         const workspaceId = workspaces[0]!.id;
         logger.info(`${tag()} Single workspace detected - auto-logging in to ${workspaceId}`);
 
@@ -1182,7 +1112,7 @@ export class AuthV2Controller {
           'mobile',
           input,
           reply,
-          { secure: isProduction || isMobileNative, sameSite: isMobileNative ? 'none' : 'lax' },
+          { secure: true, sameSite: 'none' },
         );
 
         logger.info(`${tag()} Google OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
@@ -1200,52 +1130,24 @@ export class AuthV2Controller {
         };
       }
 
-      if (isMobileNative) {
-        logger.info(`${tag()} Google OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
-        return {
-          success: true,
-          email: googleUserData.email,
-          name: googleUserData.name,
-          picture: googleUserData.picture,
-          workspaces,
-          userExistsButRemoved,
-          ...(domainConflictError ? { domainConflictError: domainConflictError.message } : {}),
-          ...(domainConflict ? { enterpriseJoinOrgName: domainConflict.name } : {}),
-          ...(domainConflict ? { enterpriseJoinWorkspaces: JSON.stringify(domainConflict.workspaces) } : {}),
-        };
-      }
-
       logger.info(`${tag()} Google OAuth login succeeded (platform=mobile, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
-
-      // Redirect with workspaces (frontend will select workspace)
-      const params = new URLSearchParams({
-        success: 'true',
+      return {
+        success: true,
         email: googleUserData.email,
         name: googleUserData.name,
-        picture: googleUserData.picture || '',
-        workspaces: JSON.stringify(workspaces),
-      });
-      if (domainConflictError && domainConflict) {
-        params.set('domainConflictError', domainConflictError.message);
-        params.set('enterpriseJoinOrgName', domainConflict.name);
-        params.set('enterpriseJoinWorkspaces', JSON.stringify(domainConflict.workspaces));
-      }
-
-      return redirect(`${frontendUrl}?${params.toString()}`);
+        picture: googleUserData.picture,
+        workspaces,
+        userExistsButRemoved,
+        ...(domainConflictError ? { domainConflictError: domainConflictError.message } : {}),
+        ...(domainConflict ? { enterpriseJoinOrgName: domainConflict.name } : {}),
+        ...(domainConflict ? { enterpriseJoinWorkspaces: JSON.stringify(domainConflict.workspaces) } : {}),
+      };
     } catch (error) {
       if (error instanceof ContractError) throw error;
       logger.error(`${tag()} Google OAuth login failed (platform=mobile):`, error);
 
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      if (isMobileNative) {
-        throw new ContractError(500, {
-          success: false,
-          error: 'callback_failed',
-          message: errorMessage,
-        });
-      } else {
-        return redirect(`${frontendUrl}?error=callback_failed&message=${encodeURIComponent(errorMessage)}`);
-      }
+      throw new ContractError(500, { success: false, error: 'callback_failed', message: errorMessage });
     }
   });
 
@@ -1270,7 +1172,17 @@ export class AuthV2Controller {
       }
 
       // Revoke the device's org-scoped auth session (by sid and/or member + device) and clear xs.
-      await authSessionService.revokeOnLogout(input, reply, { orgMemberId: input.user?.memberId, sessionId });
+      const ended = await authSessionService.revokeOnLogout(input, reply, { orgMemberId: input.user?.memberId, sessionId });
+
+      // The session row is still active, so its refresh token still works: never answer that the logout is done.
+      // Nothing was marked or cleared, so the retry the answer asks for can still name it by its sid and end it.
+      if (!ended) {
+        logger.error(`[${requestId}] Logout did not complete: the auth session could not be revoked`);
+        if (input.headers.accept?.includes('application/json')) {
+          throw new ContractError(503, { error: 'Logout did not complete', message: 'Please sign out again' });
+        }
+        return redirect(`${getFrontendUrl(input)}?error=logout_failed`);
+      }
 
       // Clear all workspace JWT cookies and the last-workspace pointer (session is now global)
       clearAccessCookies(input, reply);
@@ -1304,8 +1216,22 @@ export class AuthV2Controller {
   /** `authV2.logout`: the same as `logout`. */
   v2Logout = controller(api.authV2.logout, (input, reply) => this.logout.fn(input, reply));
 
-  /** `auth.logoutGet`: ends the session only. */
-  logoutGet = controller(api.auth.logoutGet, (input, reply) => this.logout.fn({ ...input, body: undefined }, reply));
+  /**
+   * `auth.logoutGet`: ends the session only, and only for a page someone opens. An image, script or
+   * frame pointing here (one in a workflow run's text, say) would send the viewer's cookies and sign
+   * them out, so a browser request it marks as anything but a document is refused. The apps sign out with the POST; a request with no mark (an older browser,
+   * a script) ends the session as before.
+   */
+  logoutGet = controller(api.auth.logoutGet, (input, reply) => {
+    const dest = input.headers['sec-fetch-dest'];
+    if (dest && dest !== 'document') {
+      throw new ContractError(403, {
+        error: 'forbidden',
+        message: 'Sign out by opening this address, or with POST',
+      });
+    }
+    return this.logout.fn({ ...input, body: undefined }, reply);
+  });
 
   /**
    * Login to a specific workspace
@@ -1373,7 +1299,7 @@ export class AuthV2Controller {
             message: 'Pending auth data not found or expired'
           });
         }
-        if (jwtRead.payload.sid && (await authSessionService.isSessionRevoked(jwtRead.payload.sid))) {
+        if (jwtRead.payload.sid && (await authSessionService.isSessionRevoked(jwtRead.payload.sid, jwtRead.payload))) {
           logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, reason=session_logged_out)`);
           throw new ContractError(401, {
             error: 'Unauthorized',

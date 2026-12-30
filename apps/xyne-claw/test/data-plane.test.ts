@@ -191,7 +191,7 @@ function kubeconfigToNowhere(): string {
 }
 
 describe("an address a browser tool opens", () => {
-  it.each(["page-navigate", "open-url", "sandbox-pw-navigate"])("is judged at the data plane before %s opens it", async (slug) => {
+  it.each(["open-url", "sandbox-pw-navigate"])("is judged at the data plane before %s opens it", async (slug) => {
     // The direct xor key is for searches, not for this.
     vi.stubEnv("XYNE_COLLEAGUE_CALL_XOR_API_KEY", "unused");
     // The whole address is judged, to its end.

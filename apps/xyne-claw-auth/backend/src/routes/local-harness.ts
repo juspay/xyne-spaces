@@ -42,8 +42,6 @@ import {
   relayResult,
   type StreamAttachment,
 } from "../lib/local-harness.js";
-import { nextSurfaceCall, surfaceCallWaits, resolveSurfaceCall } from "../lib/surface-calls.js";
-import { parseDeviceCapabilities, serveDeviceStream } from "../lib/device-push.js";
 import { ingestDeliveredArtifact } from "../lib/conversation-artifact-signals.js";
 import { WORKSPACE_DIFF_FILENAME, WORKSPACE_DIFF_MIME, workspaceDiffRefId } from "../lib/workspace-diff.js";
 
@@ -55,8 +53,6 @@ const log = createLogger("local-harness-routes");
 // a cap a single device (or a leaked token) could exhaust the connection pool.
 const MAX_CONCURRENT_POLLS_PER_DEVICE = 2;
 const DEVICE_TOUCH_INTERVAL_MS = 30_000;
-const DEVICE_STREAM_HEARTBEAT_MS = 15_000;
-const DEVICE_STREAM_LOOK_MS = 3_000;
 const activePolls = new Map<string, number>();
 
 const RATE_WINDOW_MS = 5 * 60 * 1000;
@@ -608,70 +604,6 @@ bridgeRouter.post("/runs/:runId/tools/call", guard({ who: ["user"], params: { ru
     log.error(`[local-harness] tool call failed run=${run.id} tool=${serverType}/${toolName}:`, err);
     res.status(502).json({ success: false, error: "Tool execution failed" });
   }
-});
-
-bridgeRouter.get("/surface-calls/stream", guard({ who: ["user"] }), async (req: Request, res: Response) => {
-  const device = req.localHarnessDevice!;
-  const capabilities = parseDeviceCapabilities(req.query["capabilities"]);
-  res.writeHead(200, {
-    "Content-Type": "text/event-stream",
-    "Cache-Control": "no-cache, no-transform",
-    Connection: "keep-alive",
-    "X-Accel-Buffering": "no",
-  });
-  let stop: (() => void) | null = null;
-  let disconnected = false;
-  req.on("close", () => {
-    disconnected = true;
-    stop?.();
-  });
-  stop = await serveDeviceStream({
-    deviceId: device.id,
-    capabilities,
-    write: (chunk) => {
-      if (!res.writableEnded) res.write(chunk);
-    },
-    nextCall: () => nextSurfaceCall(device.id),
-    touch: () => void localHarnessRepository.touchDevice(device.id).catch(() => {}),
-    heartbeatMs: DEVICE_STREAM_HEARTBEAT_MS,
-    hasCall: surfaceCallWaits(device),
-    lookMs: DEVICE_STREAM_LOOK_MS,
-  });
-  if (disconnected) stop();
-});
-
-bridgeRouter.get("/surface-calls/next", guard({ who: ["user"] }), async (req: Request, res: Response) => {
-  const device = req.localHarnessDevice!;
-  const call = await nextSurfaceCall(device.id).catch(() => null);
-  res.json({ success: true, data: { call } });
-});
-
-bridgeRouter.post("/surface-calls/:callId/result", guard({ who: ["user"] }), async (req: Request<{ callId: string }>, res: Response) => {
-  const device = req.localHarnessDevice!;
-  const body = req.body as { ok?: unknown; content?: unknown; image?: unknown } | null;
-  const image = body?.image as { data?: unknown; mimeType?: unknown } | null | undefined;
-  const validImage =
-    image && typeof image.data === "string" && typeof image.mimeType === "string" &&
-    /^image\/(png|jpeg|webp)$/.test(image.mimeType) && image.data.length <= 8 * 1024 * 1024
-      ? { data: image.data, mimeType: image.mimeType }
-      : undefined;
-
-  const accepted = await resolveSurfaceCall(device.id, req.params.callId, {
-    ok: body?.ok === true,
-    content: typeof body?.content === "string" ? body.content : "",
-    ...(validImage ? { image: validImage } : {}),
-  }).catch(() => false);
-
-  res.json({ success: true, data: { accepted } });
-});
-
-bridgeRouter.post("/devices/focus", guard({ who: ["user"] }), async (req: Request, res: Response) => {
-  const device = req.localHarnessDevice!;
-  const body = req.body as { focused?: unknown; route?: unknown } | null;
-  await localHarnessRepository
-    .setDeviceFocus(device.id, body?.focused === true, typeof body?.route === "string" ? body.route.slice(0, 300) : null)
-    .catch(() => undefined);
-  res.json({ success: true });
 });
 
 bridgeRouter.post("/runs/:runId/progress", guard({ who: ["user"], params: { runId: harness.deviceRun } }), async (req: Request<{ runId: string }>, res: Response) => {

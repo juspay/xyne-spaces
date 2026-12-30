@@ -342,17 +342,13 @@ describe('bookmarkPreview', () => {
     isDeleted: false,
   };
 
-  it('hides the reminder copy once the message is deleted or cannot be read', () => {
-    assert.equal(
-      bookmarkPreview({ ...message, isDeleted: true }, true, 'Secret'),
-      'Message deleted',
-    );
-    assert.equal(bookmarkPreview(undefined, true, 'Secret'), 'Message unavailable');
+  it('says when the message is deleted or cannot be read', () => {
+    assert.equal(bookmarkPreview({ ...message, isDeleted: true }, true), 'Message deleted');
+    assert.equal(bookmarkPreview(undefined, true), 'Message unavailable');
   });
 
-  it('shows the reminder copy only while the message loads', () => {
-    assert.equal(bookmarkPreview(undefined, false, 'Copy'), 'Copy');
-    assert.equal(bookmarkPreview(message, true, 'Message unavailable'), 'Now');
-    assert.equal(bookmarkPreview(message, true, undefined), 'Now');
+  it('shows a plain label while the message loads, then the message', () => {
+    assert.equal(bookmarkPreview(undefined, false), 'Message');
+    assert.equal(bookmarkPreview(message, true), 'Now');
   });
 });

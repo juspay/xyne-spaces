@@ -16,6 +16,8 @@
  * The rules are the workflow engine's own (@xyne/workflow-sdk, expression/parse.ts), kept the same
  * here because this is where an author's expression meets readable text:
  *   - bounded: time, depth and the length of any list built, so no expression can hold the process;
+ *     here also the text it takes in, builds in one built-in call (which the time limit cannot stop)
+ *     and gives back;
  *   - no patterns: a regular expression can take exponential time inside one match, where no limit
  *     sees it; the pattern engine given to JSONata refuses;
  *   - no `$eval`: it would turn a value (text someone other than the author wrote) into an expression;
@@ -25,8 +27,12 @@ import jsonata from 'jsonata';
 import type { Expression } from 'jsonata';
 import { WORKFLOW_EXPRESSION_VALUE_MARKS } from '@xyne/spec';
 
-/** The workflow engine's EXPRESSION_LIMITS. */
-const LIMITS = { timeout: 1000, stack: 200, sequence: 100_000 } as const;
+/** The workflow engine's EXPRESSION_LIMITS, with a shorter list limit: here every tenant's text is in one process. */
+const LIMITS = { timeout: 1000, stack: 200, sequence: 10_000 } as const;
+/** The most text an expression takes in (its data and values together). */
+const MAX_INPUT = 4_000_000;
+/** The longest text one built-in call may build, and the longest answer. */
+const MAX_TEXT = 1_000_000;
 const NO_PATTERNS = 'Patterns (/…/) are not supported in expressions.';
 
 class NoPatterns {
@@ -63,6 +69,54 @@ function compile(source: string): Expression {
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
   cache.set(source, compiled);
   return compiled;
+}
+
+type Builtin = { implementation: (...args: unknown[]) => unknown; signature: { definition: string } };
+
+/** JSONata's own $pad, $join and $replace, read once. */
+let builtins: Promise<Record<string, Builtin>> | undefined;
+const builtinsOnce = () =>
+  (builtins ??= Promise.all(['pad', 'join', 'replace'].map(async (name) => [name, (await jsonata(`$${name}`).evaluate({})) as Builtin] as const)).then(
+    (entries) => Object.fromEntries(entries) as Record<string, Builtin>,
+  ));
+
+const tooLong = () => new Error(`An expression's text is limited to ${MAX_TEXT} characters.`);
+const shortEnough = (value: unknown) => {
+  if (typeof value === 'string' && value.length > MAX_TEXT) throw tooLong();
+  return value;
+};
+
+/** The longest text `$join` or `$replace` would build from `args`, worked out before it runs. */
+function lengthBuilt(name: string, args: unknown[]): number {
+  const [first, second, third, limit] = args;
+  if (name === 'pad') return Math.abs(Number(second) || 0);
+  if (name === 'join') {
+    const parts = Array.isArray(first) ? first : [];
+    return parts.reduce((sum: number, part) => sum + String(part).length, 0) + (typeof second === 'string' ? second.length * parts.length : 0);
+  }
+  if (typeof first !== 'string' || typeof second !== 'string' || typeof third !== 'string' || second === '') return 0;
+  let count = 0;
+  for (let at = first.indexOf(second); at !== -1 && (typeof limit !== 'number' || count < limit); at = first.indexOf(second, at + second.length)) count += 1;
+  return first.length + count * (third.length - second.length);
+}
+
+const capped = new WeakSet<Expression>();
+
+/** `compiled` with $pad, $join and $replace refused past MAX_TEXT: a single built-in call is one step, which the time limit cannot stop. */
+async function capBuiltins(compiled: Expression): Promise<void> {
+  if (capped.has(compiled)) return;
+  for (const [name, builtin] of Object.entries(await builtinsOnce())) {
+    compiled.registerFunction(
+      name,
+      function (this: unknown, ...args: unknown[]) {
+        if (lengthBuilt(name, args) > MAX_TEXT) throw tooLong();
+        const out = builtin.implementation.apply(this, args);
+        return out instanceof Promise ? out.then(shortEnough) : shortEnough(out);
+      },
+      builtin.signature.definition,
+    );
+  }
+  capped.add(compiled);
 }
 
 const { open, close } = WORKFLOW_EXPRESSION_VALUE_MARKS;
@@ -135,8 +189,10 @@ export async function evaluateWorkflowExpression(expression: string, input: stri
   let data: unknown;
   let compiled: Expression;
   try {
+    if (input.length + values.reduce((sum, { value }) => sum + value.length, 0) > MAX_INPUT) throw new Error(`An expression takes in at most ${MAX_INPUT} characters.`);
     data = JSON.parse(input);
     compiled = compile(expression);
+    await capBuiltins(compiled);
     result = plain(await compiled.evaluate(withValues(data, byName)));
   } catch (cause) {
     // JSONata throws plain objects carrying `code` and `message`; a message may quote a value, so only the code leaves.
@@ -146,5 +202,7 @@ export async function evaluateWorkflowExpression(expression: string, input: stri
   }
   // The keys the worker holds: those of the data it sent (with the values' marks in place of their
   // text, so no value's text is among them) and the names in the expression.
-  return answer(result, () => keysOf(data, namesIn(compiled)));
+  const answered = answer(result, () => keysOf(data, namesIn(compiled)));
+  if (answered.length > MAX_TEXT) throw new Error(`workflowExpression: ${tooLong().message}`);
+  return answered;
 }

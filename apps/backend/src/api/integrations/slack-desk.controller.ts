@@ -10,7 +10,7 @@
  */
 
 import { SlackDeskTriggerMode } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { api, hasText } from '@xyne/spec';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import { db } from '@/database/client';
 import { WebClient } from '@slack/web-api';
@@ -120,11 +120,11 @@ export const listSlackChannels = controller(api.integrations.slackDesk.channels,
 export const replyFromSlackDesk = controller(api.integrations.slackDesk.reply, async (input) => {
     try {
       const { conversationId } = input.params;
-      const { body, attachmentIds } = input.body as { body?: string; attachmentIds?: string[] };
+      const { body, attachmentIds } = input.body;
       const userId = input.user!.id;
 
       const ids = Array.isArray(attachmentIds) ? attachmentIds : [];
-      if ((!body || typeof body !== 'string' || body.trim().length === 0) && ids.length === 0) {
+      if (!hasText(body) && ids.length === 0) {
         throw new ContractError(400, { error: 'body or at least one attachment is required' });
       }
 
@@ -146,7 +146,7 @@ export const replyFromSlackDesk = controller(api.integrations.slackDesk.reply, a
 
       const result = await slackDeskService.sendSlackReply({
         conversationId,
-        body: (body ?? '').trim(),
+        body,
         userId,
         attachmentIds: ids,
       });

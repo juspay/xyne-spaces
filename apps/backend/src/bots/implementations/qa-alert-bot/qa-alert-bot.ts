@@ -22,11 +22,11 @@ import {
   type JenkinsWebhookPayload,
 } from './alert-formatting';
 import { prThreadNotificationService } from '@/services/prThreadNotificationService';
-type QaAlertBotInput = { message: string };
+type QaAlertBotInput = { message?: string };
 type QaAlertBotOutput = { response: string };
 
 const QaAlertBotInputSchema = z.object({
-  message: z.string(),
+  message: z.string().optional(),
 });
 
 const QaAlertBotOutputSchema: z.ZodType<QaAlertBotOutput> = z.object({

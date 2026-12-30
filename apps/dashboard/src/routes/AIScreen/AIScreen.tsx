@@ -80,7 +80,7 @@ function CitationWorkspaceOpener({
   return null;
 }
 
-const AUTO_OPEN_SKIPPED_KINDS = new Set<ConversationArtifact['kind']>(['UPLOAD', 'LINK']);
+const AUTO_OPEN_SKIPPED_KINDS = new Set<ConversationArtifact['kind']>(['UPLOAD', 'LINK', 'PAGE']);
 
 function useSessionStreaming(conversationId: string | null): boolean {
   const subscribe = useCallback(
@@ -118,10 +118,6 @@ function WorkspaceAutoOpener({
   );
   const { data: agent } = useClawAgentDetail(agentSlug);
   const hideLivePreview = agent?.config?.['hideLivePreview'] === true;
-  const designRunActive = useMemo(() => {
-    const lastUser = [...messages].reverse().find(m => m.type === 'user');
-    return /^\s*\/design\b/i.test(lastUser?.content ?? '');
-  }, [messages]);
   const draftMessageId = useMemo(() => {
     const last = [...messages].reverse().find(m => m.type === 'bot');
     if (!last) return null;
@@ -158,7 +154,7 @@ function WorkspaceAutoOpener({
     );
     const fresh = artifacts.filter(
       a =>
-        (!seen.has(a.id) || (a.kind === 'PAGE' && seen.get(a.id) !== a.updatedAt)) &&
+        !seen.has(a.id) &&
         !AUTO_OPEN_SKIPPED_KINDS.has(a.kind) &&
         !(
           hideLivePreview &&
@@ -191,16 +187,9 @@ function WorkspaceAutoOpener({
                           ? 7
                           : 8;
     const best = [...fresh].sort((a, b) => rank(a.kind) - rank(b.kind))[0]!;
-    const tab =
-      best.kind === 'PAGE'
-        ? designRunActive
-          ? 'artifacts'
-          : 'sources'
-        : best.kind === 'DIFF' || best.kind === 'PREVIEW'
-          ? 'preview'
-          : 'artifacts';
+    const tab = best.kind === 'DIFF' || best.kind === 'PREVIEW' ? 'preview' : 'artifacts';
     onOpen(tab, best.id);
-  }, [artifacts, loaded, conversationKey, onOpen, designRunActive, hideLivePreview]);
+  }, [artifacts, loaded, conversationKey, onOpen, hideLivePreview]);
   return null;
 }
 

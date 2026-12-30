@@ -26,6 +26,7 @@ import type {
   ProvisionEntityInput,
   ProvisionEntityResult,
   LivekitAnswer,
+  AppSecretAnswer,
   SealEventInput,
   SealFileChunksInput,
   StorageObjectKey,
@@ -33,6 +34,7 @@ import type {
   TransformRequestResult,
   TransitCaller,
   TransitEncryptResult,
+  TransitKeyLogin,
   TransitKeyOwner,
   TransitServerKeys,
   WrappedKey,
@@ -101,15 +103,15 @@ const provider: EncryptionProvider = {
     return unsupported('registerTransitKey');
   },
 
-  async verifyTransitKey(_input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult> {
+  async verifyTransitKey(_input: { challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult> {
     return unsupported('verifyTransitKey');
   },
 
-  async resendTransitKeyCode(_input: { authToken: string; challengeId: string }): Promise<ResendTransitKeyCodeResult> {
+  async resendTransitKeyCode(_input: { challengeId: string }): Promise<ResendTransitKeyCodeResult> {
     return unsupported('resendTransitKeyCode');
   },
 
-  async discardTransitKeyChallenge(_input: { authToken: string; challengeId: string }): Promise<void> {
+  async discardTransitKeyChallenge(_input: { challengeId: string }): Promise<void> {
     return unsupported('discardTransitKeyChallenge');
   },
 
@@ -118,9 +120,9 @@ const provider: EncryptionProvider = {
     return unsupported('transitClientKey');
   },
 
-  async deleteTransitClientKeys(ids: { workspaceAccessIds: string[] }): Promise<void> {
+  async deleteTransitClientKeys(input: { logins: TransitKeyLogin[] }): Promise<void> {
     if (!config.enc.enableDbEncryption) return;
-    if (ids.workspaceAccessIds.length === 0) return;
+    if (input.logins.length === 0) return;
     return unsupported('deleteTransitClientKeys');
   },
 
@@ -164,7 +166,7 @@ const provider: EncryptionProvider = {
     return unsupported('splitWorkflowForm');
   },
 
-  async sealWorkflowCredential(_input: { entityId: string; hosts: readonly string[]; values: readonly string[] }): Promise<{ hosts: string[]; values: string[] }> {
+  async sealWorkflowCredential(_input: { entityId: string; hosts: readonly string[]; values?: readonly string[]; secrets?: readonly string[] }): Promise<{ hosts: string[]; values: string[]; secrets: string[] }> {
     return unsupported('sealWorkflowCredential');
   },
 
@@ -226,6 +228,9 @@ const provider: EncryptionProvider = {
   },
   async answerLivekit(_input: SealEventInput): Promise<LivekitAnswer> {
     return unsupported('answerLivekit');
+  },
+  async answerAppSecret(_input: SealEventInput): Promise<AppSecretAnswer> {
+    return unsupported('answerAppSecret');
   },
   async sealFileChunks(_input: SealFileChunksInput): Promise<FileChunksResult> {
     return unsupported('sealFileChunks');

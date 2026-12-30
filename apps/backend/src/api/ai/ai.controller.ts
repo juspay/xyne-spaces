@@ -10,10 +10,15 @@ import { logger } from '@/utils/logger';
 const invalidRequest = (issues: z.core.$ZodIssue[]) => new ContractError(400, { error: issues[0]?.message ?? 'Invalid request' });
 
 /** POST /ai/generate-title: a ticket title and type from its description. */
-export const generateTicketTitle = controller(api.ai.generateTitle, { invalidRequest }, async ({ body, user }) => {
+export const generateTicketTitle = controller(api.ai.generateTitle, { invalidRequest }, async ({ body, derived, user }) => {
   // The title is sealed under the login's workspace; the answer step re-encrypts it for the caller.
   const workspaceId = user?.workspaceId;
   if (!workspaceId) throw new ContractError(401, { error: 'User not authenticated' });
+  const descriptionLength = derived?.fields.description?.textLength;
+  if (!body.description || descriptionLength === undefined) {
+    throw new ContractError(400, { error: 'Description is required and must be a string' });
+  }
+  if (descriptionLength < 5) throw new ContractError(400, { error: 'Description must be at least 5 characters' });
   try {
     const result = await generateTitle({ description: body.description, maxLength: body.maxLength ?? 100 }, { userId: user.id, workspaceId });
     return { title: result.title, ticketType: result.ticketType };

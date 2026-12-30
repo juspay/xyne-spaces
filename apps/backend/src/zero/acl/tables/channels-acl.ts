@@ -3,6 +3,7 @@ import { ChannelRole, Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { zql } from '../../queries';
+import { assertProjectInWorkspace } from './projects-acl';
 import { assertGuestWriteBlocked } from '../core/guest-access';
 
 export class ChannelsACL extends BaseACL<'channels'> {
@@ -23,13 +24,7 @@ export class ChannelsACL extends BaseACL<'channels'> {
     assertGuestWriteBlocked(this.ctx, 'channels', 'insert', 'Channel');
 
     if (args.projectId) {
-      const project = await tx.run(zql.projects.where('id', args.projectId).one());
-      if (!project) {
-        throw new MutationACLError('Channel insert failed: the specified project does not exist', 'channels');
-      }
-      if (project.workspaceId !== this.ctx.workspaceId) {
-        throw new MutationACLError('Channel insert failed: project not found in workspace', 'channels');
-      }
+      await assertProjectInWorkspace(args.projectId, this.ctx.workspaceId, tx);
     }
   }
 
@@ -45,6 +40,10 @@ export class ChannelsACL extends BaseACL<'channels'> {
     }
 
     await this.verifyChannelInWorkspace(args.id, tx);
+
+    if (args.projectId && args.projectId !== channel.projectId) {
+      await assertProjectInWorkspace(args.projectId, this.ctx.workspaceId, tx);
+    }
 
     const currentUserParticipantData = await tx.run(zql.channel_participants
       .where('channelId', args.id)

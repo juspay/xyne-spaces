@@ -23,7 +23,8 @@ import { answersAsBefore, type SessionContext } from "../lib/session-context.js"
 import { redisService } from "../redis.js";
 import { CONFIG } from "../config.js";
 import { agentRepository, agentRunRepository } from "../repositories/index.js";
-import { buildCapacityRetryFlow } from "xyne-claw-shared";
+import { buildCapacityRetryFlow, RUN_TOOL_LIMIT_KEY } from "xyne-claw-shared";
+import type { RunToolLimit } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import type { RecordingRef } from "../surfaces/spaces/recordings.js";
 import { getAgentBotAuth } from "../lib/spaces-bot.js";
@@ -95,6 +96,8 @@ export interface RetryRedispatch {
   alreadyPersisted?: boolean;
   /** The message's /record-skill recordings, as references. */
   recordingRefs?: RecordingRef[];
+  /** The run's tool limit (xyne-claw-shared run-tool-limit.ts), carried so a run that starts again keeps it. */
+  runToolLimit?: RunToolLimit;
   /** How the run answered (SessionContext.responseMode). */
   responseMode?: SessionContext["responseMode"];
   /** How the run works (SessionContext.mode). */
@@ -349,6 +352,8 @@ export async function rerun(r: RetryRedispatch, deviceSignature = r.runApproval)
         ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
         ...(r.experiment ? { experiment: r.experiment } : {}),
         ...(r.recordingRefs?.length ? { recordingRefs: r.recordingRefs } : {}),
+        // A retry is limited as the run it retries was.
+        ...(r.runToolLimit ? { agentConfig: { [RUN_TOOL_LIMIT_KEY]: r.runToolLimit } } : {}),
         ...(r.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
         ...(r.mode ? { mode: r.mode } : {}),
       },

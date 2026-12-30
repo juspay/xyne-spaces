@@ -107,7 +107,7 @@ export class ConfigSyncService {
   /**
    * Ensure default groups and resources exist in the database
    */
-  async ensureDefaultGroupsAndResources(workspaceId: string): Promise<void> {
+  async ensureDefaultGroupsAndResources(_workspaceId: string): Promise<void> {
     try {
       logger.info('Ensuring default groups and resources exist...');
 
@@ -183,30 +183,6 @@ export class ConfigSyncService {
         logger.info('Successfully created RELEASE-MANAGER resource');
       } else {
         logger.info('RELEASE-MANAGER resource already exists');
-      }
-
-      // Log final group distribution (only for this workspace)
-      const groups = await prisma.userGroup.findMany({
-        where: { workspaceId }
-      });
-
-      // Fetch all group counts in a single query to avoid N+1 problem
-      const groupCounts = await prisma.userGroupMapping.groupBy({
-        by: ['userGroupId'],
-        _count: {
-          userGroupId: true,
-        },
-      });
-
-      // Create a Map for O(1) lookup
-      const countsMap = new Map(
-        groupCounts.map((c) => [c.userGroupId, c._count.userGroupId])
-      );
-
-      logger.info('Current group distribution:');
-      for (const group of groups) {
-        const userCount = countsMap.get(group.id) ?? 0;
-        logger.info(`  - ${group.name}: ${userCount} users`);
       }
 
       logger.info('Default groups and resources setup completed');

@@ -20,7 +20,7 @@ import {
   SDLC_TRACK_MEMBERSHIP_RELATION,
 } from '@xyne/shared/sdlc';
 import { assertAttachmentAccess as assertAttachmentAccessShared, type AttachmentAccessResult } from '../services/attachmentAccessService';
-import { uploadFiles } from '../services/fileUploadService';
+import { enqueueRenditions, uploadFiles } from '../services/fileUploadService';
 import { fileTrackItemsTx } from '@/bypassAcl/transactions/sdlcTrackItemFiling';
 import { config } from '../config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -275,14 +275,16 @@ export class AttachmentController {
     return assertAttachmentAccessShared(attachment, userId, workspaceId);
   }
 
+  downloadAttachment = controller(api.attachments.download, async ({ params, query, user }, reply) =>
+    this.attachmentFile(user, params.attachmentId, query.format, reply));
+
   /**
-   * GET /api/attachments/:attachmentId/download
-   * Stream file from GCS to client
+   * An attachment's file, when `user` can open it: GET /api/attachments/:attachmentId/download and
+   * Claw's copy, GET /api/attachments/claw/:attachmentId/download.
    */
-  downloadAttachment = controller(api.attachments.download, async (input, reply) => {
+  async attachmentFile(user: AuthenticatedUser | undefined, attachmentId: string, format: unknown, reply: Reply): Promise<FileAnswer> {
     try {
-      const { attachmentId } = input.params;
-      const userId = input.user?.id;
+      const userId = user?.id;
 
       if (!userId) {
         throw new ContractError(401, { error: 'Unauthorized - user not authenticated' });
@@ -296,7 +298,7 @@ export class AttachmentController {
       }
 
       // Authorization: tenant + participant/creator checks
-      const access = await this.assertAttachmentAccess(attachment, userId, input.user?.workspaceId);
+      const access = await this.assertAttachmentAccess(attachment, userId, user.workspaceId);
       if (!access.ok) {
         throw new ContractError(access.status, access.body as ErrorBody);
       }
@@ -312,7 +314,7 @@ export class AttachmentController {
       // Opt-in browser-renderable rendition: the original HEIC stays the
       // canonical bytes; ?format=webp serves a lossy (q85) WebP derivative
       // (generated + cached on first request).
-      if (input.query.format === 'webp' && nameFacts.isHeic) {
+      if (format === 'webp' && nameFacts.isHeic) {
         try {
           const webpBuffer = await getHeicRendition(service, filePath, 'full');
 
@@ -327,7 +329,7 @@ export class AttachmentController {
         } catch (error) {
           const code = error instanceof HeicRenditionError ? error.code : 'CONVERSION_FAILED';
           if (code === 'PENDING') {
-            void heicRenditionQueue.enqueueRenditions({ storagePath: filePath });
+            void heicRenditionQueue.enqueueRenditions({ storagePath: filePath, attachmentId: attachment.id });
             throw new ContractError(503, { error: 'WebP rendition is being generated', code: 'PENDING' }, undefined, { 'Retry-After': '2' });
           }
           if (code === 'NOT_HEIC' || code === 'TOO_LARGE') {
@@ -348,10 +350,10 @@ export class AttachmentController {
 
       logger.info(`Streaming attachment ${attachmentId} from path: ${filePath}`);
 
-      const buffer = await service.getFileBuffer(filePath);
+      // Streamed, never held whole in the API process (an attachment can be 1 GB).
+      const body = (await service.createReadStream(filePath)) as Readable;
 
       // Set response headers (safe disposition/type to prevent stored XSS)
-      reply.header('Content-Length', String(buffer.length));
       setSafeDownloadHeaders(reply, {
         mimetype: attachment.mimetype,
         filename: nameFacts.downloadName,
@@ -359,15 +361,14 @@ export class AttachmentController {
 
       setAttachmentCacheHeaders(reply, attachment);
 
-      // Send the file
-      return file(buffer);
+      return file(body);
 
     } catch (error) {
       if (error instanceof ContractError) throw error;
       logger.error('Error downloading attachment:', error);
       throw new ContractError(500, { error: 'Failed to download attachment' });
     }
-  });
+  }
 
   /**
    * GET /api/attachments/:attachmentId/thumbnail
@@ -418,7 +419,7 @@ export class AttachmentController {
           } catch (error) {
             const code = error instanceof HeicRenditionError ? error.code : 'CONVERSION_FAILED';
             if (code === 'PENDING') {
-              void heicRenditionQueue.enqueueRenditions({ storagePath: filePath });
+              void heicRenditionQueue.enqueueRenditions({ storagePath: filePath, attachmentId: attachment.id });
               throw new ContractError(503, { error: 'Thumbnail is being generated', code: 'PENDING' }, undefined, { 'Retry-After': '2' });
             }
             if (code === 'NOT_HEIC' || code === 'TOO_LARGE') {
@@ -609,7 +610,7 @@ export class AttachmentController {
         // consumed. If Redis is down or no worker is draining the queue, a 503 +
         // Retry-After would keep clients polling forever; 422 makes them stop
         // and show the original error instead.
-        const queued = await videoRenditionQueue.enqueue({ storagePath: originalPath });
+        const queued = await videoRenditionQueue.enqueue({ storagePath: originalPath, attachmentId: attachment.id });
         if (!queued) {
           logger.warn('[AttachmentController] Compat rendition could not be queued; answering FAILED', {
             attachmentId: forLog(attachment.id),
@@ -1019,6 +1020,7 @@ export class AttachmentController {
       }));
 
       await this.messageAttachmentRepository.createMany(attachmentData);
+      enqueueRenditions(attachmentData);
 
       // Read back exactly the rows this request wrote. Their ids were generated
       // above for that reason: entityId is the hub channel for SDLC_HUB, so

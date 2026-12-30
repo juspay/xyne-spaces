@@ -332,7 +332,6 @@ function useBookmarkActions(
             rewrite(
               entityId,
               upsertReminderMetadataWithContext(previous, at, {
-                messagePreview: message.preview,
                 conversationId,
                 initialMessageId: reminder?.initialMessageId ?? entityId,
                 channelId,

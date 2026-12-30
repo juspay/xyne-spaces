@@ -8,6 +8,7 @@ import type { AuthenticatedUser } from '@/types/express';
 import { internal } from '@/api/settings.helpers';
 import { brainUpload, collectionUpload, versionUpload } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
+import { attachmentDisposition } from '@/utils/safeAttachmentDownload';
 import { z } from 'zod';
 import { uploadFilesSchema, DuplicateStrategy } from '../validators/fileUploadValidator';
 import { storageService } from '@/services/storage';
@@ -501,11 +502,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
 
         if (collection.workspaceId !== workspaceId) return { role: null, collection: null };
 
-        const { role } = await resolveCollectionAccess(userId, {
-            ownerId: collection.ownerId,
-            isPrivate: collection.isPrivate,
-            permissions: collection.permissions as Parameters<typeof resolveCollectionAccess>[1]['permissions'],
-        });
+        const { role } = await resolveCollectionAccess(userId, collection);
         return { role, collection };
     }
 
@@ -657,19 +654,31 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                     continue;
                 }
 
+                // The size is counted while the entry unpacks, so one past the limit is never held whole.
                 const chunks: Buffer[] = [];
-                entry.on('data', (chunk: Buffer) => chunks.push(chunk));
-                await new Promise<void>((resolve, reject) => {
-                    entry.on('end', () => resolve());
+                const withinLimit = await new Promise<boolean>((resolve, reject) => {
+                    entry.on('data', (chunk: Buffer) => {
+                        totalExtractedSize += chunk.length;
+                        if (totalExtractedSize > MAX_TOTAL_SIZE_BYTES) {
+                            chunks.length = 0;
+                            // Stopping an entry midway makes the parser emit an error once nobody reads it.
+                            directory.on('error', () => undefined);
+                            (gcsStream as Readable).destroy();
+                            entry.destroy();
+                            resolve(false);
+                            return;
+                        }
+                        chunks.push(chunk);
+                    });
+                    entry.on('end', () => resolve(true));
                     entry.on('error', (err: Error) => reject(err));
                 });
-
-                const fileBuffer = Buffer.concat(chunks);
-                totalExtractedSize += fileBuffer.length;
-                if (totalExtractedSize > MAX_TOTAL_SIZE_BYTES) {
+                if (!withinLimit) {
                     errors.push({ fileName: zipOriginalName, error: 'Total extracted size exceeds 500MB limit' });
                     return;
                 }
+
+                const fileBuffer = Buffer.concat(chunks);
 
                 try {
                     const result = await this.processSingleFile(
@@ -778,9 +787,8 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
 
             const files = await this.collectionRepository.findAllFilesInFolderRecursively(itemId.trim(), user.workspaceId);
 
-            const escapedFilename = folder.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
             reply.header('Content-Type', 'application/zip');
-            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}.zip"`);
+            reply.header('Content-Disposition', attachmentDisposition(`${folder.name}.zip`));
 
             const archive = archiver('zip', { zlib: { level: 9 } });
             // Streaming has begun by the time the archiver can fail: the framework's pipe ends the response.
@@ -841,9 +849,8 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
 
-            const escapedFilename = file.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
             reply.header('Content-Type', file.attachment?.mimetype || 'application/octet-stream');
-            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}"`);
+            reply.header('Content-Disposition', attachmentDisposition(file.name));
 
             const stream = await storageService.createReadStream(file.attachment!.url);
             stream.on('error', (err) => {
@@ -1121,9 +1128,8 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 throw new ContractError(500, { error: 'Version file data missing' });
             }
 
-            const escapedFilename = item.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
             reply.header('Content-Type', version.attachment!.mimetype);
-            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}"`);
+            reply.header('Content-Disposition', attachmentDisposition(item.name));
 
             const stream = await storageService.createReadStream(version.attachment!.url);
             stream.on('error', (err) => {

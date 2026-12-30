@@ -92,18 +92,29 @@ export const workflowsV2Sharing = route("/sharing", {
     method: "GET",
     path: "/credentials/:id/hosts",
     params: z.object({ id: z.string() }),
-    response: z.object({ hosts: z.array(z.string()), canChange: z.boolean() }),
+    response: z.object({
+      hosts: z.array(z.string()),
+      canChange: z.boolean(),
+      /** The secret fields to enter again to add a host; none when its hosts are not sealed. */
+      secretFields: z.array(z.object({ key: z.string(), label: z.string() })),
+    }),
   },
   /**
    * Replace a credential's hosts: names such as `api.example.com`, or `*.example.com` for any
    * subdomain; at most 20, none to send it nowhere. Answered as stored (lowercased, without
-   * repeats). 400 for a host that is not a name; 403 without `credential:manage`.
+   * repeats). Fewer hosts keep the stored secret; a host it does not have needs `secrets`, its
+   * secret fields (`secretFields` of the GET) as the user types them again: a stored secret is
+   * never sent to a host it was not saved with. 400 for a host that is not a name, or a host added
+   * without its secrets; 403 without `credential:manage`.
    */
   setCredentialHosts: {
     method: "PUT",
     path: "/credentials/:id/hosts",
     params: z.object({ id: z.string() }),
-    body: z.object({ hosts: z.array(z.string()).max(20) }),
+    body: z.object({
+      hosts: z.array(z.string()).max(20),
+      secrets: z.record(z.string(), z.string().max(10_000)).optional(),
+    }),
     response: z.object({ hosts: z.array(z.string()) }),
   },
 });

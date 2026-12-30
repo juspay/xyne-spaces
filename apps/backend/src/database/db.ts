@@ -132,12 +132,13 @@ export type DbUser<A = object> = DbRow<'User', A>;
 export type DbUserPreference<A = object> = DbRow<'UserPreference', A>;
 export type DbUserSkill<A = object> = DbRow<'UserSkill', A>;
 export type DbWorkspaceJoinRequest<A = object> = DbRow<'WorkspaceJoinRequest', A>;
+export type DbApps<A = object> = DbRow<'Apps', A>;
 export type DbUserPresence<A = object> = DbRow<'UserPresence', A>;
 export type DbWorkspace<A = object> = DbRow<'Workspace', A>;
 
 /** Every model with unreadable columns has its name above: a model added to UNREADABLE_PRISMA_COLUMNS without one fails here. */
 type Named = {
-  AgentToolsMapping: DbAgentToolsMapping; BrainPage: DbBrainPage; Call: DbCall; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
+  AgentToolsMapping: DbAgentToolsMapping; Apps: DbApps; BrainPage: DbBrainPage; Call: DbCall; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
   Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; Recap: DbRecap; SurfaceNudge: DbSurfaceNudge; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
   Email: DbEmail; EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature; FormEntityValues: DbFormEntityValues;

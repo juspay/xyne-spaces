@@ -1,5 +1,6 @@
 import { BaseRepository } from './base';
 import { Prisma } from '@prisma/client';
+import type { Db } from '@/database/db';
 
 export class InstalledAppsRepository extends BaseRepository<
   Prisma.InstalledAppsGetPayload<{}>,
@@ -26,7 +27,7 @@ export class InstalledAppsRepository extends BaseRepository<
     return this.db.installedApps.findFirst(options || {});
   }
 
-  async findUnique(args: Prisma.InstalledAppsFindUniqueArgs) {
+  async findUnique(args: Prisma.Args<Db['installedApps'], 'findUnique'>) {
     return this.db.installedApps.findUnique(args);
   }
 
@@ -63,7 +64,7 @@ export class InstalledAppsRepository extends BaseRepository<
         userId: true,
         webhookUrl: true,
         // signingSecret is app-level now — pulled via the relation.
-        app: { select: { signingSecret: true } },
+        app: { select: { signingSecret: true, workspaceId: true } },
       },
     });
   }

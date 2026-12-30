@@ -4,7 +4,6 @@ import { describe, it } from 'node:test';
 import { applyReminder } from '../overlays/onReminder';
 
 const context = {
-  messagePreview: 'hello',
   conversationId: 'c1',
   initialMessageId: 'm1',
   channelId: 'ch',

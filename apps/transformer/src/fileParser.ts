@@ -28,18 +28,30 @@ export class FileParseError extends Error {
 // The same file from source (tsx) and built.
 const PROCESS_FILE = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './parseProcess.ts' : './parseProcess.js', import.meta.url));
 
+/** Files waiting or parsing at once: a caller above it is answered 503 (and retries), so slow files cannot queue up without end. */
+const MAX_QUEUED_FILES = 20;
+
 export class FileParser {
   private child: ChildProcess | null = null;
   private last: Promise<unknown> = Promise.resolve();
+  private queued = 0;
 
   constructor(
     private readonly setup: ParseSetup = {},
     private readonly limits: ParseLimits = DEFAULT_LIMITS,
   ) {}
 
+  /** Whether a new file would wait behind MAX_QUEUED_FILES others. */
+  isFull(): boolean {
+    return this.queued >= MAX_QUEUED_FILES;
+  }
+
   /** Runs `job` once every earlier one is done. A caller reads its file inside it, so waiting files hold no memory. */
   inTurn<T>(job: () => Promise<T>): Promise<T> {
-    const run = this.last.then(job);
+    this.queued += 1;
+    const run = this.last.then(job).finally(() => {
+      this.queued -= 1;
+    });
     this.last = run.catch(() => undefined);
     return run;
   }

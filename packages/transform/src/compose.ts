@@ -4,7 +4,9 @@
  * declared template (a missing or unknown name is a compile error). Builds get the inputs with the
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
+import { emailTicketTitle } from './utils/deskEmail.js';
 import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
+import { htmlToSlackMrkdwn } from './utils/slack/htmlToMrkdwn.js';
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeSubTicketsMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { gmailMessageText, parseGmailMessage } from './utils/gmailMessage.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
@@ -179,6 +181,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (md === null) throw new Error('subTicketsMd: no sub-tickets');
     return md;
   },
+  emailTicketTitle: ({ subject }) => emailTicketTitle(subject as unknown as string),
   gmailMessageText: ({ message, part, index }) => gmailMessageText(parseGmailMessage(message as unknown as string), part, index),
   jsonMerge: ({ json, patch }) => {
     let base: Record<string, unknown> = {};
@@ -192,10 +195,16 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   },
   livekitToken: ({ operation, body, ...pair }) => JSON.stringify(livekitToken(operation, body, pair)),
   livekitWebhook: ({ token, ...pair }) => JSON.stringify({ signedBodySha256: livekitWebhook(token, pair) }),
-  jsonText: ({ json, key }) => {
-    const texts = JSON.parse(json) as Record<string, unknown>;
-    const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
-    return typeof text === 'string' ? text.trim() : '';
+  jsonText: ({ json, key, any }) => {
+    let texts: Record<string, unknown> | null = null;
+    try {
+      texts = JSON.parse(json) as Record<string, unknown> | null;
+    } catch (error) {
+      if (!any) throw error;
+    }
+    const text = texts && Object.hasOwn(texts, key) ? texts[key] : undefined;
+    if (typeof text === 'string') return text.trim();
+    return any && text !== undefined && text !== null ? JSON.stringify(text) : '';
   },
   calendarManagedDescription: inputs => upsertManagedDescription(inputs.description as unknown as string | null, inputs.roomLink),
   sealedTranscriptDocument: inputs =>
@@ -253,6 +262,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   appActionActioned: inputs => markAppActionActioned(text(inputs.content), inputs.actionId, inputs.actionedAt),
   notificationPreview: inputs => buildNotificationPreview({ ...inputs, content: text(inputs.content) }),
   keywordMatches: inputs => JSON.stringify(buildKeywordMatches({ ...inputs, content: text(inputs.content) })),
+  slackMrkdwn: ({ html }) => htmlToSlackMrkdwn(text(html)),
   replyQuote: ({ body, unreadableBody, quoted, from, dateLabel }) =>
     replyQuoteHtml({ body: (unreadableBody as unknown as string | undefined) ?? body ?? '', quoted: (quoted as unknown as string | null) ?? '', from, dateLabel }),
   telephonyCallBody: ({ previous, payload, keep }) =>
@@ -371,9 +381,11 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   sealedJson: inputs => {
     const root = JSON.parse(JSON.stringify(inputs.skeleton ?? null)) as unknown;
     for (const leaf of inputs.sealed) {
+      // A path walks only the skeleton's own keys: `__proto__` or `constructor` would reach the prototypes every later request shares.
+      if (leaf.path.some(key => key === '__proto__' || key === 'constructor' || key === 'prototype')) throw new Error('sealedJson: path not in skeleton');
       let node = root as Record<string | number, unknown> | null;
       for (const key of leaf.path.slice(0, -1)) {
-        node = (node?.[key] ?? null) as Record<string | number, unknown> | null;
+        node = (node && typeof node === 'object' && Object.hasOwn(node, key) ? node[key] : null) as Record<string | number, unknown> | null;
       }
       if (!node || typeof node !== 'object') throw new Error('sealedJson: path not in skeleton');
       const key = leaf.path[leaf.path.length - 1];

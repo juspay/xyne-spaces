@@ -1,8 +1,7 @@
 import { randomUUID } from 'crypto';
+import type { UnreadableString } from '@xyne/spec';
 import { SDLC_GITHUB_HOST, SDLC_VCS_PROVIDERS } from '@xyne/shared';
 import { AppError } from '@/middleware/errorHandler';
-import { decryptCredentialPayload, encryptCredentialPayload } from './credentialEnvelope';
-import type { CredentialEnvelope } from './credentialEnvelope';
 import type { VcsProvider } from './types';
 import { lockExternalSourceRow, type RawQueryMethod } from '@/bypassAcl/rowLockServices';
 import type { Db, DbTx } from '@/database/db';
@@ -16,7 +15,8 @@ export interface StoredSdlcVcsCredential {
   name: string;
   host: string;
   status: 'CONNECTED' | 'DISCONNECTED';
-  token: string | null;
+  /** `external_sources.accessToken`, sealed. */
+  token: UnreadableString | null;
   revision: number;
   identityLogin: string | null;
   accountName: string | null;
@@ -35,7 +35,7 @@ export interface StoredSdlcVcsCredential {
 type CredentialClient = Pick<Db, 'externalSource' | RawQueryMethod> | DbTx;
 type StoredPayload = Omit<StoredSdlcVcsCredential, 'id'>;
 
-const SOURCE_SELECT = { id: true, workspaceId: true, externalIdentifier: true, credentials: true } as const;
+const SOURCE_SELECT = { id: true, workspaceId: true, externalIdentifier: true, credentials: true, accessToken: true } as const;
 
 // Rows created before named credentials were keyed `sdlc-vcs:<ws>:github` and stay readable.
 function sourceName(workspaceId: string, credentialId: string): string {
@@ -46,12 +46,9 @@ function isProvider(value: string | null): value is VcsProvider {
   return (SDLC_VCS_PROVIDERS as readonly string[]).includes(value ?? '');
 }
 
-export function serializeStoredCredential(credential: StoredPayload): string {
-  const envelope = encryptCredentialPayload(JSON.stringify(credential), {
-    workspaceId: credential.workspaceId,
-    provider: credential.provider,
-  });
-  return JSON.stringify(envelope);
+/** Everything but the token, which has its own sealed column (`accessToken`). */
+export function serializeStoredCredential({ token: _token, ...details }: StoredPayload): string {
+  return JSON.stringify(details);
 }
 
 export function parseStoredCredential(source: {
@@ -59,24 +56,14 @@ export function parseStoredCredential(source: {
   workspaceId: string | null;
   externalIdentifier: string | null;
   credentials: string;
+  accessToken: UnreadableString | null;
 }): StoredSdlcVcsCredential {
   if (!source.workspaceId || !isProvider(source.externalIdentifier)) {
     throw new AppError('Workspace credential source is invalid', 409);
   }
-  let envelope: CredentialEnvelope;
-  try {
-    envelope = JSON.parse(source.credentials) as CredentialEnvelope;
-  } catch {
-    throw new AppError('Workspace credential envelope is invalid', 409);
-  }
   let parsed: Partial<StoredPayload>;
   try {
-    parsed = JSON.parse(
-      decryptCredentialPayload(envelope, {
-        workspaceId: source.workspaceId,
-        provider: source.externalIdentifier,
-      })
-    ) as Partial<StoredPayload>;
+    parsed = JSON.parse(source.credentials) as Partial<StoredPayload>;
   } catch {
     throw new AppError('Workspace credential payload is unavailable', 409);
   }
@@ -91,6 +78,7 @@ export function parseStoredCredential(source: {
   return {
     ...(parsed as StoredPayload),
     id: source.id,
+    token: source.accessToken,
     name: parsed.name ?? 'GitHub',
     host: parsed.host ?? SDLC_GITHUB_HOST,
     accountName: parsed.accountName ?? null,
@@ -134,7 +122,7 @@ export class SdlcVcsCredentialStore {
     if (id) {
       const source = await client.externalSource.update({
         where: { id },
-        data: { credentials, isActive: payload.status === 'CONNECTED', displayName },
+        data: { credentials, accessToken: payload.token, isActive: payload.status === 'CONNECTED', displayName },
         select: SOURCE_SELECT,
       });
       return parseStoredCredential(source);
@@ -149,6 +137,7 @@ export class SdlcVcsCredentialStore {
         externalIdentifier: payload.provider,
         workspaceId: payload.workspaceId,
         credentials,
+        accessToken: payload.token,
         isActive: payload.status === 'CONNECTED',
       },
       select: SOURCE_SELECT,

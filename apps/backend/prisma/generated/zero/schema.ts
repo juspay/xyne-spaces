@@ -274,6 +274,7 @@ export const workflowTable = table("workflows")
     scheduledAt: number().optional(),
     folderId: string().optional(),
     summary: string().optional(),
+    isPublic: boolean(),
     createdAt: number(),
     updatedAt: number(),
   })

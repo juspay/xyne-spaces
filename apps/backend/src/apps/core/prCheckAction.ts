@@ -1,9 +1,7 @@
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { config } from '@/config/env';
-import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
-import { safeWebhookFetch } from '@/utils/ssrfGuard';
-import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import { sendToApp } from '@/apps/core/sendToApp';
 
 // Varys bot email - source of truth for finding the installed app
 const VARYS_BOT_EMAIL = 'varys@app.xyne.ai';
@@ -57,7 +55,7 @@ interface PRCheckRequestedPayload {
 /**
  * Find Varys installed app by bot email (source of truth)
  */
-async function findVarysInstalledApp(): Promise<{ webhookUrl: string; userId: string } | null> {
+async function findVarysInstalledApp(): Promise<{ appId: string; webhookUrl: string; userId: string } | null> {
   try {
     const botUser = await db.user.findFirst({
       where: { email: VARYS_BOT_EMAIL },
@@ -70,7 +68,7 @@ async function findVarysInstalledApp(): Promise<{ webhookUrl: string; userId: st
 
     const installedApp = await db.installedApps.findFirst({
       where: { userId: botUser.id },
-      select: { webhookUrl: true, userId: true },
+      select: { appId: true, webhookUrl: true, userId: true },
     });
 
     if (!installedApp || !installedApp.webhookUrl) {
@@ -79,59 +77,13 @@ async function findVarysInstalledApp(): Promise<{ webhookUrl: string; userId: st
     }
 
     return {
+      appId: installedApp.appId,
       webhookUrl: installedApp.webhookUrl,
       userId: installedApp.userId,
     };
   } catch (error) {
     logger.error('[PR-Check-Callback] Error finding Varys installed app:', error);
     return null;
-  }
-}
-
-/**
- * Send PR check webhook to Varys
- */
-async function sendVarysWebhook(
-  webhookUrl: string,
-  payload: PRCheckRequestedPayload,
-): Promise<void> {
-  const { url, headers, isInternal } = await prepareAppWebhookDispatch(webhookUrl, {
-    'Content-Type': 'application/json',
-    'X-Xyne-Event': 'PR_CHECK_REQUESTED',
-  });
-
-  // An external https target goes out through the egress gateway; only the status is read (its
-  // answer comes back encrypted for the backend's lane). Internal pod URLs stay direct, and so do
-  // http URLs, which the gateway never calls (they keep working as before).
-  if (!isInternal && isEgressGatewayOn() && new URL(url).protocol === 'https:') {
-    const delivered = await sendExternal({
-      direct: { url, method: 'POST', headers },
-      body: payload,
-      timeoutMs: 10_000,
-      operation: 'pr-check-webhook',
-    });
-    if (delivered.status < 200 || delivered.status >= 300) {
-      throw new Error(`Webhook failed with status ${delivered.status}`);
-    }
-    return;
-  }
-
-  const init: RequestInit = {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-    redirect: 'manual',
-    // Fail fast if Varys stalls — this runs inside a user-facing request.
-    signal: AbortSignal.timeout(10_000),
-  };
-  // Internal = trusted-config pod URL (plain client); external = user-supplied,
-  // so validate + pin the connection (rebinding-safe).
-  const response = isInternal
-    ? await fetch(url, init)
-    : await safeWebhookFetch(url, init);
-
-  if (!response.ok) {
-    throw new Error(`Webhook failed with status ${response.status}: ${await response.text()}`);
   }
 }
 
@@ -262,6 +214,18 @@ export async function runPrCheckAction(params: {
     },
   };
 
-  await sendVarysWebhook(varysApp.webhookUrl, webhookPayload);
+  const { status, errorBody } = await sendToApp({
+    appId: varysApp.appId,
+    webhookUrl: varysApp.webhookUrl,
+    event: 'PR_CHECK_REQUESTED',
+    payload: webhookPayload,
+    // Fail fast if Varys stalls — this runs inside a user-facing request.
+    timeoutMs: 10_000,
+    operation: 'pr-check-webhook',
+    httpDirect: true,
+  });
+  if (status < 200 || status >= 300) {
+    throw new Error(`Webhook failed with status ${status}: ${errorBody}`);
+  }
   logger.info(`[PR-Check-Callback] Webhook sent successfully to Varys`);
 }

@@ -12,6 +12,7 @@ export { OPTIMIZATIONS, OPTIMIZATION_KEYS, OPTIMIZATION_GROUPS, OPTIMIZATION_TIE
 export { PRESENTATION_TOOL_SOURCES, PRESENTATION_CATALOG_SOURCE, isPresentationToolSource } from "./tools/presentation.js";
 export { classifyToolRisk, riskAtOrBelow, TOOL_RISK_LADDER, type ToolRiskLevel } from "./tools/tool-risk.js";
 export { openPaletteMode, openPaletteModeFromTools, openPaletteAdmits, type OpenPaletteMode } from "./tools/open-palette.js";
+export { RUN_TOOL_LIMIT_KEY, parseRunToolLimit, runToolLimitOf, limitToolsConfig, runToolLimitAllows, limitKnowledgeScope, type RunToolLimit } from "./tools/run-tool-limit.js";
 export { getSandboxSession, startIdleSandboxSweep, isLimitedSandbox, CUSTOM_PROFILE_NOTE, fetchOnlyNote, runPush, type RunPush, type SealForClaimRequest, probeSession, buildSandboxStoreKey, sandboxConversationIdFromMeta, sandboxContentType, DEFAULT_REPO_CONFIGS, SBX_GIT, type RepoSetupConfig, type SetupStep, buildEffectiveRepoConfigs, getCachedRepoConfigs, getRepoConfig, getRepoConfigs, getRepoConfigsFor, getsSandbox, isBuiltInProfile, repoConfigsForWorkspace, setRepoConfigLoader, type RepoConfigLoader, type RepoConfigMap, type RepoConfigOverride, isSameTemplateFamily, cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, rotationVariantNames, pushBranchesNote } from "./tools/sandbox/index.js";
 export { readOnlyGuard, shSingleQuote } from "./tools/sandbox/tools.js";
 export { findSecretKinds, redactSecrets } from "./tools/sandbox/redact.js";

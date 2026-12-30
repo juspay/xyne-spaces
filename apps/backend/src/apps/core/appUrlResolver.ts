@@ -3,6 +3,8 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { assertWebhookUrlSafe } from '@/utils/ssrfGuard';
 
+const CLAW_PATH_PREFIX = '/claw/';
+
 export interface ResolvedAppWebhook {
   url: string;
   isInternal: boolean;
@@ -11,13 +13,15 @@ export interface ResolvedAppWebhook {
 /**
  * Resolve an app's dispatch URL. If the webhookUrl's host is present in the
  * internal host map (config.apps.internalHostMap, parsed from the
- * INTERNAL_APP_HOST_MAP stringified-JSON env var), rewrite it to the in-cluster
- * pod URL; otherwise pass the stored webhookUrl through unchanged.
+ * INTERNAL_APP_HOST_MAP stringified-JSON env var) and its path is Claw's
+ * (`/claw/…`), rewrite it to the in-cluster pod URL; otherwise pass the stored
+ * webhookUrl through unchanged. A mapped host's other paths then fail the SSRF
+ * guard, which refuses the mapped hosts.
  */
 /**
  * True when this host is rewritten to an in-cluster pod URL, which also means
  * the SSRF guard is skipped for it. Callers that accept a URL from anyone other
- * than the app itself must check this — see dispatchAppFetch.
+ * than the app itself must check this — see fetchUrlProblem.
  */
 export function isInternalMappedHost(host: string): boolean {
   return Boolean(config.apps.internalHostMap[host.trim().toLowerCase()]);
@@ -33,7 +37,8 @@ export function resolveAppWebhookUrl(webhookUrl: string): ResolvedAppWebhook {
 
   const host = parsed.hostname.toLowerCase();
   const internalBase = config.apps.internalHostMap[host];
-  if (!internalBase) {
+  // Claw is the only service called in-cluster this way. The parsed path has `..` already resolved.
+  if (!internalBase || !parsed.pathname.startsWith(CLAW_PATH_PREFIX)) {
     return { url: webhookUrl, isInternal: false };
   }
 

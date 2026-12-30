@@ -203,7 +203,7 @@ export const claw = route('/claw', {
   },
   /**
    * One mention's notifications. Body `{ mentionType: 'user' | 'group', mentionId, blockId,
-   * commentThreadId?, canvasTitle?, mentionContext?: 'canvas' | 'comment', slackUrl? }`, checked
+   * commentThreadId?, mentionContext?: 'canvas' | 'comment', slackUrl? }`, checked
    * by the backend, which answers its own 400.
    */
   mentions: {
@@ -215,7 +215,6 @@ export const claw = route('/claw', {
       mentionId: z.unknown().optional(),
       blockId: z.unknown().optional(),
       commentThreadId: z.unknown().optional(),
-      canvasTitle: z.unknown().optional(),
       mentionContext: z.unknown().optional(),
       slackUrl: z.unknown().optional(),
     }),

@@ -8,6 +8,8 @@ import { logger } from '@/utils/logger';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { buildUserQueryContext } from '@/utils/queryContext';
 import { repositories } from '@/database/repositories';
+import { workflowCardSchema } from '@/services/workflowChat/adapters/spaces/cards';
+import { spacesChatAdapter } from '@/services/workflowChat/adapters/spaces/spacesChatAdapter';
 import { workspaceOf } from '../context';
 import { conversationIssues } from '../validation';
 import { sealedText, sealedTextField } from '../../../encryption/sealedInput';
@@ -17,6 +19,10 @@ const ReplyOnMessageConfigSchema = z.object({
   conversationId: variableRef(z.string().min(1)),
   // The reply's text: sealed in the definition, so the worker posts it without reading it.
   content: sealedTextField(),
+  flowJSON: workflowCardSchema.optional(),
+  messageId: variableRef(z.string().min(1))
+    .optional()
+    .describe('A card this run posted earlier, to replace with this flowJSON instead of posting a new one'),
 });
 
 const ReplyOnMessageOutputSchema = z.object({
@@ -39,7 +45,8 @@ export class ReplyOnMessageStep extends BaseActionStep<
   readonly configSchema = ReplyOnMessageConfigSchema;
   readonly outputSchema = ReplyOnMessageOutputSchema;
   readonly name = 'Reply on a message';
-  readonly description = 'Posts a reply, as the Automations bot, into an existing conversation.';
+  readonly description =
+    'Posts a reply into an existing conversation as the Automations bot. In the thread of a run started with /workflow, it can be a FlowJSON card.';
   readonly category = 'messaging';
   readonly icon = 'Reply';
 
@@ -55,10 +62,15 @@ export class ReplyOnMessageStep extends BaseActionStep<
     const workspaceId = workspaceOf(ctx, this.type);
     const conversation = await repositories.conversations.findByIdAndWorkspace(config.conversationId as string, workspaceId);
     if (!conversation) throw new Error(`Conversation ${String(config.conversationId)} not found`);
-    const senderId = await getAutomationsBotUserId(workspaceOf(ctx, this.type));
     // Sealed text goes in as an UnreadableString: conversationService stores it as it is and
     // takes mentions and emojis from its facts (encryption service), never from the text.
     const content = await sealedText(config.content, { workspaceId, field: 'content' });
+    if (config.flowJSON) {
+      const readableText = typeof content === 'string' ? content : undefined;
+      const card = await spacesChatAdapter.postWorkflowCard({ ...ctx.runtime, stepType: this.type }, conversation.conversationId, config.flowJSON, readableText, config.messageId as string | undefined);
+      if (card) return { messageId: card.messageId, conversationId: card.conversationId, channelId: conversation.channelId };
+    }
+    const senderId = await getAutomationsBotUserId(workspaceOf(ctx, this.type));
 
     const result = await conversationService.addMessageToConversation({
       conversationId: config.conversationId as string,

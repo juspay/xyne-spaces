@@ -10,7 +10,6 @@ import { previewableMessage } from '@/src/utils/undecryptableMessage';
 const REMINDER_PREVIEW_MAX_LENGTH = 140;
 
 export type ReminderMetadataContext = {
-  messagePreview: string;
   conversationId: string;
   initialMessageId: string;
   channelId: string;
@@ -54,7 +53,6 @@ export const upsertReminderMetadataWithContext = (
     enabled: true,
     remindAt: new Date(remindAtMs).toISOString(),
     status: 'PENDING',
-    messagePreview: context.messagePreview,
     conversationId: context.conversationId,
     initialMessageId: context.initialMessageId,
     channelId: context.channelId,

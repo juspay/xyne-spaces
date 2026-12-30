@@ -76,7 +76,6 @@ export const getReminderDueInLabel = (reminder: PendingReminderMetadata): string
 };
 
 export type ReminderMetadataContext = {
-  messagePreview: string;
   conversationId: string;
   initialMessageId: string;
   channelId: string;
@@ -124,7 +123,6 @@ export const upsertReminderMetadataWithContext = (
     enabled: true,
     remindAt: new Date(remindAtMs).toISOString(),
     status: 'PENDING',
-    messagePreview: context.messagePreview,
     conversationId: context.conversationId,
     initialMessageId: context.initialMessageId,
     channelId: context.channelId,

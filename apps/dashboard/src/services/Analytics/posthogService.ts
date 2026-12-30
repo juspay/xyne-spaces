@@ -29,8 +29,14 @@ const PRIVATE_ATTRIBUTES = [
   'data-explorer-name',
   'data-project-name',
   'aria-label',
+  'aria-description',
+  'aria-valuetext',
+  'aria-placeholder',
   'title',
   'alt',
+  // What someone typed: a field's placeholder or value (an approver's email, a credential's host).
+  'placeholder',
+  'value',
 ];
 
 /**

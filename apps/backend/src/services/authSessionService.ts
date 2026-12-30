@@ -1,9 +1,16 @@
 import { createHash, randomBytes } from 'crypto';
+import type { Request } from 'express';
 import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin, findWorkspaceLoginsOfSessions } from '@/bypassAcl/serviceLayerServices';
+import { runInRequestContext } from '@/database/tenant/context';
+import {
+  findLiveWorkspaceAccessRowsAcrossWorkspaces,
+  findLiveWorkspaceLogin,
+  findWorkspaceAccessRowsOutsideWorkspace,
+  findWorkspaceLoginsOfSessions,
+} from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -14,7 +21,8 @@ import {
   rotateAuthSessionTokenTx,
   type RevokedAuthSessions,
 } from '@/bypassAcl/transactions/authSessionStore';
-import { getEncryptionProvider } from '@/services/encryption';
+import { getEncryptionProvider, type TransitKeyLogin } from '@/services/encryption';
+import type { JwtPayload } from '@/services/jwtService';
 import { redisService } from '@/services/redisService';
 import { YSweetHttpError, ysweetCloseSessions } from '@/utils/ysweetUtils';
 import { logger as baseLogger } from '../utils/logger';
@@ -26,6 +34,23 @@ const logger = baseLogger.child({ module: 'AuthSessionService' });
  * logout carries the sid and stays verifiable until it expires.
  */
 const REVOKED_SESSION_KEY_PREFIX = 'auth:revoked-sid:';
+/** How soon a mark that Redis did not take is written again. */
+const REVOKED_MARK_RETRY_MS = 30_000;
+/** Tries of the logout revoke, and the wait before each retry (ms). */
+const LOGOUT_REVOKE_ATTEMPTS = 3;
+const LOGOUT_REVOKE_BACKOFF_MS = 200;
+
+/** `run`, tried again after a short wait when it throws; the last error is thrown. */
+async function withRetries<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= LOGOUT_REVOKE_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, LOGOUT_REVOKE_BACKOFF_MS * attempt));
+    }
+  }
+}
 
 /** Persistent per-client device key header (replaces x-client-session-id). */
 export const DEVICE_KEY_HEADER = 'x-device-id';
@@ -189,6 +214,9 @@ export const deviceCookieOptions = (req: CookieRequest) => {
     sameSite: isMobileNative ? ('none' as const) : ('strict' as const),
   };
 };
+
+/** The user a verified token names. */
+type SessionOwner = Pick<JwtPayload, 'sub' | 'workspaceId' | 'memberId'>;
 
 export class AuthSessionService {
   // Path-scoped so the refresh token never travels on ordinary API calls.
@@ -375,12 +403,18 @@ export class AuthSessionService {
    * is gone (the user of that workspace deactivated or left, the org member left). The encryption service asks
    * before using a key it has not checked lately, and before deleting registered transit keys (it deletes only
    * these, so a forged delete cannot drop a live login's key). Every id not returned is live.
+   * With `workspaceId`, an id whose row is of another workspace is never returned (a row deleted on revoke
+   * names no workspace, so it is still returned).
    */
-  async deadTransitKeyOwners(ids: TransitKeyOwnerIds): Promise<TransitKeyOwnerIds> {
+  async deadTransitKeyOwners(ids: TransitKeyOwnerIds, workspaceId?: string): Promise<TransitKeyOwnerIds> {
     const workspaceAccessIds = [...new Set(ids.workspaceAccessIds)];
     const liveSession = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } };
-    const live = new Set((await findLiveWorkspaceAccessRowsAcrossWorkspaces(workspaceAccessIds, liveSession)).map(row => row.id));
-    return { workspaceAccessIds: workspaceAccessIds.filter(id => !live.has(id)) };
+    const [liveRows, elsewhereRows] = await Promise.all([
+      findLiveWorkspaceAccessRowsAcrossWorkspaces(workspaceAccessIds, liveSession),
+      workspaceId ? findWorkspaceAccessRowsOutsideWorkspace(workspaceAccessIds, workspaceId) : Promise.resolve([]),
+    ]);
+    const keep = new Set([...liveRows, ...elsewhereRows].map(row => row.id));
+    return { workspaceAccessIds: workspaceAccessIds.filter(id => !keep.has(id)) };
   }
 
   /** Sign an org member out of every device (password change/reset, deactivation). Returns the revoked count. */
@@ -402,8 +436,8 @@ export class AuthSessionService {
     const revoked = await revokeWorkspaceAccessForOrgMemberTx(orgMemberId, workspaceId);
     await this.deleteTransitKeys(revoked);
     this.closeCanvasSockets(revoked.enteredSessionIds);
-    logger.info('[AUTH-SESSION] Ended an org member\'s workspace logins', { orgMemberId, workspaceId, reason, ended: revoked.workspaceAccessIds.length });
-    return revoked.workspaceAccessIds.length;
+    logger.info('[AUTH-SESSION] Ended an org member\'s workspace logins', { orgMemberId, workspaceId, reason, ended: revoked.logins.length });
+    return revoked.logins.length;
   }
 
   /** Revoke one auth session by id. Returns true when a row was revoked. */
@@ -453,23 +487,29 @@ export class AuthSessionService {
   /**
    * Logout: revoke this device's active auth session (matched by the JWT's sid and/or
    * orgMemberId + device key; `xs` itself is not sent here) with their workspace access rows,
-   * and clear the xs cookie. Never throws — logout must complete regardless.
+   * and clear the xs cookie. Never throws. False when the session row could not be revoked
+   * (after LOGOUT_REVOKE_ATTEMPTS tries): its refresh token still works, so the caller must not
+   * report the logout as done.
    */
-  async revokeOnLogout(req: CookieRequest, res: CookieWriter, identity: { orgMemberId?: string; sessionId?: string }): Promise<void> {
+  async revokeOnLogout(req: CookieRequest, res: CookieWriter, identity: { orgMemberId?: string; sessionId?: string }): Promise<boolean> {
     const presented = getPresentedRefreshToken(req);
     const deviceKey = getDeviceKey(req);
     const revokedIds: string[] = [];
-    const revokedAccessIds: string[] = [];
+    const revokedLogins: TransitKeyLogin[] = [];
+    let ended = false;
     try {
-      const revoked = await revokeActiveAuthSessionsTx({
-        id: identity.sessionId,
-        refreshToken: typeof presented === 'string' && presented ? hashToken(presented) : undefined,
-        orgMemberId: identity.orgMemberId,
-        deviceKey,
-        activeStatus: AuthSessionStatus.ACTIVE,
-      });
+      const revoked = await withRetries(() =>
+        revokeActiveAuthSessionsTx({
+          id: identity.sessionId,
+          refreshToken: typeof presented === 'string' && presented ? hashToken(presented) : undefined,
+          orgMemberId: identity.orgMemberId,
+          deviceKey,
+          activeStatus: AuthSessionStatus.ACTIVE,
+        }),
+      );
+      ended = true;
       revokedIds.push(...revoked.sessionIds);
-      revokedAccessIds.push(...revoked.workspaceAccessIds);
+      revokedLogins.push(...revoked.logins);
       logger.info('[AUTH-SESSION] Revoked auth session(s) on logout', {
         revoked: revoked.sessionIds.length,
         orgMemberId: identity.orgMemberId,
@@ -484,12 +524,16 @@ export class AuthSessionService {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    // A row still active is left as it is: its access token, unmarked, lets the sign-out the caller is asked to
+    // retry name it by its sid and end it.
+    if (!ended) return false;
     if (identity.sessionId && !revokedIds.includes(identity.sessionId)) {
       revokedIds.push(identity.sessionId);
     }
     await this.markSessionsRevoked(revokedIds);
-    await this.deleteTransitKeys({ sessionIds: revokedIds, workspaceAccessIds: revokedAccessIds });
+    await this.deleteTransitKeys({ sessionIds: revokedIds, logins: revokedLogins });
     this.clearAuthSessionCookie(req, res);
+    return true;
   }
 
   /**
@@ -497,12 +541,12 @@ export class AuthSessionService {
    * logins or under the session itself. Never throws: the sessions are already revoked.
    */
   private async deleteTransitKeys(revoked: RevokedAuthSessions): Promise<void> {
-    if (revoked.workspaceAccessIds.length === 0) return;
+    if (revoked.logins.length === 0) return;
     try {
-      await getEncryptionProvider().deleteTransitClientKeys({ workspaceAccessIds: revoked.workspaceAccessIds });
+      await getEncryptionProvider().deleteTransitClientKeys({ logins: revoked.logins });
     } catch (error) {
       logger.error('[AUTH-SESSION] Failed to delete transit keys of revoked sessions', {
-        workspaceAccessIds: revoked.workspaceAccessIds,
+        workspaceAccessIds: revoked.logins.map(login => login.workspaceAccessId),
         error: error instanceof Error ? error.message : String(error),
       });
     }
@@ -543,27 +587,52 @@ export class AuthSessionService {
     });
   }
 
-  private async markSessionRevoked(sessionId: string): Promise<void> {
+  /**
+   * Resolves after the first try. When Redis fails, tries again in the background until `until` (ms),
+   * when the session's last access JWT has expired: without the mark it would work once Redis is back.
+   */
+  private async markSessionRevoked(
+    sessionId: string,
+    until = Date.now() + config.jwt.expirationSeconds * 1000,
+  ): Promise<void> {
+    const ttlSeconds = Math.ceil((until - Date.now()) / 1000);
+    if (ttlSeconds <= 0) return;
     try {
-      await redisService.set(`${REVOKED_SESSION_KEY_PREFIX}${sessionId}`, '1', config.jwt.expirationSeconds);
+      await redisService.set(`${REVOKED_SESSION_KEY_PREFIX}${sessionId}`, '1', ttlSeconds);
     } catch (error) {
-      logger.error('[AUTH-SESSION] Failed to mark auth session revoked', {
+      logger.error('[AUTH-SESSION] Failed to mark auth session revoked; trying again', {
         sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      setTimeout(() => void this.markSessionRevoked(sessionId, until), REVOKED_MARK_RETRY_MS).unref();
     }
   }
 
-  /** True when the sid was logged out within the last access-token lifetime. Fails open on Redis errors. */
-  async isSessionRevoked(sessionId: string): Promise<boolean> {
+  /**
+   * True when the sid was logged out within the last access-token lifetime. When Redis fails, asks
+   * the database whether `owner` (from the verified token) still has the session, as that user: no
+   * request user is set yet. Fails open only when both fail.
+   */
+  async isSessionRevoked(sessionId: string, owner: SessionOwner): Promise<boolean> {
     try {
       return (await redisService.get(`${REVOKED_SESSION_KEY_PREFIX}${sessionId}`)) !== null;
     } catch (error) {
-      logger.error('[AUTH-SESSION] Failed to read revoked auth session', {
+      logger.error('[AUTH-SESSION] Failed to read revoked auth session; checking the database', {
         sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return false;
+      const { sub: id, workspaceId, memberId } = owner;
+      const asOwner = { user: { id, workspaceId, memberId } } as unknown as Request;
+      return runInRequestContext(asOwner, async () => await this.findActiveById(sessionId, memberId)).then(
+        session => session === null,
+        dbError => {
+          logger.error('[AUTH-SESSION] Failed to check the auth session in the database; letting the request through', {
+            sessionId,
+            error: dbError instanceof Error ? dbError.message : String(dbError),
+          });
+          return false;
+        },
+      );
     }
   }
 }

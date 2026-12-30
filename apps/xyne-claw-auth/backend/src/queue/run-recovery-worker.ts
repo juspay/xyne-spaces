@@ -19,6 +19,7 @@ import { cancelRun, runFor } from "../lib/run-control.js";
 import { isOwnUrl, postRunCallback } from "../lib/internal-service-auth.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
+import { runToolLimitOf, type RunToolLimit } from "xyne-claw-shared";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { runAs, type Principal } from "../acl/principal.js";
 import { agentPrincipal, userPrincipal } from "../acl/identity.js";
@@ -151,6 +152,8 @@ export interface RecoverySessionContext {
    *  nor resolveMentions (plain-callback automations set neither). */
   isAutomation?: boolean;
   workspaceId?: string;
+  /** Mirrors SessionContext.runToolLimit: a run queued again keeps its tool limit. */
+  runToolLimit?: RunToolLimit;
 }
 
 interface RunRecoveryState {
@@ -384,6 +387,7 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
   if (sessionContext.responseMode !== "conversation") return false;
   if (!dispatchPayload.conversationId || !dispatchPayload.agentSlug || !dispatchPayload.task) return false;
   const workspaceId = dispatchPayload.workspaceId ?? sessionContext.workspaceId;
+  const runToolLimit = sessionContext.runToolLimit ?? runToolLimitOf(dispatchPayload.agentConfig);
   const queuedMsg: QueuedMessage = {
     eventId: `lock:${state.rootSessionId}`,
     conversationId: dispatchPayload.conversationId,
@@ -413,6 +417,8 @@ async function enqueueLockContentionRun(state: RunRecoveryState): Promise<boolea
     // Keep recording refs across the hop, or the drained /record-skill run
     // re-dispatches with no Redis binding and analyze-skill-recording 404s.
     ...(dispatchPayload.recordingRefs?.length ? { recordingRefs: dispatchPayload.recordingRefs } : {}),
+    // Keep the tool limit across the hop, or the drained run comes back with all of the agent's tools.
+    ...(runToolLimit ? { runToolLimit } : {}),
     // This run already dispatched once (and persisted its user ChatMessage) before
     // hitting session_locked — the drain re-dispatch must NOT re-persist it, or the
     // retried turn shows up as a duplicate root user row (a branch).

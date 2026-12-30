@@ -9,5 +9,5 @@ import { controller } from '@/framework/api';
 export const scheduleCall = controller(
   api.calls.schedule.create,
   { rateLimit: 'callInvite', invalidRequest: invalidScheduleRequest },
-  ({ body, user }) => scheduleCallController.schedule(user!, body),
+  ({ body, derived, user }) => scheduleCallController.schedule(user!, body, derived?.fields.title),
 );

@@ -36,6 +36,7 @@ declare module '@xyne/workflow-sdk' {
       workflow: XyneResourceAttrs;
       folder: XyneResourceAttrs;
       credential: XyneResourceAttrs;
+      template: XyneResourceAttrs;
     };
     authContext: XyneCtx;
     /** Who acted, as each audit-trail entry records it. */

@@ -1,11 +1,14 @@
+import { createHash } from 'crypto';
 import { api } from '@xyne/spec';
 import { controller, file, stream, type Reply } from '@/framework/api';
 import { logger } from '@/utils/logger';
-import { handleMicrosoftCalendarLifecycleEvent } from '@/bypassAcl/apiRouteServices';
+import {
+  handleMicrosoftCalendarLifecycleEvent,
+  queueGoogleCalendarSyncFromWebhook,
+  queueMicrosoftCalendarSyncFromWebhook,
+} from '@/bypassAcl/apiRouteServices';
 import { parseCalendarCredentials } from '@/database/repositories/externalSourceRepository';
-import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
-import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { redisService } from '@/services/redisService';
 
@@ -105,12 +108,7 @@ interface MicrosoftNotification {
 
 async function processMicrosoftNotification(notification: MicrosoftNotification): Promise<void> {
   try {
-    if (notification.lifecycleEvent) {
-      await processMicrosoftLifecycleNotification(notification);
-      return;
-    }
-
-    const { subscriptionId, clientState } = notification;
+    const { subscriptionId, clientState, lifecycleEvent } = notification;
 
     if (!subscriptionId) {
       logger.error(`${MICROSOFT_TAG} Notification missing subscriptionId`);
@@ -126,18 +124,25 @@ async function processMicrosoftNotification(notification: MicrosoftNotification)
         )
       : null;
 
-    if (!subscription) {
-      logger.error(`${MICROSOFT_TAG} No subscription found`, { subscriptionId });
+    if (!workspaceId || !subscription) {
+      logger.error(`${MICROSOFT_TAG} No subscription found`, { subscriptionId, lifecycleEvent });
       return;
     }
 
     const creds = parseCalendarCredentials(subscription.credentials);
-    if (creds?.clientState && creds.clientState !== clientState) {
+    // Checked for every notification, lifecycle ones included; one without a stored value is refused.
+    if (!creds?.clientState || creds.clientState !== clientState) {
       logger.error(`${MICROSOFT_TAG} ClientState mismatch`, {
-        subscriptionId,
-        expected: creds.clientState.substring(0, 8) + '...',
-        received: clientState?.substring(0, 8) + '...',
+        subscriptionIdHash: createHash('sha256').update(subscriptionId).digest('hex').slice(0, 12),
+        lifecycleEvent,
+        hasStored: Boolean(creds?.clientState),
+        hasReceived: Boolean(clientState),
       });
+      return;
+    }
+
+    if (lifecycleEvent) {
+      await handleMicrosoftCalendarLifecycleEvent(workspaceId, subscriptionId, lifecycleEvent, subscription);
       return;
     }
 
@@ -148,43 +153,12 @@ async function processMicrosoftNotification(notification: MicrosoftNotification)
       changeType: notification.changeType,
     });
 
-    await microsoftCalendarSyncQueue.enqueueIncrementalSync(subscription.id);
+    await queueMicrosoftCalendarSyncFromWebhook(subscription.workspaceId, subscription.id);
   } catch (error) {
     logger.error(`${MICROSOFT_TAG} Error processing notification`, {
       error: error instanceof Error ? error.message : String(error),
     });
   }
-}
-
-async function processMicrosoftLifecycleNotification(
-  notification: MicrosoftNotification
-): Promise<void> {
-  const { subscriptionId, lifecycleEvent } = notification;
-
-  logger.info(`${MICROSOFT_TAG} Lifecycle notification`, {
-    subscriptionId,
-    lifecycleEvent,
-  });
-
-  if (!subscriptionId) return;
-
-  const workspaceId =
-    await MicrosoftCalendarSubscriptionService.findWorkspaceByMsSubscriptionId(subscriptionId);
-  const subscription = workspaceId
-    ? await MicrosoftCalendarSubscriptionService.findSubscriptionByMsSubscriptionId(
-        subscriptionId,
-        workspaceId,
-      )
-    : null;
-
-  if (!workspaceId || !subscription) {
-    logger.warn(`${MICROSOFT_TAG} Lifecycle notification for unknown subscription`, {
-      subscriptionId,
-    });
-    return;
-  }
-
-  await handleMicrosoftCalendarLifecycleEvent(workspaceId, subscriptionId, lifecycleEvent, subscription);
 }
 
 // ============================================================================
@@ -313,14 +287,14 @@ export const googleCalendarWebhook = controller(api.calendar.webhooks.googleCale
                 channelId,
                 sourceId: subscription.id,
               });
-              await googleCalendarSyncQueue.enqueueIncrementalSync(subscription.id);
+              await queueGoogleCalendarSyncFromWebhook(subscription.workspaceId, subscription.id);
             } else {
               logger.warn(`${GOOGLE_TAG} Webhook burst coalesced`, {
                 channelId,
                 sourceId: subscription.id,
                 delayMs: GOOGLE_WEBHOOK_COALESCED_JOB_DELAY_MS,
               });
-              await googleCalendarSyncQueue.enqueueIncrementalSync(subscription.id, {
+              await queueGoogleCalendarSyncFromWebhook(subscription.workspaceId, subscription.id, {
                 delayMs: GOOGLE_WEBHOOK_COALESCED_JOB_DELAY_MS,
                 jobIdSuffix: 'coalesced',
               });

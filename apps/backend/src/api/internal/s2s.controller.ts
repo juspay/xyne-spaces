@@ -1,20 +1,17 @@
 import { api } from '@xyne/spec';
-import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler';
+// import { handleClawCallAiCallback } from '@/controllers/clawCallAiCallback.handler'; (disabled callback)
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
 import { getEncryptionProvider } from '@/services/encryption';
-import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService';
+// import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService'; (disabled callback)
 import { logger } from '@/utils/logger';
-import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
+// import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback'; (disabled callback)
 import { clawService, clawSignedBody } from './clawService';
 import {
   checkConversationAccessForNamedUser,
-  handleAutoDraftClawCallbackInChannelWorkspace,
-  handleAutomationClawCallbackInExecutionWorkspace,
-  handleDeskCanvasClawCallbackInCanvasWorkspace,
-  handleDeskReportClawCallbackInChannelWorkspace,
+  // The disabled callbacks' (fa30d7-10): handleAutoDraftClawCallbackInChannelWorkspace, handleAutomationClawCallbackInExecutionWorkspace,
+  // handleDeskCanvasClawCallbackInCanvasWorkspace, handleDeskReportClawCallbackInChannelWorkspace, storeTwinReplyDraftInOwnerWorkspace.
   readClawUserProfileForNamedUser,
-  storeTwinReplyDraftInOwnerWorkspace,
 } from '@/bypassAcl/apiRouteServices';
 import { endBuildRunInWorkspace, retryGivenUpInWorkspace } from '@/bypassAcl/brainServices';
 
@@ -24,23 +21,24 @@ import { endBuildRunInWorkspace, retryGivenUpInWorkspace } from '@/bypassAcl/bra
 
 const clawOptions = { checks: { clawService } };
 
-/** POST /internal/twin-reply-draft: stores a twin reply draft, with its destination's name. */
-export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, clawOptions, async ({ body }) => {
-  try {
-    const parsed = coerceTwinReplyDraft(body);
-    if ('error' in parsed) {
-      throw new ContractError(400, { error: parsed.error });
-    }
-    const { draft } = parsed;
-    // As the draft's owner, in the draft's workspace (both named in it).
-    await storeTwinReplyDraftInOwnerWorkspace(draft);
-    return { ok: true as const };
-  } catch (err) {
-    if (err instanceof ContractError) throw err;
-    logger.error('[twin-reply-draft] create failed', err);
-    throw new ContractError(500, { error: 'Internal error' });
-  }
-});
+// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+// /** POST /internal/twin-reply-draft: stores a twin reply draft, with its destination's name. */
+// export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, clawOptions, async ({ body }) => {
+//   try {
+//     const parsed = coerceTwinReplyDraft(body);
+//     if ('error' in parsed) {
+//       throw new ContractError(400, { error: parsed.error });
+//     }
+//     const { draft } = parsed;
+//     // As the draft's owner, in the draft's workspace (both named in it).
+//     await storeTwinReplyDraftInOwnerWorkspace(draft);
+//     return { ok: true as const };
+//   } catch (err) {
+//     if (err instanceof ContractError) throw err;
+//     logger.error('[twin-reply-draft] create failed', err);
+//     throw new ContractError(500, { error: 'Internal error' });
+//   }
+// });
 
 /**
  * POST /internal/claw-canvas-key: a canvas's key for claw-auth. The backend asks the encryption service (its own
@@ -73,35 +71,41 @@ export const internalConversationAccess = controller(api.internal.conversationAc
   }
 });
 
-/** POST /internal/email/autodraft-callback/:conversationId/:channelId?runId=: Claw's auto-draft result. */
-export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, query, body }) =>
-  handleAutoDraftClawCallbackInChannelWorkspace({ ...params, runId: query.runId }, body),
-);
+// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+// /** POST /internal/email/autodraft-callback/:conversationId/:channelId?runId=: Claw's auto-draft result. */
+// export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, query, body }) =>
+//   handleAutoDraftClawCallbackInChannelWorkspace({ ...params, runId: query.runId }, body),
+// );
 
-/** POST /internal/desk-report/callback/:channelId/:attachmentId: Claw's desk report result. */
-export const internalDeskReportCallback = controller(api.internal.deskReportCallback, clawOptions, async ({ params, body }) =>
-  handleDeskReportClawCallbackInChannelWorkspace(params, body),
-);
+// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+// /** POST /internal/desk-report/callback/:channelId/:attachmentId: Claw's desk report result. */
+// export const internalDeskReportCallback = controller(api.internal.deskReportCallback, clawOptions, async ({ params, body }) =>
+//   handleDeskReportClawCallbackInChannelWorkspace(params, body),
+// );
 
-/** POST /internal/desk-canvas/callback/:canvasId?runId=: Claw's desk thread canvas result. */
-export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, query, body }) =>
-  handleDeskCanvasClawCallbackInCanvasWorkspace({ ...params, runId: query.runId }, body),
-);
+// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+// /** POST /internal/desk-canvas/callback/:canvasId?runId=: Claw's desk thread canvas result. */
+// export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, query, body }) =>
+//   handleDeskCanvasClawCallbackInCanvasWorkspace({ ...params, runId: query.runId }, body),
+// );
 
-/** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */
-export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, query, body }) =>
-  handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId }, body),
-);
+// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+// /** POST /internal/automations/claw-callback/:executionId/:stepName?runId=: Claw's result for an automation's parked agent step. */
+// export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, query, body }) =>
+//   handleAutomationClawCallbackInExecutionWorkspace({ ...params, runId: query.runId }, body),
+// );
 
-/** POST /internal/workflows-v2/claw-callback/:executionId?runId=&nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
-export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, clawOptions, async ({ params, query, body }) =>
-  handleWorkflowClawCallback(params, query, body),
-);
+// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+// /** POST /internal/workflows-v2/claw-callback/:executionId?runId=&nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
+// export const internalWorkflowClawCallback = controller(api.internal.workflowClawCallback, clawOptions, async ({ params, query, body }) =>
+//   handleWorkflowClawCallback(params, query, body),
+// );
 
-/** POST /internal/call-ai/claw-callback/:runKey: Claw's terminal result for a call AI run. */
-export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, clawOptions, async ({ params, body }) =>
-  handleClawCallAiCallback(params, body),
-);
+// DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
+// /** POST /internal/call-ai/claw-callback/:runKey: Claw's terminal result for a call AI run. */
+// export const internalCallAiClawCallback = controller(api.internal.callAiClawCallback, clawOptions, async ({ params, body }) =>
+//   handleClawCallAiCallback(params, body),
+// );
 
 /**
  * POST /internal/claw/brain-build-ended { userId, workspaceId }: the person's brain build run ended.

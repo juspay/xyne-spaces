@@ -1099,7 +1099,6 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
     (params: { type: 'user' | 'group'; id: string; blockId: string }) => {
       const canvas = selectedCanvasRef.current;
       if (!canvas?.id) return;
-      const title = titleRef.current;
       // Construct Slack URL using generic redirect route - CanvasRedirectPage will handle redirect
       const path = params.blockId
         ? `redirected?type=canvas&canvasId=${encodeURIComponent(canvas.id)}&blockId=${encodeURIComponent(params.blockId)}`
@@ -1110,7 +1109,6 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
           mentionType: params.type,
           mentionId: params.id,
           blockId: params.blockId,
-          canvasTitle: title,
           slackUrl,
         })
         .catch(error => {

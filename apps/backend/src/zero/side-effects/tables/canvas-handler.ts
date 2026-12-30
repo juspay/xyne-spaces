@@ -116,7 +116,6 @@ export class CanvasSideEffectHandler extends BaseSideEffectHandler {
         notificationService.createCanvasMentionNotifications(
           recipientIds,
           canvasId,
-          'a canvas', // the title is sealed: notification text stays generic
           createdByUserId,
           senderName,
           this.ctx.workspaceId,

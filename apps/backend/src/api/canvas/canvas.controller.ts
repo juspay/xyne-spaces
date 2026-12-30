@@ -1,6 +1,6 @@
 import type { DbTag } from '@/database/db';
 import { ActivityClassification, AttachmentEntityType, CanvasRole, SDLC_TRACK_FLAT_RELATION, TagMethod } from '@xyne/shared';
-import { api, type RouteResponse } from '@xyne/spec';
+import { api, type RouteResponse, type UnreadableString } from '@xyne/spec';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { ContractError, controller } from '@/framework/api';
@@ -19,7 +19,7 @@ import type { AuthenticatedUser } from '@/types/express';
 import { getGroupMembersForNotification } from '@/utils/mentionUtils';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { cleanupProxiedFile } from '@/utils/attachmentUtils';
-import { uploadFiles } from '@/services/fileUploadService';
+import { enqueueRenditions, uploadFiles } from '@/services/fileUploadService';
 import { config } from '@/config/env';
 import { keyNewCanvas, readCanvasContent, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
@@ -581,7 +581,6 @@ const CanvasMentionSchema = z.object({
   mentionId: z.string().min(1),
   blockId: z.string().min(1),
   commentThreadId: z.string().optional(),
-  canvasTitle: z.string().optional(),
   mentionContext: z.enum(['canvas', 'comment']).optional(),
   slackUrl: z.string().url().optional().or(z.literal('')),
 });
@@ -589,7 +588,8 @@ const CanvasMentionSchema = z.object({
 /**
  * POST /canvas/:canvasId/mentions
  * Event-based: notify users when a user/group is selected from the @ mention menu.
- * Body: { mentionType: 'user' | 'group', mentionId: string, blockId: string, canvasTitle: string }
+ * Body: { mentionType: 'user' | 'group', mentionId: string, blockId: string }
+ * The canvas title is an UnreadableString, so it is not taken: the notifications say "a canvas".
  *
  * One API call per mention selection. No counting/deduplication - react to events.
  */
@@ -606,7 +606,7 @@ export async function notifyCanvasMention(user: AuthenticatedUser | undefined, p
       });
     }
 
-    const { mentionType, mentionId, blockId, commentThreadId, canvasTitle, mentionContext, slackUrl } = validatedBody.data;
+    const { mentionType, mentionId, blockId, commentThreadId, mentionContext, slackUrl } = validatedBody.data;
     const userId = user?.id;
 
     if (!userId) {
@@ -733,7 +733,6 @@ export async function notifyCanvasMention(user: AuthenticatedUser | undefined, p
       const { deliveredUserIds } = await notificationService.createCanvasMentionNotifications(
         usersWithAccessIds,
         canvasId,
-        canvasTitle ?? 'Canvas',
         userId,
         senderName,
         user?.workspaceId ?? '',
@@ -750,7 +749,7 @@ export async function notifyCanvasMention(user: AuthenticatedUser | undefined, p
     }
 
     // Step 3: Send Slack notifications only to users who didn't receive app notification
-    await slackService.sendCanvasMentionNotifications(slackRecipientEmails, senderName, canvasTitle ?? 'Canvas', slackUrl!);
+    await slackService.sendCanvasMentionNotifications(slackRecipientEmails, senderName, slackUrl!);
 
     return {
       success: true as const,
@@ -775,7 +774,7 @@ function sanitizeForLog(value: unknown): string {
 /** A created canvas, as POST /canvas/create answers it (201). */
 export type CreatedCanvas = {
   id: string;
-  title: string;
+  title: UnreadableString;
   url: string;
   visibility: 'PUBLIC' | 'PRIVATE';
   channelId: string | null;
@@ -797,7 +796,7 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
 
     // Unchecked fields, as the route has always read them. claw-auth sends no markdown: it writes the content itself, after this call.
     const { title, markdown, visibility, channelId, sdlcFolderId } = body as {
-      title: string;
+      title: UnreadableString;
       markdown?: unknown;
       visibility?: unknown;
       channelId?: string;
@@ -938,7 +937,10 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
 }
 
 /** POST /canvas/create: answers 201. */
-export const createCanvas = controller(api.canvas.create, async ({ body, user }, reply) => {
+export const createCanvas = controller(api.canvas.create, async ({ body, derived, user }, reply) => {
+  if (!derived?.fields.title || derived.fields.title.textIsEmpty) {
+    throw new ContractError(400, { error: 'Title is required and markdown must be a string' });
+  }
   const created = await createCanvasFromMarkdown(user, body);
   reply.status(201);
   return created;
@@ -999,7 +1001,6 @@ export async function uploadCanvasFile(
     const parsedHeight = height ? parseInt(height, 10) : undefined;
 
     logger.info(`[CANVAS-UPLOAD] Uploading file for canvas ${canvasId}:`, {
-      fileName: file.originalname,
       fileSize: file.size,
       mimeType: file.mimetype,
       userId,
@@ -1012,7 +1013,7 @@ export async function uploadCanvasFile(
     if (!uploadResults || uploadResults.length === 0) {
       logger.error(
         '[CANVAS-UPLOAD] The file upload service did not return a valid result for file:',
-        { fileName: file.originalname }
+        { fileSize: file.size, mimeType: file.mimetype }
       );
       await cleanupProxiedFile(file, { logPrefix: 'CANVAS-UPLOAD' });
       throw new ContractError(500, { error: 'Failed to process the uploaded file.' });
@@ -1051,9 +1052,10 @@ export async function uploadCanvasFile(
       },
     });
 
+    enqueueRenditions([attachment]);
+
     logger.info(`[CANVAS-UPLOAD] File uploaded successfully:`, {
       attachmentId: attachment.id,
-      fileName: attachment.originalFilename,
       canvasId,
     });
 

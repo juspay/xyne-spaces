@@ -117,6 +117,4 @@ export const commitsAnalyze = route('/commits/analyze', {
       ),
       analysisCanvasId: z.string().nullable(),
     }) },
-  /** Checks the repository connection (release manager, or an admin or owner). */
-  testConnection: { method: 'POST', path: '/test-connection', body: z.object({ repoUrl: z.string().optional() }), response: z.object({ ok: z.boolean(), message: z.string(), repoFullName: z.string().optional(), defaultBranch: z.string().optional() }) },
 });

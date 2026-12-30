@@ -88,11 +88,7 @@ export function useBookmarkMessage(bookmark: BookmarkRow, currentUserId: string)
     reminder?.channelName ??
     (channel ? getChannelDisplayName(channel, currentUserId, users) : undefined) ??
     'Conversation';
-  const preview = bookmarkPreview(
-    hydratedMessage,
-    liveDetails.type === 'complete',
-    reminder?.messagePreview,
-  );
+  const preview = bookmarkPreview(hydratedMessage, liveDetails.type === 'complete');
   const initialMessageId =
     reminder?.initialMessageId ?? hydratedMessage?.conversation?.initialMessageId;
   const threadId =

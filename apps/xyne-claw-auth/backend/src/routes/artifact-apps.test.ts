@@ -158,7 +158,8 @@ function publish(versionId = "v1"): void {
   state.apps.set("app-1", { ...app, visibility: "WORKSPACE", publishedVersionId: versionId });
 }
 
-describe("GET /:id/payload", () => {
+// Disabled (Artifact apps): the route is not mounted.
+describe.skip("GET /:id/payload", () => {
   const call = (userId: string | null, query: Record<string, string> = {}) => {
     const res = mockRes();
     return handlerFor("get", "/:id/payload")(mockReq(userId, { id: "app-1" }, query), res).then(() => res);
