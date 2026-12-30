@@ -45,8 +45,8 @@ import { SealedText } from "./DevicesCard";
 import {
   listAdminRoles,
   checkIsOrgAdmin,
-  grantAdmin,
-  revokeAdmin,
+  grantSearchEvalAccess,
+  revokeSearchEvalAccess,
   listAuditLogsPaged,
   listAgents,
   promoteAgent,
@@ -568,7 +568,7 @@ export function AdminPageV3({ userId }: Props) {
   const handleGrantSearchEval = async () => {
     if (!newSearchEvalUserId.trim()) return;
     try {
-      await grantAdmin(userId, newSearchEvalUserId.trim(), "SEARCH_EVAL_ACCESS");
+      await grantSearchEvalAccess(userId, newSearchEvalUserId.trim());
       showSnackbar({ variant: "success", title: "Search Eval access granted" });
       setNewSearchEvalUserId("");
       void loadRoles();
@@ -583,7 +583,7 @@ export function AdminPageV3({ userId }: Props) {
   const confirmRevokeSearchEval = async () => {
     if (!revokeSearchEvalTarget) return;
     try {
-      await revokeAdmin(userId, revokeSearchEvalTarget.userId, "SEARCH_EVAL_ACCESS");
+      await revokeSearchEvalAccess(userId, { userId: revokeSearchEvalTarget.userId, email: revokeSearchEvalTarget.user.email });
       showSnackbar({ variant: "success", title: "Search Eval access revoked" });
       void loadRoles();
     } catch (err) {
@@ -670,9 +670,10 @@ export function AdminPageV3({ userId }: Props) {
   /* ── Spaces App flow ───────────────────────────────────────────── */
 
   const startSpacesFlow = useCallback(
-    async (requestId: string, agentSlug: string) => {
+    async (asked: AgentRequestItem, agentSlug: string) => {
+      const requestId = asked.id;
       try {
-        await approveRequest(requestId, userId);
+        await approveRequest(asked, userId);
       } catch (err) {
         showSnackbar({
           variant: "error",
@@ -1068,9 +1069,9 @@ export function AdminPageV3({ userId }: Props) {
                     requests={requests}
                     spacesFlow={spacesFlow}
                     onView={handleViewAgent}
-                    onApproveSkill={async (id) => {
+                    onApproveSkill={async (asked) => {
                       try {
-                        await approveRequest(id, userId);
+                        await approveRequest(asked, userId);
                         showSnackbar({ variant: "success", title: "Skill approved" });
                         load();
                       } catch (err) {
@@ -1492,8 +1493,8 @@ function RequestsTab({
   requests: AgentRequestItem[];
   spacesFlow: SpacesFlow | null;
   onView: (slug: string) => void;
-  onApproveSkill: (id: string) => void | Promise<void>;
-  onStartSpacesFlow: (id: string, slug: string) => void;
+  onApproveSkill: (asked: AgentRequestItem) => void | Promise<void>;
+  onStartSpacesFlow: (asked: AgentRequestItem, slug: string) => void;
   onReject: (id: string) => void;
   onSpacesStep: (step: "register") => void | Promise<void>;
   onPictureClick: () => void;
@@ -1563,7 +1564,7 @@ function RequestsTab({
                     size="sm"
                     variant="primary"
                     leadingIcon={<CheckCircleIcon size={14} />}
-                    onClick={() => onApproveSkill(r.id)}
+                    onClick={() => onApproveSkill(r)}
                   >
                     Approve
                   </Button>
@@ -1572,7 +1573,7 @@ function RequestsTab({
                     size="sm"
                     variant="primary"
                     leadingIcon={<CheckCircleIcon size={14} />}
-                    onClick={() => onStartSpacesFlow(r.id, r.agentSlug!)}
+                    onClick={() => onStartSpacesFlow(r, r.agentSlug!)}
                   >
                     Approve & Setup
                   </Button>

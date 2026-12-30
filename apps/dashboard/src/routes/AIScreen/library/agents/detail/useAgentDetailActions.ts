@@ -9,12 +9,11 @@ import { getAgentPermissions, type AgentPermissions } from '@/services/claw/agen
 import {
   ClawApiError,
   cloneClawAgent,
-  demoteClawAgent,
   deleteClawAgent,
-  promoteClawAgent,
   submitClawAgentRequest,
   updateClawAgent,
 } from '@/services/claw/clawAuthAgentsService';
+import { demoteAgent, promoteAgent } from '@/services/claw/clawAdminService';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 
@@ -151,8 +150,8 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
     const scope = action === 'promote' ? 'global' : 'personal';
     queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, scope });
     try {
-      if (action === 'promote') await promoteClawAgent(agent.slug, userId);
-      else await demoteClawAgent(agent.slug, userId);
+      if (action === 'promote') await promoteAgent(userId, agent.slug);
+      else await demoteAgent(userId, agent.slug);
       refreshLists();
       void queryClient.invalidateQueries({ queryKey: clawAgentDetailKey(agent.slug) });
       toast.success(

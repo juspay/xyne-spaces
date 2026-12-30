@@ -38,6 +38,8 @@ import {
   type Revoke,
   type ConnectionOwner,
   PASSKEY_SETUP_FAILURES,
+  ADMIN_ACTION_FAILURES,
+  type AdminAction,
   type SandboxRepoProfile,
 } from "./device";
 import type { User, McpServer, UserConnection, HealthResult, CredentialField, Gateway, GatewayIdentity, Agent, AgentLight, ScheduledJob, ScheduledJobRun } from "./types";
@@ -156,10 +158,46 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({})) as { error?: string; code?: string };
-    throw new ApiError(res.status, body.error ?? `Request failed: ${res.status}`, body.code);
+    // An admin's change that wasn't approved: in words on every page, with the reason as the code.
+    const refused = res.status === 403 && body.error ? ADMIN_ACTION_FAILURES[body.error] : undefined;
+    throw new ApiError(res.status, refused ?? body.error ?? `Request failed: ${res.status}`, refused ? body.error : body.code);
   }
 
   return res.json() as Promise<T>;
+}
+
+let passkeyNotice: (words: string) => () => void = () => () => {};
+/** `notice` shows what the admin is asked to approve, while their passkey prompt is open; it returns how to take it away. */
+export function onAdminPasskey(notice: typeof passkeyNotice): () => void {
+  passkeyNotice = notice;
+  return () => { if (passkeyNotice === notice) passkeyNotice = () => () => {}; };
+}
+
+/**
+ * An admin's change. claw-auth checks it first and says when it needs the passkey; then the admin
+ * approves exactly `change`, as this page knows it, and it is sent again. Call from a click.
+ */
+async function adminRequest<T>(userId: string, change: AdminAction, url: string, init: RequestInit): Promise<T> {
+  const headers = { "x-user-id": userId };
+  try {
+    return await request<T>(url, { ...init, headers });
+  } catch (err) {
+    if (!(err instanceof ApiError && err.code === "admin-passkey-required")) throw err;
+  }
+  const done = passkeyNotice(change.words);
+  let approval: string;
+  try {
+    const account = currentPasskeyAccount(userId);
+    approval = change.role === "agent-admin"
+      ? await devices.agentAdminPasskey(account, (await clawOrg(`${AUTH_API_URL}/api/v1`)) ?? "", change.action, change.target)
+      : await devices.adminPasskey(account, change.action, change.target);
+  } catch (err) {
+    const reason = err instanceof HttpError ? err.reason : "";
+    throw new ApiError(403, ADMIN_ACTION_FAILURES[reason] ?? "Your passkey couldn't be used. Try again.", reason);
+  } finally {
+    done();
+  }
+  return request<T>(url, { ...init, headers: { ...headers, "x-claw-admin-passkey": approval } });
 }
 
 export type AdminOrgScope = "org" | "all";
@@ -297,9 +335,12 @@ export async function rejectServerPublish(serverId: string, userId: string, note
   );
 }
 
-export async function deleteServer(id: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/servers/${id}`,
+/** An admin deleting another person's connector approves it with their passkey; its owner isn't asked. */
+export async function deleteServer(userId: string, server: { id: string; type: string; name: string }): Promise<void> {
+  await adminRequest(
+    userId,
+    { role: "org-admin", action: "mcp-connector-delete", target: server.type, words: `delete the connector ${server.name}` },
+    `${AUTH_API_URL}/api/v1/servers/${server.id}`,
     { method: "DELETE" },
   );
 }
@@ -1528,17 +1569,32 @@ export async function listAdminDigitalTwinUsers(
   return data.data;
 }
 
+/** Whose twin an admin changes; `name` is what the admin reads. */
+type AdminTwinPerson = { id: string; name: string };
+
+const TWIN_WORDS = {
+  "digital-twin-enable": "turn on the Digital Twin of",
+  "digital-twin-disable": "turn off the Digital Twin of",
+  "digital-twin-backfill": "start a memory backfill for",
+} as const;
+
+/** What the passkey approves: the person and, with a backfill, its window. */
+function twinChange(action: keyof typeof TWIN_WORDS, person: AdminTwinPerson, backfill: AdminDigitalTwinBackfillWindow | null): AdminAction {
+  const window = backfill ? ` ${backfill.from} ${backfill.to}` : "";
+  const dates = backfill ? ` (memories from ${backfill.from.slice(0, 10)} to ${backfill.to.slice(0, 10)})` : "";
+  return { role: "org-admin", action, target: `${person.id}${window}`, words: `${TWIN_WORDS[action]} ${person.name}${dates}` };
+}
+
 export async function adminEnableDigitalTwinForUser(
   userId: string,
-  targetUserId: string,
+  target: AdminTwinPerson,
   backfill: AdminDigitalTwinBackfillWindow | null,
 ): Promise<{ enabled: true; enabledAt: string; backfillJobIds: string[] }> {
-  const data = await request<{
+  const data = await adminRequest<{
     success: boolean;
     data: { enabled: true; enabledAt: string; backfillJobIds: string[] };
-  }>(`${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(targetUserId)}/enable`, {
+  }>(userId, twinChange("digital-twin-enable", target, backfill), `${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(target.id)}/enable`, {
     method: "POST",
-    headers: { "x-user-id": userId },
     body: JSON.stringify({ backfill }),
   });
   return data.data;
@@ -1546,14 +1602,13 @@ export async function adminEnableDigitalTwinForUser(
 
 export async function adminDisableDigitalTwinForUser(
   userId: string,
-  targetUserId: string,
+  target: AdminTwinPerson,
 ): Promise<{ disabled: true; cancelledJobs: number }> {
-  const data = await request<{
+  const data = await adminRequest<{
     success: boolean;
     data: { disabled: true; cancelledJobs: number };
-  }>(`${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(targetUserId)}/disable`, {
+  }>(userId, twinChange("digital-twin-disable", target, null), `${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(target.id)}/disable`, {
     method: "POST",
-    headers: { "x-user-id": userId },
     body: JSON.stringify({}),
   });
   return data.data;
@@ -1561,14 +1616,15 @@ export async function adminDisableDigitalTwinForUser(
 
 export async function adminStartDigitalTwinBackfillForUser(
   userId: string,
-  targetUserId: string,
+  target: AdminTwinPerson,
   backfill: AdminDigitalTwinBackfillWindow,
 ): Promise<{ backfillJobIds: string[] }> {
-  const data = await request<{ success: boolean; data: { backfillJobIds: string[] } }>(
-    `${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(targetUserId)}/backfill`,
+  const data = await adminRequest<{ success: boolean; data: { backfillJobIds: string[] } }>(
+    userId,
+    twinChange("digital-twin-backfill", target, backfill),
+    `${AUTH_API_URL}/api/v1/admin/digital-twin/users/${encodeURIComponent(target.id)}/backfill`,
     {
       method: "POST",
-      headers: { "x-user-id": userId },
       body: JSON.stringify({ backfill }),
     },
   );
@@ -1775,19 +1831,28 @@ export async function listSlackAgentStatuses(orgId?: string): Promise<SlackAgent
   return response.data;
 }
 
-/** Adds a member; returns their Claw user id. */
-export async function addOrgMember(
-  userId: string,
-  orgId: string,
-  userIdOrEmail: string,
-  role: "ADMIN" | "MEMBER",
-): Promise<string> {
-  const res = await request<{ success: boolean; data: { userId: string } }>(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members`, {
+/** The Claw user id of who adding `userIdOrEmail` would add, or why claw-auth wouldn't; adds nobody. */
+export async function checkOrgMember(userId: string, orgId: string, userIdOrEmail: string, role: "ADMIN" | "MEMBER"): Promise<string> {
+  const res = await request<{ success: boolean; data: { userId: string } }>(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members?check=1`, {
     method: "POST",
     headers: { "x-user-id": userId },
     body: JSON.stringify({ userIdOrEmail, role }),
   });
   return res.data.userId;
+}
+
+/** Adds a member; an admin must be on the org's list of admins already (setOrgAdmin). */
+export async function addOrgMember(
+  userId: string,
+  orgId: string,
+  userIdOrEmail: string,
+  role: "ADMIN" | "MEMBER",
+): Promise<void> {
+  const change: AdminAction = { role: "org-admin", action: "org-member-add", target: `${userIdOrEmail} ${role}`, words: `add ${userIdOrEmail} to the organization` };
+  await adminRequest(userId, change, `${AUTH_API_URL}/api/v1/organizations/${orgId}/members`, {
+    method: "POST",
+    body: JSON.stringify({ userIdOrEmail, role }),
+  });
 }
 
 /**
@@ -1840,11 +1905,19 @@ export async function removeSandboxRepoAccess(userId: string, orgId: string, pro
   return (await devices.removeSandboxRepos(currentPasskeyAccount(userId), orgId, profile)).profiles;
 }
 
+/** A member an admin changes; the admin reads the email. */
+type OrgPerson = { userId: string; email: string };
+
 /** Make a member an agent admin, or stop them being one (org admins only). */
-export async function setOrgAgentAdmin(userId: string, orgId: string, targetUserId: string, agentAdmin: boolean): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}/agent-admin`, {
+export async function setOrgAgentAdmin(userId: string, orgId: string, member: OrgPerson, agentAdmin: boolean): Promise<void> {
+  const change: AdminAction = {
+    role: "org-admin",
+    action: agentAdmin ? "agent-admin-add" : "agent-admin-remove",
+    target: member.userId,
+    words: agentAdmin ? `make ${member.email} an agent admin` : `stop ${member.email} being an agent admin`,
+  };
+  await adminRequest(userId, change, `${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${member.userId}/agent-admin`, {
     method: "PUT",
-    headers: { "x-user-id": userId },
     body: JSON.stringify({ agentAdmin }),
   });
 }
@@ -1853,13 +1926,13 @@ export async function setOrgAgentAdmin(userId: string, orgId: string, targetUser
 export async function updateOrgMemberRole(
   userId: string,
   orgId: string,
-  targetUserId: string,
+  member: OrgPerson,
   role: OrgRole,
   check = false,
 ): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}${check ? "?check=1" : ""}`, {
+  const change: AdminAction = { role: "org-admin", action: "org-member-role", target: `${member.userId} ${role}`, words: `change ${member.email}'s role to ${role.toLowerCase()}` };
+  await adminRequest(userId, change, `${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${member.userId}${check ? "?check=1" : ""}`, {
     method: "PATCH",
-    headers: { "x-user-id": userId },
     body: JSON.stringify({ role }),
   });
 }
@@ -1867,13 +1940,11 @@ export async function updateOrgMemberRole(
 export async function removeOrgMember(
   userId: string,
   orgId: string,
-  targetUserId: string,
+  member: OrgPerson,
   check = false,
 ): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}${check ? "?check=1" : ""}`, {
-    method: "DELETE",
-    headers: { "x-user-id": userId },
-  });
+  const change: AdminAction = { role: "org-admin", action: "org-member-remove", target: member.userId, words: `remove ${member.email} from the organization` };
+  await adminRequest(userId, change, `${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${member.userId}${check ? "?check=1" : ""}`, { method: "DELETE" });
 }
 
 /** `role` defaults to "CLAW_ADMIN" server-side; pass "SEARCH_EVAL_ACCESS" to
@@ -1894,22 +1965,24 @@ export async function listAdminRoles(
   return data.data;
 }
 
-export async function grantAdmin(userId: string, targetUserId: string, role?: string): Promise<void> {
-  await request<{ success: boolean }>(
+/** Give `person` (a Claw user id or email) access to Search Evals. */
+export async function grantSearchEvalAccess(userId: string, person: string): Promise<void> {
+  const role = "SEARCH_EVAL_ACCESS";
+  await adminRequest(
+    userId,
+    { role: "org-admin", action: "role-grant", target: `${person} ${role}`, words: `give ${person} access to Search Evals` },
     `${AUTH_API_URL}/api/v1/admin/roles`,
-    {
-      method: "POST",
-      headers: { "x-user-id": userId },
-      body: JSON.stringify({ userId: targetUserId, ...(role ? { role } : {}) }),
-    },
+    { method: "POST", body: JSON.stringify({ userId: person, role }) },
   );
 }
 
-export async function revokeAdmin(userId: string, targetUserId: string, role?: string): Promise<void> {
-  const qs = role ? `?role=${encodeURIComponent(role)}` : "";
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/admin/roles/${targetUserId}${qs}`,
-    { method: "DELETE", headers: { "x-user-id": userId } },
+export async function revokeSearchEvalAccess(userId: string, person: OrgPerson): Promise<void> {
+  const role = "SEARCH_EVAL_ACCESS";
+  await adminRequest(
+    userId,
+    { role: "org-admin", action: "role-revoke", target: `${person.userId} ${role}`, words: `take Search Evals access from ${person.email}` },
+    `${AUTH_API_URL}/api/v1/admin/roles/${person.userId}?role=${role}`,
+    { method: "DELETE" },
   );
 }
 
@@ -2048,13 +2121,16 @@ export async function setAdminMcpGlobalCreds(
 ): Promise<void> {
   const url = `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
   const box = await connectorCredentialsBody(`${url}/intake`, userId, credentialPlace.orgConnector(server), credentials);
-  await request<{ success: boolean }>(url, { method: "PUT", headers: { "x-user-id": userId }, body: JSON.stringify(box) });
+  const change: AdminAction = { role: "org-admin", action: "org-connection-save", target: server.type, words: `save the organization's shared ${server.type} connection` };
+  await adminRequest(userId, change, url, { method: "PUT", body: JSON.stringify(box) });
 }
 
 export async function deleteAdminMcpGlobalCreds(userId: string, type: string): Promise<void> {
-  await request<{ success: boolean }>(
+  await adminRequest(
+    userId,
+    { role: "org-admin", action: "org-connection-remove", target: type, words: `delete the organization's shared ${type} connection` },
     `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`,
-    { method: "DELETE", headers: { "x-user-id": userId } },
+    { method: "DELETE" },
   );
 }
 
@@ -2172,10 +2248,15 @@ export async function listPendingRequests(userId: string, orgScope?: AdminOrgSco
   return data.data;
 }
 
-export async function approveRequest(requestId: string, userId: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/requests/${requestId}/approve`,
-    { method: "POST", headers: { "x-user-id": userId } },
+export async function approveRequest(asked: AgentRequestItem, userId: string): Promise<void> {
+  const skill = asked.targetType === "skill";
+  const what = skill ? `skill ${asked.skillSlug}` : `agent ${asked.agentSlug}`;
+  const words = asked.requestType === "push_to_global" ? `make the ${what} available to everyone` : `approve the request for the ${what}`;
+  await adminRequest(
+    userId,
+    { role: "agent-admin", action: "request-approve", target: `${asked.requestType} ${what}`, words },
+    `${AUTH_API_URL}/api/v1/agents/requests/${asked.id}/approve`,
+    { method: "POST" },
   );
 }
 
@@ -2187,16 +2268,20 @@ export async function rejectRequest(requestId: string, userId: string, note?: st
 }
 
 export async function promoteAgent(slug: string, userId: string): Promise<void> {
-  await request<{ success: boolean }>(
+  await adminRequest(
+    userId,
+    { role: "agent-admin", action: "agent-promote", target: slug, words: `make the agent ${slug} available to everyone` },
     `${AUTH_API_URL}/api/v1/agents/${slug}/promote`,
-    { method: "POST", headers: { "x-user-id": userId } },
+    { method: "POST" },
   );
 }
 
 export async function demoteAgent(slug: string, userId: string): Promise<void> {
-  await request<{ success: boolean }>(
+  await adminRequest(
+    userId,
+    { role: "agent-admin", action: "agent-demote", target: slug, words: `make the agent ${slug} personal again` },
     `${AUTH_API_URL}/api/v1/agents/${slug}/demote`,
-    { method: "POST", headers: { "x-user-id": userId } },
+    { method: "POST" },
   );
 }
 

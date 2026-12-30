@@ -313,12 +313,12 @@ export function AdminPage({ userId }: Props) {
 
   const handlePromote = async (slug: string) => {
     if (!confirm(`Promote "${slug}" to global?`)) return;
-    try { await promoteAgent(slug, userId); load(); } catch (err) { console.error("[admin] promote error:", err); }
+    try { await promoteAgent(slug, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Promote failed"); }
   };
 
   const handleDemote = async (slug: string) => {
     if (!confirm(`Demote "${slug}" to personal?`)) return;
-    try { await demoteAgent(slug, userId); load(); } catch (err) { console.error("[admin] demote error:", err); }
+    try { await demoteAgent(slug, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Demote failed"); }
   };
 
   const handleDelete = async (agent: AgentLight) => {
@@ -354,12 +354,13 @@ export function AdminPage({ userId }: Props) {
   const [rowUploadSlug, setRowUploadSlug] = useState<string | null>(null);
   const [rowUploadError, setRowUploadError] = useState<string | null>(null);
 
-  const startSpacesFlow = useCallback(async (requestId: string, agentSlug: string) => {
+  const startSpacesFlow = useCallback(async (asked: AgentRequestItem, agentSlug: string) => {
+    const requestId = asked.id;
     // First approve the request
     try {
-      await approveRequest(requestId, userId);
+      await approveRequest(asked, userId);
     } catch (err) {
-      console.error("[admin] approve error:", err);
+      alert(err instanceof Error ? err.message : "Approve failed");
       return;
     }
     // Already added to this workspace? Then there is nothing to set up.
@@ -520,7 +521,7 @@ export function AdminPage({ userId }: Props) {
                       </button>
                     )}
                     {r.targetType === "skill" ? (
-                      <button onClick={async () => { try { await approveRequest(r.id, userId); load(); } catch (err) { console.error("[admin] approve error:", err); } }}
+                      <button onClick={async () => { try { await approveRequest(r, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Approve failed"); } }}
                         className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-green-400 transition hover:bg-green-950" title="Approve">
                         <CheckCircle size={16} /> Approve
                       </button>
@@ -529,7 +530,7 @@ export function AdminPage({ userId }: Props) {
                       // wizard. startSpacesFlow approves the request first (which
                       // promotes scope to global for push_to_global) and then walks
                       // through Create → Install → Configure → Photo as needed.
-                      <button onClick={() => startSpacesFlow(r.id, r.agentSlug!)}
+                      <button onClick={() => startSpacesFlow(r, r.agentSlug!)}
                         className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-green-400 transition hover:bg-green-950" title="Approve & Setup">
                         <CheckCircle size={16} /> Approve & Setup
                       </button>

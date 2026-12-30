@@ -33,6 +33,7 @@ import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../lib/new-agent-tool-defaults.js";
 import { grantRequests } from "../lib/agent-grants.js";
 import { CONFIG } from "../config.js";
@@ -1951,6 +1952,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
     if (request.targetType === "skill" && request.skillId) {
       const skill = await skillRepository.findById(request.skillId);
       if (!skill) { res.status(404).json({ success: false, error: "Skill not found" }); return; }
+      await requireAdminPasskey(req, "request-approve", `${request.requestType} skill ${skill.slug}`, "agent-admin");
 
       if (request.requestType === "push_to_global") {
         await skillRepository.update(skill.slug, skill.orgId, { scope: "global", promotedBy: reviewerId, promotedAt: new Date() });
@@ -1966,6 +1968,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
     } else {
       const agent = request.agentId ? await agentRepository.findById(request.agentId) : null;
       if (!agent) { res.status(404).json({ success: false, error: "Agent not found" }); return; }
+      await requireAdminPasskey(req, "request-approve", `${request.requestType} agent ${agent.slug}`, "agent-admin");
 
       if (request.requestType === "push_to_spaces") {
         // Approved — admin will use Create App / Install / Configure Webhook buttons separately
@@ -1984,6 +1987,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
 
     res.json({ success: true });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] approve request error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2402,6 +2406,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
       return;
     }
 
+    await requireAdminPasskey(req, "agent-promote", agent.slug, "agent-admin");
     const updated = await agentRepository.update(req.params.slug, agent.orgId, { scope: "global", promotedBy: requesterId, promotedAt: new Date() });
 
     await writeAuditLog({
@@ -2415,6 +2420,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
     log.info(`[agents] ${req.params.slug} promoted to global by ${requesterId}`);
     res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] promote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2435,6 +2441,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: see }, check
       return;
     }
 
+    await requireAdminPasskey(req, "agent-demote", agent.slug, "agent-admin");
     const updated = await agentRepository.update(req.params.slug, agent.orgId, { scope: "personal", promotedBy: null, promotedAt: null });
 
     await writeAuditLog({
@@ -2448,6 +2455,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: see }, check
     log.info(`[agents] ${req.params.slug} demoted from global by ${requesterId}`);
     res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] demote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }

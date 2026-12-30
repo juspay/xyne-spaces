@@ -69,6 +69,29 @@ export const PASSKEY_SETUP_FAILURES = {
   "vouch-wrong-person": "This Claw account is linked to a different Spaces person. Ask your admin.",
 } as const;
 
+/**
+ * An admin's change that needs their passkey (claw-auth lib/admin-passkey.ts): whose action it is,
+ * what is approved, and `words`, the same for the admin to read ("make asha@x.com an owner").
+ */
+export type AdminAction = { role: "org-admin" | "agent-admin"; action: string; target: string; words: string };
+
+/** Why an admin's change wasn't approved with their passkey, in words. */
+export const ADMIN_ACTION_FAILURES: Readonly<Record<string, string>> = {
+  ...PASSKEY_SETUP_FAILURES,
+  "admin-passkey-required": "This change needs your passkey. Reload the page and try again.",
+  "admin-passkey-invalid": "Your passkey didn't approve this change. Try again.",
+  "browser-session-required": "This change needs your passkey. Open Claw in your browser to make it.",
+  "not-an-org-admin": "Only an org admin can do this.",
+  "passkey-cancelled": "The passkey prompt was closed, so nothing was changed.",
+  "passkeys-unsupported": "This change needs your passkey, which can't be used here. Open this page in Chrome, Safari or Edge.",
+  "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
+  "no-passkey": "Add a passkey in Settings → Devices first.",
+  "challenge-unknown": "The approval ran out. Try again.",
+  "challenge-not-bound": "This changed since you opened it. Reload the page and review it again.",
+  "challenge-not-yours": "This changed since you opened it. Reload the page and review it again.",
+  "challenge-wrong-action": "This changed since you opened it. Reload the page and review it again.",
+};
+
 /** This browser's device as kept in IndexedDB. */
 const StoredDevice = z.object({ id: z.string(), privateKey: CryptoKeySchema, expiresAt: z.number() });
 type StoredDevice = z.infer<typeof StoredDevice>;
@@ -85,7 +108,7 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
 type BoundPurpose =
-  | "approve" | "admin" | "org-admin" | "org-address" | "agent-grant" | "llm-endpoint"
+  | "approve" | "admin" | "agent-admin" | "org-admin" | "org-address" | "agent-grant" | "llm-endpoint"
   | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection" | "share";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
@@ -498,6 +521,9 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
+    /** The same for an action of an agent admin of `org`, the user's org: the passkey signs `org` too. */
+    agentAdminPasskey: async (user: User, org: string, action: string, target: string) =>
+      passkeyHeader(await passkeyProof(api, user, vouch, "agent-admin", { action, target }, [org, action, target])),
     /**
      * That header's value for approving where one of the connectors of `org`, the user's org, goes
      * (`target`: connectorApprovalTarget). The passkey signs `org`, the action and `target`.

@@ -17,6 +17,7 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
 import { forgetOrgAdmins, getRequesterId, isOrgAdmin, isOrgOwner, orgAdmins } from "../middleware/agent-acl.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { prisma } from "../db.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 
@@ -242,7 +243,13 @@ router.post("/:id/members", guard({ who: ["user"], params: { id: org.ownOrg }, c
   if (current && current.leftAt === null) {
     throw conflict("Already a member. Change their role instead.");
   }
+  if (isDryRun(req)) {
+    ok(res, { allowed: true, userId: targetUser.id });
+    return;
+  }
+  // An admin was approved with a passkey when they were put on the list. `raw` is who the admin typed or picked.
   if (requestedRole === "ADMIN") await requireListAgrees(orgId, requesterId, targetUser.id, true);
+  else await requireAdminPasskey(req, "org-member-add", `${raw} ${requestedRole}`);
 
   const member = await prisma.orgMember.upsert({
     where: { userId_orgId: { userId: targetUser.id, orgId } },
@@ -310,7 +317,10 @@ router.patch("/:id/members/:userId", guard({ who: ["user"], params: { id: org.ow
     return;
   }
   // Becoming or stopping being an admin: the data plane's list first (OWNER <-> ADMIN is claw-auth's own).
-  if (isAdminRole(role) !== isAdminRole(existing.role)) await requireListAgrees(orgId, requesterId, targetUserId, isAdminRole(role));
+  const crossesList = isAdminRole(role) !== isAdminRole(existing.role);
+  if (crossesList) await requireListAgrees(orgId, requesterId, targetUserId, isAdminRole(role));
+  // The passkey that changed the list approved an admin, not an owner.
+  if (role !== existing.role && (!crossesList || role === "OWNER")) await requireAdminPasskey(req, "org-member-role", `${targetUserId} ${role}`);
 
   const member = await prisma.orgMember.update({
     where: { userId_orgId: { userId: targetUserId, orgId } },
@@ -347,6 +357,7 @@ router.put("/:id/members/:userId/agent-admin", guard({ who: ["user"], params: { 
   if (!target || target.leftAt !== null) {
     throw notFound("Member not found in this organization");
   }
+  await requireAdminPasskey(req, agentAdmin ? "agent-admin-add" : "agent-admin-remove", targetUserId);
   const member = await prisma.orgMember.update({
     where: { userId_orgId: { userId: targetUserId, orgId } },
     data: { agentAdmin },
@@ -399,6 +410,7 @@ router.delete("/:id/members/:userId", guard({ who: ["user"], params: { id: org.o
   }
   // An admin who leaves comes off the data plane's list first.
   if (isAdminRole(target.role)) await requireListAgrees(orgId, requesterId, targetUserId, false);
+  else await requireAdminPasskey(req, "org-member-remove", targetUserId);
 
   await prisma.orgMember.update({
     where: { userId_orgId: { userId: targetUserId, orgId } },

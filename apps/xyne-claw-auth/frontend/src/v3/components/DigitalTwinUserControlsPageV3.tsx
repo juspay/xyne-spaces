@@ -14,6 +14,7 @@ import {
   type AdminDigitalTwinBackfillWindow,
   type AdminDigitalTwinUser,
   type AdminDigitalTwinUsersPage,
+  ApiError,
 } from "../../lib/api";
 import { PageLayout } from "./ui/PageLayout";
 import { PageHeader } from "./ui/PageHeader";
@@ -101,7 +102,7 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
    *  changes, because "select all" would otherwise mean something different
    *  from what is on screen. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [bulk, setBulk] = useState<{ mode: "enable" | "disable"; ids: string[] } | null>(null);
+  const [bulk, setBulk] = useState<{ mode: "enable" | "disable"; users: AdminDigitalTwinUser[] } | null>(null);
   const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0, failed: 0 });
 
   useEffect(() => {
@@ -177,32 +178,39 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
    * one bad user cannot abort the batch — the summary reports what actually
    * landed rather than claiming the whole thing worked.
    *
+   * Each person is one change, so each asks for the admin's passkey.
+   *
    * Bulk enable never starts a backfill (null window). Backfilling is a heavy,
    * per-user decision and is still available on the individual row.
    */
   const runBulk = async () => {
     if (!bulk) return;
-    const { mode, ids } = bulk;
+    const { mode, users } = bulk;
     setSaving(true);
-    setBulkProgress({ done: 0, total: ids.length, failed: 0 });
+    setBulkProgress({ done: 0, total: users.length, failed: 0 });
     let failed = 0;
-    for (let i = 0; i < ids.length; i++) {
+    for (const [i, user] of users.entries()) {
       try {
-        if (mode === "enable") await adminEnableDigitalTwinForUser(userId, ids[i]!, null);
-        else await adminDisableDigitalTwinForUser(userId, ids[i]!);
-      } catch {
+        if (mode === "enable") await adminEnableDigitalTwinForUser(userId, user, null);
+        else await adminDisableDigitalTwinForUser(userId, user);
+      } catch (err) {
+        // Closing one passkey prompt ends the batch: the rest would each open another.
+        if (err instanceof ApiError && err.code === "passkey-cancelled") {
+          failed += users.length - i;
+          break;
+        }
         failed += 1;
       }
-      setBulkProgress({ done: i + 1, total: ids.length, failed });
+      setBulkProgress({ done: i + 1, total: users.length, failed });
     }
     setSaving(false);
     setBulk(null);
     setSelected(new Set());
-    const ok = ids.length - failed;
+    const ok = users.length - failed;
     showSnackbar({
       variant: failed ? (ok ? "warning" : "error") : "success",
       title: failed
-        ? `${ok} of ${ids.length} ${mode}d — ${failed} failed`
+        ? `${ok} of ${users.length} ${mode}d — ${failed} failed`
         : `${ok} user${ok === 1 ? "" : "s"} ${mode}d`,
       ...(failed ? { description: "Retry the failures; the rest are already applied." } : {}),
       duration: 7_000,
@@ -225,14 +233,14 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
     try {
       const window = presetWindow(backfillPreset, customFrom, customTo);
       if (lifecycleAction.kind === "enable") {
-        await adminEnableDigitalTwinForUser(userId, lifecycleAction.user.id, window);
+        await adminEnableDigitalTwinForUser(userId, lifecycleAction.user, window);
         showSnackbar({
           variant: "success",
           title: `${lifecycleAction.user.name}'s Digital Twin enabled${window ? " and backfill started" : ""}`,
         });
       } else {
         if (!window) throw new Error("Choose a backfill window");
-        await adminStartDigitalTwinBackfillForUser(userId, lifecycleAction.user.id, window);
+        await adminStartDigitalTwinBackfillForUser(userId, lifecycleAction.user, window);
         showSnackbar({ variant: "success", title: `Backfill started for ${lifecycleAction.user.name}` });
       }
       setLifecycleAction(null);
@@ -249,7 +257,7 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
     const target = disableTarget;
     setSaving(true);
     try {
-      await adminDisableDigitalTwinForUser(userId, target.id);
+      await adminDisableDigitalTwinForUser(userId, target);
       showSnackbar({ variant: "success", title: `${target.name}'s Digital Twin disabled` });
       setDisableTarget(null);
       await load(true);
@@ -364,7 +372,7 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
                     variant="secondary"
                     disabled={saving || selectedDisabled === 0}
                     onClick={() =>
-                      setBulk({ mode: "enable", ids: selectedRows.filter((r) => !r.enabled).map((r) => r.id) })
+                      setBulk({ mode: "enable", users: selectedRows.filter((r) => !r.enabled) })
                     }
                   >
                     Enable {selectedDisabled > 0 ? selectedDisabled : ""}
@@ -374,7 +382,7 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
                     variant="secondary"
                     disabled={saving || selectedEnabled === 0}
                     onClick={() =>
-                      setBulk({ mode: "disable", ids: selectedRows.filter((r) => r.enabled).map((r) => r.id) })
+                      setBulk({ mode: "disable", users: selectedRows.filter((r) => r.enabled) })
                     }
                   >
                     Disable {selectedEnabled > 0 ? selectedEnabled : ""}
@@ -585,7 +593,7 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
       <ConfirmDialog
         open
         onOpenChange={(o) => { if (!o && !saving) setBulk(null); }}
-        title={bulk.mode === "enable" ? `Enable Digital Twin for ${bulk.ids.length} users?` : `Disable Digital Twin for ${bulk.ids.length} users?`}
+        title={bulk.mode === "enable" ? `Enable Digital Twin for ${bulk.users.length} users?` : `Disable Digital Twin for ${bulk.users.length} users?`}
         description={
           bulk.mode === "enable"
             ? "Their Twins start learning from new activity. No history is backfilled — use the per-user control for that."

@@ -17,7 +17,7 @@ import {
   useRemoveClawOrganizationMember,
   useUpdateClawOrganizationMemberRole,
 } from '@/hooks/useClawOrganization';
-import { clawErrorText } from '@/services/claw/clawRequest';
+import { clawErrorText, isPasskeyCancelled } from '@/services/claw/clawRequest';
 import type { ClawUser } from '@/services/claw/clawAuthAgentTypes';
 import type { AddableOrgRole, OrgMemberRow, OrgRole } from '@/services/claw/clawOrgTypes';
 import { Pill } from '../library/shared/primitives/Pill';
@@ -117,7 +117,7 @@ const OrganizationV2 = (): ReactElement => {
     if (!canManage || member.role === role || busyUserId) return;
     setBusyUserId(member.userId);
     try {
-      await updateRole.mutateAsync({ targetUserId: member.userId, role });
+      await updateRole.mutateAsync({ member, role });
       toast.success(`${member.name || member.email} is now ${role.toLowerCase()}`);
     } catch (reason) {
       toast.error(clawErrorText(reason, 'Failed to change member role'));
@@ -130,11 +130,19 @@ const OrganizationV2 = (): ReactElement => {
     if (!canManage || targets.length === 0) return;
     setAdding(true);
     const failed: string[] = [];
-    for (const target of targets) {
+    let reason: unknown;
+    // Each person is one change, so each asks for the passkey; closing one prompt ends the rest.
+    for (const [i, target] of targets.entries()) {
       try {
-        await addMember.mutateAsync({ userIdOrEmail: target.id, role });
-      } catch {
-        failed.push(target.name || target.email);
+        await addMember.mutateAsync({
+          person: { id: target.id, name: target.name || target.email },
+          role,
+        });
+      } catch (err) {
+        reason = err;
+        const stopped = isPasskeyCancelled(err);
+        failed.push(...targets.slice(i, stopped ? undefined : i + 1).map(t => t.name || t.email));
+        if (stopped) break;
       }
     }
     setAdding(false);
@@ -146,14 +154,16 @@ const OrganizationV2 = (): ReactElement => {
       );
     }
     if (failed.length > 0) {
-      toast.error(`Couldn’t add ${failed.join(', ')}`);
+      toast.error(`Couldn’t add ${failed.join(', ')}`, {
+        description: clawErrorText(reason, 'Try again.'),
+      });
     }
   };
 
   const confirmRemove = async (): Promise<void> => {
     if (!removeTarget || !canManage) return;
     try {
-      await removeMember.mutateAsync(removeTarget.userId);
+      await removeMember.mutateAsync(removeTarget);
       toast.success(`${removeTarget.name || removeTarget.email} removed`);
       if (rows.length === 1 && offset > 0) setOffset(current => Math.max(0, current - PAGE_SIZE));
       setRemoveTarget(null);
