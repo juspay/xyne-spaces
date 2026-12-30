@@ -20,6 +20,7 @@ import { getStorageService } from '@/services/storage';
 import type { StorageService } from '@/services/storage';
 import { pulseService, type PulseActionItem } from '@/services/pulseService';
 import { vespaQueue } from '@/queues/vespaQueue';
+import { transcriptDiscardQueue } from '@/queues/transcriptDiscardQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { CacConfigService } from '@/services/cacConfigService';
 import { getCallTicketSuggestionsTotal } from '@/services/otel/suggestionMetrics';
@@ -43,6 +44,7 @@ import { callDocumentService } from '@/services/callDocumentService';
 import { callNotesCanvasService } from '@/services/callNotesCanvasService';
 import { callSubject } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
+import { isTranscriptDiscarded } from '@/utils/transcriptDiscard';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { RECORDING_TITLE_PROMPT } from '@/services/recordingSummaryTemplates';
 import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock';
@@ -639,6 +641,11 @@ export class TranscriptService {
     }
   }
 
+  /** A transcript the host discarded reads as absent, even while its files are still being deleted. */
+  private async transcriptDiscarded(callId: string): Promise<boolean> {
+    return isTranscriptDiscarded(await repositories.calls.findByExternalId(callId));
+  }
+
   /**
    * Retrieve transcript from dedicated transcript GCS bucket
    * Returns raw JSONL content or null if not found
@@ -656,6 +663,7 @@ export class TranscriptService {
    * can or tries to open it. The stats come from the object's metadata. Throws on a malformed object.
    */
   async loadSealedTranscript(callId: string): Promise<SealedTranscript | null> {
+    if (await this.transcriptDiscarded(callId)) return null;
     // A Meet bot attendee's call reads the meeting's transcript on the bot's call, under its key.
     const sourceId = await sealedTranscriptSourceId(callId);
     const path = this.sealedTranscriptPath(sourceId);
@@ -688,12 +696,14 @@ export class TranscriptService {
    * for the viewer's download; null when the agent wrote none.
    */
   async openSealedTranscriptObject(callId: string): Promise<AsyncIterable<Buffer> | null> {
+    if (await this.transcriptDiscarded(callId)) return null;
     const path = this.sealedTranscriptPath(await sealedTranscriptSourceId(callId));
     if (!(await this.transcriptStorage.fileExists(path))) return null;
     return (await this.transcriptStorage.createReadStream(path)) as unknown as AsyncIterable<Buffer>;
   }
 
   async transcriptIsSealed(callId: string): Promise<boolean> {
+    if (await this.transcriptDiscarded(callId)) return false;
     return this.transcriptStorage.fileExists(this.sealedTranscriptPath(await sealedTranscriptSourceId(callId)));
   }
 
@@ -710,6 +720,7 @@ export class TranscriptService {
   }
 
   async retrieveTranscript(callId: string): Promise<string | null> {
+    if (await this.transcriptDiscarded(callId)) return null;
     if (await this.readableTranscriptRefused(callId)) return null;
     const storagePath = `transcriptions/${callId}.jsonl`;
     try {
@@ -927,6 +938,7 @@ export class TranscriptService {
    */
   async getTranscriptContent(callId: string): Promise<string | null> {
     try {
+      if (await this.transcriptDiscarded(callId)) return null;
       const formattedPath = `attachments/${callId}_formatted.txt`;
       const formattedExists = await this.transcriptStorage.fileExists(formattedPath);
 
@@ -970,6 +982,7 @@ export class TranscriptService {
 
   async transcriptExists(callId: string): Promise<boolean> {
     try {
+      if (await this.transcriptDiscarded(callId)) return false;
       const [formatted, raw, sealed] = await Promise.all([
         this.transcriptStorage.fileExists(`attachments/${callId}_formatted.txt`),
         this.transcriptStorage.fileExists(`transcriptions/${callId}.jsonl`),
@@ -984,6 +997,7 @@ export class TranscriptService {
 
   async identifiedTranscriptExists(callId: string): Promise<boolean> {
     try {
+      if (await this.transcriptDiscarded(callId)) return false;
       const [formatted, raw] = await Promise.all([
         this.transcriptStorage.fileExists(`attachments/${callId}_identified_formatted.txt`),
         this.transcriptStorage.fileExists(`transcriptions/${callId}_identified.jsonl`),
@@ -1004,6 +1018,7 @@ export class TranscriptService {
   async getIdentifiedTranscriptContent(callId: string): Promise<string | null> {
     if (await this.readableTranscriptRefused(callId)) return null;
     try {
+      if (await this.transcriptDiscarded(callId)) return null;
       // Try pre-formatted file first (faster, no re-parsing)
       const formattedPath = `attachments/${callId}_identified_formatted.txt`;
       const formattedExists = await this.transcriptStorage.fileExists(formattedPath);
@@ -1035,6 +1050,7 @@ export class TranscriptService {
    */
   async downloadFormattedTranscript(callId: string, storagePath: string): Promise<Buffer | null> {
     try {
+      if (await this.transcriptDiscarded(callId)) return null;
       logger.info(
         `[${callId}] formatted_transcript_download_started | path=${storagePath}, bucket=${config.gcs.transcriptionBucketName}`
       );
@@ -1926,9 +1942,15 @@ export class TranscriptService {
    */
   async reconcileTranscriptFromGcs(callId: string): Promise<void> {
     try {
+      const call = await repositories.calls.findByExternalId(callId);
+      if (call && isTranscriptDiscarded(call)) {
+        await this.discardTranscript(call);
+        return;
+      }
+
       // An admin-unlinked transcript has no attachment left, so the entryCount dedup
       // below would read it as never processed and re-link it from GCS.
-      if (isTranscriptUnlinked(await repositories.calls.findByExternalId(callId))) {
+      if (isTranscriptUnlinked(call)) {
         logger.info(`[${callId}] transcript_reconcile_skipped`, { reason: 'transcript_unlinked' });
         return;
       }
@@ -2011,33 +2033,51 @@ export class TranscriptService {
     }
   }
 
+  /** Deletes a discarded transcript now, and leaves it to the queue's retries if that fails. */
+  private async discardTranscript(call: DbCall): Promise<void> {
+    const callId = call.externalId;
+    try {
+      await this.deleteTranscriptArtifacts(callId);
+    } catch (error) {
+      logger.warn(`[${callId}] transcript_discard_delete_failed`, { error });
+      await transcriptDiscardQueue.enqueue({ callId, workspaceId: call.workspaceId });
+    }
+  }
+
   /**
-   * Delete every GCS object that holds this call's transcript. Used when the host
+   * Delete every stored object that holds this call's transcript. Used when the host
    * chooses to discard the transcript at end-of-call (fully private / incognito).
-   * Best-effort and idempotent — a missing file is treated as already-deleted.
+   * Idempotent. Throws when a file is left, or when that cannot be checked, so the caller retries.
    */
   async deleteTranscriptArtifacts(callId: string): Promise<void> {
-    const paths = [
+    for (const path of await this.listTranscriptArtifacts(callId)) {
+      try {
+        await this.transcriptStorage.deleteFile(path);
+        logger.info(`[${callId}] transcript_artifact_deleted`, { path });
+      } catch (error) {
+        logger.warn(`[${callId}] transcript_artifact_delete_failed`, { path, error });
+      }
+    }
+    const left = await this.listTranscriptArtifacts(callId);
+    if (left.length > 0) throw new Error(`${left.length} transcript file(s) not deleted for call ${callId}`);
+  }
+
+  /** Listed, not checked with fileExists: that answers false when storage is unreachable. */
+  private async listTranscriptArtifacts(callId: string): Promise<string[]> {
+    const paths = new Set([
       `transcriptions/${callId}.jsonl`,
       `transcriptions/${callId}_identified.jsonl`,
       this.sealedTranscriptPath(callId),
       `transcriptions/${callId}_identified.sealed`,
       `attachments/${callId}_formatted.txt`,
       `attachments/${callId}_identified_formatted.txt`,
+    ]);
+    const translatedPrefix = `attachments/${callId}_translated_`;
+    const files = [
+      ...(await this.transcriptStorage.listFiles(`transcriptions/${callId}`)),
+      ...(await this.transcriptStorage.listFiles(`attachments/${callId}_`)),
     ];
-    for (const path of paths) {
-      try {
-        const exists = await this.transcriptStorage.fileExists(path);
-        if (exists) {
-          await this.transcriptStorage.deleteFile(path);
-          logger.info(`[${callId}] transcript_artifact_deleted`, { path });
-        }
-      } catch (error) {
-        logger.warn(`[${callId}] transcript_artifact_delete_failed`, { path, error });
-      }
-    }
-
-    await this.purgeTranslatedTranscriptCache(callId);
+    return files.map((file) => file.name).filter((name) => paths.has(name) || name.startsWith(translatedPrefix));
   }
 
   /**
@@ -2287,13 +2327,9 @@ export class TranscriptService {
       // off), delete whatever was captured and skip all artifacts/indexing. This gate sits
       // in the single processing chokepoint, so it covers the agent webhook, the legacy
       // webhook, and the +30s room_finished reconcile alike.
-      const dispositionMeta =
-        call.metadata && typeof call.metadata === 'object' && !Array.isArray(call.metadata)
-          ? (call.metadata as Record<string, unknown>).transcriptDisposition
-          : undefined;
-      if (dispositionMeta === 'discard') {
+      if (isTranscriptDiscarded(call)) {
         logger.info(`[${callId}] transcript_discarded_by_host`, { message_id: messageId });
-        await this.deleteTranscriptArtifacts(callId);
+        await this.discardTranscript(call);
         return;
       }
 

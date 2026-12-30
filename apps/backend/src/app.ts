@@ -60,6 +60,7 @@ import { scheduledMessageQueue } from '@/queues/scheduledMessageQueue';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
+import { transcriptDiscardQueue } from '@/queues/transcriptDiscardQueue';
 import { autoDraftQueue } from '@/queues/autoDraftQueue';
 import { initStorage } from '@/services/storage';
 
@@ -215,6 +216,7 @@ export class App {
           // The agent's transcript-ready work (summary): the webhook only enqueues.
           logger.info('Starting transcript-ready consumer...');
           transcriptReadyQueue.startConsumer();
+          transcriptDiscardQueue.startConsumer();
         })(),
         (async () => {
           logger.info('Initializing scheduled message queue...');
@@ -277,6 +279,7 @@ export class App {
       // queued; the webhook only enqueues.
       logger.info('Starting transcript-ready consumer...');
       transcriptReadyQueue.startConsumer();
+      transcriptDiscardQueue.startConsumer();
 
       logger.info('Initializing scheduled message queue...');
       await scheduledMessageQueue.initialize();
@@ -605,6 +608,7 @@ export class App {
       await callTranscriptionQueue.close();
 
       await transcriptReadyQueue.close();
+      await transcriptDiscardQueue.close();
 
       // Close radar execution producer queue (initialized above when enabled)
       // Disabled (LLM)

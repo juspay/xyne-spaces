@@ -18,6 +18,7 @@ const attachmentFields = {
   entityType: true,
   entityId: true,
   conversationId: true,
+  metadata: true,
   originalFilename: true,
   mimetype: true,
   size: true,
@@ -30,7 +31,7 @@ const THREAD_MESSAGE_CAP = 1000;
 
 type AttachmentRow = DbMessageAttachment<{ select: typeof attachmentFields }>;
 
-const answerAttachment = ({ workspaceId: _workspaceId, createdBy: _createdBy, createdAt, ...rest }: AttachmentRow) =>
+const answerAttachment = ({ workspaceId: _workspaceId, createdBy: _createdBy, metadata: _metadata, createdAt, ...rest }: AttachmentRow) =>
   ({ ...rest, createdAt: createdAt.toISOString() });
 
 /** GET /attachments/claw: one page of the attachments matching any of the selectors. */
@@ -86,7 +87,7 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
   const allowed = await readEach(owners, async ({ entityType, entityId, _min }) => {
     // Conversation membership is checked separately in the page filter.
     const access = await assertAttachmentAccess({
-      id: _min.id!, createdBy: _min.createdBy!, workspaceId, entityType, entityId, conversationId: null,
+      id: _min.id!, createdBy: _min.createdBy!, workspaceId, entityType, entityId, conversationId: null, metadata: null,
     }, userId, workspaceId);
     return access.ok ? { entityType, entityId } : null;
   });
