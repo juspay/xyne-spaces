@@ -38,6 +38,12 @@ describe("queued run (executeRunFromPayload)", () => {
     expect(bankArg()).toEqual([bankIdForAgentOrg("helper", "org-1")]);
   });
 
+  it("passes the run's org right after the bank", async () => {
+    await executeRunFromPayload({ ...base, orgId: "org-1" });
+    const args = processTask.mock.calls[0] as unknown[];
+    expect(args[args.indexOf(bankIdForAgentOrg("helper", "org-1")) + 1]).toBe("org-1");
+  });
+
   it("names the bank itself, whatever bank the payload names", async () => {
     const payload = { ...base, orgId: "org-1", memoryBankId: "xyne-another-bank" };
     await executeRunFromPayload(payload);

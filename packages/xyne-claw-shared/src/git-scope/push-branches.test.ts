@@ -165,6 +165,7 @@ describe("gitScopePushEntriesForProfile", () => {
     expect(() => gitScopeReposForProfile({ repoUrl: url, defaultBranch: "Release", pushBranches: { [APP]: ["release"] } })).toThrow(/may not cover the repository's default branch/);
     const many = Array.from({ length: 33 }, (_, i) => `b${i}`);
     expect(() => gitScopeReposForProfile({ repoUrl: url, pushBranches: { [APP]: many } })).toThrow(/at most 32 branches/);
+    expect(() => gitScopeReposForProfile({ repoUrl: url, pushBranches: { [APP]: ["dev"] } })).toThrow(/needs the repository's defaultBranch/);
     const aux = { repoUrl: url, defaultBranch: "release", auxRepos: [{ url, defaultBranch: "dev" }] };
     expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["dev"] } })).toThrow(/may not cover/);
     expect(() => gitScopeReposForProfile({ ...aux, pushBranches: { [APP]: ["release"] } })).toThrow(/may not cover/);
