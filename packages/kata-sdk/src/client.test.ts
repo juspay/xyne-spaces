@@ -84,8 +84,8 @@ it("hands its signer to the sessions it creates", async () => {
   const signCall = vi.fn(() => ({ "X-Sandbox-Token": "t" }));
   const client = new KataClient({ routerUrl: "http://router.test", minCreateSpacingMs: 0, k8sClient, signCall });
   const session = await client.createSession({ namespace: "ns-1" });
-  expect(session.sandboxHeaders("GET", "http://router.test/")["X-Sandbox-Token"]).toBe("t");
-  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888, method: "GET", path: "/" }, 60);
+  expect(session.sandboxHeaders("GET", "http://router.test/", undefined)["X-Sandbox-Token"]).toBe("t");
+  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888, method: "GET", path: "/", query: "", body: "" }, 60);
   await session.destroy();
 });
 

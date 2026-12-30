@@ -4,8 +4,8 @@
 #
 # Every call carries X-Sandbox-Token: a JWT the claw runtime signs for one request to
 # one port of one sandbox (apps/xyne-claw/src/service-assertion.ts, signSandboxCall).
-# It goes on to the sandbox, whose workspace server can check it too
-# (agent-workspace/src/callers.ts). CLAW_RUNTIME_PUBLIC_KEYS holds the runtime's public
+# It goes on to the sandbox, whose workspace server can check it too, and takes it once and
+# with the body it was signed for (agent-workspace/src/callers.ts). CLAW_RUNTIME_PUBLIC_KEYS holds the runtime's public
 # keys and SANDBOX_NAMESPACES the namespaces of the sandboxes; without them the router
 # doesn't start.
 #
@@ -15,7 +15,9 @@
 #
 # UVICORN_SSL_CERTFILE and UVICORN_SSL_KEYFILE, which uvicorn reads, make it serve HTTPS.
 
+import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -99,7 +101,7 @@ def _unauthorized(sandbox_id: str, reason: str) -> Refused:
     return Refused(401, "Unauthorized")
 
 
-def _check_token(request: Request, sandbox_id: str, namespace: str, port: int) -> None:
+def _check_token(request: Request, sandbox_id: str, namespace: str, port: int) -> dict:
     token = request.headers.get(TOKEN_HEADER, "")
     try:
         header = jwt.get_unverified_header(token)
@@ -127,10 +129,11 @@ def _check_token(request: Request, sandbox_id: str, namespace: str, port: int) -
         raise _unauthorized(sandbox_id, "signed for another request")
     if claims["exp"] - claims["iat"] > MAX_CALL_SECONDS:
         raise _unauthorized(sandbox_id, "signed for too long")
+    return claims
 
 
 def _target(request: Request) -> tuple:
-    """The sandbox, namespace and port a call may go to, or Refused."""
+    """The sandbox, namespace and port a call may go to, and its token's claims, or Refused."""
     headers = request.headers
     sandbox_id = headers.get("X-Sandbox-ID")
     if not sandbox_id:
@@ -144,10 +147,10 @@ def _target(request: Request) -> tuple:
         port = int(headers.get("X-Sandbox-Port", DEFAULT_SANDBOX_PORT))
     except ValueError:
         raise Refused(400, "Invalid port format.")
-    _check_token(request, sandbox_id, namespace, port)
+    claims = _check_token(request, sandbox_id, namespace, port)
     if port not in ALLOWED_PORTS or namespace not in ALLOWED_NAMESPACES:
         raise Refused(403, "Port or namespace not allowed.")
-    return sandbox_id, namespace, port
+    return sandbox_id, namespace, port, claims
 
 
 class _OpenCall:
@@ -217,7 +220,7 @@ async def health_check():
 async def _sealed_call(request: Request) -> Call:
     """The sealed call for the sandbox the request names, opened."""
     try:
-        sandbox_id, namespace, port = _target(request)
+        sandbox_id, namespace, port, claims = _target(request)
     except Refused as e:
         raise HTTPException(status_code=e.status, detail=e.detail)
     if port != DEFAULT_SANDBOX_PORT:
@@ -227,6 +230,10 @@ async def _sealed_call(request: Request) -> Call:
         body += chunk
         if len(body) > MAX_SEALED_CALL_BYTES:
             raise HTTPException(status_code=413, detail="Call too large.")
+    # The sandbox gets another body than this one, so it is checked here. A runtime from before it signed the body leaves it out.
+    if "bh" in claims and claims["bh"] != base64.urlsafe_b64encode(hashlib.sha256(body).digest()).rstrip(b"=").decode():
+        print(f"Refused a sealed call for sandbox {sandbox_id!r}: signed for another body")
+        raise HTTPException(status_code=401, detail="Unauthorized")
     try:
         call = json.loads(body)["call"]
         if not isinstance(call, str):
@@ -295,7 +302,7 @@ async def _body(request: Request):
 @app.api_route("/{full_path:path}", methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
 async def proxy_request(request: Request, full_path: str):
     try:
-        sandbox_id, namespace, port = _target(request)
+        sandbox_id, namespace, port, _ = _target(request)
     except Refused as e:
         raise HTTPException(status_code=e.status, detail=e.detail)
 

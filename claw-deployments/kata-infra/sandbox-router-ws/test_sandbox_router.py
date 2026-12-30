@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import hashlib
 import json
 import os
 import struct
@@ -295,6 +296,17 @@ def test_a_sealed_call_runs_once_and_its_result_is_sealed(monkeypatch):
     assert "x-sandbox-token" in seen[0].headers
     assert http.post("/sealed/tool", headers=headers(), json={"call": call}).status_code == 403
     assert len(seen) == 1
+
+
+def test_a_sealed_call_comes_as_the_runtime_signed_it(monkeypatch):
+    reached = workspace(monkeypatch, unread(200, b"{}"))
+    body = json.dumps({"call": sealed_call()}).encode()
+    bh = sealed_calls._b64(hashlib.sha256(body).digest())
+    other = json.dumps({"call": sealed_call()}).encode()
+    assert http.post("/sealed/tool", headers=headers(bh=bh), content=other).status_code == 401
+    assert http.post("/sealed/tool", headers=headers(bh=bh), content=body).status_code == 200
+    assert len(reached) == 1
+
 
 
 @pytest.mark.parametrize("call", [

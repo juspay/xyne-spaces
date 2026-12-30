@@ -32,7 +32,7 @@ const sandbox = (services: unknown) => {
   mocks.session = {
     id: "box-1",
     routerUrl: "https://router:8443",
-    sandboxHeaders: (method: string, url: string, port: number) => ({ "X-Request": `${method} ${url}`, "X-Sandbox-Port": String(port), "X-Sandbox-Token": `t${++calls}` }),
+    sandboxHeaders: (method: string, url: string, body: unknown, port: number) => ({ "X-Request": `${method} ${url}`, "X-Signed-Body": String(body ?? ""), "X-Sandbox-Port": String(port), "X-Sandbox-Token": `t${++calls}` }),
     requestJson: async (path: string, _init: RequestInit, maxBytes: number) => {
       expect([path, maxBytes]).toEqual(["/services", 1024 * 1024]);
       return services;

@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { browserServer, fromDataPlane, fromRuntime } from "./callers.js";
+import { browserServer, fromDataPlane, fromRuntime, MAX_BODY_BYTES } from "./callers.js";
 import { bytesOf, DEFAULT_COMMAND_MS, jobs, MAX_STREAMED_BYTES, openFile, runCommand, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
 
 /** This server's, the browser tools' and the Playwright MCP server's behind it; a test gives its own. */
@@ -27,15 +27,21 @@ interface FileEntryResponse {
 
 const app = express();
 
-// Before a body is read.
+// Who calls, before a body is read; then whether it is the body they signed.
 app.use((request, response, next) => {
-  if (fromRuntime(request, PORT)) next();
-  else jsonError(response, 401, "Unauthorized");
+  const signed = fromRuntime(request, PORT);
+  if (!signed) {
+    jsonError(response, 401, "Unauthorized");
+    return;
+  }
+  // Stays undefined for no body. Any other is read as JSON, whatever type it says it is, so none goes unchecked.
+  let asSigned: boolean | undefined;
+  express.json({ limit: MAX_BODY_BYTES, type: () => true, verify: (_request, _response, body) => { asSigned = signed(body); } })(request, response, (error?: unknown) => {
+    if (error) next(error);
+    else if (asSigned ?? signed(Buffer.alloc(0))) next();
+    else jsonError(response, 401, "Unauthorized");
+  });
 });
-
-// /write receives whole files as base64 JSON (video-explainer ships per-scene
-// mp3 narration and inlined-library HTML); express's default 100kb 413s them.
-app.use(express.json({ limit: "50mb" }));
 
 function jsonError(response: Response, status: number, message: string): void {
   response.status(status).json({ message });

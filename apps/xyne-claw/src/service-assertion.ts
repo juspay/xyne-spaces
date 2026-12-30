@@ -15,7 +15,7 @@
  * function (serviceAuthHeaders), never the key.
  */
 
-import { createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify, type KeyObject } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import type { SandboxCallSigner } from "xyne-claw-shared";
 import { ownershipClient } from "./run-ownership.js";
@@ -84,13 +84,15 @@ export function signServiceAssertion(aud: Audience, method: string, path: string
 
 /**
  * Lets the sandbox router (claw-deployments/kata-infra/sandbox-router-ws) pass one call to one port of
- * one sandbox. The router checks it when the call starts and sends it on: the sandbox can check it too.
+ * one sandbox. The router checks it when the call starts and sends it on: the sandbox can check it too,
+ * and takes it once (`jti`), with this query (`htq`) and this body (`bh`, base64url of its SHA-256).
  */
-export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port, method, path }, lifetimeSeconds) => {
+export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port, method, path, query, body }, lifetimeSeconds) => {
   const now = Math.floor(Date.now() / 1000);
   return {
     "X-Sandbox-Token": signJwt("xyne-sandbox+jwt", {
       iss: SELF, aud: "xyne-sandbox-router", iat: now, exp: now + lifetimeSeconds, sbx: sandboxId, ns: namespace, port, htm: method, htu: path,
+      ...(query ? { htq: query } : {}), bh: createHash("sha256").update(body).digest("base64url"), jti: randomUUID(),
     }),
   };
 };

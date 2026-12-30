@@ -39,7 +39,7 @@ it("signs each call for its own sandbox and port", async () => {
   await s.request("/a", { method: "GET" });
   await s.request("/b", { method: "GET", headers: { "X-Sandbox-Token": "mine", "X-Other": "kept" } });
 
-  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888, method: "GET", path: "/a" }, 60);
+  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8888, method: "GET", path: "/a", query: "", body: "" }, 60);
   const sent = fetched.mock.calls.map(([, init]) => new Headers(init.headers));
   expect(sent.map((h) => h.get("X-Sandbox-Token"))).toEqual(["t1", "t2"]);
   expect(sent[1]!.get("X-Sandbox-ID")).toBe("box-1");
@@ -48,10 +48,20 @@ it("signs each call for its own sandbox and port", async () => {
 
 it("gives headers for a call to another port", () => {
   const signCall = vi.fn(() => ({ "X-Sandbox-Token": "t" }));
-  expect(session(signCall).sandboxHeaders("post", "http://router/mcp?a=1", 8931)).toEqual({
+  expect(session(signCall).sandboxHeaders("post", "http://router/mcp?a=1", "{}", 8931)).toEqual({
     "X-Sandbox-ID": "box-1", "X-Sandbox-Namespace": "ns-1", "X-Sandbox-Port": "8931", "X-Sandbox-Token": "t",
   });
-  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8931, method: "POST", path: "/mcp" }, 60);
+  expect(signCall).toHaveBeenCalledWith({ sandboxId: "box-1", namespace: "ns-1", port: 8931, method: "POST", path: "/mcp", query: "a=1", body: "{}" }, 60);
+});
+
+it("signs a call with the body it sends", async () => {
+  const fetched = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+  vi.stubGlobal("fetch", fetched);
+  const signCall = vi.fn<SandboxCallSigner>(() => ({}));
+  await session(signCall).requestJson("/execute", { method: "POST", body: '{"command":"true"}' });
+  expect(signCall.mock.calls[0]![0].body).toBe(fetched.mock.calls[0]![1].body);
+  await expect(session(signCall).request("/x", { method: "POST", body: new Uint8Array(1) })).rejects.toThrow("as text");
+  expect(fetched).toHaveBeenCalledTimes(1);
 });
 
 it("doesn't follow a redirect", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { generateKeyPairSync, randomUUID, sign, type KeyObject } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign, type KeyObject } from "node:crypto";
 import { mkdtempSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import { createServer as createSocket, type AddressInfo } from "node:net";
@@ -100,6 +100,36 @@ test("any other call is refused", async () => {
   for (const [what, signed] of Object.entries(others)) assert.deepEqual(await post("/execute", { command: "true" }, signed), { status: 401, body: { message: "Unauthorized" } }, what);
 });
 
+test("a call counts once, for the body and query it was signed with", async () => {
+  const bh = (body: string) => createHash("sha256").update(body).digest("base64url");
+  const one = (body: string, claims: Record<string, unknown> = {}) => token({ jti: randomUUID(), htm: "POST", htu: "/execute", bh: bh(body), ...claims });
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "ran-")), "ran");
+  const command = JSON.stringify({ command: `echo x >> ${file}; wc -l < ${file}` });
+  const send = async (signed: string, body = command, route = "/execute", headers: Record<string, string> = { "content-type": "application/json" }) =>
+    (await fetch(`http://127.0.0.1:${port}${route}`, { method: "POST", headers: { ...headers, "x-sandbox-token": signed }, body })).status;
+
+  const signed = one(command);
+  assert.deepEqual((await Promise.all([send(signed), send(signed), send(signed)])).sort(), [200, 401, 401], "at the same time");
+  assert.equal(await send(signed), 401, "again");
+  const refused = {
+    "another body": await send(one("{}")),
+    "another body, not as JSON": await send(one(""), command, "/execute", { "content-type": "text/plain" }),
+    "no body": await send(one(command), ""),
+    "a query it wasn't signed with": await send(one(command), command, "/execute?a=1"),
+    "another query": await send(one(command, { htq: "a=2" }), command, "/execute?a=1"),
+    "no id": await send(one(command, { jti: undefined })),
+    "no hash": await send(one(command, { bh: undefined })),
+  };
+  for (const [what, status] of Object.entries(refused)) assert.equal(status, 401, what);
+  assert.deepEqual((await post("/execute", { command: `wc -l < ${file}` })).body.stdout.trim(), "1", "none of them ran");
+  assert.equal(await send(one(command, { htq: "a=1" }), command, "/execute?a=1"), 200);
+  const get = () => fetch(`http://127.0.0.1:${port}/services`, { headers: { "x-sandbox-token": token({ jti: randomUUID(), htm: "GET", htu: "/services", bh: bh("") }) } });
+  assert.equal((await get()).status, 200);
+  // the runtime signed what the router got, not what the router sends
+  const work = { tool: "run", args: { command: "true" }, call: call() };
+  assert.equal((await post("/tool", work, token({ jti: randomUUID(), htm: "POST", htu: "/sealed/tool", bh: bh("{}") }))).status, 200);
+});
+
 test("a sealed call also needs the data plane's signature, and runs once", async () => {
   const work = { tool: "run", args: { command: "echo hi" } };
   const signed = () => token({ htm: "POST", htu: "/sealed/tool" });
@@ -133,6 +163,10 @@ test("a browser tool's call goes on to the Playwright MCP server", async () => {
   assert.deepEqual([url, body, headers.host, headers["x-sandbox-token"]], ["/mcp", "{}", `127.0.0.1:${(playwright.address() as AddressInfo).port}`, undefined]);
   assert.equal((await send(token())).status, 401);
   assert.equal(reached.length, 1);
+  const named = (body: string) => token({ port: browser, htm: "POST", htu: "/mcp", jti: randomUUID(), bh: createHash("sha256").update(body).digest("base64url") });
+  const once = named("{}");
+  const statuses = [await send(once), await send(once), await send(named("[]"))].map((a) => a.status);
+  assert.deepEqual([statuses, reached.length, reached[1]!.body], [[202, 401, 401], 2, "{}"]);
   const { playwrightMcp } = (await (await fetch(`http://127.0.0.1:${port}/services`, { headers: { "x-sandbox-token": token() } })).json()) as { playwrightMcp: { port: number } };
   assert.equal(playwrightMcp.port, browser);
 });

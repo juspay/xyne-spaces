@@ -142,13 +142,16 @@ export class Session {
     await this.destroy();
   }
 
-  /** Headers for one call to this sandbox's `port` through the router, to `url` on the router. */
-  sandboxHeaders(method: string, url: string, port = SANDBOX_PORT): Record<string, string> {
+  /** Headers for one call with `body` to this sandbox's `port` through the router, to `url` on the router. A call sent again needs new ones. */
+  sandboxHeaders(method: string, url: string, body: RequestInit["body"], port = SANDBOX_PORT): Record<string, string> {
+    // The signature covers it, so it has to be known now.
+    if (body != null && typeof body !== "string") throw new Error("A call to a sandbox takes its body as text.");
+    const { pathname, search } = new URL(url);
     return {
       "X-Sandbox-ID": this.id,
       "X-Sandbox-Namespace": this.namespace,
       "X-Sandbox-Port": String(port),
-      ...this.signCall({ sandboxId: this.id, namespace: this.namespace, port, method: method.toUpperCase(), path: new URL(url).pathname }, CALL_LIFETIME_SECONDS),
+      ...this.signCall({ sandboxId: this.id, namespace: this.namespace, port, method: method.toUpperCase(), path: pathname, query: search.slice(1), body: body ?? "" }, CALL_LIFETIME_SECONDS),
     };
   }
 
@@ -187,7 +190,7 @@ export class Session {
   private async send(pathname: string, init: RequestInit, maxBytes: number, ended?: () => void): Promise<Response> {
     const url = `${this.routerUrl}${pathname}`;
     const headers = new Headers(init.headers);
-    for (const [name, value] of Object.entries(this.sandboxHeaders(init.method ?? "GET", url))) headers.set(name, value);
+    for (const [name, value] of Object.entries(this.sandboxHeaders(init.method ?? "GET", url, init.body))) headers.set(name, value);
 
     const response = await fetch(url, {
       ...init,
