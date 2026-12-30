@@ -17,6 +17,7 @@ import {
   listCopilotModelsForUser,
   listCodexModelsForUser,
   approveChatAction,
+  declineChatAction,
   cancelChatRun,
   type ChatMsg,
   type ConversationSummary,
@@ -346,14 +347,14 @@ export function AgentChat({ userId }: Props) {
   }, [slug, userId, convId]);
 
   const handleDeclineAction = useCallback((msgId: string, pa: PendingAction) => {
-    // No server call for decline — the signed action just gets dropped locally.
+    if (slug) void declineChatAction(slug, userId, pa, convId ?? undefined).catch((err: unknown) => console.warn("[chat] decline not saved", err));
     setPendingActionsByMsgId((prev) => {
       const next = new Map(prev);
       const rest = (next.get(msgId) ?? []).filter((p) => p.signature !== pa.signature);
       if (rest.length === 0) next.delete(msgId); else next.set(msgId, rest);
       return next;
     });
-  }, []);
+  }, [slug, userId, convId]);
 
   const handleDebuggerResizeStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();

@@ -115,7 +115,6 @@ function flagUserTokenRun(conversationId: string | undefined, agentSlug: string 
 
 const AGENT_CALL_CONSUMED_TTL_SEC = 24 * 60 * 60;
 const GOAL_ACTION_TTL_SEC = 24 * 60 * 60;
-const LEGACY_WRITE_CARD_TTL_SEC = 24 * 60 * 60;
 const PLAN_ACTION_CONSUMED_TTL_SEC = 24 * 60 * 60;
 const SEALED_CARD_CLAIM_TTL_SEC = 30 * 24 * 60 * 60;
 
@@ -149,25 +148,18 @@ async function consumeGoalAction(actionNonce: string): Promise<boolean> {
   return result === "OK";
 }
 
-const legacyWriteCardKey = (messageId: string, actionId: string): string => `flow-action:legacy-write:${messageId}:${actionId}`;
-
-async function consumeLegacyWriteCard(messageId: string, actionId: string): Promise<boolean> {
-  if (!messageId || !actionId) return false;
-  const result = await redisService.getConnection().set(legacyWriteCardKey(messageId, actionId), "1", "EX", LEGACY_WRITE_CARD_TTL_SEC, "NX");
-  return result === "OK";
-}
-
 /** One approval of a write card at a time, and none after it ran: a second click must not send it
  *  again. Released when the write failed, so Retry works. */
 const WRITE_CARD_CLAIM_TTL_SEC = WRITE_ACTION_TTL_SEC;
 const writeCardKey = writeClaimKey;
+const WRITE_CARD_ACTIONS = new Set(["approve-write", "approve-continue", "decline-write", "retry-write", "retry-continue"]);
 
 async function claimWriteCard(card: string): Promise<boolean> {
   return (await redisService.getConnection().set(writeCardKey(card), "1", "EX", WRITE_CARD_CLAIM_TTL_SEC, "NX")) === "OK";
 }
 
-async function releaseWriteCard(...keys: string[]): Promise<void> {
-  await redisService.getConnection().del(...keys).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
+async function releaseWriteCard(card: string): Promise<void> {
+  await redisService.getConnection().del(writeCardKey(card)).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
 }
 
 /** A proposed plan card is single-use. This closes the replay window between
@@ -975,25 +967,31 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
+      if (!cardId) {
+        res.json(flowActionError("INTEGRITY_FAILED") satisfies AppActionResponse);
+        return;
+      }
+      if (!WRITE_CARD_ACTIONS.has(actionId)) {
+        res.status(400).json({ type: "error", message: "Unknown card action" } satisfies AppActionResponse);
+        return;
+      }
+
       const params = JSON.parse(paramsStr) as Record<string, unknown>;
 
       // Verify the complete card identity before any approve/decline side
       // effect. Empty strings give absent routing fields one canonical form.
       const { verifyActionSignatureAny, writeActionPayload } = await import("./mcp.js");
-      const legacyActionPayload = writeActionPayload({ serverType, tool, params, userId: writeUserId, subagentId, queuedBy });
       const actionPayload = {
-        ...legacyActionPayload,
+        ...writeActionPayload({ serverType, tool, params, userId: writeUserId, subagentId, queuedBy }),
         ...writeCardBinding(data),
       };
       const automationActionPayload = { ...actionPayload, automation: true };
       const isAutomationCard = verifyActionSignatureAny([automationActionPayload], signature);
-      const signatureOk = isAutomationCard || verifyActionSignatureAny([actionPayload, legacyActionPayload], signature);
-      if (!signatureOk) {
+      if (!isAutomationCard && !verifyActionSignatureAny([actionPayload], signature)) {
         log.error("[flow-action] HMAC verification failed");
         res.json(flowActionError("INTEGRITY_FAILED") satisfies AppActionResponse);
         return;
       }
-      const legacyWriteCard = !verifyActionSignatureAny([actionPayload, automationActionPayload], signature);
 
       // Claw-owned lookups need the canonical form of the baked card id.
       const writeClawUserId = await resolveCardUserId(writeUserId);
@@ -1006,7 +1004,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       }
       if (agentCard) {
         const caller = await prisma.user.findUnique({ where: { id: callerUserId }, select: { orgId: true, name: true, email: true } });
-        const denied = legacyWriteCard || !cardId || !caller
+        const denied = !caller
           ? ONLY_THE_CHANNEL
           : await agentCardDenial({ orgId: writeUser.orgId, config: (writeUser as { config?: unknown }).config }, caller.orgId, cardConversationId);
         if (denied || !caller) {
@@ -1033,13 +1031,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         res.status(409).json({ type: "error", message: WRITE_ACTION_EXPIRED } satisfies AppActionResponse);
         return;
       }
-      if (legacyWriteCard && !(await consumeLegacyWriteCard(messageId, actionId))) {
-        res.status(409).json({ type: "error", message: "This approval card was already used" } satisfies AppActionResponse);
-        return;
-      }
 
-      // A card posted before cards had an id: the same action can be on two of them.
-      const writeCard = writeActionTerms(signature)?.id ?? cardId ?? `${messageId}:${signature}`;
+      const writeCard = writeActionTerms(signature)?.id ?? cardId;
       if (!(await claimWriteCard(writeCard))) {
         res.status(409).json({ type: "error", message: "This action was already approved or declined." } satisfies AppActionResponse);
         return;
@@ -1048,7 +1041,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const answer = res.json.bind(res);
       res.json = (body: unknown) => {
         if (!ran && (res.statusCode >= 400 || (body as AppActionResponse | undefined)?.type === "error")) {
-          void releaseWriteCard(writeCardKey(writeCard), ...(legacyWriteCard ? [legacyWriteCardKey(messageId, actionId)] : []));
+          void releaseWriteCard(writeCard);
         }
         return answer(body);
       };

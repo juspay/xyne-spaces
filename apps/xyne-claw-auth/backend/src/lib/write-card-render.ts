@@ -218,8 +218,9 @@ export function writeCardBinding(card: { agentSlug?: unknown; spacesAppId?: unkn
   return {
     agentSlug: text(card.agentSlug),
     spacesAppId: text(card.spacesAppId),
-    // A card posted before cards had an id signs the first two only.
-    ...(card.cardId ? { cardId: text(card.cardId), channelId: text(card.channelId), conversationId: text(card.conversationId) } : {}),
+    cardId: text(card.cardId),
+    channelId: text(card.channelId),
+    conversationId: text(card.conversationId),
   };
 }
 

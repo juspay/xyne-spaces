@@ -55,6 +55,7 @@ import {
   listProviderCredentials,
   setUserAgentConfig,
   approveChatAction,
+  declineChatAction,
   uploadChatAttachments,
   chatAttachmentDownloadUrl,
   getDesignArtifactShare,
@@ -6098,7 +6099,9 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
 
   const handleDeclineAction = useCallback((msgId: string, action: PendingAction) => {
     declinePendingAction(msgId, action);
-  }, [declinePendingAction]);
+    const ownerSlug = agentForMessage(msgId);
+    if (ownerSlug) void declineChatAction(ownerSlug, userId, action, conversationId ?? undefined).catch((err: unknown) => console.warn("[chat] decline not saved", err));
+  }, [declinePendingAction, agentForMessage, userId, conversationId]);
 
   return (
     <>

@@ -87,7 +87,7 @@ describe("entry-stage swap", () => {
     // claw re-filters the listing by the agent's picks: the alias-listed tool carries its real pick.
     expect(mcpSrc).toContain("selectionKey: `xyne-spaces-app-tools__${t.name}`");
     expect(mcpSrc).toContain(
-      'isMcpToolAllowedByAgentConfig(strictAgentToolsConfig, "xyne-spaces-app-tools", "xyne-spaces-app-tools", tool)',
+      'isMcpToolAllowedByAgentConfig(config, "xyne-spaces-app-tools", "xyne-spaces-app-tools", tool)',
     );
     expect(mcpSrc).toContain('automationAppSwap && data.some((s) => s.serverType === "xyne-spaces") ? ["xyne-spaces-app-tools"] : []');
     // The bot is resolved in the run's own workspace, for listing and calls alike.

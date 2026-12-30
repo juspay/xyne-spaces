@@ -142,14 +142,14 @@ beforeEach(() => {
 });
 
 describe("write card signatures", () => {
-  const card = { actionType: "write", userId: "user-a", serverType: "spaces", tool: "send", params: "{}" };
+  const card = { actionType: "write", userId: "user-a", serverType: "spaces", tool: "send", params: "{}", cardId: "card-1" };
   const signature = randomBytes(32).toString("hex");
 
   it("verifies and claims the supplied signature in either case", async () => {
     for (const value of [signature, signature.toUpperCase()]) {
-      m.verifyWrite.mockReturnValueOnce(false).mockReturnValueOnce(true).mockReturnValueOnce(true);
+      m.verifyWrite.mockReturnValueOnce(false).mockReturnValueOnce(true);
       expect((await click("user-a", { ...card, signature: value }, "decline-write")).status).toBe(409);
-      expect(m.claim).toHaveBeenLastCalledWith(`flow-action:write:msg-1:${value}`, "1", "EX", expect.any(Number), "NX");
+      expect(m.claim).toHaveBeenLastCalledWith("flow-action:write:card-1", "1", "EX", expect.any(Number), "NX");
       expect(m.verifyWrite.mock.lastCall?.[1]).toBe(value);
     }
   });
@@ -170,6 +170,35 @@ describe("write card signatures", () => {
     expect(m.claim).not.toHaveBeenCalled();
   });
 
+  it("takes a card only as it was posted: its agent, place and own id are signed", async () => {
+    const { writeCardBinding } = await vi.importActual<typeof import("../lib/write-card-render.js")>("../lib/write-card-render.js");
+    const posted = { ...card, agentSlug: "helper", spacesAppId: "", channelId: "ch-1", conversationId: "conv-1" };
+    const signed = JSON.stringify(writeCardBinding(posted));
+    m.verifyWrite.mockImplementation((payloads) => payloads.some((p) => JSON.stringify(writeCardBinding(p as object)) === signed && !("automation" in (p as object)) && "cardId" in (p as object)));
+    try {
+      // Past the signature: the claim that makes a card single-use (none is given here).
+      expect((await click("user-a", { ...posted, signature }, "decline-write")).status).toBe(409);
+      for (const over of [{ agentSlug: "other" }, { conversationId: "conv-2" }, { cardId: "card-2" }, { cardId: undefined }]) {
+        expect((await click("user-a", { ...posted, signature, ...over }, "decline-write")).body, JSON.stringify(over)).toMatchObject({ type: "error", code: "INTEGRITY_FAILED" });
+      }
+    } finally {
+      m.verifyWrite.mockImplementation(() => false);
+    }
+  });
+
+  it("answers every button the approval and the failed card have, and no other", async () => {
+    const { buildWriteApprovalFlow, buildWriteResultFlow } = await import("xyne-claw-shared");
+    const action = { serverType: "github", tool: "create_issue", params: {}, userId: "user-a", agentSlug: "helper", cardId: "card-1", signature };
+    const flows = [buildWriteApprovalFlow("d", action), buildWriteResultFlow({ tool: action.tool, ok: false, heading: "h", details: [], retry: action })];
+    const buttons = new Set([...JSON.stringify(flows).matchAll(/"actionId":"([^"]+)"/g)].map((found) => found[1]!));
+    expect(buttons.size).toBe(5);
+    for (const button of buttons) {
+      m.verifyWrite.mockReturnValueOnce(false).mockReturnValueOnce(true);
+      expect((await click("user-a", { ...card, signature }, button)).status, button).toBe(409);
+    }
+    expect((await click("user-a", { ...card, signature }, "something-else")).status).toBe(400);
+  });
+
   it("tells who can approve an automation's action when the clicker's approval isn't enough", async () => {
     const { DataPlaneError } = await import("../lib/data-plane.js");
     for (const [reason, message] of [
@@ -177,7 +206,7 @@ describe("write card signatures", () => {
       ["delegation-missing", "allow approvals by others"],
       ["device-unknown", "from a browser that can sign it"],
     ]) {
-      m.verifyWrite.mockReturnValueOnce(true).mockReturnValueOnce(true);
+      m.verifyWrite.mockReturnValueOnce(true);
       m.claim.mockResolvedValueOnce("OK" as never);
       m.runWrite.mockRejectedValueOnce(Object.assign(new DataPlaneError(403, "refused"), { status: 403, reason }));
       const result = await click("user-b", { ...card, serverType: "github", signature }, "approve-write");

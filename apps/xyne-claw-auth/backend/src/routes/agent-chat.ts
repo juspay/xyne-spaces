@@ -1,6 +1,6 @@
 import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
 import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
-import { isBotSend } from "../lib/bot-send.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, cloneSession, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
@@ -4436,14 +4436,14 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     const approveAgentId = await clawAgentIdForSlug(queuedBy ?? req.params.slug, approveOrgId);
     const approveWorkspaceId = extractSpacesWorkspaceId(req);
 
-    // The bot's send posts as this route's agent, which the action's signature doesn't name: it must
+    // A Spaces write runs as this route's agent, which the action's signature doesn't name: it must
     // be the agent that queued it, in the caller's own conversation.
-    if (isBotSend(action.serverType, action.tool)) {
-      const chatAgent = approvedConversationId && conversationOwned
+    if (SPACES_SERVERS.has(action.serverType)) {
+      const chatAgent = harnessRun?.agentSlug ?? (approvedConversationId && conversationOwned
         ? await chatMessageRepository.pendingActionAgentSlug(approvedConversationId, action.signature)
-        : null;
+        : null);
       if (chatAgent !== req.params.slug) {
-        res.status(403).json({ success: false, error: "This message can only be approved in the chat with the agent that wrote it" });
+        res.status(403).json({ success: false, error: "This can only be approved in the chat with the agent that asked for it" });
         return;
       }
     }
