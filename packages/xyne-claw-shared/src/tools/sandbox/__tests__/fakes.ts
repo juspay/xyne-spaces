@@ -223,8 +223,6 @@ export async function startFakeRouter(): Promise<FakeRouter> {
     }
     if (req.method === "POST" && path === "/execute") {
       const { command } = JSON.parse(raw) as { command: string };
-      // kata-sdk's own note that the sandbox is in use
-      if (command.startsWith("touch /tmp/.sandbox-last-used")) return send({ stdout: "", stderr: "", exit_code: 0 });
       sent.push({ kind: "command", sandbox, command });
       const real = router.execute?.(sandbox, command);
       if (real) return send(real);

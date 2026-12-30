@@ -4,10 +4,24 @@ import type { CustomObjectsApi } from "@kubernetes/client-node";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { AnswerTooLargeError } from "./answers.js";
 import { Session } from "./session.js";
-import type { SandboxCallSigner } from "./types.js";
+import type { LastUse, SandboxCallSigner } from "./types.js";
+
+/** What all processes note, and when each note was made. */
+function shared(at: number | null = null) {
+  const state = { at, notes: [] as number[] };
+  const lastUse: LastUse = {
+    note: async (claimName, time) => {
+      expect(claimName).toBe("claim-1");
+      state.at = time;
+      state.notes.push(time);
+    },
+    read: async () => state.at,
+  };
+  return { state, lastUse };
+}
 
 /** A session, the claims it deleted, and what it does when the process is told to stop. */
-function watched(options: { kept?: boolean; idleTimeoutMs?: number; endsAt?: number } = {}, onDelete: () => unknown = () => undefined) {
+function watched(options: { kept?: boolean; idleTimeoutMs?: number; endsAt?: number; lastUse?: LastUse } = {}, onDelete: () => unknown = () => undefined) {
   const deleted: string[] = [];
   const before = process.listeners("SIGTERM");
   const s = new Session({
@@ -95,35 +109,57 @@ it("a kept sandbox stays when the process stops, any other is deleted", async ()
 it("a kept sandbox goes after its idle timeout, counted from its last use by any process", async () => {
   vi.useFakeTimers();
   try {
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
     // another process used it 4 minutes before this one's 10 are over
-    let unusedS = 240;
-    vi.stubGlobal("fetch", async () => Response.json({ stdout: `${unusedS}\n` }));
-    const { deleted } = watched({ kept: true, idleTimeoutMs: 600_000 });
-    await vi.advanceTimersByTimeAsync(600_000);
+    const { lastUse } = shared(Date.now() + 360_000);
+    const { deleted } = watched({ kept: true, idleTimeoutMs: 600_000, lastUse });
+    await vi.advanceTimersByTimeAsync(959_000);
     expect(deleted).toEqual([]);
-    unusedS = 600;
-    await vi.advanceTimersByTimeAsync(360_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(deleted).toEqual(["claim-1"]);
+    // the sandbox itself isn't asked
+    expect(fetched).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a kept sandbox whose use was never noted counts from after its start", async () => {
+  vi.useFakeTimers();
+  try {
+    const { state, lastUse } = shared();
+    const { deleted } = watched({ kept: true, idleTimeoutMs: 600_000, lastUse });
+    const started = Date.now() + 1_200_000;
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(state.notes).toEqual([started]);
+    await vi.advanceTimersByTimeAsync(1_199_000);
+    expect(deleted).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(deleted).toEqual(["claim-1"]);
   } finally {
     vi.useRealTimers();
   }
 });
 
-it("notes in a kept sandbox that it is used, once a minute at most", async () => {
+it("notes that a kept sandbox is used, once a minute at most, and again when that failed", async () => {
   vi.useFakeTimers();
   try {
-    const commands: string[] = [];
-    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-      if (init.body) commands.push((JSON.parse(String(init.body)) as { command: string }).command);
-      return Response.json({});
-    });
-    const { s } = watched({ kept: true });
+    vi.stubGlobal("fetch", async () => Response.json({}));
+    const { state, lastUse } = shared();
+    const { s } = watched({ kept: true, lastUse });
     await call(s, "/a");
     await call(s, "/b");
-    expect(commands).toEqual([expect.stringContaining("touch")]);
+    expect(state.notes).toEqual([Date.now()]);
     await vi.advanceTimersByTimeAsync(61_000);
     await call(s, "/c");
-    expect(commands).toHaveLength(2);
+    expect(state.notes).toHaveLength(2);
+    const note = vi.spyOn(lastUse, "note").mockRejectedValueOnce(new Error("no Redis"));
+    await vi.advanceTimersByTimeAsync(61_000);
+    await call(s, "/d");
+    await call(s, "/e");
+    expect(note).toHaveBeenCalledTimes(2);
+    expect(state.notes).toHaveLength(3);
     await s.destroy();
   } finally {
     vi.useRealTimers();
@@ -133,8 +169,8 @@ it("notes in a kept sandbox that it is used, once a minute at most", async () =>
 it("a kept sandbox whose last use can't be read stays, until its claim's end", async () => {
   vi.useFakeTimers();
   try {
-    vi.stubGlobal("fetch", async () => new Response("bad gateway", { status: 502 }));
-    const { deleted } = watched({ kept: true, idleTimeoutMs: 600_000, endsAt: Date.now() + 3_600_000 });
+    const lastUse: LastUse = { note: () => Promise.reject(new Error("no Redis")), read: () => Promise.reject(new Error("no Redis")) };
+    const { deleted } = watched({ kept: true, idleTimeoutMs: 600_000, endsAt: Date.now() + 3_600_000, lastUse });
     await vi.advanceTimersByTimeAsync(3_500_000);
     expect(deleted).toEqual([]);
     await vi.advanceTimersByTimeAsync(600_000);
@@ -212,34 +248,32 @@ describe("a deletion that fails", () => {
   });
 
   it("of a kept sandbox waits until nobody uses it", async () => {
-    let unusedS = 0;
-    vi.stubGlobal("fetch", async () => Response.json({ stdout: `${unusedS}\n` }));
+    const { state: use, lastUse } = shared();
     const { state, onDelete } = flaky();
-    const { s, deleted } = watched({ kept: true, idleTimeoutMs: 600_000 }, onDelete);
+    const { s, deleted } = watched({ kept: true, idleTimeoutMs: 600_000, lastUse }, onDelete);
     await expect(s.destroy()).rejects.toThrow("Deleting SandboxClaim claim-1 failed: 503 Service Unavailable");
     state.failing = false;
     // another process took it up
+    const inUse = setInterval(() => { use.at = Date.now(); }, 60_000);
     await vi.advanceTimersByTimeAsync(3_600_000);
+    clearInterval(inUse);
     expect(state.tries).toBe(1);
-    unusedS = 600;
     await vi.advanceTimersByTimeAsync(600_000);
     expect(deleted).toEqual(["claim-1"]);
   });
 
   it.each([true, false])("for being unused is put off by the next use (kept: %s)", async (kept) => {
-    let unusedS = 600;
-    vi.stubGlobal("fetch", async () => Response.json({ stdout: `${unusedS}\n` }));
+    vi.stubGlobal("fetch", async () => Response.json({}));
+    const { lastUse } = shared(Date.now());
     const { state, onDelete } = flaky();
-    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000 }, onDelete);
+    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000, lastUse }, onDelete);
     await vi.advanceTimersByTimeAsync(600_000);
     expect(state.tries).toBe(1);
     state.failing = false;
     await vi.advanceTimersByTimeAsync(200_000);
-    unusedS = 0;
     await call(s, "/a");
     await vi.advanceTimersByTimeAsync(599_000);
     expect(state.tries).toBe(1);
-    unusedS = 600;
     await vi.advanceTimersByTimeAsync(601_000);
     expect(deleted).toEqual(["claim-1"]);
   });
@@ -269,28 +303,20 @@ describe("a deletion that fails", () => {
 });
 
 describe("while a call is open", () => {
-  let commands: string[];
+  let use: ReturnType<typeof shared>;
   let bodies: ReadableStreamDefaultController<Uint8Array>[];
-  let unusedS: number;
   beforeEach(() => {
     vi.useFakeTimers();
-    commands = [];
+    use = shared();
     bodies = [];
-    unusedS = 6_000;
-    // the session's own commands are answered at once, any other call when its body is ended
-    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      if (url.endsWith("/execute")) {
-        commands.push((JSON.parse(String(init.body)) as { command: string }).command);
-        return Response.json({ stdout: String(unusedS) });
-      }
-      return new Response(new ReadableStream<Uint8Array>({ start: (body) => void bodies.push(body) }));
-    });
+    // a call is answered when its body is ended
+    vi.stubGlobal("fetch", async () => new Response(new ReadableStream<Uint8Array>({ start: (body) => void bodies.push(body) })));
   });
   afterEach(() => vi.useRealTimers());
-  const marks = () => commands.filter((command) => command.startsWith("touch")).length;
+  const marks = () => use.state.notes.length;
 
   it.each([true, false])("a sandbox stays, and its idle time counts from the end of the last call (kept: %s)", async (kept) => {
-    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000 });
+    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000, lastUse: use.lastUse });
     const [one, two] = [call(s, "/a"), call(s, "/b")];
     await vi.advanceTimersByTimeAsync(3_000_000);
     expect(deleted).toEqual([]);
@@ -312,7 +338,7 @@ describe("while a call is open", () => {
   });
 
   it.each([true, false])("a sandbox goes at its end all the same (kept: %s)", async (kept) => {
-    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000, endsAt: Date.now() + 1_500_000 });
+    const { s, deleted } = watched({ kept, idleTimeoutMs: 600_000, endsAt: Date.now() + 1_500_000, lastUse: use.lastUse });
     void call(s, "/a").catch(() => undefined);
     await vi.advanceTimersByTimeAsync(1_499_000);
     expect(deleted).toEqual([]);

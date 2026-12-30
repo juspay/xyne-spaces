@@ -6,10 +6,11 @@ import { readySandbox } from "./__tests__/ready-sandbox.js";
 import { deleteClaim, ownedClaims } from "./claims.js";
 import { KataClient, TooManySandboxesError } from "./client.js";
 import { runOnce } from "./run-once.js";
+import type { LastUse } from "./types.js";
 
 type CreateArgs = [{ body: { metadata: { name: string } } }];
 
-function makeClient(overrides: Partial<Record<keyof CustomObjectsApi, unknown>> = {}) {
+function makeClient(overrides: Partial<Record<keyof CustomObjectsApi, unknown>> = {}, lastUse?: LastUse) {
   const createNamespacedCustomObject = vi.fn().mockResolvedValue({});
   const getNamespacedCustomObject = vi.fn().mockResolvedValue({});
   const deleteNamespacedCustomObject = vi.fn().mockResolvedValue({});
@@ -24,6 +25,7 @@ function makeClient(overrides: Partial<Record<keyof CustomObjectsApi, unknown>> 
     minCreateSpacingMs: 0,
     k8sClient,
     signCall: () => ({}),
+    ...(lastUse && { lastUse }),
   });
   return { client, createNamespacedCustomObject, deleteNamespacedCustomObject };
 }
@@ -99,28 +101,32 @@ it("a one-shot sandbox lasts through its ready wait and its command", async () =
 
 it("removes other processes' sandboxes that nobody used for their idle timeout, and no others", async () => {
   const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-  // what each says of its last use, and how long ago it was made; the idle timeout is 10 minutes
-  const boxes: Record<string, [said: string | undefined, madeMinutesAgo: number]> = {
-    idle: ["601", 60],
-    used: ["599", 60],
-    unreachable: [undefined, 60],
-    garbled: ["", 60],
-    starting: ["unused", 20],
-    "never-used": ["unused", 40],
-  };
-  const items = Object.entries(boxes).map(([name, [, made]]) => ({
-    metadata: { name, creationTimestamp: minutesAgo(made), labels: { "xyne.ai/sandbox-owner": "o", "xyne.ai/sandbox-idle-ms": "600000" } },
+  // how many seconds ago each was last used, as noted (null: never); the idle timeout is 10 minutes
+  const boxes: Record<string, number | null | undefined> = { idle: 601, used: 590, unreadable: undefined, "never-noted": null, starting: null };
+  const items = Object.keys(boxes).map((name) => ({
+    metadata: { name, creationTimestamp: minutesAgo(name === "starting" ? 5 : 60), labels: { "xyne.ai/sandbox-owner": "o", "xyne.ai/sandbox-idle-ms": "600000" } },
     spec: { sandboxTemplateRef: { name: "t" }, lifecycle: { shutdownTime: minutesAgo(-60) } },
     status: { sandbox: { name } },
   }));
-  const { client, deleteNamespacedCustomObject } = makeClient({ listNamespacedCustomObject: async () => ({ items }) });
-  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-    const said = boxes[new Headers(init.headers).get("X-Sandbox-ID")!]![0];
-    return said === undefined ? new Response("bad gateway", { status: 502 }) : Response.json({ stdout: `${said}\n` });
-  });
+  const note = vi.fn(async () => undefined);
+  const read = async (name: string) => {
+    const secondsAgo = boxes[name];
+    if (secondsAgo === undefined) throw new Error("no Redis");
+    return secondsAgo === null ? null : Date.now() - secondsAgo * 1000;
+  };
+  const fetched = vi.fn();
+  vi.stubGlobal("fetch", fetched);
+  const { client, deleteNamespacedCustomObject } = makeClient({ listNamespacedCustomObject: async () => ({ items }) }, { note, read });
   try {
-    expect(await client.removeIdleSessions()).toEqual(["idle", "never-used"]);
-    expect(deleteNamespacedCustomObject).toHaveBeenCalledTimes(2);
+    expect(await client.removeIdleSessions()).toEqual(["idle"]);
+    expect(deleteNamespacedCustomObject).toHaveBeenCalledTimes(1);
+    // the idle time of one never noted counts from now, or from after its start
+    const notes = Object.fromEntries(note.mock.calls as unknown as [string, number][]);
+    expect(Object.keys(notes).sort()).toEqual(["never-noted", "starting"]);
+    expect((notes["never-noted"]! - Date.now()) / 60_000).toBeCloseTo(0, 1);
+    expect((notes["starting"]! - Date.now()) / 60_000).toBeCloseTo(15, 1);
+    // no sandbox is asked when it was used
+    expect(fetched).not.toHaveBeenCalled();
     // one this process uses is looked after by its own timer
     const mine = await client.findSessions("o");
     expect(await client.removeIdleSessions()).toEqual([]);
@@ -383,8 +389,7 @@ it("goes on with the other unused sandboxes when one can't be deleted, and takes
   const { client } = makeClient({
     listNamespacedCustomObject: async () => ({ items }),
     deleteNamespacedCustomObject: vi.fn().mockRejectedValueOnce(failure(500)).mockResolvedValue({}),
-  });
-  vi.stubGlobal("fetch", async () => Response.json({ stdout: "3600\n" }));
+  }, { note: async () => undefined, read: async () => Date.now() - 3_600_000 });
   try {
     expect(await client.removeIdleSessions()).toEqual(["other"]);
     expect(await client.removeIdleSessions()).toContain("stuck");
@@ -416,8 +421,7 @@ it("a sandbox made with a longer idle timeout keeps it", async () => {
     spec: { lifecycle: { shutdownTime: new Date(Date.now() + 40 * hours).toISOString() } },
     status: { sandbox: { name: "older" } },
   }];
-  const { client } = makeClient({ listNamespacedCustomObject: async () => ({ items }) });
-  vi.stubGlobal("fetch", async () => Response.json({ stdout: String(25 * 3600) }));
+  const { client } = makeClient({ listNamespacedCustomObject: async () => ({ items }) }, { note: async () => undefined, read: async () => Date.now() - 25 * hours });
   try {
     expect(await client.removeIdleSessions()).toEqual([]);
   } finally {

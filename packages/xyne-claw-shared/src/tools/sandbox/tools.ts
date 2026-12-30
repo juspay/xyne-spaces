@@ -1,4 +1,4 @@
-import { KataClient, TooManySandboxesError } from "@xyne/kata-sdk";
+import { KataClient, TooManySandboxesError, type LastUse } from "@xyne/kata-sdk";
 import type { CreateSessionOptions, GitScopeClaim, SandboxCallSigner, Session } from "@xyne/kata-sdk";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { SDLC_META_KEYS } from "../../sdlc/meta.js";
@@ -628,6 +628,13 @@ async function findThreadSandboxes(run: SandboxRun): Promise<void> {
   }
 }
 
+let lastUse: LastUse | undefined;
+
+/** Where all processes note when a conversation's sandbox was last used. Without it each keeps its own. */
+export function keepSandboxLastUseIn(store: LastUse | undefined): void {
+  lastUse = store;
+}
+
 const IDLE_SWEEP_EVERY_MS = 5 * 60_000;
 
 /** Now and every few minutes, delete the conversation sandboxes nobody uses that no process looks after any more. */
@@ -1111,6 +1118,7 @@ function makeClient(context: Pick<ToolExecutionContext, "config" | "signSandboxC
     // a template without code clones no snapshot, so its sandboxes needn't be spaced
     ...(isNoCodeTemplate(template) ? { minCreateSpacingMs: 0 } : {}),
     signCall: signSandboxCall,
+    ...(lastUse ? { lastUse } : {}),
   });
 }
 

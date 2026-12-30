@@ -84,6 +84,14 @@ export interface SandboxTarget {
 /** Returns the headers that let the router and the sandbox accept one call to `target`, within `lifetimeSeconds`. */
 export type SandboxCallSigner = (target: SandboxTarget, lifetimeSeconds: number) => Record<string, string>;
 
+/** When each sandbox that several processes may use was last used, kept outside the sandbox. */
+export interface LastUse {
+  /** `claimName` is in use at `at` (ms since epoch). */
+  note(claimName: string, at: number): Promise<void>;
+  /** The last time noted, null for none. It throws when that can't be read now. */
+  read(claimName: string): Promise<number | null>;
+}
+
 export interface KataClientOptions {
   routerUrl: string;
   /** Signs each call to the router. The router refuses a call without it. */
@@ -101,6 +109,8 @@ export interface KataClientOptions {
    */
   minCreateSpacingMs?: number;
   k8sClient?: CustomObjectsApi;
+  /** Shared by all processes that use the same sandboxes; when left out, this process's own. */
+  lastUse?: LastUse;
 }
 
 export interface SessionConstructorOptions {
@@ -116,6 +126,8 @@ export interface SessionConstructorOptions {
   /** When the claim was made and when its shutdownTime is (ms since epoch); now and never when left out. */
   createdAt?: number;
   endsAt?: number;
+  /** For a kept sandbox. */
+  lastUse?: LastUse;
   /** Only looked at: no idle timer. */
   untimed?: boolean;
 }

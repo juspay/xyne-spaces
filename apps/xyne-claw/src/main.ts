@@ -28,7 +28,8 @@ import { startTelemetry, stopTelemetry } from "./telemetry.js";
 import { stopRunControlSubscriber } from "./run-control.js";
 import { createLogger } from "./logger.js";
 import { installSandboxRepoConfigLoader } from "./sandbox-repo-configs.js";
-import { startIdleSandboxSweep } from "xyne-claw-shared";
+import { keepSandboxLastUseIn, startIdleSandboxSweep } from "xyne-claw-shared";
+import { sandboxLastUse } from "./sandbox-last-use.js";
 import { signSandboxCall } from "./service-assertion.js";
 import { startPodAddressPublisher } from "./run-ownership.js";
 import { installGlobalHttpDispatcher } from "./http-dispatcher.js";
@@ -84,6 +85,7 @@ startTelemetry({
 });
 initStore();
 installSandboxRepoConfigLoader();
+keepSandboxLastUseIn(sandboxLastUse());
 startIdleSandboxSweep(signSandboxCall);
 startSessionCleanup();
 const runQueueWorker = startRunQueueWorker();

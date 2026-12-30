@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
 import { answered, deleteClaim, deleteForGood, GROUP, isRefusal, logNotDeleted, ownedClaims, SANDBOX_CLAIMS_PLURAL, VERSION, within } from "./claims.js";
+import { inThisProcess } from "./last-use.js";
 import { DEFAULT_IDLE_TIMEOUT_MS, Session } from "./session.js";
-import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, SandboxCallSigner, SessionConstructorOptions } from "./types.js";
+import type { CreateSessionOptions, ExecResult, FoundSession, KataClientOptions, LastUse, SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
 const SANDBOXES_GROUP = "agents.x-k8s.io";
 const SANDBOXES_PLURAL = "sandboxes";
@@ -131,6 +132,7 @@ export class KataClient {
   private readonly k8sClient: CustomObjectsApi;
   private readonly signCall: SandboxCallSigner;
   private readonly minCreateSpacingMs: number;
+  private readonly lastUse: LastUse;
 
   constructor(options: KataClientOptions) {
     this.routerUrl = options.routerUrl.replace(/\/$/, "");
@@ -140,6 +142,7 @@ export class KataClient {
       options.minCreateSpacingMs ?? DEFAULT_MIN_CREATE_SPACING_MS;
     this.k8sClient = options.k8sClient ?? createKubeClient();
     this.signCall = options.signCall;
+    this.lastUse = options.lastUse ?? inThisProcess;
   }
 
   /**
@@ -235,6 +238,7 @@ export class KataClient {
       ...(kept && { kept }),
       createdAt,
       endsAt: endTime.getTime(),
+      lastUse: this.lastUse,
     });
   }
 
@@ -339,6 +343,7 @@ export class KataClient {
           routerUrl: this.routerUrl,
           k8sClient: this.k8sClient,
           signCall: this.signCall,
+          lastUse: this.lastUse,
         },
       }];
     });

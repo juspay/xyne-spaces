@@ -18,6 +18,7 @@ export {
   pushBranchesNote,
   getSandboxSession,
   startIdleSandboxSweep,
+  keepSandboxLastUseIn,
   isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
@@ -27,6 +28,7 @@ export {
   type HealthCheck,
 } from "./tools.js";
 
+export type { LastUse } from "@xyne/kata-sdk";
 export { CUSTOM_PROFILE_NOTE, fetchOnlyNote, runPush, type PushAnswer, type RunPush, type SealForClaimRequest } from "./git-scope-signer.js";
 export { REPO_CONFIGS as DEFAULT_REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
 export { cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, repoAddressShapeProblem } from "./repo-url.js";

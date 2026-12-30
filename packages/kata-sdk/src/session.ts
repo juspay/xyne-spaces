@@ -3,7 +3,8 @@ import { drain, errorMessage, jsonOf, limited, MAX_ANSWER_BYTES, SMALL_ANSWER_BY
 import { deleteClaim, deleteForGood, logNotDeleted, type Claim } from "./claims.js";
 import { CommandsModule } from "./commands.js";
 import { FilesystemModule } from "./filesystem.js";
-import type { SandboxCallSigner, SessionConstructorOptions } from "./types.js";
+import { inThisProcess } from "./last-use.js";
+import type { LastUse, SandboxCallSigner, SessionConstructorOptions } from "./types.js";
 
 const SANDBOX_PORT = 8888;
 /** One call: the router checks the signature when the call starts, however long it then runs. */
@@ -11,8 +12,7 @@ const CALL_LIFETIME_SECONDS = 60;
 /** For a call that sets no limit of its own: longer than the router waits for a sandbox. */
 const REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
 export const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
-/** In a kept sandbox: touched while it is used, by whichever process uses it. */
-const LAST_USED_FILE = "/tmp/.sandbox-last-used";
+/** How often the use of a kept sandbox is noted, by whichever process uses it. */
 const LAST_USED_EVERY_MS = 60_000;
 /** The longest a sandbox takes to start; its idle time counts from after that until it is first used. */
 const STARTING_MS = 20 * 60_000;
@@ -54,6 +54,7 @@ export class Session {
   /** Marks a kept sandbox as used while a call is open. */
   private marking: ReturnType<typeof setInterval> | null = null;
   private readonly createdAt: number;
+  private readonly lastUse: LastUse;
   /** The claim's shutdownTime, in ms since epoch. */
   readonly endsAt: number;
 
@@ -71,6 +72,7 @@ export class Session {
     this.exitHandler = () => { this.destroy().catch(() => undefined); };
     this.kept = options.kept === true;
     this.createdAt = options.createdAt ?? Date.now();
+    this.lastUse = options.lastUse ?? inThisProcess;
     this.endsAt = options.endsAt ?? Infinity;
     // A kept sandbox stays when this process stops: the process that takes over finds it again
     // (KataClient.findSessions), and the claim's shutdownTime removes it if none does.
@@ -244,20 +246,25 @@ export class Session {
     }
   }
 
-  /** How long until a kept sandbox has been unused, by any process, for its idle timeout; undefined when that can't be read now. */
+  /**
+   * How long until a kept sandbox has been unused, by any process, for its idle timeout; undefined when
+   * that can't be read now. One whose use was never noted counts from now, or from when it has surely
+   * started if that is later, which is noted.
+   */
   async idleLeftMs(): Promise<number | undefined> {
     try {
-      const response = await this.execute(`if [ -e ${LAST_USED_FILE} ]; then echo $(( $(date +%s) - $(stat -c %Y ${LAST_USED_FILE}) )); else echo unused; fi`);
-      const { stdout } = (await jsonOf(response)) as { stdout?: unknown };
-      const said = typeof stdout === "string" ? stdout.trim() : "";
-      if (said === "unused") return this.createdAt + STARTING_MS + this.idleTimeoutMs - Date.now();
-      return /^-?\d+$/.test(said) ? this.idleTimeoutMs - Math.max(0, Number(said)) * 1000 : undefined;
+      let at = await this.lastUse.read(this.claimName);
+      if (at === null) {
+        at = Math.max(Date.now(), this.createdAt + STARTING_MS);
+        await this.lastUse.note(this.claimName, at);
+      }
+      return this.idleTimeoutMs + at - Date.now();
     } catch {
       return undefined;
     }
   }
 
-  /** Note in a kept sandbox that it is in use, now and then. */
+  /** Note that a kept sandbox is in use, now and then. */
   private markUsed(): void {
     if (this.kept && Date.now() - this.lastMarkedAt >= this.markEveryMs) this.mark();
   }
@@ -269,22 +276,12 @@ export class Session {
   private mark(): void {
     if (this.destroyed || Date.now() >= this.endsAt) return;
     this.lastMarkedAt = Date.now();
-    void this.execute(`touch ${LAST_USED_FILE}`).then(drain).catch(() => { this.lastMarkedAt = 0; });
+    void this.lastUse.note(this.claimName, this.lastMarkedAt).catch(() => { this.lastMarkedAt = 0; });
   }
 
   private stopMarking(): void {
     if (this.marking) clearInterval(this.marking);
     this.marking = null;
-  }
-
-  /** A command of the session's own, which doesn't count as use. */
-  private execute(command: string): Promise<Response> {
-    return this.send("/execute", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command }),
-      signal: AbortSignal.timeout(10_000),
-    }, SMALL_ANSWER_BYTES);
   }
 
   private clearIdleTimer(): void {
