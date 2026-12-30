@@ -604,6 +604,15 @@ export async function setClawConnectionDelegation(
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
 export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
 
+/** Says what the open passkey prompt approves; returns how to take it away. */
+const passkeyNotice = (words: string): (() => void) => {
+  const notice = toast.loading('Confirm with your passkey', {
+    description: `To ${words}.`,
+    classNames: { description: 'max-h-60 overflow-y-auto' },
+  });
+  return () => void toast.dismiss(notice);
+};
+
 /** Why the passkey didn't approve an admin's change: a reason clawErrorText puts in words, or words. */
 const notApprovedByPasskey = (err: unknown): unknown => {
   if (!(err instanceof HttpError)) return err;
@@ -634,7 +643,7 @@ export async function clawAdminRequest<T = unknown>(
   } catch (err) {
     if (!(err instanceof ClawApiError && err.message === 'admin-passkey-required')) throw err;
   }
-  const notice = toast.loading('Confirm with your passkey', { description: `To ${change.words}.` });
+  const done = passkeyNotice(change.words);
   let approval: string;
   try {
     const user = passkeyUser(signedInPasskeyUser());
@@ -652,7 +661,7 @@ export async function clawAdminRequest<T = unknown>(
   } catch (err) {
     throw notApprovedByPasskey(err);
   } finally {
-    toast.dismiss(notice);
+    done();
   }
   // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
   return send({ 'x-claw-admin-passkey': approval });
@@ -668,6 +677,22 @@ export async function changeClawOrgAdmin(
     await devices.changeOrgAdmin(passkeyUser(signedInPasskeyUser()), orgId, change, targetUserId);
   } catch (err) {
     throw notApprovedByPasskey(err);
+  }
+}
+
+/** Put several people on that list with one approval (`words`: who, for the admin to read). */
+export async function addClawOrgAdmins(
+  orgId: string,
+  targetUserIds: string[],
+  words: string,
+): Promise<void> {
+  const done = passkeyNotice(words);
+  try {
+    await devices.addOrgAdmins(passkeyUser(signedInPasskeyUser()), orgId, targetUserIds);
+  } catch (err) {
+    throw notApprovedByPasskey(err);
+  } finally {
+    done();
   }
 }
 

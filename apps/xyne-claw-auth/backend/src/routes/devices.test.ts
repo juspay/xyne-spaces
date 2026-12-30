@@ -168,6 +168,14 @@ describe("devices router callers", () => {
     expect((await call("admins-change", { ...change, org: "other", user: "victim" }, user)).status).toBe(200);
     expect(mocks.deviceCall).toHaveBeenLastCalledWith("admins-change", { orgId: "org-1", userId: "user-1" }, change);
     expect((await call("admins-change", { ...change, action: "org-admin-promote" }, user)).status).toBe(400);
+    const list = { action: "org-admin-add-list", targets: ["claw-user-2", "claw-user-3"], challenge: "Y2g", assertion };
+    expect((await call("admins-change", list, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("admins-change", { orgId: "org-1", userId: "user-1" }, list);
+    expect((await call("admins-change", { ...list, targets: [] }, user)).status).toBe(400);
+    expect((await call("admins-change", { ...list, action: "org-admin-remove" }, user)).status).toBe(400);
+    const ask = { purpose: "org-admin", action: list.action, targets: list.targets };
+    expect((await call("challenge", ask, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("challenge", { orgId: "org-1", userId: "user-1" }, ask);
     expect((await call("challenge", { purpose: "org-admin", action: "org-admin-add", target: "claw-user-2" }, user)).status).toBe(200);
     expect((await call("admins-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
   });

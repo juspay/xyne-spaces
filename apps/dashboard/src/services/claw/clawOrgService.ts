@@ -1,4 +1,8 @@
-import { changeClawOrgAdmin, clawAdminRequest } from './clawDevice';
+import {
+  listTarget,
+  type ListResult,
+} from '../../../../../packages/xyne-claw-shared/browser/device';
+import { addClawOrgAdmins, changeClawOrgAdmin, clawAdminRequest } from './clawDevice';
 import { clawApiRequest, clawErrorText, clawRequest, isPasskeyCancelled } from './clawRequest';
 import type {
   AddableOrgRole,
@@ -69,6 +73,38 @@ export const addClawOrganizationMember = async (
     path,
     init,
   );
+};
+
+/** Add several people with one approval of the list; what happened to each. */
+export const addClawOrganizationMembers = async (
+  orgId: string,
+  people: { id: string; name: string }[],
+  role: AddableOrgRole,
+  userId: string,
+): Promise<ListResult[]> => {
+  const path = `/organizations/${encodeURIComponent(orgId)}/members/list`;
+  const ids = people.map(person => person.id);
+  const init = { method: 'POST', body: JSON.stringify({ people: ids, role }) };
+  const words = `add ${people.length} people to the organization as ${isAdminRole(role) ? 'admins' : 'members'}: ${people.map(person => person.name).join(', ')}`;
+  if (isAdminRole(role)) {
+    const { userIds } = await clawApiRequest<{ userIds: string[] }>(`${path}?check=1`, {
+      ...init,
+      userId,
+    });
+    await addClawOrgAdmins(orgId, userIds, words);
+  }
+  const { results } = await clawAdminRequest<{ results: ListResult[] }>(
+    userId,
+    {
+      role: 'org-admin',
+      action: 'org-member-add-list',
+      target: `${role} ${await listTarget(ids)}`,
+      words,
+    },
+    path,
+    init,
+  );
+  return results;
 };
 
 /**
