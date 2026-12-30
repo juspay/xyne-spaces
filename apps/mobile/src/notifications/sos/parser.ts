@@ -11,6 +11,16 @@ function extractWorkspaceIdFromActionUrl(actionUrl: string | undefined): string 
     : undefined;
 }
 
+/**
+ * The server's notification ids (cuid): letters and digits only. Anything else is refused, so an
+ * id can never change the address a dismissal is sent to.
+ */
+const SOS_ALERT_ID = /^[A-Za-z0-9]{1,64}$/;
+
+export function isValidSosAlertId(id: string): boolean {
+  return SOS_ALERT_ID.test(id);
+}
+
 export function isSosAlertData(data: Record<string, string>): boolean {
   const metadata = parseMetadata(data);
   const notificationType =
@@ -27,7 +37,7 @@ export function extractSosAlert(data: Record<string, string>): SosAlert | null {
   const id =
     readNonEmptyString(data['notificationId']) ?? readNonEmptyString(metadata['notificationId']);
 
-  if (!id) return null;
+  if (!id || !isValidSosAlertId(id)) return null;
 
   const title =
     readNonEmptyString(data['msg_title']) ?? readNonEmptyString(data['title']) ?? 'SOS alert';

@@ -12,6 +12,8 @@ export async function handleSosTrayEvent({ type, detail }: Event): Promise<boole
   );
 
   if (!alert) return false;
+  // The alert is the notification it came with: an id that is not that notification's is ignored.
+  if (detail.notification?.id !== alert.id) return true;
 
   if (type === EventType.DISMISSED) {
     if (isSosAlertAcknowledgedLocally(alert.id)) return true;
