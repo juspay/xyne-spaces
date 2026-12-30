@@ -13,6 +13,7 @@ import {
 } from '@/src/features/activity/domain/activitySelectors';
 import type { ActivityLike } from '@/src/features/activity/domain/activityTypes';
 import { reconcileUnreadActivities } from '@/src/features/activity/sync/activitySyncReconciler';
+import { forgetDeletedActivities } from '@/src/features/activity/sync/forgetDeletedActivities';
 import { useActivitySyncState } from '@/src/features/activity/sync/useActivitySyncState';
 
 const LOTUS_USER_ID_STORAGE_KEY = '@lotus_user_id';
@@ -76,6 +77,11 @@ export const useActivityBadgeModel = (): ActivityBadgeModel => {
       hasLiveSource || reconciledUnreadActivities ? selectActivityBadgeCount(unreadActivities) : 0,
     [hasLiveSource, reconciledUnreadActivities, unreadActivities],
   );
+
+  useEffect(() => {
+    if (!liveDataEnabled || !userId || !workspaceId) return;
+    void forgetDeletedActivities(zeroRef.current, userId, workspaceId).catch(() => undefined);
+  }, [liveDataEnabled, userId, workspaceId]);
 
   useEffect(() => {
     if (

@@ -40,6 +40,7 @@ import {
 } from '@/src/features/activity/domain/activityFilters';
 import {
   ACTIVITY_FIRST_PAGE_SIZE,
+  PUSH_LEAD_MS,
   buildUserActivitiesPaginatedV2Query,
 } from '@/src/features/activity/domain/activityPaginatedQuery';
 import {
@@ -58,8 +59,6 @@ import { useListLiveUpdateProbe } from '@/src/hooks/useListLiveUpdateProbe';
 import { markTabAsRead } from '@/src/features/activity/actions/markTabAsRead';
 
 const PAGE_SIZE = ACTIVITY_FIRST_PAGE_SIZE;
-/** How long a pushed row can be missing from the server page. */
-const PUSH_LEAD_MS = 60_000;
 
 const isSameActivityCursor = (
   current: ActivityCursor | null,
@@ -354,7 +353,9 @@ export const useActivityScreenModel = (
       // A row can also leave Actionable or FYI by being reclassified, and a narrowed feed by being
       // read, so only the other lists prove that the row was deleted.
       if (!isScoped && !classificationFilter) {
-        removeFromActivitySnapshots(currentUserId, workspaceId, removedIds);
+        removeFromActivitySnapshots(currentUserId, workspaceId, ({ id }) =>
+          Boolean(id && removedIds.has(id)),
+        );
       }
     },
     [classificationFilter, commitActivities, currentUserId, isScoped, workspaceId],

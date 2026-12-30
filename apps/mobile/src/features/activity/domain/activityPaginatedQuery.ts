@@ -6,6 +6,8 @@ import type { ActivityCursor } from '@/src/utils/activitySnapshotCache';
 import type { ActivityActorFilter } from './activityActorFilter';
 
 export const ACTIVITY_FIRST_PAGE_SIZE = 20;
+/** How long a pushed row can be missing from the server page. */
+export const PUSH_LEAD_MS = 60_000;
 
 type BuildUserActivitiesPaginatedV2QueryArgs = {
   limit: number;
