@@ -1,6 +1,7 @@
 /**
  * Which routes an org admin or agent admin may use through that role, and which of them ask for the
  * passkey, read from the source: what each route's guard, middleware and handler can reach by name.
+ * Not read: a function given to an object after its declaration, and what `import("./x.js").then(…)` uses of it.
  * For acl/coverage.test.ts.
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -76,19 +77,26 @@ function read(file: string): Module {
   return m;
 }
 
-/** The top-level names a piece of code mentions, `ns.member` as that member, `import("./x.js")` as all it takes from it. */
+/** The top-level names a piece of code mentions, `ns.member` as that member (also of an awaited `import("./x.js")`, named or not). */
 function mentions(node: ts.Node, m: Module, file: string): Set<Id> {
   const out = new Set<Id>();
+  const spaces = new Map<string, Id>();
+  /** The module `await import("./x.js")` gives. */
+  const imported = (n: ts.Expression): string | undefined => {
+    while (ts.isParenthesizedExpression(n) || ts.isAwaitExpression(n)) n = n.expression;
+    return ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword ? resolve(file, n.arguments[0]) : undefined;
+  };
   const visit = (n: ts.Node): void => {
     if (ts.isTypeNode(n)) return;
-    if (ts.isVariableDeclaration(n) && ts.isObjectBindingPattern(n.name) && n.initializer) {
-      const call = ts.isAwaitExpression(n.initializer) ? n.initializer.expression : n.initializer;
-      const from = ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.ImportKeyword ? resolve(file, call.arguments[0]) : undefined;
-      if (from) for (const e of n.name.elements) out.add(`${from}#${((e.propertyName ?? e.name) as ts.Identifier).text}`);
+    if (ts.isVariableDeclaration(n) && n.initializer) {
+      const from = imported(n.initializer);
+      if (from && ts.isIdentifier(n.name)) spaces.set(n.name.text, `${from}#*`);
+      else if (from && ts.isObjectBindingPattern(n.name)) for (const e of n.name.elements) out.add(`${from}#${((e.propertyName ?? e.name) as ts.Identifier).text}`);
     }
     if (ts.isPropertyAccessExpression(n)) {
-      const id = ts.isIdentifier(n.expression) ? m.names.get(n.expression.text) : undefined;
-      if (id?.endsWith("#*")) out.add(id.replace("*", n.name.text));
+      const from = imported(n.expression);
+      const id = from ? `${from}#*` : ts.isIdentifier(n.expression) ? spaces.get(n.expression.text) ?? m.names.get(n.expression.text) : undefined;
+      if (id?.endsWith("#*")) out.add(id.slice(0, -1) + n.name.text);
       else visit(n.expression);
       return;
     }

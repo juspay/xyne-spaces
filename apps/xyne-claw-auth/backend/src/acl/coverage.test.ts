@@ -55,13 +55,25 @@ const ASKS_NOTHING: Record<string, string[]> = {
     "routes/approval-retry.ts POST /",
     "routes/webhook.ts POST /app/:appId",
   ],
-  "asks for the passkey another way: copying a key has an approval of its own (lib/shared-key-share.ts)": [
+  "asks for the passkey another way: copying a key has an approval of its own (lib/model-credential-flows.ts copyToShared)": [
     "routes/admin.ts POST /provider-credentials/promote",
     "routes/admin.ts POST /provider-credentials/:id/adopt",
   ],
   "a copy of one's own: an admin may read the agents of their org": [
     "routes/agents.ts POST /:slug/clone",
-    "routes/agent-chat.ts POST /:slug/chat/approve-action",
+  ],
+  "asked for at its start: this finishes connecting an account": [
+    "routes/agents.ts POST /:slug/provider-credentials/codex/oauth/exchange",
+    "routes/agents.ts POST /:slug/provider-credentials/claude/oauth/exchange",
+    "routes/agents.ts POST /:slug/provider-credentials/copilot/github-poll",
+  ],
+  "adds an agent to a Spaces workspace: Spaces lets only its workspace admins": [
+    "routes/agents.ts POST /:slug/register-in-spaces",
+  ],
+  "an org admin's change of a sandbox profile, made in Spaces: the passkey needs a Claw browser session": [
+    "routes/sandbox-profiles-internal.ts PUT /:key",
+    "routes/sandbox-profiles-internal.ts POST /:key/enabled",
+    "routes/sandbox-profiles-internal.ts POST /:key/reset",
   ],
   "the owner's to do; the role alone does nothing, or only for an agent without an owner": [
     "routes/agents.ts POST /:slug/delegation-requests/:grantId/decision",
@@ -71,7 +83,6 @@ const ASKS_NOTHING: Record<string, string[]> = {
   "the role only shows more, or says which agents one's own run may call": [
     "routes/agent-chat.ts POST /:slug/chat",
     "routes/agent-chat.ts POST /:slug/chat/:convId/open",
-    "routes/flow-action.ts POST /:appId/action",
     "routes/run-stream.ts POST /",
     "routes/skills.ts POST /:slug/propose-update",
   ],
@@ -80,9 +91,6 @@ const ASKS_NOTHING: Record<string, string[]> = {
     "routes/memory.ts POST /agent-file",
     "routes/memory.ts POST /twin-memory",
     "routes/run.ts POST /delegated-run/start",
-    "routes/sandbox-profiles-internal.ts PUT /:key",
-    "routes/sandbox-profiles-internal.ts POST /:key/enabled",
-    "routes/sandbox-profiles-internal.ts POST /:key/reset",
     "routes/scheduled-jobs.ts POST /:id/reschedule",
   ],
   "upkeep: checks, lists or works out again what is there": [
@@ -104,6 +112,9 @@ const ASKS_NOTHING: Record<string, string[]> = {
     "routes/search-evals/runs.ts POST /sheets/:id/runs",
   ],
   "making or editing an agent, subagent, loop command or design system doesn't ask; giving it to someone, publishing, handing over and deleting it do": [
+    // An agent's proposed change, applied from its card (lib/agent-tools-apply.ts).
+    "routes/agent-chat.ts POST /:slug/chat/approve-action",
+    "routes/flow-action.ts POST /:appId/action",
     "routes/agent-index.ts PUT /agents/:slug/usage-patterns",
     "routes/agents.ts POST /",
     "routes/agents.ts PUT /:slug",
@@ -115,19 +126,11 @@ const ASKS_NOTHING: Record<string, string[]> = {
     "routes/agents.ts DELETE /:slug/tools/:toolId",
     "routes/agents.ts POST /:slug/skills",
     "routes/agents.ts DELETE /:slug/skills/:skillId",
-    "routes/agents.ts POST /:slug/register-in-spaces",
     "routes/agents.ts POST /:slug/upload-picture",
     "routes/agents.ts POST /:slug/proactivity/card",
     "routes/agents.ts POST /:slug/mcp/connections",
     "routes/agents.ts DELETE /:slug/mcp/connections/:mcpServerType/:instanceSlug",
     "routes/agents.ts POST /:slug/mcp/connections/:mcpServerType/:instanceSlug/tools",
-    "routes/agents.ts POST /:slug/provider-credentials",
-    "routes/agents.ts POST /:slug/provider-credentials/codex/oauth/start",
-    "routes/agents.ts POST /:slug/provider-credentials/codex/oauth/exchange",
-    "routes/agents.ts POST /:slug/provider-credentials/claude/oauth/start",
-    "routes/agents.ts POST /:slug/provider-credentials/claude/oauth/exchange",
-    "routes/agents.ts POST /:slug/provider-credentials/copilot/github-login",
-    "routes/agents.ts POST /:slug/provider-credentials/copilot/github-poll",
     "routes/design-systems.ts PATCH /:id",
     "routes/loop-commands.ts PUT /:id",
     "routes/loop-commands.ts POST /:id/rollback",
