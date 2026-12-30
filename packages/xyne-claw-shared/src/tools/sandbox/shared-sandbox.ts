@@ -69,8 +69,6 @@ export interface SharedSandbox {
   readonly profileKey: string;
   /** The template the claim is made on: the profile's own. */
   readonly template: string;
-  /** The key the one shared session is kept under. */
-  readonly sessionKey: string;
   readonly repos: readonly SharedSandboxRepo[];
   readonly cloneTimeoutMs: number | undefined;
 }
@@ -78,9 +76,9 @@ export interface SharedSandbox {
 // a name that is safe as a folder name and as a file name of a ready mark
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/** The key the one shared session of a shared sandbox is kept under ("sbx-git:shared" for the private one). */
-export function sharedSandboxSessionKey(profileKey: string): string {
-  return `${profileKey}:shared`;
+/** The key an org's one session of a shared sandbox is kept under: each org has a sandbox of its own. */
+export function sharedSandboxSessionKey(profileKey: string, orgId: string): string {
+  return `${profileKey}:shared:${orgId}`;
 }
 
 /**
@@ -98,7 +96,7 @@ export function sharedSandboxes(configs: Readonly<Record<string, SharedSandboxPr
       if (!SAFE_NAME.test(entry.name)) continue;
       repos.push({ name: entry.name, workDir: entry.workDir, repo: normalizeRepoUrl(entry.url) });
     }
-    found.push({ profileKey, template: profile.template, sessionKey: sharedSandboxSessionKey(profileKey), repos, cloneTimeoutMs: profile.cloneTimeoutMs });
+    found.push({ profileKey, template: profile.template, repos, cloneTimeoutMs: profile.cloneTimeoutMs });
   }
   return found;
 }

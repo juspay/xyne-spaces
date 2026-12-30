@@ -23,6 +23,7 @@ import {
   pickSharedSandbox,
   sharedSandboxes,
   sharedSandboxResultMessage,
+  sharedSandboxSessionKey,
 } from "./shared-sandbox.js";
 import { serviceFetch } from "../../mcp/outbound.js";
 import { refIdOf } from "../../text-refs.js";
@@ -179,12 +180,9 @@ async function otherSandboxNote(session: Session, context: ToolExecutionContext)
 // eviction. Matches the SandboxTemplate's prebake budget (~8 min).
 const SESSION_FRESH_WINDOW_MS = 8 * 60 * 1000;
 
-// Session ids that are intentionally SHARED across users/conversations and so
-// must bypass the per-conversation ownership check. Currently only the single
-// read-only sbx-git session (see resolveSbxGit). Safe because such sessions are
-// read-only: the write/exec tools are stripped from the palette for the runs
-// that use them, so cross-tenant sharing can't mutate anything.
-const SHARED_SESSIONS = new Set<string>();
+// The read-only sbx-git sessions (see resolveSbxGit), each with the org it was made for. Every
+// conversation of that org may use it, so the per-conversation ownership check doesn't apply.
+const SHARED_SESSIONS = new Map<string, string>();
 
 // Session ids that are READ-ONLY (sbx-git). Any exec/write against them is
 // enforced here at execution time — not only by removing the tool from the
@@ -664,9 +662,9 @@ const goneNote = (session: Session): string =>
     : `The conversation's previous sandbox ${session.id} is gone. ${WORK_LOST}`;
 
 function isSessionOwnedByContext(session: Session, lookupKey: string | undefined, context: { meta?: Record<string, string> } | undefined): boolean {
-  // Shared read-only sessions (sbx-git) are accessible to any caller — they hold
-  // no per-tenant state and expose no mutating tools.
-  if (SHARED_SESSIONS.has(session.id)) return true;
+  // A shared read-only session (sbx-git) is for any conversation of its org.
+  const sharedWith = SHARED_SESSIONS.get(session.id);
+  if (sharedWith !== undefined) return sharedWith === context?.meta?.["orgId"];
   const owner =
     (lookupKey ? SESSION_OWNER.get(lookupKey) : undefined) ??
     SESSION_OWNER.get(session.id);
@@ -3205,9 +3203,9 @@ const SHARED_SANDBOX_CREATING = new Map<string, Promise<Session>>();
  * gets the one whose list has the repository it asked for; a repository on neither list is not
  * available in a shared sandbox and the run is told so.
  *
- * All runs share one session per shared sandbox, so there is no per-claim snapshot clone (the
+ * All runs of an org share one session per shared sandbox, so there is no per-claim snapshot clone (the
  * cause of the rate-limit storm). The session is marked SHARED so the per-conversation ownership
- * check lets any caller use it, and READ-ONLY so nothing can be written or run in it.
+ * check lets any run of the org use it, and READ-ONLY so nothing can be written or run in it.
  *
  * A shared sandbox starts empty: it has no key, and git-gateway serves it only once it is claimed.
  * So the clone is started HERE, right after the claim, and the run waits for the one repository
@@ -3225,7 +3223,9 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
   const picked = pickSharedSandbox(requestedRepo, configs);
   if (!picked.ok) return picked.error;
   const { sandbox, repo } = picked;
-  const key = sandbox.sessionKey;
+  const orgId = context.meta?.["orgId"]?.trim();
+  if (!orgId) return "Error: The shared read-only sandbox needs the run's organisation, and this run has none.";
+  const key = sharedSandboxSessionKey(sandbox.profileKey, orgId);
 
   // Operator-selected repo context (agent.config.sbxGitRepos → meta.sbxGitRepos,
   // JSON string array). Advisory scope surfaced to the agent in the result text.
@@ -3289,10 +3289,10 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
           // sandbox, whichever of its repos the caller asked about).
           gitScope: signed.gitScope,
         });
-        // No owner → shared across conversations; mark it so ownership checks pass.
+        // No owner → shared across the org's conversations; mark it so ownership checks pass.
         // remember its profile, so it is reused only for that profile
         rememberSession(key, session, sandbox.template, undefined, sandbox.profileKey, NO_LIST);
-        SHARED_SESSIONS.add(session.id);
+        SHARED_SESSIONS.set(session.id, orgId);
         READONLY_SESSIONS.add(session.id);
         await reportExperimentSandboxCreated(context, session, sandbox.template);
         return session;
