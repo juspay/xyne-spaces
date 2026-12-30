@@ -230,8 +230,8 @@ describe("awaitTurnHandoff", () => {
       "sess-prev/interrupt-with-reply",
     );
     expect(state.fetches[0]!.url).not.toContain(SELF);
-    // The interrupt is posted as the interrupted run's OWNER, not the new caller.
-    expect(state.fetches[0]!.userId).toBe("owner-prev");
+    // The interrupt names who asked for it, not the interrupted run's owner.
+    expect(state.fetches[0]!.userId).toBe(args.userId);
     expect(labels).toEqual([TURN_HANDOFF_LABEL]);
   });
 
@@ -357,7 +357,7 @@ describe("awaitTurnHandoff", () => {
     expect(state.fetches[0]!.url).toBe(
       "sess-remote/interrupt-with-reply",
     );
-    expect(state.fetches[0]!.userId).toBe("owner-1");
+    expect(state.fetches[0]!.userId).toBe(args.userId);
   });
 
   it("cancels the remote run when it never wraps up", async () => {

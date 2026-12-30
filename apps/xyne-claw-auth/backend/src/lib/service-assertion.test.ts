@@ -153,7 +153,7 @@ describe("service assertions", () => {
     expect(signedQuery(unsigned)).toBe(false);
   });
 
-  it("binds a signed body (bh): only the body as it was signed is marked so", async () => {
+  it("binds a signed body (bh): another body is refused, an unsigned one is taken but not marked signed", async () => {
     const path = "/claw/api/v1/internal/brain-card";
     const body = JSON.stringify({ spacesUserId: "su-1", workspaceId: "ws-1" });
     const bh = createHash("sha256").update(body).digest("hex");
@@ -162,7 +162,8 @@ describe("service assertions", () => {
       return [await authenticateCaller(req, ["xyne-spaces"]), signedBody(req)];
     };
     expect(await seen({ bh }, body)).toEqual(["xyne-spaces", true]);
-    expect(await seen({ bh }, body.replace("su-1", "su-2"))).toEqual(["xyne-spaces", false]);
+    expect(await seen({ bh }, body.replace("su-1", "su-2"))).toEqual(["rejected", false]);
+    expect(await seen({ bh: 7 }, body)).toEqual(["rejected", false]);
     expect(await seen({}, body)).toEqual(["xyne-spaces", false]);
     const sent = serviceAuthHeaders("xyne-spaces", "POST", path, body)["x-service-assertion"]!;
     expect(JSON.parse(Buffer.from(sent.split(".")[1]!, "base64url").toString())).toMatchObject({ bh });

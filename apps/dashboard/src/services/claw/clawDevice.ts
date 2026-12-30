@@ -637,6 +637,7 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
   'delegation-missing': 'Allow this use of the connection in its settings.',
   'admin-passkey-required': 'Confirm with your passkey to do this.',
   'connector-address-not-approved': 'An org admin needs to approve this connector first.',
+  'connector-login-address-changed': "This connector's address changed. Connect it again.",
   'passkey-cancelled': 'Passkey prompt cancelled.',
   'passkeys-unsupported': 'This needs a browser with passkeys, not the desktop app.',
   'no-passkey': 'Add a passkey in Settings → Devices first.',

@@ -60,6 +60,7 @@ import { SandboxUnavailableError } from "../sandbox-unavailable.js";
 import { isSafeId } from "../safe-id.js";
 import { TurnParts } from "../turn-parts.js";
 import { requireClawAuthService } from "../middleware/auth.js";
+import { signedActor } from "../service-assertion.js";
 import { transientProviderCallback } from "../transient-provider-callback.js";
 import { loadMcpToolsForUser,
   searchDeploymentTools,
@@ -1238,10 +1239,10 @@ router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(c
 router.post("/run/:sessionId/interrupt-with-reply", requireClawAuthService, validate({ params: runSessionParamsSchema }), async (req, res: Response) => {
   const { sessionId } = req.params as RunSessionParams;
 
-  const callerUserId = req.headers["x-user-id"];
+  const callerUserId = signedActor(req);
   const active = activeRuns.get(sessionId);
   if (!active) {
-    if (typeof callerUserId !== "string" || !callerUserId) {
+    if (!callerUserId) {
       res.json({ success: true, sessionId, status: "not_running" });
       return;
     }
@@ -1258,7 +1259,7 @@ router.post("/run/:sessionId/interrupt-with-reply", requireClawAuthService, vali
     return;
   }
 
-  if (typeof callerUserId !== "string" || !callerUserId) {
+  if (!callerUserId) {
     res
       .status(403)
       .json({ success: false, error: "Not authorized to interrupt this run" });
@@ -1279,7 +1280,7 @@ router.post("/run/:sessionId/interrupt-with-reply", requireClawAuthService, vali
 // then let claw-auth drain the queued follow-up as the next user turn. The
 // follow-up may come from ANY user in the conversation, not just the run's
 // owner — claw-auth decides who may interrupt; this endpoint is S2S-only and
-// just needs a caller identity for the audit line above. Prefer a
+// just needs a signed caller for the audit line above. Prefer a
 // model-generated summary via steering, but keep a bounded hard-abort fallback
 // so a stuck tool/provider cannot block the new prompt forever.
 function applyGracefulInterrupt(sessionId: string, active: ActiveRunControl): void {
@@ -1307,12 +1308,12 @@ router.post("/run/:sessionId/cancel", requireClawAuthService, validate({ params:
 
   const active = activeRuns.get(sessionId);
   if (!active) {
-    const callerId = req.headers["x-user-id"];
+    const callerId = signedActor(req);
     const decision = await decideRunControl(
       {
         type: "cancel",
         sessionId,
-        ...(typeof callerId === "string" && callerId ? { userId: callerId } : {}),
+        ...(callerId ? { userId: callerId } : {}),
       },
       { currentOwnerPod, publish: publishRunControl },
     );
@@ -1326,16 +1327,9 @@ router.post("/run/:sessionId/cancel", requireClawAuthService, validate({ params:
   }
 
   // Object-level authz: a cancel must come from the run's owner. claw-auth
-  // verifies ownership before forwarding and always sends x-user-id (the only
-  // caller of this endpoint — agent-chat.ts cancel forwarder). Fail closed:
-  // a leaked S2S key alone can't abort an arbitrary user's run without also
-  // knowing the owner's id.
-  const callerUserId = req.headers["x-user-id"];
-  if (
-    typeof callerUserId !== "string" ||
-    !callerUserId ||
-    callerUserId !== active.userId
-  ) {
+  // verifies ownership before forwarding and signs who the call is for
+  // (lib/run-control.ts there).
+  if (signedActor(req) !== active.userId) {
     res
       .status(403)
       .json({ success: false, error: "Not authorized to cancel this run" });

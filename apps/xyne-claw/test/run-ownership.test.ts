@@ -78,18 +78,29 @@ function throwingRedis(): Redis {
   return { set: boom, get: boom, exists: boom, eval: boom, on() { return this; } } as unknown as Redis;
 }
 
+beforeEach(() => {
+  useRuntimeTestKey();
+});
+
+/** The token `pod` holds `sessionId` with. */
+function tokenOf(pod: string, sessionId: string): string {
+  process.env["POD_ID"] = pod;
+  try {
+    return createOwnerToken(sessionId);
+  } finally {
+    delete process.env["POD_ID"];
+  }
+}
+
 describe("run-ownership", () => {
   beforeEach(() => {
     process.env["REDIS_HOST"] = "127.0.0.1";
   });
 
   it("creates distinct owner tokens with a pod prefix", () => {
-    process.env["POD_ID"] = "pod-a";
-    const a = createOwnerToken();
-    const b = createOwnerToken();
+    const a = tokenOf("pod-a", "s1");
     expect(a.startsWith("pod-a:")).toBe(true);
-    expect(a).not.toBe(b);
-    delete process.env["POD_ID"];
+    expect(a).not.toBe(tokenOf("pod-a", "s1"));
   });
 
   it("claims with a TTL and reports ownership to the holder", async () => {
@@ -167,31 +178,27 @@ describe("run-ownership", () => {
 });
 
 describe("ownerPodFromToken", () => {
-  it("splits the single colon of a <pod>:<uuid> token", () => {
-    const token = createOwnerToken();
+  it("names the pod that signed the token for this session", () => {
+    const token = createOwnerToken("s1");
     expect(token.split(":")).toHaveLength(2);
-    expect(token.slice(token.indexOf(":") + 1)).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
-    );
-    expect(ownerPodFromToken(token)).toBe(podName());
+    expect(ownerPodFromToken(token, "s1")).toBe(podName());
+    expect(ownerPodFromToken(tokenOf("xyne-claw-7d9f-abc", "s1"), "s1")).toBe("xyne-claw-7d9f-abc");
   });
 
-  it("keeps hyphens in the pod name intact", () => {
-    expect(ownerPodFromToken("xyne-claw-7d9f-abc:0d1e2f34-5678-4abc-9def-0123456789ab")).toBe("xyne-claw-7d9f-abc");
-  });
-
-  it("returns null without a pod prefix", () => {
-    expect(ownerPodFromToken("no-colon-here")).toBeNull();
-    expect(ownerPodFromToken(":leading")).toBeNull();
-    expect(ownerPodFromToken("")).toBeNull();
+  it("returns null for a token no pod signed, or signed for another session or as another pod", () => {
+    const token = tokenOf("pod-a", "s1");
+    expect(ownerPodFromToken(token, "s2")).toBeNull();
+    expect(ownerPodFromToken(token.replace("pod-a:", "pod-b:"), "s1")).toBeNull();
+    for (const raw of ["pod-a:0d1e2f34-5678-4abc-9def-0123456789ab", "no-colon-here", ":leading", ""]) expect(ownerPodFromToken(raw, "s1"), raw).toBeNull();
   });
 });
 
 describe("ownerStatus", () => {
   const mine = "pod-a:11111111-1111-4111-8111-111111111111";
-  const theirs = "pod-b:22222222-2222-4222-8222-222222222222";
+  let theirs = "";
 
   beforeEach(() => {
+    theirs = tokenOf("pod-b", "s1");
     process.env["REDIS_HOST"] = "127.0.0.1";
   });
 
@@ -220,6 +227,14 @@ describe("ownerStatus", () => {
     const { stub } = memoryRedis();
     __setOwnershipClientForTests(stub);
     await claimOwnership("s1", theirs);
+    expect(await ownerStatus("s1", mine)).toBe("dead-other");
+  });
+
+  it("is dead-other when no pod signed the holder, whatever pod it names", async () => {
+    const { stub, store } = memoryRedis();
+    __setOwnershipClientForTests(stub);
+    await claimOwnership("s1", "pod-b:22222222-2222-4222-8222-222222222222");
+    store.set(podAliveKey("pod-b"), { value: String(Date.now()), ttl: POD_ALIVE_TTL_SECONDS });
     expect(await ownerStatus("s1", mine)).toBe("dead-other");
   });
 
@@ -293,17 +308,36 @@ describe("refresh strategy switch", () => {
     expect(vi.getTimerCount()).toBe(1);
   });
 
-  it("runs onLost once, and only for the token still registered", () => {
+  it("runs onLost once, and only for the token still registered", async () => {
     const lost = vi.fn();
+    const { stub } = memoryRedis();
+    __setOwnershipClientForTests(stub);
+    await claimOwnership("s1", tokenOf("pod-b", "s1"));
     setOwnershipRefreshPort({ postMessage: () => {} });
     registerOwnedSession("s1", token, lost);
 
-    handleOwnershipLoss("s1", "pod-b:44444444-4444-4444-8444-444444444444");
+    await handleOwnershipLoss("s1", "pod-b:44444444-4444-4444-8444-444444444444");
     expect(lost).not.toHaveBeenCalled();
 
-    handleOwnershipLoss("s1", token);
-    handleOwnershipLoss("s1", token);
+    await Promise.all([handleOwnershipLoss("s1", token), handleOwnershipLoss("s1", token)]);
     expect(lost).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the run and takes its key back when no pod signed the new holder", async () => {
+    const lost = vi.fn();
+    const posted: unknown[] = [];
+    const { stub, store } = memoryRedis();
+    __setOwnershipClientForTests(stub);
+    registerOwnedSession("s1", token, lost);
+    setOwnershipRefreshPort({ postMessage: (m) => posted.push(m) });
+    for (const value of ["pod-b:44444444-4444-4444-8444-444444444444", tokenOf("pod-b", "s2")]) {
+      posted.length = 0;
+      store.set("claw:run-owner:s1", { value, ttl: OWNERSHIP_TTL_SECONDS });
+      await handleOwnershipLoss("s1", token);
+      expect(store.get("claw:run-owner:s1")?.value).toBe(token);
+      expect(posted).toEqual([{ type: "own", sessionId: "s1", ownerToken: token }]);
+    }
+    expect(lost).not.toHaveBeenCalled();
   });
 });
 
@@ -350,7 +384,8 @@ describe("direct run owner advertisement", () => {
     const token = await advertiseRunOwner("chat-1", onLost);
     expect(isFencedSession("chat-1")).toBe(false);
 
-    handleOwnershipLoss("chat-1", token!);
+    await claimOwnership("chat-1", tokenOf("pod-queue", "chat-1"), token);
+    await handleOwnershipLoss("chat-1", token!);
     expect(onLost).toHaveBeenCalledTimes(1);
     expect(isFencedSession("chat-1")).toBe(true);
 
@@ -372,7 +407,6 @@ describe("pod address", () => {
   });
 
   it("is read back only as the pod itself published it", async () => {
-    useRuntimeTestKey();
     const { stub, store } = memoryRedis();
     __setOwnershipClientForTests(stub);
     const signed = signPodAddress("pod-a", "http://10.0.0.7:3002", 120);

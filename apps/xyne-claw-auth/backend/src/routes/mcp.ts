@@ -28,7 +28,6 @@ import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafa
 import { isConnectorTool, isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
 import { type Citation } from "xyne-claw-shared";
 import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
-import { POSTMAN_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/postman";
 import { WEBFETCH_SERVER_TYPE, WEBFETCH_SERVER_NAME, WEBFETCH_TOOLS } from "xyne-claw-shared/mcp/webfetch-tools";
 import { knowledgeBaseDispatch, webfetchDispatch } from "../mcp/in-process-dispatch.js";
 import { KNOWLEDGE_BASE_SERVER_TYPE } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/launch";
@@ -606,9 +605,8 @@ const CUSTOM_TOOL_INJECTIONS: ReadonlyArray<{
   // directly, so they work even when the upstream github MCP server fails to
   // spawn.
   { match: (t) => t === "github", tools: [...GITHUB_CUSTOM_TOOLS, ...GITHUB_INSIGHTS_TOOLS], createIfMissing: true },
-  { match: (t) => t === "postman", tools: POSTMAN_CUSTOM_TOOLS, createIfMissing: false },
   { match: (t) => t === "slack", tools: SLACK_CUSTOM_TOOLS, createIfMissing: true },
-  { match: isGrafanaFamilyType, tools: GRAFANA_CUSTOM_TOOLS, createIfMissing: true },
+  { match: (t) => t === "grafana", tools: GRAFANA_CUSTOM_TOOLS, createIfMissing: true },
 ];
 
 /**
@@ -1890,7 +1888,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     }
 
     // Claw's own tools for this connector (Bitbucket PR helpers, GitHub uploads and
-    // insights, Postman monitor runs, Slack channel lookup, Grafana queries) run in
+    // insights, Slack channel lookup, Grafana queries) run in
     // the MCP service's connector-tools server with the connection's credentials,
     // like the connector's upstream server. Bitbucket connections without their
     // own baseUrl use this deployment's.

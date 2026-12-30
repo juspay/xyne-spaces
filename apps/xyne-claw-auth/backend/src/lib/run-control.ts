@@ -20,7 +20,7 @@ import { RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
 import { encryptionTransferToken, signedRequestScopeToken } from "./encryption-scope-token.js";
 import { armHeadlessFinalizeCheck, isScheduledOrAutomationEvent, postBrokenSseTerminalCallback } from "./run-bridge.js";
 import { internalFetch } from "./safe-fetch.js";
-import { serviceAuthHeaders } from "./service-assertion.js";
+import { SERVICE_ASSERTION_HEADER, serviceAuthHeaders, signServiceAssertion } from "./service-assertion.js";
 import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
 import { AGENT_RUN_USER } from "./agent-owned-run.js";
 import { claimAtCreation, ownerOf } from "../acl/policies/conversation.js";
@@ -273,7 +273,8 @@ async function controlRun(action: "cancel" | "interrupt-with-reply", sessionId: 
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", url),
+        // The runtime takes the person from the signed `act`; one from before that reads x-user-id.
+        [SERVICE_ASSERTION_HEADER]: signServiceAssertion("xyne-claw", "POST", new URL(url).pathname, { act: userId.trim() }),
         "x-user-id": userId.trim(),
       },
     });
@@ -313,7 +314,7 @@ export async function cancelRun(sessionId: string, userId: string, userIds: stri
   return result;
 }
 
-/** Ask `userId`'s active run to post a partial reply, then take the queued follow-up. */
+/** For `userId`, who may be a teammate of the run's person: ask the run to post a partial reply, then take the queued follow-up. */
 export function interruptRun(sessionId: string, userId: string): Promise<RunControlResult> {
   return controlRun("interrupt-with-reply", sessionId, userId);
 }

@@ -1851,7 +1851,7 @@ export class ConversationController {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...serviceAuthHeaders('xyne-claw-auth', 'POST', url),
+          ...serviceAuthHeaders('xyne-claw-auth', 'POST', url, body),
           // The acting user comes from a Spaces-signed delegation, not the body alone.
           ...clawDelegationHeaders(actorUserId, { method: 'POST', url, body }),
         },

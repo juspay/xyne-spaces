@@ -1,3 +1,4 @@
+import { bodyHash } from "xyne-claw-shared/mcp/protocol";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createHash } from "node:crypto";
 
@@ -16,7 +17,8 @@ vi.mock("../redis.js", () => ({
   },
 }));
 vi.mock("./service-assertion.js", () => ({
-  serviceAuthHeaders: (aud: string, method: string, path: string) => ({ "x-service-assertion": `${aud} ${method} ${path}` }),
+  SERVICE_ASSERTION_HEADER: "x-service-assertion",
+  signServiceAssertion: (aud: string, method: string, path: string, claims: { bh: string }) => `${aud} ${method} ${path} ${claims.bh}`,
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
 // claw-auth's own progress callbacks are function calls (lib/run-callbacks.ts).
@@ -282,7 +284,7 @@ describe("forgetConnectorAddress", () => {
     await forgetConnectorAddress("org-1", "acme-crm");
     expect(calls).toEqual([{
       path: "/v1/connectors/forget-address",
-      headers: { "content-type": "application/json", "x-service-assertion": "xyne-claw-data-plane POST /v1/connectors/forget-address" },
+      headers: { "content-type": "application/json", "x-service-assertion": `xyne-claw-data-plane POST /v1/connectors/forget-address ${bodyHash('{"org":"org-1","server":"acme-crm"}')}` },
       body: { org: "org-1", server: "acme-crm" },
     }]);
     fakePlane(503);
