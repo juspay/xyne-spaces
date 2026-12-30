@@ -9,6 +9,8 @@ import {
 
 import { lotusStorage } from './localStorage';
 import { isSharedCacheImportKey } from '@/src/storage/mmkv/keyPolicy';
+import { isSharedStoreReachable } from '@/src/storage/mmkv/lastHandoffOp';
+import { noteSignOutSharedCleanup } from '@/src/storage/mmkv/sharedCleanup';
 import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
 import { registerPersistedChatWindowReader } from '@/src/features/chat/navigation/restorePersistedChatWindow';
 import { containsChatWindowTarget } from '@/src/features/chat/navigation/chatWindowContainment';
@@ -636,6 +638,9 @@ class MmkvStorageService implements StorageAdapter {
   }
 
   async dropAllUserDatabases(): Promise<void> {
+    // In the background the shared store is left out of the keys below; it is emptied when the
+    // app is next open (sharedCleanup.ts).
+    noteSignOutSharedCleanup(isSharedStoreReachable());
     const keys = lotusStorage.getAllKeys().filter(isSharedCacheImportKey);
     for (const key of keys) {
       lotusStorage.remove(key);
