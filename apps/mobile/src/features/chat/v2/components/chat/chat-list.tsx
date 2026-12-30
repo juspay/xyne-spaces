@@ -115,6 +115,7 @@ import {
   shouldSuspendVisibleContentAnchoringForTailOpen,
   areChatViewportAnchorsEqual,
   getLatestPendingSend,
+  isMessageForMember,
   overlaySessionSendRow,
   resolveLocalSendTailTransition,
   selectChatListFetchedRows,
@@ -672,9 +673,12 @@ export const ChatList = forwardRef<ChatListHandle, ChatListProps>(function ChatL
       latest: latestConversationsList,
       shouldPromoteLatest: shouldPaintLatestTail,
     });
-    return overlaySessionSendRow(windowed, sessionSendRow);
+    return overlaySessionSendRow(windowed, sessionSendRow).filter(message =>
+      isMessageForMember(message, currentUser?.id),
+    );
   }, [
     cacheRowsForOpen,
+    currentUser?.id,
     isLiveWindowAuthoritative,
     latestConversationsList,
     liveRowsForOpen,

@@ -342,7 +342,7 @@ const getMarkdownUrlSegment = (
 
 const getPreviewMarkdown = (summary: InitialMessageSummary, currentUserId?: string): string => {
   if (!summary) return '';
-  if (summary.visibleTo && currentUserId && summary.visibleTo !== currentUserId) return '';
+  if (summary.visibleTo && summary.visibleTo !== currentUserId) return '';
 
   const forwarded =
     summary.msgType === MessageType.FORWARDED ? parseForwardedMessageXml(summary.content) : null;
@@ -478,7 +478,7 @@ const getLinkPreview = (
   currentUserId?: string,
 ): LinkPreview | null => {
   if (!summary) return null;
-  if (summary.visibleTo && currentUserId && summary.visibleTo !== currentUserId) return null;
+  if (summary.visibleTo && summary.visibleTo !== currentUserId) return null;
 
   const storedMetadata = parseLinkPreviewMd(summary.link_preview_md);
   if (storedMetadata?.url) {

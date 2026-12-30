@@ -177,11 +177,7 @@ export const toConversationInput = (
   if (!summary) {
     return null;
   }
-  if (
-    summary.visibleTo &&
-    ctx.currentUserId.length > 0 &&
-    summary.visibleTo !== ctx.currentUserId
-  ) {
+  if (summary.visibleTo && summary.visibleTo !== ctx.currentUserId) {
     return null;
   }
   const metadata = asMetadata(summary.metadata);

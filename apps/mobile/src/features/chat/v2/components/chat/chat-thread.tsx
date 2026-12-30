@@ -65,6 +65,7 @@ import {
   useIsThreadUnreadable,
   useJoinableChannel,
 } from '@/src/hooks/useJoinableChannel';
+import { useAuth } from '@/src/contexts/AuthContext';
 import { useSelf } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { forgetSavedThread } from '@/src/machines/queryCacheMachine';
@@ -160,6 +161,7 @@ import {
   CHAT_OPEN_SYNC_TIMEOUT_MS,
   deriveChatOpenCase,
   getChatPaintMessageItemType,
+  isMessageForMember,
   shouldConcealChatListForOpenIdentity,
   shouldHoldWarmChatPlacement,
   shouldKeepSeededTailWindow,
@@ -448,6 +450,9 @@ function ChatThreadInner({
   const [datePillCreatedAt, setDatePillCreatedAt] = useState<number | null>(null);
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const currentUser = useSelf();
+  const { user } = useAuth();
+  // Known before the directory has loaded, unlike `currentUser`.
+  const currentUserId = currentUser?.id ?? user?.user_id;
   const usersForIdentityRefresh = useSelector(stateMachineActor, state => state.context.users);
   const zero = useZero();
   const zeroRef = useRef(zero);
@@ -758,8 +763,12 @@ function ChatThreadInner({
       threadId: threadId ?? '',
       preserveOpeningWindow: shouldKeepOpeningThreadWindow,
     });
-    return merged;
+    // The first message stays: the thread hangs on it, and its text is not drawn for anyone else.
+    return merged.filter(
+      (message, index) => index === 0 || isMessageForMember(message, currentUserId),
+    );
   }, [
+    currentUserId,
     isThreadUnreadable,
     messageId,
     messages,

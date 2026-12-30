@@ -929,3 +929,16 @@ export const getRouteOpenLatencyMs = (
 
 export const getChatOpenPaintSource = (openPhase: ChatOpenPhase): ChatOpenPaintSource =>
   openPhase === 'liveFresh' ? 'backend' : openPhase === 'liveHydrating' ? 'local' : 'cache';
+
+/**
+ * Whether a message is for everyone or for this member. One meant for someone else gets no row, nor
+ * does any such message until the signed-in member is known.
+ */
+export const isMessageForMember = (
+  message: { initial_message_md?: string | null; visibleTo?: string | null },
+  userId: string | undefined,
+): boolean => {
+  const visibleTo =
+    message.visibleTo ?? parseInitialMessageMdCached(message.initial_message_md)?.visibleTo;
+  return !visibleTo || visibleTo === userId;
+};
