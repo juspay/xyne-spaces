@@ -44,3 +44,19 @@ describe('getSmartSearchSnippet', () => {
     assert.ok(!result.endsWith('...'), `did not expect trailing ellipsis, got: ${result}`);
   });
 });
+
+describe('getSmartSearchSnippet with hostile mail', () => {
+  it('returns quickly for a huge body of unclosed tags', () => {
+    const started = Date.now();
+    const snippet = getSmartSearchSnippet(`<hi>match</hi> ${'<'.repeat(1_000_000)}`);
+    assert.ok(Date.now() - started < 1_000, `took ${Date.now() - started} ms`);
+    assert.match(snippet, /^<hi>match<\/hi>/);
+  });
+
+  it('still strips ordinary tags', () => {
+    assert.equal(
+      getSmartSearchSnippet('<p>hello <b>big</b> <hi>world</hi></p>'),
+      'hello big <hi>world</hi>',
+    );
+  });
+});

@@ -47,4 +47,19 @@ describe('subagentRisk', () => {
     assert.equal(riskForSubagent('unknown', []), 'unknown');
     assert.equal(riskForSubagent(undefined, undefined), 'unknown');
   });
+
+  it('never calls a server Readable when nothing is known about its tools', () => {
+    assert.equal(riskForSubagent('empty', [integration('empty', 'Empty', [], [])]), 'unknown');
+  });
+
+  it('matches server names exactly, not when one only contains the other', () => {
+    const integrations = [integration('github', 'GitHub', [], ['read'])];
+    assert.equal(riskForSubagent('github-enterprise-admin', integrations), 'unknown');
+    assert.equal(riskForSubagent('git', integrations), 'unknown');
+    assert.equal(riskForSubagent('GitHub', integrations), 'read');
+    assert.equal(
+      integrationLabelForServerType('github-enterprise-admin', integrations),
+      'Github Enterprise Admin',
+    );
+  });
 });

@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo } from 'react';
-import { Text, View } from 'react-native';
+import { Linking, Text, View } from 'react-native';
 import { type LinkPressEvent, type MarkdownStyle } from 'react-native-enriched-markdown';
 import { useCSSVariable } from 'uniwind';
 import { EmailType } from '@xyne/shared';
@@ -8,7 +8,6 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { ConversationComposerMarkdownBody } from '@/src/features/chat/v2/components/conversation-composer/conversation-composer-markdown-body';
 import { buildComposerMarkdownStyle } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
 import { hasMarkdownTable } from '@/src/utils/markdownTable';
-import { useMentionPress } from '@/src/features/chat/v2/components/conversation-composer/utils/useMentionPress';
 import { useCustomEmojis } from '@/src/hooks/useCustomEmojis';
 import { replaceEmojiShortcodesWithMarkdown } from '@/src/utils/flowJsonMarkdown';
 import { mentionLinksToLabels } from '@/src/utils/mentionHtmlToMarkdown';
@@ -59,7 +58,6 @@ function catalogToCustomEmojiMap(
 export const EmailBody = memo(function EmailBody({ body, type }: EmailBodyProps) {
   const { user } = useAuth();
   const currentUserId = user?.user_id ?? undefined;
-  const handleMentionPress = useMentionPress();
   const customEmojis = useCustomEmojis();
 
   const foreground = useCSSVariable('--color-foreground') as string;
@@ -98,13 +96,12 @@ export const EmailBody = memo(function EmailBody({ body, type }: EmailBodyProps)
     };
   }, [foreground, foregroundMuted, cardBg, brand, linkColor, tableHeaderBg, tableBorder]);
 
-  const onLinkPress = useCallback(
-    (event: LinkPressEvent) => {
-      // Anyone can write to a desk, and an in-app link would start a chat with whoever they chose.
-      if (isSafeExternalUrl(event.url)) void handleMentionPress(event.url);
-    },
-    [handleMentionPress],
-  );
+  // Anyone can write to a desk. A link goes only to the browser (or mail, phone): never through
+  // the app's own link handling, where a link to our site can start a chat with whoever it
+  // names, or join a call.
+  const onLinkPress = useCallback((event: LinkPressEvent) => {
+    if (isSafeExternalUrl(event.url)) void Linking.openURL(event.url).catch(() => undefined);
+  }, []);
 
   if (!markdown.trim()) {
     return <Text className='mt-3 text-[14px] italic text-secondary-foreground'>No content</Text>;

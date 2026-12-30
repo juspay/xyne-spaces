@@ -13,8 +13,15 @@ import {
 } from './attachmentPolicy';
 
 const ALL_FILE_TYPES = '*/*';
-/** Where the Expo pickers and the video thumbnailer keep their copies. */
-const PICKED_FILE_DIRECTORIES = ['ImagePicker', 'DocumentPicker', 'VideoThumbnails'];
+/** Where pasted pictures are kept until sent (pasteComposerAttachments). */
+export const PASTED_IMAGE_DIRECTORY = 'PastedImages';
+/** Where the Expo pickers, the video thumbnailer and pasting keep their copies. */
+const PICKED_FILE_DIRECTORIES = [
+  'ImagePicker',
+  'DocumentPicker',
+  'VideoThumbnails',
+  PASTED_IMAGE_DIRECTORY,
+];
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
 
 /** For sign-out: messages use the uploaded file, so the copies are not needed again. */

@@ -1660,6 +1660,19 @@ function joinOrStartRefresh(generation: number, operation: number): Promise<Refr
   return request;
 }
 
+/**
+ * Refreshes still on the wire. The native client saves a reply's cookies as it lands, before any
+ * check here, so one landing after sign-out would put the session back: sign-out cancels them
+ * before it clears the cookies (abortSessionRefreshes).
+ */
+const refreshesOnTheWire = new Set<AbortController>();
+
+/** For sign-out, before the cookies are cleared: a cancelled refresh writes no cookies. */
+export function abortSessionRefreshes(): void {
+  refreshesOnTheWire.forEach(controller => controller.abort());
+  refreshesOnTheWire.clear();
+}
+
 async function performRefreshAuthSession(
   generation: number,
   operation: number,
@@ -1678,6 +1691,8 @@ async function performRefreshAuthSession(
 
   // No local check for the refresh cookie: `xs` is httpOnly and path-scoped, so only the
   // backend can say whether it is there. A missing one comes back as 401 REFRESH_INVALID.
+  const controller = new AbortController();
+  refreshesOnTheWire.add(controller);
   try {
     const response = await mtlsFetch(REFRESH_SESSION_URL, {
       method: 'GET',
@@ -1685,7 +1700,8 @@ async function performRefreshAuthSession(
         Accept: 'application/json',
       },
       skipSessionRefresh: true,
-    });
+      signal: controller.signal,
+    }).finally(() => refreshesOnTheWire.delete(controller));
 
     if (!isAuthScopeCurrent(generation, operation)) {
       return { ok: false, kind: 'transient' };

@@ -8,7 +8,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react-native';
-import { type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -24,6 +24,8 @@ import {
   twinDraftPagerLabel,
   twinDraftSendLabel,
 } from './twin-draft-assist';
+import { ClampedText } from './components/clamped-text';
+import { confirmFullReply } from './components/confirm-full-reply';
 import { twinDestinationName, type TwinReplyDraftView } from './twin-draft-utils';
 
 type TwinAssistDockProps = {
@@ -61,6 +63,19 @@ export function TwinAssistDock({
   onEdit,
   onSend,
 }: TwinAssistDockProps): ReactElement {
+  // Measured per draft, and unmeasured counts as cut: the reply is shown whole before it is sent.
+  const [measured, setMeasured] = useState<{ id: string; isCut: boolean } | null>(null);
+  const isBodyCut = measured?.id !== view.id || measured.isCut;
+  const send = (): void => {
+    if (!isBodyCut || view.action === 'react') {
+      onSend();
+      return;
+    }
+    void confirmFullReply(twinDraftBodyPreview(view)).then(ok => {
+      if (ok) onSend();
+    });
+  };
+
   const foreground = useCSSVariable('--color-foreground') as string;
   const border = useCSSVariable('--color-border') as string;
   const { accentBg, accentFg } = useBubbleAccent();
@@ -164,9 +179,14 @@ export function TwinAssistDock({
         </Pressable>
       ) : null}
 
-      <Text className='text-[14px] leading-5' style={{ color: foreground }} numberOfLines={3}>
+      <ClampedText
+        lines={3}
+        className='text-[14px] leading-5'
+        style={{ color: foreground }}
+        onCutChange={(isCut): void => setMeasured({ id: view.id, isCut })}
+      >
         {twinDraftBodyPreview(view)}
-      </Text>
+      </ClampedText>
 
       <View className='flex-row flex-wrap items-center gap-1.5'>
         {hasWhy ? (
@@ -195,7 +215,7 @@ export function TwinAssistDock({
           accessibilityRole='button'
           accessibilityLabel={twinDraftSendLabel(view)}
           disabled={isPending}
-          onPress={event => stopAndRun(event, onSend)}
+          onPress={event => stopAndRun(event, send)}
           className='ml-auto size-8 items-center justify-center rounded-full active:opacity-80'
           style={{ backgroundColor: accentBg, opacity: isPending ? 0.6 : 1 }}
         >

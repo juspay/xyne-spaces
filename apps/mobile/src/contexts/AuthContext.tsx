@@ -12,6 +12,7 @@ import {
   type CleanupStageResult,
 } from '@/src/utils/runBestEffortCleanup';
 import {
+  abortSessionRefreshes,
   authenticateWithEmail,
   authenticateWithGoogle,
   authenticateWithMicrosoft,
@@ -512,6 +513,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               },
             ]
           : []),
+        {
+          // A refresh still on the wire would write its cookies when it lands, after they are
+          // cleared below, and put the session back.
+          stage: 'abort_session_refreshes',
+          run: abortSessionRefreshes,
+        },
         {
           stage: 'read_stored_user',
           run: (): void => {

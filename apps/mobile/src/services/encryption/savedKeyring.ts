@@ -42,7 +42,7 @@ export async function savedApiEncryption(
   if (pair.publicKey !== snapshot.publicKey) return null;
   const keyring = new TransitKeyring(pair, snapshot.serverKeys, fetchTransitServerKeys);
   setClientManifestKeyring(keyring);
-  // No saved manifest: the server had none for this client (404), so no route has a rule.
+  // No saved manifest: the API client fetches it, and sends nothing it could not encrypt.
   if (snapshot.manifestRaw) await restoreClientManifest(snapshot.manifestRaw);
   return keyring;
 }

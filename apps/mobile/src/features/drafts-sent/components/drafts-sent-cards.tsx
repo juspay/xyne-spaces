@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { memo, useCallback, type ReactElement } from 'react';
+import { memo, useCallback, useState, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -94,6 +94,8 @@ import {
 } from '../twin-draft-api';
 import { dismissTwinDraftLocally, undismissTwinDraftLocally } from '../twin-draft-dismissed';
 import { setTwinDraftOpenSelection } from '../twin-draft-open';
+import { ClampedText } from './clamped-text';
+import { confirmFullReply } from './confirm-full-reply';
 import {
   formatTwinDestinationLabel,
   twinDestinationName,
@@ -353,6 +355,10 @@ export const TwinCard = memo(function TwinCard({
     ? `React in ${source}`
     : formatTwinDestinationLabel(twin, { source, destination });
   const reply = twinDraftPreview(twin);
+  // What "Send as is" sends, as text. The preview is cut by length and by lines.
+  const fullReply = stripDraftHtml(twin.message ?? '');
+  const [measured, setMeasured] = useState<{ id: string; isCut: boolean } | null>(null);
+  const isReplyCut = reply !== fullReply || measured?.id !== twin.id || measured.isCut;
 
   const review = (): void => {
     setTwinDraftOpenSelection({ conversationId: twin.conversationId, draftId: twin.id });
@@ -370,6 +376,16 @@ export const TwinCard = memo(function TwinCard({
    * once, so a row Zero has not dropped yet does not come back.
    */
   const sendAsIs = (): void => {
+    // Never send what was not all on the card: show it whole first.
+    if (!isReaction && isReplyCut) {
+      void confirmFullReply(fullReply).then(ok => {
+        if (ok) sendNowAsIs();
+      });
+      return;
+    }
+    sendNowAsIs();
+  };
+  const sendNowAsIs = (): void => {
     if (isOffline) {
       void haptics.warning();
       toast.warning("You're offline. Reconnect to send.");
@@ -445,12 +461,13 @@ export const TwinCard = memo(function TwinCard({
     >
       <View className='p-3'>
         <TwinQuote twin={twin} />
-        <Text
-          numberOfLines={TWIN_BODY_LINES}
+        <ClampedText
+          lines={TWIN_BODY_LINES}
           className='text-body font-spaces-normal text-spaces-foreground'
+          onCutChange={(isCut): void => setMeasured({ id: twin.id, isCut })}
         >
           {reply}
-        </Text>
+        </ClampedText>
         <View className='mt-3 flex-row gap-2'>
           <CardButton label='Review' icon={Sparkle} iconRole='accent' onPress={review} />
           <CardButton label='Dismiss' icon={X} onPress={dismiss} />

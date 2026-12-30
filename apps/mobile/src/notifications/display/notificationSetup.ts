@@ -103,7 +103,15 @@ async function ensureIosCategories(): Promise<void> {
     },
     {
       id: SOS_ALERT_CATEGORY_ID,
-      actions: [{ id: ACTION_SOS_ACKNOWLEDGE, title: 'Acknowledge', destructive: true }],
+      // Acknowledging tells the sender someone has seen the alert, so the phone must be unlocked.
+      actions: [
+        {
+          id: ACTION_SOS_ACKNOWLEDGE,
+          title: 'Acknowledge',
+          destructive: true,
+          authenticationRequired: true,
+        },
+      ],
     },
   ]);
 }
