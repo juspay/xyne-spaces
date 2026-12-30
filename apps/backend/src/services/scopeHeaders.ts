@@ -1,21 +1,27 @@
 /**
- * The headers that say which workspace an internal service call is for: one scope token in `x-scope-token`.
+ * The headers that say which workspace an internal service call is for: one token in `x-scope-token`.
  *
  * 1. Inside a job or an internal hop (`runWithJobScope`), the token it carries, in every process: a call for
  *    another workspace than the token's is sent with none.
- * 2. Otherwise a deployment that can sign (the backend's API pods) signs a scope token for the context's workspace;
- *    `target.workspaceId` is used only when there is no context, and a call naming a different workspace than the
- *    context is sent with none. Provisioning (`explicit`), calls for a workspace login (`workspaceAccessId`: another
- *    user's, as a socket push) and calls naming only an org (`orgId`, no workspace) are always signed for what they
- *    name, never forwarded.
+ * 2. In a user's request, that user's own access token (`req.authToken`), when the call is for the request's
+ *    workspace and names no other login: nothing is signed. Otherwise (another workspace) the call goes on to 3.
+ * 3. Otherwise a deployment that can sign (the backend) signs a scope token: provisioning (`explicit`),
+ *    calls for a workspace login (`workspaceAccessId`: another user's, as a socket push), and calls with no user
+ *    request. The workspace is the context's; `target.workspaceId` is used only when there is no context, and
+ *    a call naming a different workspace than the context is sent with none. A call that names only an org
+ *    (`orgId`, no workspace) is never sent a user's or forwarded token, and has nothing to sign.
  *
- * A user's own access token is never sent as a scope: the few routes that need the user (key setup) attach it
- * themselves. A call with no token to send goes without one (SCOPE-COMPAT, utils/scopeCompat.ts): the service it
- * calls then works as it did before tokens.
+ * `noUserToken` calls (writes to the search index) never send a user's access token, from 2 or forwarded in 1, where
+ * a token can be signed here for a known workspace: they go to 3. Where nothing can be signed, they send what any
+ * other call would.
+ *
+ * A call with no token to send goes without one (SCOPE-COMPAT, utils/scopeCompat.ts): the service it calls then
+ * works as it did before tokens.
  */
 import { currentRequest, currentWorkspaceId, getContextOrNull } from '@/database/tenant/context';
 import {
   canMintScopeTokens,
+  isAccessToken,
   mintScopeToken,
   SCOPE_TOKEN_HEADER,
   scopeTokenWorkspace,
@@ -34,6 +40,11 @@ export type ScopeTarget = {
    * user: the token is signed for it (`wsa`), in the context's workspace unless `workspaceId` names it.
    */
   workspaceAccessId?: string;
+  /**
+   * The call never sends a user's access token (the request's, or one forwarded by an internal hop) where a token
+   * can be signed here for its workspace: it is signed instead. Elsewhere it is sent as before.
+   */
+  noUserToken?: boolean;
   /**
    * The call is for no workspace and no user, and sends no scope token at all (Google sign-in's code exchange and
    * Google's signing keys, made before anyone is signed in).
@@ -60,16 +71,20 @@ function callSite(): string {
 }
 
 /**
- * The token for a call to `target`, or undefined when there is none to send: a `noScope` call; no job token and
- * nothing this process can sign for; or a call that names another workspace than its job or its context.
+ * The token for a call to `target`, or undefined when there is none to send: a `noScope` call; no job token, no
+ * usable request token, and nothing this process can sign for; or a call that names another workspace than its job
+ * or its context.
  */
 export function scopeTokenFor(target: ScopeTarget): string | undefined {
   if (target.noScope) return undefined;
   const canMint = canMintScopeTokens();
   const orgOnly = target.orgId !== undefined && !target.workspaceId;
   const signed = Boolean(target.explicit || orgOnly || target.workspaceAccessId);
-  // 1. A forwarded token. Provisioning, org-only and workspace-login calls are signed for what they name where the
-  //    key is.
+  // A user's access token gives way to a token signed here, for a call that asks so in a known workspace.
+  const signWorkspace = target.explicit ? target.workspaceId : (currentWorkspaceId() ?? target.workspaceId);
+  const userTokenBarred = Boolean(target.noUserToken && canMint && signWorkspace);
+  // 1. A forwarded token, of either kind. Provisioning, org-only and workspace-login calls are signed for
+  //    what they name where the key is.
   const forwarded = canMint && signed ? undefined : currentJobScopeToken();
   if (forwarded) {
     const wid = scopeTokenWorkspace(forwarded);
@@ -78,9 +93,19 @@ export function scopeTokenFor(target: ScopeTarget): string | undefined {
       scopeCompat('call-other-workspace', callSite(), () => new ScopeTokenError(`The call names workspace ${target.workspaceId}, the forwarded token is for ${wid}`));
       return undefined;
     }
-    return forwarded;
+    // An access token goes as is, unless the call bars it (then signed in 3).
+    if (!isAccessToken(forwarded) || !userTokenBarred) return forwarded;
   }
-  // 2. A scope token, signed here.
+  // 2. The request's own user token, for the request's workspace; anything else is signed below.
+  const userToken = signed || userTokenBarred ? undefined : currentRequest()?.authToken;
+  if (userToken) {
+    const tokenWorkspace = scopeTokenWorkspace(userToken);
+    const context = currentWorkspaceId();
+    const namesOther = Boolean(target.workspaceId && tokenWorkspace && target.workspaceId !== tokenWorkspace);
+    // A scope opened for another workspace inside the request is signed for below.
+    if (!namesOther && (!context || context === tokenWorkspace)) return userToken;
+  }
+  // 3. A scope token, signed here.
   if (!canMint) return undefined;
   const context = target.explicit ? null : currentWorkspaceId();
   if (context && target.workspaceId && context !== target.workspaceId) {
@@ -101,7 +126,7 @@ export function scopeHeadersFor(target: ScopeTarget): Record<string, string> {
   const token = scopeTokenFor(target);
   if (!token) {
     // SCOPE-COMPAT: the call goes without a token.
-    scopeCompat('call-without-token', callSite(), () => new ScopeTokenError(`No scope token for the call to ${describe(target)}: no job token to send, and this process cannot sign one`));
+    scopeCompat('call-without-token', callSite(), () => new ScopeTokenError(`No scope token for the call to ${describe(target)}: no job or request token to send, and this process cannot sign one`));
     return {};
   }
   return { [SCOPE_TOKEN_HEADER]: token };

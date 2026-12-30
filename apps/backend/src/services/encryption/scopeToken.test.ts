@@ -182,13 +182,12 @@ describe('scopeTokenFor in a user request', () => {
     context.userId = 'u1';
   });
 
-  it("signs a scope token for the user, and never sends the request's access token", () => {
-    const token = scopeTokenFor({ workspaceId: 'ws1' })!;
-    expect(token).not.toBe(accessToken);
-    expect(open(token)).toMatchObject({ valid: true, claims: { wid: 'ws1', sub: 'user:u1' } });
-    expect(SCOPE_TOKEN_HEADER).toBe('x-scope-token');
+  it("sends the request's own access token, and signs nothing", () => {
     mockConfig.internal.scopeTokenSigningKey = '';
-    expect(scopeTokenFor({ workspaceId: 'ws1' })).toBeUndefined();
+    expect(scopeTokenFor({ workspaceId: 'ws1' })).toBe(accessToken);
+    expect(scopeTokenFor({})).toBe(accessToken);
+    expect(scopeHeadersFor({ workspaceId: 'ws1' })).toEqual({ 'x-scope-token': accessToken });
+    expect(SCOPE_TOKEN_HEADER).toBe('x-scope-token');
   });
 
   it('signs a scope token for provisioning (explicit) and for an org-wide call', () => {
@@ -213,16 +212,15 @@ describe('scopeTokenFor in a user request', () => {
     expect(() => scopeTokenFor({ workspaceId: 'ws2' })).toThrow(ScopeTokenError);
   });
 
-  it('a forwarded scope token comes first; one for another workspace sends none', () => {
+  it('a forwarded token comes first, of either kind; one for another workspace sends none', () => {
     const job = mintScopeToken({ wid: 'ws1', sub: 'job:q' });
     expect(runWithJobScope({ token: job, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws1' }))).toBe(job);
-    expect(runWithJobScope({ token: job, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws2' }))).toBeUndefined();
+    context.request = undefined;
+    expect(runWithJobScope({ token: accessToken, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws1' }))).toBe(accessToken);
+    expect(runWithJobScope({ token: accessToken, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws2' }))).toBeUndefined();
     mockConfig.internal.scopeTokenEnforce = true;
-    expect(() => runWithJobScope({ token: job, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
-  });
-
-  it('reads no workspace from an access token', () => {
-    expect(scopeTokenWorkspace(accessToken)).toBeUndefined();
+    expect(() => runWithJobScope({ token: accessToken, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
+    expect(scopeTokenWorkspace(accessToken)).toBe('ws1');
   });
 
   it('with no request user, signs one', () => {

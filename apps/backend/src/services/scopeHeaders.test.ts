@@ -32,26 +32,26 @@ beforeEach(() => {
   context.request = undefined;
 });
 
-describe("in a request", () => {
+describe("a request's access token", () => {
   beforeEach(() => {
     context.workspaceId = 'ws1';
     context.userId = 'u1';
-    context.request = { authToken: accessToken(nowSeconds() + 3600) };
   });
 
-  it("mints a scope token for the user, and never sends the request's access token", () => {
-    const token = scopeTokenFor({ workspaceId: 'ws1' })!;
-    expect(token).not.toBe(context.request!.authToken);
-    expect(claimsOf(token)).toMatchObject({ wid: 'ws1', sub: 'user:u1' });
-    expect(scopeHeadersFor({ workspaceId: 'ws1' })).toEqual({ [SCOPE_TOKEN_HEADER]: expect.any(String) });
+  it('is sent, however little time it has left', () => {
+    for (const exp of [nowSeconds() + 3600, nowSeconds() + 30]) {
+      const token = accessToken(exp);
+      context.request = { authToken: token };
+      expect(scopeTokenFor({ workspaceId: 'ws1' })).toBe(token);
+    }
   });
 
-  it('sends no token where nothing can be minted, with SCOPE_TOKEN_ENFORCE off', () => {
-    mockConfig.internal.scopeTokenSigningKey = '';
-    expect(scopeTokenFor({ workspaceId: 'ws1' })).toBeUndefined();
-  });
-
-  it('sends no token for another workspace than the context', () => {
+  it('for another workspace than the call names, gives way to signing, which checks the context', () => {
+    context.request = { authToken: accessToken(nowSeconds() + 3600, 'ws2') };
+    context.workspaceId = 'ws1';
+    // the context is the call's workspace: signed for it
+    expect(claimsOf(scopeTokenFor({ workspaceId: 'ws1' })!)).toMatchObject({ wid: 'ws1', sub: 'user:u1' });
+    // the call names another workspace than the context: no token
     expect(scopeTokenFor({ workspaceId: 'ws3' })).toBeUndefined();
   });
 });
@@ -78,12 +78,9 @@ describe('in a job', () => {
     expect(() => runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
   });
 
-  it('signs instead of forwarding for provisioning, an org-only call or a workspace login', () => {
-    const token = running();
-    context.workspaceId = 'ws1';
-    const signed = runWithJobScope({ token, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws1', explicit: true }))!;
-    expect(signed).not.toBe(token);
-    expect(claimsOf(signed)).toMatchObject({ wid: 'ws1', sub: 'service' });
+  it("forwards an internal hop's access token as is", () => {
+    const access = accessToken(nowSeconds() + 3600);
+    expect(runWithJobScope({ token: access, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws1' }))).toBe(access);
   });
 });
 
@@ -118,6 +115,35 @@ describe('a call with no token to send', () => {
     context.workspaceId = 'ws1';
     expect(() => scopeHeadersFor({ workspaceId: 'ws1' })).toThrow(ScopeTokenError);
     expect(() => runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toThrow(ScopeTokenError);
+  });
+});
+
+describe('a call that bars user tokens (noUserToken)', () => {
+  beforeEach(() => {
+    context.workspaceId = 'ws1';
+    context.userId = 'u1';
+    context.request = { authToken: accessToken(nowSeconds() + 3600) };
+  });
+
+  it("in a request, is signed instead of sending the request's token", () => {
+    expect(claimsOf(scopeTokenFor({ workspaceId: 'ws1', noUserToken: true })!)).toMatchObject({ wid: 'ws1', sub: 'user:u1' });
+  });
+
+  it("with nothing to sign with, sends the request's token as before", () => {
+    const token = context.request!.authToken;
+    mockConfig.internal.scopeTokenSigningKey = '';
+    expect(scopeTokenFor({ workspaceId: 'ws1', noUserToken: true })).toBe(token);
+  });
+
+  it("in a job, forwards the job's scope token, but signs instead of forwarding an internal hop's access token", () => {
+    context.request = undefined;
+    const job = mintScopeToken({ wid: 'ws1', sub: 'job:q' });
+    expect(runWithJobScope({ token: job, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws1', noUserToken: true }))).toBe(job);
+    const access = accessToken(nowSeconds() + 3600);
+    const signed = runWithJobScope({ token: access, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws1', noUserToken: true }))!;
+    expect(claimsOf(signed)).toMatchObject({ wid: 'ws1', sub: 'user:u1' });
+    // without the option, the hop's token goes as is
+    expect(runWithJobScope({ token: access, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws1' }))).toBe(access);
   });
 });
 

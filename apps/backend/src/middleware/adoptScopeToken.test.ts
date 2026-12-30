@@ -5,13 +5,7 @@ jest.mock('@/config/env', () => ({
   config: {
     env: 'test',
     jwt: { secret: 'x'.repeat(32), expirationSeconds: 900 },
-    internal: {
-      scopeTokenSigningKey: '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60',
-      scopeTokenVerifyKey: '',
-      userTokenSigningKey: '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb',
-      userTokenVerifyKey: '',
-      scopeTokenEnforce: false,
-    },
+    internal: { userTokenSigningKey: SEED, userTokenVerifyKey: '', scopeTokenSigningKey: SEED, scopeTokenVerifyKey: '', scopeTokenEnforce: false },
     otel: { serviceName: 'test' },
   },
 }));
@@ -48,6 +42,11 @@ describe('adoptScopeToken', () => {
     expect(adopt(token)).toEqual({ status: undefined, seen: { token } });
   });
 
+  it("adopts a user's unexpired access token", () => {
+    const token = jwtService.generateToken({ sub: 'u1', email: 'a@b.c', name: 'A', workspaceId: 'ws1', memberId: 'm1' }, 600);
+    expect(adopt(token)).toEqual({ status: undefined, seen: { token } });
+  });
+
   it('goes on with no scope at all when there is no header', () => {
     expect(adopt()).toEqual({ status: undefined, seen: { token: undefined } });
   });
@@ -61,7 +60,6 @@ describe('adoptScopeToken', () => {
     ['an expired access token', () => signEdJws('xyne-access', { sub: 'u1', workspaceId: 'ws1', aud: 'xyne-user', iss: 'xyne', exp: now() - 1 }, ed25519KeyFromSeed(SEED))],
     ['an access token another key signed', () => signEdJws('xyne-access', { sub: 'u1', workspaceId: 'ws1', aud: 'xyne-user', iss: 'xyne', exp: now() + 60 }, ed25519KeyFromSeed(OTHER))],
     ['an HS256 access token', () => jwt.sign({ sub: 'u1', workspaceId: 'ws1' }, 'x'.repeat(32), { algorithm: 'HS256', audience: 'xyne-user', issuer: 'xyne', expiresIn: 60, header: { alg: 'HS256', typ: 'xyne-access' } })],
-    ['a valid user access token', () => jwtService.generateToken({ sub: 'u1', email: 'a@b.c', name: 'A', workspaceId: 'ws1', memberId: 'm1' }, 600)],
     ['garbage', () => 'not.a.token'],
   ];
 

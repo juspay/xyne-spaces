@@ -81,10 +81,11 @@ export function buildInOrchestrator(job: IndexJob, row: DocFields): Promise<void
 
 /**
  * `item` with the token of the work sending it (scopeTokenFor: the running job's, or one signed here for the
- * workspace): the orchestrator works in that token's workspace and passes it on with every call the item makes.
+ * workspace; the request user's access token only where nothing can be signed), which the orchestrator passes on
+ * with every call the item makes. Throws when the item names another workspace than the job.
  */
 function withScope<T extends IndexItem>(item: T, workspaceId: string | undefined): T {
-  const scope = scopeTokenFor({ workspaceId: workspaceId || undefined });
+  const scope = scopeTokenFor({ workspaceId: workspaceId || undefined, noUserToken: true });
   return scope ? { ...item, scope } : item;
 }
 

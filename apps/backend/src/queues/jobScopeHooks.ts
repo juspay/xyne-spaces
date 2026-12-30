@@ -17,8 +17,9 @@
  */
 import Bull from 'bull';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { JobWorkspaceError, runWithJobWorkspace } from '@/database/tenant/jobWorkspace';
-import { canMintScopeTokens, canVerifyScopeTokens, mintScopeToken, scopeTokenWorkspace, verifyScopeToken } from '@/services/encryption/scopeToken';
+import { runWithJobWorkspace } from '@/database/tenant/jobWorkspace';
+import { canMintScopeTokens, canVerifyScopeTokens, isAccessToken, mintScopeToken, scopeTokenWorkspace, verifyScopeToken } from '@/services/encryption/scopeToken';
+import { verifyForwardedToken } from '@/services/forwardedScopeToken';
 import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
 import { scopeCompat } from '@/utils/scopeCompat';
 
@@ -57,14 +58,15 @@ export function jobScopeToken(queue: string): string | undefined {
   if (canMintScopeTokens()) {
     // With no context, the running token's workspace is what gets signed for: it is read only once it checks out (an
     // internal hop's token came from another service).
-    const wid = context ?? (running ? verifyScopeToken(running)?.wid : undefined);
+    const wid = context ?? (running ? verifyForwardedToken(running)?.wid : undefined);
     if (wid) return mintScopeToken({ wid, sub: `job:${queue}` });
     // SCOPE-COMPAT: queued without a token.
     scopeCompat('job-queued-without-token', queue, () => new JobScopeRefused(`A job on ${queue} is queued with no workspace context`));
     return undefined;
   }
-  // A worker never queues its job's token for work in another workspace (a step inside asSystem).
-  if (running && (!context || context === scopeTokenWorkspace(running))) return running;
+  // A worker never queues a user's access token: it would sit in Redis for as long as the job waits. Nor its job's
+  // token for work in another workspace (a step inside asSystem).
+  if (running && !isAccessToken(running) && (!context || context === scopeTokenWorkspace(running))) return running;
   // SCOPE-COMPAT: queued without a token.
   scopeCompat('job-queued-without-token', queue, () => new JobScopeRefused(`A job on ${queue} is queued outside a job with a scope token for its workspace`));
   return undefined;
@@ -91,19 +93,12 @@ function takeScope(job: Bull.Job): string | undefined {
 }
 
 /** `workspaceId`: the verified token's `wid`, the workspace the job's DB access is for (tenant/jobWorkspace.ts). */
-export type RunScope = { token: string; queue: string; workspaceId?: string };
+type RunScope = { token: string; queue: string; workspaceId?: string };
 
 /** The scope a job runs in; undefined when it has no usable token and runs as it did before tokens. */
 function scopeOf(queue: string, job: Bull.Job): RunScope | undefined {
-  return adoptedScope(queue, takeScope(job), `Job ${String(job.id)} on ${queue}`);
-}
-
-/**
- * The scope work on `queue` runs in, given the token it was sent with (a job's, or an item the orchestrator was sent):
- * the token and its workspace once it verifies; undefined when there is no usable token (SCOPE-COMPAT: the work
- * runs as it did before tokens). `at` names the work in refusals.
- */
-export function adoptedScope(queue: string, token: string | undefined, at: string): RunScope | undefined {
+  const token = takeScope(job);
+  const at = `Job ${String(job.id)} on ${queue}`;
   if (!token) {
     // SCOPE-COMPAT: runs unscoped.
     scopeCompat('job-without-token', queue, () => new JobScopeRefused(`${at} has no scope token`));
@@ -124,22 +119,8 @@ export function adoptedScope(queue: string, token: string | undefined, at: strin
   return { token, queue, workspaceId: claims.wid };
 }
 
-/**
- * The workspace work sent with `scope` is done in: the token's. `named` is what the work itself names (an index job's or
- * item's `workspaceId`, a search's X-Workspace-Id); naming another workspace than the token is refused.
- * SCOPE-COMPAT: it goes on in the token's workspace.
- */
-export function scopedWorkspace(scope: RunScope, named: string | undefined, at: string): string | undefined {
-  const pin = scope.workspaceId;
-  if (pin && named && named !== pin) {
-    // SCOPE-COMPAT: the token's workspace is used.
-    scopeCompat('job-other-workspace', scope.queue, () => new JobWorkspaceError({ queue: scope.queue, workspaceId: pin }, named, at));
-  }
-  return pin ?? named;
-}
-
 /** Runs `fn` in the job's scope: its token for internal calls, its workspace as the one its DB access is for. */
-export function runInJobScope<T>({ workspaceId, ...scope }: RunScope, fn: () => T): T {
+function runInJobScope<T>({ workspaceId, ...scope }: RunScope, fn: () => T): T {
   return runWithJobScope(scope, () => runWithJobWorkspace(workspaceId ? { queue: scope.queue, workspaceId } : undefined, fn));
 }
 

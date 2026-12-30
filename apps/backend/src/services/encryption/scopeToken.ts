@@ -3,7 +3,9 @@ import { tokenSignKey, tokenVerifyKey, verifySignedToken } from '@/services/toke
 
 /**
  * The backend's signed statement to the services it calls (header `x-scope-token`): which workspace (or
- * org) a request works in, who asks, and optionally which workspace login (`wsa`) it is for.
+ * org) a request works in, who asks, and optionally which workspace login (`wsa`) it is for. The same
+ * header carries a user's own access token when the call is made in that user's request
+ * (services/scopeHeaders.ts).
  * Only the deployment given SCOPE_TOKEN_SIGNING_KEY (the backend's API pods) can sign; workers carry the
  * token their job was queued with (see queues/jobScopeHooks.ts, services/scopeHeaders.ts).
  *
@@ -86,8 +88,8 @@ export function canVerifyScopeTokens(): boolean {
 
 /**
  * The claims of `token` when it is a scope token this backend signed (signature and `typ` checked with
- * the public half of SCOPE_TOKEN_SIGNING_KEY, or SCOPE_TOKEN_VERIFY_KEY where only that is set) and has not
- * expired; null otherwise, and where neither key is set.
+ * the public half of SCOPE_TOKEN_SIGNING_KEY, or SCOPE_TOKEN_VERIFY_KEY where only that is set) and has not expired;
+ * null otherwise, and where neither key is set.
  */
 export function verifyScopeToken(token: string): ScopeClaims | null {
   const payload = verifySignedToken('scope', token, SCOPE_TOKEN_TYP);
@@ -108,15 +110,23 @@ export function verifyScopeToken(token: string): ScopeClaims | null {
 /** Header `typ` of a user's access token (services/jwtService.ts). */
 export const ACCESS_TOKEN_TYP = 'xyne-access';
 
-/** The workspace a scope token names (`wid`), read without checking it (the service it is sent to checks). */
-export function scopeTokenWorkspace(token: string): string | undefined {
-  const decoded = decodeJwsUnverified(token);
-  if (!decoded || decoded.header.typ !== SCOPE_TOKEN_TYP) return undefined;
-  const wid = decoded.payload.wid;
-  return typeof wid === 'string' && wid ? wid : undefined;
+/** Whether `token` is a user's access token rather than a scope token, read without checking it. */
+export function isAccessToken(token: string): boolean {
+  return decodeJwsUnverified(token)?.header.typ === ACCESS_TOKEN_TYP;
 }
 
-/** The org a scope token names (`oid`), read without checking it; undefined for none. */
+/**
+ * The workspace a token names, read without checking it (the service it is sent to checks): a scope
+ * token's `wid`, an access token's `workspaceId`.
+ */
+export function scopeTokenWorkspace(token: string): string | undefined {
+  const decoded = decodeJwsUnverified(token);
+  if (!decoded) return undefined;
+  const wid = decoded.header.typ === ACCESS_TOKEN_TYP ? decoded.payload.workspaceId : decoded.payload.wid;
+  return typeof wid === 'string' ? wid : undefined;
+}
+
+/** The org a scope token names (`oid`), read without checking it; undefined for an access token or none. */
 export function scopeTokenOrg(token: string): string | undefined {
   const decoded = decodeJwsUnverified(token);
   if (!decoded || decoded.header.typ !== SCOPE_TOKEN_TYP) return undefined;

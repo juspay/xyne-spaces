@@ -8,8 +8,7 @@
  *   job-queued-without-token  a job is queued with no token (no workspace context, or a worker outside any job)
  *   job-without-token         a job runs with no token (queued before tokens, or as above): unscoped
  *   job-token-rejected        a job's token does not verify, has expired, or cannot be verified here: unscoped
- *   job-other-workspace       a job opens a DB scope for another workspace than its token's, or an item or search
- *                             the orchestrator was sent names another workspace than its token's
+ *   job-other-workspace       a job opens a DB scope for another workspace than its token's
  *   forwarded-token-rejected  an internal call's forwarded token does not verify: not adopted
  *
  * With SCOPE_TOKEN_ENFORCE on, each of these refuses instead (the error its call site names). To make tokens

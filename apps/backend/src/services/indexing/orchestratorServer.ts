@@ -18,7 +18,7 @@ import { appSchema, VESPA_SCHEMAS, type VespaSchema } from '@/vespa/src/types';
 import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
 import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { buildIndexItemInWorkspace, writeIndexItemInWorkspace } from '@/bypassAcl/indexingOrchestratorServices';
-import { adoptedScope, runInJobScope, scopedWorkspace, type RunScope } from '@/queues/jobScopeHooks';
+import { runWithJobScope } from '@/services/scopeContext';
 import { documentBuildDeps } from './documentBuild';
 import { BRAIN_SCHEMAS } from './brainSchemas';
 
@@ -27,9 +27,8 @@ import { BRAIN_SCHEMAS } from './brainSchemas';
  * worker reads the database and sends each row (POST /index, `build`); here the document is built from it (the
  * encryption service shapes it, storage gives a file's content), sealed for the Vespa gateway (VESPA_GATEWAY_URL:
  * hashed, embedded, `_enc` twins turned into workspace DEK) and written to Vespa. It also takes the pipeline's deletes
- * and thread updates, reads documents (POST /get) and runs the app's searches (POST /search). Every item and search
- * is worked on in the workspace of the scope token it was sent with (scopedItem). It reads no database or queue, and
- * never logs a document or a query.
+ * and thread updates, reads documents (POST /get) and runs the app's searches (POST /search). It reads no database or
+ * queue, and never logs a document or a query.
  */
 
 /** How much of a write's error is sent back: enough to name the problem, never a document's content. */
@@ -122,22 +121,6 @@ async function writeItem(crud: CRUDService, vespa: VespaClient, item: WriteItem)
   }
 }
 
-/**
- * `item` as it is worked on: in its token's workspace, whatever workspace it names itself. Without a usable token
- * (SCOPE-COMPAT) the item is worked on as sent, in the workspace it names.
- */
-function scopedItem(item: IndexItem): { item: IndexItem; scope: RunScope | undefined } {
-  const at = `${item.op} ${item.schema}/${item.docId}`;
-  const scope = adoptedScope('orchestrator', item.scope, at);
-  if (!scope) return { item, scope };
-  if (item.op === 'build') {
-    const workspaceId = scopedWorkspace(scope, item.job.workspaceId, at);
-    return { item: workspaceId ? { ...item, job: { ...item.job, workspaceId } } : item, scope };
-  }
-  const workspaceId = scopedWorkspace(scope, item.workspaceId, at);
-  return { item: workspaceId ? { ...item, workspaceId } : item, scope };
-}
-
 /** Builds a fetched row into its document and writes it, as the worker would in one network. */
 async function buildItem(deps: BuildDeps, item: BuildItem): Promise<IndexItemResult> {
   try {
@@ -189,21 +172,13 @@ export function startOrchestratorServer(): Server {
 
   const buildDeps = documentBuildDeps(crud);
 
-  // Each item runs in the workspace of the scope token it was sent with (one push can hold several workspaces' rows):
-  // the calls it makes to other services carry that token, and this process never signs one.
+  // Each item runs with the scope token it was sent with (one push can hold several workspaces' rows): the calls it
+  // makes to other services carry that token, and this process never signs one.
   function index(items: IndexItem[]): Promise<IndexItemResult[]> {
     return Promise.all(
-      items.map(async (sent) => {
-        let scoped: { item: IndexItem; scope: RunScope | undefined };
-        try {
-          scoped = scopedItem(sent);
-        } catch (error) {
-          return { ok: false, error: errorText(error) };
-        }
-        const { item, scope } = scoped;
-        const run = () => (item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, vespa, item));
-        return scope ? runInJobScope(scope, run) : run();
-      }),
+      items.map(item =>
+        runWithJobScope({ token: item.scope, queue: 'orchestrator' }, () =>
+          item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, vespa, item))),
     );
   }
 
@@ -214,15 +189,13 @@ export function startOrchestratorServer(): Server {
     return crud.getDocument(docId, schema);
   }
 
-  // A search runs in the workspace of the scope token it was sent with, like an index item.
+  // A search runs with the scope token it was sent with, like an index item.
   function search(
     request: object,
     { encryptedSummaries, workspaceId, scope }: { encryptedSummaries: boolean; workspaceId?: string; scope?: string },
   ): Promise<unknown> {
-    const adopted = adoptedScope('orchestrator', scope, 'A search');
-    const workspace = adopted ? scopedWorkspace(adopted, workspaceId, 'A search') : workspaceId;
-    const run = () => vespa.searchDirect(request, { encryptedSummaries, workspaceId: workspace });
-    return adopted ? runInJobScope(adopted, run) : run();
+    return runWithJobScope({ token: scope, queue: 'orchestrator' }, () =>
+      vespa.searchDirect(request, { encryptedSummaries, workspaceId }));
   }
 
   function logError(message: string, error: unknown): void {
