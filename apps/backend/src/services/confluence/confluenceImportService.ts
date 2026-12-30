@@ -9,7 +9,7 @@ import { newConnectId, resolveCanvasConnectId, ConnectEntityType } from '@/datab
 import { logger } from '@/utils/logger';
 import { convertMarkdownToBlockNote } from '@/services/canvasService';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
-import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import { deleteCreatedCanvas } from '@/bypassAcl/ysweetServices';
 import { getStorageService } from '@/services/storage';
 import { config } from '@/config/env';
@@ -1304,7 +1304,6 @@ export class ConfluenceImportService {
     ]);
 
     try {
-      await keyNewCanvas(canvasId, { workspaceId });
       if (!(await writeCanvasContent(canvasId, safeContent as unknown as BlockNoteBlock[]))) throw new Error('canvas content write failed');
     } catch (error) {
       // a re-run finds the row and would leave it empty.

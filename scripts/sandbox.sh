@@ -325,7 +325,6 @@ services:
       - GCS_PROJECT_ID=xyne-spaces
       - GCS_BUCKET_NAME=xyne-spaces-chat-documents
       - TRANSCRIPTION_BUCKET_NAME=transcription-dev-v2
-      - GCS_CANVAS_BUCKET_NAME=xyne-spaces-canvas-documents
       - SUPERPOSITION_ENDPOINT=http://xyne-sandbox-superposition:8080
       - SUPERPOSITION_TOKEN=MTIzNDU2
       - SUPERPOSITION_ORG_ID=localorg

@@ -238,9 +238,6 @@ GCS_BUCKET_NAME: {{ . | quote }}
 {{- with $b.docs }}
 GCS_DOCS_BUCKET_NAME: {{ . | quote }}
 {{- end }}
-{{- with $b.canvas }}
-GCS_CANVAS_BUCKET_NAME: {{ . | quote }}
-{{- end }}
 {{- with $b.recordings }}
 GCS_SESSION_RECORDING_BUCKET_NAME: {{ . | quote }}
 {{- end }}

@@ -97,7 +97,6 @@ const envSchema = Joi.object({
   MIGRATION_WORKER_PROCESSES: Joi.number().default(1),            // worker PROCESSES forked inside the pod (the real CPU-parallelism knob). RESTART-required; 1 = single process (no fork)
   MIGRATION_INGEST_CONTROL: Joi.boolean().default(false), // kill-switch: gates the start/stop-ingestion routes (and the dashboard button). Off = ingestion queue can't be toggled.
   MIGRATION_APP_CREATOR_EMAIL: Joi.string().allow('').default(''), // existing user's email to own bot/app rows created during migration (alert/webhook channels)
-  GCS_CANVAS_BUCKET_NAME: Joi.string().allow('').default(''),
   GCS_CANVAS_VERSIONS_BUCKET_NAME: Joi.string().allow('').default(''),
   GCS_DOCS_BUCKET_NAME: Joi.string().allow('').default(''),
   GCS_MAX_FILE_SIZE_MB: Joi.number().default(1024),
@@ -293,9 +292,6 @@ const envSchema = Joi.object({
   Y_SWEET_BACKEND_KEY_ID: Joi.string().allow('').default('spaces-ysweet-1'),
   // y-sweet's public keys for its signed calls: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   Y_SWEET_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
-  // y-sweet's object prefix in GCS_CANVAS_BUCKET_NAME (its STORAGE_PREFIX, or the path of its
-  // gs:// store); docs are at <prefix>/<docId>/data.ysweet.
-  Y_SWEET_STORAGE_PREFIX: Joi.string().allow('').default(''),
   // Canvas content encryption: new canvases get their own key, and Y-Sweet holds their letters and
   // values encrypted. Needs ENABLE_DB_ENCRYPTION and ENC_WORKSPACE_PROVISION.
   CANVAS_CONTENT_ENCRYPTION_ENABLED: Joi.boolean()
@@ -1152,7 +1148,6 @@ export const config = {
     projectId: envVars.GCS_PROJECT_ID,
     bucketName: envVars.GCS_BUCKET_NAME,
     migrationBucketName: envVars.MIGRATION_GCS_BUCKET,
-    canvasBucketName: envVars.GCS_CANVAS_BUCKET_NAME,
     canvasVersionsBucketName: envVars.GCS_CANVAS_VERSIONS_BUCKET_NAME as string,
     docsBucketName: envVars.GCS_DOCS_BUCKET_NAME,
     sessionRecordingBucketName: envVars.GCS_SESSION_RECORDING_BUCKET_NAME,
@@ -1330,7 +1325,6 @@ export const config = {
     backendPrivateKey: envVars.Y_SWEET_BACKEND_PRIVATE_KEY as string,
     backendKeyId: envVars.Y_SWEET_BACKEND_KEY_ID as string,
     servicePublicKeys: envVars.Y_SWEET_SERVICE_PUBLIC_KEYS as string,
-    storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
     contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
   },
 

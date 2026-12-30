@@ -254,7 +254,7 @@ export class CallController {
             isRecording: true,
           },
         });
-        await keyNewCanvas(notesCanvasId, { emptyRow: true });
+        await keyNewCanvas(notesCanvasId);
 
         stage = 'detailed_summary_canvas_creation';
         const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId(

@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage/storageServiceFactory';
 import { getEncryptionProvider } from '@/services/encryption';
 import { prepareYSweetDocKey } from '@/services/ysweetDocKeys';
+import { logger } from '@/utils/logger';
 
 /**
  * One immutable object per canvas version: `{canvasId}/{versionId}.json`, the blob (CanvasContentKey) encrypted again
@@ -15,7 +16,7 @@ export const versionObjectKey = (canvasId: string, versionId: string): string =>
 /**
  * Version objects only while Enc encrypts and canvases have store keys: with ENABLE_DB_ENCRYPTION off its
  * encrypt passes the value through, and a write-once object would never get the store key. A reader opens one only
- * through the answer step. Off: versions stay in the row, M2 writes the objects later.
+ * through the answer step. Off: versions stay in the row.
  */
 export const versionObjectsOn = (): boolean =>
   !!config.gcs.canvasVersionsBucketName &&
@@ -62,4 +63,11 @@ export async function deleteCanvasVersions(canvasId: string): Promise<number> {
   const files = await s.listFiles(`${canvasId}/`);
   await Promise.all(files.map(f => s.deleteFile(f.name)));
   return files.length;
+}
+
+/** Call after the canvas rows are gone. Never throws: the user's delete must not fail on GCS. */
+export async function dropCanvasVersionObjects(canvasIds: string[]): Promise<void> {
+  if (!config.gcs.canvasVersionsBucketName) return;
+  await Promise.all(canvasIds.map(id => deleteCanvasVersions(id).catch(error =>
+    logger.warn('[canvas-versions] could not delete the version objects of a deleted canvas', { canvasId: id, error }))));
 }

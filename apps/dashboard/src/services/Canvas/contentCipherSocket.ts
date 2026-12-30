@@ -8,7 +8,6 @@ import {
   type CanvasContentCipher,
 } from '@xyne/crypto/canvasContentCipher';
 import { unwrapCanvasContentKey, type CanvasContentKeys } from '@xyne/crypto/canvasKeys';
-import { fromBase64 } from '@xyne/shared';
 import { encryptionActor, getEncryptionState } from '../../machines/encryptionMachine';
 import { canvasService, type CanvasOpenRequest, type YSweetAuthToken } from './canvasService';
 
@@ -16,12 +15,8 @@ const { CONNECTING, OPEN, CLOSING, CLOSED } = WebSocket;
 
 export interface CanvasSession {
   token: YSweetAuthToken;
-  /** CanvasContentKey as non-extractable keys; null for a legacy plaintext canvas. */
+  /** CanvasContentKey as non-extractable keys; null with canvas encryption off. */
   keys: CanvasContentKeys | null;
-  /** The backend runs lazy migrations (CANVAS_CONTENT_ENCRYPTION_ENABLED). */
-  migrationEnabled: boolean;
-  /** The marker's state vector at ticket time; the Zero row can lag behind it. */
-  legacySv?: string;
 }
 
 async function unwrapCanvasContentKeys(
@@ -38,13 +33,10 @@ const encryptionReady = (): Promise<unknown> =>
   waitFor(encryptionActor, s => s.matches('ready'), { timeout: 10_000 }).catch(() => undefined);
 
 async function fetchCanvasSession(request: CanvasOpenRequest): Promise<CanvasSession> {
-  const { canvasContentKey, migrationEnabled, legacySv, ...token } =
-    await canvasService.openCanvas(request);
+  const { canvasContentKey, ...token } = await canvasService.openCanvas(request);
   return {
     token,
     keys: canvasContentKey ? await unwrapCanvasContentKeys(canvasContentKey, token.docId) : null,
-    migrationEnabled: migrationEnabled === true,
-    ...(legacySv ? { legacySv } : {}),
   };
 }
 
@@ -149,14 +141,8 @@ class ContentCipherSocket {
   }
 }
 
-/**
- * Plain frames; only SYNC step2 / update letters and values go through the canvas content cipher.
- * `getLegacySv` is the `_migrating` marker's state vector: items it covers stay plaintext.
- */
-export function withContentCipher(
-  getTicket: () => Promise<CanvasSession>,
-  getLegacySv: () => Uint8Array | undefined,
-): {
+/** Plain frames; only SYNC step2 / update letters and values go through the canvas content cipher. */
+export function withContentCipher(getTicket: () => Promise<CanvasSession>): {
   getAuthToken: () => Promise<YSweetAuthToken>;
   WebSocketPolyfill: typeof WebSocket;
   /** Drops this provider's hold on the canvas key. */
@@ -192,10 +178,7 @@ export function withContentCipher(
         return token;
       }
       keyed = true;
-      const cipher = await makeCanvasContentCipher(
-        keys,
-        session.legacySv ? fromBase64(session.legacySv) : getLegacySv(),
-      );
+      const cipher = await makeCanvasContentCipher(keys);
       heldDocId = token.docId;
       rememberCanvasCipher(token.docId, holder, cipher);
       if (token.token) ciphers.set(token.token, cipher);

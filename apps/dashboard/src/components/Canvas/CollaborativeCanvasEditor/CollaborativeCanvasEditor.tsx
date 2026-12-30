@@ -134,7 +134,8 @@ interface CollaborativeCanvasEditorProps {
   placeholder?: string;
   className?: string;
   onFileUpload?: (file: File) => Promise<string>;
-  onChange?: (blocks: PartialBlock[]) => void;
+  /** `local`: this user's edit; false for a remote or sync update. */
+  onChange?: (blocks: PartialBlock[], local: boolean) => void;
   onSave?: (blocks: PartialBlock[]) => void;
   onCollaboratorsChange?: (collaborators: CollaboratorInfo[]) => void;
   initialLegacyContent?: PartialBlock[] | undefined;
@@ -223,14 +224,12 @@ export const CollaborativeCanvasEditor = forwardRef<
     const {
       docId,
       doc,
-      migrationEnabled,
       fragment,
       provider,
       awareness,
       collaborators,
       connectionStatus,
       isReadOnly,
-      canEdit,
       connectionFailed,
       isReconnecting,
       reconnect,
@@ -240,7 +239,6 @@ export const CollaborativeCanvasEditor = forwardRef<
       userName: currentUserName,
       userColor: currentUserColor,
       channelId,
-      rowContent,
     });
 
     useEffect(() => {
@@ -609,16 +607,13 @@ export const CollaborativeCanvasEditor = forwardRef<
       (blocks: unknown[]): void => replaceNow(blocks as PartialBlock[]),
       [replaceNow],
     );
-    const isPreparingCanvas = useCanvasDbSnapshot({
+    useCanvasDbSnapshot({
       docId,
       doc,
       provider,
       editor,
       content: rowContent,
-      migrationEnabled,
-      awareness,
       canWrite: !isReadOnly,
-      canEdit,
       ready: canReplace,
       replaceBlocks: replaceDbBlocks,
     });
@@ -746,11 +741,17 @@ export const CollaborativeCanvasEditor = forwardRef<
       }, 1000);
     }, [extractHeadings]);
 
-    const handleCollaborativeChange = useCallback(() => {
-      refreshCommentHighlights();
-      debouncedExtractHeadings();
-      onChange?.(editor.document as PartialBlock[]);
-    }, [debouncedExtractHeadings, editor, onChange, refreshCommentHighlights]);
+    const handleCollaborativeChange = useCallback(
+      (_editor: unknown, context: { getChanges: () => { source: { type: string } }[] }) => {
+        refreshCommentHighlights();
+        debouncedExtractHeadings();
+        onChange?.(
+          editor.document as PartialBlock[],
+          context.getChanges().some(change => change.source.type !== 'yjs-remote'),
+        );
+      },
+      [debouncedExtractHeadings, editor, onChange, refreshCommentHighlights],
+    );
 
     const isApplyingRecordingSummaryEditColorRef = useRef(false);
     useEffect(() => {
@@ -931,15 +932,8 @@ export const CollaborativeCanvasEditor = forwardRef<
           >
             <CanvasWidthHandles surfaceRef={containerRef} />
             {header}
-            {isPreparingCanvas && (
-              <div className='absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-muted-foreground'>
-                <Loader2 size={16} className='animate-spin' />
-                Preparing canvas…
-              </div>
-            )}
             <div
-              className={`blocknote-editor-wrapper w-full max-w-full ${isPreparingCanvas ? 'invisible' : ''}`}
-              aria-hidden={isPreparingCanvas}
+              className='blocknote-editor-wrapper w-full max-w-full'
               style={{
                 wordBreak: 'break-word',
                 overflowWrap: 'break-word',

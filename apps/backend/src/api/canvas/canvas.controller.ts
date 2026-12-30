@@ -21,7 +21,7 @@ import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { cleanupProxiedFile } from '@/utils/attachmentUtils';
 import { enqueueRenditions, uploadFiles } from '@/services/fileUploadService';
 import { config } from '@/config/env';
-import { keyNewCanvas, readCanvasContent, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { readCanvasContent, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { uploadSingle } from '@/middleware/upload';
 import { isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
@@ -914,7 +914,6 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
       }
     }
 
-    await keyNewCanvas(canvasId);
     // also the key, while the doc is empty, so claw-auth never writes a keyless new canvas.
     if (!(await writeCanvasContent(canvasId, blocks))) {
       throw new ContractError(500, { error: 'Failed to initialize canvas content' });

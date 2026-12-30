@@ -1003,10 +1003,14 @@ const CanvasScreen: React.FC<CanvasScreenProps> = ({
   }, [z]);
   flushCollaborativeCanvasTimestampRef.current = flushCollaborativeCanvasTimestamp;
 
-  const handleCollaborativeContentChange = useCallback((blocks: PartialBlock[]): void => {
-    latestContentRef.current = blocks;
-    hasPendingCollaborativeTimestampRef.current = true;
-  }, []);
+  const handleCollaborativeContentChange = useCallback(
+    (blocks: PartialBlock[], local: boolean): void => {
+      latestContentRef.current = blocks;
+      // a remote or sync update is not this user's edit: it must not move the canvas up the list.
+      if (local) hasPendingCollaborativeTimestampRef.current = true;
+    },
+    [],
+  );
 
   useEffect(() => {
     return (): void => {

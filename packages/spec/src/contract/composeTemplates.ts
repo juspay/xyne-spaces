@@ -866,15 +866,6 @@ export const canvasMarkdownEditTemplate = declareComposeTemplate({
 });
 
 /**
- * M1's plain snapshot `doc` → `{ blocks, markdown, update }`: the update copies its body (or puts `blocks` in its
- * place) as fresh items and deletes every older item.
- */
-export const canvasPlainYsweetDocTemplate = declareComposeTemplate({
-  name: 'canvasPlainYsweetDoc',
-  inputs: z.object({ doc: z.string(), blocks: z.array(z.unknown()).optional() }),
-});
-
-/**
  * The detailed-summary canvas from a call summary's LLM reply: the encryption service sets `reply` (the egress
  * proxy's LLM answer, decrypted there), the backend sends the rest. Returns `CallSummaryOutput` as JSON, with `doc`
  * also an `update` replacing its body; the encryption service seals `markdown` as the canvas blob.
@@ -1052,7 +1043,6 @@ export const COMPOSE_TEMPLATES = {
   canvasPlainBlockNote: canvasPlainBlockNoteTemplate,
   canvasSealedMarkdown: canvasSealedMarkdownTemplate,
   canvasMarkdownEdit: canvasMarkdownEditTemplate,
-  canvasPlainYsweetDoc: canvasPlainYsweetDocTemplate,
   canvasSealedCallSummary: canvasSealedCallSummaryTemplate,
   forwardedMessage: forwardedMessageTemplate,
   forwardedMessageEdit: forwardedMessageEditTemplate,

@@ -9,7 +9,7 @@ import { logger } from '@/utils/logger';
 import { uploadFiles } from '@/services/fileUploadService';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
-import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import { deleteCreatedCanvas } from '@/bypassAcl/ysweetServices';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { isCanvasFile, type SlackFile } from './channelFiles';
@@ -353,7 +353,6 @@ async function createCanvas(cv: ChannelCanvas, createdBy: string, target: Migrat
   });
   // Populate the collaborative doc so the editor renders content (DB content alone isn't enough).
   try {
-    await keyNewCanvas(canvasId, { workspaceId: target.workspaceId });
     if (!(await writeCanvasContent(canvasId, content))) throw new Error('canvas content write failed');
   } catch (error) {
     // a re-run skips an existing row: an empty one would stay empty.

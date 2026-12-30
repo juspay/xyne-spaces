@@ -79,10 +79,9 @@ export const canvasBlobSchema = z.object({
   rev: z.number().optional(),
 });
 
-/** `canvases.content` as a writer sends it (CanvasStoredContent): a content blob, the migration marker or plain blocks. */
+/** `canvases.content` as a writer sends it (CanvasStoredContent): a content blob or plain blocks. */
 export const canvasStoredContentSchema = z.union([
   canvasBlobSchema.catchall(otherKeys),
-  z.object({ _migrating: z.literal('v1'), legacySv: z.string(), legacy: canvasBlocks, rev: z.number().optional() }).catchall(otherKeys),
   canvasBlocks,
 ]);
 
@@ -745,15 +744,6 @@ export const mutatorContracts = {
   'canvasVersion.restore': defineRequestContract({
     schema: z.object({
       id: z.string(),
-      timestamp: z.number(),
-    }),
-  }),
-
-  'canvasVersion.reseal': defineRequestContract({
-    schema: z.object({
-      id: z.string(),
-      content: canvasStoredContentSchema,
-      contentHash: z.string().min(1),
       timestamp: z.number(),
     }),
   }),

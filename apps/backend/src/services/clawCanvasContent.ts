@@ -1,6 +1,6 @@
 import { runComposeTemplate } from '@xyne/transform';
 import { isEncryptedBlob, stateHash, type CanvasStoredContent } from '@xyne/crypto/canvasBlob';
-import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
+import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
 import { docOf } from '@xyne/transform/utils/canvas';
 import { type api, type RouteQuery, type RouteResponse } from '@xyne/spec';
 import type { z } from 'zod';
@@ -87,7 +87,6 @@ export async function writeClawCanvas(user: Caller, canvasId: string, body: Writ
   return withCanvasWriteLock(found.id, async () => {
     const { title, sdlc, plainMarkdown } = body;
     const { canvas, actor, channelId, wikiPage } = await canvasFor(user, found.id, true, sdlc);
-    if (isCanvasMigrating(canvas.content)) throw new AppError('The canvas is being encrypted; try again shortly', 409, 'CANVAS_MIGRATING');
     const rev = canvasContentRev(canvas.content);
     if (body.baseRev !== undefined && body.baseRev !== rev) throw new AppError('The canvas content changed; read it again and retry', 409, 'CANVAS_REV_CONFLICT');
 

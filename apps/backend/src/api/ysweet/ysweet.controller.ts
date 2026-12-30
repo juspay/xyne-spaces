@@ -8,12 +8,9 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
 import { getTrustedOriginalHost, type UrlRequest } from '@/utils/publicUrls';
-import * as Y from 'yjs';
-import { ysweetCloseSessions, ysweetGetAsUpdate, ysweetGetClientToken } from '@/utils/ysweetUtils';
-import { canvasKeyOrgId, keyNewCanvas, readCanvasRowForWrite } from '@/utils/canvasContentWriter';
-import type { CanvasMigratingMarker } from '@xyne/crypto/canvasBlob';
-import { deleteCreatedCanvas, isCanvasRevConflict, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
-import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
+import { ysweetGetClientToken } from '@/utils/ysweetUtils';
+import { canvasKeyOrgId, keyEmptyCanvas, keyNewCanvas } from '@/utils/canvasContentWriter';
+import { deleteCreatedCanvas } from '@/bypassAcl/ysweetServices';
 import { DatabaseClient } from '@/database/client';
 import { validateYSweetAccess, validateYSweetAccessForNamedUser } from '@/bypassAcl/apiRouteServices';
 
@@ -127,33 +124,26 @@ function processClientTokenUrls(
 
 type CanvasCaller = UrlRequest & { user: AuthenticatedUser | undefined; cookies: Readonly<Record<string, string | undefined>> };
 
-/**
- * Whether a canvas is keyed (encrypted, or migrating), by JSON path filters so only a migrating
- * canvas loads its content (for `legacySv`). Plain queries under the caller's Canvas ACL: both
- * callers run after checkCanvasAccess, which read the same row under it.
- */
-async function readCanvasKeyState(canvasId: string): Promise<{ workspaceId: string; keyed: boolean; legacySv: string | null } | null> {
+/** Whether a canvas is keyed. Plain queries under the caller's Canvas ACL: both callers run after checkCanvasAccess. */
+async function readCanvasKeyState(canvasId: string): Promise<{ workspaceId: string; keyed: boolean } | null> {
   const db = DatabaseClient.getInstance();
-  const marked = (key: '_enc' | '_migrating') => ({ id: canvasId, content: { path: [key], equals: 'v1' } });
-  const [row, encrypted, migrating] = await Promise.all([
+  const [row, encrypted] = await Promise.all([
     db.canvas.findUnique({ where: { id: canvasId }, select: { workspaceId: true } }),
-    db.canvas.count({ where: marked('_enc') }),
-    db.canvas.findFirst({ where: marked('_migrating'), select: { content: true } }),
+    db.canvas.count({ where: { id: canvasId, content: { path: ['_enc'], equals: 'v1' } } }),
   ]);
   if (!row) return null;
-  const legacySv = (migrating?.content as { legacySv?: unknown } | undefined)?.legacySv;
-  return { workspaceId: row.workspaceId, keyed: encrypted > 0 || !!migrating, legacySv: typeof legacySv === 'string' ? legacySv : null };
+  return { workspaceId: row.workspaceId, keyed: encrypted > 0 };
 }
 
 /**
  * `POST /api/canvas/open` (`open`): one call per socket attempt. Get-or-create (`createCanvas`),
- * lazy migration (`migrate`), one Enc `open-key`, one Y-Sweet ticket. `canvasContentKey: null` = legacy.
+ * one Enc `open-key`, one Y-Sweet ticket. `canvasContentKey: null` = canvas encryption off.
  */
 type OpenBody = Omit<z.infer<typeof api.canvas.open.body>, 'title'> & { title: string | undefined };
 
 async function openCanvas(body: OpenBody, caller: CanvasCaller) {
   try {
-    const { docId, channelId, projectId, folderId, title, createCanvas, migrate } = body;
+    const { docId, channelId, projectId, folderId, title, createCanvas } = body;
     const userId = caller.user!.id;
 
     const authResult = await canvasAuthService.checkCanvasAccess(docId, userId);
@@ -183,7 +173,7 @@ async function openCanvas(body: OpenBody, caller: CanvasCaller) {
         });
         canEdit = true;
         created = true;
-        await keyNewCanvas(canonicalDocId, { emptyRow: true });
+        await keyNewCanvas(canonicalDocId);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : '';
         if (errorMessage.includes('permission to create canvas')) {
@@ -206,52 +196,21 @@ async function openCanvas(body: OpenBody, caller: CanvasCaller) {
       });
     }
 
-    let migrating = migrate === true;
-    if (migrating && !canEdit) {
-      throw new ContractError(403, { error: 'Forbidden', message: 'Edit access required to migrate' });
-    }
-    // the key comes only after the marker is in the DB, so a crash can resume.
-    let marker = migrating ? await readCanvasRowForWrite(canonicalDocId) : null;
-    if (migrating && !isCanvasMigrating(marker?.content)) {
-      throw new ContractError(409, { error: 'Write the migration marker first', code: 'CANVAS_NOT_MIGRATING' });
-    }
-
     const authorization = canvasAuthService.getYSweetAuthorizationLevel(canEdit);
     let canvasContentKey: string | null;
     try {
-      canvasContentKey = await openKey(canonicalDocId, created || migrating);
+      canvasContentKey = await openKey(canonicalDocId, created, canEdit);
     } catch (error) {
       // a new canvas without its key would open as plaintext.
       if (created) await deleteCreatedCanvas(canonicalDocId);
       throw error;
     }
-    // a migration that stopped after its marker but before its key: an editor's open resumes it.
-    if (!canvasContentKey && !migrating && canEdit && config.ysweet.contentEncryption) {
-      const row = await readCanvasRowForWrite(canonicalDocId);
-      if (isCanvasMigrating(row?.content)) {
-        marker = row;
-        migrating = true;
-        canvasContentKey = await openKey(canonicalDocId, true);
-      }
-    }
-    // plain sockets of the doc close; every reconnect gets a ticket with the key.
-    if (migrating && canvasContentKey && marker && isCanvasMigrating(marker.content)) {
-      await ysweetCloseSessions([], [canonicalDocId]);
-      // two opens at once: the other pinned first, which is as good.
-      await pinLegacySv(canonicalDocId, marker.content).catch((error) => { if (!isCanvasRevConflict(error)) throw error; });
-    }
-
     const { token, ...clientToken } = await ysweetGetClientToken(canonicalDocId, {
       authorization,
       userId,
       ...(caller.user?.sid ? { sid: caller.user.sid } : {}),
     });
     processClientTokenUrls(clientToken, caller);
-    // a migration that started after openKey: this ticket has no key for a doc that now takes keyed items only.
-    const now = await readCanvasKeyState(canonicalDocId);
-    if (config.ysweet.contentEncryption && !canvasContentKey && now?.keyed) {
-      throw new ContractError(409, { error: 'The canvas is being encrypted; try again shortly', code: 'CANVAS_MIGRATING' });
-    }
 
     logger.info('[YSweet] Canvas opened', {
       docId: canonicalDocId,
@@ -260,7 +219,7 @@ async function openCanvas(body: OpenBody, caller: CanvasCaller) {
       url: clientToken.url,
     });
 
-    return { clientToken, token, canvasContentKey, legacySv: now?.legacySv ?? null };
+    return { clientToken, token, canvasContentKey };
   } catch (error) {
     throw keyError(error, 'open');
   }
@@ -273,52 +232,31 @@ async function readCanvasContentKey(docId: string, caller: CanvasCaller): Promis
     if (!auth.canvas || !auth.hasAccess) {
       throw new ContractError(403, { error: 'Forbidden', message: 'Access denied' });
     }
-    return { canvasContentKey: await openKey(auth.canvas.id, false) };
+    return { canvasContentKey: await openKey(auth.canvas.id, false, auth.canEdit) };
   } catch (error) {
     throw keyError(error, 'canvasContentKey');
   }
 }
 
 /**
- * `create` only when the flag is on: a new canvas, or a lazy migration. The key comes back encrypted to the
- * login of the request's access token, which the call carries as x-scope-token.
+ * Null with canvas encryption off; on, every canvas is keyed and a plain one fails closed. The key comes back
+ * encrypted to the login of the request's access token, which the call carries as x-scope-token.
  */
-async function openKey(canvasId: string, wantCreate: boolean): Promise<string | null> {
+async function openKey(canvasId: string, create: boolean, canEdit: boolean): Promise<string | null> {
+  if (!config.ysweet.contentEncryption) return null;
   const row = await readCanvasKeyState(canvasId);
   if (!row) throw new Error(`Canvas ${canvasId} has no row`);
-  const { keyed } = row;
-  const create = wantCreate && config.ysweet.contentEncryption;
-  // the row says whether the canvas is keyed: a key Enc holds for a plain row (a write that failed after
-  // the key was made) is not handed out; the editor's migration reuses it (open-key create gets or creates).
-  if (!keyed && !create) return null;
-  let wrappedKey: string | null;
-  try {
-    ({ wrappedKey } = await getEncryptionProvider().openCanvasContentKey({
-      workspaceId: row.workspaceId,
-      canvasId,
-      create,
-      ...(create ? { orgId: await canvasKeyOrgId(row.workspaceId) } : {}),
-    }));
-  } catch (error) {
-    // a legacy canvas still opens plain; a keyed canvas or a new key fails closed.
-    if (keyed || create) throw error;
-    logger.warn('[YSweet] open-key failed for a canvas without a key, opening it plain', { canvasId, error });
-    return null;
+  // a new canvas whose key write failed (keyNewCanvas goes on) is keyed by an editor while empty; else it fails closed
+  if (!row.keyed && !create && !(canEdit && (await keyEmptyCanvas(canvasId, row.workspaceId)))) {
+    throw new ContractError(409, { error: 'The canvas is not encrypted', code: 'CANVAS_NOT_ENCRYPTED' });
   }
+  const { wrappedKey } = await getEncryptionProvider().openCanvasContentKey({
+    workspaceId: row.workspaceId,
+    canvasId,
+    create,
+    ...(create ? { orgId: await canvasKeyOrgId(row.workspaceId) } : {}),
+  });
   return wrappedKey;
-}
-
-/**
- * `legacySv` from Y-Sweet once every plain socket is closed, not the migrating tab's own
- * doc: a collaborator's last plaintext edit is then below it, passed through as plaintext.
- */
-async function pinLegacySv(canvasId: string, marker: CanvasMigratingMarker): Promise<void> {
-  const doc = new Y.Doc();
-  const state = await ysweetGetAsUpdate(canvasId);
-  if (state.length > 0) Y.applyUpdate(doc, state);
-  const legacySv = Buffer.from(Y.encodeStateVector(doc)).toString('base64');
-  const rev = canvasContentRev(marker);
-  await writeCanvasRowContent(canvasId, { ...marker, legacySv, rev: rev + 1 }, rev);
 }
 
 function keyError(error: unknown, op: string): ContractError {
@@ -339,15 +277,13 @@ export const canvasOpen = controller(
   async ({ body, user, headers, cookies, protocol }) => {
     const { title, ...rest } = body;
     const stored = title === undefined ? undefined : (unwrapForWrite('canvases', { title }) as { title: string }).title;
-    const { clientToken, token, canvasContentKey, legacySv } = await openCanvas({ ...rest, title: stored }, { user, headers, cookies, protocol });
+    const { clientToken, token, canvasContentKey } = await openCanvas({ ...rest, title: stored }, { user, headers, cookies, protocol });
     return {
       url: clientToken.url,
       docId: clientToken.docId,
       authorization: clientToken.authorization,
       ticket: token,
       canvasContentKey,
-      legacySv,
-      migrationEnabled: config.ysweet.contentEncryption,
     };
   },
 );

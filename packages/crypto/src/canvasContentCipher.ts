@@ -7,7 +7,6 @@ export interface CanvasContentCipher {
   encryptUpdate: (update: Uint8Array) => Promise<Uint8Array>;
   decryptUpdate: (update: Uint8Array) => Promise<Uint8Array>;
   keys: CanvasContentKeys;
-  legacySv: Uint8Array | undefined;
 }
 
 // No cipher can be made in this build, so none is ever registered.
@@ -20,7 +19,6 @@ export const forgetCanvasCipher = (_docId: string, _holder: object): void => {};
 
 export async function makeCanvasContentCipher(
   _keys: CanvasContentKeys,
-  _legacySv?: Uint8Array,
 ): Promise<CanvasContentCipher> {
   return unavailable('makeCanvasContentCipher');
 }

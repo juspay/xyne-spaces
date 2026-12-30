@@ -363,8 +363,6 @@ export type ComposeCanvasItem =
   | { template: 'canvasSealedMarkdown'; inputs: { content: CanvasBlobEnvelope; doc: string } }
   /** New markdown (a sealed value of the workspace) over the live doc; blocks markdown can't hold are kept. */
   | { template: 'canvasMarkdownEdit'; inputs: { markdown: string; doc: string } }
-  /** M1: a plain pinned snapshot `doc` (or `blocks`) as fresh encrypted items, every older item deleted. */
-  | { template: 'canvasPlainYsweetDoc'; inputs: { doc: string; blocks?: unknown[] } }
   /** The egress proxy's `rawSummary` blob (AAD `canvas-raw/v1|<canvasId>`) → the summary canvas. */
   | { template: 'canvasSealedCallSummary'; inputs: CanvasReplyCompose['inputs'] & { reply: CanvasBlobEnvelope; doc?: string } };
 

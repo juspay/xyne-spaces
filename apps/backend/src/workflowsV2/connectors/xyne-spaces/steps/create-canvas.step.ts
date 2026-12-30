@@ -9,7 +9,7 @@ import { config as appConfig } from '@/config/env';
 import { db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
 import { buildWorkspaceCanvasUrl, convertMarkdownToBlockNote } from '@/services/canvasService';
-import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
@@ -125,7 +125,6 @@ export class CreateCanvasStep extends BaseActionStep<typeof CreateCanvasConfigSc
       data: { id: uuidv4(), canvasId, workspaceId, userId: createdBy, role: CanvasRole.OWNER, joinedAt: now, updatedAt: now },
     });
 
-    await keyNewCanvas(canvasId, { workspaceId });
     if (!(await writeCanvasContent(canvasId, sealedBody ?? blocks))) {
       await db.canvas
         .update({ where: { id: canvasId }, data: { isArchived: true } })

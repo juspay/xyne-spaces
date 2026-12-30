@@ -1,5 +1,4 @@
 import { createOrUpdateTx } from '@/bypassAcl/transactions/releaseReportCanvas';
-import { keyNewCanvas } from '@/utils/canvasContentWriter';
 import { writeCanvasThenCommit } from '@/sdlc/sdlcCanvasSync';
 import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
@@ -230,7 +229,6 @@ export class ReleaseReportCanvasService {
 
     const canvasId = existingCanvas?.id ?? uuidv4();
     // Persist before clearing legacy DB content or switching the editor to Y-Sweet.
-    if (!existingCanvas) await keyNewCanvas(canvasId, { workspaceId: report.release.workspaceId });
     const result = await writeCanvasThenCommit(
       canvasId,
       content,
