@@ -63,6 +63,13 @@ export function StatusTab(): ReactElement {
             ? `The oldest text waiting to be scanned has waited ${formatAge(data.oldestPendingSeconds)}.`
             : 'Nothing is waiting to be scanned.'}
         </p>
+        {/* 10 minutes: two runs of the check. Below that it is simply between runs. */}
+        {data.sweepLagSeconds > 600 && (
+          <p className='mt-1 text-sm text-muted-foreground'>
+            The check for text that was never scanned is {formatAge(data.sweepLagSeconds)} behind.
+            Text older than that has all been checked.
+          </p>
+        )}
         <dl className='mt-3 grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2'>
           {statuses.map(status => (
             <div key={status} className='flex items-center justify-between gap-3 text-sm'>

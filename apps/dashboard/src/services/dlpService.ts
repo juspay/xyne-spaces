@@ -198,6 +198,8 @@ export interface DlpStatus {
   /** Rows per scan status (PENDING, TOKENIZED, FAILED, …). */
   counts: Record<string, number>;
   oldestPendingSeconds: number;
+  /** How far behind the check for text with no scan record is. Older text has all been checked. */
+  sweepLagSeconds: number;
 }
 
 export const getDlpStatus = async (): Promise<DlpStatus> => {
