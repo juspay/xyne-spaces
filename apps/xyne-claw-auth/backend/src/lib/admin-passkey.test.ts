@@ -8,6 +8,8 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("../middleware/require-auth.js", () => ({ verifiedUser: () => state.user }));
+const findMany = vi.hoisted(() => vi.fn());
+vi.mock("../db.js", () => ({ prisma: { user: { findMany } } }));
 vi.mock("./data-plane.js", () => {
   class DataPlaneError extends Error {
     constructor(readonly status: number, message: string, readonly reason?: string) {
@@ -34,6 +36,7 @@ beforeEach(() => {
   state.user = { userId: "admin-1", orgId: "org-1", via: "session" };
   state.calls = [];
   state.fail = null;
+  findMany.mockResolvedValue([]);
 });
 
 describe("requireAdminPasskey", () => {
@@ -51,6 +54,15 @@ describe("requireAdminPasskey", () => {
     await expect(requireAdminPasskey(req(), "mcp-connector-off", "grafana")).rejects.toMatchObject({ status: 403, message: "admin-passkey-required" });
     await expect(requireAdminPasskey(req("not-json"), "mcp-connector-off", "grafana")).rejects.toMatchObject({ status: 403 });
     expect(state.calls).toEqual([]);
+  });
+
+  it("answers what to approve, with the names of the caller's org for the ids in it", async () => {
+    findMany.mockResolvedValue([{ id: "user-2", name: "Two", email: "two@example.com" }]);
+    await expect(requireAdminPasskey(req(), "org-member-role", "user-2 OWNER")).rejects.toMatchObject({
+      status: 403,
+      extra: { action: "org-member-role", target: "user-2 OWNER", role: "org-admin", names: { "user-2": "Two (two@example.com)" } },
+    });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { orgId: "org-1", id: { in: ["user-2", "OWNER"] } } }));
   });
 
   it("refuses a caller that isn't the admin's own browser session", async () => {
