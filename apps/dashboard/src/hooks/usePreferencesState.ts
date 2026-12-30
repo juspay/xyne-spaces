@@ -30,15 +30,13 @@ import { useZero } from './useZero';
 import { useSelf } from './useUsers';
 import { useCurrentUserAssignmentState } from './useAssignmentState';
 import { useConfirmDialog } from './useConfirmDialog';
-import { useCachedQuery } from './useCachedQuery';
 
 import { isElectronApp } from '../utils/electronApp';
 import { webviewActor } from '../machines/webviewMachine';
 import { mutators } from '../zero/mutators';
-import { queries } from '../zero/queries';
 import { apiInstance } from '../services/clients/apiClient';
 
-export function usePreferencesState(enabled: boolean) {
+export function usePreferencesState() {
   const user = useSelf();
   const zero = useZero();
   const serverCalendarVisibility = (user as { calendarVisibility?: string } | null)
@@ -85,15 +83,9 @@ export function usePreferencesState(enabled: boolean) {
   const { isCurrentlyUnavailable, availability, unavailableUntil, isActiveInAtLeastOneGroup } =
     useCurrentUserAssignmentState();
 
-  const [userProfile] = useCachedQuery(queries.getUserProfile({ userId: user?.id ?? '' }), {
-    enabled: !!user?.id && enabled,
-  });
-  const hasVoiceSignature = userProfile?.hasVoiceSignature ?? false;
-
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
   const { confirm: confirmAvailability, ConfirmDialog: AvailabilityConfirmDialog } =
     useConfirmDialog();
-  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
 
   const writeAssignmentUnavailableUntil = (until: number | null): void => {
     zero.mutate(
@@ -204,15 +196,12 @@ export function usePreferencesState(enabled: boolean) {
     setAllowThreadBroadcastMentions,
     linksOpenExternalByDefault,
     setLinksOpenExternalByDefault: setLinkOpenExternalDefault,
-    hasVoiceSignature,
     isCurrentlyUnavailable,
     availability,
     unavailableUntil,
     isActiveInAtLeastOneGroup,
     isAssignmentModalOpen,
     setIsAssignmentModalOpen,
-    isVoiceModalOpen,
-    setIsVoiceModalOpen,
     changeAssignmentAvailability,
     AvailabilityConfirmDialog,
     openChangelog,
