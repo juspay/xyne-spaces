@@ -1,9 +1,10 @@
 /**
- * Every change an admin makes needs their passkey for exactly that change (lib/admin-passkey.ts):
- * each route is called without an approval, with one for another target, and with its own. Only the
+ * The changes an admin approves with their passkey, for exactly that change (lib/admin-passkey.ts):
+ * each route listed here is called without an approval, with one for another target, and with its own. Only the
  * last one changes anything. The data plane's admin-confirm is played here; its own rules are
  * tested with it.
  */
+import crypto from "node:crypto";
 import type { Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,7 +34,8 @@ const m = vi.hoisted(() => {
     new Proxy({}, {
       get: (_t, method) => async () => {
         const op = String(method);
-        if (op === "findMany" || op.startsWith("list")) return [];
+        if (op === "findMany") return state.rows[`${name}s`] ? [state.rows[`${name}s`]] : [];
+        if (op.startsWith("list")) return [];
         if (op.startsWith("find")) return state.rows[name] ?? null;
         if (op.startsWith("count")) return op === "count" ? 2 : 0;
         state.writes.push(`${name}.${op}`);
@@ -91,14 +93,16 @@ vi.mock("../lib/users-jit.js", () => m.stub({
   findUserByAnyId: async () => ({ id: "user-2", orgId: "org-1", email: "two@example.com" }),
   resolveCanonicalUserIdOrSelf: async (id: string) => id,
 }));
-vi.mock("../lib/connector-visibility.js", () => m.stub({ isUsableInOrg: () => true, isVisibleInOrg: () => true, clearConnectorTools: async () => undefined }));
+vi.mock("../lib/connector-visibility.js", () => m.stub({ isBuiltInConnector: () => false, isUsableInOrg: () => true, isVisibleInOrg: () => true, clearConnectorTools: async () => undefined }));
 vi.mock("../lib/connector-availability.js", () => m.stub({ orgCredentialsFallBack: () => true }));
+vi.mock("../mcp/connector-definitions.js", () => m.stub());
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: async () => undefined }));
 vi.mock("../acl/guard.js", () => m.stub());
+vi.mock("../acl/principal.js", async (original) => ({ ...(await original<object>()), principalOf: () => ({ kind: "user", userId: "admin-1", ids: ["admin-1"], orgId: "org-1" }) }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }));
 for (const path of [
   "../config.js", "../crypto.js", "../redis.js", "../tool-sync.js", "../validation.js", "./texts.js", "./tools.js", "../mcp/runner.js",
-  "../mcp/connector-definitions.js", "../lib/mcp-restart-signal.js", "../lib/admin-org-scope.js", "../lib/model-credential-flows.js",
+  "../lib/mcp-restart-signal.js", "../lib/admin-org-scope.js", "../lib/model-credential-flows.js",
   "../lib/spaces-db.js", "../lib/spaces-bot.js", "../lib/spaces-api.js", "../lib/spaces-kb.js", "../lib/spaces-agent-client.js", "../lib/service-assertion.js",
   "../lib/agent-draft-card.js", "../lib/agent-grants.js", "../lib/subagent-resolver.js", "../lib/claude-creds.js", "../lib/codex-creds.js",
   "../lib/claude-models-credential.js", "../lib/provider-credential-verify.js", "../lib/model-settings-audit.js", "../lib/mcp-connection-relay.js",
@@ -117,6 +121,7 @@ const { skillsRouter } = await import("./skills.js");
 const { serversRouter } = await import("./servers.js");
 const { dailyBriefRouter } = await import("./daily-brief.js");
 const { localHarnessRouter } = await import("./local-harness.js");
+const { settingsRouter } = await import("./settings.js");
 const { errorMiddleware } = await import("../lib/http.js");
 
 type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: (req: Request, res: Response, next: (err?: unknown) => void) => unknown }> } };
@@ -129,7 +134,7 @@ async function call(router: unknown, route: string, { params = {}, body = {}, qu
   if (!layer?.route) throw new Error(`no route ${route}`);
   state.approval = approval;
   const proof = { challenge: "Y2hhbA", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
-  const req = { method, params, body, query, headers: approval ? { "x-claw-admin-passkey": Buffer.from(JSON.stringify(proof)).toString("base64url") } : {} } as unknown as Request;
+  const req = { method, params, body, query, agentContext: { agent: state.rows["agentRepository"] }, headers: approval ? { "x-claw-admin-passkey": Buffer.from(JSON.stringify(proof)).toString("base64url") } : {} } as unknown as Request;
   return new Promise((resolve) => {
     let status = 200;
     const res = {
@@ -143,6 +148,8 @@ async function call(router: unknown, route: string, { params = {}, body = {}, qu
 
 const PROPOSED = { id: "req-1", status: "pending", requestType: "skill_update", skillId: "skill-1", proposedContent: "⟦text:t_0123456789abcdef01234567@9⟧", baseContentHash: "v:8" };
 const SHARED_KEY = { id: "key-1", orgId: "org-1", provider: "codex", name: "Team" };
+const CONNECTOR = { type: "acme", name: "Acme", url: "https://mcp.acme.example/sse", transport: "http", httpConfigTemplate: { url: "https://mcp.acme.example/sse", headers: {} } };
+const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 const person = { id: "org-1", userId: "user-2" };
 const twin = { userId: "user-2" };
 const window = { from: "2026-12-01T00:00:00.000Z", to: "2026-12-30T00:00:00.000Z" };
@@ -171,6 +178,11 @@ const CASES: Case[] = [
   ["backfill someone's twin", adminDigitalTwinRouter, "POST /users/:userId/backfill", { params: twin, body: { backfill: window } }, org("digital-twin-backfill", `user-2 ${window.from} ${window.to}`), { user: { id: "user-2" } }],
   ["approve a request for an agent", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global agent helper"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "agent", agentId: "agent-1" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
   ["approve a request for a skill", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global skill report"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "skill", skillId: "skill-1" }, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report" } }],
+  ["add another person's agent to an agent's shared key", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2", "agent-3"] } }, org("shared-key-share", `helper codex ${sha256("agent-2 agent-3")}`), { agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
+  ["add another person's agent to one's own shared key", settingsRouter, "POST /provider-credentials/:provider/share", { params: { provider: "codex" }, body: { agentIds: ["agent-2"] } }, agentAdmin("shared-key-share", `own codex ${sha256("agent-2")}`), { user: { orgId: "org-1" }, userProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" } }],
+  ["delete another person's agent", agentsRouter, "DELETE /:slug", { params: { slug: "helper" } }, agentAdmin("agent-delete", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", ownerUserId: "user-2" } }],
+  ["delete another person's skill", skillsRouter, "DELETE /:slug", { params: { slug: "report" } }, agentAdmin("skill-delete", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", ownerUserId: "user-2" } }],
+  ["change another person's connector", serversRouter, "POST /", { body: CONNECTOR }, org("mcp-connector-edit", "acme"), { mcpServer: { id: "server-1", type: "acme", custom: { orgId: "org-1", ownerUserId: "user-2", updatedAt: new Date() } } }],
   ["promote an agent", agentsRouter, "POST /:slug/promote", { params: { slug: "helper" } }, agentAdmin("agent-promote", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "personal", skills: [], tools: [] } }],
   ["demote an agent", agentsRouter, "POST /:slug/demote", { params: { slug: "helper" } }, agentAdmin("agent-demote", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", scope: "global", skills: [], tools: [] } }],
   ["promote a skill", skillsRouter, "POST /:slug/promote", { params: { slug: "report" } }, agentAdmin("skill-promote", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", scope: "personal" } }],
@@ -232,6 +244,14 @@ describe("what needs no passkey here", () => {
     await free(organizationsRouter, "POST /:id/members", { params: person, body: { userIdOrEmail: "two@example.com", role: "ADMIN" }, query: check }, { orgMember: { leftAt: new Date() } });
     await free(organizationsRouter, "PATCH /:id/members/:userId", { params: person, body: { role: "OWNER" }, query: check }, { orgMember: { role: "MEMBER", leftAt: null } });
     expect(state.writes).toEqual([]);
+  });
+
+  it("the owner deleting their own agent or skill, changing their connector, or adding their agents to a shared key", async () => {
+    const mine = { orgId: "org-1", ownerUserId: "admin-1" };
+    await free(agentsRouter, "DELETE /:slug", { params: { slug: "helper" } }, { agentRepository: { id: "agent-1", slug: "helper", ...mine } });
+    await free(skillsRouter, "DELETE /:slug", { params: { slug: "report" } }, { skillRepository: { id: "skill-1", slug: "report", ...mine } });
+    await free(serversRouter, "POST /", { body: CONNECTOR }, { mcpServer: { id: "server-1", type: "acme", custom: { ...mine, updatedAt: new Date() } } });
+    await free(settingsRouter, "POST /provider-credentials/:provider/share", { params: { provider: "codex" }, body: { agentIds: ["agent-2"] } }, { user: { orgId: "org-1" }, userProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: mine, agent: { id: "agent-2", slug: "two", ...mine } });
   });
 
   it("the owner deleting their own connector, though they are an admin", async () => {

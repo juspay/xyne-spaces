@@ -571,7 +571,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                         onDelete={async () => {
                           if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                           setDeletingSkill(skill.slug);
-                          try { await deleteSkill(skill.slug); loadSkills(); } catch (err) { console.error("[dashboard] delete skill error:", err); }
+                          try { await deleteSkill(skill.slug, userId); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
                           finally { setDeletingSkill(null); }
                         }}
                         onSave={async (patch) => {
@@ -601,7 +601,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                           onDelete={async () => {
                             if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                             setDeletingSkill(skill.slug);
-                            try { await deleteSkill(skill.slug); loadSkills(); } catch (err) { console.error("[dashboard] delete skill error:", err); }
+                            try { await deleteSkill(skill.slug, userId); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
                             finally { setDeletingSkill(null); }
                           }}
                           onSave={async (patch) => {

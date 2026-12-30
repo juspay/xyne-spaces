@@ -121,6 +121,28 @@ it('names the person and the new role, and says why nothing changed when the pro
   expect(mocks.request).toHaveBeenCalledTimes(1);
 });
 
+it('makes a member an owner in two steps, and says so when the second is closed', async () => {
+  mocks.request
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(needsPasskey());
+  mocks.adminPasskey.mockRejectedValue(new HttpError(400, 'passkey-cancelled'));
+  await expect(
+    updateClawOrganizationMemberRole('org-1', member('MEMBER'), 'OWNER', 'admin-1'),
+  ).rejects.toThrow('Two is now an admin, but not an owner yet. Choose Owner again to finish.');
+  expect(mocks.changeOrgAdmin).toHaveBeenCalledWith(expect.anything(), 'org-1', 'add', 'user-2');
+  expect(mocks.request.mock.calls[1]?.[1]).toMatchObject({
+    body: JSON.stringify({ role: 'ADMIN' }),
+  });
+});
+
+it('does not call an outage a missing permission', async () => {
+  mocks.request.mockRejectedValueOnce(needsPasskey());
+  mocks.agentAdminPasskey.mockRejectedValue(new HttpError(502, 'Device service unavailable'));
+  const failed = await promoteAgent('admin-1', 'helper').catch((err: unknown) => err);
+  expect(clawErrorText(failed, 'Failed')).toBe("Your passkey couldn't be used. Try again.");
+});
+
 it('says in words that a change needs the passkey, on a page that never asked for it', () => {
   expect(clawErrorText(needsPasskey(), 'Failed')).toContain('needs your passkey');
   expect(clawErrorText(new ClawApiError(403, 'Forbidden'), 'Failed')).toContain('permission');

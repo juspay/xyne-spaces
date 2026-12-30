@@ -189,6 +189,7 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
     setSaving(true);
     setBulkProgress({ done: 0, total: users.length, failed: 0 });
     let failed = 0;
+    let left: typeof users = [];
     for (const [i, user] of users.entries()) {
       try {
         if (mode === "enable") await adminEnableDigitalTwinForUser(userId, user, null);
@@ -196,7 +197,7 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
       } catch (err) {
         // Closing one passkey prompt ends the batch: the rest would each open another.
         if (err instanceof ApiError && err.code === "passkey-cancelled") {
-          failed += users.length - i;
+          left = users.slice(i);
           break;
         }
         failed += 1;
@@ -205,14 +206,18 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
     }
     setSaving(false);
     setBulk(null);
-    setSelected(new Set());
-    const ok = users.length - failed;
+    setSelected(new Set(left.map((u) => u.id)));
+    const ok = users.length - failed - left.length;
     showSnackbar({
-      variant: failed ? (ok ? "warning" : "error") : "success",
-      title: failed
+      variant: failed || left.length ? (ok ? "warning" : "error") : "success",
+      title: left.length
+        ? `Stopped: ${ok} of ${users.length} ${mode}d${failed ? `, ${failed} failed` : ""}`
+        : failed
         ? `${ok} of ${users.length} ${mode}d — ${failed} failed`
         : `${ok} user${ok === 1 ? "" : "s"} ${mode}d`,
-      ...(failed ? { description: "Retry the failures; the rest are already applied." } : {}),
+      ...(left.length
+        ? { description: `The ${left.length} not done yet ${left.length === 1 ? "is" : "are"} still selected.` }
+        : failed ? { description: "Retry the failures; the rest are already applied." } : {}),
       duration: 7_000,
     });
     await load(true);
@@ -594,11 +599,11 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
         open
         onOpenChange={(o) => { if (!o && !saving) setBulk(null); }}
         title={bulk.mode === "enable" ? `Enable Digital Twin for ${bulk.users.length} users?` : `Disable Digital Twin for ${bulk.users.length} users?`}
-        description={
+        description={`You'll confirm each person with your passkey. ${
           bulk.mode === "enable"
             ? "Their Twins start learning from new activity. No history is backfilled — use the per-user control for that."
             : "Their Twins stop drafting replies and any running backfill is cancelled. Memories already learned are kept."
-        }
+        }`}
         confirmLabel={
           saving
             ? `Working… ${bulkProgress.done}/${bulkProgress.total}`

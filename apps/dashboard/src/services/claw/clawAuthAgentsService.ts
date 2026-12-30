@@ -12,7 +12,7 @@ import type {
 import { sealedNote } from './clawAdminService';
 import { clawApiRequest, clawRequest } from './clawRequest';
 import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
-import { clawTextActivateSignature, withSealedClawTexts } from './clawDevice';
+import { clawAdminRequest, clawTextActivateSignature, withSealedClawTexts } from './clawDevice';
 export { ClawApiError } from './clawRequest';
 
 /**
@@ -48,12 +48,19 @@ export async function updateClawAgent(slug: string, payload: UpdateAgentPayload)
   });
 }
 
-/** Deletes an agent (owner only). */
+/** Deletes an agent. An agent admin deleting another person's approves it with their passkey. */
 export async function deleteClawAgent(slug: string, userId: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}`, {
-    method: 'DELETE',
+  await clawAdminRequest(
     userId,
-  });
+    {
+      role: 'agent-admin',
+      action: 'agent-delete',
+      target: slug,
+      words: `delete the agent ${slug}`,
+    },
+    `/agents/${encodeURIComponent(slug)}`,
+    { method: 'DELETE' },
+  );
 }
 
 /**

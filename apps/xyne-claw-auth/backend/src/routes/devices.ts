@@ -3,11 +3,11 @@
  * and checks every signature; claw-auth only says who the user is and relays what their browser
  * produced (a WebAuthn credential or assertion, Spaces' vouch for a first passkey), unread.
  *
- *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "org-address"
+ *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "agent-admin" | "org-admin" | "org-address"
  *                             | "agent-grant" | "llm-endpoint" | "add-passkey" | "remove-passkey" | "passkeys-reset"
  *                             | "revoke" | "delegate" | "delegate-connection" | "share",
  *                             devicePublicKey?, label?, action?, target?, agent?, grants?, origin?,
- *                             passkey?, delegation?, share? }  ("admin" and "org-address":
+ *                             passkey?, delegation?, share? }  ("admin", "agent-admin" and "org-address":
  *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
  *                             confirms it. "share": sent back with the request that shares the key.
  *                             "org-admin" and "agent-grant": confirmed by admins-change

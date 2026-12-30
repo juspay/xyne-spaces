@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { onAdminPasskey } from "../../../lib/api";
 import {
   CheckCircleIcon,
   XCircleIcon,
@@ -154,12 +153,6 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
     },
     [dismiss]
   );
-
-  // While an admin's passkey prompt is open, say what it approves.
-  useEffect(() => onAdminPasskey((words) => {
-    const id = show({ variant: "info", title: "Confirm with your passkey", description: `To ${words}.`, duration: 0 });
-    return () => dismiss(id);
-  }), [show, dismiss]);
 
   // Clean up all timers on unmount
   useEffect(() => {

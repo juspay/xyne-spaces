@@ -114,12 +114,15 @@ export async function resolveSkillUpdateRequest(
   decision: 'approve' | 'reject',
 ): Promise<void> {
   const { proposedTextKey, skillSlug } = asked;
-  const deviceSignature = proposedTextKey
-    ? await clawTextActivateSignature(
-        proposedTextKey,
-        decision === 'approve' ? 'activate' : 'reject',
-      )
-    : undefined;
+  const init = async (): Promise<RequestInit> => {
+    const deviceSignature = proposedTextKey
+      ? await clawTextActivateSignature(
+          proposedTextKey,
+          decision === 'approve' ? 'activate' : 'reject',
+        )
+      : undefined;
+    return { method: 'POST', body: JSON.stringify(deviceSignature ? { deviceSignature } : {}) };
+  };
   await clawAdminRequest(
     userId,
     {
@@ -129,7 +132,7 @@ export async function resolveSkillUpdateRequest(
       words: `update the skill ${skillSlug} for everyone`,
     },
     `/skills/skill-update-requests/${encodeURIComponent(asked.id)}/${decision}`,
-    { method: 'POST', body: JSON.stringify(deviceSignature ? { deviceSignature } : {}) },
+    init,
   );
 }
 

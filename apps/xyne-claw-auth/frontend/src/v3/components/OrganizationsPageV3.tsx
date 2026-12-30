@@ -133,7 +133,15 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
         await updateOrgMemberRole(userId, org.id, m, role, true);
         await setOrgAdmin(userId, org.id, m.userId, isAdminRole(role));
       }
-      await updateOrgMemberRole(userId, org.id, m, role);
+      // An owner is made an admin first; being an owner is approved on its own.
+      if (role === "OWNER" && m.role === "MEMBER") {
+        await updateOrgMemberRole(userId, org.id, m, "ADMIN");
+        await updateOrgMemberRole(userId, org.id, m, role).catch((e: unknown) => {
+          throw new Error(`${m.email} is now an admin, but not an owner yet. ${isPasskeyCancelled(e) || !(e instanceof Error) ? "Choose Owner again to finish." : e.message}`);
+        });
+      } else {
+        await updateOrgMemberRole(userId, org.id, m, role);
+      }
       show({ variant: "success", title: `${m.email} is now ${role}` });
       await load();
     } catch (e) {

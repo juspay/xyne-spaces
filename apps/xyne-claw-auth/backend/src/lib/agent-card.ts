@@ -898,13 +898,6 @@ export async function resolveAgentDraft(
       applied.requestedTools === undefined && grantedIds.length === specTools.length;
     const { identity, resolved } = unchanged ? full : await buildIdentity(grantedIds, applied);
 
-    // Global agents are org-wide, so the same admin gate the REST create route
-    // applies has to apply here — a drafted spec must not be a way around it.
-    const admin = await isAgentAdmin(callerUserId, request.orgId).catch(() => false);
-    const effectiveScope = draft.scope === "global" && admin ? "global" : "personal";
-    if (draft.scope === "global" && !admin) {
-      log.info(`[agent-card] draft ${draft.slug} asked for global scope; downgraded to personal (approver is not an agent admin)`);
-    }
     // Anything other than USER falls back to COLLECTIONS, matching the route —
     // a typo must not hand the agent the approver's whole knowledge base.
     const effectiveKbScope = draft.knowledge?.scope === "USER" ? "USER" : "COLLECTIONS";
@@ -916,7 +909,8 @@ export async function resolveAgentDraft(
       description: draft.description ?? "",
       // The draft's text is copied at the data plane below (or the approver's edit is put).
       systemPrompt: "",
-      scope: effectiveScope,
+      // Every agent starts personal; an agent admin promotes it (POST /agents/:slug/promote).
+      scope: "personal",
       kbScope: effectiveKbScope,
       color: draft.color?.trim() || "#6366f1",
       modelId: applied.modelId?.trim() ?? "",
@@ -966,7 +960,7 @@ export async function resolveAgentDraft(
         custom: resolved.custom,
         callableAgents: resolved.callableAgents,
         skills: (extras.skills ?? []).map((skill) => skill.id),
-        scope: effectiveScope,
+        scope: "personal",
         kbScope: effectiveKbScope,
       },
     });
@@ -978,6 +972,7 @@ export async function resolveAgentDraft(
       unknownToolsNote(resolved.unknown),
       unknownMcpsNote(expandedMcps.unknown),
       unknownProvidersNote(applied.unknownProviders),
+      draft.scope === "global" ? "It's personal for now: an agent admin can make it available to everyone." : undefined,
     );
     return {
       ok: true,

@@ -1,6 +1,11 @@
 import { clawApiRequest } from './clawRequest';
 import { removedFileTexts } from '../../../../../packages/xyne-claw-shared/browser/device';
-import { clawTextDeleteSignature, sealedClawCreate, withSealedClawTexts } from './clawDevice';
+import {
+  clawAdminRequest,
+  clawTextDeleteSignature,
+  sealedClawCreate,
+  withSealedClawTexts,
+} from './clawDevice';
 import type { Skill, SkillFileMeta } from './clawSkillsTypes';
 
 /**
@@ -66,12 +71,19 @@ export async function updateSkill(
   });
 }
 
-/** Deletes a skill (owner / admin-on-global only). */
-export function deleteSkill(slug: string, userId: string): Promise<void> {
-  return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}`, {
-    method: 'DELETE',
+/** Deletes a skill. An agent admin deleting another person's approves it with their passkey. */
+export async function deleteSkill(slug: string, userId: string): Promise<void> {
+  await clawAdminRequest(
     userId,
-  });
+    {
+      role: 'agent-admin',
+      action: 'skill-delete',
+      target: slug,
+      words: `delete the skill ${slug}`,
+    },
+    `/skills/${encodeURIComponent(slug)}`,
+    { method: 'DELETE' },
+  );
 }
 
 /**

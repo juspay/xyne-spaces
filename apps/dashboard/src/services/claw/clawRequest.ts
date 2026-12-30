@@ -40,10 +40,7 @@ export const clawErrorText = (error: unknown, fallback: string): string => {
   // An admin's change that their passkey didn't approve says why.
   if (error instanceof ClawApiError && error.status === 403) {
     const refused = ADMIN_ACTION_FAILURES[error.message];
-    if (refused) return refused;
-  }
-  if (error instanceof ClawApiError && error.status === 403) {
-    return 'You don’t have permission to do that';
+    return refused ?? 'You don’t have permission to do that';
   }
   // claw-auth answers a refusal on an id as 404, the same as an id that doesn't exist.
   if (error instanceof ClawApiError && error.status === 404) {
