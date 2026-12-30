@@ -2,10 +2,10 @@ import { defineAuth, defineRouteNames, route } from '../../core/api-route.js';
 import { channelsDesk } from './channels-desk/index.js';
 import { me } from './me/index.js';
 import { encryptionRules, mutate, query } from './operations/index.js';
-// DISABLED: Claw (and radar and connectors, which Claw powers) comes in SDK 0.5.0. Re-enable with
-// their entries below and in sdkApiAuth.
+import { clawApi } from './claw-api/index.js';
+// DISABLED: the typed Claw routes, radar and connectors. Claw is reached through clawApi (the relay)
+// from SDK 0.5.0; radar comes later. Re-enable with their entries below and in sdkApiAuth.
 // import { claw } from './claw/index.js';
-// import { clawApi } from './claw-api/index.js';
 // import { connectors } from './connectors/index.js';
 // import { radar } from './radar/index.js';
 
@@ -25,7 +25,7 @@ export const sdkApi = route('', {
   // claw,
   // connectors,
   // radar,
-  // clawApi,
+  clawApi,
 });
 
 /** The login of every SDK API route: the SDK API's own (a session or an app guest token), as a session route. */
@@ -38,7 +38,7 @@ export const sdkApiAuth = defineAuth(sdkApi, {
   // claw: 'session',
   // connectors: 'session',
   // radar: 'session',
-  // clawApi: 'session',
+  clawApi: 'session',
 });
 
 /** Each SDK API route's name (`sdkApi.query`), which its manifest rule is keyed by. */
