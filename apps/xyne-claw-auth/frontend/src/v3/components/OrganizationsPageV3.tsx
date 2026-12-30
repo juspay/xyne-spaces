@@ -95,11 +95,9 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     void load();
   }, [load]);
 
-  /** An error toast, unless the person cancelled the passkey prompt; then the list is re-read. */
+  /** Says why, also when the passkey prompt was closed; then the list is re-read. */
   async function failed(e: unknown, fallback: string) {
-    if (!isPasskeyCancelled(e)) {
-      show({ variant: "error", title: e instanceof Error ? e.message : fallback });
-    }
+    show({ variant: isPasskeyCancelled(e) ? "info" : "error", title: e instanceof Error ? e.message : fallback });
     await load();
   }
 

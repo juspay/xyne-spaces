@@ -31,6 +31,8 @@ const m = vi.hoisted(() => {
     audited: [] as string[],
     /** The person whose change fails while it runs. */
     fails: "",
+    /** Whether the caller is an admin of the org, besides an agent admin. */
+    orgAdmin: true,
   };
   const failing = (arg = "") => { if (state.fails && arg.includes(state.fails)) throw new Error("database down"); };
   /** A model or repository: `find…` answers the row in state.rows, anything that changes is written down. */
@@ -62,7 +64,7 @@ vi.mock("../middleware/agent-acl.js", () => m.stub({
   getRequesterId: () => "admin-1",
   requireRequester: () => "admin-1",
   getOrgId: () => "org-1",
-  isOrgAdmin: async () => true,
+  isOrgAdmin: async () => state.orgAdmin,
   isOrgOwner: async () => true,
   isAgentAdmin: async () => true,
   orgAdmins: async () => state.listed,
@@ -211,6 +213,7 @@ const CASES: Case[] = [
   ["hand another person's agent to someone", agentsRouter, "POST /:slug/transfer-ownership", { params: { slug: "helper" }, body: { newOwnerUserId: "user-3" } }, agentAdmin("agent-transfer", "helper user-3"), { agentRepository: THEIRS }],
   ["approve a copy of another person's agent", agentsRouter, "POST /clone-requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("clone-approve", "helper user-3"), { agentRequestRepository: CLONE, agentRepository: THEIRS }],
   ["use another person's shared key for one's own agent", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"] } }, org("shared-key-share", `helper codex 1 ${sha256("agent-2")}`), { agentRepository: THEIRS, agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "admin-1" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "admin-1" } }],
+  ["take another person's agent off a shared key", agentsRouter, "DELETE /:slug/provider-credentials/:provider", { params: { slug: "helper", provider: "codex" } }, agentAdmin("shared-key-unbind", "key-1 agent-1"), { agentRepository: THEIRS, agentProviderCredentialsRepository: { sharedCredentialId: "key-1" } }],
   ["delete another person's subagent", subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, agentAdmin("subagent-delete", "digger"), { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "user-2" } }],
   ["delete another person's loop command", loopCommandsRouter, "DELETE /:id", { params: { id: "loop-1" } }, agentAdmin("loop-command-delete", "tidy"), { loopCommandDefinition: { id: "loop-1", name: "tidy", createdByUserId: "user-2" } }],
   ["delete another person's design system", designSystemsRouter, "DELETE /:id", { params: { id: "ds-1" } }, agentAdmin("design-system-delete", "ds-1"), { designSystemRepository: { id: "ds-1", name: "Brand", createdBy: "user-2" } }],
@@ -218,7 +221,7 @@ const CASES: Case[] = [
 ];
 
 beforeEach(() => {
-  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set(), audited: [], fails: "" });
+  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set(), audited: [], fails: "", orgAdmin: true });
 });
 
 describe("an admin's change", () => {
@@ -325,6 +328,19 @@ describe("what an approval isn't asked for, or doesn't cover", () => {
       expect((await call(router, route, sent)).status).toBe(200);
       expect(state.asked).toEqual([]);
     }
+  });
+
+  it("an agent admin who isn't an org admin can't add other people's agents to an agent's key: said before anything is asked or copied", async () => {
+    state.orgAdmin = false;
+    state.rows = { agentRepository: { ...THEIRS, ownerUserId: "admin-1" }, agentProviderCredentials: { encryptedKey: "k", sharedCredentialId: null }, agents: { ownerUserId: "user-2" } };
+    expect(await call(agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"] } })).toMatchObject({ status: 403, body: { error: "Only an org admin can add other people's agents. Choose your own." } });
+    expect(state.writes).toEqual([]);
+  });
+
+  it("the owner until now stays an editor when an admin hands their agent over", async () => {
+    state.rows = { agentRepository: THEIRS };
+    expect((await call(agentsRouter, "POST /:slug/transfer-ownership", { params: { slug: "helper" }, body: { newOwnerUserId: "user-3", keepPreviousOwnerAsEditor: false } })).status).toBe(400);
+    expect(state.asked).toEqual([]);
   });
 
   it("a card in Spaces lets only the owner approve a copy", async () => {

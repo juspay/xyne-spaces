@@ -42,7 +42,7 @@ function SkillCard({ userId, skill, canDelete, canEdit, canRequestGlobal, deleti
   deletingSkill: string | null;
   savingSkill: string | null;
   onDelete: () => void;
-  onSave?: (patch: { name?: string; description?: string; content?: string }) => Promise<void>;
+  onSave?: (patch: { name?: string; description?: string; content?: string }) => Promise<boolean>;
   onRequestGlobal?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -74,8 +74,7 @@ function SkillCard({ userId, skill, canDelete, canEdit, canRequestGlobal, deleti
       setEditing(false);
       return;
     }
-    await onSave(patch);
-    setEditing(false);
+    if (await onSave(patch)) setEditing(false);
   };
 
   return (
@@ -578,8 +577,8 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                         }}
                         onSave={async (patch) => {
                           setEditingSkill(skill.slug);
-                          try { await updateSkill(skill.slug, patch, userId); loadSkills(); }
-                          catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); }
+                          try { await updateSkill(skill.slug, patch, userId); loadSkills(); return true; }
+                          catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); return false; }
                           finally { setEditingSkill(null); }
                         }}
                         onRequestGlobal={async () => {
@@ -608,8 +607,8 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                           }}
                           onSave={async (patch) => {
                             setEditingSkill(skill.slug);
-                            try { await updateSkill(skill.slug, patch, userId); loadSkills(); }
-                            catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); }
+                            try { await updateSkill(skill.slug, patch, userId); loadSkills(); return true; }
+                            catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); return false; }
                             finally { setEditingSkill(null); }
                           }}
                         />

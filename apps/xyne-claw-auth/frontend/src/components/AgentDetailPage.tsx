@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Trash2, ChevronDown, ChevronRight, Link2, Save, X, Plus, Settings, Sparkles, Loader2, Share2, UserPlus, Brain, Plug, Cpu } from "lucide-react";
-import { listAgents, getAgentDetail, updateAgent, listScheduledJobs, deleteScheduledJob, updateScheduledJob, listScheduledJobRuns, getUserChainConfig, setUserChainConfig, listAgentShares, addAgentShare, removeAgentShare, listSandboxRepos, type SandboxRepoOption } from "../lib/api";
+import { listAgents, getAgentDetail, updateAgent, listScheduledJobs, deleteScheduledJob, updateScheduledJob, listScheduledJobRuns, getUserChainConfig, setUserChainConfig, listAgentShares, addAgentShare, removeAgentShare, listSandboxRepos, type AgentProviderCredentialStatus, type SandboxRepoOption } from "../lib/api";
 import { isCurrentUser } from "../lib/identity";
 import { PromptVersionHistory } from "./PromptVersionHistory";
 import { CollapsibleSection } from "./CollapsibleSection";
@@ -401,7 +401,7 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
           Gated on owner/admin: contributors and viewers don't see the tab
           button at all (defense in depth: backend also enforces). */}
       {activeTab === "provider" && (isOwner || !!isAgentAdmin) && agent && (
-        <ProviderTab agent={agent} onSave={loadData} />
+        <ProviderTab agent={agent} userId={userId} onSave={loadData} />
       )}
 
     </div>
@@ -425,7 +425,7 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
  * credential" flow writes encrypted-at-rest; subsequent loads show only
  * { provider, model, baseUrl, authType, configured: true } metadata.
  */
-function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
+function ProviderTab({ agent, userId, onSave }: { agent: Agent; userId: string; onSave: () => void }) {
   // Provider preference order is now the single source of truth — first entry
   // serves as the parent (formerly "default provider"), subsequent entries
   // form the quota-fallback chain. Backwards compat: if no list is set we
@@ -583,11 +583,12 @@ function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
     }
   };
 
-  const remove = async (provider: string) => {
+  const remove = async (cred: AgentProviderCredentialStatus) => {
+    const { provider } = cred;
     if (!confirm(`Remove ${provider} credentials from this agent? Users who run the agent without their own ${provider} key will fall back to the platform default.`)) return;
     try {
       const { deleteAgentProviderCredential } = await import("../lib/api");
-      await deleteAgentProviderCredential(agent.slug, provider);
+      await deleteAgentProviderCredential(userId, agent, cred);
       await reload();
     } catch (err) {
       alert(err instanceof Error ? err.message : String(err));
@@ -700,7 +701,7 @@ function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
                   </div>
                 </div>
                 <button
-                  onClick={() => void remove(c.provider)}
+                  onClick={() => void remove(c)}
                   title={`Remove ${c.provider} credentials`}
                   className="shrink-0 rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-400 hover:border-red-700 hover:bg-red-950/30 hover:text-red-400"
                 >
