@@ -1,3 +1,4 @@
+import { deskDraftSavedAt, isDeskDraftOld } from '@/src/services/draftRetention';
 import { deleteKeys, getJson, setJson } from '@/src/services/localStorage';
 
 import type { MailboxRecipient } from './mailbox-reply.utils';
@@ -9,6 +10,8 @@ export type MailboxComposeDraftSnapshot = {
   to: MailboxRecipient[];
   cc: MailboxRecipient[];
   bcc: MailboxRecipient[];
+  /** When its content last changed. Dropped 5 days after (see draftRetention). */
+  savedAt?: number;
 };
 
 function composeDraftKey(userId: string, channelId: string): string {
@@ -21,7 +24,12 @@ export function loadMailboxComposeDraft(
 ): MailboxComposeDraftSnapshot | null {
   const key = channelId.trim();
   if (!userId || !key) return null;
-  const draft = getJson<MailboxComposeDraftSnapshot>(composeDraftKey(userId, key));
+  const draftKey = composeDraftKey(userId, key);
+  const draft = getJson<MailboxComposeDraftSnapshot>(draftKey);
+  if (draft && isDeskDraftOld(draft.savedAt)) {
+    deleteKeys([draftKey]);
+    return null;
+  }
   if (draft) return draft;
 
   // Older builds saved one draft per desk without its author. Whoever opens the desk
@@ -42,7 +50,9 @@ export function saveMailboxComposeDraft(
 ): void {
   const key = channelId.trim();
   if (!userId || !key) return;
-  setJson(composeDraftKey(userId, key), draft);
+  const draftKey = composeDraftKey(userId, key);
+  const previous = getJson<MailboxComposeDraftSnapshot>(draftKey);
+  setJson(draftKey, { ...draft, savedAt: deskDraftSavedAt(previous, draft) });
 }
 
 export function clearMailboxComposeDraft(userId: string, channelId: string): void {
