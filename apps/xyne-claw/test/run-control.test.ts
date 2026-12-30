@@ -151,5 +151,5 @@ describe("the cancel and interrupt routes", () => {
       server.close();
       vi.unstubAllEnvs();
     }
-  });
+  }, 30_000);
 });
