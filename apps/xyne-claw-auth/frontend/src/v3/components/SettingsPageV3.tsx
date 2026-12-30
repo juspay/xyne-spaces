@@ -288,6 +288,7 @@ function ShareToAgentsDialog({
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to share credential");
+      onMutate(); // the key may be shared already
     } finally {
       setBusy(false);
     }

@@ -179,7 +179,7 @@ export function onAdminPasskey(notice: typeof passkeyNotice): () => void {
 /** Why the passkey didn't approve an admin's change, in words; the reason is the code. */
 function notApproved(err: unknown): ApiError {
   const reason = err instanceof HttpError ? err.reason : "";
-  if (err instanceof HttpError && err.status >= 500) return new ApiError(503, "Couldn't reach Claw. Try again.");
+  if (err instanceof TypeError || (err instanceof HttpError && err.status >= 500)) return new ApiError(503, "Couldn't reach Claw. Try again.");
   return new ApiError(403, ADMIN_ACTION_FAILURES[reason] ?? "Your passkey couldn't be used. Try again.", reason);
 }
 
@@ -187,14 +187,14 @@ function notApproved(err: unknown): ApiError {
 let passkeyAsked = false;
 
 /** One passkey prompt of an admin, with `words` shown while it is open. */
-async function askAdmin<T>(words: string, prompt: () => Promise<T>): Promise<T> {
+async function askAdmin<T>(words: string, prompt: () => Promise<T>, failed: (err: unknown) => unknown = notApproved): Promise<T> {
   if (passkeyAsked) throw new ApiError(409, "Finish the passkey prompt that is open first.");
   passkeyAsked = true;
   const done = passkeyNotice(words);
   try {
     return await prompt();
   } catch (err) {
-    throw notApproved(err);
+    throw failed(err);
   } finally {
     passkeyAsked = false;
     done();
@@ -205,8 +205,9 @@ async function askAdmin<T>(words: string, prompt: () => Promise<T>): Promise<T> 
  * An admin's change. claw-auth checks it first and says when it needs the passkey; then the admin
  * approves exactly `change`, as this page knows it, and it is sent again. Call from a click.
  * `init` as a function is made for each send: a device signature in it is short-lived.
+ * `asked` hears that the change needs the passkey, before the prompt.
  */
-async function adminRequest<T>(userId: string, change: AdminAction, url: string, init: RequestInit | (() => Promise<RequestInit>)): Promise<T> {
+async function adminRequest<T>(userId: string, change: AdminAction, url: string, init: RequestInit | (() => Promise<RequestInit>), asked?: () => void): Promise<T> {
   const send = async (approval?: string) =>
     request<T>(url, { ...(typeof init === "function" ? await init() : init), headers: { "x-user-id": userId, ...(approval ? { "x-claw-admin-passkey": approval } : {}) } });
   try {
@@ -214,6 +215,7 @@ async function adminRequest<T>(userId: string, change: AdminAction, url: string,
   } catch (err) {
     if (!(err instanceof ApiError && err.code === "admin-passkey-required")) throw err;
   }
+  asked?.();
   const approval = await askAdmin(change.words, async () => {
     const account = currentPasskeyAccount(userId);
     forgetClawOrg(); // a workspace switch changes it
@@ -1114,12 +1116,16 @@ export async function setAgentProviderCredential(
   await request<{ success: boolean }>(base, { method: "POST", body: JSON.stringify({ ...rest, ...(key ? { key } : {}) }) });
 }
 
+/** An agent admin taking another person's agent off a shared key approves it, as adminUnbindProviderCredential. */
 export async function deleteAgentProviderCredential(
-  slug: string,
-  provider: string,
+  userId: string,
+  agent: AgentRef,
+  { provider, sharedCredentialId, sharedCredentialName }: AgentProviderCredentialStatus,
 ): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/${encodeURIComponent(provider)}`,
+  await adminRequest(
+    userId,
+    { role: "agent-admin", action: "shared-key-unbind", target: `${sharedCredentialId ?? ""} ${agent.id}`, words: `take the agent ${agent.slug} off the shared key ${sharedCredentialName ?? provider}` },
+    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/${encodeURIComponent(provider)}`,
     { method: "DELETE" },
   );
 }
@@ -1612,7 +1618,7 @@ const TWIN_WORDS = {
 /** What the passkey approves: the person and, with a backfill, its window. */
 function twinChange(action: keyof typeof TWIN_WORDS, person: AdminTwinPerson, backfill: AdminDigitalTwinBackfillWindow | null): AdminAction {
   const window = backfill ? ` ${backfill.from} ${backfill.to}` : "";
-  const dates = backfill ? ` (memories from ${backfill.from.slice(0, 10)} to ${backfill.to.slice(0, 10)})` : "";
+  const dates = backfill ? ` (memories from ${new Date(backfill.from).toLocaleDateString()} to ${new Date(backfill.to).toLocaleDateString()})` : "";
   return { role: "org-admin", action, target: `${person.id}${window}`, words: `${TWIN_WORDS[action]} ${person.name}${dates}` };
 }
 
@@ -3250,21 +3256,25 @@ export type ShareWith = { name?: string; agents: AgentRef[] };
  */
 async function approvedShare<T extends object>(url: string, userId: string, key: { role: AdminAction["role"]; name: string; words: string }, from: CredentialPlace, { name, agents }: ShareWith): Promise<T> {
   const payload = { name, agentIds: agents.map((a) => a.id) };
+  const chosen = agents.map((a) => a.slug).join(", ");
   const change: AdminAction = {
     role: key.role,
     action: "shared-key-share",
     target: `${key.name} ${await listTarget(payload.agentIds)}`,
-    words: `share ${key.words} with ${agents.length === 1 ? "the agent" : `${agents.length} agents:`} ${agents.map((a) => a.slug).join(", ")}`,
+    words: `share ${key.words} with ${agents.length === 1 ? "the agent" : `${agents.length} agents:`} ${chosen}`,
   };
   const { data: step } = await adminRequest<{ success: boolean; data: T | ShareStep }>(userId, change, url, { method: "POST", body: JSON.stringify(payload) });
   if (!("needsApproval" in step)) return step;
-  const approval = await devices.approveShare(currentPasskeyAccount(userId), from, step).catch(passkeyInWords);
+  const approval = await askAdmin(`make ${key.words} a shared key, for ${chosen}`, () => devices.approveShare(currentPasskeyAccount(userId), from, step), passkeyInWords);
+  let shared = false;
   try {
-    const second = await adminRequest<{ success: boolean; data: T }>(userId, change, url, { method: "POST", body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) });
+    const second = await adminRequest<{ success: boolean; data: T }>(userId, change, url, { method: "POST", body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) }, () => { shared = true; });
     return second.data;
   } catch (err) {
-    if (err instanceof ApiError && err.code === "passkey-cancelled") throw new Error("The key is ready to share, but these agents don't use it yet. Share it with them again to finish.");
-    throw err;
+    // Asked for the other people's agents: the key itself is shared by then.
+    if (!shared) throw err;
+    const why = err instanceof ApiError && err.code !== "passkey-cancelled" ? `${err.message} ` : "";
+    throw new Error(`${why}The key is ready to share, but these agents don't use it yet. Share it with them again to finish.`);
   }
 }
 

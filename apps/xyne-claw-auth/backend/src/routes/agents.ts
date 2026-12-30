@@ -2670,8 +2670,11 @@ router.post(
       throw forbidden("Cannot transfer an agent to a user in a different organization");
     }
 
-    // An agent admin giving away another person's agent, or taking it.
-    if (!isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "agent-transfer", `${agent.slug} ${newOwnerUserId}`, "agent-admin");
+    // An agent admin giving away another person's agent, or taking it. The approval names the new
+    // owner alone, so the owner until now stays an editor.
+    const others = !isSelf(principalOf(req), agent.ownerUserId);
+    if (others && !keepPreviousOwnerAsEditor) throw badRequest("Only the owner can hand over an agent without staying an editor");
+    if (others) await requireAdminPasskey(req, "agent-transfer", `${agent.slug} ${newOwnerUserId}`, "agent-admin");
 
     const previousOwnerId = agent.ownerUserId;
 
@@ -4080,6 +4083,10 @@ router.post(
         return;
       }
 
+      // Said before the key is copied or a passkey asked.
+      const othersAgents = await sharesWithOthers(principalOf(req), agent.orgId, targetAgentIds);
+      if (othersAgents && !admin) throw forbidden("Only an org admin can add other people's agents. Choose your own.");
+
       let sharedId = raw.sharedCredentialId;
       if (!sharedId) {
         if (!raw.encryptedKey) {
@@ -4125,8 +4132,7 @@ router.post(
 
       // The key's owner approved the copy above. An admin using another person's key, or adding other
       // people's agents, confirms these agents too; the page then sends this again, with the key shared.
-      const others = !isSelf(principalOf(req), agent.ownerUserId) || (admin && (await sharesWithOthers(principalOf(req), agent.orgId, targetAgentIds)));
-      if (others) await requireAdminPasskey(req, "shared-key-share", shareTarget(`${agent.slug} ${provider}`, targetAgentIds), admin ? "org-admin" : "agent-admin");
+      if (othersAgents || !isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "shared-key-share", shareTarget(`${agent.slug} ${provider}`, targetAgentIds), admin ? "org-admin" : "agent-admin");
 
       // Scope check depends on the SHARED credential (it may be a reused
       // one), not the source agent's org.
@@ -4400,6 +4406,10 @@ router.delete(
         return;
       }
 
+      // An agent admin taking another person's agent off a shared key, as on the admin page.
+      const bound = (await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, provider))?.sharedCredentialId;
+      if (bound && !isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "shared-key-unbind", `${bound} ${agent.id}`, "agent-admin");
+
       try {
         await agentProviderCredentialsRepository.delete(agent.id, provider);
       } catch (err) {
@@ -4421,6 +4431,7 @@ router.delete(
 
       res.json({ success: true });
     } catch (err) {
+      if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
       log.error("[agents] delete provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }

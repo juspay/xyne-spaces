@@ -604,6 +604,24 @@ export async function setClawConnectionDelegation(
 /** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
 export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
 
+/** An admin's prompt is open: a second click must not open another. */
+let passkeyAsked = false;
+
+/** One passkey prompt of an admin, saying what it approves (`words`) while it is open. */
+const askAdmin = async <T>(words: string, prompt: () => Promise<T>): Promise<T> => {
+  if (passkeyAsked) throw new Error('Finish the passkey prompt that is open first.');
+  passkeyAsked = true;
+  const done = passkeyNotice(words);
+  try {
+    return await prompt();
+  } catch (err) {
+    throw notApprovedByPasskey(err);
+  } finally {
+    passkeyAsked = false;
+    done();
+  }
+};
+
 /** Says what the open passkey prompt approves; returns how to take it away. */
 const passkeyNotice = (words: string): (() => void) => {
   const notice = toast.loading('Confirm with your passkey', {
@@ -615,9 +633,10 @@ const passkeyNotice = (words: string): (() => void) => {
 
 /** Why the passkey didn't approve an admin's change: a reason clawErrorText puts in words, or words. */
 const notApprovedByPasskey = (err: unknown): unknown => {
-  if (!(err instanceof HttpError)) return err;
-  if (err.status >= 500) return new Error("Couldn't reach Claw. Try again.");
-  return ADMIN_ACTION_FAILURES[err.reason]
+  if (err instanceof ClawApiError) return err;
+  if (err instanceof TypeError || (err instanceof HttpError && err.status >= 500))
+    return new Error("Couldn't reach Claw. Try again.");
+  return err instanceof HttpError && ADMIN_ACTION_FAILURES[err.reason]
     ? new ClawApiError(403, err.reason)
     : new Error("Your passkey couldn't be used. Try again.");
 };
@@ -644,26 +663,19 @@ export async function clawAdminRequest<T = unknown>(
   } catch (err) {
     if (!(err instanceof ClawApiError && err.message === 'admin-passkey-required')) throw err;
   }
-  const done = passkeyNotice(change.words);
-  let approval: string;
-  try {
+  const approval = await askAdmin(change.words, async () => {
     const user = passkeyUser(signedInPasskeyUser());
     // Asked for afresh: a workspace switch changes it.
     forgetClawOrg();
-    approval =
-      change.role === 'agent-admin'
-        ? await devices.agentAdminPasskey(
-            user,
-            (await clawOrg(`${CLAW_API_BASE}/api/v1`)) ?? '',
-            change.action,
-            change.target,
-          )
-        : await devices.adminPasskey(user, change.action, change.target);
-  } catch (err) {
-    throw notApprovedByPasskey(err);
-  } finally {
-    done();
-  }
+    return change.role === 'agent-admin'
+      ? devices.agentAdminPasskey(
+          user,
+          (await clawOrg(`${CLAW_API_BASE}/api/v1`)) ?? '',
+          change.action,
+          change.target,
+        )
+      : devices.adminPasskey(user, change.action, change.target);
+  });
   // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
   return send({ 'x-claw-admin-passkey': approval });
 }
@@ -674,18 +686,13 @@ export async function changeClawOrgAdmin(
   change: 'add' | 'remove',
   target: { id: string; name: string },
 ): Promise<void> {
-  const done = passkeyNotice(
+  const words =
     change === 'add'
       ? `make ${target.name} an admin of the organization`
-      : `stop ${target.name} being an admin of the organization`,
+      : `stop ${target.name} being an admin of the organization`;
+  await askAdmin(words, () =>
+    devices.changeOrgAdmin(passkeyUser(signedInPasskeyUser()), orgId, change, target.id),
   );
-  try {
-    await devices.changeOrgAdmin(passkeyUser(signedInPasskeyUser()), orgId, change, target.id);
-  } catch (err) {
-    throw notApprovedByPasskey(err);
-  } finally {
-    done();
-  }
 }
 
 /** Put several people on that list with one approval (`words`: who, for the admin to read). */
@@ -694,14 +701,9 @@ export async function addClawOrgAdmins(
   targetUserIds: string[],
   words: string,
 ): Promise<void> {
-  const done = passkeyNotice(words);
-  try {
-    await devices.addOrgAdmins(passkeyUser(signedInPasskeyUser()), orgId, targetUserIds);
-  } catch (err) {
-    throw notApprovedByPasskey(err);
-  } finally {
-    done();
-  }
+  await askAdmin(words, () =>
+    devices.addOrgAdmins(passkeyUser(signedInPasskeyUser()), orgId, targetUserIds),
+  );
 }
 
 /**

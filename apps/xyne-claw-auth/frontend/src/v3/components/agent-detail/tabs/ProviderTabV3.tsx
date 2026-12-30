@@ -419,6 +419,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
       await reload();
     } catch (err) {
       setShareErr(err instanceof Error ? err.message : "Failed to share credential");
+      await reload(); // the key may be shared already
     } finally {
       setShareBusy(false);
     }
@@ -678,11 +679,12 @@ export function ProviderTabV3({ agent, userId }: Props) {
     }
   };
 
-  const remove = async (provider: string) => {
+  const remove = async (cred: AgentProviderCredentialStatus) => {
+    const { provider } = cred;
     if (!confirm(`Remove ${provider} credentials from this agent? Users who run the agent without their own ${provider} key will fall back to the platform default.`)) return;
     try {
       const { deleteAgentProviderCredential } = await import("../../../../lib/api");
-      await deleteAgentProviderCredential(agent.slug, provider);
+      await deleteAgentProviderCredential(userId, agent, cred);
       await reload();
     } catch (err) {
       showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Failed to remove credential" });
@@ -1209,7 +1211,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void remove(c.provider)}
+                    onClick={() => void remove(c)}
                     title={`Remove ${PROVIDER_DISPLAY[c.provider] ?? c.provider} credentials`}
                     className="inline-flex items-center justify-center w-8 h-8 rounded-md text-xyne-fg-tertiary hover:bg-xyne-error-bg hover:text-xyne-error-fg transition-colors"
                     aria-label="Remove credential"
