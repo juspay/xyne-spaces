@@ -19,8 +19,17 @@ const toolLabel = (tool: string): string =>
 
 const PARAMS_PREVIEW_HEIGHT = 128;
 
-/** What the action will run with: a preview, and all of it on "Show all". */
-const ActionParams = ({ params }: { params: PendingAction['params'] }): ReactElement => {
+/**
+ * What the action will run with: a preview, and all of it on "Show all". Says once everything has
+ * been on screen: at once when it fits, otherwise after "Show all".
+ */
+const ActionParams = ({
+  params,
+  onAllShown,
+}: {
+  params: PendingAction['params'];
+  onAllShown: () => void;
+}): ReactElement => {
   const [isTall, setIsTall] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
 
@@ -31,7 +40,11 @@ const ActionParams = ({ params }: { params: PendingAction['params'] }): ReactEle
         scrollEnabled={false}
         style={isExpanded ? undefined : { maxHeight: PARAMS_PREVIEW_HEIGHT }}
         contentContainerClassName='p-2'
-        onContentSizeChange={(_, height): void => setIsTall(height > PARAMS_PREVIEW_HEIGHT)}
+        onContentSizeChange={(_, height): void => {
+          const tall = height > PARAMS_PREVIEW_HEIGHT;
+          setIsTall(tall);
+          if (!tall || isExpanded) onAllShown();
+        }}
       >
         <Text className='font-mono text-[11px] text-secondary-foreground'>
           {JSON.stringify(params, null, 2)}
@@ -40,7 +53,10 @@ const ActionParams = ({ params }: { params: PendingAction['params'] }): ReactEle
       {isTall ? (
         <Pressable
           accessibilityRole='button'
-          onPress={(): void => setIsExpanded(open => !open)}
+          onPress={(): void => {
+            if (!isExpanded) onAllShown();
+            setIsExpanded(open => !open);
+          }}
           className='items-center border-t border-border py-2 active:opacity-60'
         >
           <Text className='text-[13px] text-foreground'>
@@ -62,6 +78,8 @@ const PendingActionCard = ({
   const decision = action.resolution;
   const [isSending, setIsSending] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Approving what was not fully on screen is not consent to it: off until it all has been.
+  const [allShown, setAllShown] = useState(false);
   const muted = useCSSVariable('--color-secondary-foreground') as string;
 
   const respond = (approved: boolean): void => {
@@ -98,7 +116,14 @@ const PendingActionCard = ({
           <Text className='font-medium'>{action.serverType || 'an unknown server'}</Text>
         </Text>
       </View>
-      <ActionParams params={action.params} />
+      {/* The label above is made readable; this is exactly what will be called. */}
+      <Text selectable className='font-mono text-[11px] text-secondary-foreground'>
+        {action.tool}
+      </Text>
+      <ActionParams params={action.params} onAllShown={(): void => setAllShown(true)} />
+      {allShown ? null : (
+        <Text className='text-[13px] text-secondary-foreground'>Show all of it to approve.</Text>
+      )}
       {failed ? (
         <Text className='text-[13px] text-settings-icon-red'>
           Could not send your answer. Try again.
@@ -107,9 +132,10 @@ const PendingActionCard = ({
       <View className='flex-row gap-2'>
         <Pressable
           accessibilityRole='button'
-          disabled={isSending}
+          disabled={isSending || !allShown}
+          accessibilityState={{ disabled: isSending || !allShown }}
           onPress={(): void => respond(true)}
-          className='min-h-[40px] flex-1 items-center justify-center rounded-lg bg-brand active:opacity-70'
+          className={`min-h-[40px] flex-1 items-center justify-center rounded-lg bg-brand active:opacity-70 ${allShown ? '' : 'opacity-40'}`}
         >
           {isSending ? (
             <ActivityIndicator size='small' color='#fff' />
