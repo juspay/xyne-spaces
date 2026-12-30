@@ -126,7 +126,9 @@ mod update;
 mod window;
 
 pub use crate::model::SubId;
-pub use engine::{Engine, Fetch, FetchId, FetchKind, Footprint, SchemaChange, conform};
+pub use engine::{
+    Engine, Fetch, FetchId, FetchKind, Footprint, SchemaChange, Widening, conform, widenings,
+};
 pub use multi::{MultiTableIVM, MultiTableUpdate};
 pub use predicate::{eval_condition, evaluate, evaluate_with};
 pub use stats::IvmStats;
@@ -462,15 +464,14 @@ impl SingleTableIVM {
         engine::conform(image, &layout.schema, &layout.added)
     }
 
-    /// A column joined `table`: every held row of the table that lacks it
-    /// is laid out again on `schema` with `value` in it, and rows entering
-    /// from now on are completed the same way. No delta comes of it.
-    /// Adding a column already added changes nothing.
-    pub fn add_column(
+    /// The columns `added` joined `table`: every held row of the table that
+    /// lacks one is laid out again, once, on `schema` with their values in
+    /// it, and rows entering from now on are completed the same way. No
+    /// delta comes of it. Adding a column already added changes nothing.
+    pub fn add_columns(
         &mut self,
         table: &TableName,
-        column: ColumnName,
-        value: Value,
+        added: Vec<(ColumnName, Value)>,
         schema: Arc<RowSchema>,
     ) {
         let layout = self.layouts.entry(table.clone()).or_insert_with(|| Layout {
@@ -478,8 +479,10 @@ impl SingleTableIVM {
             added: Vec::new(),
         });
         layout.schema = schema;
-        if !layout.added.iter().any(|(added, _)| *added == column) {
-            layout.added.push((column, value));
+        for (column, value) in added {
+            if !layout.added.iter().any(|(held, _)| *held == column) {
+                layout.added.push((column, value));
+            }
         }
         let Some(frame) = self.frames.get_mut(table) else {
             return;
@@ -771,17 +774,11 @@ impl Engine for SingleTableIVM {
         self.take_requests()
     }
 
-    /// [`SingleTableIVM::add_column`] for a column added; nothing for a
-    /// table added.
-    fn alter(&mut self, change: &SchemaChange) {
-        if let SchemaChange::ColumnAdded {
-            table,
-            column,
-            value,
-            schema,
-        } = change
-        {
-            self.add_column(table, column.name.clone(), value.clone(), schema.clone());
+    /// [`SingleTableIVM::add_columns`] for each table that gained columns;
+    /// nothing for a table added.
+    fn alter(&mut self, changes: &[SchemaChange]) {
+        for widening in engine::widenings(changes) {
+            self.add_columns(widening.table, widening.added, widening.schema.clone());
         }
     }
 

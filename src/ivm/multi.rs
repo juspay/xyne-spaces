@@ -3518,8 +3518,8 @@ impl Engine for MultiTableIVM {
 
     /// [`MultiTableIVM::take_requests`].
     /// The inner engine's, which holds every row.
-    fn alter(&mut self, change: &SchemaChange) {
-        self.single.alter(change);
+    fn alter(&mut self, changes: &[SchemaChange]) {
+        self.single.alter(changes);
     }
 
     fn requests(&mut self) -> Vec<Fetch> {

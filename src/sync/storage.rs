@@ -18,7 +18,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::ivm::{SchemaChange, complete_image, conform, evaluate, evaluate_with, order_rows};
+use crate::ivm::{
+    SchemaChange, complete_image, conform, evaluate, evaluate_with, order_rows, widenings,
+};
 use crate::model::{Catalog, ComparisonOperator, Condition, MultiTableReadQuery, Snapshot, Value};
 use crate::model::{DataFrameKey, DataFrameRow, Lsn, SingleTableReadQuery, TableName, WriteQuery};
 
@@ -121,10 +123,11 @@ pub trait Storage {
         let _ = (write, at);
     }
 
-    /// A migration grew the schema: a source mirroring tables in memory
-    /// gives its rows the column. No-op by default.
-    fn alter(&self, change: &SchemaChange) {
-        let _ = change;
+    /// A migration grew the schema by `changes`, in order: a source
+    /// mirroring tables in memory gives its rows the columns added, those
+    /// of one table in one pass. No-op by default.
+    fn alter(&self, changes: &[SchemaChange]) {
+        let _ = changes;
     }
 
     /// From the snapshot at or past `at` on, read with `catalog`: what a
@@ -353,25 +356,18 @@ impl Storage for MemoryStorage {
         self.advance(at);
     }
 
-    /// A column added: every row of the table is laid out again with it.
-    fn alter(&self, change: &SchemaChange) {
-        let SchemaChange::ColumnAdded {
-            table,
-            column,
-            value,
-            schema,
-        } = change
-        else {
-            return;
-        };
+    /// Every row of a table that gained columns is laid out again, once,
+    /// with all of them.
+    fn alter(&self, changes: &[SchemaChange]) {
         let mut tables = self.tables.borrow_mut();
-        let Some(rows) = tables.get_mut(table) else {
-            return;
-        };
-        let added = [(column.name.clone(), value.clone())];
-        for (_, row) in rows.iter_mut() {
-            if let Some(image) = conform(row, schema, &added) {
-                *row = image;
+        for widening in widenings(changes) {
+            let Some(rows) = tables.get_mut(widening.table) else {
+                continue;
+            };
+            for (_, row) in rows.iter_mut() {
+                if let Some(image) = conform(row, widening.schema, &widening.added) {
+                    *row = image;
+                }
             }
         }
     }
