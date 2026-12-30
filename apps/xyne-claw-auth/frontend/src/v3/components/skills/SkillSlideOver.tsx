@@ -136,7 +136,7 @@ export function SkillSlideOver({
     if (!skill || saving) return;
     setSaving(true);
     try {
-      await updateSkill(skill.slug, {
+      await updateSkill(skill, {
         name: editName,
         description: editDescription,
       }, userId);
@@ -163,7 +163,7 @@ export function SkillSlideOver({
     if (!skill || saving) return;
     setSaving(true);
     try {
-      await updateSkill(skill.slug, { content: editContent }, userId);
+      await updateSkill(skill, { content: editContent }, userId);
       setEditingContent(false);
       showSnackbar({ variant: "success", title: "Content saved" });
       onUpdated();
@@ -209,7 +209,7 @@ export function SkillSlideOver({
       setFilesLoading(true);
       try {
         const pending = await readSkillFilesFromFileList(browserFiles);
-        await replaceSkillFiles(skill.slug, pending.map(({ relativePath, content, contentType }) => ({
+        await replaceSkillFiles(skill, pending.map(({ relativePath, content, contentType }) => ({
           relativePath, content, ...(contentType ? { contentType } : {}),
         })), userId);
         setFiles(await listSkillFiles(skill.slug));

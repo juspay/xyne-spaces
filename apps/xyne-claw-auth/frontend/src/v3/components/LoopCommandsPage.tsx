@@ -197,7 +197,7 @@ export function LoopCommandsPage({ userId }: { userId: string }) {
 
   const publish = async (row: LoopCommandRow, published: boolean) => {
     try {
-      await publishLoopCommand(row.id, published);
+      await publishLoopCommand(row, published, userId);
       showSnackbar({ variant: "success", title: published ? `/${row.name} is now available to your org` : `/${row.name} is a draft again` });
       await load();
     } catch (err) {

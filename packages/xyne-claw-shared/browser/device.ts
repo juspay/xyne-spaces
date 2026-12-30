@@ -75,6 +75,9 @@ export const PASSKEY_SETUP_FAILURES = {
  */
 export type AdminAction = { role: "org-admin" | "agent-admin"; action: string; target: string; words: string };
 
+/** What an approval calls something with a handle: its id too, since a handle can move to another one. */
+export const handleTarget = ({ id, slug }: { id: string; slug: string }): string => `${id} ${slug}`;
+
 /** One approval of exactly what a request sends: the SHA-256 of its JSON. */
 export const contentTarget = (content: unknown): Promise<string> => sha256Hex(JSON.stringify(content));
 

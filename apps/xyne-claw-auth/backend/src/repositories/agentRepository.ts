@@ -281,8 +281,7 @@ export const agentRepository = {
   updateById: (id: string, data: Prisma.AgentUpdateInput) =>
     prisma.agent.update({ where: { id }, data, include: INCLUDE_TOOLS_SKILLS }),
 
-  delete: (slug: string, orgId: string) =>
-    prisma.agent.delete({ where: { orgId_slug: { orgId, slug } } }),
+  deleteById: (id: string) => prisma.agent.delete({ where: { id } }),
 
   // ── Prompt versioning ──────────────────────────────────────────────
   listPromptVersions: (agentId: string) =>

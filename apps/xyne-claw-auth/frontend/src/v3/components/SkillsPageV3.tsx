@@ -162,7 +162,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
   ) => {
     setTogglingSlug(skill.slug);
     try {
-      await updateSkill(skill.slug, { enabled: value }, userId);
+      await updateSkill(skill, { enabled: value }, userId);
       showSnackbar({
         variant: "success",
         title: value
@@ -184,7 +184,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await deleteSkill(deleteTarget.slug, userId);
+      await deleteSkill(deleteTarget, userId);
       setDeleteTarget(null);
       setSelectedSlug(null);
       showSnackbar({

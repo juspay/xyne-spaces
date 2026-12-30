@@ -971,7 +971,7 @@ function ContributorsPanel({ agent, userId, onUpdate }: { agent: Agent; userId: 
     setAdding(true);
     setError(null);
     try {
-      await addAgentShare(agent.slug, userId, selected.id, newRole);
+      await addAgentShare(agent, userId, { userId: selected.id, email: selected.email }, newRole);
       setQuery("");
       setSelected(null);
       setResults([]);

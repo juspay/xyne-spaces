@@ -150,7 +150,7 @@ function SkillCard({ userId, skill, canDelete, canEdit, canRequestGlobal, deleti
               <p className="mt-2 text-xs text-zinc-600">{skill.content.length} chars</p>
             </>
           )}
-          {!editing && <SkillFilesPanel slug={skill.slug} canEdit={canEdit} userId={userId} />}
+          {!editing && <SkillFilesPanel skill={skill} canEdit={canEdit} userId={userId} />}
         </div>
       )}
     </div>
@@ -520,11 +520,11 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                   if (!newSkill.slug || !newSkill.content) return;
                   setSavingSkill(true);
                   try {
-                    await createSkill(newSkill);
+                    const created = await createSkill(newSkill);
                     if (newSkillFiles.length > 0) {
                       try {
                         await replaceSkillFiles(
-                          newSkill.slug,
+                          created,
                           newSkillFiles.map(({ relativePath, content, contentType }) => ({
                             relativePath, content, ...(contentType ? { contentType } : {}),
                           })),
@@ -572,12 +572,12 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                         onDelete={async () => {
                           if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                           setDeletingSkill(skill.slug);
-                          try { await deleteSkill(skill.slug, userId); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
+                          try { await deleteSkill(skill, userId); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
                           finally { setDeletingSkill(null); }
                         }}
                         onSave={async (patch) => {
                           setEditingSkill(skill.slug);
-                          try { await updateSkill(skill.slug, patch, userId); loadSkills(); return true; }
+                          try { await updateSkill(skill, patch, userId); loadSkills(); return true; }
                           catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); return false; }
                           finally { setEditingSkill(null); }
                         }}
@@ -602,12 +602,12 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                           onDelete={async () => {
                             if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                             setDeletingSkill(skill.slug);
-                            try { await deleteSkill(skill.slug, userId); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
+                            try { await deleteSkill(skill, userId); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
                             finally { setDeletingSkill(null); }
                           }}
                           onSave={async (patch) => {
                             setEditingSkill(skill.slug);
-                            try { await updateSkill(skill.slug, patch, userId); loadSkills(); return true; }
+                            try { await updateSkill(skill, patch, userId); loadSkills(); return true; }
                             catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); return false; }
                             finally { setEditingSkill(null); }
                           }}

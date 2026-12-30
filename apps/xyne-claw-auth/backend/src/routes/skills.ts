@@ -38,7 +38,7 @@ import { TextInput, textSource } from "./texts.js";
 import type { SkillFileInput } from "../repositories/skillRepository.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
-import { contentTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
+import { contentTarget, handleTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("skills");
@@ -299,9 +299,9 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
 }));
 
 /** An agent admin changing another person's skill that everyone uses: their passkey for exactly this `content`. */
-async function requireOthersGlobal(req: Request, skill: { slug: string; scope: string; ownerUserId: string | null }, action: string, content: unknown): Promise<void> {
+async function requireOthersGlobal(req: Request, skill: { id: string; slug: string; scope: string; ownerUserId: string | null }, action: string, content: unknown): Promise<void> {
   if (skill.scope !== "global" || isSelf(principalOf(req), skill.ownerUserId)) return;
-  await requireAdminPasskey(req, action, `${skill.slug} ${contentTarget(content)}`, "agent-admin");
+  await requireAdminPasskey(req, action, `${handleTarget(skill)} ${contentTarget(content)}`, "agent-admin");
 }
 
 // Update a skill (owner or admin)
@@ -348,7 +348,7 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }
 
     const requesterId = getRequesterId(req);
     // An agent admin deleting another person's skill.
-    if (!isSelf(principalOf(req), existing.ownerUserId)) await requireAdminPasskey(req, "skill-delete", existing.slug, "agent-admin");
+    if (!isSelf(principalOf(req), existing.ownerUserId)) await requireAdminPasskey(req, "skill-delete", handleTarget(existing), "agent-admin");
 
     // Rows keep no FK to the skill, so close its share request or it lingers in the admin queue.
     const closed = await agentRequestRepository.closePendingSkill(existing.id, "Skill deleted");
@@ -386,7 +386,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: skillAcl.ad
   }
   if (skill.scope === "global") throw badRequest("Skill is already global");
 
-  await requireAdminPasskey(req, "skill-promote", skill.slug, "agent-admin");
+  await requireAdminPasskey(req, "skill-promote", handleTarget(skill), "agent-admin");
   const updated = await skillRepository.update(req.params.slug, skill.orgId, { scope: "global", promotedBy: requesterId, promotedAt: new Date() });
 
   await writeAuditLog({
@@ -409,7 +409,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: skillAcl.adm
   }
   if (skill.scope !== "global") throw badRequest("Skill is not global");
 
-  await requireAdminPasskey(req, "skill-demote", skill.slug, "agent-admin");
+  await requireAdminPasskey(req, "skill-demote", handleTarget(skill), "agent-admin");
   const updated = await skillRepository.update(req.params.slug, skill.orgId, { scope: "personal", promotedBy: null, promotedAt: null });
 
   await writeAuditLog({
@@ -846,7 +846,7 @@ export async function resolveSkillUpdateRequest(
     return { ok: true, status: "rejected" };
   }
 
-  if (skill.scope === "global") await requirePasskey(`${skill.slug} ${proposal.id}@${proposal.version}`);
+  if (skill.scope === "global") await requirePasskey(`${handleTarget(skill)} ${proposal.id}@${proposal.version}`);
 
   // approve → claim first so two concurrent approvals can't double-apply.
   const claim = await agentRequestRepository.claimPendingSkillUpdate(request.id, "approved", callerUserId);

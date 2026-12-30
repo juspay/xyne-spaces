@@ -141,12 +141,15 @@ export function AgentPeopleTabV2({
     void queryClient.invalidateQueries({ queryKey: ['claw-agent-shares', agent.slug, user?.id] });
   };
 
-  const setRole = async (targetUserId: string, role: AgentShareRole): Promise<void> => {
+  const setRole = async (
+    target: { id: string; name: string },
+    role: AgentShareRole,
+  ): Promise<void> => {
     if (!user?.id || busyUserId) return;
-    setBusyUserId(targetUserId);
+    setBusyUserId(target.id);
     try {
       // The shares endpoint upserts, so a role change is the same call as an add.
-      await addClawAgentShare(agent.slug, user.id, targetUserId, role);
+      await addClawAgentShare(agent, user.id, target, role);
       refreshShares();
       toast.success('Role updated');
     } catch (err) {
@@ -160,7 +163,7 @@ export function AgentPeopleTabV2({
     if (!user?.id || busyUserId) return;
     setBusyUserId(target.id);
     try {
-      await addClawAgentShare(agent.slug, user.id, target.id, role);
+      await addClawAgentShare(agent, user.id, { id: target.id, name: target.email }, role);
       refreshShares();
       toast.success(`${target.name || target.email} added`);
     } catch (err) {
@@ -188,7 +191,7 @@ export function AgentPeopleTabV2({
     if (!user?.id || !transferTarget || transferring) return;
     setTransferring(true);
     try {
-      await transferClawAgentOwnership(agent.slug, user.id, transferTarget);
+      await transferClawAgentOwnership(agent, user.id, transferTarget);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: clawAgentDetailKey(agent.slug) }),
         queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] }),
@@ -480,7 +483,8 @@ export function AgentPeopleTabV2({
                           label={`Role for ${row.name}`}
                           trackName='Agent detail v2: set member role'
                           onChange={next => {
-                            if (isShareRole(next)) void setRole(row.userId, next);
+                            if (isShareRole(next))
+                              void setRole({ id: row.userId, name: row.name }, next);
                           }}
                         />
                       ) : (
