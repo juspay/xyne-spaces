@@ -7,7 +7,8 @@ import { logger } from '@/utils/logger';
 import { APPROVAL_STEP, gateKey } from '@/workflowsV2/permissions';
 import type { StepAssigneeMap } from '@/workflowsV2/stepAssignees';
 import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
-import type { ExecutionOrigin, ResourceAttributes } from '@xyne/workflow-sdk';
+import { versionColumns } from '@/workflowsV2/utils';
+import type { ExecutionOrigin, ResourceAttributes, WorkflowVersionRecord } from '@xyne/workflow-sdk';
 
 
 export function createExecutionTx(workspaceId: string, data: { workflowId: string; status: string; context: string; sourceExecutionId?: string; fireAt?: Date; origin?: ExecutionOrigin; workflowVersion?: number | null; attributes: ResourceAttributes<"workflow">; }) {
@@ -90,22 +91,23 @@ export function updateWorkflowWithAssigneesTx(
 /**
  * Publish a workflow's draft version: the version row, the workflow's own definition and its step
  * approvers change together. False, with nothing changed, when it is already published or was
- * edited after it was read (its config is not `version.config` any more).
+ * written to after it was read (its revision is not `replaces` any more).
  */
 export function publishWorkflowVersionTx(
   where: Prisma.WorkflowWhereInput,
-  version: { workflowId: string; version: number; title: string | null; config: string },
+  version: WorkflowVersionRecord,
+  replaces: number,
   patch: Prisma.WorkflowUpdateManyMutationInput,
   assignees: StepAssigneeMap | null,
 ): Promise<boolean> {
-  const { workflowId, version: number, title, config } = version;
+  const { workflowId, version: number, config } = version;
   return transaction(['Workflow', 'WorkflowVersion', 'WorkflowResourcePermission', 'User'], 'publishWorkflowVersion: the version, the live definition and its step approvers must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const row = await tx.workflow.findFirst({ where: { ...where, id: workflowId }, select: { workspaceId: true } });
     if (!row) return false;
     const { workspaceId } = row;
     const { count } = await tx.workflowVersion.updateMany({
-      where: { workspaceId, workflowId, version: number, publishedAt: null, config },
-      data: { title, publishedAt: new Date() },
+      where: { workspaceId, workflowId, version: number, publishedAt: null, revision: replaces },
+      data: versionColumns(version),
     });
     if (count === 0) return false;
     await tx.workflow.updateMany({ where: { ...where, id: workflowId, workspaceId }, data: patch });

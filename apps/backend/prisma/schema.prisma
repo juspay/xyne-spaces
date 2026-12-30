@@ -813,6 +813,9 @@ model WorkflowVersion {
   title       String? // what its author called it when publishing
   config      String // JSON: the definition
   publishedAt DateTime? // null while it is still being edited
+  submittedAt DateTime? // set while it waits for a reviewer; the published version runs on meanwhile
+  events      String // JSON: who submitted, decided on and published it, oldest first (WorkflowVersionEvent[])
+  revision    Int // raised by every write, so two of them cannot overwrite each other unseen
 
   workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
 

@@ -83,6 +83,7 @@ const contractIsThePackage: {
   listVersions: Same<Out<'listVersions'>, { versions: WorkflowVersionSummary[]; nextCursor?: string }>;
   getVersion: Same<Out<'getVersion'>, WorkflowVersionRecord>;
   publish: Same<Out<'publish'>, WorkflowRecord>;
+  submit: Same<Out<'submit'>, WorkflowRecord>;
   template: Same<Out<'listTemplates'>['templates'][number], TemplateView>;
   useTemplate: Same<Out<'useTemplate'>, UseTemplateResult>;
 } = {
@@ -106,6 +107,7 @@ const contractIsThePackage: {
   listVersions: true,
   getVersion: true,
   publish: true,
+  submit: true,
   template: true,
   useTemplate: true,
 };
@@ -130,6 +132,7 @@ const KEYS = {
   listVersions: 'GET /workflows/:id/versions',
   getVersion: 'GET /workflows/:id/versions/:version',
   publish: 'POST /workflows/:id/publish',
+  submit: 'POST /workflows/:id/submit',
   listFolders: 'GET /folders',
   getFolder: 'GET /folders/:id',
   capabilities: 'GET /capabilities',
@@ -305,6 +308,11 @@ export const listWorkflowVersions = controller(contracts.listVersions, { ...comm
 /** GET /workflows-v2/workflows/:id/versions/:version: one version, with its definition. */
 export const getWorkflowVersion = controller(contracts.getVersion, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'getVersion'>>('getVersion', { params, query: undefined, body, headers, user }, reply),
+);
+
+/** POST /workflows-v2/workflows/:id/submit: send the draft version to a reviewer. */
+export const submitWorkflowDraft = controller(contracts.submit, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'submit'>>('submit', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows/:id/publish: make the draft version the live one. */

@@ -13,6 +13,7 @@ jest.mock('../base', () => ({
   transaction: (_models: unknown, _why: unknown, _db: unknown, run: (t: unknown) => unknown) => run(tx),
 }));
 jest.mock('@/database/client', () => ({ db: {} }));
+jest.mock('@/workflowsV2/utils', () => ({ versionColumns: (v: unknown) => v }));
 jest.mock('@xyne/shared', () => ({ UserType: { USER: 'USER' } }));
 jest.mock('@/workflowsV2/constants', () => ({ WORKFLOWS_TYPE: 'Workflow' }));
 jest.mock('@/workflowsV2/permissions', () => ({
@@ -23,15 +24,16 @@ jest.mock('@/workflowsV2/permissions', () => ({
 import { publishWorkflowVersionTx } from './adaptersPersistence';
 
 const config = JSON.stringify({ trigger: { type: 'MANUAL' }, steps: [{ id: 'gate' }, { id: 'if', branches: [{ steps: [{ id: 'inner' }] }] }] });
+const version = { workflowId: 'wf', version: 2, title: 'T', config, publishedAt: 5, submittedAt: null, events: [], revision: 4 };
 const publish = () =>
-  publishWorkflowVersionTx({}, { workflowId: 'wf', version: 2, title: 'T', config }, { context: config }, new Map([['gate', ['a@x.co']]]));
+  publishWorkflowVersionTx({}, version, 3, { context: config }, new Map([['gate', ['a@x.co']]]));
 
 beforeEach(() => jest.clearAllMocks());
 
 it('publishes the draft it was given, and leaves the approvers of steps it no longer has', async () => {
   expect(await publish()).toBe(true);
   expect(updateVersion).toHaveBeenCalledWith(
-    expect.objectContaining({ where: { workspaceId: 'ws1', workflowId: 'wf', version: 2, publishedAt: null, config } }),
+    expect.objectContaining({ where: { workspaceId: 'ws1', workflowId: 'wf', version: 2, publishedAt: null, revision: 3 } }),
   );
   expect(updateWorkflow).toHaveBeenCalledWith(expect.objectContaining({ data: { context: config } }));
   // Only this version's steps are replaced: a run waiting on an older one keeps its approvers.

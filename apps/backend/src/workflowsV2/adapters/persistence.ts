@@ -58,6 +58,7 @@ import type {
   WorkflowConfig,
   WorkflowContext,
   WorkflowRecord,
+  PendingWorkflowRecord,
   WorkflowVersionRecord,
   WorkflowVersionSummary,
 } from '@xyne/workflow-sdk';
@@ -104,8 +105,10 @@ import {
   toAuditEntry,
   toStepRecord,
   toTriggerDraftRecord,
+  toVersionRecord,
   toVersionSummary,
   toWorkflowRecord,
+  versionColumns,
 } from '../utils';
 import {
   createCredentialWithOwnerTx,
@@ -153,6 +156,9 @@ const VERSION_WITHOUT_CONFIG = {
   version: true,
   title: true,
   publishedAt: true,
+  submittedAt: true,
+  events: true,
+  revision: true,
 } as const satisfies Prisma.WorkflowVersionSelect;
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
@@ -380,13 +386,22 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   async listPendingWorkflows(
     filter: XyneFilter,
     params: { limit?: number; cursor?: string },
-  ): Promise<{ items: WorkflowRecord[]; nextCursor?: string }> {
+  ): Promise<{ items: PendingWorkflowRecord[]; nextCursor?: string }> {
     const limit = params.limit;
     const rows = await db.workflow.findMany({
       where: {
-        ...(await visibleWorkflowsWhere(filter)),
-        status: WorkflowStatus.PENDING_APPROVAL,
+        AND: [
+          await visibleWorkflowsWhere(filter),
+          // The whole workflow waits, or on a live one its draft version.
+          {
+            OR: [
+              { status: WorkflowStatus.PENDING_APPROVAL },
+              { status: { not: WorkflowStatus.ARCHIVED }, versions: { some: { submittedAt: { not: null } } } },
+            ],
+          },
+        ],
       },
+      include: { versions: { where: { submittedAt: { not: null } }, take: 1 } },
       // `id` breaks ties, which is what makes the cursor stable.
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       ...(params.cursor !== undefined ? { cursor: { id: params.cursor }, skip: 1 } : {}),
@@ -396,7 +411,10 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
     const hasMore = limit !== undefined && rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
-    const items = page.map(toWorkflowRecord);
+    const items = page.map((row) => ({
+      ...toWorkflowRecord(row),
+      ...(row.versions[0] ? { submitted: toVersionRecord(row.versions[0]) } : {}),
+    }));
     const last = page[page.length - 1];
 
     return hasMore && last ? { items, nextCursor: last.id } : { items };
@@ -783,54 +801,46 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
   async getWorkflowVersion(workflowId: string, version: number): Promise<WorkflowVersionRecord | null> {
     const row = await db.workflowVersion.findUnique({ where: { workflowId_version: { workflowId, version } } });
-    return row ? { ...toVersionSummary(row), config: row.config } : null;
+    return row ? toVersionRecord(row) : null;
   }
 
-  /**
-   * Overwrite the unpublished row, else insert it. The table's key decides a race: an insert that
-   * lost to another save overwrites that one, unless it was published meanwhile.
-   */
-  async putWorkflowVersion(data: WorkflowVersionRecord): Promise<boolean> {
-    const { workflowId, version, title, config } = data;
-    const publishedAt = data.publishedAt === null ? null : new Date(data.publishedAt);
-    const overwrite = async () =>
-      (
-        await db.workflowVersion.updateMany({
-          where: { workflowId, version, publishedAt: null },
-          data: { title, config, publishedAt },
-        })
-      ).count === 1;
-    if (await overwrite()) return true;
-
+  /** The table's key and the row's revision decide a race: of two writes from the same state, one is refused. */
+  async putWorkflowVersion(version: WorkflowVersionRecord, replaces: number | null): Promise<boolean> {
+    const { workflowId, version: number } = version;
+    if (replaces !== null) {
+      const { count } = await db.workflowVersion.updateMany({
+        where: { workflowId, version: number, publishedAt: null, revision: replaces },
+        data: versionColumns(version),
+      });
+      return count === 1;
+    }
     const workflow = await db.workflow.findFirst({
       where: { id: workflowId, ...WORKFLOWS_SCOPE },
       select: { workspaceId: true },
     });
     if (!workflow) throw new Error(`workflows persistence: putWorkflowVersion found no workflow ${workflowId}`);
     const { count } = await db.workflowVersion.createMany({
-      data: [{ workspaceId: workflow.workspaceId, workflowId, version, title, config, publishedAt }],
+      data: [{ workspaceId: workflow.workspaceId, workflowId, version: number, ...versionColumns(version) }],
       skipDuplicates: true,
     });
-    return count === 1 || overwrite();
+    return count === 1;
   }
 
-  async publishWorkflowVersion(data: {
-    workflowId: string;
-    version: number;
-    title: string | null;
-    config: string;
-    eventType: string;
-    status?: string;
-  }): Promise<boolean> {
+  async publishWorkflowVersion(
+    version: WorkflowVersionRecord,
+    replaces: number,
+    workflow: { eventType: string; status?: string },
+  ): Promise<boolean> {
     return publishWorkflowVersionTx(
       WORKFLOWS_SCOPE,
-      data,
+      version,
+      replaces,
       {
-        context: data.config,
-        eventType: triggerTypeToEventType(data.eventType),
-        ...(data.status !== undefined ? { status: data.status } : {}),
+        context: version.config,
+        eventType: triggerTypeToEventType(workflow.eventType),
+        ...(workflow.status !== undefined ? { status: workflow.status } : {}),
       },
-      collectStepAssignees(data.config),
+      collectStepAssignees(version.config),
     );
   }
 

@@ -11,6 +11,8 @@ import type {
   TemplateVariable,
   TriggerDraftRecord,
   WorkflowRecord,
+  WorkflowVersionEvent,
+  WorkflowVersionRecord,
   WorkflowVersionSummary,
 } from '@xyne/workflow-sdk';
 import { GateCategory, parseAuditKindData } from '@xyne/workflow-sdk';
@@ -172,6 +174,24 @@ export const toVersionSummary = (row: Omit<WorkflowVersion, 'workspaceId' | 'con
   version: row.version,
   title: row.title,
   publishedAt: row.publishedAt?.getTime() ?? null,
+  submittedAt: row.submittedAt?.getTime() ?? null,
+  events: JSON.parse(row.events) as WorkflowVersionEvent[],
+  revision: row.revision,
+});
+
+export const toVersionRecord = (row: WorkflowVersion): WorkflowVersionRecord => ({
+  ...toVersionSummary(row),
+  config: row.config,
+});
+
+/** A version's columns, but the ones that say whose it is. */
+export const versionColumns = (version: WorkflowVersionRecord) => ({
+  title: version.title,
+  config: version.config,
+  publishedAt: version.publishedAt === null ? null : new Date(version.publishedAt),
+  submittedAt: version.submittedAt === null ? null : new Date(version.submittedAt),
+  events: JSON.stringify(version.events),
+  revision: version.revision,
 });
 
 export const toFolderRecord = (row: WorkflowFolder): FolderRecord => ({

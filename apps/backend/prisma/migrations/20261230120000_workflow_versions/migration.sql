@@ -9,6 +9,9 @@ CREATE TABLE "workflow"."workflow_versions" (
     "title" TEXT,
     "config" TEXT NOT NULL,
     "publishedAt" TIMESTAMP(3),
+    "submittedAt" TIMESTAMP(3),
+    "events" TEXT NOT NULL,
+    "revision" INTEGER NOT NULL,
 
     CONSTRAINT "workflow_versions_pkey" PRIMARY KEY ("workflowId","version")
 );
