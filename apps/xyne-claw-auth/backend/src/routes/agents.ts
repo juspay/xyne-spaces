@@ -3820,6 +3820,14 @@ const AGENT_CONNECTS: Record<string, { start: string; finish: string; fields: ()
   copilot: { start: "copilot/github-login", finish: "copilot/github-poll", fields: () => ({ authType: "oauth_token", baseUrl: "https://api.githubcopilot.com" }) },
 };
 
+/** An agent admin taking another person's agent off a shared key approves it, also by giving the agent a key of its own. */
+async function approveLeavingSharedKey(req: Request, provider: string): Promise<void> {
+  const { agent } = req.agentContext!;
+  if (isSelf(principalOf(req), agent.ownerUserId)) return;
+  const bound = (await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, provider))?.sharedCredentialId;
+  if (bound) await requireAdminPasskey(req, "shared-key-unbind", `${bound} ${agent.id}`, "agent-admin");
+}
+
 /** A pasted code: a bare code, `code#state`, or the full redirect URL (which also names the flow). */
 function pastedCode(raw: string | undefined): { code?: string; flow?: string } {
   const text = (raw ?? "").trim();
@@ -3838,10 +3846,13 @@ for (const [provider, connect] of Object.entries(AGENT_CONNECTS)) {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = requireRequester(req);
+      // Asked here, at the click: finishing replaces the key, and a device flow finishes by itself.
+      await approveLeavingSharedKey(req, provider);
       const flow = await startConnect({ orgId: agent.orgId, userId: requesterId }, agentCredentialScope(agent.orgId, agent.id, provider), provider);
       // `state` is the flow id too, for callers that read the old field.
       res.json({ success: true, data: { ...flow, state: flow["flow"] } });
     } catch (err) {
+      if (err instanceof HttpError) return errorMiddleware(err, req, res, () => {});
       log.error(`[agents] ${provider} connect start error:`, err);
       res.status(dataPlaneStatus(err)).json({ success: false, error: `Failed to start ${provider} login` });
     }
@@ -4173,10 +4184,7 @@ router.post(
         res.status(409).json({ success: false, error: "This credential changed meanwhile. Try again." });
         return;
       }
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ success: false, error: err.message, ...err.extra });
-        return;
-      }
+      if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
       log.error("[agents] share provider-credential error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
@@ -4264,6 +4272,7 @@ router.post(
       }
 
       if (keyBox) {
+        await approveLeavingSharedKey(req, provider);
         const verification = await saveTypedKey({
           actor: { orgId: agent.orgId, userId: requesterId ?? "" },
           credential: agentCredentialScope(agent.orgId, agent.id, provider),
@@ -4305,6 +4314,7 @@ router.post(
         },
       });
     } catch (err) {
+      if (err instanceof HttpError) return errorMiddleware(err, req, res, () => {});
       log.error("[agents] set provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
@@ -4409,9 +4419,7 @@ router.delete(
         return;
       }
 
-      // An agent admin taking another person's agent off a shared key, as on the admin page.
-      const bound = (await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, provider))?.sharedCredentialId;
-      if (bound && !isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "shared-key-unbind", `${bound} ${agent.id}`, "agent-admin");
+      await approveLeavingSharedKey(req, provider);
 
       try {
         await agentProviderCredentialsRepository.delete(agent.id, provider);

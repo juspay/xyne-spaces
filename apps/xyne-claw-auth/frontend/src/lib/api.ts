@@ -66,6 +66,8 @@ export class ApiError extends Error {
     public readonly status: number,
     message: string,
     public readonly code?: string,
+    /** The admin's passkey was asked for first (request). */
+    public readonly asked = false,
   ) {
     super(message);
     this.name = "ApiError";
@@ -156,11 +158,12 @@ export function onAdminPasskey(notice: typeof passkeyNotice): void {
 }
 
 /** Why an admin's change wasn't approved, in words on every page; the reason is the code. */
-const refusedInWords = (err: unknown): never => {
-  throw err instanceof HttpError ? new ApiError(err.status, ADMIN_ACTION_FAILURES[err.reason] ?? err.reason, err.reason) : err;
+const refusedInWords = (err: unknown, asked = false): never => {
+  throw err instanceof HttpError ? new ApiError(err.status, ADMIN_ACTION_FAILURES[err.reason] ?? err.reason, err.reason, asked) : err;
 };
 
 async function request<T>(url: string, { shown, approves, body: sent, ...init }: ApiInit = {}): Promise<T> {
+  let asked = false;
   const res = await sendApproved(
     { method: init.method ?? "GET", url, body: sent, shown, approves },
     (body, approval) => fetch(url, {
@@ -173,13 +176,16 @@ async function request<T>(url: string, { shown, approves, body: sent, ...init }:
         ...approval,
       },
     }),
-    (answer, asked) => prompts.approve(answer, asked).catch(refusedInWords),
+    (answer, change) => {
+      asked = true;
+      return prompts.approve(answer, change).catch((err: unknown) => refusedInWords(err, asked));
+    },
   );
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({})) as { error?: string; code?: string };
-    if (res.status === 403 && body.error && Object.hasOwn(ADMIN_ACTION_FAILURES, body.error)) refusedInWords(new HttpError(403, body.error));
-    throw new ApiError(res.status, body.error ?? `Request failed: ${res.status}`, body.code);
+    if (res.status === 403 && body.error && Object.hasOwn(ADMIN_ACTION_FAILURES, body.error)) refusedInWords(new HttpError(403, body.error), asked);
+    throw new ApiError(res.status, body.error ?? `Request failed: ${res.status}`, body.code, asked);
   }
 
   return res.json() as Promise<T>;
@@ -1044,6 +1050,12 @@ export async function listAgentProviderCredentials(
   return data.data.providers;
 }
 
+/** `agent` with the shared key it uses for `provider`: an agent admin replacing or removing it approves that. */
+const withSharedKey = async (agent: AgentRef, provider: string) => ({
+  ...agent,
+  sharedCredentialId: (await listAgentProviderCredentials(agent.slug)).find((c) => c.provider === provider)?.sharedCredentialId,
+});
+
 export async function setAgentProviderCredential(
   agent: AgentRef,
   payload: {
@@ -1059,10 +1071,16 @@ export async function setAgentProviderCredential(
 ): Promise<void> {
   const { apiKey, ...rest } = payload;
   const base = `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials`;
-  const key = apiKey
-    ? await typedKeyBox(`${base}/${encodeURIComponent(payload.provider)}/intake${payload.authType ? `?authType=${payload.authType}` : ""}`, {}, credentialPlace.agentKey(agent.id, payload.provider, payload.authType), apiKey, payload.baseUrl)
+  // Signed for each send: the passkey prompt can outlast a signature.
+  const key = async () => apiKey
+    ? typedKeyBox(`${base}/${encodeURIComponent(payload.provider)}/intake${payload.authType ? `?authType=${payload.authType}` : ""}`, {}, credentialPlace.agentKey(agent.id, payload.provider, payload.authType), apiKey, payload.baseUrl)
     : undefined;
-  await request<{ success: boolean }>(base, { method: "POST", body: JSON.stringify({ ...rest, ...(key ? { key } : {}) }) });
+  await request<{ success: boolean }>(base, {
+    method: "POST",
+    approves: "shared-key-unbind",
+    shown: await withSharedKey(agent, payload.provider),
+    body: async () => JSON.stringify({ ...rest, key: await key() }),
+  });
 }
 
 export async function deleteAgentProviderCredential(
@@ -1084,7 +1102,7 @@ export async function startAgentCodexOauth(
 ): Promise<{ url: string; state: string; expiresIn: number }> {
   const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number; flow?: string; sign?: ConnectSigning } }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/codex/oauth/start`,
-    { method: "POST", body: JSON.stringify({}) },
+    { method: "POST", approves: "shared-key-unbind", shown: await withSharedKey(agent, "codex"), body: JSON.stringify({}) },
   );
   rememberConnect(data.data.state, data.data, credentialPlace.agentKey(agent.id, "codex", "oauth_token"));
   return { ...data.data, url: providerLink("openai", data.data.url) };
@@ -1108,7 +1126,7 @@ export async function startAgentClaudeOauth(
 ): Promise<{ url: string; state: string; expiresIn: number }> {
   const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number; flow?: string; sign?: ConnectSigning } }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/claude/oauth/start`,
-    { method: "POST", body: JSON.stringify({}) },
+    { method: "POST", approves: "shared-key-unbind", shown: await withSharedKey(agent, "claude"), body: JSON.stringify({}) },
   );
   rememberConnect(data.data.state, data.data, credentialPlace.agentKey(agent.id, "claude", "oauth_token"));
   return { ...data.data, url: providerLink("claude", data.data.url) };
@@ -1848,7 +1866,7 @@ export async function addOrgMember(
  */
 export async function setOrgAdmin(userId: string, orgId: string, target: { userId: string; email: string }, admin: boolean): Promise<void> {
   const words = admin ? `make ${target.email} an admin of the organization` : `stop ${target.email} being an admin of the organization`;
-  await prompts.ask(words, () => devices.changeOrgAdmin(currentPasskeyAccount(userId), orgId, admin ? "add" : "remove", target.userId)).catch(refusedInWords);
+  await prompts.ask(words, () => devices.changeOrgAdmin(currentPasskeyAccount(userId), orgId, admin ? "add" : "remove", target.userId)).catch((err: unknown) => refusedInWords(err));
 }
 
 /**
@@ -3170,13 +3188,13 @@ async function approvedShare<T extends object>(url: string, headers: Record<stri
   const { data: step } = await request<{ success: boolean; data: T | ShareStep }>(url, { method: "POST", headers, shown, approves: "shared-key-share", body: JSON.stringify(payload) });
   if (!("needsApproval" in step)) return step;
   const words = `make ${agent ? `the key of the agent ${agent.slug}` : "your own key"} a shared key, for ${agents.map((a) => a.slug).join(", ")}`;
-  const approval = await prompts.ask(words, () => devices.approveShare(currentPasskeyAccount(userId), from, step)).catch(refusedInWords);
+  const approval = await prompts.ask(words, () => devices.approveShare(currentPasskeyAccount(userId), from, step)).catch((err: unknown) => refusedInWords(err));
   try {
     const second = await request<{ success: boolean; data: T }>(url, { method: "POST", headers, shown, approves: "shared-key-share", body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) });
     return second.data;
   } catch (err) {
     // The prompt for the other people's agents comes once the key itself is shared.
-    if (!(err instanceof ApiError && err.code && Object.hasOwn(ADMIN_ACTION_FAILURES, err.code))) throw err;
+    if (!(err instanceof ApiError && err.asked)) throw err;
     throw new Error(`${err.code === "passkey-cancelled" ? "" : `${err.message} `}The key is ready to share, but these agents don't use it yet. Share it with them again to finish.`);
   }
 }

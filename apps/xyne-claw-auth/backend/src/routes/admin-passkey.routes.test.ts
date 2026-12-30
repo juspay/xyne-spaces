@@ -7,6 +7,8 @@
 import crypto from "node:crypto";
 import type { Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { adminRoutes } from "../acl/admin-routes.testkit.js";
+import { screenCalls } from "../acl/screen-calls.testkit.js";
 
 type Approval = { action: string; target: string; role?: string };
 type Row = Record<string, unknown>;
@@ -31,12 +33,14 @@ const m = vi.hoisted(() => {
     audited: [] as string[],
     /** The person whose change fails while it runs. */
     fails: "",
+    /** Why the data plane refuses a write. */
+    refusal: "",
     /** Whether the caller is an admin of the org, besides an agent admin. */
     orgAdmin: true,
     /** Whether the agent's guard let the caller in as an admin, not as its contributor. */
     isAdmin: true,
   };
-  const failing = (arg = "") => { if (state.fails && arg.includes(state.fails)) throw new Error("database down"); };
+  const failing = (arg = "") => { if (state.refusal) throw Object.assign(new Error("refused"), { name: "DataPlaneError", status: 403, reason: state.refusal }); if (state.fails && arg.includes(state.fails)) throw new Error("database down"); };
   /** A model or repository: `find…` answers the row in state.rows, anything that changes is written down. */
   const table = (name: string) =>
     new Proxy({}, {
@@ -89,6 +93,10 @@ vi.mock("../lib/data-plane.js", () => {
     forgetConnectorAddress: m.write("forgetConnectorAddress"),
   });
 });
+vi.mock("../lib/model-credential-flows.js", async () => {
+  const { z } = await import("zod");
+  return m.stub({ SaveCredentialBody: z.looseObject({}), saveTypedKey: m.write("saveTypedKey", { ok: true }), startConnect: m.write("startConnect", { flow: "flow-1" }) });
+});
 vi.mock("../services/adminDigitalTwinControl.js", () => ({
   AdminDigitalTwinControlError: class extends Error {
     constructor(message: string, readonly status: number, readonly code: string) { super(message); }
@@ -114,7 +122,7 @@ vi.mock("../acl/principal.js", async (original) => ({ ...(await original<object>
 vi.mock("../logger.js", () => ({ createTraceId: () => "trace-1", createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }));
 for (const path of [
   "../config.js", "../crypto.js", "../redis.js", "../tool-sync.js", "../validation.js", "./texts.js", "./tools.js", "../mcp/runner.js",
-  "../lib/mcp-restart-signal.js", "../lib/admin-org-scope.js", "../lib/model-credential-flows.js",
+  "../lib/mcp-restart-signal.js", "../lib/admin-org-scope.js",
   "../lib/spaces-db.js", "../lib/spaces-bot.js", "../lib/spaces-api.js", "../lib/spaces-kb.js", "../lib/spaces-agent-client.js", "../lib/service-assertion.js",
   "../lib/agent-draft-card.js", "../lib/agent-grants.js", "../lib/subagent-resolver.js", "../lib/claude-creds.js", "../lib/codex-creds.js",
   "../lib/claude-models-credential.js", "../lib/provider-credential-verify.js", "../lib/model-settings-audit.js", "../lib/mcp-connection-relay.js",
@@ -217,6 +225,8 @@ const CASES: Case[] = [
   ["approve a copy of another person's agent", agentsRouter, "POST /clone-requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("clone-approve", "agent-1 helper user-3"), { agentRequestRepository: CLONE, agentRepository: THEIRS }],
   ["use another person's shared key for one's own agent", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"] } }, org("shared-key-share", `agent-1 helper codex 1 ${sha256("agent-2")}`), { agentRepository: THEIRS, agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "admin-1" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "admin-1" } }],
   ["take another person's agent off a shared key", agentsRouter, "DELETE /:slug/provider-credentials/:provider", { params: { slug: "helper", provider: "codex" } }, agentAdmin("shared-key-unbind", "key-1 agent-1"), { agentRepository: THEIRS, agentProviderCredentialsRepository: { sharedCredentialId: "key-1" } }],
+  ["give another person's agent a key of its own instead of the shared one", agentsRouter, "POST /:slug/provider-credentials", { params: { slug: "helper" }, body: { provider: "codex", key: {} } }, agentAdmin("shared-key-unbind", "key-1 agent-1"), { agentRepository: THEIRS, agentProviderCredentialsRepository: { sharedCredentialId: "key-1" } }],
+  ...(["codex/oauth/start", "claude/oauth/start", "copilot/github-login"].map((start) => [`connect an account for it: ${start}`, agentsRouter, `POST /:slug/provider-credentials/${start}`, { params: { slug: "helper" } }, agentAdmin("shared-key-unbind", "key-1 agent-1"), { agentRepository: THEIRS, agentProviderCredentialsRepository: { sharedCredentialId: "key-1" } }] as Case)),
   ["delete another person's subagent", subagentsRouter, "DELETE /:name", { params: { name: "digger" } }, agentAdmin("subagent-delete", "sub-1 digger"), { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "user-2" } }],
   ["make someone an editor of another person's subagent", subagentsRouter, "POST /:name/shares", { params: { name: "digger" }, body: { userIdOrEmail: "two@example.com", role: "EDITOR" } }, agentAdmin("subagent-share", "sub-1 digger two@example.com EDITOR"), { subagentDefinitionRepository: { id: "sub-1", orgId: "org-1", createdByUserId: "user-9" }, userRepository: { id: "user-2", orgId: "org-1" }, subagentShareRepository: { user: {} } }],
   ["make someone an editor of another person's agent", agentsRouter, "POST /:slug/shares", { params: { slug: "helper" }, body: { userId: "user-3", role: "EDITOR" } }, agentAdmin("agent-share", "agent-1 helper user-3 EDITOR"), { agentRepository: THEIRS }],
@@ -227,9 +237,10 @@ const CASES: Case[] = [
   ["change the local harness mode", localHarnessRouter, "PUT /workspace-settings", { body: { mode: "all" } }, org("local-harness-mode", "all")],
 ];
 
-/** What both screens' shared table makes of the same request (packages/xyne-claw-shared/browser/admin-approval.ts); by URL, as it isn't part of this package. */
-const { adminChange } = (await import(new URL("../../../../../packages/xyne-claw-shared/browser/admin-approval.ts", import.meta.url).href)) as {
+/** What both screens' shared table has, and makes of the same request (packages/xyne-claw-shared/browser/admin-approval.ts); by URL, as it isn't part of this package. */
+const { adminChange, CHANGES } = (await import(new URL("../../../../../packages/xyne-claw-shared/browser/admin-approval.ts", import.meta.url).href)) as {
   adminChange: (answer: unknown, request: { method: string; url: string; body?: unknown; shown?: object; approves?: string }) => Promise<{ role: string; action: string; target: string; words: string }>;
+  CHANGES: Record<string, { on: readonly string[] }>;
 };
 const MOUNTED = new Map<unknown, string>([
   [organizationsRouter, "/organizations"], [adminRouter, "/admin"], [adminDigitalTwinRouter, "/admin/digital-twin"], [agentsRouter, "/agents"], [skillsRouter, "/skills"], [serversRouter, "/servers"],
@@ -252,7 +263,7 @@ const SHOWN: Record<string, object> = {
   "skill-edit": SKILL, "skill-files": SKILL, "skill-delete": SKILL,
   "clone-approve": { ...REQUEST, requesterId: "user-3" },
   "skill-update-approve": { ...REQUEST, proposedTextKey: "t_0123456789abcdef01234567@9" },
-  "shared-key-unbind": { id: "agent-1", sharedCredentialId: "key-1" },
+  "shared-key-unbind": { ...AGENT, sharedCredentialId: "key-1" },
   "subagent-delete": { id: "sub-1", name: "digger" }, "subagent-share": { id: "sub-1", name: "digger" },
   "loop-command-publish": LOOP_ROW, "loop-command-unpublish": LOOP_ROW, "loop-command-delete": LOOP_ROW,
   "mcp-connector-delete": { type: "acme" },
@@ -261,7 +272,7 @@ const SHOWN: Record<string, object> = {
 const NO_SCREEN = ["change the AI endpoint policy", "bind a shared key", "unbind a shared key", "delete a shared key", "promote a skill", "demote a skill", "choose the daily brief's agent", "delete another person's design system", "change the local harness mode"];
 
 beforeEach(() => {
-  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set(), audited: [], fails: "", orgAdmin: true, isAdmin: true });
+  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set(), audited: [], fails: "", refusal: "", orgAdmin: true, isAdmin: true });
 });
 
 describe("an admin's change", () => {
@@ -292,6 +303,49 @@ describe("what the screens ask the passkey for", () => {
     if (NO_SCREEN.includes(name)) await expect(asked).rejects.toThrow("challenge-wrong-action");
     else expect(await asked).toMatchObject({ role: "org-admin", ...approval });
   });
+});
+
+/** The routes that can ask, with the actions they ask for: `POST /agents/:slug/promote`. */
+const LISTS: [router: unknown, route: string, action: string][] = [
+  [organizationsRouter, "POST /:id/members/list", "org-member-add-list"],
+  ...["enable", "disable", "backfill"].map((change): [unknown, string, string] => [adminDigitalTwinRouter, "POST /users/list", `digital-twin-${change}-list`]),
+  [adminRouter, "POST /mcp-servers/:type/revoke-credentials", "mcp-connector-revoke"],
+  [serversRouter, "POST /publish-requests/:id/approve", "mcp-connector-approve"],
+];
+const ASKING = [...CASES.map(([, router, route, , { action }]) => [router, route, action] as const), ...LISTS].map(([router, route, action]) => {
+  const [verb, at] = route.split(" ") as [string, string];
+  return { verb, route: `${MOUNTED.get(router)}${at}`.replace(/\/$/, ""), at, action };
+});
+
+describe("the calls both screens make", () => {
+  it("are checked against every route that asks", () => {
+    const asks = adminRoutes([], "lib/admin-passkey.ts#requireAdminPasskey", []).filter((r) => r.asks).map((r) => `${r.verb} ${r.path}`);
+    expect(asks.length).toBeGreaterThan(40);
+    expect(asks.filter((route) => !ASKING.some((a) => `${a.verb} ${a.at}` === route))).toEqual([]);
+  });
+
+  it("name every approval the route can ask for, and the shared table has it for that route", () => {
+    const calls = screenCalls();
+    expect(calls.filter((c) => c.named).length).toBeGreaterThan(55);
+    const wrong: string[] = [];
+    const used = new Set<string>();
+    for (const { verb, route, action } of ASKING) {
+      for (const call of calls.filter((c) => (!c.methods.length || c.methods.includes(verb)) && c.isFor(route))) {
+        const on = (CHANGES[action]?.on ?? []).map((r) => r.split("?")[0]!.replace(/:\w+/g, ":"));
+        const known = on.some((r) => new RegExp(`^${r.replace(/:/g, "[^/]+")}$`).test(`${verb} ${route}`));
+        if (call.approves(action) && known) used.add(call.at);
+        else wrong.push(`${call.at} ${verb} ${route}: ${action}`);
+      }
+    }
+    expect(wrong.map((w) => w.replace(/:\d+ /, " ")).sort()).toEqual([
+      // Its page asks for the passkey first: the data plane keeps that approval's address.
+      "dashboard/src/services/claw/clawAdminService.ts POST /servers/publish-requests/:id/approve: mcp-connector-approve",
+      // Creating a connector asks nothing: only changing another person's does, on the same route.
+      "dashboard/src/services/claw/clawMcpService.ts POST /servers: mcp-connector-edit",
+    ]);
+    expect(calls.filter((c) => c.named && !used.has(c.at)).map((c) => c.at), "names an approval, but calls no route that asks").toEqual([]);
+    expect(calls.filter((c) => c.unread && !c.methods.every((v) => v === "GET")).map((c) => c.at), "its path can't be read").toEqual([]);
+  }, 60_000);
 });
 
 describe("a change to several people", () => {
@@ -368,6 +422,15 @@ describe("a change to several people", () => {
 });
 
 describe("what an approval isn't asked for, or doesn't cover", () => {
+  it("a write the data plane refuses keeps its reason", async () => {
+    state.refusal = "signature-expired";
+    const refused = { status: 403, body: { code: "signature-expired" } };
+    state.rows = { skillRepository: { ...GLOBAL_SKILL, ownerUserId: "admin-1" } };
+    expect(await call(skillsRouter, "PUT /:slug/files", { params: { slug: "report" }, body: { files: [{ relativePath: "a.txt", content: "A" }] } })).toMatchObject(refused);
+    state.rows = { agentRepository: { ...THEIRS, ownerUserId: "admin-1" }, agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "admin-1" }, agent: { id: "agent-2", slug: "two", orgId: "org-1", ownerUserId: "admin-1" } };
+    expect(await call(agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"] } })).toMatchObject(refused);
+  });
+
   it("copying a key approves the copy alone: other people's agents are confirmed before they get it", async () => {
     const sent = { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2"], sharedId: "key-1", approval: {} } };
     const own = { ...THEIRS, ownerUserId: "admin-1" };
@@ -490,6 +553,19 @@ describe("what needs no passkey here", () => {
     await free(skillsRouter, "DELETE /:slug", { params: { slug: "report" } }, { skillRepository: { id: "skill-1", slug: "report", ...mine } });
     await free(serversRouter, "POST /", { body: CONNECTOR }, { mcpServer: { id: "server-1", type: "acme", custom: { ...mine, updatedAt: new Date() } } });
     await free(settingsRouter, "POST /provider-credentials/:provider/share", { params: { provider: "codex" }, body: { agentIds: ["agent-2"] } }, { user: { orgId: "org-1" }, userProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: mine, agent: { id: "agent-2", slug: "two", ...mine } });
+  });
+
+  it("a key for an agent that isn't on a shared one, for one's own agent, or a new model for the shared key", async () => {
+    const row = { provider: "codex", sharedCredentialId: null as string | null, baseUrl: null, authType: null };
+    const bound = { ...row, sharedCredentialId: "key-1" };
+    const save = (body: object = { key: {} }) => ({ params: { slug: "helper" }, body: { provider: "codex", ...body } });
+    for (const [agent, key] of [[THEIRS, row], [{ ...THEIRS, ownerUserId: "admin-1" }, bound]] as const) {
+      const rows = { agentRepository: agent, agentProviderCredentialsRepository: key };
+      await free(agentsRouter, "POST /:slug/provider-credentials", save(), rows);
+      await free(agentsRouter, "POST /:slug/provider-credentials/codex/oauth/start", save(), rows);
+      await free(agentsRouter, "DELETE /:slug/provider-credentials/:provider", { params: { slug: "helper", provider: "codex" } }, rows);
+    }
+    await free(agentsRouter, "POST /:slug/provider-credentials", save({ model: "gpt-5" }), { agentRepository: THEIRS, agentProviderCredentialsRepository: bound });
   });
 
   it("the owner handing over their agent, approving a copy, deleting what they made", async () => {

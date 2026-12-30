@@ -29,7 +29,7 @@ interface Change {
   when?: (f: Fields) => boolean;
 }
 
-const agentAdmin = (on: string, target: Change["target"], words: Change["words"], when?: Change["when"]): Change => ({ roles: ["agent-admin"], on: [on], target, words, ...(when ? { when } : {}) });
+const agentAdmin = (on: string | readonly string[], target: Change["target"], words: Change["words"], when?: Change["when"]): Change => ({ roles: ["agent-admin"], on: [on].flat(), target, words, ...(when ? { when } : {}) });
 const orgAdmin = (...change: Parameters<typeof agentAdmin>): Change => ({ ...agentAdmin(...change), roles: ["org-admin"] });
 
 /** What has a handle is named by its id too: a handle can move to another one. */
@@ -51,7 +51,7 @@ const twin = <C extends string>(change: C, words: string) => ({
 
 const roleWords = (role: string) => (role === "SEARCH_EVAL_ACCESS" ? "access to Search Evals" : `the role ${role}`);
 const EVERYONE = "which everyone can use";
-const CHANGES = {
+export const CHANGES = {
   "agent-delete": agentAdmin("DELETE /agents/:slug", handle, (f) => `delete the agent ${f.slug}`),
   "agent-promote": agentAdmin("POST /agents/:slug/promote", handle, (f) => `make the agent ${f.slug} available to everyone`),
   "agent-demote": agentAdmin("POST /agents/:slug/demote", handle, (f) => `make the agent ${f.slug} personal again`),
@@ -63,7 +63,8 @@ const CHANGES = {
     (f) => `${f.requestType} ${requested(f).kind} ${handle(requested(f))}`,
     (f) => `${f.requestType === "push_to_global" ? "make" : `approve the request ${f.requestType} for`} the ${requested(f).kind} ${requested(f).slug}${f.requestType === "push_to_global" ? " available to everyone" : ""}`,
   ),
-  "shared-key-unbind": agentAdmin("DELETE /agents/:slug/provider-credentials/:provider", (f) => `${f.sharedCredentialId} ${f.id}`, (f) => `take the agent ${f.slug} off the shared ${f.provider} key ${f.sharedCredentialId}`),
+  // Also by giving the agent a key of its own, typed or by signing in.
+  "shared-key-unbind": agentAdmin(["DELETE /agents/:slug/provider-credentials/:provider", "POST /agents/:slug/provider-credentials", "POST /agents/:slug/provider-credentials/:provider/oauth/start", "POST /agents/:slug/provider-credentials/:provider/github-login"], (f) => `${f.sharedCredentialId} ${f.id}`, (f) => `take the agent ${f.slug} off the shared ${f.provider} key ${f.sharedCredentialId}`),
   // Another person's key is an org admin's to share, one's own an agent admin's: claw-auth says which.
   "shared-key-share": {
     roles: ROLES,
@@ -121,7 +122,7 @@ export const ADMIN_ACTION_FAILURES: Readonly<Record<string, string>> = {
   "sign-in-again": "Sign in to Spaces again to set up your passkey, then try again.",
   "no-passkey": "Add a passkey in Settings → Devices first.",
   "challenge-unknown": "The approval ran out. Try again.",
-  "signature-expired": "The approval took too long, so nothing was changed. Try again.",
+  "signature-expired": "The approval took too long. Try again.",
   "approval-revoked": "Your passkeys were reset. Set one up and try again.",
   "last-admin": "The organization needs at least one admin.",
   "too-many-admins": "The organization can't have more admins. Remove one first.",
