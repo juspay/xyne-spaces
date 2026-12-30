@@ -2268,7 +2268,7 @@ export const routes = implement(api, {
     shareCollections: clawAgentShareCollections,
   },
   workflowsV2: {
-    claw: group<typeof api.workflowsV2.claw>({ ...clawApp, checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
+    claw: group<typeof api.workflowsV2.claw>({ checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
       workflows: {
         list: listWorkflows,
         counts: workflowCounts,
