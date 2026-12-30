@@ -270,7 +270,6 @@ platform_secrets() {
   claw_auth_encryption_key    = \"$(hex64)\"
   ysweet_auth                 = \"$ysweet_auth\"
   ysweet_server_token         = \"$ysweet_token\"
-  transcription_agent_api_key = \"$(rand 48)\"
   google_client_id            = \"$GOOGLE_ID\"
   google_client_secret        = \"$GOOGLE_SECRET\"
 }"
