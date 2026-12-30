@@ -2,6 +2,7 @@ import { buildDocument, processJob, type BuildDeps, type BuildItem, type DocFiel
 import { IngestionStatus } from '@xyne/shared';
 import { asService } from '@/bypassAcl/base';
 import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
 import { decodeRow } from '@/services/indexing/wireRow';
 import type { CRUDService } from '@/vespa/src/services/crudService';
 import { fileSchema, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
@@ -47,10 +48,7 @@ export async function setIndexJobStatusInWorkspace(
   if (status === 'COMPLETED' && (!isFeed || job.nameOnly)) {
     return;
   }
-  const update = async () => {
-    const { updateCollectionItemStatus } = await import('@/services/indexing/collectionItemStatus');
-    await updateCollectionItemStatus(job.docId, job.app, IngestionStatus[status]);
-  };
+  const update = async () => await updateCollectionItemStatus(job.docId, job.app, IngestionStatus[status]);
   if (!job.workspaceId) {
     return update();
   }
