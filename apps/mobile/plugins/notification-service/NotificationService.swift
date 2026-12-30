@@ -380,10 +380,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             log("Call relay: App Group unavailable")
             return
         }
-        guard let payload = propertyListSafe(userInfo) as? [String: Any] else {
-            log("Call relay: payload is not property-list safe")
-            return
-        }
+        let payload = callControlFields(userInfo, metadata: metadata)
         var entries = (defaults.array(forKey: Self.pendingCallDismissalsKey) as? [[String: Any]]) ?? []
         entries.append(["payload": payload, "receivedAt": Date().timeIntervalSince1970])
         if entries.count > Self.maxPendingCallDismissals {
@@ -400,24 +397,49 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         log("Call relay: \(type ?? "") handed to the app")
     }
 
-    /// UserDefaults stores property-list types only. APNs payloads are nearly that,
-    /// but keys arrive as AnyHashable and values can include NSNull.
-    private func propertyListSafe(_ value: Any) -> Any? {
-        switch value {
-        case let dict as [AnyHashable: Any]:
+    /// Only what the app's dismiss handling reads (LotusCallPushRouter.parse in
+    /// withVoipPushIOS.cjs): the call's ids, the push type, the reason and when it was sent.
+    /// Every extension can read the App Group, and it is not encrypted, so never the caller's
+    /// name, the message or anything else the push carries.
+    private static let callControlKeys = [
+        "type", "callId", "relatedEntityId", "uuid", "actionUrl", "reason",
+        "sentAt", "sent_at", "pushSentAt",
+    ]
+
+    private func callControlFields(
+        _ userInfo: [AnyHashable: Any],
+        metadata: [String: Any]
+    ) -> [String: Any] {
+        func pick(_ source: [AnyHashable: Any], _ keys: [String]) -> [String: Any] {
             var out: [String: Any] = [:]
-            for (key, raw) in dict {
-                guard let key = key as? String, let safe = propertyListSafe(raw) else { continue }
-                out[key] = safe
+            for key in keys {
+                if let text = source[key] as? String {
+                    out[key] = text
+                } else if let number = source[key] as? NSNumber {
+                    out[key] = number
+                }
             }
             return out
-        case let array as [Any]:
-            return array.compactMap { propertyListSafe($0) }
-        case is String, is NSNumber, is Date, is Data:
-            return value
-        default:
-            return nil
         }
+        func dictionary(_ value: Any?) -> [String: Any] {
+            if let dict = value as? [String: Any] { return dict }
+            if let raw = value as? String,
+               let data = raw.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return parsed
+            }
+            return [:]
+        }
+
+        var fields = pick(userInfo, Self.callControlKeys)
+        let meta = pick(metadata, Self.callControlKeys)
+        if !meta.isEmpty { fields["metadata"] = meta }
+        let nested = dictionary(userInfo["data"])
+        var data = pick(nested, ["callId"])
+        let nestedMeta = pick(dictionary(nested["metadata"]), ["callId"])
+        if !nestedMeta.isEmpty { data["metadata"] = nestedMeta }
+        if !data.isEmpty { fields["data"] = data }
+        return fields
     }
 
     override func serviceExtensionTimeWillExpire() {
