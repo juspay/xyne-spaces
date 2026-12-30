@@ -196,17 +196,15 @@ export type OpenTranscriptionSessionInput = {
 /**
  * What the keyless Xyne Colleague (apps/call-agent-backend colleague) needs for a call, none of which
  * it can open: the call key for the media service, a grant for the encryption service, and one Ming
- * session: its ticket for the egress proxy and its audio key for the media service.
+ * session's ticket for the egress proxy.
  */
 export type ColleagueSession = {
   /** The call key, for the media service's pinned key (PROXY_MEDIA_CLIENT_KEYS). */
   callKeyForMedia: string;
-  /** The encryption service's own, for the colleague's control, status and renew routes. */
+  /** The encryption service's own, for the colleague's status, renew and voice routes. */
   colleagueGrant: string;
-  /** Ming's URL and key (`MING_TARGET`), the voice prompt and the stream's key K, for the egress proxy. */
+  /** Ming's URL and key (`MING_TARGET`), the voice prompt and the media service's key, for the egress proxy. */
   gatewayTicket: string;
-  /** K, for the media service. */
-  mediaVoiceKey: string;
 };
 
 export type OpenColleagueSessionInput = {

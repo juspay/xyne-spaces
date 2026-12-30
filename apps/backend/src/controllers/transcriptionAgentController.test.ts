@@ -94,7 +94,7 @@ describe('POST /transcription-agent/:callId/session', () => {
 });
 
 describe('POST /transcription-agent/:callId/session for the keyless Xyne Colleague', () => {
-  const sealed = { callKeyForMedia: 'ENC:v1|tk-4|m', colleagueGrant: '4.g', gatewayTicket: '4.t', mediaVoiceKey: '4.k' };
+  const sealed = { callKeyForMedia: 'ENC:v1|tk-4|m', colleagueGrant: '4.g', gatewayTicket: '4.t' };
   const colleague = ask;
   beforeEach(() => {
     claimAgentDispatch.mockResolvedValue({ claim: 'claimed_by_caller', role: 'colleague' });

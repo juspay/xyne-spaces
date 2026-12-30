@@ -59,8 +59,8 @@ export const transcriptionAgent = route('/transcription-agent', {
       }).strict(),
       /**
        * The keyless Xyne Colleague's: the call key for the media service, the encryption service's own
-       * grant, and one Ming session (its ticket for the egress proxy, its audio key for the media
-       * service). No session token: it calls none of the transcriber's routes.
+       * grant, and one Ming session's ticket for the egress proxy. No session token: it calls none of
+       * the transcriber's routes.
        */
       z.object({
         success: z.literal(true),
@@ -68,7 +68,6 @@ export const transcriptionAgent = route('/transcription-agent', {
         callKeyForMedia: z.string(),
         colleagueGrant: z.string(),
         gatewayTicket: z.string(),
-        mediaVoiceKey: z.string(),
       }).strict(),
     ]),
   },

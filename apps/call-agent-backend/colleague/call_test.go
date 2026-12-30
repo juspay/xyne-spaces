@@ -21,6 +21,8 @@ type fake struct {
 	conn *websocket.Conn
 	gone chan struct{} // closed once the colleague has closed its first socket
 	once sync.Once
+	// answers: the media fake's companion, the encryption service's /voice (Ming's answers).
+	answers *fake
 }
 
 func (f *fake) record(m map[string]any) {
@@ -79,7 +81,7 @@ func relay(t *testing.T, media, gateway *fake, enc http.HandlerFunc) *call {
 	c := idle(t, media, gateway, enc)
 	c.brain.controller = &asha
 	c.mic.follow(&asha)
-	if err := c.connect(voice{GatewayTicket: "1.t", MediaVoiceKey: "1.k"}); err != nil {
+	if err := c.connect(voice{GatewayTicket: "1.t"}); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -87,7 +89,14 @@ func relay(t *testing.T, media, gateway *fake, enc http.HandlerFunc) *call {
 
 // idle is a call with no Ming session yet and nobody in control, without a room.
 func idle(t *testing.T, media, gateway *fake, enc http.HandlerFunc) *call {
-	encSrv := httptest.NewServer(enc)
+	mux := http.NewServeMux()
+	if media.answers != nil {
+		mux.Handle("/voice", media.answers.srv.Config.Handler)
+	}
+	if enc != nil {
+		mux.Handle("/", enc)
+	}
+	encSrv := httptest.NewServer(mux)
 	t.Cleanup(encSrv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -103,7 +112,7 @@ func idle(t *testing.T, media, gateway *fake, enc http.HandlerFunc) *call {
 		mic:  &mic{}, speaker: &speaker{}, broken: true,
 		cancelled: map[string]bool{}, pending: map[string][]string{},
 	}
-	c.first = &voice{GatewayTicket: "1.t", MediaVoiceKey: "1.k"}
+	c.first = &voice{GatewayTicket: "1.t"}
 	t.Cleanup(func() { c.close(cancel) })
 	return c
 }
@@ -131,7 +140,7 @@ func gatewayFake(t *testing.T) *fake {
 	return socket(t, func(_ *fake, m map[string]any) []any {
 		switch m["type"] {
 		case "start":
-			return []any{map[string]any{"type": "ready"}}
+			return []any{map[string]any{"type": "ready", "streamId": "s-" + m["ticket"].(string)}}
 		case "commit":
 			return []any{
 				map[string]any{"type": "response_started", "responseId": "r1"},
@@ -144,13 +153,21 @@ func gatewayFake(t *testing.T) *fake {
 	})
 }
 
+// mediaFake is the media service (turns), with the encryption service's answers socket beside it.
 func mediaFake(t *testing.T, heard map[string]any) *fake {
-	return socket(t, func(_ *fake, m map[string]any) []any {
+	f := socket(t, func(_ *fake, m map[string]any) []any {
 		switch m["type"] {
 		case "start":
 			return []any{map[string]any{"type": "started"}}
 		case "hear":
 			return []any{heard}
+		}
+		return []any{map[string]any{"type": "error", "error": "not the media service's"}}
+	})
+	f.answers = socket(t, func(_ *fake, m map[string]any) []any {
+		switch m["type"] {
+		case "start":
+			return []any{map[string]any{"type": "started"}}
 		case "say":
 			return []any{map[string]any{"type": "frames", "frames": []string{"AQ=="}}}
 		case "say_end":
@@ -158,6 +175,7 @@ func mediaFake(t *testing.T, heard map[string]any) *fake {
 		}
 		return []any{map[string]any{"type": "ok"}}
 	})
+	return f
 }
 
 func TestATurnGoesToMingAndItsReplyIsPlayed(t *testing.T) {
@@ -178,12 +196,17 @@ func TestATurnGoesToMingAndItsReplyIsPlayed(t *testing.T) {
 	if gateway.all()[1]["name"] != "Asha" || gateway.all()[2]["data"] != "c0" || gateway.all()[3]["seq"] != float64(1) {
 		t.Fatalf("the turn's chunks go as the media service sealed them: %v", gateway.all())
 	}
-	// The media service got the frame it was given, from a fresh start, then the reply.
-	if got := media.kinds(); !reflect.DeepEqual(got, []string{"start", "hear", "say", "say_end"}) {
-		t.Fatalf("media service got %v", got)
+	// The media service got the frame it was given, from a fresh start, for the gateway's stream.
+	if got := media.kinds(); !reflect.DeepEqual(got, []string{"start", "hear"}) || media.all()[0]["stream"] != "s-1.t" {
+		t.Fatalf("media service got %v", media.all())
 	}
 	if media.all()[1]["reset"] != true || media.all()[1]["frames"].([]any)[0].(map[string]any)["payload"] != "AQID" {
 		t.Fatalf("hear: %v", media.all()[1])
+	}
+	// The reply went to the encryption service, with the grant, for the same stream.
+	answers := media.answers.all()
+	if got := media.answers.kinds(); !reflect.DeepEqual(got, []string{"start", "say", "say_end"}) || answers[0]["grant"] != "1.g" || answers[0]["stream"] != "s-1.t" || answers[1]["data"] != "o0" {
+		t.Fatalf("encryption service got %v", answers)
 	}
 	if !reflect.DeepEqual(c.speaker.queue, [][]byte{{1}, {2}}) {
 		t.Fatalf("the reply's frames are played in order: %v", c.speaker.queue)
@@ -202,15 +225,15 @@ func TestTalkingOverTheColleagueStopsIt(t *testing.T) {
 	_, gen := c.mic.target()
 	c.mic.add(gen, 1, 960, []byte{1}, nil)
 	c.tick()
-	drain(t, c, func() bool { return len(gateway.kinds()) == 3 && len(media.kinds()) == 3 })
-	if gateway.kinds()[2] != "cancel" || media.kinds()[2] != "drop" || c.speaker.busy() {
-		t.Fatalf("gateway %v, media %v, speaker %v", gateway.kinds(), media.kinds(), c.speaker.queue)
+	drain(t, c, func() bool { return len(gateway.kinds()) == 3 && len(media.answers.kinds()) == 2 })
+	if gateway.kinds()[2] != "cancel" || media.answers.kinds()[1] != "drop" || c.speaker.busy() {
+		t.Fatalf("gateway %v, answers %v, speaker %v", gateway.kinds(), media.answers.kinds(), c.speaker.queue)
 	}
 	// Its late audio is not played, and nothing of it is kept.
 	c.fromGateway(fromGateway{Type: "audio", ResponseID: "r1", Data: "late"})
 	c.fromGateway(fromGateway{Type: "line", ResponseID: "r1", Data: "x"})
 	c.fromGateway(fromGateway{Type: "response_done", ResponseID: "r1"})
-	if c.speaker.busy() || len(c.kept) != 0 || len(media.kinds()) != 3 {
+	if c.speaker.busy() || len(c.kept) != 0 || len(media.answers.kinds()) != 2 {
 		t.Fatalf("late audio played (%v) or kept (%v)", c.speaker.queue, c.kept)
 	}
 }
@@ -256,7 +279,7 @@ func TestANewMingSessionIsToldWhatWasSaid(t *testing.T) {
 	var asked map[string]any
 	enc := func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&asked)
-		_, _ = w.Write([]byte(`{"gatewayTicket":"2.t","mediaVoiceKey":"2.k"}`))
+		_, _ = w.Write([]byte(`{"gatewayTicket":"2.t"}`))
 	}
 	gateway, media := gatewayFake(t), mediaFake(t, nil)
 	c := relay(t, media, gateway, enc)
@@ -270,10 +293,11 @@ func TestANewMingSessionIsToldWhatWasSaid(t *testing.T) {
 	if c.broken || c.opening {
 		t.Fatal("the new session replaces the old")
 	}
-	// Its ticket and K went to the gateway and the media service.
+	// Its ticket went to the gateway, and its stream to the media service and the encryption service.
 	drain(t, c, func() bool { return len(gateway.kinds()) == 4 })
-	if got := gateway.all(); got[2]["ticket"] != "2.t" || got[3]["type"] != "present" || media.all()[len(media.all())-1]["voiceKey"] != "2.k" {
-		t.Fatalf("gateway %v, media %v", gateway.all(), media.all())
+	lastStart := func(f *fake) any { all := f.all(); return all[len(all)-1]["stream"] }
+	if got := gateway.all(); got[2]["ticket"] != "2.t" || got[3]["type"] != "present" || lastStart(media) != "s-2.t" || lastStart(media.answers) != "s-2.t" {
+		t.Fatalf("gateway %v, media %v, answers %v", gateway.all(), media.all(), media.answers.all())
 	}
 }
 
@@ -357,14 +381,15 @@ func TestARenewedSessionWaitsForAQuietMoment(t *testing.T) {
 	c := relay(t, media, gateway, nil)
 	gateway2, media2 := gatewayFake(t), mediaFake(t, nil)
 	c.s.gateway, c.s.media = service{URL: gateway2.srv.URL}, service{URL: media2.srv.URL}
-	g, m, err := c.dial(voice{GatewayTicket: "2.t", MediaVoiceKey: "2.k"})
-	if err != nil {
-		t.Fatal(err)
+	o := c.dial(voice{GatewayTicket: "2.t"})
+	if o.err != nil {
+		t.Fatal(o.err)
 	}
+	g := o.gateway
 	// Asha is speaking and a reply is on: the old session serves until both are over.
 	first := c.gen
 	c.speaking, c.replying = true, "r1"
-	c.handle(connected{gateway: g, media: m})
+	c.handle(o)
 	c.tick()
 	if c.gen != first || c.parked == nil {
 		t.Fatal("taken up mid-turn")
@@ -385,7 +410,7 @@ func TestARenewedSessionWaitsForAQuietMoment(t *testing.T) {
 func quietGateway(t *testing.T) *fake {
 	return socket(t, func(_ *fake, m map[string]any) []any {
 		if m["type"] == "start" {
-			return []any{map[string]any{"type": "ready"}}
+			return []any{map[string]any{"type": "ready", "streamId": "s1"}}
 		}
 		return nil
 	})
@@ -479,7 +504,25 @@ func TestACallThatEndsWhileASessionOpensClosesIt(t *testing.T) {
 	c.over = true
 	c.mu.Unlock()
 	c.open(c.first)
-	for _, f := range []*fake{gateway, media} {
+	for _, f := range []*fake{gateway, media, media.answers} {
+		select {
+		case <-f.gone:
+		case <-time.After(time.Second):
+			t.Fatal("left open")
+		}
+	}
+}
+
+func TestASessionTheEncryptionServiceRefusesLeavesNothingOpen(t *testing.T) {
+	gateway, media := gatewayFake(t), mediaFake(t, nil)
+	media.answers = socket(t, func(_ *fake, m map[string]any) []any {
+		return []any{map[string]any{"type": "error", "error": "the grant has expired"}}
+	})
+	c := idle(t, media, gateway, nil)
+	if o := c.dial(voice{GatewayTicket: "1.t"}); o.err == nil || o.gateway != nil || o.media != nil || o.answers != nil {
+		t.Fatalf("opened: %+v", o)
+	}
+	for _, f := range []*fake{gateway, media, media.answers} {
 		select {
 		case <-f.gone:
 		case <-time.After(time.Second):

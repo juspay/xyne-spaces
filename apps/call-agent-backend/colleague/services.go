@@ -3,6 +3,8 @@ package colleague
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -26,14 +28,13 @@ type service = agent.Service
 // session is what the backend and the encryption service give for one call.
 type session struct {
 	CallKeyForMedia string `json:"callKeyForMedia"` // the call key, for the media service
-	Grant           string `json:"colleagueGrant"`  // for the encryption service's status and renew
+	Grant           string `json:"colleagueGrant"`  // for the encryption service's status, renew and voice
 	voice
 }
 
-// voice is one Ming session: its ticket for the gateway and its key K for the media service.
+// voice is one Ming session: its ticket for the gateway.
 type voice struct {
 	GatewayTicket string `json:"gatewayTicket"`
-	MediaVoiceKey string `json:"mediaVoiceKey"`
 }
 
 // packet is a data packet encrypted with the call key, as LiveKit carries it.
@@ -75,30 +76,64 @@ func (s *services) renew(ctx context.Context, grant string, lines []string) (out
 	return out, err
 }
 
-// mediaConn is the call's websocket to the media service: each message is answered once.
-type mediaConn struct{ conn *websocket.Conn }
+// asker is a websocket where each message is answered once.
+type asker struct{ conn *websocket.Conn }
 
-func (s *services) openMedia(ctx context.Context, callID string, sess session) (*mediaConn, error) {
-	conn, err := agent.Dial(ctx, s.media, "/calls/"+url.PathEscape(callID)+"/voice", socketTimeout)
+// ask sends `in` and reads its answer into `out`; an `{type: "error"}` answer is an error.
+func (a asker) ask(in, out any) error {
+	_ = a.conn.SetWriteDeadline(time.Now().Add(socketTimeout))
+	_ = a.conn.SetReadDeadline(time.Now().Add(socketTimeout))
+	if err := a.conn.WriteJSON(in); err != nil {
+		return err
+	}
+	var raw json.RawMessage
+	if err := a.conn.ReadJSON(&raw); err != nil {
+		return err
+	}
+	var refused struct{ Type, Error string }
+	if json.Unmarshal(raw, &refused) == nil && refused.Type == "error" {
+		return errors.New("refused: " + refused.Error)
+	}
+	return json.Unmarshal(raw, out)
+}
+
+// open dials `path` and sends the first message: nil, and nothing left open, when either fails.
+func open(ctx context.Context, to service, path string, first any) (asker, error) {
+	conn, err := agent.Dial(ctx, to, path, socketTimeout)
+	if err != nil {
+		return asker{}, err
+	}
+	a := asker{conn}
+	var started struct{ Type string }
+	if err := a.ask(first, &started); err != nil {
+		agent.CloseSocket(conn)
+		return asker{}, err
+	}
+	return a, nil
+}
+
+// mediaConn is the call's websocket to the media service: the controller's turns, sealed for the
+// gateway's Ming session `stream`.
+type mediaConn struct{ asker }
+
+func (s *services) openMedia(ctx context.Context, callID, callKey, stream string) (*mediaConn, error) {
+	a, err := open(ctx, s.media, "/calls/"+url.PathEscape(callID)+"/voice", map[string]any{"type": "start", "key": callKey, "stream": stream})
 	if err != nil {
 		return nil, err
 	}
-	m := &mediaConn{conn}
-	var started struct{ Type string }
-	if err := m.ask(map[string]any{"type": "start", "key": sess.CallKeyForMedia, "voiceKey": sess.MediaVoiceKey}, &started); err != nil {
-		m.close()
-		return nil, err
-	}
-	return m, nil
+	return &mediaConn{a}, nil
 }
 
-func (m *mediaConn) ask(in, out any) error {
-	_ = m.conn.SetWriteDeadline(time.Now().Add(socketTimeout))
-	_ = m.conn.SetReadDeadline(time.Now().Add(socketTimeout))
-	if err := m.conn.WriteJSON(in); err != nil {
-		return err
+// answerConn is the call's websocket to the encryption service: Ming's answer, sealed for it by the
+// gateway, comes back as call audio.
+type answerConn struct{ asker }
+
+func (s *services) openAnswers(ctx context.Context, grant, stream string) (*answerConn, error) {
+	a, err := open(ctx, s.encryption, "/voice", map[string]any{"type": "start", "grant": grant, "stream": stream})
+	if err != nil {
+		return nil, err
 	}
-	return m.conn.ReadJSON(out)
+	return &answerConn{a}, nil
 }
 
 // frame is one RTP packet's payload of the person in control, still encrypted with the call key.
@@ -108,7 +143,7 @@ type frame struct {
 	Payload []byte `json:"payload"`
 }
 
-// chunk is a piece of a turn, sealed for the gateway; or of a reply, sealed for the media service.
+// chunk is a piece of a turn, sealed for the gateway; or of a reply, sealed for the encryption service.
 type chunk struct {
 	Seq  uint64 `json:"seq"`
 	Data string `json:"data"`
@@ -133,25 +168,35 @@ func (m *mediaConn) hear(fs []frame, end, reset bool) (out heard, err error) {
 	return out, err
 }
 
-func (m *mediaConn) say(c chunk) (out frames, err error) {
-	err = m.ask(map[string]any{"type": "say", "seq": c.Seq, "data": c.Data}, &out)
-	return out, err
-}
-
-func (m *mediaConn) sayEnd() (out frames, err error) {
-	err = m.ask(map[string]any{"type": "say_end"}, &out)
-	return out, err
-}
-
-func (m *mediaConn) drop() error {
-	var out struct{ Type string }
-	return m.ask(map[string]any{"type": "drop"}, &out)
-}
-
 func (m *mediaConn) close() { agent.CloseSocket(m.conn) }
 
+func (a *answerConn) say(c chunk) (out frames, err error) {
+	err = a.ask(map[string]any{"type": "say", "seq": c.Seq, "data": c.Data}, &out)
+	return out, err
+}
+
+func (a *answerConn) sayEnd() (out frames, err error) {
+	err = a.ask(map[string]any{"type": "say_end"}, &out)
+	return out, err
+}
+
+func (a *answerConn) drop() error {
+	var out struct{ Type string }
+	return a.ask(map[string]any{"type": "drop"}, &out)
+}
+
+// ping keeps the socket open between answers.
+func (a *answerConn) ping() error {
+	return a.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(socketTimeout))
+}
+
+func (a *answerConn) close() { agent.CloseSocket(a.conn) }
+
 // gatewayConn is one Ming session through the gateway, written from the call's loop only.
-type gatewayConn struct{ conn *websocket.Conn }
+type gatewayConn struct {
+	conn   *websocket.Conn
+	stream string // the session's stream id, from `ready`: the media and encryption services are told it
+}
 
 // fromGateway is one frame the gateway sends: an event, or sealed audio and words.
 type fromGateway struct {
@@ -161,6 +206,7 @@ type fromGateway struct {
 	Data       string `json:"data"`
 	Cancelled  bool   `json:"cancelled"`
 	Code       string `json:"code"`
+	StreamID   string `json:"streamId"`
 }
 
 // openGateway opens a Ming session with `ticket` and waits until it is ready.
@@ -169,7 +215,7 @@ func (s *services) openGateway(ctx context.Context, ticket string) (*gatewayConn
 	if err != nil {
 		return nil, err
 	}
-	g := &gatewayConn{conn}
+	g := &gatewayConn{conn: conn}
 	if err := g.send(map[string]any{"type": "start", "ticket": ticket}); err != nil {
 		g.close()
 		return nil, err
@@ -181,10 +227,11 @@ func (s *services) openGateway(ctx context.Context, ticket string) (*gatewayConn
 		g.close()
 		return nil, fmt.Errorf("the gateway's Ming session did not open: %w", err)
 	}
-	if first.Type != "ready" {
+	if first.Type != "ready" || first.StreamID == "" {
 		g.close()
 		return nil, fmt.Errorf("the gateway's Ming session did not open: %s %s", first.Type, first.Code)
 	}
+	g.stream = first.StreamID
 	_ = conn.SetReadDeadline(time.Time{})
 	return g, nil
 }

@@ -34,7 +34,8 @@ const (
 	// After a failed try for a Ming session, the wait before the next: doubling up to the max, with jitter.
 	retryAfter    = 5 * time.Second
 	maxRetryAfter = 2 * time.Minute
-	// The media service closes a socket quiet for 30 s: an empty hear keeps it open.
+	// The media service closes a socket quiet for 30 s: an empty hear keeps it open (and a ping the
+	// encryption service's).
 	keepAliveEvery = 10 * time.Second
 	// A reply asked for and not started by then is lost with its session.
 	replyTimeout = 15 * time.Second
@@ -61,10 +62,12 @@ type (
 		gen int
 		err error
 	}
-	// connected: a new Ming session and its media service, opened in the background (or not).
+	// connected: a new Ming session, with its media service and encryption service sockets, opened
+	// in the background (or not).
 	connected struct {
 		gateway *gatewayConn
 		media   *mediaConn
+		answers *answerConn
 		err     error
 	}
 )
@@ -75,6 +78,9 @@ func (o connected) close() {
 	}
 	if o.media != nil {
 		o.media.close()
+	}
+	if o.answers != nil {
+		o.answers.close()
 	}
 }
 
@@ -96,10 +102,11 @@ type call struct {
 	mic     *mic
 	speaker *speaker
 
-	media   *mediaConn
+	media   *mediaConn  // the controller's turns, sealed for the gateway
+	answers *answerConn // Ming's answer, made call audio by the encryption service
 	gateway *gatewayConn
 	gen     int           // the gateway session's: frames of an older one are ignored
-	broken  bool          // the media service or Ming session is lost (or due): a new one is opened
+	broken  bool          // a socket or the Ming session is lost (or due): a new one is opened
 	opening bool          // a new one is being opened, in the background
 	first   *voice        // the session's own Ming session, until it is first tried
 	parked  *connected    // a renewed session, taken up once nobody speaks and no reply is on
@@ -242,7 +249,7 @@ func (c *call) close(cancel context.CancelFunc) {
 	}
 }
 
-// open opens a Ming session (`v`, or a renewed one) and its media service in the background.
+// open opens a Ming session (`v`, or a renewed one) and its other sockets in the background.
 func (c *call) open(v *voice) {
 	if c.opening {
 		return
@@ -258,7 +265,7 @@ func (c *call) open(v *voice) {
 			}
 		}
 		if out.err == nil {
-			out.gateway, out.media, out.err = c.dial(*v)
+			out = c.dial(*v)
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -268,25 +275,29 @@ func (c *call) open(v *voice) {
 	}()
 }
 
-// dial opens a Ming session through the gateway, and the media service for it.
-func (c *call) dial(v voice) (*gatewayConn, *mediaConn, error) {
-	gateway, err := c.s.openGateway(c.ctx, v.GatewayTicket)
-	if err != nil {
-		return nil, nil, err
+// dial opens a Ming session through the gateway, then the media service and the encryption
+// service for its stream. Nothing is left open when one fails.
+func (c *call) dial(v voice) (out connected) {
+	if out.gateway, out.err = c.s.openGateway(c.ctx, v.GatewayTicket); out.err != nil {
+		return out
 	}
-	media, err := c.s.openMedia(c.ctx, c.id, session{CallKeyForMedia: c.sess.CallKeyForMedia, voice: v})
-	if err != nil {
-		gateway.close()
-		return nil, nil, err
+	stream := out.gateway.stream
+	if out.media, out.err = c.s.openMedia(c.ctx, c.id, c.sess.CallKeyForMedia, stream); out.err == nil {
+		out.answers, out.err = c.s.openAnswers(c.ctx, c.sess.Grant, stream)
 	}
-	return gateway, media, nil
+	if out.err != nil {
+		out.close()
+		return connected{err: out.err}
+	}
+	return out
 }
 
-// adopt makes an opened Ming session and media service the call's, and tells Ming who is talking.
-func (c *call) adopt(gateway *gatewayConn, media *mediaConn) {
+// adopt makes an opened Ming session and its sockets the call's, and tells Ming who is talking.
+func (c *call) adopt(o connected) {
 	c.hangUp()
 	c.gen++
-	c.gateway, c.media, c.reset, c.speaking, c.turn, c.replying, c.broken = gateway, media, true, false, nil, "", false
+	gateway := o.gateway
+	c.gateway, c.media, c.answers, c.reset, c.speaking, c.turn, c.replying, c.broken = gateway, o.media, o.answers, true, false, nil, "", false
 	c.requested, c.cancelOnStart, c.held, c.heardAt = time.Time{}, false, false, time.Now()
 	c.brain.turns, c.brain.replying = 0, ""
 	go func(g *gatewayConn, gen int) {
@@ -307,11 +318,11 @@ func (c *call) quiet() bool {
 
 // connect opens and adopts `v` at once (tests).
 func (c *call) connect(v voice) error {
-	gateway, media, err := c.dial(v)
-	if err == nil {
-		c.adopt(gateway, media)
+	o := c.dial(v)
+	if o.err == nil {
+		c.adopt(o)
 	}
-	return err
+	return o.err
 }
 
 func (c *call) hangUp() {
@@ -322,6 +333,10 @@ func (c *call) hangUp() {
 	if c.media != nil {
 		c.media.close()
 		c.media = nil
+	}
+	if c.answers != nil {
+		c.answers.close()
+		c.answers = nil
 	}
 }
 
@@ -368,7 +383,7 @@ func (c *call) handle(e any) {
 			c.parked = &e
 			return
 		}
-		c.adopt(e.gateway, e.media)
+		c.adopt(e)
 		slog.Info("voice_ready", "call_id", c.id, "lines", len(c.kept))
 	}
 }
@@ -418,17 +433,17 @@ func (c *call) fromGateway(f fromGateway) {
 		c.replying = f.ResponseID
 		c.do(c.brain.on(replyStarted{f.ResponseID}))
 	case "audio":
-		if c.cancelled[f.ResponseID] || c.media == nil {
+		if c.cancelled[f.ResponseID] || c.answers == nil {
 			return
 		}
-		out, err := c.media.say(chunk{f.Seq, f.Data})
+		out, err := c.answers.say(chunk{f.Seq, f.Data})
 		c.play(out, err)
 	case "line":
 		c.pending[f.ResponseID] = append(c.pending[f.ResponseID], f.Data)
 	case "response_done":
 		cancelled := f.Cancelled || c.cancelled[f.ResponseID]
-		if !cancelled && c.media != nil {
-			out, err := c.media.sayEnd()
+		if !cancelled && c.answers != nil {
+			out, err := c.answers.sayEnd()
 			c.play(out, err)
 		}
 		if f.ResponseID == c.replying {
@@ -467,7 +482,7 @@ func (c *call) tick() {
 	if c.parked != nil && (c.broken || c.quiet()) {
 		p := *c.parked
 		c.parked = nil
-		c.adopt(p.gateway, p.media)
+		c.adopt(p)
 	}
 	if c.broken {
 		if c.brain.controller != nil && !c.opening && time.Now().After(c.retryAt) {
@@ -484,6 +499,14 @@ func (c *call) tick() {
 	fs, end := c.mic.take()
 	if len(fs) == 0 && !end && !c.reset && time.Since(c.heardAt) < keepAliveEvery {
 		return
+	}
+	if len(fs) == 0 && c.answers != nil {
+		// The encryption service's socket too: it is quiet between answers.
+		if err := c.answers.ping(); err != nil {
+			slog.Warn("answers_lost", "call_id", c.id, "error", err)
+			c.broken = true
+			return
+		}
 	}
 	h, err := c.media.hear(fs, end, c.reset)
 	if err != nil {
@@ -538,8 +561,8 @@ func (c *call) do(actions []any) {
 				c.send(map[string]any{"type": "cancel"})
 				c.replying = ""
 			}
-			if c.media != nil {
-				if err := c.media.drop(); err != nil {
+			if c.answers != nil {
+				if err := c.answers.drop(); err != nil {
 					c.broken = true
 				}
 			}
@@ -743,7 +766,7 @@ func (m *mic) take() ([]frame, bool) {
 	return fs, end
 }
 
-// speaker is the colleague's microphone track: frames the media service encrypted, played in time.
+// speaker is the colleague's microphone track: frames the encryption service encrypted, played in time.
 type speaker struct {
 	track *lksdk.LocalTrack
 	mu    sync.Mutex
@@ -755,7 +778,7 @@ func newSpeaker(room *lksdk.Room) (*speaker, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Marked encrypted: its frames are, by the media service with the call key, as every client's are.
+	// Marked encrypted: its frames are, by the encryption service with the frame key, as every client's are.
 	opts := &lksdk.TrackPublicationOptions{Name: "xyne-colleague-voice", Source: livekit.TrackSource_MICROPHONE, Encryption: livekit.Encryption_GCM}
 	if _, err := room.LocalParticipant.PublishTrack(track, opts); err != nil {
 		return nil, err

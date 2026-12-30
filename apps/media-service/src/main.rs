@@ -2,7 +2,7 @@
 //! pipeline that can open the call's audio. The call agent streams it one participant's encrypted
 //! frames over a WebSocket, GET /calls/{callId}/audio, and gets back what they said, piece by
 //! piece, encrypted for the egress gateway. Xyne Colleague, which holds no key either, has
-//! GET /calls/{callId}/voice: its turns out to Ming, Ming's replies back into the call (`voice.rs`).
+//! GET /calls/{callId}/voice: its turns, sealed for the gateway on their way to Ming (`voice.rs`).
 //! See README.md.
 
 mod audio;
@@ -210,34 +210,23 @@ async fn converse(app: Arc<App>, call_id: &str, mut socket: WebSocket) -> Result
         let work = move || -> Result<(Option<voice::Voice>, String)> {
             let message: voice::Message = serde_json::from_str(&text)?;
             let mut voice = voice;
-            let answer = if let voice::Message::Start { key, voice_key } = message {
-                anyhow::ensure!(voice.is_none(), "started twice");
-                let stream = app.transit.open_voice_key(&call_id, &voice_key, now_ms())?;
-                voice = Some(voice::Voice::new(
-                    &call_id,
-                    app.call_key(&call_id, &key)?,
-                    stream,
-                )?);
-                serde_json::json!({ "type": "started" })
-            } else {
-                let Some(v) = voice.as_mut() else {
-                    anyhow::bail!("the first message must be start");
-                };
-                // K serves until its expiry, not for as long as the socket stays open.
-                anyhow::ensure!(!v.expired(now_ms()), "the voice key has expired");
-                match message {
-                    voice::Message::Start { .. } => unreachable!("handled above"),
-                    voice::Message::Hear { frames, end, reset } => {
-                        vad::with(&app.silero_model, |silero| {
-                            v.hear(silero, frames, end, reset)
-                        })?
-                    }
-                    voice::Message::Say { seq, data } => v.say(seq, &data)?,
-                    voice::Message::SayEnd => v.say_end()?,
-                    voice::Message::Drop => {
-                        v.drop_reply()?;
-                        serde_json::json!({ "type": "ok" })
-                    }
+            let answer = match (voice.as_mut(), message) {
+                (None, voice::Message::Start { key, stream }) => {
+                    anyhow::ensure!(!stream.is_empty(), "the stream is required");
+                    voice = Some(voice::Voice::new(
+                        &call_id,
+                        app.call_key(&call_id, &key)?,
+                        &stream,
+                        app.gateway_key,
+                    ));
+                    serde_json::json!({ "type": "started" })
+                }
+                (Some(_), voice::Message::Start { .. }) => anyhow::bail!("started twice"),
+                (None, _) => anyhow::bail!("the first message must be start"),
+                (Some(v), voice::Message::Hear { frames, end, reset }) => {
+                    vad::with(&app.silero_model, |silero| {
+                        v.hear(silero, frames, end, reset)
+                    })?
                 }
             };
             Ok((voice, answer.to_string()))
@@ -246,12 +235,6 @@ async fn converse(app: Arc<App>, call_id: &str, mut socket: WebSocket) -> Result
         voice = next;
         socket.send(Message::Text(answer.into())).await?;
     }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 impl App {
