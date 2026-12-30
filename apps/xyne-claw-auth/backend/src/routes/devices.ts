@@ -74,6 +74,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
+import { prisma } from "../db.js";
 import { DataPlaneError, deviceCall } from "../lib/data-plane.js";
 import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { clawSessionToken } from "../lib/spaces-session.js";
@@ -83,11 +84,12 @@ import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
 import { forgetSandboxProfiles, sandboxProfileProblem } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
+import { asyncHandler } from "../lib/http.js";
 import { guard, type Check } from "../acl/guard.js";
 import { EVERY_AGENT } from "../lib/agent-grants.js";
 import { member } from "../acl/policies/org.js";
 import { orgAgent } from "../acl/policies/agent.js";
-import { personInOrg, principalOf, type Principal, type PersonPrincipal } from "../acl/principal.js";
+import { principalOf, type Principal, type PersonPrincipal } from "../acl/principal.js";
 
 const log = createLogger("devices");
 const router: Router = Router();
@@ -163,23 +165,34 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
 
 const ReasonCode = z.string().regex(/^[\w-]+$/);
 
-/** A browser session for every op; a Spaces delegation token for revoke only. And an org to act in. */
+/** A browser session with an org to act in, for every op; a Spaces delegation token for revoke only, also for one who has left their org. */
 function browserOrRevoke(p: Principal, req: Request): boolean {
   const via = verifiedUser(req)?.via;
-  return member(p) && (via === "session" || (via === "delegation" && req.params["op"] === "revoke"));
+  return via === "delegation" ? p.kind === "user" && req.params["op"] === "revoke" : via === "session" && member(p);
+}
+
+/** The person and their org: the one they act in, else the one their account is in (a revoke by one who has left it). */
+async function personAndOrg(req: Request): Promise<{ userId: string; orgId: string } | null> {
+  const p = principalOf(req) as PersonPrincipal;
+  const orgId = p.orgId ?? (await prisma.user.findUnique({ where: { id: p.userId }, select: { orgId: true } }))?.orgId;
+  return orgId ? { userId: p.userId, orgId } : null;
 }
 
 /** An agent of the caller's org, or every one of them (a grant of the org's own login). */
 const grantedAgent: Check = (p, id) => id === EVERY_AGENT || orgAgent(p, id);
 
-router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check: browserOrRevoke }), async (req: Request<{ op: string }>, res: Response) => {
+router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check: browserOrRevoke }), asyncHandler(async (req: Request<{ op: string }>, res: Response) => {
   const { op } = req.params;
   const schema = Object.hasOwn(BODIES, op) ? BODIES[op] : undefined;
   if (!schema) {
     res.status(404).json({ success: false, error: "Not found" });
     return;
   }
-  const user = personInOrg(req)!;
+  const user = await personAndOrg(req);
+  if (!user) {
+    res.status(404).json({ success: false, error: "Not found" });
+    return;
+  }
   const body = schema.safeParse(req.body ?? {});
   if (!body.success) {
     res.status(400).json({ success: false, error: "invalid-body" });
@@ -216,7 +229,7 @@ router.post("/:op", guard({ who: ["user"], body: { agent: grantedAgent }, check:
     const reason = (err instanceof DataPlaneError && ReasonCode.safeParse(err.reason).data) || "failed";
     res.status(status).json({ success: false, error: status >= 500 ? "Device service unavailable" : reason });
   }
-});
+}));
 
 
 /**

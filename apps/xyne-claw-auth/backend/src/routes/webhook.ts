@@ -6350,7 +6350,7 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
   // The rest of the event acts as its sender, the person the token names. One who can't be linked to
   // a Claw account only gets the setup notice (handleWebhook), which reads no one's rows.
   const sender = await appEventSender(ev, agentRow);
-  if (!sender) return beforeSender(() => handleWebhook(req, res, clawUserToken));
+  if (!sender || !isPersonInOrg(sender)) return beforeSender(() => handleWebhook(req, res, clawUserToken));
   enterAs(req, sender, next);
 }
 
