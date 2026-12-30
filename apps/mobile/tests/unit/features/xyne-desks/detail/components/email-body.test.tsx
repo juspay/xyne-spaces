@@ -1,10 +1,12 @@
-import { beforeEach, expect, it, jest } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render } from '@testing-library/react-native';
+import { Linking } from 'react-native';
 import { EmailType } from '@xyne/shared';
 
 import { EmailBody } from '@/src/features/xyne-desks/detail/components/email-tab/email-body';
 
-const mockMarkdownBody = jest.fn<(props: { markdown: string }) => null>(() => null);
+type BodyProps = { markdown: string; onLinkPress?: (event: { url: string }) => void };
+const mockMarkdownBody = jest.fn<(props: BodyProps) => null>(() => null);
 
 // The package's index loads the Zero client, which jest cannot read.
 jest.mock('@xyne/shared', () => {
@@ -22,14 +24,16 @@ jest.mock('@/src/machines/stateMachine', () => ({
 jest.mock(
   '@/src/features/chat/v2/components/conversation-composer/conversation-composer-markdown-body',
   () => ({
-    ConversationComposerMarkdownBody: (props: { markdown: string }) => mockMarkdownBody(props),
+    ConversationComposerMarkdownBody: (props: BodyProps) => mockMarkdownBody(props),
   }),
 );
 jest.mock('@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle', () => ({
   buildComposerMarkdownStyle: () => ({ paragraph: {} }),
 }));
 jest.mock('@/src/features/chat/v2/components/conversation-composer/utils/useMentionPress', () => ({
-  useMentionPress: () => jest.fn(),
+  useMentionPress: () => {
+    throw new Error('mail links must not use the in-app link handling');
+  },
 }));
 jest.mock('@/src/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 jest.mock('@/src/hooks/useCustomEmojis', () => ({ useCustomEmojis: () => ({ data: [] }) }));
@@ -86,4 +90,24 @@ it('shows a mention in the mail quoted under a reply as plain text', () => {
   const markdown = shown(PILL + quote, EmailType.REPLY);
   expect(markdown?.match(/xyne:/g)).toHaveLength(1);
   expect(markdown).toMatch(/^Hi \[@Priya\]\(xyne:\/\/user\/u1\)\n\n[^[]*Hi @Priya$/);
+});
+
+describe('a link pressed in a mail', () => {
+  const press = (url: string): void => {
+    render(<EmailBody body='<p>hi</p>' type={EmailType.DEFAULT} />);
+    mockMarkdownBody.mock.calls.at(-1)?.[0].onLinkPress?.({ url });
+  };
+
+  it('opens a web link in the browser, even one on our own site that names a person', () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    press('https://app.example.com/chat/dir/user/u1');
+    expect(open.mock.calls).toEqual([['https://app.example.com/chat/dir/user/u1']]);
+  });
+
+  it('ignores in-app links', () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    press('xyne://user/u1');
+    press('javascript:alert(1)');
+    expect(open).not.toHaveBeenCalled();
+  });
 });
