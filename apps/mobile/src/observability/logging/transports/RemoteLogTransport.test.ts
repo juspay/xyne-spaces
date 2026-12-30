@@ -354,6 +354,45 @@ describe('RemoteLogTransport', () => {
     }
   });
 
+  it('waits longer after each refusal for sign-in, and sends again once someone signs in', async () => {
+    const httpClient = new StubHttpClient();
+    const intervalScheduler = new ManualIntervalScheduler();
+    const transport = new RemoteLogTransport({
+      endpoint: ENDPOINT,
+      httpClient,
+      queueCapacity: 100,
+      maximumBatchSize: 2,
+      intervalScheduler,
+    });
+    const passTurns = async (count: number): Promise<number> => {
+      for (let turn = 0; turn < count; turn += 1) {
+        intervalScheduler.fireActiveTasks();
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      return httpClient.requests.length;
+    };
+
+    httpClient.statusCode = 401;
+    transport.start();
+    transport.write(createEntry('first'));
+
+    assert.equal(await passTurns(1), 1);
+    // A full batch does not cut the wait short.
+    transport.write(createEntry('second'));
+    transport.write(createEntry('third'));
+    assert.equal(await passTurns(1), 1);
+    assert.equal(await passTurns(1), 2);
+    assert.equal(await passTurns(3), 2);
+    assert.equal(await passTurns(1), 3);
+
+    httpClient.statusCode = 200;
+    transport.resumeAfterSignIn();
+    await passTurns(1);
+    assert.equal(transport.pendingEntryCount, 0);
+
+    transport.stop();
+  });
+
   it('shares one active flush between concurrent callers', async () => {
     const httpClient = new DeferredHttpClient();
 
