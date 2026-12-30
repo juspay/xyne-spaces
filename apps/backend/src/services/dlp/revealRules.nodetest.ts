@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import {
   decideTokens,
   originKey,
+  automaticSenderMayRestore,
   revealableTypesIn,
   type RevealChannel,
   type RevealEntity,
@@ -13,7 +14,7 @@ import {
   type RevealTicket,
   type RevealUser,
 } from './revealRules';
-import { DLP_DEFAULT_REVEAL_ROLES, type DlpDefaultRevealRole } from './types';
+import { DLP_DEFAULT_REVEAL_ROLES } from './types';
 
 const WS = 'ws_1';
 const RAND = 'Zr8Wq2LmT5vNx0AeQ4tL9w';
@@ -49,7 +50,6 @@ const facts = (over: Partial<RevealFacts> & { origin?: RevealEntity | null } = {
     entity: e,
     origins: new Map(o ? [[originKey('message', 'msg_1'), o]] : []),
     grants: [],
-    enabledRoles: DLP_DEFAULT_REVEAL_ROLES,
     ...rest,
   };
 };
@@ -154,19 +154,20 @@ describe('step 5: default reveal roles', () => {
     expect(allowedBy(facts({ entity: entity({ conversationCreatedBy: 'u_me' }) }))).toBe('CONVERSATION_CREATOR');
     expect(allowedBy(facts({ entity: entity({ conversationCreatedBy: 'u_me', ticket: ticket() }) }))).toBe('denied:no_grant');
   });
-  it('DM_PARTICIPANT: everyone in the origin DM; the admin role is skipped for DMs', () => {
+  it('DM_PARTICIPANT: everyone in the origin DM', () => {
     const dm = channel({ id: 'dm_1', scopeType: 'DM', visibility: 'PRIVATE', userRole: 'ADMIN' });
     expect(allowedBy(facts({ entity: entity({ channel: dm }) }))).toBe('DM_PARTICIPANT');
     const group = channel({ id: 'dm_2', scopeType: 'GROUP_DM', visibility: 'PRIVATE', userRole: 'MEMBER' });
     expect(allowedBy(facts({ entity: entity({ channel: group }) }))).toBe('DM_PARTICIPANT');
-    expect(allowedBy(facts({ entity: entity({ channel: dm }), enabledRoles: ['CHANNEL_ADMIN'] }))).toBe('denied:no_grant');
   });
-  it('CHANNEL_ADMIN: messages and all ticket data in a channel that is not a DM', () => {
+  it('a channel admin is not a default role: without a grant they see nothing, with a channel grant they do', () => {
     const admin = channel({ userRole: 'ADMIN' });
     for (const entityType of ['message', 'ticket', 'ticket_title', 'email', 'email_subject', 'form_value', 'ticket_activity'] as const) {
-      expect(allowedBy(facts({ entity: entity({ entityType, channel: admin, ticket: entityType === 'message' ? null : ticket() }) }))).toBe('CHANNEL_ADMIN');
+      const e = entity({ entityType, channel: admin, ticket: entityType === 'message' ? null : ticket() });
+      expect(allowedBy(facts({ entity: e }))).toBe('denied:no_grant');
+      expect(allowedBy(facts({ entity: e, grants: [grant()] }))).toBe('GRANT');
     }
-    expect(allowedBy(facts({ entity: entity({ channel: channel({ userRole: 'MEMBER' }) }) }))).toBe('denied:no_grant');
+    expect((DLP_DEFAULT_REVEAL_ROLES as readonly string[]).includes('CHANNEL_ADMIN')).toBe(false);
   });
   it('ticket roles apply to everything linked to the ticket', () => {
     const cases: Array<[Partial<RevealTicket>, Partial<RevealUser>, string]> = [
@@ -182,23 +183,16 @@ describe('step 5: default reveal roles', () => {
       }
     }
   });
-  it('a form value on a channel has no ticket: CHANNEL_ADMIN only', () => {
-    expect(allowedBy(facts({ entity: entity({ entityType: 'form_value', ticket: null, channel: channel({ userRole: 'ADMIN' }) }) }))).toBe('CHANNEL_ADMIN');
-    expect(allowedBy(facts({ entity: entity({ entityType: 'form_value', ticket: null }) }))).toBe('denied:no_grant');
+  it('a form value on a channel has no ticket and so no default role: a grant only', () => {
+    const onChannel = entity({ entityType: 'form_value', ticket: null, channel: channel({ userRole: 'ADMIN' }) });
+    expect(allowedBy(facts({ entity: onChannel }))).toBe('denied:no_grant');
+    expect(allowedBy(facts({ entity: onChannel, grants: [grant()] }))).toBe('GRANT');
   });
   it('the order of the table decides the recorded basis; a default role wins over a grant (D14)', () => {
     const f = facts({ entity: entity({ senderId: 'u_me', channel: channel({ userRole: 'ADMIN' }), ticket: ticket({ createdBy: 'u_me', assignedTo: 'u_me' }) }), grants: [grant()] });
     const d = one(f);
     expect(d).toMatchObject({ allowed: true, basis: 'SENDER' });
     expect(d.allowed && d.grantId).toBeUndefined();
-    expect(allowedBy({ ...f, enabledRoles: ['ASSIGNEE', 'TICKET_CREATOR'] })).toBe('TICKET_CREATOR');
-  });
-  it('a role turned off in dlp.defaultReveal stops applying at once (D13); none on = grants only', () => {
-    const e = entity({ senderId: 'u_me', ticket: ticket({ assignedTo: 'u_me' }) });
-    const without = (role: DlpDefaultRevealRole) => DLP_DEFAULT_REVEAL_ROLES.filter(r => r !== role);
-    expect(allowedBy(facts({ entity: e, enabledRoles: without('SENDER') }))).toBe('ASSIGNEE');
-    expect(allowedBy(facts({ entity: e, enabledRoles: [] }))).toBe('denied:no_grant');
-    expect(allowedBy(facts({ entity: e, enabledRoles: [], grants: [grant()] }))).toBe('GRANT');
   });
   it('a token copied into another place is decided on its origin row, not on where it is read', () => {
     // Pasted into a DM with yourself, where you are the sender and the thread's creator.
@@ -215,9 +209,9 @@ describe('step 5: default reveal roles', () => {
   });
   it('rights follow the origin row: after its ticket moves to another channel, the new channel decides', () => {
     const moved = entity({ entityType: 'ticket', channel: channel({ id: 'ch_new', userRole: 'ADMIN' }), ticket: ticket({ channelId: 'ch_new' }) });
-    expect(allowedBy(facts({ entity: moved }))).toBe('CHANNEL_ADMIN');
-    expect(allowedBy(facts({ entity: moved, enabledRoles: [], grants: [grant({ scopeId: 'ch_1' })] }))).toBe('denied:no_grant');
-    expect(allowedBy(facts({ entity: moved, enabledRoles: [], grants: [grant({ scopeId: 'ch_new' })] }))).toBe('GRANT');
+    expect(allowedBy(facts({ entity: moved }))).toBe('denied:no_grant');
+    expect(allowedBy(facts({ entity: moved, grants: [grant({ scopeId: 'ch_1' })] }))).toBe('denied:no_grant');
+    expect(allowedBy(facts({ entity: moved, grants: [grant({ scopeId: 'ch_new' })] }))).toBe('GRANT');
   });
   it('a ticket linked to a board only (no channel): opened by its project rule, ticket roles and board grants apply', () => {
     const boardOnly = (over: Partial<RevealEntity> = {}) => entity({ entityType: 'ticket', channel: null, ticket: ticket({ channelId: '', assignedTo: 'u_me' }), ...over });
@@ -289,10 +283,11 @@ describe('several tokens', () => {
 
 describe('what a reply may carry: the types a sender may see in a conversation', () => {
   const conversation = (over: Partial<RevealEntity> = {}) => entity({ senderId: null, ...over });
-  const types = (u: RevealUser, c: RevealEntity | null, grants: RevealGrant[] = [], roles: readonly DlpDefaultRevealRole[] = DLP_DEFAULT_REVEAL_ROLES) => revealableTypesIn(u, c, grants, roles);
+  const types = (u: RevealUser, c: RevealEntity | null, grants: RevealGrant[] = []) => revealableTypesIn(u, c, grants);
   it('a role on the conversation gives every type', () => {
     expect(types(user(), conversation({ ticket: ticket({ assignedTo: 'u_me' }) }))).toBe('ALL');
-    expect(types(user(), conversation({ channel: channel({ userRole: 'ADMIN' }) }))).toBe('ALL');
+    // a channel admin has no default role (P1-1): the reply carries placeholders unless a grant covers it
+    expect(types(user(), conversation({ channel: channel({ userRole: 'ADMIN' }) }))).toEqual([]);
   });
   it('no role and no grant: nothing, so the reply goes out with placeholders', () => {
     expect(types(user(), conversation())).toEqual([]);
@@ -305,5 +300,14 @@ describe('what a reply may carry: the types a sender may see in a conversation',
     expect(types(user(), conversation(), [grant({ piiType: 'PHONE' }), grant({ id: 'g_2', scopeType: 'CONVERSATION', scopeId: 'conv_1' })])).toBe('ALL');
     expect(types(user(), conversation(), [grant({ scopeId: 'ch_2' })])).toEqual([]);
     expect(types(user(), entity({ senderId: 'u_me' }))).toEqual([]);
+  });
+  it('an app, bot or agent user gets real values only as a participant of the conversation\'s channel', () => {
+    const app = user({ userType: 'APP' });
+    expect(automaticSenderMayRestore(app, channel({ userRole: 'MEMBER' }))).toBe(true);
+    // a public channel it is not in, no channel, another workspace's channel, a deactivated app
+    expect(automaticSenderMayRestore(app, channel({ userRole: null }))).toBe(false);
+    expect(automaticSenderMayRestore(app, null)).toBe(false);
+    expect(automaticSenderMayRestore(app, channel({ userRole: 'MEMBER', workspaceId: 'ws_other' }))).toBe(false);
+    expect(automaticSenderMayRestore(user({ userType: 'APP', status: 'INACTIVE' }), channel({ userRole: 'MEMBER' }))).toBe(false);
   });
 });

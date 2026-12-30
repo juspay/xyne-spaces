@@ -1,9 +1,9 @@
 // The reveal log (`pii_reveal_audit`): one row per reveal attempt, allowed or denied, and one row
-// per customer reply that had values restored. Rows are only ever added; the one change made to
-// a row is turning an ALLOWED attempt into DENIED when the DLP service refused the token.
+// per customer reply that had values restored. Rows are only ever added, never changed (the
+// table's ACL refuses updates): when the DLP service refuses a token the backend allowed, a second
+// row, DENIED, is written beside the ALLOWED one and names it in `detail.attempt`.
 // A row holds the token's id part only: the rest of a token is key material.
 import { Prisma } from '@prisma/client';
-import { dlpTokenId, parseDlpToken } from '@xyne/transform/utils/dlpTokens';
 import { db } from '@/database/client';
 import { dlpMetrics } from './dlpMetrics';
 import type { RevealDenyReason, TokenDecision } from './revealRules';
@@ -44,37 +44,60 @@ export async function recordRevealAttempts(ref: EntityRef, actor: RevealActor, d
   return rows.map(row => row.id);
 }
 
-/** An attempt the backend allowed but the DLP service refused: the token is not genuine, or not in the text. */
-export async function markRevealRejected(workspaceId: string, auditId: string, reason: Extract<RevealDenyReason, 'unknown_token' | 'not_present'>): Promise<void> {
-  await db.piiRevealAudit.updateMany({ where: { id: auditId, workspaceId, decision: 'ALLOWED' }, data: { decision: 'DENIED', denyReason: reason } });
+/**
+ * An attempt the backend allowed but the DLP service refused: the token is not genuine, or not in
+ * the text. No value was given. A second row, DENIED, beside the ALLOWED row `attemptId`.
+ */
+export async function recordRevealRejected(
+  ref: EntityRef,
+  actor: RevealActor,
+  decision: TokenDecision,
+  reason: Extract<RevealDenyReason, 'unknown_token' | 'not_present'>,
+  attemptId: string | undefined,
+): Promise<void> {
+  await db.piiRevealAudit.create({
+    data: {
+      workspaceId: ref.workspaceId,
+      actorUserId: actor.userId,
+      entityType: ref.entityType,
+      entityId: ref.entityId,
+      tokenId: decision.tokenId,
+      piiType: decision.piiType,
+      originScopeType: decision.originType,
+      originScopeId: decision.originId,
+      decision: 'DENIED',
+      denyReason: reason,
+      ...(attemptId && { detail: { attempt: attemptId } }),
+      ip: actor.ip ?? null,
+      userAgent: actor.userAgent?.slice(0, 512) ?? null,
+    },
+  });
   dlpMetrics.revealAttempt('DENIED', reason);
 }
 
-/** A request the rate limiter refused: one DENIED row per token it asked for. */
-export async function recordRateLimited(ref: EntityRef, actor: RevealActor, tokens: readonly string[]): Promise<void> {
-  if (tokens.length === 0) {
-    return;
-  }
-  await db.piiRevealAudit.createMany({
-    data: tokens.map(token => {
-      const parsed = parseDlpToken(token);
-      return {
-        workspaceId: ref.workspaceId,
-        actorUserId: actor.userId,
-        entityType: ref.entityType,
-        entityId: ref.entityId,
-        tokenId: dlpTokenId(token),
-        piiType: parsed?.type ?? null,
-        originScopeType: parsed?.originType ?? null,
-        originScopeId: parsed?.originId ?? null,
-        decision: 'DENIED',
-        denyReason: 'rate_limited',
-        ip: actor.ip ?? null,
-        userAgent: actor.userAgent?.slice(0, 512) ?? null,
-      };
-    }),
+/** The longest entity id kept on a row written from a request the limiter refused (its body is not validated). */
+const RATE_LIMITED_ENTITY_ID_MAX = 128;
+
+/**
+ * Requests the rate limiter refused: one DENIED row for the user, with how many tokens the
+ * request asked for. The caller writes at most one per user per limiter window.
+ */
+export async function recordRateLimited(ref: EntityRef, actor: RevealActor, tokenCount: number): Promise<void> {
+  await db.piiRevealAudit.create({
+    data: {
+      workspaceId: ref.workspaceId,
+      actorUserId: actor.userId,
+      entityType: ref.entityType,
+      entityId: ref.entityId.slice(0, RATE_LIMITED_ENTITY_ID_MAX),
+      tokenId: '',
+      decision: 'DENIED',
+      denyReason: 'rate_limited',
+      detail: { tokens: tokenCount },
+      ip: actor.ip ?? null,
+      userAgent: actor.userAgent?.slice(0, 512) ?? null,
+    },
   });
-  tokens.forEach(() => dlpMetrics.revealAttempt('DENIED', 'rate_limited'));
+  dlpMetrics.revealAttempt('DENIED', 'rate_limited');
 }
 
 /**
@@ -98,17 +121,18 @@ export async function recordFingerprintProbe(entry: { workspaceId: string; actor
 }
 
 /**
- * A reply to the customer that carried restored values (DLP spec section 11.5). The backend does
- * not know the token ids in an encrypted workspace; the DLP service logs them with the caller.
+ * A send that carried restored values, or failed after a restore was asked for (DLP spec section
+ * 11.5). `detail.outcome` says which. The backend does not know the token ids in an encrypted
+ * workspace; the DLP service logs them with the caller.
  */
 export async function recordEgressRestore(
-  entry: { workspaceId: string; actorUserId: string | null; entityType: string; entityId: string },
-  detail: { destination: string; restored: number; placeholders: number; degraded: boolean },
+  entry: { workspaceId: string; actorUserId: string; entityType: string; entityId: string },
+  detail: { destination: string; outcome: 'sent' | 'failed'; restored: number; placeholders: number; degraded: boolean },
 ): Promise<void> {
   await db.piiRevealAudit.create({
     data: {
       workspaceId: entry.workspaceId,
-      actorUserId: entry.actorUserId ?? 'system',
+      actorUserId: entry.actorUserId,
       entityType: entry.entityType,
       entityId: entry.entityId,
       tokenId: '',

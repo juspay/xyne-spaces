@@ -17,7 +17,7 @@ const span = (t: string) => `<span data-dlp-token="${t}" data-dlp-type="PHONE">[
 
 let dlp: Server;
 let status = 200;
-const seen: Array<{ url?: string; body: { workspaceId: string; tokens: string[]; conversationId: string } }> = [];
+const seen: Array<{ url?: string; body: { workspaceId: string; tokens: string[]; conversationId: string; piiTypes?: string[] } }> = [];
 const saved = { ...config.dlp };
 
 before(async () => {
@@ -58,18 +58,18 @@ describe('outbound DLP, direct path', () => {
     seen.length = 0;
     const out = await applyDlpToBody(
       { subject: `Re: ⟦${MINE}⟧`, html: `<p>${span(MINE)} / ${span(OTHER)}</p>`, to: ['a@b.c'] },
-      { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9' },
+      { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', piiTypes: ['PHONE'] },
     );
     assert.deepEqual(out.body, { subject: 'Re: <98765>', html: '<p>&lt;98765&gt; / [PHONE]</p>', to: ['a@b.c'] });
     assert.deepEqual({ restored: out.restored, placeholders: out.placeholders, degraded: out.degraded }, { restored: 2, placeholders: 1, degraded: false });
     assert.equal(seen.length, 1, 'one lookup for the whole body');
-    assert.deepEqual(seen[0], { url: '/v1/detokenize', body: { workspaceId: 'ws_1', tokens: [MINE, OTHER], conversationId: 'conv_9' } });
+    assert.deepEqual(seen[0], { url: '/v1/detokenize', body: { workspaceId: 'ws_1', tokens: [MINE, OTHER], conversationId: 'conv_9', piiTypes: ['PHONE'] } });
   });
 
   it('restore mode with the DLP service down: placeholders, degraded, and no error', async () => {
     status = 500;
     try {
-      const out = await applyDlpForEgress(`⟦${MINE}⟧`, { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9' });
+      const out = await applyDlpForEgress(`⟦${MINE}⟧`, { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', piiTypes: ['PHONE'] });
       assert.deepEqual(out, { text: '[PHONE]', restored: 0, placeholders: 1, degraded: true });
     } finally {
       status = 200;
@@ -79,8 +79,17 @@ describe('outbound DLP, direct path', () => {
   it('text without a token is returned as it is', async () => {
     seen.length = 0;
     const body = { a: 'plain', n: 3 };
-    const out = await applyDlpToBody(body, { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9' });
+    const out = await applyDlpToBody(body, { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', piiTypes: ['PHONE'] });
     assert.equal(out.body, body);
+    assert.equal(seen.length, 0);
+  });
+  it('a restore that names no PII types asks for nothing: every token goes out as a placeholder', async () => {
+    seen.length = 0;
+    for (const piiTypes of [undefined, []]) {
+      const out = await applyDlpForEgress(`⟦${MINE}⟧`, { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', ...(piiTypes && { piiTypes }) });
+      assert.equal(out.text, '[PHONE]');
+      assert.equal(out.restored, 0);
+    }
     assert.equal(seen.length, 0);
   });
 });

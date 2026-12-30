@@ -1,3 +1,4 @@
+import { updateEndsReveal } from '@/services/dlp/revealRules';
 import { isCiphertextValue, readFormEntityValue, type Schema } from '@xyne/shared';
 import type { TableName } from '../acl/core/types';
 import {
@@ -315,10 +316,9 @@ export async function collectSideEffectJobs(
   });
 }
 
-/** A users update that marks the user as left, inactive or a guest. */
+/** A users update that marks the user as left, inactive, or of a role that never reveals (guest, community member). */
 export function isUserRemoval(args: unknown): boolean {
-  const a = (args ?? {}) as { leftAt?: unknown; status?: unknown; role?: unknown };
-  return (a.leftAt !== undefined && a.leftAt !== null) || a.status === 'INACTIVE' || a.role === 'GUEST';
+  return updateEndsReveal((args ?? {}) as { leftAt?: unknown; status?: unknown; role?: unknown });
 }
 
 function extractEntityId(table: TableName, args: any): string | null {

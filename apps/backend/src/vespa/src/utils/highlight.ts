@@ -102,7 +102,8 @@ export const highlightMentionNames = (text: string, names: string[]): string => 
 // A hidden PII value's stand-in (DLP token), in its HTML form and its plain-text form, and the
 // marker of a removed card number. A match mark inside one (`dlp1.<hi>PHONE</hi>.…`) would break
 // the token and show its raw string to the user, so these runs are never highlighted.
-const DLP_MARKER = /(<span\b[^<>]*\bdata-dlp-(?:token|redacted)\b[^<>]*>[^<]*<\/span>|\u27E6dlp1[^\u27E7]*\u27E7)/g;
+// Every run is bounded, as in dlpTokens.ts, so a long tag or an unclosed bracket cannot stall the match.
+const DLP_MARKER = /(<span\b[^<>]{0,2048}?\bdata-dlp-(?:token|redacted)\b[^<>]{0,2048}>[^<]{0,512}<\/span>|\u27E6dlp1[^\u27E7]{0,256}\u27E7)/g;
 const outsideDlpMarkers = (text: string, fn: (segment: string) => string): string =>
   text.includes('dlp1') ? text.split(DLP_MARKER).map((s, i) => (i % 2 === 1 ? s : fn(s))).join('') : fn(text);
 

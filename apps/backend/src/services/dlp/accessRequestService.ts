@@ -5,7 +5,7 @@
 // No request, notification or log line here holds a value or a full token string: only the token's
 // id (its signature part), as the reveal log does.
 import { NotificationType } from '@xyne/shared';
-import { parseDlpToken } from '@xyne/transform/utils/dlpTokens';
+import { DLP_PII_TYPES, parseDlpToken } from '@xyne/transform/utils/dlpTokens';
 import { db } from '@/database/client';
 import { buildTicketActionUrl, notificationService } from '@/services/notificationService';
 import { filterGlobalUsers } from '@/services/notificationFilterService';
@@ -15,7 +15,7 @@ import { authorizeTokens, createGrant, DlpGrantError, entityContextOf, grantById
 import { textHoldsPii } from './orchestrator';
 import { decodeCursor, encodeCursor } from './revealAuditService';
 import type { TokenDecision } from './revealRules';
-import type { DlpEntityType, EntityRef } from './types';
+import { revokedNow, type DlpEntityType, type EntityRef } from './types';
 
 const TAG = '[DLP-ACCESS-REQUEST]';
 /** New requests one user may make in an hour. */
@@ -81,7 +81,8 @@ const isUniqueViolation = (error: unknown): boolean => (error as { code?: unknow
  */
 export async function requestAccess(caller: Caller, ref: EntityRef, token: string, reason: string | undefined, preview = false): Promise<AccessRequestAnswer> {
   const parsed = parseDlpToken(token);
-  if (!parsed) {
+  // Only a real PII type: a token-shaped string with another type (`ALL`) is not asked for.
+  if (!parsed || !(DLP_PII_TYPES as readonly string[]).includes(parsed.type)) {
     return { outcome: 'not_possible' };
   }
   const [decision] = await authorizeTokens(caller, ref, [token]);
@@ -235,19 +236,17 @@ async function loadRequest(workspaceId: string, id: string): Promise<RequestRow>
 }
 
 /**
- * Approves a pending request: a grant for the requester with the scope and PII type the admin
- * chose (source REQUEST), or the identical active grant when one exists. createGrant runs its own
+ * Approves a pending request: a grant for the requester with the scope, PII type and optional end
+ * date the admin chose (source REQUEST), or the identical active grant when one exists. A DLP
+ * admin may approve their own request. createGrant runs its own
  * checks now, so a requester who has since left or been deactivated is refused and the request
  * stays pending.
  */
-export async function approveAccessRequest(admin: Caller, id: string, choice: { scopeType: GrantScopeType; scopeId: string; piiType: string }) {
+export async function approveAccessRequest(admin: Caller, id: string, choice: { scopeType: GrantScopeType; scopeId: string; piiType: string; expiresAt?: Date }) {
   const { workspaceId } = admin;
   const request = await loadRequest(workspaceId, id);
   if (request.status !== 'PENDING') {
     throw alreadyDecided();
-  }
-  if (request.requesterId === admin.id) {
-    throw new DlpGrantError(403, 'OWN_REQUEST', 'You cannot approve your own request');
   }
   // The grant must open the value that was asked for: a narrower scope or another PII type would
   // mark the request approved while the requester is still refused.
@@ -277,7 +276,7 @@ export async function approveAccessRequest(admin: Caller, id: string, choice: { 
   if (count === 0) {
     if (createdHere) {
       // The other decision stands; the grant made a moment ago for this one is taken back.
-      await db.piiRevealGrant.updateMany({ where: { id: grantId, workspaceId, revokedAt: null }, data: { revokedAt: new Date(), revokedBy: 'system', revokeReason: 'REQUEST_ALREADY_DECIDED' } });
+      await db.piiRevealGrant.updateMany({ where: { id: grantId, workspaceId, revokedAt: null }, data: revokedNow('system', 'REQUEST_ALREADY_DECIDED') });
     }
     throw alreadyDecided();
   }

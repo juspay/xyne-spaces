@@ -3,8 +3,9 @@
 // A token string never leaves. Every outbound text goes out in one of two modes:
 //   placeholder (default)  each token becomes `[TYPE]`
 //   restore                a reply to the customer of a conversation: a token created in a row
-//                          of that conversation, of a type the sender may see, becomes its real
-//                          value; any other a placeholder
+//                          of that conversation, of a type the acting user may see, becomes its
+//                          real value; any other a placeholder. Every restore names an acting
+//                          user and its PII types: there is no "no user" and no "all types".
 //
 // Sends through the egress gateway are handled inside the encryption service (`seal-event` and
 // the mail compose templates, which call the transformer). This file is the same logic for the
@@ -30,8 +31,8 @@ export interface DlpRestore {
   mode: 'restore';
   /** The conversation being replied to: only tokens created in its own rows are restored. */
   conversationId: string;
-  /** The PII types the sending user may see there; absent = every type (an automatic reply). */
-  piiTypes?: string[];
+  /** The PII types the acting user may see there, always written out. */
+  piiTypes: string[];
 }
 
 export interface DlpEgressCounts {
@@ -51,7 +52,7 @@ export interface DlpEgressOptions {
 /** The options of one outgoing text: restore when the sender passed one and there is a workspace, else placeholders. */
 export const dlpEgressOptions = (workspaceId: string | null | undefined, restore: DlpRestore | undefined): DlpEgressOptions =>
   restore && workspaceId
-    ? { workspaceId, mode: 'restore', conversationId: restore.conversationId, ...(restore.piiTypes && { piiTypes: restore.piiTypes }) }
+    ? { workspaceId, mode: 'restore', conversationId: restore.conversationId, piiTypes: restore.piiTypes }
     : { workspaceId: workspaceId ?? '', mode: 'placeholder' };
 
 const DETOKENIZE_TIMEOUT_MS = 3000;
@@ -59,14 +60,14 @@ const DETOKENIZE_TIMEOUT_MS = 3000;
 /** The lookup for restore mode, with the backend's key; undefined when there is nothing to ask. */
 function detokenizer(opts: DlpEgressOptions): DlpDetokenize | undefined {
   const { workspaceId, conversationId, piiTypes } = opts;
-  if (opts.mode !== 'restore' || !conversationId || !dlpConfigured()) {
+  if (opts.mode !== 'restore' || !conversationId || !piiTypes || piiTypes.length === 0 || !dlpConfigured()) {
     return undefined;
   }
   return async tokens => {
     const started = Date.now();
     let status = 'ok';
     try {
-      const { results } = await dlpClient.detokenize({ workspaceId, tokens, conversationId, ...(piiTypes && { piiTypes }) }, DETOKENIZE_TIMEOUT_MS);
+      const { results } = await dlpClient.detokenize({ workspaceId, tokens, conversationId, piiTypes }, DETOKENIZE_TIMEOUT_MS);
       return new Map(results.flatMap(result => ('value' in result ? [[result.token, result.value] as const] : [])));
     } catch (error) {
       status = 'error';
@@ -107,8 +108,11 @@ export async function applyDlpToBody<T>(body: T, opts: DlpEgressOptions, destina
 
 export interface DlpEgressSubject {
   workspaceId: string;
-  /** The sending user, or null for an automatic send. */
-  actorUserId: string | null;
+  /**
+   * The user the send is made for. A person who replies; for an automatic send the user it acts
+   * for (an automation's creator, a call's organiser, the desk owner, the bot or app itself).
+   */
+  actorUserId: string;
   entityType: string;
   entityId: string;
   destination: string;

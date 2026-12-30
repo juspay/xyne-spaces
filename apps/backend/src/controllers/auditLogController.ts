@@ -5,6 +5,7 @@ import { AccessType, AuditEntityType, type AuditLogPage } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
+import { isDlpAdmin } from '@/services/dlp/grantService';
 
 const TAG = '[AuditLogController]';
 
@@ -55,6 +56,10 @@ export class AuditLogController {
     }
 
     const { entityType, entityId } = parsed.data;
+    // DLP entries (who was given or lost access to hidden values) are for DLP admins only.
+    if (entityType === AuditEntityType.DLP && !(input.user?.id && (await isDlpAdmin(input.user.id)))) {
+      throw new ContractError(403, { success: false, error: 'Forbidden' });
+    }
     const limit = parsed.data.limit ?? DEFAULT_LIMIT;
 
     let cursor: { createdAt: number; id: string } | null = null;

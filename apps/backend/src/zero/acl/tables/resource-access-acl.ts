@@ -6,6 +6,8 @@ import { zql } from '../../queries';
 import { assertGuestWriteBlocked } from '../core/guest-access';
 import { getUserInWorkspaceOrThrow } from './users-acl';
 
+const DLP_RESOURCE_NAME = 'DLP';
+
 export class ResourceAccessACL extends BaseACL<'resource_access'> {
   // Helper to check if user is User Management admin (ADMIN on USERS resource)
   private async isUserManagementAdmin(tx: Transaction<Schema>): Promise<boolean> {
@@ -53,11 +55,26 @@ export class ResourceAccessACL extends BaseACL<'resource_access'> {
     }
   }
 
+  /**
+   * The DLP resource (the Data protection page) is held by workspace owners only, through the
+   * permission matrix. Nobody can give it, to a user or to a group, and no row of it can be changed.
+   */
+  private async assertNotDlpResource(resourceId: string | null | undefined, tx: Transaction<Schema>): Promise<void> {
+    if (!resourceId) {
+      return;
+    }
+    const resource = await tx.run(zql.resources.where('id', resourceId).one());
+    if (resource?.name === DLP_RESOURCE_NAME) {
+      throw new MutationACLError('The Data protection resource cannot be given: workspace owners hold it', 'resource_access');
+    }
+  }
+
   async canInsert(
     args: InsertValue<TableSchema<'resource_access'>>,
     tx: Transaction<Schema>,
   ): Promise<void> {
     assertGuestWriteBlocked(this.ctx, 'resource_access', 'insert', 'Resource access');
+    await this.assertNotDlpResource(args.resourceId, tx);
 
     // Only User Management admins can grant access
     const isAdmin = await this.isUserManagementAdmin(tx);
@@ -87,6 +104,9 @@ export class ResourceAccessACL extends BaseACL<'resource_access'> {
     }
 
     await this.assertGrantInWorkspace(args.id, tx);
+    const current = await tx.run(zql.resource_access.where('id', args.id).one());
+    await this.assertNotDlpResource(current?.resourceId, tx);
+    await this.assertNotDlpResource(args.resourceId, tx);
   }
 
   async canDelete(

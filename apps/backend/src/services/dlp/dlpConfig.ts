@@ -3,9 +3,7 @@ import { CacConfigService } from '@/services/cacConfigService';
 import { config } from '@/config/env';
 import { DLP_PII_TYPES } from '@xyne/shared';
 import {
-  DLP_DEFAULT_REVEAL_ROLES,
   DLP_EGRESS_RESTORE_KINDS,
-  type DlpDefaultRevealRole,
   type DlpEgressRestoreKind,
   type DlpMode,
 } from './types';
@@ -15,7 +13,6 @@ export const DLP_CAC_KEYS = {
   types: 'dlp.types',
   defaultCountry: 'dlp.defaultCountry',
   redactCards: 'dlp.redactCards',
-  defaultReveal: 'dlp.defaultReveal',
   egressRestore: 'dlp.egressRestore',
   allowEmailDomains: 'dlp.allowEmailDomains',
 } as const;
@@ -25,7 +22,6 @@ export interface DlpWorkspaceConfig {
   types: string[];
   defaultCountry: string;
   redactCards: boolean;
-  defaultReveal: DlpDefaultRevealRole[];
   egressRestore: DlpEgressRestoreKind[];
   allowEmailDomains: string[];
 }
@@ -63,7 +59,7 @@ export async function dlpModeOf(workspaceId: string): Promise<DlpMode> {
 
 export async function dlpConfigOf(workspaceId: string): Promise<DlpWorkspaceConfig> {
   const ctx = { workspaceId };
-  const [mode, types, country, redactCards, defaultReveal, egressRestore, domains] = await Promise.all(
+  const [mode, types, country, redactCards, egressRestore, domains] = await Promise.all(
     Object.values(DLP_CAC_KEYS).map(key => CacConfigService.fetch(key, ctx)),
   );
   return {
@@ -71,7 +67,6 @@ export async function dlpConfigOf(workspaceId: string): Promise<DlpWorkspaceConf
     types: subset(types, DLP_PII_TYPES),
     defaultCountry: typeof country === 'string' && /^[A-Z]{2}$/.test(country) ? country : 'IN',
     redactCards: redactCards !== false,
-    defaultReveal: subset(defaultReveal, DLP_DEFAULT_REVEAL_ROLES),
     egressRestore: subset(egressRestore, DLP_EGRESS_RESTORE_KINDS),
     allowEmailDomains: Array.isArray(domains) ? domains.filter((d): d is string => typeof d === 'string') : [],
   };

@@ -230,11 +230,6 @@ export function containsDlpToken(text: string | null | undefined): boolean {
   return typeof text === 'string' && text.includes('dlp1.') && scan(text).some(o => o.kind === 'token');
 }
 
-/** True when `text` holds a token or a card marker: the cheap check before any outbound rewrite. */
-export function containsDlpMarker(text: string | null | undefined): boolean {
-  return typeof text === 'string' && scan(text).length > 0;
-}
-
 const escapeHtml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
@@ -246,18 +241,75 @@ export interface DlpRewriteResult {
   placeholders: number;
 }
 
-/** Restore mode with counts. A token with a value becomes the value; anything else its placeholder. */
-export function rewriteDlpTokens(text: string, values?: ReadonlyMap<string, string>): DlpRewriteResult {
+/** Where a rewritten text lands: decides how a restored value is escaped. */
+export type DlpDestination = 'html' | 'text';
+
+// Any tag-like thing: the text is HTML, and a value put into it must be escaped.
+const LOOKS_LIKE_HTML = /<\/?[a-zA-Z][^<>]{0,2048}>/;
+
+// What the structured pass leaves behind. A token body in a shape the scan does not read: inside
+// JSON-escaped or HTML-escaped markup, or bare with no brackets. Bounded like TOKEN_BODY.
+const LEFTOVER_TOKEN_GLOBAL = new RegExp(`${DLP_TEXT_OPEN}?${TOKEN_BODY}${DLP_TEXT_CLOSE}?`, 'g');
+const LEFTOVER_REDACTED_GLOBAL = /⟦?dlp1-redacted\.CARD\.([0-9]{4})⟧?/g;
+// A token cut short at the end of the text (a preview, a title limit), with the ellipsis a cut
+// may have added: `⟦dlp1.PHONE.message.ab…`. Nothing after it but that ellipsis and blanks.
+const CUT_TOKEN_AT_END = /⟦?dlp1(?:[.-][A-Za-z0-9_.-]{0,200})?(?=(?:…|\.{3})?\s*$)/;
+/** What a cut token becomes: its type is not always there to name. */
+export const DLP_CUT_PLACEHOLDER = '[hidden]';
+
+/**
+ * The last pass over a piece of text the structured pass did not touch: no token body and no cut
+ * token may be left in it. Returns the text and how many it replaced.
+ */
+function sweepLeftovers(text: string, isEnd: boolean): { text: string; replaced: number } {
+  if (!text.includes('dlp1')) {
+    return { text, replaced: 0 };
+  }
+  let replaced = 0;
+  let out = text.replace(new RegExp(LEFTOVER_TOKEN_GLOBAL.source, 'g'), (_whole, type: string) => {
+    replaced += 1;
+    return dlpPlaceholder(type);
+  });
+  out = out.replace(new RegExp(LEFTOVER_REDACTED_GLOBAL.source, 'g'), (_whole, last4: string) => {
+    replaced += 1;
+    return dlpCardPlaceholder(last4);
+  });
+  if (isEnd) {
+    out = out.replace(CUT_TOKEN_AT_END, () => {
+      replaced += 1;
+      return DLP_CUT_PLACEHOLDER;
+    });
+  }
+  return { text: out, replaced };
+}
+
+/**
+ * Restore mode with counts. A token with a value becomes the value; anything else its placeholder.
+ * After the tokens the scan reads (span form, text form), a last pass replaces any token body
+ * still in the text and a token cut short at its end, so no shape of a token is left.
+ *
+ * `destination` says where the text lands, and a restored value is escaped for it: HTML-escaped
+ * in `html`, as it is in `text`. Without it the text decides: anything with a tag in it is HTML.
+ * The form of the token (span or brackets) does not decide: a bracket token can sit in HTML.
+ */
+export function rewriteDlpTokens(text: string, values?: ReadonlyMap<string, string>, destination?: DlpDestination): DlpRewriteResult {
   const found = scan(text);
   if (found.length === 0) {
-    return { text, restored: 0, placeholders: 0 };
+    const swept = sweepLeftovers(text, true);
+    return { text: swept.text, restored: 0, placeholders: swept.replaced };
   }
+  const asHtml = (destination ?? (LOOKS_LIKE_HTML.test(text) ? 'html' : 'text')) === 'html';
   let out = '';
   let at = 0;
   let restored = 0;
   let placeholders = 0;
+  const gap = (piece: string, isEnd: boolean): void => {
+    const swept = sweepLeftovers(piece, isEnd);
+    out += swept.text;
+    placeholders += swept.replaced;
+  };
   for (const o of found) {
-    out += text.slice(at, o.start);
+    gap(text.slice(at, o.start), false);
     at = o.end;
     if (o.kind === 'redacted') {
       out += dlpCardPlaceholder(o.last4);
@@ -269,24 +321,21 @@ export function rewriteDlpTokens(text: string, values?: ReadonlyMap<string, stri
       out += dlpPlaceholder(o.parsed.type);
       placeholders += 1;
     } else {
-      out += o.form === 'html' ? escapeHtml(value) : value;
+      out += asHtml ? escapeHtml(value) : value;
       restored += 1;
     }
   }
-  return { text: out + text.slice(at), restored, placeholders };
-}
-
-/** Placeholder mode: every token becomes `[TYPE]` and every card marker `[CARD ending 1234]`. */
-export function stripDlpTokens(text: string): string {
-  return rewriteDlpTokens(text).text;
+  gap(text.slice(at), true);
+  return { text: out, restored, placeholders };
 }
 
 /**
- * Restore mode: a token with a value becomes the value (HTML-escaped when it replaces a span);
- * any other token becomes its placeholder.
+ * Placeholder mode: every token becomes `[TYPE]` and every card marker `[CARD ending 1234]`,
+ * whatever shape it is in. A caller that also shortens the text strips first and cuts after:
+ * a cut can split a token, and only its tail is then caught.
  */
-export function replaceDlpTokens(text: string, values: ReadonlyMap<string, string>): string {
-  return rewriteDlpTokens(text, values).text;
+export function stripDlpTokens(text: string): string {
+  return rewriteDlpTokens(text).text;
 }
 
 // ── outbound (DLP spec sections 11.3 and 11.5) ──────────────────────────────────────────────
@@ -309,7 +358,12 @@ export const DLP_DETOKENIZE_CHUNK = 200;
  * placeholders and `degraded` is true, so a send is never blocked. The lookup is the caller's;
  * this function does no I/O of its own.
  */
-export async function rewriteDlpForEgress(texts: readonly string[], mode: DlpEgressMode, detokenize?: DlpDetokenize): Promise<DlpEgressResult> {
+export async function rewriteDlpForEgress(
+  texts: readonly string[],
+  mode: DlpEgressMode,
+  detokenize?: DlpDetokenize,
+  destination?: DlpDestination,
+): Promise<DlpEgressResult> {
   const tokens = mode === 'restore' ? [...new Set(texts.flatMap(text => findDlpTokens(text).map(found => found.token)))] : [];
   const values = new Map<string, string>();
   let degraded = false;
@@ -329,7 +383,7 @@ export async function rewriteDlpForEgress(texts: readonly string[], mode: DlpEgr
       }
     }
   }
-  return { results: texts.map(text => rewriteDlpTokens(text, values)), degraded };
+  return { results: texts.map(text => rewriteDlpTokens(text, values, destination)), degraded };
 }
 
 /** Every string inside a JSON-like value (objects and arrays, any depth), in a fixed order. */

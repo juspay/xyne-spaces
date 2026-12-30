@@ -24,7 +24,7 @@ import {
   unshareConversation,
 } from '@/services/dlp/grantService';
 import { DlpTransitError, revealTokens } from '@/services/dlp/orchestrator';
-import { listRevealAudit, markRevealRejected, recordRateLimited, recordRevealAttempts } from '@/services/dlp/revealAuditService';
+import { listRevealAudit, recordRateLimited, recordRevealAttempts, recordRevealRejected } from '@/services/dlp/revealAuditService';
 import { DLP_ENTITY_TYPES, type DlpEntityType, type EntityRef } from '@/services/dlp/types';
 import { logger } from '@/utils/logger';
 
@@ -46,18 +46,34 @@ const refuse = (error: unknown): never => {
   throw error;
 };
 
-/** A limited reveal request: one DENIED / rate_limited audit row per token it asked for. */
+/** The reveal limiter's window (RATE_LIMITS.dlpReveal). */
+const RATE_LIMITED_ROW_EVERY_MS = 60_000;
+const lastRateLimitedRow = new Map<string, number>();
+
+/**
+ * A limited reveal request: one DENIED / rate_limited audit row per user per limiter window (in
+ * this process), however many requests are refused in it. The body was not validated, so only its
+ * entity type is trusted after a check, the id is cut to a fixed length, and tokens are counted.
+ */
 onRateLimitBlocked('dlpReveal', async (req: Request) => {
   const body = (req.body ?? {}) as { entityType?: unknown; entityId?: unknown; tokens?: unknown };
   const user = req.user;
   if (!user?.id || !user.workspaceId || typeof body.entityId !== 'string' || !DLP_ENTITY_TYPES.includes(body.entityType as DlpEntityType)) {
     return;
   }
-  const tokens = Array.isArray(body.tokens) ? body.tokens.filter((t): t is string => typeof t === 'string').slice(0, 20) : [];
+  const now = Date.now();
+  const last = lastRateLimitedRow.get(user.id);
+  if (last !== undefined && now - last < RATE_LIMITED_ROW_EVERY_MS) {
+    return;
+  }
+  if (lastRateLimitedRow.size > 5000) {
+    lastRateLimitedRow.clear();
+  }
+  lastRateLimitedRow.set(user.id, now);
   await recordRateLimited(
     { entityType: body.entityType as DlpEntityType, entityId: body.entityId, workspaceId: user.workspaceId },
     { userId: user.id, ip: req.ip, userAgent: req.get('user-agent') },
-    tokens,
+    Array.isArray(body.tokens) ? Math.min(body.tokens.length, 1000) : 0,
   );
 });
 
@@ -71,7 +87,8 @@ export const dlpRevealTokens = controller(api.dlp.revealTokens, { workspaceScope
 
   // Decide, then record every attempt before any value is fetched.
   const decisions = await authorizeTokens(caller, ref, tokens);
-  const auditIds = await recordRevealAttempts(ref, { userId: caller.id, ip: input.ip, userAgent: input.userAgent }, decisions);
+  const actor = { userId: caller.id, ip: input.ip, userAgent: input.userAgent };
+  const auditIds = await recordRevealAttempts(ref, actor, decisions);
   const allowed = decisions.filter(decision => decision.allowed).map(decision => decision.token);
 
   const values = new Map<string, Awaited<ReturnType<typeof revealTokens>>[number]>();
@@ -98,7 +115,7 @@ export const dlpRevealTokens = controller(api.dlp.revealTokens, { workspaceScope
     }
     if (decision.allowed) {
       // The DLP service refused it: not genuine, or not in this entity's text.
-      await markRevealRejected(caller.workspaceId, auditIds[index], value && 'error' in value ? value.error : 'not_present');
+      await recordRevealRejected(ref, actor, decision, value && 'error' in value ? value.error : 'not_present', auditIds[index]);
     }
     results.push({ token: decision.token, error: 'not_authorized' as const });
   }
@@ -113,7 +130,8 @@ export const dlpListGrants = controller(api.dlp.listGrants, { workspaceScoped: t
 
 export const dlpCreateGrant = controller(api.dlp.createGrant, { workspaceScoped: true, checks: dlpAdmin }, async (input, reply) => {
   const caller = callerOf(input.user);
-  const grant = await createGrant(caller, input.body).catch(refuse);
+  const { expiresAt, ...body } = input.body;
+  const grant = await createGrant(caller, { ...body, ...(expiresAt && { expiresAt: new Date(expiresAt) }) }).catch(refuse);
   reply.status(201);
   return { grant };
 });
@@ -193,7 +211,12 @@ export const dlpListAccessRequests = controller(api.dlp.listAccessRequests, { wo
 });
 
 export const dlpApproveAccessRequest = controller(api.dlp.approveAccessRequest, { workspaceScoped: true, checks: dlpAdmin }, async input =>
-  approveAccessRequest(callerOf(input.user), input.params.id, input.body).catch(refuse),
+  approveAccessRequest(callerOf(input.user), input.params.id, {
+    scopeType: input.body.scopeType,
+    scopeId: input.body.scopeId,
+    piiType: input.body.piiType,
+    ...(input.body.expiresAt && { expiresAt: new Date(input.body.expiresAt) }),
+  }).catch(refuse),
 );
 
 export const dlpDenyAccessRequest = controller(api.dlp.denyAccessRequest, { workspaceScoped: true, checks: dlpAdmin }, async input =>

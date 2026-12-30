@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from './base-acl'
+import { PiiRevealAuditACL } from './tables/pii-reveal-audit-acl'
 import {
   ActivitiesACL,
   AppsACL,
@@ -422,7 +423,8 @@ export class ACLFactory {
     case 'piiRevealGrant':
       return new BaseQueryACL(ctx, prisma)
     case 'piiRevealAudit':
-      return new BaseQueryACL(ctx, prisma)
+      // Append-only: no update, no delete.
+      return new PiiRevealAuditACL(ctx, prisma)
     case 'piiAccessRequest':
       return new BaseQueryACL(ctx, prisma)
     case 'activityAlias':

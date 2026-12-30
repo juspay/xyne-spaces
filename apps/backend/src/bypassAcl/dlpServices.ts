@@ -22,7 +22,8 @@ import {
   DLP_REGISTRY,
 } from '@/services/dlp/entityRegistry';
 import { stateHash, storedText } from '@/services/dlp/storedValue';
-import { DlpScanStatus, type DlpEntityType, type DlpFoundCounts, type EntityRef, type ValueMode } from '@/services/dlp/types';
+import { NEVER_REVEAL_ROLES } from '@/services/dlp/revealRules';
+import { ACCESS_REQUEST_EXPIRY_DAYS, DlpScanStatus, revokedNow, type DlpEntityType, type DlpFoundCounts, type EntityRef, type ValueMode } from '@/services/dlp/types';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { syncConversationSubTicketsMd, syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { asService, asSystem, rawQuery, transaction } from './base';
@@ -774,9 +775,45 @@ export function refreshDlpTicketCopies(ticketId: string, workspaceId: string, ti
 // ── reveal grants ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Sweeper safety net: revokes the active reveal grants of users who are no longer active in the
- * workspace (deactivated, or left). Catches a removal path that does not call revokeGrantsOnRemoval.
+ * Whether a user group holds an active reveal grant. Read by the user-group ACL: only a
+ * user-groups admin may change the members of such a group.
  */
+export function userGroupHoldsRevealGrant(userGroupId: string, workspaceId: string, now = new Date()): Promise<boolean> {
+  return asService(['PiiRevealGrant'], 'user-group ACL: does the group hold an active reveal grant', ACTOR, workspaceId, async () => {
+    const grant = await db.piiRevealGrant.findFirst({
+      where: { workspaceId, userGroupId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      select: { id: true },
+    });
+    return grant !== null;
+  });
+}
+
+/** Hourly: revokes the active grants whose end date has passed (reason EXPIRED). */
+export function expireDlpGrants(workspaceId: string, now = new Date()): Promise<number> {
+  return asService(['PiiRevealGrant'], 'dlp sweeper: revoke reveal grants past their end date', ACTOR, workspaceId, async () => {
+    const { count } = await db.piiRevealGrant.updateMany({
+      where: { workspaceId, revokedAt: null, expiresAt: { lte: now } },
+      data: revokedNow('system', 'EXPIRED', now),
+    });
+    return count;
+  });
+}
+
+/**
+ * Hourly: cancels the access requests left pending for ACCESS_REQUEST_EXPIRY_DAYS (note EXPIRED)
+ * and frees their `pendingKey`, so the person can ask again.
+ */
+export function expireDlpAccessRequests(workspaceId: string, now = new Date()): Promise<number> {
+  return asService(['PiiAccessRequest'], 'dlp sweeper: cancel access requests left pending too long', ACTOR, workspaceId, async () => {
+    const before = new Date(now.getTime() - ACCESS_REQUEST_EXPIRY_DAYS * 24 * 60 * 60 * 1000);
+    const { count } = await db.piiAccessRequest.updateMany({
+      where: { workspaceId, status: 'PENDING', createdAt: { lt: before } },
+      data: { status: 'CANCELLED', decidedBy: 'system', decidedAt: now, decisionNote: 'EXPIRED', pendingKey: null },
+    });
+    return count;
+  });
+}
+
 /**
  * Sweeper safety net: revokes the active grants tied to a channel (CHANNEL and CONVERSATION
  * grants) of users who can no longer open that channel: the channel is gone, or it is private or
@@ -806,12 +843,17 @@ export function revokeDlpGrantsOfRemovedChannelMembers(workspaceId: string): Pro
     }
     const { count } = await db.piiRevealGrant.updateMany({
       where: { workspaceId, revokedAt: null, id: { in: lost } },
-      data: { revokedAt: new Date(), revokedBy: 'system', revokeReason: 'REMOVED_FROM_CHANNEL' },
+      data: revokedNow('system', 'REMOVED_FROM_CHANNEL'),
     });
     return count;
   });
 }
 
+/**
+ * Sweeper safety net: revokes the active reveal grants of users who may no longer reveal at all:
+ * deactivated, left, or of a role that never reveals. Catches a removal or role-change path that
+ * does not call revokeGrantsOnRemoval.
+ */
 export function revokeDlpGrantsOfInactiveUsers(workspaceId: string): Promise<number> {
   return asService(['PiiRevealGrant', 'User'], 'dlp sweeper: revoke reveal grants of users who are no longer active', ACTOR, workspaceId, async () => {
     const grants = await db.piiRevealGrant.findMany({
@@ -823,7 +865,11 @@ export function revokeDlpGrantsOfInactiveUsers(workspaceId: string): Promise<num
     if (userIds.length === 0) {
       return 0;
     }
-    const active = await db.user.findMany({ where: { workspaceId, id: { in: userIds }, status: 'ACTIVE', leftAt: null }, select: { id: true } });
+    // The same rule as step 0 of the reveal rules (mayRevealAtAll): active, not left, and not a role that never reveals.
+    const active = await db.user.findMany({
+      where: { workspaceId, id: { in: userIds }, status: 'ACTIVE', leftAt: null, role: { notIn: [...NEVER_REVEAL_ROLES] as never[] } },
+      select: { id: true },
+    });
     const activeIds = new Set(active.map(user => user.id));
     const gone = userIds.filter(id => !activeIds.has(id));
     if (gone.length === 0) {
@@ -831,7 +877,7 @@ export function revokeDlpGrantsOfInactiveUsers(workspaceId: string): Promise<num
     }
     const { count } = await db.piiRevealGrant.updateMany({
       where: { workspaceId, revokedAt: null, userId: { in: gone } },
-      data: { revokedAt: new Date(), revokedBy: 'system', revokeReason: 'REMOVED_FROM_WORKSPACE' },
+      data: revokedNow('system', 'REMOVED_FROM_WORKSPACE'),
     });
     return count;
   });

@@ -54,55 +54,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   return { port, s2sKey, ...(brainHashKey ? { brainHashKey } : {}), dlp: { url: dlpUrl, s2sKey: dlpKey } };
 }
 
-/**
- * The templates that build a search document's text. Only these may be built with real values
- * for the index (`dlp.purpose: "index"`), whoever calls: the encryption service checks the same
- * list, and this is a second check in the service that fetches the values.
- */
-const INDEX_TEMPLATES: ReadonlySet<string> = new Set([
-  'vespaMessageText',
-  'vespaMessageLinks',
-  'vespaMessageHasLinks',
-  'vespaPlainText',
-  'vespaTextChunks',
-  'vespaTicketDescriptionClean',
-  'vespaLabeledText',
-]);
-
-type DlpEgress = { workspaceId: string; mode: DlpEgressMode; purpose?: 'index'; conversationId?: string; piiTypes?: string[] };
+type DlpEgress = { workspaceId: string; mode: DlpEgressMode; conversationId?: string; piiTypes?: string[] };
 
 /**
- * `{ workspaceId, mode, conversationId?, piiTypes?, purpose? }` of a request or a compose item,
- * or the 400's message. `purpose: "index"` (a compose item only, `allowIndex`): the value is
- * built for the search index, which must see the real words of a stored row, so a restore needs
- * no conversation. The encryption service decides who may ask for it and seals the result to the
- * search gateway; this service only builds it.
+ * `{ workspaceId, mode, conversationId?, piiTypes? }` of a request or a compose item, or the 400's
+ * message. A restore names its conversation and its PII types: a missing list is refused, never
+ * read as "every type".
  */
-function parseDlpEgress(raw: unknown, allowIndex = false): DlpEgress | string {
+function parseDlpEgress(raw: unknown): DlpEgress | string {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'dlp must be an object';
-  const { workspaceId, mode, conversationId, piiTypes, purpose } = raw as Record<string, unknown>;
+  const { workspaceId, mode, conversationId, piiTypes } = raw as Record<string, unknown>;
   if (typeof workspaceId !== 'string') return 'workspaceId must be a string';
   if (mode !== 'placeholder' && mode !== 'restore') return 'mode must be "placeholder" or "restore"';
-  if (purpose !== undefined && purpose !== 'reply' && purpose !== 'index') return 'purpose must be "reply" or "index"';
-  const forIndex = purpose === 'index';
-  if (forIndex && !allowIndex) return 'purpose "index" is accepted only on a compose item';
-  if (forIndex && mode !== 'restore') return 'purpose "index" needs mode "restore"';
-  // Placeholders need no workspace (a request with no sealed value may not name one); a restore does.
-  if (mode === 'restore' && !workspaceId) return 'restore mode needs workspaceId';
-  if (mode === 'restore' && !forIndex && (typeof conversationId !== 'string' || !conversationId)) return 'restore mode needs workspaceId and conversationId';
   if (piiTypes !== undefined && (!Array.isArray(piiTypes) || piiTypes.some((type) => typeof type !== 'string'))) return 'piiTypes must be a list of strings';
+  // Placeholders need no workspace (a request with no sealed value may not name one); a restore does.
+  if (mode === 'restore' && (!workspaceId || typeof conversationId !== 'string' || !conversationId)) return 'restore mode needs workspaceId and conversationId';
+  if (mode === 'restore' && !Array.isArray(piiTypes)) return 'restore mode needs piiTypes';
   return {
     workspaceId,
     mode,
-    ...(forIndex ? { purpose: 'index' as const } : {}),
-    ...(!forIndex && typeof conversationId === 'string' && conversationId ? { conversationId } : {}),
+    ...(typeof conversationId === 'string' && conversationId ? { conversationId } : {}),
     ...(Array.isArray(piiTypes) ? { piiTypes: piiTypes as string[] } : {}),
   };
 }
 
 /**
  * The lookup for restore mode: the values of tokens created in the rows of `conversationId`, of
- * the PII types in `piiTypes` when given (the DLP service applies both rules).
+ * the PII types in `piiTypes` (the DLP service applies both rules).
  * Undefined when the DLP service is not configured (the caller then sends placeholders and
  * reports `degraded`). Any failure throws; rewriteDlpForEgress turns that into placeholders.
  */
@@ -115,8 +93,8 @@ function detokenizer(config: TransformerConfig, dlp: DlpEgress): DlpDetokenize |
       body: JSON.stringify({
         workspaceId: dlp.workspaceId,
         tokens,
-        ...(dlp.purpose === 'index' ? { purpose: 'index' } : { conversationId: dlp.conversationId }),
-        ...(dlp.piiTypes && { piiTypes: dlp.piiTypes }),
+        conversationId: dlp.conversationId,
+        piiTypes: dlp.piiTypes ?? [],
       }),
       signal: AbortSignal.timeout(DLP_DETOKENIZE_TIMEOUT_MS),
     });
@@ -320,13 +298,9 @@ async function handle(config: TransformerConfig, parser: FileParser, req: Incomi
         if (dlp === undefined || dlp === null) {
           dlpCounts.push(null);
         } else {
-          const egress = parseDlpEgress(dlp, true);
+          const egress = parseDlpEgress(dlp);
           if (typeof egress === 'string') {
             sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: ${egress}`, index });
-            return;
-          }
-          if (egress.purpose === 'index' && !INDEX_TEMPLATES.has(template)) {
-            sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: purpose "index" is accepted only for an indexing template`, index });
             return;
           }
           const rewritten = await rewriteDlpInValue(inputs, egress.mode, detokenizer(config, egress));

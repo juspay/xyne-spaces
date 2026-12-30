@@ -5921,7 +5921,13 @@ model PiiRevealGrant {
   createdAt    DateTime  @default(now())
   revokedAt    DateTime?
   revokedBy    String? // a user id, or 'system'
-  revokeReason String? // MANUAL | REMOVED_FROM_CHANNEL | REMOVED_FROM_WORKSPACE | MENTION_REMOVED | GROUP_DELETED
+  revokeReason String? // MANUAL | REMOVED_FROM_CHANNEL | REMOVED_FROM_WORKSPACE | MENTION_REMOVED | GROUP_DELETED | EXPIRED
+  // Optional end date. A grant past it gives nothing from that moment; the hourly sweep then
+  // marks it revoked (EXPIRED). Null = until revoked.
+  expiresAt    DateTime?
+  // workspace:subject:scopeType:scopeId:piiType while the grant is active, null once revoked.
+  // Unique, so two identical grants cannot both be active.
+  activeKey    String?   @unique
 
   @@index([workspaceId, userId, revokedAt])
   @@index([workspaceId, userGroupId, revokedAt])
@@ -5967,18 +5973,18 @@ model PiiAccessRequest {
 model PiiRevealAudit {
   id              String   @id @default(uuid())
   workspaceId     String
-  actorUserId     String // the revealing user; for EGRESS the user who sent the reply, or 'system'
+  actorUserId     String // the revealing user; for EGRESS the user the send was made for
   entityType      String
   entityId        String
   tokenId         String // mac part only; '' when the token did not parse, and for EGRESS rows
   piiType         String?
-  originScopeType String? // CHANNEL | WORKSPACE
+  originScopeType String? // the entity type of the token's origin row (message, ticket, …)
   originScopeId   String?
   decision        String // ALLOWED | DENIED
   basis           String? // GRANT | SENDER | CONVERSATION_CREATOR | DM_PARTICIPANT | CHANNEL_ADMIN | TICKET_CREATOR | ASSIGNEE | ASSIGNED_GROUP | EGRESS
   grantId         String?
-  denyReason      String? // not_eligible | no_entity_access | malformed_token | scope_not_in_workspace | no_grant | unknown_token | not_present | rate_limited
-  detail          Json? // EGRESS rows: { destination, restored, placeholders, degraded }
+  denyReason      String? // not_eligible | no_entity_access | malformed_token | origin_not_found | no_origin_access | no_grant | unknown_token | not_present | rate_limited
+  detail          Json? // EGRESS rows: { destination, outcome, restored, placeholders, degraded }; rate_limited: { tokens }; a refusal by the DLP service: { attempt }
   ip              String?
   userAgent       String?
   createdAt       DateTime @default(now())

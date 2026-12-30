@@ -18,7 +18,7 @@
 // deleted can no longer be revealed.
 // From the file, not the @xyne/shared barrel: this module stays light to load and to test.
 import { parseDlpToken } from '@xyne/transform/utils/dlpTokens';
-import type { DlpDefaultRevealRole, DlpEntityType } from './types';
+import { DLP_DEFAULT_REVEAL_ROLES, type DlpDefaultRevealRole, type DlpEntityType } from './types';
 
 export type RevealBasis = DlpDefaultRevealRole | 'GRANT';
 export type RevealDenyReason =
@@ -94,6 +94,8 @@ export interface RevealGrant {
   scopeType: string;
   scopeId: string;
   piiType: string;
+  /** When the grant stops counting; null = until it is revoked. */
+  expiresAt?: Date | null;
 }
 
 export interface RevealFacts {
@@ -104,8 +106,6 @@ export interface RevealFacts {
   origins: ReadonlyMap<string, RevealEntity>;
   /** The user's active grants, their own and their groups'. */
   grants: readonly RevealGrant[];
-  /** The default roles that are on for the workspace (`dlp.defaultReveal`). */
-  enabledRoles: readonly DlpDefaultRevealRole[];
 }
 
 interface DecisionBase {
@@ -123,13 +123,31 @@ export type TokenDecision =
 export const originKey = (type: string, id: string): string => `${type}:${id}`;
 
 const DM_SCOPES = new Set(['DM', 'GROUP_DM']);
-const NEVER_ROLES = new Set(['GUEST', 'COMMUNITY_MEMBER']);
+/** Workspace roles that never reveal. Read by step 0, by the revocation on a role change and by the sweeper. */
+export const NEVER_REVEAL_ROLES: readonly string[] = ['GUEST', 'COMMUNITY_MEMBER'];
+const NEVER_ROLES = new Set(NEVER_REVEAL_ROLES);
 const NEVER_USER_TYPES = new Set(['BOT', 'APP', 'AGENT']);
 const CONVERSATION_ENTITIES = new Set<DlpEntityType>(['message', 'email', 'email_subject']);
+
+/**
+ * The role and status part of step 0, on a partial update of a user row: whether the update
+ * takes away the right to reveal, so the user's grants must be revoked.
+ */
+export function updateEndsReveal(update: { leftAt?: unknown; status?: unknown; role?: unknown }): boolean {
+  return (update.leftAt !== undefined && update.leftAt !== null) || update.status === 'INACTIVE' || (typeof update.role === 'string' && NEVER_ROLES.has(update.role));
+}
 
 /** Step 0: guests, community members, bots, apps, agents and inactive users never reveal. */
 export function mayRevealAtAll(user: RevealUser): boolean {
   return user.status === 'ACTIVE' && user.leftAt === null && !NEVER_ROLES.has(user.role) && !NEVER_USER_TYPES.has(user.userType);
+}
+
+/**
+ * Whether a bot, app or agent user may have real values put into what it sends to the customer of
+ * a conversation in `channel`: it is active and a participant of that channel.
+ */
+export function automaticSenderMayRestore(user: RevealUser, channel: RevealChannel | null): boolean {
+  return user.status === 'ACTIVE' && user.leftAt === null && channel !== null && channel.workspaceId === user.workspaceId && channel.userRole !== null;
 }
 
 /** The existing channel rule: the channel is public (and not a DM) or the user participates in it. */
@@ -157,10 +175,11 @@ export function canOpenEntity(user: RevealUser, entity: RevealEntity | null): bo
 }
 
 /**
- * Step 5a: the first default role the user has on the token's origin row, in the table's order.
+ * Step 5a: the first default role (DLP_DEFAULT_REVEAL_ROLES) the user has on the token's origin
+ * row, in the table's order.
  */
-export function defaultRoleFor(user: RevealUser, origin: RevealEntity, enabled: readonly DlpDefaultRevealRole[]): DlpDefaultRevealRole | null {
-  const on = (role: DlpDefaultRevealRole): boolean => enabled.includes(role);
+export function defaultRoleFor(user: Pick<RevealUser, 'id' | 'groupIds'>, origin: RevealEntity): DlpDefaultRevealRole | null {
+  const on = (role: DlpDefaultRevealRole): boolean => DLP_DEFAULT_REVEAL_ROLES.includes(role);
   const { channel, ticket } = origin;
   // A board-only ticket has no channel: the channel roles do not apply, the ticket roles do.
   const isDm = channel !== null && DM_SCOPES.has(channel.scopeType);
@@ -173,10 +192,6 @@ export function defaultRoleFor(user: RevealUser, origin: RevealEntity, enabled: 
   }
   if (on('DM_PARTICIPANT') && isDm && channel?.userRole != null) {
     return 'DM_PARTICIPANT';
-  }
-  // A DM's creator is stored as ADMIN; the admin role is skipped for DMs.
-  if (on('CHANNEL_ADMIN') && !isDm && channel?.userRole === 'ADMIN') {
-    return 'CHANNEL_ADMIN';
   }
   if (ticket) {
     if (on('TICKET_CREATOR') && ticket.createdBy === user.id) {
@@ -192,8 +207,14 @@ export function defaultRoleFor(user: RevealUser, origin: RevealEntity, enabled: 
   return null;
 }
 
-/** Step 5b: whether a grant's scope covers a token of `piiType` whose origin row is `origin`. */
-export function grantCovers(grant: RevealGrant, user: RevealUser, origin: RevealEntity, piiType: string): boolean {
+/**
+ * Step 5b: whether a grant's scope covers a token of `piiType` whose origin row is `origin`. A
+ * grant past its `expiresAt` covers nothing, whether or not the sweeper has revoked it yet.
+ */
+export function grantCovers(grant: RevealGrant, user: RevealUser, origin: RevealEntity, piiType: string, now: Date = new Date()): boolean {
+  if (grant.expiresAt && grant.expiresAt.getTime() <= now.getTime()) {
+    return false;
+  }
   const forUser = grant.subjectType === 'USER' ? grant.userId === user.id : grant.userGroupId !== null && user.groupIds.includes(grant.userGroupId);
   if (!forUser || (grant.piiType !== 'ALL' && grant.piiType !== piiType)) {
     return false;
@@ -249,7 +270,7 @@ export function decideTokens(facts: RevealFacts, tokens: readonly string[]): Tok
       return deny('no_origin_access');
     }
     // A user who qualifies by a default role and by a grant: the default role is the basis.
-    const role = defaultRoleFor(user, origin, facts.enabledRoles);
+    const role = defaultRoleFor(user, origin);
     if (role) {
       return { ...base, allowed: true, basis: role };
     }
@@ -267,12 +288,11 @@ export function revealableTypesIn(
   user: RevealUser,
   conversation: RevealEntity | null,
   grants: readonly RevealGrant[],
-  enabledRoles: readonly DlpDefaultRevealRole[],
 ): 'ALL' | string[] {
   if (!conversation || !mayRevealAtAll(user) || !canOpenEntity(user, conversation)) {
     return [];
   }
-  if (defaultRoleFor(user, { ...conversation, senderId: null }, enabledRoles)) {
+  if (defaultRoleFor(user, { ...conversation, senderId: null })) {
     return 'ALL';
   }
   const types = grants.filter(g => grantCovers(g, user, conversation, g.piiType)).map(g => g.piiType);

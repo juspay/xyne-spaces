@@ -3,11 +3,12 @@
 // transaction for a REST removal, and by a side effect right after the commit for a Zero
 // mutation. No event ever creates a grant, and adding the user back does not restore one.
 import type { DbTx } from '@/database/db';
-import { revokeDlpGrantsOfInactiveUsers, revokeDlpGrantsOfRemovedChannelMembers } from '@/bypassAcl/dlpServices';
+import { expireDlpAccessRequests, expireDlpGrants, revokeDlpGrantsOfInactiveUsers, revokeDlpGrantsOfRemovedChannelMembers } from '@/bypassAcl/dlpServices';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { dlpConfigured } from './dlpConfig';
 import { dlpMetrics } from './dlpMetrics';
+import { revokedNow } from './types';
 
 export type RemovalEvent =
   | { kind: 'CHANNEL'; workspaceId: string; userId: string; channelId: string }
@@ -17,7 +18,7 @@ export type RemovalEvent =
   /** A whole thread is deleted with its participants: every share made in it goes. */
   | { kind: 'CONVERSATION_DELETED'; conversationId: string };
 
-export type RevokeReason = 'MANUAL' | 'REMOVED_FROM_CHANNEL' | 'REMOVED_FROM_WORKSPACE' | 'MENTION_REMOVED' | 'GROUP_DELETED';
+export type RevokeReason = 'MANUAL' | 'REMOVED_FROM_CHANNEL' | 'REMOVED_FROM_WORKSPACE' | 'MENTION_REMOVED' | 'GROUP_DELETED' | 'EXPIRED';
 
 /** Which active grants an event revokes, and the reason recorded on them. */
 export function revocationOf(event: RemovalEvent): { reason: RevokeReason; where: Record<string, string> } {
@@ -48,7 +49,7 @@ export async function revokeGrantsOnRemoval(tx: Pick<DbTx, 'piiRevealGrant'>, ev
   const { reason, where } = revocationOf(event);
   const { count } = await tx.piiRevealGrant.updateMany({
     where: { ...('workspaceId' in event && { workspaceId: event.workspaceId }), revokedAt: null, ...where },
-    data: { revokedAt: new Date(), revokedBy: 'system', revokeReason: reason },
+    data: revokedNow('system', reason),
   });
   if (count > 0) {
     dlpMetrics.grantsRevoked(reason, count);
@@ -57,10 +58,17 @@ export async function revokeGrantsOnRemoval(tx: Pick<DbTx, 'piiRevealGrant'>, ev
 }
 
 /**
- * The hourly safety net: revokes active grants whose user is no longer active in the workspace,
- * and channel-tied grants whose user can no longer open the channel.
+ * The hourly pass. It revokes grants past their end date (reason EXPIRED; the reveal rule has
+ * ignored them since that moment) and cancels access requests left pending for 30 days. Then the
+ * safety net: active grants whose user is no longer active in the workspace or has a role that
+ * never reveals, and channel-tied grants whose user can no longer open the channel.
  */
 export async function revokeGrantsOfInactiveUsers(workspaceId: string): Promise<number> {
+  const expired = await expireDlpGrants(workspaceId);
+  if (expired > 0) {
+    dlpMetrics.grantsRevoked('EXPIRED', expired);
+  }
+  await expireDlpAccessRequests(workspaceId);
   const left = await revokeDlpGrantsOfInactiveUsers(workspaceId);
   if (left > 0) {
     dlpMetrics.grantsRevoked('REMOVED_FROM_WORKSPACE', left);
@@ -69,7 +77,7 @@ export async function revokeGrantsOfInactiveUsers(workspaceId: string): Promise<
   if (removed > 0) {
     dlpMetrics.grantsRevoked('REMOVED_FROM_CHANNEL', removed);
   }
-  return left + removed;
+  return expired + left + removed;
 }
 
 const REVOKE_ATTEMPTS = 3;

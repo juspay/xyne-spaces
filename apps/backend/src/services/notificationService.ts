@@ -20,6 +20,15 @@ import { activityService } from '@/services/activity/activityService';
 import { config as appConfig } from '@/config/env';
 import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
+/**
+ * The first 100 characters of a notification's text. DLP tokens are replaced before the cut, never
+ * after: a cut can split a token, and half a token is not recognised as one.
+ */
+const previewText = (content: string): string => {
+  const text = stripDlpTokens(content);
+  return `${text.substring(0, 100)}${text.length > 100 ? '...' : ''}`;
+};
+
 const prisma = DatabaseClient.getInstance();
 
 // Notification payloads no longer embed the conversation (its initial_message_md and attachment
@@ -446,7 +455,7 @@ class NotificationService {
 
     const notificationData = {
       title: `New message in #${channelName}`,
-      message: `${cleanContent.substring(0, 100)}${cleanContent.length > 100 ? '...' : ''}`,
+      message: previewText(cleanContent),
       preview,
       type: NotificationType.CHANNEL_MESSAGE,
       relatedEntityType: 'message' as const,
@@ -569,7 +578,7 @@ class NotificationService {
 
     const notificationData = {
       title,
-      message: `${cleanContent.substring(0, 100)}${cleanContent.length > 100 ? '...' : ''}`,
+      message: previewText(cleanContent),
       preview,
       type: NotificationType.MENTION,
       relatedEntityType: 'message' as const,
@@ -670,7 +679,7 @@ class NotificationService {
 
     const buildNotificationData = (userId: string) => ({
       title: `Matched a keyword in #${channelName}`,
-      message: `${cleanContent.substring(0, 100)}${cleanContent.length > 100 ? '...' : ''}`,
+      message: previewText(cleanContent),
       preview,
       type: NotificationType.MENTION,
       relatedEntityType: 'message' as const,
@@ -1108,7 +1117,7 @@ class NotificationService {
 
     const notificationData = {
       title: isDMChannel ? `New reply from ${senderName}` : `New reply in #${channelName}`,
-      message: `${cleanContent.substring(0, 100)}${cleanContent.length > 100 ? '...' : ''}`,
+      message: previewText(cleanContent),
       preview,
       type: NotificationType.THREAD_REPLY,
       relatedEntityType: 'message' as const,
@@ -1207,7 +1216,7 @@ class NotificationService {
 
     const notificationData = {
       title: scopeType === 'DM' ? `${senderName}` : (channelName ? `${channelName}` : `New Message from ${senderName}`),
-      message: cleanContent.substring(0, 100) + (cleanContent.length > 100 ? '...' : ''),
+      message: previewText(cleanContent),
       preview,
       type: NotificationType.DIRECT_MESSAGE,
       relatedEntityType: 'message' as const,

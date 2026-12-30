@@ -6,12 +6,10 @@ import {
   buildDlpTextToken,
   buildDlpToken,
   buildDlpTokenSpan,
-  containsDlpMarker,
   containsDlpToken,
   dlpTokenId,
   findDlpTokens,
   parseDlpToken,
-  replaceDlpTokens,
   rewriteDlpTokens,
   stripDlpTokens,
 } from '../dist/utils/dlpTokens.js';
@@ -93,15 +91,12 @@ describe('find', () => {
     assert.deepEqual(findDlpTokens('plain text'), []);
   });
 
-  it('containsDlpToken is true for tokens only; containsDlpMarker also for card markers', () => {
+  it('containsDlpToken is true for tokens only, not for card markers', () => {
     assert.equal(containsDlpToken(buildDlpTextToken(PAN)), true);
     assert.equal(containsDlpToken(buildDlpTokenSpan(PAN)), true);
     assert.equal(containsDlpToken(buildDlpRedactedText('1234')), false);
-    assert.equal(containsDlpMarker(buildDlpRedactedText('1234')), true);
-    assert.equal(containsDlpMarker(buildDlpRedactedSpan('1234')), true);
     assert.equal(containsDlpToken('dlp1.something'), false);
     assert.equal(containsDlpToken(null), false);
-    assert.equal(containsDlpMarker(undefined), false);
   });
 });
 
@@ -116,18 +111,53 @@ describe('outbound rewrite', () => {
   });
 
   it('replace restores values that are given and placeholders for the rest', () => {
-    const out = replaceDlpTokens(text, new Map([[PAN, 'ABCDE1234F']]));
-    assert.equal(out, '<p>ABCDE1234F and [PHONE], [CARD ending 4242] [CARD ending 1111]</p>');
+    const out = '<p>ABCDE1234F and [PHONE], [CARD ending 4242] [CARD ending 1111]</p>';
     assert.deepEqual(rewriteDlpTokens(text, new Map([[PAN, 'ABCDE1234F']])), { text: out, restored: 1, placeholders: 3 });
   });
 
-  it('escapes a restored value when it replaces a span, not when it replaces a text token', () => {
+  it('escapes a restored value for where it lands, not by the form of its token', () => {
     const evil = '<img src=x onerror="a()">&\'';
-    assert.equal(
-      replaceDlpTokens(buildDlpTokenSpan(PAN), new Map([[PAN, evil]])),
-      '&lt;img src=x onerror=&quot;a()&quot;&gt;&amp;&#39;',
-    );
-    assert.equal(replaceDlpTokens(buildDlpTextToken(PAN), new Map([[PAN, evil]])), evil);
+    const escaped = '&lt;img src=x onerror=&quot;a()&quot;&gt;&amp;&#39;';
+    const values = new Map([[PAN, evil]]);
+    const restore = (text, destination) => rewriteDlpTokens(text, values, destination).text;
+    // told by the caller
+    assert.equal(restore(buildDlpTextToken(PAN), 'html'), escaped);
+    assert.equal(restore(buildDlpTokenSpan(PAN), 'html'), escaped);
+    assert.equal(restore(buildDlpTextToken(PAN), 'text'), evil);
+    // not told: text with a tag in it is HTML, so a bracket token inside HTML is escaped too
+    assert.equal(restore(`<p>${buildDlpTextToken(PAN)}</p>`), `<p>${escaped}</p>`);
+    assert.equal(restore(buildDlpTokenSpan(PAN)), escaped);
+    assert.equal(restore(`Re: ${buildDlpTextToken(PAN)}`), `Re: ${evil}`);
+  });
+
+  it('no shape of a token is left: JSON-escaped and HTML-escaped spans, a bare token, a card marker without brackets', () => {
+    const jsonEscaped = JSON.stringify({ html: buildDlpTokenSpan(PAN) });
+    const htmlEscaped = buildDlpTokenSpan(PHONE).replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    for (const text of [jsonEscaped, htmlEscaped, `see ${PAN} here`, `x dlp1-redacted.CARD.4242 y`]) {
+      const out = rewriteDlpTokens(text);
+      assert.ok(!out.text.includes('dlp1'), out.text);
+      assert.ok(out.placeholders >= 1);
+    }
+    assert.equal(stripDlpTokens(`see ${PAN} here`), 'see [PAN] here');
+    assert.equal(stripDlpTokens('x dlp1-redacted.CARD.4242 y'), 'x [CARD ending 4242] y');
+    // a restored value is never swept, even when it looks like part of a token
+    assert.equal(rewriteDlpTokens(buildDlpTextToken(PAN), new Map([[PAN, 'dlp1.me@x.in']]), 'text').text, 'dlp1.me@x.in');
+  });
+
+  it('a token cut short at the end of the text is replaced, with or without the ellipsis of the cut', () => {
+    const full = `call ${buildDlpTextToken(PHONE)}`;
+    for (const cut of [12, 20, 40, full.length - 1]) {
+      for (const tail of ['', '...', '…']) {
+        const out = stripDlpTokens(full.slice(0, cut) + tail);
+        assert.ok(!out.includes('dlp1'), `${cut}${tail}: ${out}`);
+        // a token that lost only its closing bracket still names its type
+        assert.ok(out.startsWith(cut === full.length - 1 ? 'call [PHONE]' : 'call [hidden]'), out);
+      }
+    }
+    const span = `call ${buildDlpTokenSpan(PHONE)}`;
+    assert.ok(!stripDlpTokens(span.slice(0, 60)).includes('dlp1'));
+    // text that only mentions the prefix in the middle is left alone
+    assert.equal(stripDlpTokens('the dlp1 format is versioned'), 'the dlp1 format is versioned');
   });
 
   it('a card marker without valid digits becomes [CARD]', () => {

@@ -2022,6 +2022,11 @@ export class EmailService {
   async sendReplyOnConversation(
     params: {
       conversationId: string;
+      /**
+       * The user this automatic reply is sent for (a call's organiser, an automation's creator,
+       * the desk owner): hidden values go out as themselves only for the types that user may see.
+       */
+      actorUserId: string;
       /** HTML sent; may hold sealed parts (a call invite's title). */
       body: MailText;
       /**
@@ -2098,7 +2103,7 @@ export class EmailService {
     const sent = await withCustomerReplyDlp(
       {
         workspaceId: conversation.workspaceId,
-        actorUserId: null,
+        actorUserId: params.actorUserId,
         entityType: ticket ? 'ticket' : 'conversation',
         entityId: ticket?.id ?? params.conversationId,
         destination: 'mail',

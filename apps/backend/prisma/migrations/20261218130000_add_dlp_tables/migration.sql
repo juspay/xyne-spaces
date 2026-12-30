@@ -41,6 +41,8 @@ CREATE TABLE "non_zero"."pii_reveal_grants" (
     "revokedAt" TIMESTAMP(3),
     "revokedBy" TEXT,
     "revokeReason" TEXT,
+    "expiresAt" TIMESTAMP(3),
+    "activeKey" TEXT,
 
     CONSTRAINT "pii_reveal_grants_pkey" PRIMARY KEY ("id"),
     -- A grant is for one user or one group, never both.
@@ -84,6 +86,8 @@ CREATE INDEX "dlp_field_state_workspaceId_scannedAt_idx" ON "non_zero"."dlp_fiel
 
 -- CreateIndex (reveal: a user's active grants)
 CREATE INDEX "pii_reveal_grants_workspaceId_userId_revokedAt_idx" ON "non_zero"."pii_reveal_grants"("workspaceId", "userId", "revokedAt");
+-- CreateIndex (two identical grants cannot both be active)
+CREATE UNIQUE INDEX "pii_reveal_grants_activeKey_key" ON "non_zero"."pii_reveal_grants"("activeKey");
 -- CreateIndex (reveal: active grants of the user's groups)
 CREATE INDEX "pii_reveal_grants_workspaceId_userGroupId_revokedAt_idx" ON "non_zero"."pii_reveal_grants"("workspaceId", "userGroupId", "revokedAt");
 -- CreateIndex (grants page, share list)

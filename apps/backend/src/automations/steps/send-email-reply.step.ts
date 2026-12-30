@@ -121,6 +121,7 @@ export class SendEmailReplyStep extends BaseActionStep<
 
     const result = await emailService.sendReplyOnConversation({
       conversationId,
+      actorUserId: context.automation.createdById,
       body: replyBody,
       type,
       cc,

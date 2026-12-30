@@ -10,6 +10,8 @@ import { z } from 'zod';
 
 export const DLP_ENTITY_TYPE = z.enum(['message', 'ticket', 'ticket_title', 'email', 'email_subject', 'form_value', 'ticket_activity']);
 const piiType = z.enum(['PAN', 'AADHAAR', 'PHONE', 'EMAIL', 'UPI', 'ALL']);
+/** A grant's optional end date, as an ISO date-time. */
+const expiry = z.string().datetime({ offset: true }).optional();
 const scopeType = z.enum(['WORKSPACE', 'PROJECT', 'BOARD', 'CHANNEL', 'CONVERSATION']);
 const dateish = z.union([z.date(), z.string()]);
 const id = z.object({ id: z.string().min(1) });
@@ -32,6 +34,7 @@ export interface DlpGrantShape {
   revokedAt: Dateish | null;
   revokedBy: string | null;
   revokeReason: string | null;
+  expiresAt: Dateish | null;
 }
 export interface DlpAccessRequestShape {
   id: string;
@@ -70,6 +73,8 @@ const grant: z.ZodType<DlpGrantShape, DlpGrantShape> = z.object({
   /** A user id, or `system` for an automatic revocation. */
   revokedBy: z.string().nullable(),
   revokeReason: z.string().nullable(),
+  /** The optional end date: from then on the grant gives nothing. Null = until revoked. */
+  expiresAt: dateish.nullable(),
 });
 
 /** A request by a user who can open a row but cannot see a hidden value in it (section 7.8). */
@@ -144,7 +149,7 @@ export const dlp = route('/dlp', {
     }),
     response: z.object({ grants: z.array(grant) }),
   },
-  /** 409 `{ code: 'GRANT_EXISTS' }` when an identical active grant exists. */
+  /** 409 `{ code: 'GRANT_EXISTS' }` when an identical active grant exists; 400 `{ code: 'INVALID_EXPIRY' }` for an end date that is not in the future. */
   createGrant: {
     method: 'POST',
     path: '/grants',
@@ -155,6 +160,7 @@ export const dlp = route('/dlp', {
       scopeType,
       scopeId: z.string().min(1),
       piiType,
+      expiresAt: expiry,
     }),
     response: z.object({ grant }),
   },
@@ -171,7 +177,7 @@ export const dlp = route('/dlp', {
       people: z.array(
         z.object({
           userId: z.string(),
-          /** Already sees every value of the thread by a default role (its creator, a channel admin, …): a share adds nothing. */
+          /** Already sees every value of the thread by a default role (its creator, the people on its ticket, …): a share adds nothing. */
           hasAccessByRole: z.boolean(),
           grantId: z.string().optional(),
           sharedBy: z.string().optional(),
@@ -237,9 +243,9 @@ export const dlp = route('/dlp', {
     response: z.object({ requests: z.array(accessRequest), nextCursor: z.string().optional(), pendingCount: z.number() }),
   },
   /**
-   * DLP admins, never for their own request. Creates a grant (source REQUEST) for the requester, or
-   * links the identical active grant when one exists. 409 `{ code: 'ALREADY_DECIDED' }`; 403
-   * `{ code: 'OWN_REQUEST' }`; 400 `{ code: 'SCOPE_DOES_NOT_COVER' }` when the chosen scope and
+   * DLP admins, their own request included. Creates a grant (source REQUEST) for the requester, or
+   * links the identical active grant when one exists. 409 `{ code: 'ALREADY_DECIDED' }`;
+   * 400 `{ code: 'SCOPE_DOES_NOT_COVER' }` when the chosen scope and
    * type would not let the requester see the value they asked for; the grant's own refusals pass
    * through. Every refusal leaves the request pending.
    */
@@ -247,7 +253,7 @@ export const dlp = route('/dlp', {
     method: 'POST',
     path: '/access-requests/:id/approve',
     params: id,
-    body: z.object({ scopeType, scopeId: z.string().min(1), piiType }),
+    body: z.object({ scopeType, scopeId: z.string().min(1), piiType, expiresAt: expiry }),
     response: z.object({ request: accessRequest, grant }),
   },
   /** DLP admins. 409 `{ code: 'ALREADY_DECIDED' }`. */

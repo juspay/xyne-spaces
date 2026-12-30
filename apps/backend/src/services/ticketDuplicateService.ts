@@ -38,6 +38,7 @@ import {
   type TicketDuplicateContext,
 } from '@/agents/ticket-duplicate';
 import type { DbEmailChannelPreference } from '@/database/db';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 
 const prisma = DatabaseClient.getInstance();
 const emailChannelPreferenceRepo = new EmailChannelPreferenceRepository();
@@ -228,8 +229,9 @@ const QUERY_DESCRIPTION_MAX_LENGTH = 1500;
 // A saved ticket's title and description are sealed: there is no sealed-capable search query
 // yet, so the query holds only the plain parts (the LLM / Jev analysis still gets both).
 const buildDuplicateSearchQuery = (title: string | UnreadableString, description: string | UnreadableString): string => {
-  const plainTitle = typeof title === 'string' ? extractPlainTextFromHtml(title).trim() || title.trim() : '';
-  const plainDescription = typeof description === 'string' ? extractPlainTextFromHtml(description).trim() : '';
+  // DLP tokens become placeholders before the description is cut: a cut can split a token.
+  const plainTitle = typeof title === 'string' ? extractPlainTextFromHtml(stripDlpTokens(title)).trim() || stripDlpTokens(title).trim() : '';
+  const plainDescription = typeof description === 'string' ? extractPlainTextFromHtml(stripDlpTokens(description)).trim() : '';
   return `${plainTitle}\n\n${plainDescription.slice(0, QUERY_DESCRIPTION_MAX_LENGTH)}`.trim();
 };
 

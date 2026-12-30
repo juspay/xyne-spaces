@@ -131,17 +131,26 @@ class SocialMediaService {
         ? await applyDlpForEgress(body, dlpEgressOptions(params.workspaceId, restore), 'social')
         : null;
 
-    const normalizedReply = await adapter.sendInteractionReply({
-      source,
-      externalThreadId: inboundEmail.externalThreadId,
-      body: outbound ? outbound.text : body,
-      userId: params.userId,
-      authorName: user?.name ?? source.displayName,
-    });
-    await auditDlpEgress(
-      { workspaceId: params.workspaceId, actorUserId: params.userId, entityType: 'conversation', entityId: params.conversationId, destination: `social:${source.sourceType}` },
-      outbound,
-    );
+    // The reveal log row is written whether or not the provider call succeeds.
+    let sent = false;
+    let normalizedReply: Awaited<ReturnType<NonNullable<typeof adapter.sendInteractionReply>>>;
+    try {
+      normalizedReply = await adapter.sendInteractionReply({
+        source,
+        externalThreadId: inboundEmail.externalThreadId,
+        body: outbound ? outbound.text : body,
+        userId: params.userId,
+        authorName: user?.name ?? source.displayName,
+      });
+      sent = true;
+    } finally {
+      await auditDlpEgress(
+        { workspaceId: params.workspaceId, actorUserId: params.userId, entityType: 'conversation', entityId: params.conversationId, destination: `social:${source.sourceType}` },
+        outbound,
+        sent ? 'sent' : 'failed',
+        Boolean(restore),
+      );
+    }
 
     const [result] = await externalSourceCore.sync(adapter, source.name, normalizedReply, source);
     if (!result?.entityId) throw new Error('Social media reply was not persisted');
