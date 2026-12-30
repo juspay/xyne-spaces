@@ -1,3 +1,4 @@
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { systemNote } from "./notice-format.js";
@@ -52,7 +53,7 @@ export async function requestInterruptWithReply(sessionId: string, userId: strin
     const res = await interruptRun(sessionId, userId);
     const ok = res.status < 400;
     if (!ok) {
-      log.warn(`[msg-queue] interrupt-with-reply rejected session=${sessionId} by=${userId} status=${res.status} body=${JSON.stringify(res.body).slice(0, 200)}`);
+      log.warn(`[msg-queue] interrupt-with-reply rejected session=${sessionId} by=${userId} status=${res.status} reply=${replyForLog(JSON.stringify(res.body))}`);
     }
     return ok;
   } catch (err) {

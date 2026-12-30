@@ -13,7 +13,7 @@
  * Claims { iss <service>, aud <service>, iat, exp, jti, htm, htu, qh, bh }: `qh` (SHA-256 hex of the
  * query string) binds a query when the request has one, so facts sent in it are signed; `bh`
  * (SHA-256 hex of the body's exact bytes) binds the body when the sender signs it and the receiver
- * asks for it (the encryption service, both ways): a token can't be moved onto another body.
+ * asks for it (the encryption service, both ways, and the call agent): a token can't be moved onto another body.
  *
  * It proves only which service is calling. It never names a user: user-scoped
  * work goes through agent app tokens (claw/agentApps.ts) or delegation tokens.
@@ -27,6 +27,7 @@ import { logger } from '@/utils/logger';
 import {
   SPACES_ISSUER,
   bodyHash,
+  callAgentPublicKey,
   clawRuntimePublicKey,
   clawServicePublicKey,
   encryptionServicePublicKey,
@@ -41,7 +42,7 @@ import {
   ysweetPublicKey,
 } from '@/auth/core/s2s/es256';
 
-export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw' | 'xyne-ysweet' | 'xyne-encryption' | 'xyne-mtls-auth';
+export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw' | 'xyne-ysweet' | 'xyne-encryption' | 'xyne-mtls-auth' | 'xyne-call-agent';
 export const SERVICE_ASSERTION_HEADER = 'x-service-assertion';
 export const SERVICE_ASSERTION_TYP = 'xyne-service+jwt';
 const SELF: ServiceName = SPACES_ISSUER as ServiceName;
@@ -58,6 +59,7 @@ const ISSUER_KEYS: Partial<Record<ServiceName, (kid: string) => KeyObject | unde
   'xyne-ysweet': ysweetPublicKey,
   'xyne-encryption': encryptionServicePublicKey,
   'xyne-mtls-auth': mtlsServicePublicKey,
+  'xyne-call-agent': callAgentPublicKey,
 };
 
 declare global {
@@ -144,9 +146,19 @@ export async function verifyServiceAssertion(
 
 /** Only the listed services may call this route. Sets req.clawService. */
 export function authenticateService(...allow: ServiceName[]) {
+  return serviceGate(allow);
+}
+
+/** As authenticateService, for a caller that signs the body too: its bytes (`rawBody`) must be the ones it signed. */
+export function authenticateServiceBody(caller: ServiceName, rawBody: (req: Request) => Uint8Array | undefined) {
+  return serviceGate([caller], (req) => rawBody(req) ?? new Uint8Array());
+}
+
+function serviceGate(allow: ServiceName[], body?: (req: Request) => Uint8Array) {
   return async function authenticateServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
     const result = await verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], req.method, requestPath(req), allow, {
       query: (req.originalUrl || req.url || '').split('?').slice(1).join('?'),
+      body: body?.(req),
     });
     if (!result.ok) {
       res.status(result.status).json({ error: result.status === 503 ? 'Service unavailable' : 'Unauthorized' });

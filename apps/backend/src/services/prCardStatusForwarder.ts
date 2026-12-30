@@ -39,16 +39,17 @@ export function forwardPrCardStatus(ev: PrCardStatusEvent, logPrefix: string): v
   const { workspaceId, ...event } = ev;
   const forward = async (): Promise<void> => {
     const url = `${base.replace(/\/+$/, '')}/pr-event?${await workspaceQuery(workspaceId)}`;
+    const body = JSON.stringify(event);
     let auth: Record<string, string>;
     try {
-      auth = serviceAuthHeaders('xyne-claw-auth', 'POST', url);
+      auth = serviceAuthHeaders('xyne-claw-auth', 'POST', url, body);
     } catch {
       return; // Spaces can't sign in this env → skip silently, like an unwired URL
     }
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...auth },
-      body: JSON.stringify(event),
+      body,
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {

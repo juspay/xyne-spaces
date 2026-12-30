@@ -668,7 +668,6 @@ import {
   toggleReaction,
   totalCallsDuration,
   trace,
-  transcribe,
   transcribeCallRecording,
   ticketCreate,
   ticketUpdate,
@@ -1341,8 +1340,6 @@ export const routes = implement(api, {
     saveQuestionnaire: userManagementController.saveQuestionnaireResponse,
     uploadPicture: userManagementController.uploadProfilePicture,
     removePicture: userManagementController.removeProfilePicture,
-    uploadVoiceSignature: userManagementController.uploadVoiceSignature,
-    deleteVoiceSignature: userManagementController.deleteVoiceSignature,
     dmHistoryPreview: channelController.getDmHistoryPreview,
     addDmParticipants: channelController.addGroupDmParticipants,
     picture: userManagementController.streamProfilePicture,
@@ -1485,7 +1482,7 @@ export const routes = implement(api, {
     issueWebhook,
   },
   csat: {
-    recordExternal: csatController.recordExternal,
+    // recordExternal: csatController.recordExternal, DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace. Re-enable with its contract.
     form: csatController.showForm,
     record: csatController.record,
   },
@@ -1869,9 +1866,6 @@ export const routes = implement(api, {
     download: attachmentController.downloadAttachment,
     thumbnail: attachmentController.downloadThumbnail,
   },
-  voiceInput: {
-    transcribe,
-  },
   tts: {
     voices: ttsVoices,
     synthesize: ttsSynthesize,
@@ -2017,9 +2011,6 @@ export const routes = implement(api, {
     }),
     releaseReport: { publish: releaseReportPublish },
     canvas: { fromThread: canvasFromThread },
-  },
-  meet: {
-    // callback: meetCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
   },
   conversations: {
     claw: {

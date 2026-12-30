@@ -31,10 +31,9 @@ it.each([
   ["bitbucket", "upload-pr-screenshot", { ...pr, ...file }],
   ["github", "github-repo-snapshot", { owner: "o", repo: "r" }],
   ["github", "upload-pr-attachment", { ...file, owner: "o", repo: "r" }],
-  ["postman", "runMonitor", { monitorId: "1-2" }],
 ] as const)("%s %s: a failed reply is cut after its sign-in is hidden", async (type, tool, params) => {
   for (const value of [token, Buffer.from(token).toString("base64"), encodeURIComponent(token), ...(type === "bitbucket" ? [basic] : [])]) {
-    reply.mockImplementation(() => failing(value, type === "postman" ? 400 : 300));
+    reply.mockImplementation(() => failing(value, 300));
     const text = await run(type, tool, params);
     expect(text).toMatch(/x{250}/);
     expect(text).not.toContain(value.slice(0, 8));

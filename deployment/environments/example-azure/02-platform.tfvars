@@ -47,5 +47,4 @@ app_secrets = {
   claw_auth_encryption_key         = "replace-with-64-hex-characters"
   ysweet_auth                      = "replace-with-private_key-from-y-sweet-gen-auth"
   ysweet_server_token              = "replace-with-server_token-from-y-sweet-gen-auth"
-  transcription_agent_api_key      = "replace-with-32-or-more-random-characters"
 }

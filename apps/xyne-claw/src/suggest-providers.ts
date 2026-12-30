@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createLogger } from "./logger.js";
+import { errorForLog } from "xyne-claw-shared";
 import { SERVER } from "./config.js";
 import { currentDataPlaneRun, sealArgsFor } from "./data-plane.js";
 import { clawAuthHeaders } from "./run-credentials.js";
@@ -70,7 +71,7 @@ async function fetchAvailability(
     };
   } catch (err) {
     log.warn(
-      `[suggest-providers] availability lookup failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+      `[suggest-providers] availability lookup failed (non-fatal): ${errorForLog(err)}`,
     );
     return UNKNOWN_AVAILABILITY;
   }
@@ -189,7 +190,7 @@ export function buildSuggestProvidersTool(
       const unknownNames = listAll || !availability.known ? [] : availability.unknown;
 
       if (!listAll && availability.known && renderable.length === 0) {
-        log.info(`[suggest-providers] no roster entry for: ${providers.join(", ")}`);
+        log.info(`[suggest-providers] no roster entry for ${providers.length} name(s)`);
         return {
           content: [
             {
@@ -206,10 +207,12 @@ export function buildSuggestProvidersTool(
         ...(title ? { title } : {}),
         ...(listAll ? { listAll: true } : {}),
       };
+      // A name the roster doesn't have, or wasn't checked against, is only counted.
+      const known = availability.known ? renderable : [];
       log.info(
         listAll
           ? "[suggest-providers] queued roster listing"
-          : `[suggest-providers] queued ${renderable.length}: ${renderable.join(", ")}`,
+          : `[suggest-providers] queued ${renderable.length}: known=[${known.join(", ")}] other=${availability.known ? unknownNames.length : providers.length}`,
       );
 
       if (listAll) {

@@ -169,6 +169,7 @@ async function call(
   url: string,
   body: Record<string, unknown> = {},
   headers: Record<string, string> = {},
+  session?: { agentSlug: string | undefined },
 ): Promise<{ status: number; body: Record<string, any> }> {
   const send = () => new Promise<{ status: number; body: Record<string, any> }>((resolve, reject) => {
     let statusCode = 200;
@@ -180,6 +181,7 @@ async function call(
       headers: { "x-user-id": p.kind === "service" ? undefined : p.userId, "x-org-id": p.kind === "service" ? undefined : p.orgId, ...headers },
       body,
       query: Object.fromEntries(new URL(url, "http://test").searchParams),
+      ...(session ? { session } : {}),
     } as unknown as Request;
     const res = {
       headersSent: false,
@@ -216,7 +218,7 @@ beforeEach(() => {
   state.tables = {
     User: [{ id: "user-a", orgId: ORG1 }, { id: "user-b", orgId: ORG1 }, { id: "user-c", orgId: ORG2 }],
     Agent: [
-      { id: "ag-1", slug: "helper", orgId: ORG1, scope: "personal", ownerUserId: "user-a" },
+      { id: "ag-1", slug: "helper", name: "Helper", orgId: ORG1, scope: "personal", ownerUserId: "user-a" },
       { id: "ag-2", slug: "global-bot", orgId: ORG1, scope: "global", ownerUserId: "user-m" },
     ],
     AgentShare: [{ id: "sh-1", agentId: "ag-1", userId: "user-d", role: "EDITOR" }],
@@ -322,9 +324,7 @@ describe("POST /scheduled-jobs from a run", () => {
   });
 
   it("a run renames an approved job but doesn't change its text", async () => {
-    for (const path of [["POST", "/job-a/update"], ["PATCH", "/job-a"]] as const) {
-      expect((await call(runOf("sess-ask", "ws-1"), path[0], path[1], { task: "other" })).status).toBe(400);
-    }
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/job-a/update", { task: "other" })).status).toBe(400);
     expect((await call(runOf("sess-ask", "ws-1"), "POST", "/job-a/update", { label: "new" })).status).toBe(200);
     expect(jobs()[0]).toMatchObject({ task: "A's prompt", label: expect.stringMatching(/^⟦text:/) });
   });
@@ -368,12 +368,46 @@ describe("POST /scheduled-jobs from a run", () => {
   });
 });
 
+describe("a schedule's minimum interval", () => {
+  const post = (cronExpression: string) => call(A, "POST", "/", create({ type: "cron", delayMs: undefined, cronExpression }));
+  const patch = (cronExpression: string) => call(A, "PATCH", "/job-a", { cronExpression });
+
+  it("refuses runs closer together than it, on create and on reschedule", async () => {
+    for (const cron of ["* * * * *", "*/20 * * * *", "0-59 * * * *", "0,5,10 * * * *", "0/20 * * * *", "0,20 9 * * *", "0,45 0,23 * * 1,2", "0,45 0,23 1,31 * *", "0,59 0,23 1-29/2 * *", "0,45 0,23 1,L * *", "0,45 0,23 1 * 0-6", "0,45 0,23 * * 7L,1L", "0,45 0,23 * * 05L,1L", "0,45 0,23 1,LL * *", "*/45 * * * *", "*/30 * * * * *"]) {
+      expect((await post(cron)).status, cron).toBe(400);
+      expect((await patch(cron)).status, cron).toBe(400);
+    }
+    expect(jobs()).toHaveLength(1);
+    expect(jobs()[0]!["cronExpression"]).toBe("0 9 * * *");
+  });
+
+  it("takes uneven schedules whose runs are far enough apart", async () => {
+    const often = (value: number) => Array(300).fill(value).join(",");
+    for (const cron of [`${often(0)} ${often(0)} ${often(9)} * * *`, "*/30 * * * *", "0,45 9 * * *", "0,0 9 * * *", "15,45 9-17 * * 1-5", "0 9,17 * * 1", "0,45 0,23 * * 1", "0,45 0,23 1 * *", "0,45 0,23 29 FEB *", "0,45 0,23 1-31/2,1-29/2 JAN *", "0,45 0,23 * FEB MON#5", "0,45 0,23 * * 5L", "50 23 * * *", "@daily"]) {
+      expect((await patch(cron)).status, cron).toBe(200);
+      expect(jobs()[0]!["cronExpression"], cron).toBe(cron);
+    }
+    expect((await post("0,45 9 * * *")).status).toBe(200);
+  });
+});
+
 describe("PATCH /scheduled-jobs/:id (scheduled-jobs.ts:731)", () => {
   it("lets the owner point results at a channel they are in, not at one they aren't", async () => {
     expect((await call(A, "PATCH", "/job-a", { targetChannelId: "chan-x" }, session("spaces-a"))).status).toBe(404);
     expect(jobs()[0]!["targetChannelId"]).toBeNull();
     expect((await call(A, "PATCH", "/job-a", { targetChannelId: "chan-a" }, session("spaces-a"))).status).toBe(200);
     expect(jobs()[0]!["targetChannelId"]).toBe("chan-a");
+  });
+
+  it("is for the person: their run doesn't edit the job here", async () => {
+    const run: Principal = { kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId: "sess-ask", agentSlug: "helper", workspaceId: "ws-1" };
+    const before = { ...jobs()[0] };
+    for (const body of [{ replyMode: "channel" }, { targetChannelId: "chan-a" }, { cronExpression: "0 10 * * *" }]) {
+      const refused = await call(run, "PATCH", "/job-a", body);
+      expect(refused.status).toBe(403);
+    }
+    expect(jobs()[0]).toEqual(before);
+    expect((await call(A, "PATCH", "/job-a", { replyMode: "channel" })).status).toBe(200);
   });
 
   it("is the owner's only: no member, editor, admin or other org edits it", async () => {
@@ -569,5 +603,83 @@ describe("a job's result (handleScheduledJobResult)", () => {
   it("refuses another run of the job's owner, and this job's run under another user", async () => {
     expect((await resultOf({ sid: "sess-chat-a", uid: "user-a" }, "job-a", {})).status).toBe(403);
     expect((await resultOf({ sid: "sess-job-a", uid: "user-b" }, "job-a", {})).status).toBe(403);
+  });
+});
+
+describe("POST /:id/reschedule", () => {
+  const run = (agentSlug = "helper", userId = "user-a"): Principal =>
+    ({ kind: "run", userId, ids: [userId], orgId: ORG1, sessionId: "sess-ask", agentSlug, workspaceId: "ws-1" });
+  const ask = (body: Record<string, unknown>, p = run()) => {
+    const session = p.kind === "run" ? { agentSlug: p.agentSlug } : undefined;
+    return call(p, "POST", "/job-a/reschedule", body, {}, session);
+  };
+  const later = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+
+  beforeEach(() => {
+    Object.assign(jobs()[0]!, { workspaceId: "ws-1", nextRunAt: null });
+    state.tables["AgentRun"] = [
+      { id: "ar-ask", sessionId: "sess-ask", userId: "user-a", orgId: ORG1, agentSlug: "helper", triggerSource: "spaces", workspaceId: "ws-1", channelId: "chan-ask", conversationId: "chat-ask" },
+    ];
+  });
+
+  it("posts a card with both times in the run's thread, and changes nothing", async () => {
+    const res = await ask({ cronExpression: " 0 10 * * 1-5 " });
+    expect(res).toMatchObject({ status: 200, body: { data: { requiresApproval: true, card: "thread" } } });
+    const [card] = state.cards;
+    expect(card).toMatchObject({ channelId: "chan-ask", conversationId: "chat-ask", workspaceId: "ws-1" });
+    expect(card!["flow"].data).toMatchObject({ actionType: "job-reschedule", scheduledJobId: "job-a", creatorUserId: "user-a", from: "0 9 * * *", to: "0 10 * * 1-5" });
+    const text = JSON.stringify(card!["flow"].components);
+    expect(text).toContain("At 09:00 AM, IST");
+    expect(text).toContain("At 10:00 AM, Monday through Friday, IST");
+    expect(jobs()[0]).toMatchObject({ status: "active", cronExpression: "0 9 * * *" });
+  });
+
+  it.each([{ triggerSource: "chat" }, { workspaceId: "ws-2" }])("asks in a direct message when the run isn't in a Spaces thread of the job's workspace: %o", async (other) => {
+    Object.assign(state.tables["AgentRun"]![0]!, other);
+    expect((await ask({ cronExpression: "0 10 * * *" })).body["data"]).toMatchObject({ card: "dm" });
+    expect(state.cards[0]).toMatchObject({ channelId: "dm-1" });
+    expect(state.cards[0]!["conversationId"]).toBeUndefined();
+  });
+
+  it("checks the new time as for a new job", async () => {
+    for (const body of [{}, { cronExpression: "nope" }, { cronExpression: "*/5 * * * *" }, { cronExpression: "0 9 * * *" }, { runAt: later(1) }]) {
+      expect((await ask(body)).status, JSON.stringify(body)).toBe(400);
+    }
+    Object.assign(jobs()[0]!, { type: "once", cronExpression: null, nextRunAt: new Date("2099-01-01T10:00:10Z") });
+    // Its own time is far off, so only what is wrong with the new one can refuse it.
+    for (const body of [{ cronExpression: "0 10 * * *" }, { runAt: later(-1) }, { runAt: later(90) }, { runAt: later(3).slice(0, -1) }]) {
+      expect((await ask(body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(state.cards).toEqual([]);
+    expect((await ask({ runAt: later(3) })).status).toBe(200);
+  });
+
+  it("reads a one-time job's new time in one form: date, time and offset", async () => {
+    Object.assign(jobs()[0]!, { type: "once", cronExpression: null, nextRunAt: new Date("2099-01-01T10:00:10Z") });
+    const day = later(3).slice(0, 10);
+    for (const runAt of [`${day}T19:30Z`, `${day}T19:30:00Z`, `${day}T19:30:00.123456Z`, `${day}T19:30+05:30`, `${day}T19:30:00-04:00`, `${day}t19:30:00z`]) {
+      expect((await ask({ runAt })).status, runAt).toBe(200);
+    }
+    for (const runAt of ["tomorrow", `${day}T19:30:00`, "t".repeat(50_000), `${day}T${"t".repeat(50_000)}Z`]) {
+      expect((await ask({ runAt })).status, runAt.slice(0, 30)).toBe(400);
+    }
+  });
+
+  it("is for a run of the job's own agent and person, and a job that is active or paused", async () => {
+    const body = { cronExpression: "0 10 * * *" };
+    for (const p of [run("global-bot"), run("helper", "user-b"), run("helper", "agent"), A, M]) expect([403, 404]).toContain((await ask(body, p)).status);
+    expect([403, 404]).toContain((await call(run(), "PATCH", "/job-a", body)).status);
+    for (const status of ["pending_approval", "cancelled", "completed"]) {
+      jobs()[0]!["status"] = status;
+      expect((await ask(body)).status, status).toBe(400);
+    }
+    expect(state.cards).toEqual([]);
+    jobs()[0]!["status"] = "paused";
+    expect((await ask(body)).status).toBe(200);
+  });
+
+  it("says so when the card can't be posted", async () => {
+    state.cardFails = true;
+    expect((await ask({ cronExpression: "0 10 * * *" })).status).toBe(502);
   });
 });

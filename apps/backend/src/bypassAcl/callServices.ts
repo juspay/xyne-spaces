@@ -2,7 +2,6 @@ import type { Prisma } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import type { GoogleCalendarPushState } from '@/database/repositories/callRepository';
 import { db } from '@/database/client';
-import { MessageType } from '@xyne/shared';
 import { pushCallToCalendar, type CalendarPushCall } from '@/services/callCalendarPushService';
 import type { CallTranscriptionJobData } from '@/queues/callTranscriptionQueue';
 import type { CallTranscriptionService } from '@/services/ozonetel/callTranscriptionService';
@@ -38,60 +37,6 @@ export function syncCallToGoogleCalendarAsCreator(
     call.createdByUserId,
     call.workspaceId,
     () => pushCallToCalendar(call),
-  );
-}
-
-/**
- * Relocated from controllers/meetCallbackController.ts. SAM webhook → no HTTP tenant context;
- * opens one from the resolved workspace so the call-summary system message insert gets
- * workspaceId stamped instead of leaking NULL. The message, the thread's reply count and the
- * participants' last-reply time are written in one transaction.
- */
-export function insertMeetCallbackSummaryMessage(input: {
-  workspaceId: string;
-  conversationId: string;
-  senderId: string;
-  content: string;
-  now: Date;
-}) {
-  const { workspaceId, conversationId, senderId, content, now } = input;
-  return asService(
-    ['Message', 'Conversation', 'ConversationParticipant'],
-    'meet callback: SAM webhook has no HTTP tenant context, scope opened from the resolved workspace',
-    'meet-callback',
-    workspaceId,
-    () => db.$transaction(async (tx) => {
-      const createdMessage = await tx.message.create({
-        data: {
-          conversationId,
-          workspaceId,
-          senderId,
-          content,
-          msgType: MessageType.BOT,
-          metadata: {
-            contentFormat: 'markdown',
-            messageSubtype: 'call_summary',
-          },
-        },
-      });
-
-      await tx.conversation.update({
-        where: { conversationId },
-        data: {
-          replyCount: {
-            increment: 1,
-          },
-          lastActivityAt: now,
-        },
-      });
-
-      await tx.conversationParticipant.updateMany({
-        where: { conversationId },
-        data: { lastReplyAt: now },
-      });
-
-      return createdMessage;
-    }),
   );
 }
 

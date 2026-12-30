@@ -78,7 +78,6 @@ import {
   markAutoDraftSeedGenerating,
 } from '@/bypassAcl/workspace/emailServices';
 import { NAMESPACE } from '@/vespa/vespaConfig';
-import { processMeetLinksFromEmail } from './meetLinkService';
 import { repositories } from '@/database/repositories';
 import { notificationService } from '@/services/notificationService';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
@@ -347,11 +346,6 @@ export function newEmailTicketFields(
   }
   if (!sealed.ticketTitle) throw new Error('A sealed email subject comes with its ticket title');
   return { title: sealed.ticketTitle, priority: TicketPriority[sealed.subjectPriority ?? 'LOW'] };
-}
-
-/** The text a Meet link scan reads: a plain body, or a sealed body's Meet links (fact `meetLinks`). */
-function meetLinkText(body: string | UnreadableString, meetLinks: string[] | undefined): string {
-  return typeof body === 'string' ? body : (meetLinks ?? []).join(' ');
 }
 
 export class EmailService {
@@ -1512,31 +1506,6 @@ export class EmailService {
     // Create MessageAttachment entries for email attachments
     await this.createEmailAttachments(email.id, conversation.conversationId, conversation.channelId, userId, channel.workspaceId, uploadedFiles);
 
-    // Process Google Meet links from email body and send to SAM 
-    try {
-      const zohoTicketId = ticketMetadata?.ticketId as string | undefined;
-      const meetResult = await processMeetLinksFromEmail(
-        meetLinkText(emailBody, params.meetLinks),
-        ticket.xyneId,
-        channel.workspaceId,
-        externalThreadId,
-        zohoTicketId
-      );
-      if (meetResult.processed > 0) {
-        logger.info('[EmailService] Processed Google Meet links', {
-          xyneTicketId: ticket.xyneId,
-          meetCodes: meetResult.meetCodes,
-          hasZohoTicketId: !!zohoTicketId,
-        });
-      }
-    } catch (error) {
-      // Don't fail email processing if meet link extraction fails
-      logger.error('[EmailService] Failed to process meet links', {
-        error: error instanceof Error ? error.message : 'Unknown error',
-        xyneTicketId: ticket.xyneId,
-      });
-    }
-
     // Update channel last activity
       if (!deferChannelSideEffects) await this.channelRepository.updateLastActivity(channelId);
 
@@ -1737,39 +1706,6 @@ export class EmailService {
           channelId: conversation.channelId,
           emailSubject,
           emailBody,
-        });
-      }
-
-      // Process Google Meet links from reply email body and send to SAM service
-      try {
-        // Get ticket associated with this conversation to get xyneTicketId, workspaceId, and zohoTicketId
-        const ticket = await repositories.tickets.findByConversationIdForMeet(conversationId);
-
-        if (ticket?.xyneId && ticket?.workspaceId) {
-          // Extract zohoTicketId from ticket metadata (optional)
-          const ticketMetadata = ticket.metadata as Record<string, unknown> | null;
-          const zohoTicketId = ticketMetadata?.ticketId as string | undefined;
-          
-          const meetResult = await processMeetLinksFromEmail(
-            meetLinkText(emailBody, params.meetLinks),
-            ticket.xyneId,
-            ticket.workspaceId,
-            externalThreadId,
-            zohoTicketId
-          );
-          if (meetResult.processed > 0) {
-            logger.info('[EmailService] Processed Google Meet links from reply', {
-              xyneTicketId: ticket.xyneId,
-              meetCodes: meetResult.meetCodes,
-              hasZohoTicketId: !!zohoTicketId,
-            });
-          }
-        }
-      } catch (error) {
-        // Don't fail email processing if meet link extraction fails
-        logger.error('[EmailService] Failed to process meet links from reply', {
-          error: error instanceof Error ? error.message : 'Unknown error',
-          conversationId,
         });
       }
 
@@ -2433,37 +2369,6 @@ export class EmailService {
             `[EmailService] createEmailAttachments failed for email ${e.id}`,
             error,
           );
-        }
-      }
-    }
-
-    // Process Google Meet links from email bodies and send to SAM
-    if (txResult.ticketXyneId && channel.workspaceId) {
-      const zohoTicketId = ticketMetadata?.ticketId as string | undefined;
-      for (const e of insertedEmails) {
-        try {
-          const meetResult = await processMeetLinksFromEmail(
-            meetLinkText(e.body, e.meetLinks),
-            txResult.ticketXyneId,
-            channel.workspaceId,
-            externalThreadId,
-            zohoTicketId
-          );
-          if (meetResult.processed > 0) {
-            logger.info('[EmailService] Processed Google Meet links from ingestEmailThread', {
-              xyneTicketId: txResult.ticketXyneId,
-              meetCodes: meetResult.meetCodes,
-              emailId: e.id,
-              hasZohoTicketId: !!zohoTicketId,
-            });
-          }
-        } catch (error) {
-          // Don't fail email processing if meet link extraction fails
-          logger.error('[EmailService] Failed to process meet links from ingestEmailThread', {
-            error: error instanceof Error ? error.message : 'Unknown error',
-            emailId: e.id,
-            xyneTicketId: txResult.ticketXyneId,
-          });
         }
       }
     }

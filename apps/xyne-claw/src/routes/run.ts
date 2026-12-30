@@ -1,4 +1,4 @@
-import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
+import { errorForLog, loopFromPayload, loopModeLog, replyForLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun, withOwnToolCalls } from "../data-plane.js";
@@ -23,6 +23,7 @@ import {
   pushDebugProgress,
   ProviderStallError,
   ProviderRefusalError,
+  ProviderTerminalError,
   RunHandoffError,
   RunCancelledError,
   QuotaExhaustedError,
@@ -60,6 +61,7 @@ import { SandboxUnavailableError } from "../sandbox-unavailable.js";
 import { isSafeId } from "../safe-id.js";
 import { TurnParts } from "../turn-parts.js";
 import { requireClawAuthService } from "../middleware/auth.js";
+import { signedActor } from "../service-assertion.js";
 import { transientProviderCallback } from "../transient-provider-callback.js";
 import { loadMcpToolsForUser,
   searchDeploymentTools,
@@ -257,6 +259,9 @@ import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope
 import { callbackFetch, internalFetch, SafeFetchError } from "../safe-fetch.js";
 
 const clog = createLogger("run");
+
+/** Why a run failed, for the log; a provider's error with the provider. */
+const failureCause = (err: unknown): string => `${err instanceof ProviderTerminalError ? `provider=${err.provider} ` : ""}${errorForLog(err)}`;
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
 export const PROVIDER_REFUSAL_REPLY =
   "Claude declined to answer in this conversation: its safety filter stopped the reply. Asking again in this thread will be declined the same way, so please start a new thread and rephrase the request.";
@@ -835,6 +840,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       fastMode,
       resumedFromHandoff,
       memoryBankId,
+      orgId,
       senderName,
       channelName,
       effectiveMode,
@@ -965,6 +971,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         fastMode,
         resumedFromHandoff,
         memoryBankId,
+        orgId,
         senderName,
         channelName,
         effectiveMode,
@@ -1236,10 +1243,10 @@ router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(c
 router.post("/run/:sessionId/interrupt-with-reply", requireClawAuthService, validate({ params: runSessionParamsSchema }), async (req, res: Response) => {
   const { sessionId } = req.params as RunSessionParams;
 
-  const callerUserId = req.headers["x-user-id"];
+  const callerUserId = signedActor(req);
   const active = activeRuns.get(sessionId);
   if (!active) {
-    if (typeof callerUserId !== "string" || !callerUserId) {
+    if (!callerUserId) {
       res.json({ success: true, sessionId, status: "not_running" });
       return;
     }
@@ -1256,7 +1263,7 @@ router.post("/run/:sessionId/interrupt-with-reply", requireClawAuthService, vali
     return;
   }
 
-  if (typeof callerUserId !== "string" || !callerUserId) {
+  if (!callerUserId) {
     res
       .status(403)
       .json({ success: false, error: "Not authorized to interrupt this run" });
@@ -1277,7 +1284,7 @@ router.post("/run/:sessionId/interrupt-with-reply", requireClawAuthService, vali
 // then let claw-auth drain the queued follow-up as the next user turn. The
 // follow-up may come from ANY user in the conversation, not just the run's
 // owner — claw-auth decides who may interrupt; this endpoint is S2S-only and
-// just needs a caller identity for the audit line above. Prefer a
+// just needs a signed caller for the audit line above. Prefer a
 // model-generated summary via steering, but keep a bounded hard-abort fallback
 // so a stuck tool/provider cannot block the new prompt forever.
 function applyGracefulInterrupt(sessionId: string, active: ActiveRunControl): void {
@@ -1305,12 +1312,12 @@ router.post("/run/:sessionId/cancel", requireClawAuthService, validate({ params:
 
   const active = activeRuns.get(sessionId);
   if (!active) {
-    const callerId = req.headers["x-user-id"];
+    const callerId = signedActor(req);
     const decision = await decideRunControl(
       {
         type: "cancel",
         sessionId,
-        ...(typeof callerId === "string" && callerId ? { userId: callerId } : {}),
+        ...(callerId ? { userId: callerId } : {}),
       },
       { currentOwnerPod, publish: publishRunControl },
     );
@@ -1324,16 +1331,9 @@ router.post("/run/:sessionId/cancel", requireClawAuthService, validate({ params:
   }
 
   // Object-level authz: a cancel must come from the run's owner. claw-auth
-  // verifies ownership before forwarding and always sends x-user-id (the only
-  // caller of this endpoint — agent-chat.ts cancel forwarder). Fail closed:
-  // a leaked S2S key alone can't abort an arbitrary user's run without also
-  // knowing the owner's id.
-  const callerUserId = req.headers["x-user-id"];
-  if (
-    typeof callerUserId !== "string" ||
-    !callerUserId ||
-    callerUserId !== active.userId
-  ) {
+  // verifies ownership before forwarding and signs who the call is for
+  // (lib/run-control.ts there).
+  if (signedActor(req) !== active.userId) {
     res
       .status(403)
       .json({ success: false, error: "Not authorized to cancel this run" });
@@ -1599,6 +1599,7 @@ async function processBoundTask(
   fastMode?: boolean,
   resumedFromHandoff?: boolean,
   memoryBankId?: string,
+  orgId?: string,
   senderName?: string,
   channelName?: string,
   mode?: "plan" | "auto" | "daily_brief",
@@ -1660,7 +1661,7 @@ async function processBoundTask(
       }
     } catch (err) {
       // Unreadable/parse error → fall through and run normally (safe default).
-      logErr(`Idempotency check failed for ${idempotencyKey}, running normally:`, err);
+      logErr(`Idempotency check failed for ${idempotencyKey}, running normally:`, errorForLog(err));
     }
   }
 
@@ -1942,6 +1943,7 @@ async function processBoundTask(
     if (userName) meta["userName"] = userName;
     if (userEmail) meta["userEmail"] = userEmail;
     if (agentSlug) meta["agentSlug"] = agentSlug;
+    if (orgId) meta["orgId"] = orgId;
     if (channelId) meta["channelId"] = channelId;
     if (conversationId) meta["conversationId"] = conversationId;
     else meta["sandboxConversationId"] = sessionId;
@@ -2435,7 +2437,7 @@ async function processBoundTask(
             ...(agentSlug ? { agentSlug } : {}),
           });
         } catch (err) {
-          logErr(`Delegation progress emit failed:`, err);
+          logErr(`Delegation progress emit failed:`, errorForLog(err));
         }
         return;
       }
@@ -2452,7 +2454,7 @@ async function processBoundTask(
           ...(agentSlug ? { agentSlug } : {}),
         }),
         signal: AbortSignal.timeout(5_000),
-      }).catch((err) => logErr(`Delegation progress POST failed:`, err));
+      }).catch((err) => logErr(`Delegation progress POST failed:`, errorForLog(err)));
     };
 
     const extractRuntimeToolName = (name: string): string => {
@@ -2512,6 +2514,7 @@ async function processBoundTask(
       if (userName) calleeMeta["userName"] = userName;
       if (userEmail) calleeMeta["userEmail"] = userEmail;
       calleeMeta["agentSlug"] = spec.slug;
+      if (orgId) calleeMeta["orgId"] = orgId;
       calleeMeta["contextRoot"] = join(workspaceDir, ".context");
       if (channelId) calleeMeta["channelId"] = channelId;
       if (conversationId) calleeMeta["conversationId"] = conversationId;
@@ -2798,7 +2801,7 @@ async function processBoundTask(
       // callers keep the concurrency-1 mutex.
       ...(delegationMode === "orchestrator" ? { concurrency: A2A_DEFAULTS.CONCURRENCY_ORCHESTRATOR } : {}),
       onEvent: (ev) => {
-        log(`A2A ${ev.kind}: ${ev.caller} -> ${ev.callee}${ev.reason ? ` (${ev.reason})` : ""}`);
+        log(`A2A ${ev.kind}: ${ev.caller} -> ${ev.callee}${ev.reason ? ` (${ev.kind === "blocked" ? ev.reason : errorForLog(ev.reason)})` : ""}`);
         if (ev.kind === "requested" || ev.kind === "queued" || ev.kind === "started") {
           const spec = callableAgents?.find((candidate) => candidate.slug === ev.callee);
           emitDelegationProgress(spec?.progressLabels?.[0] ?? `Delegating to ${ev.callee}...`);
@@ -3950,7 +3953,7 @@ async function processBoundTask(
     if (isTwinMentionFlow) {
       log(
         `[run] TWIN prompt proof — SYSTEM: mandate=${effectiveSystemPrompt.includes("Delivering your response — REQUIRED")} whoWhere=${effectiveSystemPrompt.includes("You were mentioned by")} | ` +
-          `CONTEXT: mentionNote=${(context ?? "").includes("You were @mentioned")} | sender=${senderName ?? "(none)"} channel=${channelName ?? "(none)"}`,
+          `CONTEXT: mentionNote=${(context ?? "").includes("You were @mentioned")} | sender=${Boolean(senderName)} channel=${Boolean(channelName)}`,
       );
     }
     const fastModeCatalogPrompt = catalogActive
@@ -4199,6 +4202,7 @@ async function processBoundTask(
       hooks: {
         onFallback: (from, to, lastErr) => {
           providerFellBack = true;
+          const cause = errorForLog(lastErr);
           lastFallbackUnderlying =
             lastErr instanceof Error ? lastErr.message : String(lastErr);
           metric.count("agent_provider_fallback", { from, to, agentSlug });
@@ -4207,13 +4211,13 @@ async function processBoundTask(
             if (wantedAttempt?.config) {
               const usingModel = LITELLM.model;
               clog.warn(
-                `[agent] provider-fallthrough session=${sessionId} wanted=${from}/${wantedAttempt.config.model} using=spaces/${usingModel} reason=${lastFallbackUnderlying}`,
+                `[agent] provider-fallthrough session=${sessionId} wanted=${from}/${wantedAttempt.config.model} using=spaces/${usingModel} reason=${cause}`,
               );
               metric.count("provider_fallthrough");
             }
           }
           log(
-            `Provider fallback: ${from} → ${to}. Underlying: ${lastFallbackUnderlying}`,
+            `Provider fallback: ${from} → ${to}. Underlying: ${cause}`,
           );
         },
         onEmpty: (provider, terminal) => {
@@ -5004,7 +5008,7 @@ async function processBoundTask(
       // card is the deliverable, so there is no chat text on this turn — and the
       // agent must not narrate a creation that has not been approved yet.
       log(
-        `Session terminated by propose-agent (slug=${proposeAgentRef.value.agent.slug}, ${proposeAgentRef.value.agent.tools.length} tool(s)): ${sessionId}`,
+        `Session terminated by propose-agent (${proposeAgentRef.value.agent.tools.length} tool(s)): ${sessionId}`,
       );
       await sendCallback(callbackUrl, sessionToken, {
         sessionId,
@@ -5138,7 +5142,7 @@ async function processBoundTask(
         model: callbackModel,
       });
     } else if (err instanceof ProviderRefusalError) {
-      logErr(`Session failed (provider refusal): ${err.message}`);
+      logErr(`Session failed (provider refusal): ${errorForLog(err)}`);
       await sendCallback(callbackUrl, sessionToken, {
         sessionId,
         userId,
@@ -5156,7 +5160,7 @@ async function processBoundTask(
       // structured jobs fail closed because their deliverable/tool contract was
       // not completed (for example, an SDLC draft was never finalized).
       logErr(
-        `Session failed (transient — all providers unavailable): ${err instanceof Error ? err.message : String(err)}`,
+        `Session failed (transient — all providers unavailable): ${failureCause(err)}`,
       );
       const stallProgress = err instanceof ProviderStallError
         ? {
@@ -5213,7 +5217,7 @@ async function processBoundTask(
       });
     } else {
       logErr(
-        `Session failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Session failed: ${failureCause(err)}`,
       );
 
       // Drain kills are infra events, not agent failures — mark them so
@@ -5361,7 +5365,7 @@ export async function sendCallback(
       const retryable =
         res.status >= 500 || res.status === 408 || res.status === 429;
       clog.error(
-        `[run] Callback ${res.status} from ${url} (session=${sid}, attempt=${attempt}, bytes=${body.length}, retryable=${retryable}): ${text.slice(0, 300)}`,
+        `[run] Callback ${res.status} from ${url} (session=${sid}, attempt=${attempt}, bytes=${body.length}, retryable=${retryable}): ${replyForLog(text)}`,
       );
       if (refusedBeforeWork(res.status, text) && Date.now() < unavailableUntil) {
         attempt--; // not one of the attempts: the result was never looked at
@@ -5473,7 +5477,7 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 
     res.json({ success: true, data: { prompt } });
   } catch (err) {
-    clog.error("[generate-prompt] Failed:", err);
+    clog.error("[generate-prompt] Failed:", errorForLog(err));
     res
       .status(500)
       .json({ success: false, error: "Failed to generate prompt" });
@@ -5500,7 +5504,7 @@ router.post("/generate-routing-card", requireClawAuthService, reportUndeclaredBo
     });
     res.json({ success: true, data: { card } });
   } catch (err) {
-    clog.error("[generate-routing-card] Failed:", err);
+    clog.error("[generate-routing-card] Failed:", errorForLog(err));
     res.status(502).json({ success: false, error: "Failed to generate routing card" });
   }
 });
@@ -5744,7 +5748,7 @@ router.post(
         data: { schema: schemaOut, template, notes, warnings },
       });
     } catch (err) {
-      clog.error("[generate-output-format] Failed:", err);
+      clog.error("[generate-output-format] Failed:", errorForLog(err));
       res
         .status(500)
         .json({ success: false, error: "Failed to generate output format" });
@@ -5880,7 +5884,7 @@ router.post("/suggest-tools", requireClawAuthService, reportUndeclaredBodyKeys(s
 
     res.json({ success: true, data: parsed });
   } catch (err) {
-    clog.error("[suggest-tools] Failed:", err);
+    clog.error("[suggest-tools] Failed:", errorForLog(err));
     res.status(500).json({ success: false, error: "Failed to suggest tools" });
   }
 });

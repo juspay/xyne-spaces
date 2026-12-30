@@ -120,15 +120,16 @@ class ClawSandboxAdapter implements SandboxAdapter {
     const timeoutMs = opts?.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
     const timeout = AbortSignal.timeout(timeoutMs + OVERHEAD_MS);
 
+    const sent = JSON.stringify({
+      language,
+      source,
+      timeoutMs,
+      files: [...state.files].map(([path, bytes]) => ({ path, content: Buffer.from(bytes).toString('base64') })),
+    });
     const res = await undiciFetch(this.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...serviceAuthHeaders('xyne-claw-auth', 'POST', this.url) },
-      body: JSON.stringify({
-        language,
-        source,
-        timeoutMs,
-        files: [...state.files].map(([path, bytes]) => ({ path, content: Buffer.from(bytes).toString('base64') })),
-      }),
+      headers: { 'Content-Type': 'application/json', ...serviceAuthHeaders('xyne-claw-auth', 'POST', this.url, sent) },
+      body: sent,
       signal: opts?.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
       dispatcher,
     });

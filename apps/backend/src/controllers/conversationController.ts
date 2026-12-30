@@ -5,7 +5,6 @@ import { isEncryptedField } from '@xyne/shared';
 import { api, type RouteResponse } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import type { DerivedFacts, FieldFacts } from '@xyne/spec';
-import { derive } from '@xyne/spec';
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import {
   ConversationRepository,
@@ -67,7 +66,6 @@ import {
   type SerializedConversationMessageRow,
 } from '../serializers/conversationMessageSerializer';
 import { getCallTicketsCreatedFromSuggestionsTotal } from '@/services/otel/suggestionMetrics';
-import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { handleUnreadCount } from '@/zero/utils/unreadCountUtlis';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
 import { ConversationParticipantRepository } from '@/database/repositories/conversationParticipantRepository';
@@ -79,7 +77,6 @@ import {
 import { clawDelegationHeaders } from '@/auth/core/tokens/clawDelegationToken';
 import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
 import type { DbMessage, DbMessageAttachment } from '@/database/db';
-import { readRowFacts } from '@/database/readFacts';
 
 // Local type definitions
 interface UserInfo {
@@ -680,31 +677,6 @@ export class ConversationController {
       });
       await messageMetadataService.syncInitialMessageMd(conversation.conversationId);
 
-      if (
-        message.msgType === MessageType.USER &&
-        input.user?.workspaceId &&
-        channel.scopeType === ChannelScopeType.DEFAULT
-      ) {
-        const workspaceId = input.user.workspaceId;
-        // The content is sealed: its extracted Meet links stand in for it.
-        void readRowFacts('Message', message, { content: { meetLinks: derive.meetLinks } }, workspaceId)
-          .then((facts) =>
-            processMeetLinksFromChatMessage(
-              (facts.content?.meetLinks ?? []).join(' '),
-              workspaceId,
-              conversation.conversationId,
-              message.messageId,
-            ),
-          )
-          .catch((error) => {
-            logger.error('[ConversationController] Failed to process meet links from new conversation', {
-              error: error instanceof Error ? error.message : 'Unknown error',
-              conversationId: conversation.conversationId,
-              messageId: message.messageId,
-            });
-          });
-      }
-
       // Update channel last activity
       await this.channelRepository.updateLastActivity(channelId);
 
@@ -1009,31 +981,6 @@ export class ConversationController {
 
     // Update conversation reply count and last activity
     await this.conversationRepository.incrementReplyCount(conversationId);
-
-    if (
-      message.msgType === MessageType.USER &&
-      user.workspaceId &&
-      channel?.scopeType === ChannelScopeType.DEFAULT
-    ) {
-      const workspaceId = user.workspaceId;
-      // Extracted Meet links stand in for the sealed content: the request's facts, else the row's.
-      void (facts?.meetLinks
-        ? Promise.resolve(facts.meetLinks)
-        : readRowFacts('Message', message, { content: { meetLinks: derive.meetLinks } }, workspaceId).then(
-            (rowFacts) => rowFacts.content?.meetLinks ?? [],
-          )
-      )
-        .then((meetLinks) =>
-          processMeetLinksFromChatMessage(meetLinks.join(' '), workspaceId, conversationId, message.messageId),
-        )
-        .catch((error) => {
-          logger.error('[ConversationController] Failed to process meet links from reply', {
-            error: error instanceof Error ? error.message : 'Unknown error',
-            conversationId,
-            messageId: message.messageId,
-          });
-        });
-    }
 
     // Update reply count for previous message's child conversation if it exists
     // This matches the mutator logic - get the most recent previous message (limit 1) and check if it has showInChannel
@@ -1904,7 +1851,7 @@ export class ConversationController {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...serviceAuthHeaders('xyne-claw-auth', 'POST', url),
+          ...serviceAuthHeaders('xyne-claw-auth', 'POST', url, body),
           // The acting user comes from a Spaces-signed delegation, not the body alone.
           ...clawDelegationHeaders(actorUserId, { method: 'POST', url, body }),
         },

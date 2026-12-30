@@ -25,25 +25,6 @@ spec:
                     operator: In
                     values:
                       - kata-claw-c2-ng
-      volumes:
-        - name: ssh-key
-          secret:
-            defaultMode: 420
-            items:
-              - key: bitbucketPrivateKey
-                path: id_rsa
-              - key: known_hosts
-                path: known_hosts
-            secretName: bitbucket-ssh-key
-        - name: github-ssh-key
-          secret:
-            defaultMode: 420
-            items:
-              - key: id_rsa
-                path: id_rsa
-              - key: id_rsa.pub
-                path: id_rsa.pub
-            secretName: github-ssh-key
       containers:
         - name: workspace
           image: asia.gcr.io/xyne-spaces/kata-workspace:7861a0e189-v15
@@ -61,18 +42,6 @@ spec:
               memory: "12Gi"
           securityContext:
             privileged: true
-          env:
-            - name: BITBUCKET_SSH_HOST
-              value: ""
-            - name: BITBUCKET_HOST
-              value: ""
-          volumeMounts:
-            - mountPath: /tmp/ssh-keys
-              name: ssh-key
-              readOnly: true
-            - mountPath: /tmp/github-ssh-keys
-              name: github-ssh-key
-              readOnly: true
           lifecycle:
             postStart:
               exec:
@@ -80,34 +49,6 @@ spec:
                   - /bin/bash
                   - -c
                   - |
-                    mkdir -p /root/.ssh
-                    chmod 700 /root/.ssh
-                    if [ -f /tmp/ssh-keys/id_rsa ]; then
-                      cat /tmp/ssh-keys/id_rsa > /root/.ssh/id_rsa
-                      chmod 600 /root/.ssh/id_rsa
-                    fi
-                    if [ -f /tmp/github-ssh-keys/id_rsa ]; then
-                      sed 's/^[[:space:]]*//' /tmp/github-ssh-keys/id_rsa > /root/.ssh/github_id_rsa
-                      chmod 600 /root/.ssh/github_id_rsa
-                    fi
-                    if [ -f /tmp/github-ssh-keys/id_rsa.pub ]; then
-                      sed 's/^[[:space:]]*//' /tmp/github-ssh-keys/id_rsa.pub > /root/.ssh/github_id_rsa.pub
-                      chmod 644 /root/.ssh/github_id_rsa.pub
-                    fi
-                    printf 'Host github.com\n  HostName github.com\n  User git\n  IdentityFile /root/.ssh/github_id_rsa\n  IdentitiesOnly yes\n' > /root/.ssh/config
-                    if [ -n "${BITBUCKET_SSH_HOST:-}" ]; then
-                      printf 'Host %s\n  HostName %s\n  User git\n  IdentityFile /root/.ssh/id_rsa\n  IdentitiesOnly yes\n' "${BITBUCKET_HOST:-$BITBUCKET_SSH_HOST}" "$BITBUCKET_SSH_HOST" >> /root/.ssh/config
-                    fi
-                    chmod 600 /root/.ssh/config
-                    touch /root/.ssh/known_hosts
-                    if [ -f /tmp/ssh-keys/known_hosts ]; then
-                      cat /tmp/ssh-keys/known_hosts >> /root/.ssh/known_hosts
-                    fi
-                    ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> /root/.ssh/known_hosts 2>/dev/null || true
-                    if [ -n "${BITBUCKET_SSH_HOST:-}" ]; then
-                      ssh-keyscan -t rsa,ecdsa,ed25519 "$BITBUCKET_SSH_HOST" >> /root/.ssh/known_hosts 2>/dev/null || true
-                    fi
-                    chmod 644 /root/.ssh/known_hosts
                     npm config set registry http://verdaccio.xyne-apps.svc.cluster.local:4873/
                     mkdir -p /root/.config/pnpm
                     printf 'registry=http://verdaccio.xyne-apps.svc.cluster.local:4873/\n' > /root/.npmrc

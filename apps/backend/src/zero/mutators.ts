@@ -190,6 +190,7 @@ import { notificationService } from '@/services/notificationService';
 import { sendAddAndRemoveParticipantsSystemMessage, sendCallSystemMessage, updateCallSystemMessageOnEnd } from '@/zero/utils/systemMessagesUtils';
 import { keepRunApproval } from '@/claw/runApproval';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
+import { assertOwnCanvas } from '@/zero/utils/canvasOwnership';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -198,7 +199,6 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
 import type { DbCall } from '@/database/db';
 import { config } from '@/config/env';
-import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
 import { releaseDevTicketNotifyService } from '@/services/release/releaseDevTicketNotifyService';
 import { EntitySequenceService } from '@/services/entitySequenceService';
@@ -3120,20 +3120,6 @@ export function createMutators(
                 logger.error('❌ [ANALYTICS] Failed to log message_sent:', error);
               }
             });
-            if (channel.scopeType === ChannelScopeType.DEFAULT) {
-              asyncTasks.push(async () => {
-                try {
-                  await processMeetLinksFromChatMessage(
-                    facts.meetLinks.join(' '),
-                    authData.workspaceId,
-                    conversationId,
-                    message.messageId,
-                  );
-                } catch (error) {
-                  logger.error(`[MUTATOR-CREATE-MESSAGE] Failed to process meet links for message ${message.messageId}:`, error);
-                }
-              });
-            }
           }
 
           await tx.mutate.channel_stats.update({
@@ -3867,20 +3853,6 @@ export function createMutators(
                 logger.error('❌ [ANALYTICS] Failed to log message_sent (reply):', error);
               }
             });
-            if (channel.scopeType === ChannelScopeType.DEFAULT) {
-              asyncTasks.push(async () => {
-                try {
-                  await processMeetLinksFromChatMessage(
-                    facts.meetLinks.join(' '),
-                    authData.workspaceId,
-                    conversationId,
-                    message.messageId,
-                  );
-                } catch (error) {
-                  logger.error(`❌ [MUTATOR-CREATE-REPLY] Failed to process meet links for reply message ${message.messageId}:`, error);
-                }
-              });
-            }
           }
 
           const repliesMd = serializeRepliesMd(addReplyToData(parseRepliesMd(conversation.replies_md), authData.sub));
@@ -5330,6 +5302,8 @@ export function createMutators(
           if (call.createdByUserId !== authData.sub) {
             throw new Error('Access denied');
           }
+          // Sharing the recording also shares this canvas, so it must be the caller's own.
+          await assertOwnCanvas(tx, notesCanvasId, authData);
           const currentMetadata =
             call.metadata && typeof call.metadata === 'object' && !Array.isArray(call.metadata)
               ? (call.metadata as Record<string, unknown>)

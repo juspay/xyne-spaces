@@ -20,6 +20,7 @@
 import { marked } from "marked";
 import sanitizeHtml from "sanitize-html";
 import type { ToolDefinition } from "../types.js";
+import { errorForLog } from "../../log-fields.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("desk-report");
@@ -639,10 +640,10 @@ export const createDeskReportTool: ToolDefinition = {
       const fileName = safeFileName(title);
 
       const b64 = Buffer.from(fullHtml, "utf8").toString("base64");
-      log.info(`[create-desk-report] generated ${fullHtml.length} chars → ${fileName}`);
+      log.info(`[create-desk-report] generated ${fullHtml.length} chars`);
       return `[ATTACHMENT:${fileName}:text/html]\n${b64}\n\n${finalSummary}`;
     } catch (err) {
-      log.error("[create-desk-report] error", err);
+      log.error("[create-desk-report] error:", errorForLog(err));
       return `Error generating desk report: ${err instanceof Error ? err.message : String(err)}`;
     }
   },

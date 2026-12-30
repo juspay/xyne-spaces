@@ -1,17 +1,18 @@
 /**
  * Tools Claw adds to a connector on top of its upstream MCP server (Bitbucket PR
- * helpers, GitHub uploads and insights, Grafana queries, Postman monitor runs,
- * Slack channel lookup): their listings and which calls are theirs. claw-auth
+ * helpers, GitHub uploads and insights, Grafana queries, Slack
+ * channel lookup): their listings and which calls are theirs. claw-auth
  * lists them and decides each call; the MCP service runs them in the
  * `connector-tools-server` builtin server with the connection's credentials
- * (handlers in xyne-claw-mcp-common connector-tools/).
+ * (handlers in xyne-claw-mcp-common connector-tools/). Only for built-in connectors:
+ * these tools go to the address in the credentials, and an org's own connector goes
+ * nowhere but its approved one (the data plane refuses them for it).
  */
 import type { Citation } from "../../types/citation.js";
 import { BITBUCKET_CUSTOM_TOOLS } from "./bitbucket.js";
 import { GITHUB_CUSTOM_TOOLS } from "./github.js";
 import { GITHUB_INSIGHTS_TOOLS, isGithubInsightsTool } from "./github-insights.js";
 import { GRAFANA_CUSTOM_TOOLS } from "./grafana.js";
-import { POSTMAN_CUSTOM_TOOLS } from "./postman.js";
 import { SLACK_CUSTOM_TOOLS } from "./slack-tools.js";
 import type { ConnectorToolInfo } from "./types.js";
 
@@ -38,16 +39,14 @@ export function isGrafanaFamilyType(serverType: string): boolean {
 export function isConnectorTool(serverType: string, tool: string): boolean {
   if (serverType === "bitbucket") return BITBUCKET_TOOLS.has(tool);
   if (serverType === "github") return tool === "upload-pr-attachment" || isGithubInsightsTool(tool);
-  if (serverType === "postman") return tool === "runMonitor";
   if (serverType === "slack") return tool === "slack_find_channel";
-  return isGrafanaFamilyType(serverType) && tool.startsWith("grafana-");
+  return serverType === "grafana" && tool.startsWith("grafana-");
 }
 
 /** The tools a connector type gets from here. */
 export function connectorToolsFor(serverType: string): readonly ConnectorToolInfo[] {
   if (serverType === "bitbucket") return BITBUCKET_CUSTOM_TOOLS;
   if (serverType === "github") return [...GITHUB_CUSTOM_TOOLS, ...GITHUB_INSIGHTS_TOOLS];
-  if (serverType === "postman") return POSTMAN_CUSTOM_TOOLS;
   if (serverType === "slack") return SLACK_CUSTOM_TOOLS;
-  return isGrafanaFamilyType(serverType) ? GRAFANA_CUSTOM_TOOLS : [];
+  return serverType === "grafana" ? GRAFANA_CUSTOM_TOOLS : [];
 }

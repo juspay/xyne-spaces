@@ -12,7 +12,8 @@
  */
 
 import { Agent } from "undici";
-import { errMsg } from "../lib/errors.js";
+import { errorForLog } from "xyne-claw-shared/log-fields";
+import { errKind } from "../lib/errors.js";
 import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
 import { baseRecordId, packRecordsIntoBatches } from "./userMemoryBatcher.js";
 import { CONFIG } from "../config.js";
@@ -117,7 +118,7 @@ async function distillUserMemoryViaClaw(
         const body = await res.text().catch(() => "");
         logger.warn("[user-memory-curator-client] non-OK from claw", {
           status: res.status,
-          body: body.slice(0, 300),
+          chars: body.length,
           userId: req.userId,
           recordsCount: req.records.length,
           durationMs: Date.now() - tStart,
@@ -136,7 +137,7 @@ async function distillUserMemoryViaClaw(
       if (!data.success || !Array.isArray(data.candidates)) {
         // claw responded (not a transport failure) — malformed body; don't retry.
         logger.warn("[user-memory-curator-client] malformed response", {
-          error: data.error,
+          error: data.error && errorForLog(data.error),
           userId: req.userId,
           recordsCount: req.records.length,
         });
@@ -152,12 +153,7 @@ async function distillUserMemoryViaClaw(
       // batches. Retry with backoff; only give up after the last attempt.
       const isLast = attempt >= DISTILL_CLIENT_ATTEMPTS;
       logger.error("[user-memory-curator-client] call failed", {
-        err: errMsg(err),
-        name: err instanceof Error ? err.name : "unknown",
-        cause:
-          err instanceof Error && (err as { cause?: unknown }).cause
-            ? String((err as { cause?: unknown }).cause)
-            : undefined,
+        err: errKind(err),
         url,
         userId: req.userId,
         recordsCount: req.records.length,
@@ -168,7 +164,7 @@ async function distillUserMemoryViaClaw(
         willRetry: !isLast,
       });
       if (!isLast) {
-        prevError = errMsg(err);
+        prevError = errKind(err);
         await backoff(attempt);
         continue;
       }
@@ -209,7 +205,7 @@ async function fetchExistingUserMemories(userId: string): Promise<ExistingUserMe
   } catch (err) {
     logger.warn("[user-memory-curator-client] fetchExistingUserMemories failed — curator will create-only", {
       userId,
-      err: errMsg(err),
+      err: errKind(err),
     });
     return [];
   }
@@ -402,7 +398,7 @@ export async function curateAndPersistBatch(args: {
             source,
             subsystem: row.subsystem,
             signalScore: row.signalScore,
-            err: errMsg(err),
+            err: errKind(err),
           },
         );
       }

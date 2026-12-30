@@ -19,7 +19,7 @@ const envSchema = Joi.object({
     otherwise: Joi.string().allow('').default(''),
   }),
   RESEARCH_AGENT_URL: Joi.string().default('http://localhost:8000'),
-  // Python transcription agent (health server also exposes /embed-voice)
+  // Python transcription agent
   PYTHON_AGENT_URL: Joi.string().default('http://localhost:8080'),
   NX_GRAPH_SERVER_URL: Joi.string().default('http://localhost:8001'),
   NX_GRAPH_SERVER_URLS: Joi.string().default(''),
@@ -215,9 +215,6 @@ const envSchema = Joi.object({
   SYNC_DM_CONCURRENCY: Joi.number().integer().min(1).default(3), // Max DMs/group-DMs migrated in parallel (/sync-dm)
   SYNC_DM_LOG_CHANNEL: Joi.string().allow('').default(''), // Default Slack channel for /sync-dm updates; per-workspace override via MIGRATION_SLACK_BOT_CONFIGS[].syncDmLogChannelId
   // Zoho Integration
-  // SAM Service Configuration
-  SAM_BASE_URL: Joi.string().uri().default(''),
-  SAM_API_KEY: Joi.string().allow('').default(''),
   // LiveKit Configuration
   // The development key pair ships in LiveKit's own published sample config, so a
   // deployment that keeps it signs room tokens anyone can mint. Empty stays valid:
@@ -430,8 +427,8 @@ const envSchema = Joi.object({
   GENIUS_UPI_ANALYTICS_USERNAME: Joi.string().allow('').default(''),
   // Xyne Investigation API Configuration
   XYNE_API_KEY: Joi.string().allow('').default(''),
-  // Transcription Agent API Key (for S2S authentication)
-  TRANSCRIPTION_AGENT_API_KEY: Joi.string().default(''),
+  // The call agent's public keys, which its signed requests are checked against: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  CALL_AGENT_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // Transcription agent (its agent_name) for every call when Superposition isn't used; checked at PYTHON_AGENT_URL/health
   TRANSCRIPTION_AGENT_NAME: Joi.string().allow('').default(''),
   // Mettle user sync webhook API Key (for S2S authentication)
@@ -1292,10 +1289,6 @@ export const config = {
   },
   slackMigrationNotificationsEnabled: envVars.SLACK_MIGRATION_NOTIFICATIONS_ENABLED,
   migrationSlackBotConfigs: envVars.MIGRATION_SLACK_BOT_CONFIGS as string,
-  sam: {
-    baseUrl: envVars.SAM_BASE_URL,
-    apiKey: envVars.SAM_API_KEY,
-  },
   livekit: {
     // Ciphertext, only passed on, with the egress gateway; the plain pair without it (sendLivekit).
     apiKey: envVars.LIVEKIT_API_KEY,
@@ -1397,7 +1390,7 @@ export const config = {
   xyne: {
     apiKey: envVars.XYNE_API_KEY,
   },
-  transcriptionAgentApiKey: envVars.TRANSCRIPTION_AGENT_API_KEY,
+  callAgentPublicKeys: envVars.CALL_AGENT_PUBLIC_KEYS as string,
   transcriptionAgentName: envVars.TRANSCRIPTION_AGENT_NAME as string,
   mettleUserSyncApiKey: envVars.METTLE_USER_SYNC_API_KEY,
   teamIntelligenceSyncApiKey: envVars.TEAM_INTELLIGENCE_SYNC_API_KEY,
