@@ -170,6 +170,24 @@ export const RATE_LIMITS = {
       timestamp: new Date().toISOString(),
     }),
   },
+  // A folder download zips a whole folder: a few a minute per person.
+  folderDownload: {
+    max: 10,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { error: 'Too many folder downloads. Please wait a minute and try again.' },
+  },
+  // Kanban counts can group a whole workspace's tickets: a burst of them is refused.
+  kanbanCounts: {
+    max: 60,
+    windowSec: 60,
+    by: 'user',
+    count: 'redis',
+    enforce: true,
+    message: { error: 'Too many requests. Please wait a minute and try again.' },
+  },
   // These routes email invitees from the platform's mailbox.
   callInvite: {
     max: 20,

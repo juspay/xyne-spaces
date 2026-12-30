@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import { bankIdForAgentOrg } from "xyne-claw-shared";
@@ -151,6 +152,7 @@ const A = user("user-a");
 const B = user("user-b");
 const D = user("user-d"); // EDITOR share on helper
 const C = user("user-c", ORG2);
+const SHARED = randomUUID();
 const runOf = (userId: string, agentSlug: string, orgId = ORG1): Principal =>
   ({ kind: "run", userId, ids: [userId], orgId, sessionId: "sess-run", agentSlug });
 
@@ -186,7 +188,7 @@ async function call(
 }
 
 const review = (over: Record<string, unknown>) => ({
-  id: "rev-1", agentSlug: "helper", orgId: ORG1, userId: null, hindsightMemoryId: "m-shared", content: "fact",
+  id: "rev-1", agentSlug: "helper", orgId: ORG1, userId: null, hindsightMemoryId: SHARED, content: "fact",
   scope: "shared", subsystem: "deploys", sessionId: null, action: "create", curatorConfidence: null, status: "pending",
   ...over,
 });
@@ -211,7 +213,7 @@ beforeEach(() => {
     AgentRun: [],
   };
   state.memories = [
-    { id: "m-shared", content: "deploys go through Argo", tags: ["shared", "subsystem:deploys"] },
+    { id: SHARED, content: "deploys go through Argo", tags: ["shared", "subsystem:deploys"] },
     { id: "m-mine", content: "A's own note", tags: ["user:user-a"] },
     { id: "m-theirs", content: "B's private note", tags: ["user:user-b"] },
   ];
@@ -227,7 +229,7 @@ describe("memory bank routes: who may read", () => {
     ["GET", "/banks/helper/subsystem-graph"],
     ["GET", "/banks/helper/graph"],
     ["POST", "/banks/helper/recall", { query: "deploys" }],
-    ["GET", "/banks/helper/memories/m-shared/history"],
+    ["GET", `/banks/helper/memories/${SHARED}/history`],
     ["GET", "/banks/helper/status"],
   ];
 
@@ -249,21 +251,31 @@ describe("memory bank routes: who may read", () => {
 
   it("never lists or recalls another person's user-scoped memories from a shared bank", async () => {
     const listed = await call(A, "GET", "/banks/helper/memories");
-    expect(listed.body["data"].map((m: { id: string }) => m.id)).toEqual(["m-shared", "m-mine"]);
+    expect(listed.body["data"].map((m: { id: string }) => m.id)).toEqual([SHARED, "m-mine"]);
     const recalled = await call(A, "POST", "/banks/helper/recall", { query: "anything" });
-    expect(recalled.body["data"].memories.map((m: { id: string }) => m.id)).toEqual(["m-shared", "m-mine"]);
+    expect(recalled.body["data"].memories.map((m: { id: string }) => m.id)).toEqual([SHARED, "m-mine"]);
   });
 });
 
 describe("memory bank routes: who may change", () => {
   it("404s a memory delete from a member who can't edit, and from another org; nothing changes in org 1", async () => {
-    expect((await call(B, "DELETE", "/banks/helper/memories/m-shared")).status).toBe(404);
+    expect((await call(B, "DELETE", `/banks/helper/memories/${SHARED}`)).status).toBe(404);
     expect(provider.deleteMemory).not.toHaveBeenCalled();
     // C deletes in their own org's bank; org 1's review row stays.
-    expect((await call(C, "DELETE", "/banks/helper/memories/m-shared")).status).toBe(200);
-    expect(provider.deleteMemory).toHaveBeenCalledWith(BANK2, "m-shared");
+    expect((await call(C, "DELETE", `/banks/helper/memories/${SHARED}`)).status).toBe(200);
+    expect(provider.deleteMemory).toHaveBeenCalledWith(BANK2, SHARED);
     expect(state.tables["PendingMemoryReview"]!.find((r) => r["id"] === "rev-1")!["status"]).toBe("pending");
     expect(state.tables["PendingMemoryReview"]!.find((r) => r["id"] === "rev-2")!["status"]).toBe("rejected");
+  });
+
+  it("answers 400 for a memory id that isn't a UUID, and asks the bank nothing", async () => {
+    for (const id of ["..%2Fx", "a%2Fb", "a%3Fb", "m-1", `${SHARED}0`]) {
+      expect((await call(A, "DELETE", `/banks/helper/memories/${id}`)).status, id).toBe(400);
+      expect((await call(A, "GET", `/banks/helper/memories/${id}/history`)).status, id).toBe(400);
+    }
+    expect(provider.deleteMemory).not.toHaveBeenCalled();
+    expect(provider.getMemoryHistory).not.toHaveBeenCalled();
+    expect(provider.getMemory).not.toHaveBeenCalled();
   });
 
   it("clear-all and subsystem delete: owner yes, editor and member no, another org only its own bank", async () => {

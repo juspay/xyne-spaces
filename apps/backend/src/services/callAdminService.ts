@@ -81,7 +81,7 @@ export interface CallAdminCallRow {
 
 export interface CallAdminSeriesRow {
   id: string;
-  title: string;
+  title: UnreadableString;
   status: string;
   organizer: UserSummary;
   recurrenceRule: string;

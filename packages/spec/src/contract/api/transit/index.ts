@@ -16,6 +16,8 @@ const serverKeys = z
     keys: z.array(z.object({ version: z.number(), publicKey: z.string() }).loose()),
     /** Sealed into the proof of possession, so the proof's age is read off the server's clock. */
     popNonce: z.string().optional(),
+    /** Public half of the encryption service's signing key: the client manifest's `signature` is checked with it. */
+    signingKey: z.string().optional(),
   })
   .loose();
 

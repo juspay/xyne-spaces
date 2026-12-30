@@ -450,7 +450,7 @@ export const CONFIG = {
     "<research-agent-url>"
   ).replace(/\/+$/, ""),
   /** API key for Research Agent */
-  researchAgentApiKey: process.env["RESEARCH_AGENT_API_KEY"] ?? "",
+  researchAgentApiKey: process.env["RESEARCH_AGENT_API_KEY"]?.trim() ?? "",
 } as const;
 
 // Prod safety gate: the claw-auth → session-MCP relay and the run callbacks

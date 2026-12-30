@@ -832,6 +832,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       fastMode,
       resumedFromHandoff,
       memoryBankId,
+      orgId,
       senderName,
       channelName,
       effectiveMode,
@@ -962,6 +963,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         fastMode,
         resumedFromHandoff,
         memoryBankId,
+        orgId,
         senderName,
         channelName,
         effectiveMode,
@@ -1596,6 +1598,7 @@ async function processBoundTask(
   fastMode?: boolean,
   resumedFromHandoff?: boolean,
   memoryBankId?: string,
+  orgId?: string,
   senderName?: string,
   channelName?: string,
   mode?: "plan" | "auto" | "daily_brief",
@@ -1940,6 +1943,7 @@ async function processBoundTask(
     if (userName) meta["userName"] = userName;
     if (userEmail) meta["userEmail"] = userEmail;
     if (agentSlug) meta["agentSlug"] = agentSlug;
+    if (orgId) meta["orgId"] = orgId;
     if (channelId) meta["channelId"] = channelId;
     if (conversationId) meta["conversationId"] = conversationId;
     else meta["sandboxConversationId"] = sessionId;
@@ -2492,6 +2496,7 @@ async function processBoundTask(
       if (userName) calleeMeta["userName"] = userName;
       if (userEmail) calleeMeta["userEmail"] = userEmail;
       calleeMeta["agentSlug"] = spec.slug;
+      if (orgId) calleeMeta["orgId"] = orgId;
       calleeMeta["contextRoot"] = join(workspaceDir, ".context");
       if (channelId) calleeMeta["channelId"] = channelId;
       if (conversationId) calleeMeta["conversationId"] = conversationId;

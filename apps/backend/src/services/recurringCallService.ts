@@ -2,6 +2,7 @@ import rruleLib from 'rrule';
 const { RRule } = rruleLib;
 import { v4 as uuidv4 } from 'uuid';
 import { RecurringCallSeriesStatus } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
@@ -27,7 +28,8 @@ export const INSTANCE_BUFFER_DAYS = 60 * 24 * 60 * 60 * 1000;
 export interface RecurringSeriesShape {
   id: string;
   workspaceId: string | null;
-  title: string;
+  /** Sealed (RecurringCallSeries.title); copied as is into each instance's Call.title. */
+  title: UnreadableString;
   organizerId: string;
   channelId: string;
   recurrenceRule: string;
