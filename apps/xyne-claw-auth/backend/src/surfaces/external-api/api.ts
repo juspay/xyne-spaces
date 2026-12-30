@@ -36,8 +36,8 @@ function isRetryableStatus(status: number): boolean {
  * `sha256=<hex>` of the HMAC with their secret over `<timestamp>.<raw body>`. They refuse a timestamp
  * more than a few minutes old. The secret itself is never sent.
  */
-export function callbackSignature(body: string, secret: string, now = Date.now()): Record<string, string> {
-  const timestamp = String(Math.floor(now / 1000));
+function callbackSignature(body: string, secret: string): Record<string, string> {
+  const timestamp = String(Math.floor(Date.now() / 1000));
   return {
     "x-claw-timestamp": timestamp,
     "x-claw-signature": `sha256=${createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex")}`,
