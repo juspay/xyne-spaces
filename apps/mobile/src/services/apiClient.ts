@@ -13,8 +13,9 @@ import {
   findRequestRule,
   getClientManifest,
   refetchClientManifest,
+  refreshClientManifest,
 } from '@xyne/shared';
-import type { TransitKeyring } from '@xyne/shared';
+import type { ClientEncryptionManifest, TransitKeyring } from '@xyne/shared';
 import {
   getActiveKeyring,
   getApiEncryptionState,
@@ -65,6 +66,19 @@ export class EncryptionNotReadyError extends Error {
  * push handled while the app is closed) a request naming its workspace uses that workspace's saved
  * setup; one that names none goes as written, as nothing can encrypt it there.
  */
+/**
+ * The rules to encrypt by once encryption is on. With encryption on, no rules is not "nothing to
+ * encrypt": they may not have loaded yet, or the server left them out. Fetched once more, and with
+ * none still, the body is not sent, rather than sent in plaintext.
+ */
+async function manifestForKeyring(): Promise<ClientEncryptionManifest> {
+  const current = getClientManifest();
+  if (current) return current;
+  const fetched = await refreshClientManifest().catch(() => null);
+  if (fetched) return fetched;
+  throw new EncryptionNotReadyError();
+}
+
 async function keyringForBody(
   path: string,
   method: 'POST' | 'PUT' | 'PATCH',
@@ -106,8 +120,8 @@ async function encryptBodyByRule(
   if (!isMutating(method)) return body;
   if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
   const keyring = await keyringForBody(path, method, workspaceId);
-  const manifest = getClientManifest();
-  if (!keyring || !manifest) return body;
+  if (!keyring) return body;
+  const manifest = await manifestForKeyring();
   const rule = findRequestRule(manifest, method, path);
   if (!rule) return body;
   const encrypted = await encryptBodyWithRule(body, rule, (value, field) =>
@@ -126,8 +140,8 @@ export async function encryptFieldsByRule(
   fields: Record<string, string | string[]>,
 ): Promise<Record<string, string | string[]>> {
   const keyring = await keyringForBody(path, method, undefined);
-  const manifest = getClientManifest();
-  if (!keyring || !manifest) return fields;
+  if (!keyring) return fields;
+  const manifest = await manifestForKeyring();
   const rule = findRequestRule(manifest, method, path);
   if (!rule) return fields;
   const encrypted = await encryptBodyWithRule(fields, rule, (value, field) =>

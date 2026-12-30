@@ -18,6 +18,7 @@ class MockMtlsRequestError extends Error {
 
 const mockRequestJson = jest.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const mockRefetchManifest = jest.fn<(version?: number) => Promise<boolean>>();
+const mockRefreshManifest = jest.fn<() => Promise<object | null>>();
 let mockKeyring: object | null = null;
 let mockManifest: object | null = null;
 let mockState: 'unset' | 'off' | 'pending' | 'on' = 'unset';
@@ -49,6 +50,7 @@ jest.mock('@xyne/shared', () => ({
   encryptField: async (value: string) => `ENC(${value})`,
   getClientManifest: () => mockManifest,
   refetchClientManifest: (version?: number) => mockRefetchManifest(version),
+  refreshClientManifest: () => mockRefreshManifest(),
   findRequestRule: (_manifest: unknown, method: string, path: string) =>
     method === 'POST' && path === '/notes' ? RULE : undefined,
   encryptBodyWithRule: async (
@@ -75,6 +77,8 @@ const sentBody = (call: number): unknown =>
 beforeEach(() => {
   mockRequestJson.mockReset();
   mockRefetchManifest.mockReset();
+  mockRefreshManifest.mockReset();
+  mockRefreshManifest.mockResolvedValue(null);
   mockKeyring = null;
   mockManifest = null;
   mockState = 'unset';
@@ -108,16 +112,43 @@ describe('apiRequest body encryption', () => {
     expect(sentBody(0)).toEqual({ text: 'ENC(secret)', tag: 'plain' });
   });
 
-  it('sends the body unchanged when the route has no rule or there is no manifest', async () => {
+  it('sends the body unchanged when the route has no rule', async () => {
     mockKeyring = {};
+    mockManifest = {};
     mockRequestJson.mockResolvedValue({});
 
-    await apiPost('/notes', { text: 'secret' });
-    mockManifest = {};
     await apiPost('/other', { text: 'secret' });
 
     expect(sentBody(0)).toEqual({ text: 'secret' });
-    expect(sentBody(1)).toEqual({ text: 'secret' });
+  });
+
+  it('fetches the rules once more when encryption is on and it has none, and encrypts by them', async () => {
+    mockKeyring = {};
+    mockRefreshManifest.mockImplementation(async () => {
+      mockManifest = {};
+      return mockManifest;
+    });
+    mockRequestJson.mockResolvedValue({});
+
+    await apiPost('/notes', { text: 'secret' });
+
+    expect(mockRefreshManifest).toHaveBeenCalledTimes(1);
+    expect(sentBody(0)).toEqual({ text: 'ENC(secret)' });
+  });
+
+  it('sends nothing when encryption is on and the server gives no rules', async () => {
+    mockKeyring = {};
+    mockRefreshManifest.mockResolvedValue(null);
+
+    await expect(apiPost('/notes', { text: 'secret' })).rejects.toBeInstanceOf(
+      EncryptionNotReadyError,
+    );
+    mockRefreshManifest.mockRejectedValue(new Error('offline'));
+    await expect(apiPost('/other', { text: 'secret' })).rejects.toBeInstanceOf(
+      EncryptionNotReadyError,
+    );
+
+    expect(mockRequestJson).not.toHaveBeenCalled();
   });
 
   it('refreshes a stale manifest and re-sends once, encrypted from the original body', async () => {
