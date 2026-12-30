@@ -114,6 +114,7 @@ export function flushRemoteLogs(): Promise<void> {
 
 export function setLogIdentity(identity: LogIdentity): void {
   logContextStore.set(compactIdentity(identity));
+  remoteLogTransport?.resumeAfterSignIn();
 }
 
 export function clearLogIdentity(): void {
