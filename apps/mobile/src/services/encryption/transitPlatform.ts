@@ -1,4 +1,5 @@
 import { gcm } from '@noble/ciphers/aes';
+import { p256 } from '@noble/curves/p256';
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { setTransitPlatform } from '@xyne/shared';
@@ -13,6 +14,9 @@ const nobleTransitCrypto: TransitCrypto = {
   deriveKey: async (secret, salt, info) => hkdf(sha256, new Uint8Array(secret), salt, info, 32),
   encrypt: async (key, iv, data, aad) => gcm(key as Uint8Array, iv, aad).encrypt(data),
   decrypt: async (key, iv, data, aad) => gcm(key as Uint8Array, iv, aad).decrypt(data),
+  // The encryption service signs r ‖ s and may give a high-S signature, which is valid.
+  verifyP256: async (publicKey, signature, data) =>
+    p256.verify(signature, sha256(data), publicKey, { prehash: false, lowS: false }),
 };
 
 const toResponse = (status: number, data?: unknown): TransitResponse => ({

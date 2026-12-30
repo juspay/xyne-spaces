@@ -100,7 +100,7 @@ export const encryptionManifest = controller(api.encryptionManifest.get, async (
     const result = await getEncryptionProvider().getTransitClientManifest({ tag, ...caller });
     if (!result) throw new ContractError(404, { error: 'Not found', message: 'No client encryption manifest for this tag' });
     reply.header('Cache-Control', 'no-store');
-    return { clientManifest: result.clientManifest };
+    return { clientManifest: result.clientManifest, ...(result.signature && { signature: result.signature }) };
   } catch (err) {
     if (err instanceof ContractError) throw err;
     logger.error('Failed to fetch client encryption manifest', {
