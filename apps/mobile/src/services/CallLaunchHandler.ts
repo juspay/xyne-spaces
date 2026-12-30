@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { CallKitPayload } from './CallKit.types';
 import { callService } from './Call/callService';
@@ -59,96 +58,6 @@ class CallLaunchHandler {
         console.error('[CallLaunchHandler] Listener error:', error);
       }
     });
-  }
-
-  /**
-   * Parse and store the launch intent when the app starts.
-   * This should be called early in the app lifecycle before navigation.
-   */
-  async captureLaunchIntent(): Promise<void> {
-    if (Platform.OS !== 'android') {
-      return;
-    }
-
-    const generation = getCallLaunchLifecycleGeneration();
-    const sessionMarker = getCallLaunchSessionMarker();
-    if (sessionMarker === null) {
-      return;
-    }
-
-    try {
-      // Native module will be used to get the initial intent
-      const intent = await this.getInitialIntent();
-      if (!isCurrentCallLaunchLifecycle(generation) || !intent) {
-        return;
-      }
-
-      // Check if this is a call action from background notification
-      if (!intent.extras?.['fromBackgroundNotification']) {
-        return;
-      }
-
-      const callAction = intent.extras['callAction'];
-      const callId = intent.extras['callId'];
-
-      if (!callAction || !callId) {
-        console.warn('[CallLaunchHandler] Missing callAction or callId in launch intent');
-        return;
-      }
-
-      // Store the pending action for processing after auth is ready
-      const launchIntent: LaunchCallIntent = {
-        callId: String(callId),
-        callerName: String(intent.extras['callerName'] || 'Unknown Caller'),
-        callType: intent.extras['callType'] === 'VIDEO' ? CallType.VIDEO : CallType.AUDIO,
-        callAction: callAction === 'decline' ? 'decline' : 'answer',
-        fromBackgroundNotification: true,
-        sessionMarker,
-      };
-
-      const channelIdValue = intent.extras['channelId'];
-      if (channelIdValue) {
-        launchIntent.channelId = String(channelIdValue);
-      }
-
-      // Capture auto-join/decline flags from notification actions
-      // When callAction is 'answer', we should auto-join the call
-      if (launchIntent.callAction === 'answer') {
-        launchIntent.autoJoinCall = true;
-      }
-      // When callAction is 'decline', we should auto-decline the call
-      if (launchIntent.callAction === 'decline') {
-        launchIntent.autoDeclineCall = true;
-      }
-
-      // Also check explicit flags if provided
-      const autoJoinCall = intent.extras['autoJoinCall'];
-      if (autoJoinCall === true || autoJoinCall === 'true') {
-        launchIntent.autoJoinCall = true;
-      }
-
-      const autoDeclineCall = intent.extras['autoDeclineCall'];
-      if (autoDeclineCall === true || autoDeclineCall === 'true') {
-        launchIntent.autoDeclineCall = true;
-      }
-
-      await AsyncStorage.setItem(pendingCallActionKey(sessionMarker), JSON.stringify(launchIntent));
-      if (
-        !isCurrentCallLaunchLifecycle(generation) ||
-        getCallLaunchSessionMarker() !== sessionMarker
-      ) {
-        return;
-      }
-      this.handled = false;
-      console.log('[CallLaunchHandler] Captured launch intent:', {
-        callAction,
-        callId,
-        autoJoinCall: launchIntent.autoJoinCall,
-        autoDeclineCall: launchIntent.autoDeclineCall,
-      });
-    } catch (error) {
-      console.error('[CallLaunchHandler] Failed to capture launch intent:', error);
-    }
   }
 
   /**
@@ -269,71 +178,6 @@ class CallLaunchHandler {
     this.handled = true;
     this.listeners = [];
     await clearPendingCallActionForSession(getCallLaunchLifecycleGeneration());
-  }
-
-  /**
-   * Get the initial launch intent from native.
-   * This uses a native module to access the intent that launched the app.
-   */
-  private async getInitialIntent(): Promise<{ extras?: Record<string, unknown> } | null> {
-    try {
-      // Try to get the initial intent from the app's Activity
-      // This requires a native module that can access the current Activity's intent
-      const { NativeModules } = await import('react-native');
-
-      // Try LotusLaunchIntentModule first (our custom module)
-      const launchModule = NativeModules['LotusLaunchIntentModule'];
-      if (launchModule?.getLaunchIntent) {
-        try {
-          const intent = await launchModule.getLaunchIntent();
-          if (intent?.extras) {
-            console.log(
-              '[CallLaunchHandler] Got intent from LotusLaunchIntentModule:',
-              intent.extras,
-            );
-            return intent;
-          }
-        } catch (moduleError) {
-          console.warn('[CallLaunchHandler] LotusLaunchIntentModule error:', moduleError);
-        }
-      }
-
-      // Fallback: Try to use RNCallKeep's launch data
-      try {
-        const RNCallKeep = await import('react-native-callkeep').then(m => m.default);
-        const callKeep = RNCallKeep as unknown as {
-          getLaunchData?: () => Promise<{ extras?: Record<string, unknown> } | null>;
-          _launchData?: { extras?: Record<string, unknown> };
-        };
-
-        if (typeof callKeep.getLaunchData === 'function') {
-          const launchData = await callKeep.getLaunchData();
-          if (launchData?.extras) {
-            console.log(
-              '[CallLaunchHandler] Got intent from CallKeep getLaunchData:',
-              launchData.extras,
-            );
-            return launchData;
-          }
-        }
-
-        if (callKeep._launchData?.extras) {
-          console.log(
-            '[CallLaunchHandler] Got intent from CallKeep _launchData:',
-            callKeep._launchData.extras,
-          );
-          return callKeep._launchData;
-        }
-      } catch (callKeepError) {
-        console.warn('[CallLaunchHandler] CallKeep error:', callKeepError);
-      }
-
-      console.log('[CallLaunchHandler] No launch intent found from any source');
-      return null;
-    } catch (error) {
-      console.error('[CallLaunchHandler] Error getting initial intent:', error);
-      return null;
-    }
   }
 
   /**

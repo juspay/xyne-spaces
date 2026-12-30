@@ -365,7 +365,9 @@ class MtlsNetworkClient(
                 headers = responseHeaders,
             )
         } catch (error: Exception) {
-            if (error.message == "Download cancelled") {
+            // A download that won't be resumed (every in-app one) has no use for its partial file,
+            // so it goes on any failure; a resumable one keeps it unless cancelled.
+            if (!resume || error.message == "Download cancelled") {
                 partFile.delete()
                 validatorFile.delete()
                 destination.takeIf { it.exists() && it.length() == 0L }?.delete()
@@ -617,14 +619,14 @@ class MtlsNetworkClient(
         }
     }
 
-    private fun stripFileScheme(path: String): String {
-        val withoutScheme = if (path.startsWith("file://")) path.removePrefix("file://") else path
-        return try {
-            java.net.URLDecoder.decode(withoutScheme, Charsets.UTF_8.name())
-        } catch (_: Exception) {
-            withoutScheme
-        }
-    }
+    /**
+     * The path as the caller gave it, without `file://`. Never URL-decoded here: JS hands a path
+     * already decoded (fileUriToNativePath) or a raw one (persistent downloads), so decoding again
+     * turned `%` and `+` in a file name into other characters, and cancel and cleanup, which use
+     * the name as given, missed the file actually written.
+     */
+    private fun stripFileScheme(path: String): String =
+        if (path.startsWith("file://")) path.removePrefix("file://") else path
 
     // Map overload kept for backward-compat (performMtlsMultipartUpload RN bridge uses ReadableMap)
     fun makeMtlsMultipartUpload(

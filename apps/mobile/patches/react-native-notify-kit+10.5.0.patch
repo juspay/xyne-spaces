@@ -2,19 +2,18 @@ diff --git a/android/src/main/java/app/notifee/core/NotificationManager.java b/a
 index 1549dce..ecbda45 100644
 --- a/android/src/main/java/app/notifee/core/NotificationManager.java
 +++ b/android/src/main/java/app/notifee/core/NotificationManager.java
-@@ -327,6 +327,30 @@ class NotificationManager {
+@@ -327,6 +327,29 @@ class NotificationManager {
  
              builder.setVisibility(androidModel.getVisibility());
  
-+            // Xyne: private message and reminder notifications show a generic placeholder on a
++            // Xyne: private message, reminder and SOS notifications show a placeholder on a
 +            // secure lock screen, so the alert is visible without its sender or text.
 +            String lockScreenText = lockScreenPlaceholderFor(androidModel);
 +            if (lockScreenText != null) {
 +              Context context = getApplicationContext();
 +              NotificationCompat.Builder publicBuilder =
 +                  new NotificationCompat.Builder(context, androidModel.getChannelId())
-+                      .setContentTitle(
-+                          context.getApplicationInfo().loadLabel(context.getPackageManager()))
++                      .setContentTitle(lockScreenTitleFor(context, notificationModel, androidModel))
 +                      .setContentText(lockScreenText)
 +                      .setCategory(androidModel.getCategory())
 +                      .setShowWhen(androidModel.getShowTimestamp())
@@ -33,17 +32,32 @@ index 1549dce..ecbda45 100644
              long timestamp = androidModel.getTimestamp();
              if (timestamp > -1) builder.setWhen(timestamp);
  
-@@ -1170,4 +1194,13 @@ class NotificationManager {
+@@ -1170,4 +1193,28 @@ class NotificationManager {
              },
              LISTENING_CACHED_THREAD_POOL);
    }
 +
-+  /** Xyne: lock-screen placeholder for private chat and reminder notifications, else null. */
++  /** Xyne: lock-screen placeholder for private chat, reminder and SOS notifications, else null. */
 +  private static String lockScreenPlaceholderFor(NotificationAndroidModel androidModel) {
 +    if (androidModel.getVisibility() != NotificationCompat.VISIBILITY_PRIVATE) return null;
 +    String category = androidModel.getCategory();
 +    if (NotificationCompat.CATEGORY_MESSAGE.equals(category)) return "New message";
 +    if (NotificationCompat.CATEGORY_REMINDER.equals(category)) return "New reminder";
++    if (NotificationCompat.CATEGORY_ALARM.equals(category)) return "SOS alert. Unlock to see details.";
 +    return null;
++  }
++
++  /**
++   * Xyne: the lock-screen title. An SOS alert (CATEGORY_ALARM) keeps its own title, which its
++   * automation writes to say what is wrong; its message stays hidden. Anything else shows the
++   * app's name.
++   */
++  private static CharSequence lockScreenTitleFor(
++      Context context, NotificationModel notificationModel, NotificationAndroidModel androidModel) {
++    if (NotificationCompat.CATEGORY_ALARM.equals(androidModel.getCategory())
++        && notificationModel.getTitle() != null) {
++      return TextUtils.fromHtml(notificationModel.getTitle());
++    }
++    return context.getApplicationInfo().loadLabel(context.getPackageManager());
 +  }
  }

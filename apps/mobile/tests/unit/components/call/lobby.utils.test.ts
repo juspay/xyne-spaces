@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { InvitationResponse } from '@xyne/shared';
 
-import { canAdmit, lobbyRequests } from '@/src/components/call/LobbyRequests/lobby.utils';
+import {
+  canAdmit,
+  lobbyRequests,
+  guestCount,
+  waitingNames,
+} from '@/src/components/call/LobbyRequests/lobby.utils';
 
 const row = (id: string, response: string, invitedAt: number, extra = {}) => ({
   id,
@@ -43,5 +48,35 @@ describe('canAdmit', () => {
     assert.equal(canAdmit(rows, 'me', false), true);
     assert.equal(canAdmit(rows, 'invited', false), false);
     assert.equal(canAdmit(rows, 'invited', true), true);
+  });
+});
+
+describe('several people waiting', () => {
+  const person = (name: string, isGuest = false) => ({
+    participantId: `p-${name}`,
+    userId: `u-${name}`,
+    name,
+    isGuest,
+  });
+
+  it('marks a named guest, as the single card does', () => {
+    assert.equal(waitingNames([person('Mei'), person('Aria', true)]), 'Mei and Aria (guest)');
+  });
+
+  it('counts the guests among those not named', () => {
+    assert.equal(
+      waitingNames([person('Mei'), person('Aria'), person('Raj', true), person('Ola', true)]),
+      'Mei, Aria and 2 more (2 guests)',
+    );
+    assert.equal(
+      waitingNames([person('Mei', true), person('Aria'), person('Raj')]),
+      'Mei (guest), Aria and 1 more',
+    );
+  });
+
+  it('reads the number of guests in the spoken summary', () => {
+    assert.equal(guestCount([person('Mei'), person('Aria', true)]), ', 1 guest');
+    assert.equal(guestCount([person('Mei', true), person('Aria', true)]), ', 2 guests');
+    assert.equal(guestCount([person('Mei'), person('Aria')]), '');
   });
 });

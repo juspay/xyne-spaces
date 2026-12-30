@@ -1,6 +1,7 @@
 import { AppState } from 'react-native';
 
 import { diagMmkv } from './instances';
+import { isSharedCleanupDue } from './sharedCleanup';
 import {
   hashMmkvKey,
   isSharedStoreFallbackAllowed,
@@ -80,11 +81,17 @@ function currentRuntime(): HandoffLastOp['runtime'] {
   return globalThis.__XYNE_HEADLESS__ === true ? 'headless' : 'main';
 }
 
-export function shouldUseSharedStoreFallback(): boolean {
+/** The app is open in the foreground, so the shared store can be used without the 0xdead10cc risk. */
+export function isSharedStoreReachable(): boolean {
   return isSharedStoreFallbackAllowed({
     appState: mapAppState(),
     runtime: currentRuntime(),
   });
+}
+
+/** Not while a sign-out's cleanup of it is due: what is there belongs to the ended session. */
+export function shouldUseSharedStoreFallback(): boolean {
+  return isSharedStoreReachable() && !isSharedCleanupDue();
 }
 
 export function recordHandoffOp<T>(op: HandoffOp, key: string, fn: () => T): T {

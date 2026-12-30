@@ -1678,6 +1678,7 @@ function buildCallLaunchGuardSource(androidPackage) {
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.util.Log
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -1757,7 +1758,7 @@ object CallLaunchGuard {
       return false
     } ?: return true
 
-    val isCallLaunch = CALL_TRIGGER_EXTRAS.any { extras.containsKey(it) }
+    val isCallLaunch = hasCallTrigger(extras, 0)
     if (!isCallLaunch) return true
 
     val presented = extras.getString(EXTRA_LAUNCH_PROOF)
@@ -1767,8 +1768,39 @@ object CallLaunchGuard {
       Log.w(TAG, "Ignoring call extras from an untrusted launch intent")
       CALL_EXTRAS.forEach(intent::removeExtra)
       intent.removeExtra(EXTRA_LAUNCH_PROOF)
+      // The same keys inside the wrappers LotusLaunchIntentModule copies up to the top.
+      for (key in WRAPPER_KEYS) {
+        val nested = extras.getBundle(key) ?: continue
+        intent.putExtra(key, withoutCallExtras(nested, 1))
+      }
     }
     return trusted
+  }
+
+  // Expo/FCM wrappers LotusLaunchIntentModule.writeExtras reads into the top level, to its depth.
+  private val WRAPPER_KEYS = listOf("data", "payload")
+  private const val MAX_WRAPPER_DEPTH = 3
+
+  private fun hasCallTrigger(bundle: Bundle, depth: Int): Boolean {
+    if (CALL_TRIGGER_EXTRAS.any { bundle.containsKey(it) }) return true
+    if (depth >= MAX_WRAPPER_DEPTH) return false
+    return WRAPPER_KEYS.any { key ->
+      val nested = bundle.getBundle(key)
+      nested != null && hasCallTrigger(nested, depth + 1)
+    }
+  }
+
+  private fun withoutCallExtras(bundle: Bundle, depth: Int): Bundle {
+    val copy = Bundle(bundle)
+    CALL_EXTRAS.forEach(copy::remove)
+    copy.remove(EXTRA_LAUNCH_PROOF)
+    if (depth < MAX_WRAPPER_DEPTH) {
+      for (key in WRAPPER_KEYS) {
+        val nested = copy.getBundle(key) ?: continue
+        copy.putBundle(key, withoutCallExtras(nested, depth + 1))
+      }
+    }
+    return copy
   }
 }
 `;
@@ -3212,6 +3244,44 @@ function withNativeIncomingCallAndroid(config) {
     return extras.getBoolean("isIncomingCall", false) && (callAction == "answer" || autoJoinCall)
   }
 
+  /** The answer the cover was last put up for; onResume re-applies the flags with the same one. */
+  private var lockScreenCoverIntent: android.content.Intent? = null
+
+  /** Found by this tag, also by CallNotificationDataModule, which cannot name this class. */
+  private val LOCK_SCREEN_COVER_TAG = "lotus-lock-screen-cover"
+
+  /**
+   * Over the lock screen the activity shows whatever screen the app was on until JS opens the
+   * call screen. A plain cover hides it meanwhile and takes every touch; the call screen takes it
+   * down (CallNotificationDataModule.releaseLockScreenCover), as do an unlock and a return to the
+   * lock screen.
+   */
+  private fun showLockScreenCover(intent: android.content.Intent?) {
+    if (intent === lockScreenCoverIntent) return
+    lockScreenCoverIntent = intent
+    val decor = window.decorView as? android.view.ViewGroup ?: return
+    if (decor.findViewWithTag<android.view.View>(LOCK_SCREEN_COVER_TAG) != null) return
+    val cover = android.view.View(this).apply {
+      tag = LOCK_SCREEN_COVER_TAG
+      setBackgroundColor(android.graphics.Color.rgb(17, 17, 17))
+      isClickable = true
+      isFocusable = true
+      elevation = 10000f
+    }
+    decor.addView(
+      cover,
+      android.view.ViewGroup.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    )
+  }
+
+  private fun removeLockScreenCover() {
+    val decor = window.decorView as? android.view.ViewGroup ?: return
+    decor.findViewWithTag<android.view.View>(LOCK_SCREEN_COVER_TAG)?.let { decor.removeView(it) }
+  }
+
   private fun applyAnsweredCallLockScreenFlags(intent: android.content.Intent?) {
     if (!isAnsweredCallLaunch(intent)) return
 
@@ -3219,6 +3289,8 @@ function withNativeIncomingCallAndroid(config) {
       clearAnsweredCallLockScreenFlags()
       return
     }
+
+    showLockScreenCover(intent)
 
     android.util.Log.d("LaunchIntent", "Applying lock-screen flags for locked incoming call")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -3251,6 +3323,7 @@ function withNativeIncomingCallAndroid(config) {
     wasAnsweredFromLockedScreen(intent) && isDeviceLocked()
 
   private fun clearAnsweredCallLockScreenFlags() {
+    removeLockScreenCover()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       setShowWhenLocked(false)
       setTurnScreenOn(false)
@@ -3306,6 +3379,8 @@ function withNativeIncomingCallAndroid(config) {
   override fun onResume() {
     super.onResume()
     syncAnsweredCallLockScreenFlags()
+    // Unlocked: nothing left to hide from whoever holds the phone.
+    if (!isDeviceLocked()) removeLockScreenCover()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -3955,6 +4030,59 @@ class CallNotificationDataModule(reactContext: ReactApplicationContext) :
         promise.resolve(true)
       } catch (e: Exception) {
         promise.reject("ERROR", e.message)
+      }
+    }
+  }
+
+  /**
+   * Takes down MainActivity's lock-screen cover once the call screen is showing: until then the
+   * cover hides the screen the app was on, which a call answered from the lock screen shows over
+   * it. Nothing to do when there is no cover.
+   */
+  @ReactMethod
+  fun releaseLockScreenCover() {
+    val activity = getCurrentActivity() ?: return
+    activity.runOnUiThread {
+      val decor = activity.window?.decorView as? android.view.ViewGroup ?: return@runOnUiThread
+      decor.findViewWithTag<android.view.View>("lotus-lock-screen-cover")?.let { decor.removeView(it) }
+    }
+  }
+
+  /**
+   * Before a call screen action that reaches past the call itself (add people, participants,
+   * share link, chat): true at once when the phone is not locked; otherwise asks the user to
+   * unlock it (PIN, pattern or biometric) and is true only once they did. A call answered from
+   * the lock screen shows over it, so without this anyone holding a locked phone could use them.
+   */
+  @ReactMethod
+  fun unlockForCallAction(promise: Promise) {
+    val keyguard = reactApplicationContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    if (keyguard?.isKeyguardLocked != true) {
+      promise.resolve(true)
+      return
+    }
+    val activity = getCurrentActivity()
+    if (activity == null) {
+      promise.resolve(false)
+      return
+    }
+    activity.runOnUiThread {
+      try {
+        keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
+          override fun onDismissSucceeded() {
+            promise.resolve(true)
+          }
+
+          override fun onDismissCancelled() {
+            promise.resolve(false)
+          }
+
+          override fun onDismissError() {
+            promise.resolve(false)
+          }
+        })
+      } catch (e: Exception) {
+        promise.resolve(false)
       }
     }
   }

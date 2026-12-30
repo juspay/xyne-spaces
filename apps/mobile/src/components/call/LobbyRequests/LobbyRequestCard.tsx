@@ -6,7 +6,7 @@ import { haptics } from '@/src/utils/haptics';
 import { GlassPanel } from '../GlassPanel';
 import { ParticipantAvatar } from '../ParticipantAvatar';
 import { callColors } from '../callTheme';
-import type { LobbyRequest } from './lobby.utils';
+import { guestCount, waitingNames, type LobbyRequest } from './lobby.utils';
 
 interface LobbyRequestCardProps {
   requests: LobbyRequest[];
@@ -62,7 +62,7 @@ export function LobbyRequestCard({
           accessibilityLabel={
             single
               ? `${first.name}${first.isGuest ? ', guest,' : ''} wants to join`
-              : `${requests.length} people waiting to join`
+              : `${requests.length} people waiting to join${guestCount(requests)}`
           }
         >
           <ParticipantAvatar identity={first.userId} name={first.name} size={AVATAR} />
@@ -109,13 +109,6 @@ export function LobbyRequestCard({
       </GlassPanel>
     </Animated.View>
   );
-}
-
-/** "Mei Cohen, Aria Khan and 2 more". */
-function waitingNames(requests: LobbyRequest[]): string {
-  const shown = requests.slice(0, 2).map(r => r.name);
-  const rest = requests.length - shown.length;
-  return rest > 0 ? `${shown.join(', ')} and ${rest} more` : shown.join(' and ');
 }
 
 function CardButton({

@@ -8,7 +8,11 @@ import {
 import type { EncryptionBootstrapContextValue } from '@xyne/shared/hooks';
 import { useAuth } from '../contexts/AuthContext';
 import { getAuthSessionGeneration } from '../services/authSessionLifecycle';
-import { setActiveKeyring } from '../services/encryption/activeKeyring';
+import {
+  markEncryptionSetupMounted,
+  setActiveKeyring,
+  setApiEncryptionPending,
+} from '../services/encryption/activeKeyring';
 import { transitBootstrapCache } from '../services/encryption/bootstrapCache';
 import { setSyncProxyTransitKey } from '../services/encryption/syncProxyKeyCookie';
 import {
@@ -69,9 +73,15 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
   // the dashboard does; the cookie is for Zero, which encrypts whenever there is a keyring.
   const { keyring, config } = state;
   const apiEncryption = config?.apiClientEncryptionEnabled === true;
+  const configKnown = config !== null;
   const fileChunkSize = config?.fileChunkSize;
+  // While mounted, a request body that may need encrypting waits for the keyring instead of
+  // going out in plaintext (apiClient); signed out, nothing is set up and bodies go as written.
+  useEffect(() => markEncryptionSetupMounted(), []);
   useEffect(() => {
     setActiveKeyring(apiEncryption ? keyring : null, fileChunkSize);
+    // Not known yet, or on: wait for the keyring. Only the server saying off lets bodies go plain.
+    setApiEncryptionPending(!configKnown || apiEncryption);
     if (keyring) {
       let cancelled = false;
       setSyncProxyTransitKey(keyring.clientPublicKey)
@@ -97,7 +107,7 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
       };
     }
     return (): void => setActiveKeyring(null);
-  }, [keyring, apiEncryption, fileChunkSize]);
+  }, [keyring, apiEncryption, configKnown, fileChunkSize]);
 
   // Ready only once the cookie is set: the sync proxy reads the key from it once, when the Zero
   // websocket connects, so a Zero opened before it would get every encrypted field withheld.

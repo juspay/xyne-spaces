@@ -6,6 +6,7 @@ import {
   extractSosAlert,
   extractSosAlertFromTrayData,
   isSosAlertData,
+  isValidSosAlertId,
 } from '@/src/notifications/sos/parser';
 
 describe('isSosAlertData', () => {
@@ -134,5 +135,29 @@ describe('extractSosAlertFromTrayData', () => {
 
   it('returns null for undefined tray data', () => {
     assert.equal(extractSosAlertFromTrayData(undefined), null);
+  });
+});
+
+describe('SOS alert ids', () => {
+  it('accepts the server’s ids', () => {
+    assert.equal(isValidSosAlertId('cmlgip2vx05oe95p792g2qybd'), true);
+    assert.equal(
+      extractSosAlert({
+        notificationType: 'sos_alert',
+        notificationId: 'cmlgip2vx05oe95p792g2qybd',
+      })?.id,
+      'cmlgip2vx05oe95p792g2qybd',
+    );
+  });
+
+  it('refuses an id that could change the address a dismissal goes to', () => {
+    for (const id of ['../users/me', 'n1/../../x', 'n1?x=1', 'n1%2F', 'a b', 'x'.repeat(65)]) {
+      assert.equal(isValidSosAlertId(id), false, id);
+      assert.equal(
+        extractSosAlert({ notificationType: 'sos_alert', notificationId: id }),
+        null,
+        id,
+      );
+    }
   });
 });

@@ -104,7 +104,7 @@ patchedDependencies:
     hash: 302c473606936855b3850894faf8ad276f372ad16dcfd315d95c2ee4e0756b9b
     path: patches/react-native-nitro-modules+0.35.10.patch
   react-native-notify-kit@10.5.0:
-    hash: b081d66e00d63d8e999ef33acfeafb67c394b5e25373369e7c490341783040c3
+    hash: e2b934f4d2a6c57448aec62d00ea77229d6a82438cc186b0dfe5e313c95d13be
     path: patches/react-native-notify-kit+10.5.0.patch
   react-native-webview@14.0.1:
     hash: 31aece2b8eb4ea98f531809a475eba0fba57edb2b05b67ea51583c358f3d4349
@@ -389,7 +389,7 @@ importers:
         version: 0.35.10(patch_hash=302c473606936855b3850894faf8ad276f372ad16dcfd315d95c2ee4e0756b9b)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
       react-native-notify-kit:
         specifier: 10.5.0
-        version: 10.5.0(patch_hash=b081d66e00d63d8e999ef33acfeafb67c394b5e25373369e7c490341783040c3)(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))
+        version: 10.5.0(patch_hash=e2b934f4d2a6c57448aec62d00ea77229d6a82438cc186b0dfe5e313c95d13be)(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))
       react-native-pager-view:
         specifier: 9.0.7
         version: 9.0.7(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
@@ -18204,7 +18204,7 @@ snapshots:
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0)
 
-  react-native-notify-kit@10.5.0(patch_hash=b081d66e00d63d8e999ef33acfeafb67c394b5e25373369e7c490341783040c3)(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0)):
+  react-native-notify-kit@10.5.0(patch_hash=e2b934f4d2a6c57448aec62d00ea77229d6a82438cc186b0dfe5e313c95d13be)(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0)):
     dependencies:
       react-native: 0.88.1(@babel/core@7.29.7)(@react-native-community/cli@21.0.0(typescript@6.0.3))(@react-native/metro-config@0.88.1(@babel/core@7.29.7))(@types/react@19.3.3)(react@19.3.0)
     optionalDependencies:

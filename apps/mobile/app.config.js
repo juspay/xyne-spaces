@@ -11,6 +11,8 @@ const {
   iosAppGroupIdentifier,
 } = require('./config/variants.cjs');
 
+const APPLE_TEAM_ID = 'YM9U73Z2JM';
+
 /**
  * Expo evaluates this file with Sucrase + requireFromString (CommonJS).
  * With package.json "type": "module", shared helpers must live in .cjs files.
@@ -52,7 +54,7 @@ module.exports = ({ config }) => {
       ...(v.iosBuildNumber ? { buildNumber: v.iosBuildNumber } : {}),
       bundleIdentifier: v.iosBundleIdentifier,
       googleServicesFile: googleServicesPlistPath(v),
-      appleTeamId: 'YM9U73Z2JM',
+      appleTeamId: APPLE_TEAM_ID,
       entitlements: { 'aps-environment': 'development' },
       infoPlist: {
         CFBundleURLTypes: [
@@ -66,7 +68,7 @@ module.exports = ({ config }) => {
         NSMicrophoneUsageDescription:
           'Allow Xyne Spaces to use your microphone for calls and voice features.',
         NSSpeechRecognitionUsageDescription:
-          'Allow Xyne Spaces to turn what you say into text for Xyne AI.',
+          'Allow Xyne Spaces to turn what you say into text when you dictate. This happens on your iPhone when it can; otherwise your voice is sent to Apple to be turned into text.',
         NSLocationWhenInUseUsageDescription: 'Allow Xyne Spaces to access your location.',
         UIBackgroundModes: ['voip', 'remote-notification', 'fetch', 'audio'],
         AppGroupIdentifier: iosAppGroupIdentifier(v),
@@ -231,6 +233,8 @@ module.exports = ({ config }) => {
     extra: {
       ...config?.extra,
       appVariant: variantKey,
+      /** The Keychain group the app shares with its notification extension (withSharedAuthTokenIOS). */
+      lotusKeychainAccessGroup: `${APPLE_TEAM_ID}.${v.iosBundleIdentifier}`,
       googleSignInIosClientId: v.googleSignInIosClientId,
       googleSignInWebClientId: v.googleSignInWebClientId,
       /**

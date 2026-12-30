@@ -6,7 +6,13 @@ import type { ReplyTarget } from '../types';
 
 // Send a reply from a notification. Thread replies post into the thread
 // conversation; main/DM replies create a new conversation in the channel (req #3).
-export async function sendReply(target: ReplyTarget, plainText: string): Promise<void> {
+// `workspaceId` (the push's) lets a reply sent while the app is closed be encrypted from that
+// workspace's saved setup; without one that can serve it, the reply is not sent.
+export async function sendReply(
+  target: ReplyTarget,
+  plainText: string,
+  workspaceId?: string,
+): Promise<void> {
   const headers = await buildAuthenticatedHeaders();
   const content = plainTextToHtml(plainText.trim());
   if (!content || content === '<p></p>') throw new Error('reply text is empty');
@@ -15,13 +21,13 @@ export async function sendReply(target: ReplyTarget, plainText: string): Promise
     await apiPost(
       `/conversations/${target.conversationId}/messages`,
       { content, msgType: 'USER' },
-      { headers },
+      { headers, ...(workspaceId ? { workspaceId } : {}) },
     );
   } else {
     await apiPost(
       `/channels/${target.channelId}/conversations`,
       { content, msgType: 'USER' },
-      { headers },
+      { headers, ...(workspaceId ? { workspaceId } : {}) },
     );
   }
 }

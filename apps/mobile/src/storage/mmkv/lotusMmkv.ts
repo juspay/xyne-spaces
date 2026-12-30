@@ -1,5 +1,5 @@
-import { cacheMmkv, handoffMmkv } from './instances';
-import { isHandoffKey, isLegacyAuthHandoffKey } from './keyPolicy';
+import { cacheMmkv, handoffMmkv, notificationMmkv } from './instances';
+import { isHandoffKey, isLegacyAuthHandoffKey, isNotificationStoreKey } from './keyPolicy';
 import { recordHandoffOp, shouldUseSharedStoreFallback } from './lastHandoffOp';
 
 type MmkvStore = typeof cacheMmkv;
@@ -60,6 +60,9 @@ export const lotusStorage = {
       if (cached !== undefined) return cached;
       return recordHandoffOp('get', key, () => handoffMmkv.getString(key));
     }
+    if (isNotificationStoreKey(key)) {
+      return recordHandoffOp('get', key, () => notificationMmkv.getString(key));
+    }
     if (isHandoffKey(key)) {
       return recordHandoffOp('get', key, () => handoffMmkv.getString(key));
     }
@@ -68,6 +71,9 @@ export const lotusStorage = {
 
   getBoolean(key: string): boolean | undefined {
     if (isLegacyAuthHandoffKey(key)) return undefined;
+    if (isNotificationStoreKey(key)) {
+      return recordHandoffOp('get', key, () => notificationMmkv.getBoolean(key));
+    }
     if (isHandoffKey(key)) {
       return recordHandoffOp('get', key, () => handoffMmkv.getBoolean(key));
     }
@@ -77,6 +83,9 @@ export const lotusStorage = {
 
   getNumber(key: string): number | undefined {
     if (isLegacyAuthHandoffKey(key)) return undefined;
+    if (isNotificationStoreKey(key)) {
+      return recordHandoffOp('get', key, () => notificationMmkv.getNumber(key));
+    }
     if (isHandoffKey(key)) {
       return recordHandoffOp('get', key, () => handoffMmkv.getNumber(key));
     }
@@ -86,6 +95,12 @@ export const lotusStorage = {
   set(key: string, value: boolean | string | number): void {
     if (isLegacyAuthHandoffKey(key)) {
       throw new Error(`Legacy auth handoff key is write-disabled: ${key}`);
+    }
+    if (isNotificationStoreKey(key)) {
+      recordHandoffOp('set', key, () => {
+        notificationMmkv.set(key, value);
+      });
+      return;
     }
     if (isHandoffKey(key)) {
       recordHandoffOp('set', key, () => {
@@ -102,6 +117,14 @@ export const lotusStorage = {
       recordHandoffOp('remove', key, () => handoffMmkv.remove(key));
       return;
     }
+    if (isNotificationStoreKey(key)) {
+      recordHandoffOp('remove', key, () => {
+        notificationMmkv.remove(key);
+        // A copy older versions left in the plain store goes too (a sign-out removes every one).
+        if (notificationMmkv !== handoffMmkv) handoffMmkv.remove(key);
+      });
+      return;
+    }
     if (isHandoffKey(key)) {
       recordHandoffOp('remove', key, () => {
         handoffMmkv.remove(key);
@@ -113,6 +136,9 @@ export const lotusStorage = {
   },
 
   contains(key: string): boolean {
+    if (isNotificationStoreKey(key)) {
+      return recordHandoffOp('get', key, () => notificationMmkv.contains(key));
+    }
     if (isHandoffKey(key)) {
       return recordHandoffOp('get', key, () => handoffMmkv.contains(key));
     }
@@ -127,6 +153,9 @@ export const lotusStorage = {
       return [...keys];
     }
     for (const key of recordHandoffOp('getAllKeys', '', () => handoffMmkv.getAllKeys())) {
+      keys.add(key);
+    }
+    for (const key of recordHandoffOp('getAllKeys', '', () => notificationMmkv.getAllKeys())) {
       keys.add(key);
     }
     return [...keys];

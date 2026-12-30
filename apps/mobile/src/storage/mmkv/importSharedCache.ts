@@ -1,9 +1,19 @@
 import { AppState } from 'react-native';
 
 import { copyMmkvValue } from './copyValue';
-import { cacheMmkv, handoffMmkv } from './instances';
-import { isHandoffKey, isLegacyAuthHandoffKey, isSharedCacheImportKey } from './keyPolicy';
+import { cacheMmkv, handoffMmkv, isSeparateNotificationStore, notificationMmkv } from './instances';
+import {
+  isHandoffKey,
+  isLegacyAuthHandoffKey,
+  isNotificationStoreKey,
+  isSharedCacheImportKey,
+} from './keyPolicy';
 import { recordHandoffOp, withMmkvCaller } from './lastHandoffOp';
+import {
+  canReachNotificationStore,
+  clearSharedCleanupDue,
+  isSharedCleanupDue,
+} from './sharedCleanup';
 
 const MIGRATION_FLAG_KEY = 'lotus-cache:migrated-v1';
 
@@ -36,12 +46,26 @@ export function importSharedMmkvCache(): void {
   withMmkvCaller('import', () => {
     try {
       const migrated = cacheMmkv.getBoolean(MIGRATION_FLAG_KEY) === true;
+      // A sign-out that could not reach this store: what is in it belongs to the ended session.
+      const cleanupDue = isSharedCleanupDue();
       const sharedKeys = recordHandoffOp('getAllKeys', '', () => handoffMmkv.getAllKeys());
       for (const key of sharedKeys) {
         if (AppState.currentState !== 'active') {
           return;
         }
         if (isHandoffKey(key) || isLegacyAuthHandoffKey(key)) {
+          continue;
+        }
+        if (cleanupDue) {
+          removeFromHandoff(key);
+          continue;
+        }
+        if (isNotificationStoreKey(key)) {
+          // Texts older versions kept unencrypted: into the encrypted store, when there is one.
+          if (isSeparateNotificationStore) {
+            if (!notificationMmkv.contains(key)) copyMmkvValue(handoffMmkv, notificationMmkv, key);
+            removeFromHandoff(key);
+          }
           continue;
         }
 
@@ -54,6 +78,12 @@ export function importSharedMmkvCache(): void {
         }
 
         removeFromHandoff(key);
+      }
+      if (cleanupDue && canReachNotificationStore()) {
+        for (const key of notificationMmkv.getAllKeys()) {
+          if (isNotificationStoreKey(key)) notificationMmkv.remove(key);
+        }
+        clearSharedCleanupDue();
       }
       if (!migrated) {
         cacheMmkv.set(MIGRATION_FLAG_KEY, true);

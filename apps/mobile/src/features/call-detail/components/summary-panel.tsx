@@ -58,6 +58,13 @@ function CanvasTabContent({
   );
 
   if (document.status === 'loading') return <ShimmerLines />;
+  if (document.status === 'denied') {
+    return (
+      <Text className='text-sm leading-5' style={{ color: muted }}>
+        {"You don't have access to these notes."}
+      </Text>
+    );
+  }
 
   if (document.status === 'ready') {
     return (

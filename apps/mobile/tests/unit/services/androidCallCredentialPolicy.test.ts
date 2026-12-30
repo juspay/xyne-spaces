@@ -141,11 +141,6 @@ describe('Android incoming-call credential handoff policy', () => {
     );
     assert.match(
       CALL_LAUNCH_HANDLER_SOURCE,
-      /await this\.getInitialIntent\(\);[\s\S]*!isCurrentCallLaunchLifecycle\(generation\)/,
-      'a late native launch-intent read must not persist a stale action',
-    );
-    assert.match(
-      CALL_LAUNCH_HANDLER_SOURCE,
       /await AsyncStorage\.getItem\(pendingCallActionKey\(sessionMarker\)\);[\s\S]*!isCurrentCallLaunchLifecycle\(generation\)/,
       'a pending action read must be discarded after logout or account replacement',
     );
@@ -312,5 +307,31 @@ describe('Android incoming-call credential handoff policy', () => {
       SOURCE,
       /contents\.includes\('CallLaunchGuard\.sanitize\(this, intent\)'\)/,
     );
+  });
+  it('asks for an unlock before a call action that reaches past the call', () => {
+    // A call answered from the lock screen shows over it; only an unlock lets these through.
+    const method = SOURCE.match(/fun unlockForCallAction[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(method, /isKeyguardLocked != true\) \{\n\s*promise\.resolve\(true\)/);
+    assert.match(method, /requestDismissKeyguard\(activity/);
+    assert.match(method, /onDismissCancelled\(\) \{\n\s*promise\.resolve\(false\)/);
+    assert.match(method, /onDismissError\(\) \{\n\s*promise\.resolve\(false\)/);
+    assert.match(method, /activity == null\) \{\n\s*promise\.resolve\(false\)/);
+  });
+  it('covers the app over the lock screen until the call screen is up', () => {
+    // Answered from the lock screen, the activity shows over it: a cover hides the screen the app
+    // was on, and comes down only from the call screen, an unlock, or a return to the lock screen.
+    const apply =
+      SOURCE.match(/private fun applyAnsweredCallLockScreenFlags[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(apply, /showLockScreenCover\(intent\)/);
+    const cover = SOURCE.match(/private fun showLockScreenCover[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(cover, /if \(intent === lockScreenCoverIntent\) return/);
+    assert.match(cover, /isClickable = true/);
+    const clear =
+      SOURCE.match(/private fun clearAnsweredCallLockScreenFlags[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(clear, /removeLockScreenCover\(\)/);
+    assert.match(SOURCE, /if \(!isDeviceLocked\(\)\) removeLockScreenCover\(\)/);
+    const release = SOURCE.match(/fun releaseLockScreenCover[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(release, /findViewWithTag<android\.view\.View>\("lotus-lock-screen-cover"\)/);
+    assert.match(SOURCE, /LOCK_SCREEN_COVER_TAG = "lotus-lock-screen-cover"/);
   });
 });

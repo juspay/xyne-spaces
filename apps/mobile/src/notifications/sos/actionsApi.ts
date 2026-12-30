@@ -26,10 +26,13 @@ export async function dismissSosAlert(alert: SosAlert): Promise<void> {
   try {
     const headers = await buildAuthenticatedHeaders();
     if (!isAuthScopeCurrent(generation, operation)) return;
-    await apiRequest<{ success: boolean }>(`/notifications/${alert.id}/dismiss`, {
-      method: 'PATCH',
-      headers,
-    });
+    await apiRequest<{ success: boolean }>(
+      `/notifications/${encodeURIComponent(alert.id)}/dismiss`,
+      {
+        method: 'PATCH',
+        headers,
+      },
+    );
   } catch {
     // The local user already acted. Keep this non-fatal; server sync can re-deliver if needed.
   }
