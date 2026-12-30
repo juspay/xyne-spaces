@@ -117,7 +117,7 @@ it("starts an agent's own run with Spaces' note, and says when that note is refu
     ...(note ? { spacesAgent: note } : {}),
   } as never);
   m.prepareDataPlaneRun.mockRejectedValue(new Error("data plane /v1/runs/start 403: own-run-note-required"));
-  const refused = { ok: false, status: 403, error: "Spaces' note for this agent run is missing or no longer valid" };
+  const refused = { ok: false, status: 403, code: "own-run-note", error: "Spaces' note for this agent run is missing or no longer valid" };
   expect(await start("spaces-note")).toEqual(refused);
   expect(m.prepareDataPlaneRun.mock.lastCall![0]).toMatchObject({ approval: { spacesAgent: "spaces-note" } });
   expect(await start()).toEqual(refused);

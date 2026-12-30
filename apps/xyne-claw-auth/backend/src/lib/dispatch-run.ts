@@ -9,6 +9,8 @@ export interface RunDispatchResult {
   success: boolean;
   sessionId?: string;
   error?: string;
+  /** The refusal's code, for the log. */
+  code?: string;
   status: number;
   queued?: boolean;
   queuePosition?: number;

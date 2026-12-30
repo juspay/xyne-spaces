@@ -82,7 +82,7 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/(\bapi[_-]?key\b["'\s]*[:=]\s*["']?)([A-Za-z0-9_\-]{12,})/gi, "$1<redacted>"],
   [/\bsk-[\w-]{16,}/g, "sk-<redacted>"],
   [/(\b(?:[Bb]earer|Basic)\s+)[A-Za-z0-9._~+/=-]{16,}/g, "$1<redacted>"],
-  [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)[^/:@\s"]{0,256}:[^/@\s"]{1,256}@/gi, "$1<redacted>@"],
+  [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)(?:[^/:@\s"]|"(?![,:}\]])){0,256}:(?:[^/@\s"]|"(?![,:}\]])){1,256}@/gi, "$1<redacted>@"],
   [/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[A-Za-z0-9+/=\s\\]{0,16384}/g, "<redacted key>"],
   // A JSON Web Token, looked for once per run of its characters, as in tools/sandbox/redact.ts; $1 is what stands before it.
   [/(?<![\w-])(?=[\w-]+\.eyJ[\w-]{8,}\.[\w-]{8,})([\w-]*?)\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}/g, "$1<redacted token>"],

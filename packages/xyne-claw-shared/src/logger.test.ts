@@ -63,6 +63,14 @@ it("leaves the fields after an address with a port", () => {
   expect(lines[0]).toContain('{"url":"https://claw.internal:8443","run":"cmd1","status":502,"by":"<email>"}');
 });
 
+it("masks a password that holds a quote", () => {
+  const url = `postgres://user:${"q".repeat(6)}"ss@db:5432/x`;
+  log.info(url);
+  log.info(JSON.stringify({ url, run: "cmd1" }));
+  for (const line of lines) expect(line).toContain("postgres://<redacted>@db:5432/x");
+  expect(lines[1]).toContain('"run":"cmd1"');
+});
+
 it("masks a long line in little time", () => {
   const started = performance.now();
   for (const part of ["-eyJaaaaaaaa.", "eyJ-", "a.b@", "x://a:", "a".repeat(13)]) log.info(part.repeat(20_000));

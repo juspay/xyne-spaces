@@ -509,7 +509,7 @@ describe("handleTwinApprovalResult", () => {
       await handleTwinApprovalResult(makeCtx(), { twinDelivery: { action: "reply", message: "on it" } }, "sess-1");
 
       expect(mocks.logError).toHaveBeenCalledWith(
-        "[webhook/result] Twin reply-draft create failed: 500 — staying silent, session sess-1",
+        "[webhook/result] Twin reply-draft create failed: 500 4 chars — staying silent, session sess-1",
       );
       expect(mocks.recordPending).not.toHaveBeenCalled();
       expect(mocks.deleteSession).toHaveBeenCalledTimes(1);

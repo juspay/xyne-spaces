@@ -1865,7 +1865,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         userId,
       });
       if (validationError) {
-        log.info(`[mcp/call] validator rejected ${serverType}/${tool}: ${validationError}`);
+        log.info(`[mcp/call] session=${req.params.sessionId} validator rejected ${serverType}/${tool}: ${validationError.length} chars`);
         res.json({ success: true, data: { content: `Cannot ${tool}: ${validationError}` } });
         return;
       }

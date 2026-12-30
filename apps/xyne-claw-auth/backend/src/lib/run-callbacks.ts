@@ -6,6 +6,7 @@
  * as its route's gate does, opens the body as its route does, then calls the function the route
  * calls. Route modules load on first use: they import this one.
  */
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { createLogger } from "../logger.js";
 import { runAs, type Principal } from "../acl/principal.js";
 import { runPrincipal, storedRunPrincipal } from "../acl/identity.js";
@@ -85,6 +86,7 @@ async function asRun(
   try {
     principal = await principalFor(claims, !("token" in run));
   } catch (err) {
+    log.error(`[run-callbacks] ${claims.sid}: could not read the run's person: ${errorForLog(err)}`);
     return { status: 503, body: { success: false, error: errMsg(err) } };
   }
   return runAs(principal, () => settle(claims.sid, () => fn(claims, parsed)));
@@ -118,6 +120,7 @@ async function settle(label: string, fn: () => Promise<CallbackOutcome>): Promis
     out.after?.().catch((err) => log.error(`[run-callbacks] ${label}: ${errMsg(err)}`));
     return { status: out.status, body: out.body };
   } catch (err) {
+    log.error(`[run-callbacks] ${label}: ${errorForLog(err)}`);
     return { status: 500, body: { success: false, error: errMsg(err) } };
   }
 }

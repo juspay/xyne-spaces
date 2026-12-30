@@ -17,6 +17,9 @@ const TEXT_NAMES = new Set([
   "answer", "refusal", "generated_for", "lastRetryReason", "notGranted", "serverTypes", "providers",
   "body", "raw", "rawContent", "rawOutput", "content", "fallbackContent", "lastFallbackUnderlying", "argsRaw", "text", "errorText", "preview", "errorMessage",
   "fileName", "relPath", "relativePath", "safePath", "forwarded", "userName", "senderName", "channelName", "userEmail", "email", "handle", "human",
+  "filename", "filePath", "originalName", "displayName", "fullName", "agentName", "conversationTitle", "searchQuery", "searchQueries", "queries",
+  "userMessage", "reply", "responseText", "bodyText", "errBody", "errText", "snippet", "description", "subject", "args", "params", "payload",
+  "emptyReasonDetail", "validationError", "attachment.name", "user.name", "channel.name", "agent.name",
 ]);
 
 /** `file: value` pairs that hold no such text. */
@@ -120,6 +123,7 @@ test("the scan sees the text a log call prints", () => {
   expect(names("logErr(answer); sandboxLog.info(file.name); this.logger.warn(refusal)")).toEqual(["answer", "file.name", "refusal"]);
   expect(names("log(`${truncate(task, 80)} ${decision.reason} ${ctx.file.name} ${(p as { title: string }).query}`)")).toEqual(["task", "decision.reason", "file.name", "query"]);
   expect(names("log(`${items.some((i) => i.text)} ${text.search(/x/)}`)")).toEqual([]);
+  expect(names("log.warn('x', { ...payload }); log.info(`${user.name} ${agent.slug}`)")).toEqual(["payload", "user.name"]);
   expect(names("send(fileName); Math.log(raw); catalog(name); dialog.log2(text)")).toEqual([]);
 });
 

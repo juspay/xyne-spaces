@@ -1,4 +1,4 @@
-import { replyForLog } from "xyne-claw-shared/log-fields";
+import { errorForLog, replyForLog } from "xyne-claw-shared/log-fields";
 import { prisma } from "../db.js";
 import { runAs } from "../acl/principal.js";
 import { servicePrincipal } from "../acl/identity.js";
@@ -266,6 +266,7 @@ async function dispatchNext(agentKey: string): Promise<boolean> {
   try {
     outcome = await dispatcher(run);
   } catch (err) {
+    log.error(`dispatching queued run failed agent=${agentKey} session=${run.sessionId}: ${errorForLog(err)}`);
     outcome = { status: 500, body: { error: errMsg(err) } };
   }
   const kind = classifyDispatch(outcome);

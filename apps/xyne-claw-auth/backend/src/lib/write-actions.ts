@@ -47,6 +47,8 @@ export interface WriteActionResult {
   error?: string;
   /** The data plane's reason a stored connection's write was refused (e.g. "device-signature-required"). */
   reason?: string;
+  /** What was refused before the write was tried, for the log. */
+  code?: string;
   createdSkillId?: string;
 }
 
@@ -86,9 +88,9 @@ export async function executeWriteAction(
   const { verifyActionSignature, writeActionPayload } = await import("../routes/mcp.js");
   const actionCore = writeActionPayload(action);
   if (!verifyActionSignature(actionCore, signature)) {
-    return { ok: false, content: "", error: "Signature verification failed — action may have been tampered with." };
+    return { ok: false, content: "", code: "bad-signature", error: "Signature verification failed — action may have been tampered with." };
   }
-  if (writeActionExpired(signature)) return { ok: false, content: "", error: WRITE_ACTION_EXPIRED };
+  if (writeActionExpired(signature)) return { ok: false, content: "", code: "write-action-expired", error: WRITE_ACTION_EXPIRED };
 
   try {
     // 2a. Agent-authoring writes (agents, subagents, MCP servers) — no MCP
@@ -128,7 +130,7 @@ export async function executeWriteAction(
     // 2d. The bot's own send: posts with the bot's token, not as the person. The caller has
     // checked that this agent queued it.
     if (isBotSend(serverType, tool)) {
-      if (!agentContext.clawAgentId) return { ok: false, content: "", error: "This agent can't post in Spaces." };
+      if (!agentContext.clawAgentId) return { ok: false, content: "", code: "agent-cannot-post", error: "This agent can't post in Spaces." };
       return { ok: true, content: await sendAsBot({ clawAgentId: agentContext.clawAgentId, workspaceId: agentContext.workspaceId }, params) };
     }
 
@@ -137,7 +139,7 @@ export async function executeWriteAction(
     const { callTool } = await import("../mcp/runner.js");
     const { resolveConnectorDefinitionForUser } = await import("../mcp/connector-definitions.js");
     if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
-      return { ok: false, content: "", error: `No adapter for server type: ${serverType}` };
+      return { ok: false, content: "", code: "no-adapter", error: `No adapter for server type: ${serverType}` };
     }
 
     if (AMBIENT_USER_CREDENTIAL_SERVER_TYPES.has(serverType)) {
@@ -165,7 +167,7 @@ export async function executeWriteAction(
         const result = await callTool(userId, serverType, credentials, tool, params);
         return { ok: true, content: result.content };
       }
-      return { ok: false, content: "", error: `No ${serverType} connection for this user.` };
+      return { ok: false, content: "", code: "no-connection", error: `No ${serverType} connection for this user.` };
     }
 
     // Same resolver /mcp/call used to queue the write, so a subagent's write

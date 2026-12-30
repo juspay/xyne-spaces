@@ -8,6 +8,10 @@ it("a service's error reply is its code or type, else its length", () => {
   expect(replyForLog(JSON.stringify({ error: { code: 400, type: "None", message: "litellm.ContextWindowExceededError: zebra" } }))).toBe("ContextWindowExceededError");
   expect(replyForLog(JSON.stringify({ error: { code: 429 } }))).toBe("429");
   expect(replyForLog(JSON.stringify({ error: "ref-unavailable" }))).toBe("ref-unavailable");
+  expect(replyForLog(JSON.stringify({ error: { type: "invalid_request_error", message: "prompt is too long: 9 zebras" } }))).toBe("invalid_request_error prompt is too long");
+  expect(replyForLog(JSON.stringify({ success: false, error: "LiteLLM error: 429" }))).toBe("429");
+  expect(replyForLog(JSON.stringify({ success: false, error: "LITELLM_API_KEY not set on claw" }))).toBe("LITELLM_API_KEY not set on claw");
+  expect(replyForLog(JSON.stringify({ success: false, code: "agent-disabled", error: "a zebra is disabled" }))).toBe("agent-disabled");
   for (const body of ["", "null", "a zebra", '{"error":{"code":"zebra', JSON.stringify({ error: "a zebra" }), JSON.stringify({ zebra: 1 })]) {
     expect(replyForLog(body)).toBe(`${body.length} chars`);
   }
@@ -34,6 +38,25 @@ it.each([
   ["You have hit your ChatGPT usage limit (zebra plan).", "usage limit"],
   ["zebra: Quota Exceeded", "Quota Exceeded"],
   [new Error("Slack files.completeUploadExternal failed: missing_scope"), "Error missing_scope"],
+  [withFields({ name: "WebAPIPlatformError", code: "slack_webapi_platform_error", data: { ok: false, error: "not_in_channel" } }), "WebAPIPlatformError not_in_channel"],
+  ["Channel is archived: zebra_letters", "34 chars"],
+  ["An API error occurred: channel_not_found", "channel_not_found"],
+  ["OAuth error: invalid_grant", "invalid_grant"],
+  ["model stopped responding for 120s", "model stopped responding"],
+  [withFields({ name: "WebAPIRequestError", code: "slack_webapi_request_error", message: "A request error occurred: connect ECONNREFUSED 10.0.0.1:443" }), "WebAPIRequestError slack_webapi_request_error ECONNREFUSED"],
+  [Object.assign(new Error("400 the zebra was terminated"), { status: 400, type: "invalid_request_error" }), "Error 400 invalid_request_error terminated"],
+  [Object.assign(new Error("MCP error -32001: Request timed out"), { name: "McpError", code: -32001 }), "McpError -32001 Request timed out"],
+  [Object.assign(new Error("MCP error -32000: a zebra"), { name: "McpError", code: -32000 }), "McpError -32000"],
+  [`500 ${JSON.stringify({ error: "upstream returned 502 for a zebra" })}`, "500"],
+  [`400 ${JSON.stringify({ error: { type: "invalid_request_error", message: "Your credit balance is too low, zebra" } })}`, "400 invalid_request_error credit balance is too low"],
+  [new Error("400 provider error 400 (budget_exceeded)"), "Error 400 budget_exceeded"],
+  [Object.assign(new Error("400 provider error 400 (key_model_access_denied)"), { status: 400, type: "invalid_request_error" }), "Error 400 key_model_access_denied"],
+  ["400 litellm.BadRequestError: zebra, prompt is too long", "400 BadRequestError prompt is too long"],
+  [withFields({ httpStatus: 403 }), "Error 403"],
+  [withFields({ code: "23505" }), "Error 23505"],
+  [withFields({ code: 14 }), "Error 14"],
+  [withFields({ status: 503, cause: new TypeError("fetch failed", { cause: Object.assign(new Error("zebra"), { code: "ECONNREFUSED" }) }) }), "Error 503 ECONNREFUSED"],
+  ["ENOENT: no such file or directory, open '/zebra.md'", "ENOENT"],
   ["Connection error.", "Connection error"],
   ["CLAW_ZEBRA_URL not configured", "CLAW_ZEBRA_URL not configured"],
   ["llm-timeout", "llm-timeout"],
@@ -51,6 +74,10 @@ it("an error with neither is its name, its message's length and where it was thr
   expect(errorForLog(err)).toMatch(/^Error 36 chars at log-fields\.test\.ts:\d+$/);
   err.stack = `Error: ${err.message}\n    at ${"a (".repeat(200_000)}\n    at native\n    at run (file:///srv/app (1)/run.ts:12:3)`;
   expect(errorForLog(err)).toBe("Error 36 chars at run.ts:12");
+  err.stack = `Error: ${err.message}\n    at parse (node:internal/deps/undici/undici:5959:19)\n    at x (/app/node_modules/zebra/x.js:1:1)\n    at read (/app/src/read.ts:7:3)`;
+  expect(errorForLog(err)).toBe("Error 36 chars at read.ts:7");
+  err.stack = `Error: ${err.message}\n    at parse (node:internal/deps/undici/undici:5959:19)`;
+  expect(errorForLog(err)).toBe("Error 36 chars at undici:5959");
   expect(errorForLog("a zebra")).toBe("7 chars");
 });
 
@@ -63,7 +90,7 @@ it("anything can be thrown", () => {
 it("a content type is printed without its parameters", () => {
   expect(mimeForLog('application/pdf; name="zebra.pdf"')).toBe("application/pdf");
   expect(mimeForLog("image/svg+xml")).toBe("image/svg+xml");
-  for (const type of ["zebra.pdf:application/pdf", "zebra", undefined]) expect(mimeForLog(type)).toBe("unknown type");
+  for (const type of ["zebra.pdf:application/pdf", "zebra", `application/${"z".repeat(101)}`, undefined]) expect(mimeForLog(type)).toBe("unknown type");
 });
 
 it.each([["data plane "], ["data plane is a service that reads text\n"]])("a long message is read in little time: %j", (part) => {

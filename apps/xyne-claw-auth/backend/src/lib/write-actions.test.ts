@@ -60,7 +60,7 @@ describe("executeWriteAction", () => {
 
     vi.useFakeTimers({ now: Date.now() + (WRITE_ACTION_TTL_SEC + 60) * 1000, toFake: ["Date"] });
     try {
-      expect(await executeWriteAction({ ...action, signature }, {}, {})).toEqual({ ok: false, content: "", error: WRITE_ACTION_EXPIRED });
+      expect(await executeWriteAction({ ...action, signature }, {}, {})).toEqual({ ok: false, content: "", code: "write-action-expired", error: WRITE_ACTION_EXPIRED });
     } finally {
       vi.useRealTimers();
     }

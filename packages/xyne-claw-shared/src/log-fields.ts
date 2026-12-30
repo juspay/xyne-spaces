@@ -6,25 +6,14 @@
 const CODE = /^[\w.-]{1,64}$/;
 /** Values of a code or type field that say nothing. */
 const EMPTY_CODE = /^(?:error|none|null|true|false)$/i;
-const DIGITS = /^\d+$/;
+const DIGITS = /^-?\d+$/;
+/** Codes a service gives for many causes: the words of the message say more. */
+const GENERIC = /^(?:invalid_request_error|BadRequestError|provider-error|slack_webapi_request_error)$/;
 
 /** The first of `values` that is a code; a number only when there is no other. */
 function firstCode(...values: unknown[]): string | undefined {
   const codes = values.filter((v) => typeof v === "string" || typeof v === "number").map(String).filter((v) => CODE.test(v) && !EMPTY_CODE.test(v));
   return codes.find((c) => !DIGITS.test(c)) ?? codes[0];
-}
-
-/** LiteLLM names the class of the provider's error only in its message. */
-const LITELLM_CLASS = /\blitellm\.(\w*(?:Error|Timeout))\b/;
-
-/** The code or type in a JSON error body. */
-function bodyCode(body: string): string | undefined {
-  try {
-    const { error } = JSON.parse(body) as { error?: { code?: unknown; type?: unknown; status?: unknown; message?: unknown } };
-    return firstCode(error, error?.code, error?.type, error?.status, LITELLM_CLASS.exec(String(error?.message))?.[1]);
-  } catch {
-    return undefined;
-  }
 }
 
 /** A service's error reply: its error code or type, else its length. */
@@ -38,33 +27,63 @@ const STATUS =
 
 /** Wording of the model clients, the network and our own services that names a cause; printed as it stands in the message. */
 const KNOWN =
-  /\b(?:E(?:CONNRESET|CONNREFUSED|TIMEDOUT|AI_AGAIN|NOTFOUND|PIPE)|insufficient_quota|quota[_ -]exceeded|exceeded your current quota|usage limit|out of credits|rate[_ ]limit(?:ed|_exceeded|_error)?|overloaded|(?:authentication|permission)_error|invalid[_ ]api[_ ]key|no api key for provider|token (?:is |has )?expired|unauthorized|prompt is too long|maximum context length|exceeds the context window|stream ended (?:without finish_reason|before message_stop)|websocket (?:stream )?closed(?: \d{4})?|websocket error|no stream activity|slot busy|empty completion|fetch failed|socket hang up|connection error|network error|(?:request )?timed out|(?:gateway )?timeout|bad gateway|service unavailable|internal server error|bad request body|terminated|aborted|cancelled by user)\b|^[A-Z][A-Z0-9_]+ not configured$/i;
+  /\b(?:E(?:CONNRESET|CONNREFUSED|TIMEDOUT|AI_AGAIN|NOTFOUND|PIPE|NOENT|ACCES|NOSPC)|insufficient_quota|quota[_ -]exceeded|exceeded your current quota|usage limit|out of credits|rate[_ ]limit(?:ed|_exceeded|_error)?|overloaded|(?:authentication|permission)_error|invalid[_ ]api[_ ]key|no api key for provider|credit balance is too low|token (?:is |has )?expired|unauthorized|prompt is too long|maximum context length|exceeds the context window|stream ended (?:without finish_reason|before message_stop)|websocket (?:stream )?closed(?: \d{4})?|websocket error|no stream activity|model stopped responding|slot busy|empty completion|fetch failed|socket hang up|connection error|network error|(?:request )?timed out|(?:gateway )?timeout|bad gateway|service unavailable|internal server error|bad request body|terminated|aborted|cancelled by user)\b|^[A-Z][A-Z0-9_]+ not (?:configured|set(?: on claw)?)$/i;
 
-/** The code a message names: in its JSON part, as the last word of a service's refusal, or as a known cause. */
-function messageCode(message: string): string | undefined {
-  const at = message.indexOf("{");
-  return (
-    firstCode(
-      at < 0 ? undefined : bodyCode(message.slice(at)),
-      /\bdata plane[^:]{0,200}: (?:\d{3} )?([a-z][\w-]*)$/i.exec(message)?.[1],
-      /^(?:Provider finish_reason|incomplete): ([\w.-]+)$/.exec(message)?.[1],
-      /: ([a-z]+(?:_[a-z]+)+)$/.exec(message)?.[1],
-      LITELLM_CLASS.exec(message)?.[1],
-    ) ?? KNOWN.exec(message)?.[0]
-  );
+/** The provider's own code in the runtime's answer to a model call (its data-plane.ts), and the class LiteLLM names only in its message. */
+const PROVIDER_CODE = /\bprovider error \d{3} \(([\w.-]{1,64})\)/;
+const LITELLM_CLASS = /\blitellm\.(\w*(?:Error|Timeout))\b/;
+
+const saysCause = (code: string | undefined): code is string => !!code && !GENERIC.test(code) && !DIGITS.test(code);
+
+/** The clearest of `codes`; when each is missing, a number or one for many causes, with what the message names. */
+function withCause(message: string, ...given: (string | undefined)[]): string | undefined {
+  const codes = [...given, PROVIDER_CODE.exec(message)?.[1], LITELLM_CLASS.exec(message)?.[1]];
+  const clear = codes.find(saysCause);
+  if (clear) return clear;
+  // MCP's own codes are negative numbers.
+  const vague = codes.find((c) => c && !DIGITS.test(c)) ?? codes.find((c) => c?.startsWith("-"));
+  return [vague, KNOWN.exec(message)?.[0]].filter(Boolean).join(" ") || given.find(Boolean);
 }
 
-/** `at <file>:<line>` of the first frame in a file, read after the message, which can have several lines. */
+/** The code or type in a JSON error body, or what the sentence in its place names. */
+function bodyCode(body: string): string | undefined {
+  try {
+    const { error, code } = JSON.parse(body) as { error?: { code?: unknown; type?: unknown; status?: unknown; message?: unknown }; code?: unknown };
+    const sentence = String((typeof error === "string" ? error : error?.message) ?? "");
+    return withCause(sentence, firstCode(error, error?.code, error?.type, error?.status, code)) ?? STATUS.exec(sentence)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+/** The code a message names: in its JSON part, as the last word of a service's refusal, or as a known cause; with `own`, the error's own, when that one says less. */
+function messageCode(message: string, own: string | undefined): string | undefined {
+  const at = message.indexOf("{");
+  const inBody = at < 0 ? undefined : bodyCode(message.slice(at));
+  const last = firstCode(
+    /\bdata plane[^:]{0,200}: (?:\d{3} )?([a-z][\w-]*)$/i.exec(message)?.[1],
+    /^(?:Provider finish_reason|incomplete): ([\w.-]+)$/.exec(message)?.[1],
+    /\b(?:failed|error|error occurred|exchange): ([a-z]+(?:_[a-z]+)+)$/i.exec(message)?.[1],
+  );
+  return withCause(message, inBody, last, own);
+}
+
+/** Frames of Node itself and of installed packages. */
+const NOT_OURS = /\bnode:|\/node_modules\/(?!.*xyne-claw-)/;
+
+/** `at <file>:<line>` of the first frame in a file of ours, else in any, read after the message, which can have several lines. */
 function thrownAt({ stack, message }: Error): string | undefined {
   if (!stack?.includes(message)) return undefined;
+  let other: string | undefined;
   for (const line of stack.slice(stack.indexOf(message) + message.length).split("\n", 20)) {
     const place = line.length < 500 && /^ +at /.test(line) ? /([^/\\()\s]+:\d+):\d+\)?$/.exec(line) : null;
-    if (place) return `at ${place[1]}`;
+    if (place && !NOT_OURS.test(line)) return `at ${place[1]}`;
+    if (place) other ??= `at ${place[1]}`;
   }
-  return undefined;
+  return other;
 }
 
-type ErrorFields = { message?: unknown; code?: unknown; reason?: unknown; type?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown; $metadata?: { httpStatusCode?: unknown } };
+type ErrorFields = { message?: unknown; code?: unknown; reason?: unknown; type?: unknown; status?: unknown; statusCode?: unknown; httpStatus?: unknown; data?: unknown; error?: unknown; cause?: unknown; $metadata?: { httpStatusCode?: unknown } };
 
 const fieldsOf = (err: unknown): ErrorFields => (typeof err === "object" && err !== null ? err : {});
 
@@ -78,12 +97,14 @@ export function errorForLog(err: unknown): string {
     const fields = fieldsOf(err);
     const message = String(fields.message ?? err);
     const status =
-      [fields.status, fields.statusCode, fields.$metadata?.httpStatusCode, fields.code].map(String).find((s) => /^[1-5]\d\d$/.test(s)) ?? STATUS.exec(message)?.[1];
-    const own = firstCode(fields.code, fields.reason, fieldsOf(fields.cause).code, fields.type);
-    const code = own && !DIGITS.test(own) ? own : messageCode(message);
+      [fields.status, fields.statusCode, fields.httpStatus, fields.$metadata?.httpStatusCode, fields.code].map(String).find((s) => /^[1-5]\d\d$/.test(s)) ?? STATUS.exec(message)?.[1];
+    const cause = fieldsOf(fields.cause);
+    // Slack's client keeps Slack's own code in `data.error`, and one for all of them in `code`.
+    const own = firstCode(fieldsOf(fields.data).error, fields.code, fields.reason, cause.code, fieldsOf(cause.cause).code, fields.type);
+    const code = saysCause(own) ? own : messageCode(message, own);
     const name = err instanceof Error ? firstCode(err.name) ?? "Error" : undefined;
     const unknown = status || code ? [] : [`${message.length} chars`, err instanceof Error ? thrownAt(err) : undefined];
-    return [name, status, code === status ? undefined : code, ...unknown].filter(Boolean).join(" ");
+    return [name, status, status && code && /^\d{3}$/.test(code) ? undefined : code, ...unknown].filter(Boolean).join(" ");
   } catch {
     return "unreadable error";
   }
@@ -91,5 +112,5 @@ export function errorForLog(err: unknown): string {
 
 /** A content type without its parameters, which can hold a file's name. */
 export function mimeForLog(type: unknown): string {
-  return (typeof type === "string" && /^[\w.+-]+\/[\w.+-]+(?=\s*(?:;|$))/.exec(type)?.[0]) || "unknown type";
+  return (typeof type === "string" && /^[\w.+-]{1,100}\/[\w.+-]{1,100}(?=\s{0,8}(?:;|$))/.exec(type)?.[0]) || "unknown type";
 }

@@ -1,4 +1,4 @@
-import { replyForLog } from "xyne-claw-shared/log-fields";
+import { errorForLog, replyForLog } from "xyne-claw-shared/log-fields";
 import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
 import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
 import { isBotSend } from "../lib/bot-send.js";
@@ -4497,7 +4497,7 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
 
     if (!result.ok) {
       await release();
-      log.error(`[agent-chat] approve-action failed: ${sanitizeForLog(action.tool)} — ${sanitizeForLog(result.error)}`);
+      log.error(`[agent-chat] approve-action failed: ${sanitizeForLog(action.tool)} user=${sanitizeForLog(action.userId)} conv=${sanitizeForLog(signedConversation ?? "none")} — ${result.code ?? errorForLog(result.reason ?? result.error)}`);
       // The browser signs again (or approves this device first) on these.
       if (result.reason && DEVICE_PROOF_REASON.test(result.reason)) {
         res.status(403).json({ success: false, error: result.reason });
