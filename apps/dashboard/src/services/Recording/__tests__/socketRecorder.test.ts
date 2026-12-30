@@ -372,6 +372,14 @@ describe('startSocketRecording', () => {
     expect(onFailure).toHaveBeenCalledWith('The microphone could not be read: bad frame');
   });
 
+  it('sends the stop before it returns when the page is closing', async () => {
+    const recording = await start(new FakeTrack());
+    recording.stop(true).stored.catch(() => undefined);
+    expect(FakeSocket.all[0].sent.at(-1)).toEqual({ type: 'stop' });
+    expect(recording.microphone().readyState).toBe('ended');
+    recording.close();
+  });
+
   it('lets the page go once the backend has the stop', async () => {
     const recording = await start(new FakeTrack());
     const { received, stored } = recording.stop();

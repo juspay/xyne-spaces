@@ -99,11 +99,12 @@ func (t *Transcriber) record(shutdown context.Context, callID string, conn *webs
 		return err
 	}
 	c.enabled.Store(true) // a recording has no host to turn it off
-	speaker := start.Speaker
-	tr := c.listen("recorder", func() speakerRef { return speaker })
 	if err := s.send(map[string]string{"type": "ready"}); err != nil {
 		return err // the call has nothing yet to store
 	}
+	// Only now: a track listens until the call ends it, which only `run` does.
+	speaker := start.Speaker
+	tr := c.listen("recorder", func() speakerRef { return speaker })
 	left := make(chan bool, 1)
 	go s.serve(tr, left)
 	slog.Info("recording_joined", "call_id", callID, "resumed", c.transcript.stored != nil)

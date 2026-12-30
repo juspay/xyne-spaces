@@ -226,7 +226,7 @@ export class RecordingRelay {
 
   private heartbeat(): void {
     if (this.stopping || this.ended) return;
-    touchScribeRecordingData(this.recording.scope, this.recording.rowId).catch((error: unknown) =>
+    touchScribeRecordingData(this.recording.scope, this.callId, this.recording.rowId).catch((error: unknown) =>
       logger.warn(`[${this.callId}] scribe_stream_heartbeat_failed | ${error}`),
     );
   }
@@ -377,9 +377,9 @@ export class RecordingRelay {
     void this.finish().then(() => this.sendBrowser({ type: 'stopping' }));
   }
 
-  private async finish(): Promise<void> {
+  private async finish(endedAt?: Date): Promise<void> {
     try {
-      await finishScribeRecordingData(this.recording.scope, this.callId);
+      await finishScribeRecordingData(this.recording.scope, this.callId, endedAt);
     } catch (error) {
       // The row stays active without a heartbeat, and the call validation worker ends it.
       logger.error(`[${this.callId}] scribe_stream_finish_failed | ${error}`);
@@ -395,11 +395,12 @@ export class RecordingRelay {
     // The agent stores what it has and leaves; the next connection brings another.
     this.agent?.close();
     logger.info(`[${this.callId}] scribe_stream_dropped | connection=${this.recording.connection}`);
-    const timer = setTimeout(() => void this.endUnlessResumed(), RESUME_WITHIN_MS);
+    const droppedAt = new Date();
+    const timer = setTimeout(() => void this.endUnlessResumed(droppedAt), RESUME_WITHIN_MS);
     timer.unref();
   }
 
-  private async endUnlessResumed(): Promise<void> {
+  private async endUnlessResumed(droppedAt: Date): Promise<void> {
     try {
       if ((await redisService.scribeStreamConnection(this.callId)) !== this.recording.connection) return;
     } catch (error) {
@@ -407,7 +408,7 @@ export class RecordingRelay {
       return; // the call validation worker ends it
     }
     logger.info(`[${this.callId}] scribe_stream_resume_expired`);
-    await this.finish();
+    await this.finish(droppedAt);
   }
 
   private end(reason: string): void {
@@ -434,8 +435,18 @@ export class RecordingRelay {
 const relays = new Map<string, RecordingRelay>();
 const openStreams = new Map<string, number>();
 
+/** Counts `ws` among the user's streams until it closes, which a refused one does too. */
+function takePlace(ws: WebSocket, userId: string): void {
+  openStreams.set(userId, (openStreams.get(userId) ?? 0) + 1);
+  ws.once('close', () => {
+    const left = (openStreams.get(userId) ?? 1) - 1;
+    if (left > 0) openStreams.set(userId, left);
+    else openStreams.delete(userId);
+  });
+}
+
 /** The recording `callId` as its recorder may stream to it, or the close code that refuses it. */
-async function admit(req: IncomingMessage, callId: string): Promise<RelayedRecording | number> {
+async function admit(ws: WebSocket, req: IncomingMessage, callId: string): Promise<RelayedRecording | number> {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const user = await authenticateUpgrade(req, url.pathname, url.searchParams.get('workspaceId') ?? undefined);
   if (!user) return CLOSE.unauthorized;
@@ -457,12 +468,15 @@ async function admit(req: IncomingMessage, callId: string): Promise<RelayedRecor
   if (call.status === CallStatus.ENDED || call.status === CallStatus.CANCELLED) return CLOSE.over;
   // A reconnect replaces this pod's own relay, so it takes no further place.
   if (!relays.has(callId) && (openStreams.get(user.userId) ?? 0) >= MAX_STREAMS_PER_USER) return CLOSE.tooMany;
+  if (ws.readyState === WebSocket.CLOSED) return CLOSE.failed; // its `close` has passed
+  // Taken in the same step as the check, so connections opened together count each other.
+  takePlace(ws, user.userId);
   const activated = await activateScribeRecordingData(scope, callId);
   if (activated !== 'activated' && activated !== 'rejoined') {
     logger.error(`[${callId}] scribe_stream_activation_failed | result=${activated}`);
     return CLOSE.failed;
   }
-  const profile = await findScribeRecorderNameData(scope);
+  const profile = await findScribeRecorderNameData(scope, callId);
   return {
     callId,
     rowId: call.id,
@@ -477,7 +491,7 @@ async function accept(ws: WebSocket, req: IncomingMessage, callId: string): Prom
   // Nothing is read until the relay listens.
   ws.pause();
   ws.on('error', () => undefined);
-  const admitted = await admit(req, callId).catch((error: unknown) => {
+  const admitted = await admit(ws, req, callId).catch((error: unknown) => {
     logger.error(`[ScribeStream] upgrade_failed | call_id=${callId}, error=${error}`);
     return CLOSE.failed;
   });
@@ -489,16 +503,11 @@ async function accept(ws: WebSocket, req: IncomingMessage, callId: string): Prom
   }
   // Gone during the checks: its `close` has passed. The browser connects again, or the call validation worker ends it.
   if (ws.readyState === WebSocket.CLOSED) return;
-  const { userId } = admitted.scope;
   const relay = new RecordingRelay(ws, admitted);
   relays.get(callId)?.supersede();
   relays.set(callId, relay);
-  openStreams.set(userId, (openStreams.get(userId) ?? 0) + 1);
   ws.once('close', () => {
     if (relays.get(callId) === relay) relays.delete(callId);
-    const left = (openStreams.get(userId) ?? 1) - 1;
-    if (left > 0) openStreams.set(userId, left);
-    else openStreams.delete(userId);
   });
   relay.start();
   ws.resume();

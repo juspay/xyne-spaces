@@ -298,7 +298,10 @@ export const recordingStore = createStore({
             recording = await startSocketRecording({
               streamPath,
               frameKey,
-              onCaption: addTranscriptPayload,
+              // Its last captions come after a stop, when another recording may be on.
+              onCaption: payload => {
+                if (socketRecording === recording) addTranscriptPayload(payload);
+              },
               onFailure: message =>
                 failActiveRecording(
                   message,
@@ -581,7 +584,7 @@ export const recordingStore = createStore({
     syncLocalMedia: (context, event: { room: Room }): RecordingState =>
       context.room === event.room ? { ...context, ...getLocalVideoState(event.room) } : context,
 
-    stopRecording: (context, event?: { silent?: boolean }): RecordingState => {
+    stopRecording: (context, event?: { silent?: boolean; immediate?: boolean }): RecordingState => {
       const durationMs = context.startTime
         ? calculateRecordingElapsedMs(
             context.startTime,
@@ -596,7 +599,7 @@ export const recordingStore = createStore({
         void context.room.disconnect();
       }
       if (socketRecording) {
-        const { received, stored } = socketRecording.stop();
+        const { received, stored } = socketRecording.stop(event?.immediate);
         socketStop = received.catch(() => undefined);
         // The backend ends the recording either way.
         stored.catch((error: unknown) => {

@@ -98,13 +98,17 @@ export function getRecordingStatus(): RecordingState['status'] {
  * `silent` skips the "Recording stopped" toast for a caller that is about to
  * navigate away and will show its own toast once the destination page mounts —
  * the default toast would just be torn down mid-display by that navigation.
+ * `immediate` is for a page that runs no more code after this: what is ready goes out now.
  */
-export function stopRecordingForTeardown(options?: { silent?: boolean }): void {
+export function stopRecordingForTeardown(options?: {
+  silent?: boolean;
+  immediate?: boolean;
+}): void {
   const status = getRecordingStatus();
   if (status === 'starting') {
     sendRecordingEvent({ type: 'requestStop' });
   } else if (status === 'recording' || status === 'paused') {
-    sendRecordingEvent({ type: 'stopRecording', ...(options?.silent ? { silent: true } : {}) });
+    sendRecordingEvent({ type: 'stopRecording', ...options });
   }
 }
 

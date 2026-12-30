@@ -17,7 +17,7 @@ const finishRecording = jest.fn().mockResolvedValue(undefined);
 const findRecording = jest.fn();
 const activateRecording = jest.fn();
 jest.mock('@/bypassAcl/scribeStreamServices', () => ({
-  finishScribeRecordingData: (_scope: unknown, callId: string) => finishRecording(callId),
+  finishScribeRecordingData: (_scope: unknown, ...args: unknown[]) => finishRecording(...args),
   findScribeRecordingData: (...args: unknown[]) => findRecording(...args),
   activateScribeRecordingData: (...args: unknown[]) => activateRecording(...args),
   findScribeRecorderNameData: async () => ({ displayName: 'Hari', name: null }),
@@ -195,7 +195,7 @@ describe('RecordingRelay', () => {
     const stopping = next(browser, ofType('stopping'));
     await stop;
     await stopping;
-    expect(finishRecording).toHaveBeenCalledWith('rec-1'); // it ends now; its transcript follows
+    expect(finishRecording).toHaveBeenCalledWith('rec-1', undefined); // it ends now; its transcript follows
 
     const ended = next(browser, ofType('ended'));
     agent.send(JSON.stringify({ type: 'done' }));
@@ -220,13 +220,14 @@ describe('RecordingRelay', () => {
 
   it('ends a dropped recording only when no connection came after it', async () => {
     await connect();
-    const relay = relays[0] as unknown as { endUnlessResumed(): Promise<void> };
+    const relay = relays[0] as unknown as { endUnlessResumed(droppedAt: Date): Promise<void> };
+    const droppedAt = new Date(Date.now() - 60_000);
     scribeStreamConnection.mockResolvedValueOnce(8);
-    await relay.endUnlessResumed();
+    await relay.endUnlessResumed(droppedAt);
     expect(finishRecording).not.toHaveBeenCalled();
     scribeStreamConnection.mockResolvedValueOnce(7);
-    await relay.endUnlessResumed();
-    expect(finishRecording).toHaveBeenCalledWith('rec-1');
+    await relay.endUnlessResumed(droppedAt);
+    expect(finishRecording).toHaveBeenCalledWith('rec-1', droppedAt); // not a minute later
   });
 
   it('gives the next agent what the first did not acknowledge, and only that', async () => {
@@ -383,5 +384,14 @@ describe('who may stream', () => {
     for (const id of ['a', 'b', 'c']) expect(await first(id)).toBe('open');
     expect(await first('d')).toBe(4429);
     expect(await first('a')).toBe('open'); // a reconnect takes no further place
+  });
+
+  it('counts connections opened together, and gives back the place of a refused one', async () => {
+    activateRecording.mockResolvedValue('failed');
+    expect(await first('x')).toBe(1011);
+    activateRecording.mockResolvedValue('rejoined');
+    const got = await Promise.all(['a', 'b', 'c', 'd', 'e'].map(id => first(id)));
+    expect(got.filter(g => g === 'open')).toHaveLength(3);
+    expect(got.filter(g => g === 4429)).toHaveLength(2);
   });
 });

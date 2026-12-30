@@ -226,7 +226,7 @@ func TestOnlyARecordingThatEndedIsOver(t *testing.T) {
 		"the pod leaving": {stopping, false, false},
 	} {
 		s := recorder(t)
-		c := &call{id: "rec-1", services: s, ctx: context.Background(), out: &discard{}, transcript: &transcript{services: s}}
+		c := &call{id: "rec-1", services: s, ctx: context.Background(), out: &discard{}, auth: testAuth("rec-1"), transcript: &transcript{services: s}}
 		left := make(chan bool, 1)
 		if tc.stopped {
 			left <- true

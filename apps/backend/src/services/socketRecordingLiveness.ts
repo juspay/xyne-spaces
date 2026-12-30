@@ -1,6 +1,7 @@
 import type { DbCall } from '@/database/db';
 import { isSocketRecording } from '@/database/repositories/callRepository';
 import { noteTakerWebhookController } from '@/controllers/noteTakerWebhookController';
+import { runWithScopeParent } from '@/services/scopeContext';
 import { logger } from '@/utils/logger';
 
 // The relay's heartbeat is every minute (HEARTBEAT_EVERY_MS in routes/scribeStream.ts).
@@ -19,7 +20,8 @@ export async function settleSocketRecordings(activeCalls: DbCall[]): Promise<DbC
   for (const call of activeCalls.filter(isSocketRecording)) {
     if (isLiveSocketRecording(call)) continue;
     logger.warn(`[${call.externalId}] abandoned_socket_recording_ended | last_activity=${call.lastActivityAt.toISOString()}`);
-    await noteTakerWebhookController.finishRecording(call.externalId, call.lastActivityAt);
+    await runWithScopeParent({ kind: 'call', id: call.externalId }, () =>
+      noteTakerWebhookController.finishRecording(call.externalId, call.lastActivityAt));
   }
   return activeCalls.filter(call => !isSocketRecording(call));
 }

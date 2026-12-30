@@ -349,7 +349,7 @@ export class CallController {
             ? await callEncryptionService.credentialsForState(
                 { externalId: callExternalId, workspaceId: input.user!.workspaceId! },
                 headlessE2ee,
-                input.authToken,
+                input.signedIn,
               )
             : undefined;
 

@@ -55,8 +55,11 @@ export interface SocketRecording {
   microphone(): MediaStreamTrack;
   pause(): void;
   resume(): void;
-  /** Ends the recording. `received`: the backend has it all, and the page may go. */
-  stop(): { received: Promise<void>; stored: Promise<void> };
+  /**
+   * Ends the recording. `received`: the backend has it all, and the page may go. `immediate`: what is
+   * encrypted goes out before this returns, without waiting for the last tenth of a second or so.
+   */
+  stop(immediate?: boolean): { received: Promise<void>; stored: Promise<void> };
   /** Drops the recording at once (an error, the page closing). */
   close(): void;
 }
@@ -195,8 +198,13 @@ export async function startSocketRecording(
     resume: (): void => {
       paused = false;
     },
-    stop: (): { received: Promise<void>; stored: Promise<void> } => {
+    stop: (immediate = false): { received: Promise<void>; stored: Promise<void> } => {
       paused = true;
+      if (immediate) {
+        const stored = sender.stop();
+        release();
+        return { received: Promise.race([sender.stopReceived, stored]), stored };
+      }
       const last = (async (): Promise<void> => {
         if (encoder.state === 'configured') await encoder.flush().catch(() => undefined);
         await sealing;
