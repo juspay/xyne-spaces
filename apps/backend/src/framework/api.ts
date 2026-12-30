@@ -39,7 +39,6 @@ import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
 import { rateLimitStep, type RateLimitName } from '@/middleware/rateLimiters';
 import { authenticateSdk } from '@/middleware/sdkAuth';
-import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
 import { authenticateClawService, authenticateService, authenticateServiceBody } from '@/claw/serviceAuth';
@@ -186,8 +185,6 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   `claw-service`, which also covers the body.
  * - `mtls-service`: the mTLS certificate service, its signed one-shot service assertion, as
  *   `claw-service`.
- * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
- *   (verifySamCallback).
  * - `ysweet-token`: the y-sweet server, its signed service assertion
  *   (requireYSweetServerToken; 401 `{ error: 'Unauthorized' }` without it).
  * - `claw-service`: claw-auth (xyne-claw-auth), its signed one-shot service assertion in
@@ -233,7 +230,6 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   's2s': [validateS2SKey as RequestHandler],
   'transcription-agent': [authenticateServiceBody('xyne-call-agent', (req) => rawBodies.get(req)) as RequestHandler],
   'mtls-service': [authenticateService('xyne-mtls-auth') as RequestHandler],
-  'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
   'claw-session': [authenticateClawService as RequestHandler, authMiddleware.authenticateClawSession as RequestHandler],
@@ -260,7 +256,6 @@ const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
   s2s: 'none',
   'transcription-agent': 'none',
   'mtls-service': 'none',
-  'sam-service': 'none',
   'ysweet-token': 'none',
   'claw-service': 'none',
 };
@@ -1021,7 +1016,7 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
 
 /** The logins of other Xyne services: they hold no transit key, so their encrypted fields arrive as plaintext. */
 function serviceLogin(auth: MountAuth): boolean {
-  return auth === 's2s' || auth === 'transcription-agent' || auth === 'mtls-service' || auth === 'sam-service'
+  return auth === 's2s' || auth === 'transcription-agent' || auth === 'mtls-service'
     || auth === 'ysweet-token' || auth === 'claw-service' || auth === 'claw-session';
 }
 

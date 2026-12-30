@@ -47,7 +47,6 @@ Services contain the core business logic. Located in `src/services/`.
 | `callDocumentService.ts` | Documents shared during calls |
 | `callSideEffectService.ts` | Post-call actions (notifications, updates) |
 | `transcriptService.ts` | Call transcription, AI summaries, GCS storage |
-| `meetLinkService.ts` | Generate meeting links |
 
 ### Storage & Files
 | Service | Purpose |
