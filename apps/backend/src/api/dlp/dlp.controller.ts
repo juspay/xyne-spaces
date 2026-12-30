@@ -3,6 +3,7 @@
 //
 // A reveal never says why it was refused: every refusal is `not_authorized`, and the reveal log
 // holds the real reason. Nothing here logs a token or a value.
+import { config } from '@/config/env';
 import type { Request } from 'express';
 import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
@@ -48,12 +49,57 @@ const refuse = (error: unknown): never => {
 
 /** The reveal limiter's window (RATE_LIMITS.dlpReveal). */
 const RATE_LIMITED_ROW_EVERY_MS = 60_000;
+const REDIS_TIMEOUT_MS = 200;
 const lastRateLimitedRow = new Map<string, number>();
 
+/** This pod's own answer to "was a row written for this user in the window", used when Redis cannot be asked. */
+function firstInWindowHere(userId: string): boolean {
+  const now = Date.now();
+  const last = lastRateLimitedRow.get(userId);
+  if (last !== undefined && now - last < RATE_LIMITED_ROW_EVERY_MS) {
+    return false;
+  }
+  if (lastRateLimitedRow.size > 5000) {
+    lastRateLimitedRow.clear();
+  }
+  lastRateLimitedRow.set(userId, now);
+  return true;
+}
+
 /**
- * A limited reveal request: one DENIED / rate_limited audit row per user per limiter window (in
- * this process), however many requests are refused in it. The body was not validated, so only its
- * entity type is trusted after a check, the id is cut to a fixed length, and tokens are counted.
+ * Whether this is the first refused reveal of the user in the window, across all pods: a Redis
+ * key set only if absent, which expires with the window. When Redis cannot be asked (not ready,
+ * slow, failing, or in tests) each pod answers for itself, as the limiter does.
+ */
+async function firstRateLimitedInWindow(userId: string): Promise<boolean> {
+  if (config.env === 'test') {
+    return firstInWindowHere(userId);
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    // Imported here, not at the top: importing it opens a connection.
+    const { redisService } = await import('@/services/redisService');
+    const client = redisService.getClient();
+    if (client.status !== 'ready') {
+      return firstInWindowHere(userId);
+    }
+    const pending = client.set(`dlp:rate-limited-row:${userId}`, '1', 'PX', RATE_LIMITED_ROW_EVERY_MS, 'NX');
+    pending.catch(() => undefined);
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), REDIS_TIMEOUT_MS);
+    });
+    return (await Promise.race([pending, timeout])) === 'OK';
+  } catch {
+    return firstInWindowHere(userId);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A limited reveal request: one DENIED / rate_limited audit row per user per limiter window,
+ * across all pods, however many requests are refused in it. The body was not validated, so only
+ * its entity type is trusted after a check, the id is cut to a fixed length, and tokens are counted.
  */
 onRateLimitBlocked('dlpReveal', async (req: Request) => {
   const body = (req.body ?? {}) as { entityType?: unknown; entityId?: unknown; tokens?: unknown };
@@ -61,15 +107,9 @@ onRateLimitBlocked('dlpReveal', async (req: Request) => {
   if (!user?.id || !user.workspaceId || typeof body.entityId !== 'string' || !DLP_ENTITY_TYPES.includes(body.entityType as DlpEntityType)) {
     return;
   }
-  const now = Date.now();
-  const last = lastRateLimitedRow.get(user.id);
-  if (last !== undefined && now - last < RATE_LIMITED_ROW_EVERY_MS) {
+  if (!(await firstRateLimitedInWindow(user.id))) {
     return;
   }
-  if (lastRateLimitedRow.size > 5000) {
-    lastRateLimitedRow.clear();
-  }
-  lastRateLimitedRow.set(user.id, now);
   await recordRateLimited(
     { entityType: body.entityType as DlpEntityType, entityId: body.entityId, workspaceId: user.workspaceId },
     { userId: user.id, ip: req.ip, userAgent: req.get('user-agent') },

@@ -53,8 +53,12 @@ export type DlpDefaultRevealRole = (typeof DLP_DEFAULT_REVEAL_ROLES)[number];
 /**
  * Where a hidden value may leave as itself (dlp.egressRestore). APP_WEBHOOK: the three events an app
  * needs the real text for (a desk reply it delivers, a changed form field, an inbound email).
+ *
+ * Known limit: a Slack desk reply is not in this list and carries placeholders. It is sent sealed
+ * as a plain `request`, which never restores (a request can go to any URL). It restores again
+ * once the encryption service has a Slack-only target type for it.
  */
-export const DLP_EGRESS_RESTORE_KINDS = ['MAIL', 'SOCIAL', 'SLACK_DESK', 'APP_WEBHOOK'] as const;
+export const DLP_EGRESS_RESTORE_KINDS = ['MAIL', 'SOCIAL', 'APP_WEBHOOK'] as const;
 export type DlpEgressRestoreKind = (typeof DLP_EGRESS_RESTORE_KINDS)[number];
 
 /**
