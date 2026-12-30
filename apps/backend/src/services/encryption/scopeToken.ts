@@ -1,12 +1,10 @@
 import { decodeJwsUnverified, signEdJws, type Ed25519Key } from '@/services/edJws';
-import { tokenSignKey, tokenVerifyKey, verifyTokenWithPublicKey } from '@/services/tokenSignKey';
+import { tokenSignKey, tokenVerifyKey, verifySignedToken } from '@/services/tokenSignKey';
 
 /**
  * The backend's signed statement to the services it calls (header `x-scope-token`): which workspace (or
- * org) a request works in, who asks, and optionally which workspace login (`wsa`) it is for. The same
- * header carries a user's own access token when the call is made in that user's request
- * (services/scopeHeaders.ts).
- * Only the deployment given TOKEN_SIGNING_KEY (the backend's API pods) can sign; workers carry the
+ * org) a request works in, who asks, and optionally which workspace login (`wsa`) it is for.
+ * Only the deployment given SCOPE_TOKEN_SIGNING_KEY (the backend's API pods) can sign; workers carry the
  * token their job was queued with (see queues/jobScopeHooks.ts, services/scopeHeaders.ts).
  *
  * A scope token expires SCOPE_TOKEN_TTL_SECONDS after it is signed.
@@ -34,9 +32,9 @@ export const SCOPE_TOKEN_HEADER = 'x-scope-token';
 /** Header `typ` of a scope token. */
 export const SCOPE_TOKEN_TYP = 'enc-scope';
 
-/** The key that signs scope tokens (services/tokenSignKey.ts); null where TOKEN_SIGNING_KEY is not set. */
+/** The key that signs scope tokens (services/tokenSignKey.ts); null where SCOPE_TOKEN_SIGNING_KEY is not set. */
 export function scopeSigningKey(): ScopeSigningKey | null {
-  return tokenSignKey();
+  return tokenSignKey('scope');
 }
 
 /** Whether this deployment can sign scope tokens. */
@@ -67,7 +65,7 @@ export type MintInput = {
 /** A token for `input`. Throws without a workspace. */
 export function mintScopeToken(input: MintInput): string {
   const signingKey = scopeSigningKey();
-  if (!signingKey) throw new ScopeTokenError('TOKEN_SIGNING_KEY is not set');
+  if (!signingKey) throw new ScopeTokenError('SCOPE_TOKEN_SIGNING_KEY is not set');
   if (!input.wid) throw new ScopeTokenError('A scope token needs a workspace');
   const iat = Math.floor(Date.now() / 1000);
   const claims: ScopeClaims = {
@@ -81,18 +79,18 @@ export function mintScopeToken(input: MintInput): string {
   return signScopeToken(claims, signingKey);
 }
 
-/** Whether this deployment can verify scope tokens: it holds TOKEN_SIGNING_KEY or TOKEN_VERIFY_KEY. */
+/** Whether this deployment can verify scope tokens: it holds SCOPE_TOKEN_SIGNING_KEY or SCOPE_TOKEN_VERIFY_KEY. */
 export function canVerifyScopeTokens(): boolean {
-  return tokenVerifyKey() !== null;
+  return tokenVerifyKey('scope') !== null;
 }
 
 /**
  * The claims of `token` when it is a scope token this backend signed (signature and `typ` checked with
- * the public half of TOKEN_SIGNING_KEY, or TOKEN_VERIFY_KEY where only that is set) and has not expired;
- * null otherwise, and where neither key is set.
+ * the public half of SCOPE_TOKEN_SIGNING_KEY, or SCOPE_TOKEN_VERIFY_KEY where only that is set) and has not
+ * expired; null otherwise, and where neither key is set.
  */
 export function verifyScopeToken(token: string): ScopeClaims | null {
-  const payload = verifyTokenWithPublicKey(token, SCOPE_TOKEN_TYP);
+  const payload = verifySignedToken('scope', token, SCOPE_TOKEN_TYP);
   if (!payload || typeof payload.sub !== 'string') return null;
   const { iat, exp } = payload;
   if (typeof iat !== 'number' || typeof exp !== 'number' || Math.floor(Date.now() / 1000) >= exp) return null;
@@ -110,23 +108,15 @@ export function verifyScopeToken(token: string): ScopeClaims | null {
 /** Header `typ` of a user's access token (services/jwtService.ts). */
 export const ACCESS_TOKEN_TYP = 'xyne-access';
 
-/** Whether `token` is a user's access token rather than a scope token, read without checking it. */
-export function isAccessToken(token: string): boolean {
-  return decodeJwsUnverified(token)?.header.typ === ACCESS_TOKEN_TYP;
-}
-
-/**
- * The workspace a token names, read without checking it (the service it is sent to checks): a scope
- * token's `wid`, an access token's `workspaceId`.
- */
+/** The workspace a scope token names (`wid`), read without checking it (the service it is sent to checks). */
 export function scopeTokenWorkspace(token: string): string | undefined {
   const decoded = decodeJwsUnverified(token);
-  if (!decoded) return undefined;
-  const wid = decoded.header.typ === ACCESS_TOKEN_TYP ? decoded.payload.workspaceId : decoded.payload.wid;
-  return typeof wid === 'string' ? wid : undefined;
+  if (!decoded || decoded.header.typ !== SCOPE_TOKEN_TYP) return undefined;
+  const wid = decoded.payload.wid;
+  return typeof wid === 'string' && wid ? wid : undefined;
 }
 
-/** The org a scope token names (`oid`), read without checking it; undefined for an access token or none. */
+/** The org a scope token names (`oid`), read without checking it; undefined for none. */
 export function scopeTokenOrg(token: string): string | undefined {
   const decoded = decodeJwsUnverified(token);
   if (!decoded || decoded.header.typ !== SCOPE_TOKEN_TYP) return undefined;

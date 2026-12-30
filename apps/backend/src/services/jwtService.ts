@@ -77,9 +77,9 @@ export class JwtService {
   ): string {
     try {
       const iat = Math.floor(Date.now() / 1000);
-      // Signed with the token key (EdDSA, typ `xyne-access`, services/tokenSignKey.ts): anyone with its public
+      // Signed with the user token key (EdDSA, typ `xyne-access`, services/tokenSignKey.ts): anyone with its public
       // half can check a token, no one without the key can make one.
-      const token = signToken(ACCESS_TOKEN_TYP, {
+      const token = signToken('user', ACCESS_TOKEN_TYP, {
         sub: payload.sub,
         email: payload.email,
         name: payload.name,
@@ -105,7 +105,7 @@ export class JwtService {
   }
 
   /**
-   * Verify and decode an access token: EdDSA, typ `xyne-access`, signed with the token key; or,
+   * Verify and decode an access token: EdDSA, typ `xyne-access`, signed with the user token key; or,
    * until isLegacyAccessToken is removed, an HS256 one signed with JWT_SECRET.
    */
   verifyToken(token: string): JwtPayload {
@@ -130,8 +130,7 @@ export class JwtService {
   }
 
   private verifyEdDsa(token: string): JwtPayload {
-    if (!tokenSignKey()) throw new Error('TOKEN_SIGNING_KEY is not set');
-    const claims = verifySignedToken(token, ACCESS_TOKEN_TYP);
+    const claims = verifySignedToken('user', token, ACCESS_TOKEN_TYP);
     if (!claims) throw new Error('Invalid JWT token');
     const aud = claims.aud;
     const audienceOk = aud === this.audience || (Array.isArray(aud) && aud.includes(this.audience));
@@ -223,7 +222,7 @@ export function assertJwtSecretConfigured(): void {
   if (!secret || secret.length < 32) {
     throw new Error('JWT_SECRET environment variable is required and must be at least 32 characters');
   }
-  if (!tokenSignKey()) {
-    throw new Error('TOKEN_SIGNING_KEY environment variable is required');
+  if (!tokenSignKey('user')) {
+    throw new Error('USER_TOKEN_SIGNING_KEY environment variable is required');
   }
 }

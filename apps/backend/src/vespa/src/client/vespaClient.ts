@@ -258,10 +258,9 @@ class VespaClient {
     }
     // One workspace for both steps: the gateway seals the twins under it, and they are converted under it.
     const workspaceId = options.workspaceId ?? workspaceInFields(fields);
-    // The gateway forwards the workspace scope to the service that seals the twins. A write never sends the request's
-    // user token: the job's token, or one signed for the workspace.
-    const write = operation !== 'get';
-    const scope = scopeHeadersFor({ workspaceId, noUserToken: write });
+    // The gateway takes the workspace from the scope token (the job's, or one signed for the workspace) and forwards it
+    // to the service that seals the twins.
+    const scope = scopeHeadersFor({ workspaceId });
     const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, workspaceId, scope);
     // The gateway seals the `_enc` twins to the encryption service; they are stored under the workspace's key.
     if (built.fields) {
@@ -394,8 +393,8 @@ class VespaClient {
     if (workspaceId) {
       headers['X-Workspace-Id'] = workspaceId;
     }
-    // The orchestrator runs the search with this token: the calls it makes for it (sealing the query for the
-    // gateway) carry it: the request's user token, or the running job's.
+    // The orchestrator runs the search in this token's workspace, and the calls it makes for it (sealing the query for
+    // the gateway) carry it: the running job's token, or one signed for the workspace.
     const scope = scopeTokenFor({ workspaceId });
     if (scope) {
       headers[SCOPE_TOKEN_HEADER] = scope;
@@ -433,7 +432,8 @@ class VespaClient {
         if (encryptedSummaries) {
           summaries[SUMMARIES_HEADER] = ENCRYPTED_SUMMARIES;
         }
-        rewritten = await this.gateway<{ request: object; encSummaries: boolean }>(GATEWAY_SEARCH_REQUEST_PATH, payload, workspaceId, summaries);
+        // The gateway reads the search's workspace from the scope token.
+        rewritten = await this.gateway<{ request: object; encSummaries: boolean }>(GATEWAY_SEARCH_REQUEST_PATH, payload, workspaceId, { ...summaries, ...scopeHeadersFor({ workspaceId }) });
       }
       const request = rewritten?.request ?? payload;
       const response = await this.fetchWithRetry(url, {
@@ -481,9 +481,11 @@ class VespaClient {
       const url = built?.url ?? `${this.feedEndpoint}${documentPath(options.namespace, options.schema, document.docId)}`;
 
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      // the encryption gateway in front of Vespa encrypts under this workspace instead of reading Vespa to find it
+      // the encryption gateway in front of Vespa encrypts under the scope token's workspace (else this one) instead of
+      // reading Vespa to find it
       if (!built && options.workspaceId) {
         headers['X-Workspace-Id'] = options.workspaceId;
+        Object.assign(headers, scopeHeadersFor({ workspaceId: options.workspaceId }));
       }
       const body = JSON.stringify({ fields: built?.fields ?? cleanedDocument });
       const response = await this.fetchWithRetry(url, { method: 'POST', headers, body }, 0, this.feedTimeoutMs);
@@ -568,9 +570,11 @@ class VespaClient {
       const url = `${documentUrl}${query}`;
 
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      // the encryption gateway in front of Vespa encrypts under this workspace instead of reading Vespa to find it
+      // the encryption gateway in front of Vespa encrypts under the scope token's workspace (else this one) instead of
+      // reading Vespa to find it
       if (!built && workspaceId) {
         headers['X-Workspace-Id'] = workspaceId;
+        Object.assign(headers, scopeHeadersFor({ workspaceId }));
       }
       const body = JSON.stringify({ fields: built?.fields ?? updateObject });
       // An upsert stands in for a put (CRUDService.insert), so it gets the feed timeout too.
@@ -613,6 +617,7 @@ class VespaClient {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (!built && options.workspaceId) {
       headers['X-Workspace-Id'] = options.workspaceId;
+      Object.assign(headers, scopeHeadersFor({ workspaceId: options.workspaceId }));
     }
     const response = await this.fetchWithRetry(url, {
       method: 'POST',

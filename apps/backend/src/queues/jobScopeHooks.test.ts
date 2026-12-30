@@ -1,6 +1,6 @@
 const mockConfig = {
   enc: { enableDbEncryption: true },
-  internal: { tokenSigningKey: '', tokenVerifyKey: '', scopeTokenEnforce: false },
+  internal: { scopeTokenSigningKey: '', scopeTokenVerifyKey: '', scopeTokenEnforce: false },
   otel: { serviceName: 'test' },
 };
 const context: { workspaceId: string | null } = { workspaceId: null };
@@ -24,12 +24,13 @@ jest.mock('bull', () => {
 });
 
 import Bull from 'bull';
-import { JOB_SCOPE_FIELD, JobScopeRefused } from './jobScopeHooks';
+import { adoptedScope, JOB_SCOPE_FIELD, JobScopeRefused } from './jobScopeHooks';
 import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
 import { mintScopeToken, SCOPE_TOKEN_TYP } from '@/services/encryption/scopeToken';
 import { ed25519KeyFromSeed, ed25519PublicKeyHex, signEdJws } from '@/services/edJws';
 import { currentJobWorkspace } from '@/database/tenant/jobWorkspace';
 
+const now = () => Math.floor(Date.now() / 1000);
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
 const OTHER_SEED = '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb';
 
@@ -43,8 +44,8 @@ const queued = (at = 0) => originals.add.mock.calls.at(-1)?.[at] as Record<strin
 beforeEach(() => {
   jest.clearAllMocks();
   mockConfig.enc.enableDbEncryption = true;
-  mockConfig.internal.tokenSigningKey = SEED;
-  mockConfig.internal.tokenVerifyKey = '';
+  mockConfig.internal.scopeTokenSigningKey = SEED;
+  mockConfig.internal.scopeTokenVerifyKey = '';
   mockConfig.internal.scopeTokenEnforce = false;
   context.workspaceId = 'ws1';
 });
@@ -115,7 +116,7 @@ describe('queuing in a worker (no signing key)', () => {
   let running: string;
   beforeEach(() => {
     running = mintScopeToken({ wid: 'ws1', sub: 'job:x' });
-    mockConfig.internal.tokenSigningKey = '';
+    mockConfig.internal.scopeTokenSigningKey = '';
     context.workspaceId = null;
   });
 
@@ -139,19 +140,19 @@ describe('queuing in a worker (no signing key)', () => {
     expect(sent.map((j) => j.data[JOB_SCOPE_FIELD])).toEqual([running, running]);
   });
 
-  it('queues without a token outside a job, or from a user access token, and does not reject', async () => {
+  it('queues without a token outside a job, and does not reject', async () => {
     await queue('notify').add({ conversationId: 'c1' });
-    expect(queued()).toEqual({ conversationId: 'c1' });
-    const access = signEdJws('xyne-access', { sub: 'u1', workspaceId: 'ws1' }, ed25519KeyFromSeed(SEED));
-    await runWithJobScope({ token: access, queue: 'http' }, () => queue('notify').add({ conversationId: 'c1' }));
     expect(queued()).toEqual({ conversationId: 'c1' });
   });
 
-  it('with SCOPE_TOKEN_ENFORCE on, rejects outside a job and from a user access token', async () => {
+  it('forwards its own scope token to a job it queues', async () => {
+    await runWithJobScope({ token: running, queue: 'x' }, () => queue('notify').add({ conversationId: 'c1' }));
+    expect(queued()[JOB_SCOPE_FIELD]).toBe(running);
+  });
+
+  it('with SCOPE_TOKEN_ENFORCE on, rejects outside a job', async () => {
     mockConfig.internal.scopeTokenEnforce = true;
     await expect(queue('notify').add({ conversationId: 'c1' })).rejects.toBeInstanceOf(JobScopeRefused);
-    const access = signEdJws('xyne-access', { sub: 'u1', workspaceId: 'ws1' }, ed25519KeyFromSeed(SEED));
-    await expect(runWithJobScope({ token: access, queue: 'http' }, () => queue('notify').add({ conversationId: 'c1' }))).rejects.toBeInstanceOf(JobScopeRefused);
     expect(originals.add).not.toHaveBeenCalled();
   });
 });
@@ -163,7 +164,6 @@ describe('running a job', () => {
     return originals.process.mock.calls.at(-1)?.at(-1) as Wrapped;
   };
   const tokened = (token: string, data: Record<string, unknown>) => ({ ...data, [JOB_SCOPE_FIELD]: token });
-  const now = () => Math.floor(Date.now() / 1000);
 
   it('runs a job with its token, taken out of its data', async () => {
     const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify' });
@@ -202,10 +202,10 @@ describe('running a job', () => {
     expect(seen).toEqual(Array.from({ length: 4 }, () => [{ conversationId: 'c1' }, undefined, undefined]).flat());
   });
 
-  it('verifies with TOKEN_VERIFY_KEY in a worker without TOKEN_SIGNING_KEY', async () => {
+  it('verifies with SCOPE_TOKEN_VERIFY_KEY in a worker without SCOPE_TOKEN_SIGNING_KEY', async () => {
     const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify' });
-    mockConfig.internal.tokenSigningKey = '';
-    mockConfig.internal.tokenVerifyKey = ed25519PublicKeyHex(ed25519KeyFromSeed(SEED));
+    mockConfig.internal.scopeTokenSigningKey = '';
+    mockConfig.internal.scopeTokenVerifyKey = ed25519PublicKeyHex(ed25519KeyFromSeed(SEED));
     const seen: unknown[] = [];
     await wrap('notify', () => seen.push(currentJobScopeToken(), currentJobWorkspace()))({ id: 1, data: tokened(token, { conversationId: 'c1' }) });
     expect(seen).toEqual([token, { queue: 'notify', workspaceId: 'ws1' }]);
@@ -213,7 +213,7 @@ describe('running a job', () => {
 
   it('runs a job unscoped where neither key is set', async () => {
     const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify' });
-    mockConfig.internal.tokenSigningKey = '';
+    mockConfig.internal.scopeTokenSigningKey = '';
     const seen: unknown[] = [];
     await wrap('notify', (job) => seen.push(job.data, currentJobScopeToken(), currentJobWorkspace()))({ id: 1, data: tokened(token, { conversationId: 'c1' }) });
     expect(seen).toEqual([{ conversationId: 'c1' }, undefined, undefined]);
@@ -229,8 +229,8 @@ describe('running a job', () => {
     const expired = signEdJws(SCOPE_TOKEN_TYP, { wid: 'ws1', sub: 'job:notify', iat: now() - 100, exp: now() - 1 }, ed25519KeyFromSeed(SEED));
     await expect(run({ id: 3, data: tokened(expired, { conversationId: 'c1' }) })).rejects.toBeInstanceOf(JobScopeRefused);
     const token = mintScopeToken({ wid: 'ws1', sub: 'job:notify' });
-    mockConfig.internal.tokenSigningKey = '';
-    await expect(run({ id: 4, data: tokened(token, { conversationId: 'c1' }) })).rejects.toThrow(/TOKEN_VERIFY_KEY/);
+    mockConfig.internal.scopeTokenSigningKey = '';
+    await expect(run({ id: 4, data: tokened(token, { conversationId: 'c1' }) })).rejects.toThrow(/SCOPE_TOKEN_VERIFY_KEY/);
     expect(handler).not.toHaveBeenCalled();
   });
 
@@ -247,5 +247,27 @@ describe('running a job', () => {
     run({ id: 2, data: {} }, done);
     expect(done).toHaveBeenCalledWith(expect.any(JobScopeRefused));
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('adoptedScope', () => {
+  const token = () => mintScopeToken({ wid: 'ws1', sub: 'job:notify' });
+
+  it('is the token, its queue and its workspace for a valid token', () => {
+    const t = token();
+    expect(adoptedScope('notify', t, 'item 1')).toEqual({ token: t, queue: 'notify', workspaceId: 'ws1' });
+  });
+
+  it('is undefined for no token or an invalid one, with SCOPE_TOKEN_ENFORCE off', () => {
+    expect(adoptedScope('notify', undefined, 'item 1')).toBeUndefined();
+    expect(adoptedScope('notify', 'not.a.token', 'item 1')).toBeUndefined();
+    const foreign = signEdJws(SCOPE_TOKEN_TYP, { wid: 'ws1', sub: 'job:notify', iat: now(), exp: now() + 60 }, ed25519KeyFromSeed(OTHER_SEED));
+    expect(adoptedScope('notify', foreign, 'item 1')).toBeUndefined();
+  });
+
+  it('throws JobScopeRefused with SCOPE_TOKEN_ENFORCE on', () => {
+    mockConfig.internal.scopeTokenEnforce = true;
+    expect(() => adoptedScope('notify', undefined, 'item 1')).toThrow(JobScopeRefused);
+    expect(() => adoptedScope('notify', 'not.a.token', 'item 1')).toThrow(/item 1: its scope token does not verify/);
   });
 });

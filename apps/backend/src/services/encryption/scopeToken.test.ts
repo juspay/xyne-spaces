@@ -4,7 +4,7 @@ import { createPublicKey, verify } from 'node:crypto';
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
 const PUBLIC = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
 
-const mockConfig = { internal: { tokenSigningKey: '', scopeTokenEnforce: false }, enc: { enableDbEncryption: true }, otel: { serviceName: 'test' } };
+const mockConfig = { internal: { scopeTokenSigningKey: '', scopeTokenEnforce: false }, enc: { enableDbEncryption: true }, otel: { serviceName: 'test' } };
 const context: { workspaceId: string | null; userId?: string; request?: { authToken?: string } } = { workspaceId: null };
 
 jest.mock('@/config/env', () => ({ config: mockConfig }));
@@ -41,7 +41,7 @@ function open(token: string) {
 const now = () => Math.floor(Date.now() / 1000);
 
 beforeEach(() => {
-  mockConfig.internal.tokenSigningKey = SEED;
+  mockConfig.internal.scopeTokenSigningKey = SEED;
   mockConfig.internal.scopeTokenEnforce = false;
   mockConfig.enc.enableDbEncryption = true;
   context.workspaceId = null;
@@ -74,7 +74,7 @@ describe('mintScopeToken', () => {
   it('needs the key and a workspace', () => {
     expect(() => mintScopeToken({ sub: 'x' })).toThrow(ScopeTokenError);
     expect(() => mintScopeToken({ oid: 'o1', sub: 'x' })).toThrow(/needs a workspace/);
-    mockConfig.internal.tokenSigningKey = '';
+    mockConfig.internal.scopeTokenSigningKey = '';
     expect(canMintScopeTokens()).toBe(false);
     expect(() => mintScopeToken({ wid: 'ws1', sub: 'x' })).toThrow(ScopeTokenError);
   });
@@ -151,7 +151,7 @@ describe('scopeHeadersFor', () => {
 
   it('in a worker: the job token; a job with none sends none', () => {
     const token = mintScopeToken({ wid: 'ws1', sub: 'job:q' });
-    mockConfig.internal.tokenSigningKey = '';
+    mockConfig.internal.scopeTokenSigningKey = '';
     expect(runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({ [SCOPE_TOKEN_HEADER]: token });
     expect(runWithJobScope({ token, queue: 'q' }, () => scopeHeadersFor({ workspaceId: 'ws2' }))).toEqual({});
     expect(runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toEqual({});
@@ -166,7 +166,7 @@ describe('scopeHeadersFor', () => {
     expect(() => scopeHeadersFor({ workspaceId: 'ws2' })).toThrow(ScopeTokenError);
     context.workspaceId = null;
     expect(() => scopeHeadersFor({ orgId: 'o1' })).toThrow(ScopeTokenError);
-    mockConfig.internal.tokenSigningKey = '';
+    mockConfig.internal.scopeTokenSigningKey = '';
     expect(() => runWithJobScope({ queue: 'cron' }, () => scopeHeadersFor({ workspaceId: 'ws1' }))).toThrow(ScopeTokenError);
     expect(() => scopeHeadersFor({ workspaceId: 'ws1' })).toThrow(ScopeTokenError);
   });
@@ -182,12 +182,13 @@ describe('scopeTokenFor in a user request', () => {
     context.userId = 'u1';
   });
 
-  it("sends the request's own access token, and signs nothing", () => {
-    mockConfig.internal.tokenSigningKey = '';
-    expect(scopeTokenFor({ workspaceId: 'ws1' })).toBe(accessToken);
-    expect(scopeTokenFor({})).toBe(accessToken);
-    expect(scopeHeadersFor({ workspaceId: 'ws1' })).toEqual({ 'x-scope-token': accessToken });
+  it("signs a scope token for the user, and never sends the request's access token", () => {
+    const token = scopeTokenFor({ workspaceId: 'ws1' })!;
+    expect(token).not.toBe(accessToken);
+    expect(open(token)).toMatchObject({ valid: true, claims: { wid: 'ws1', sub: 'user:u1' } });
     expect(SCOPE_TOKEN_HEADER).toBe('x-scope-token');
+    mockConfig.internal.scopeTokenSigningKey = '';
+    expect(scopeTokenFor({ workspaceId: 'ws1' })).toBeUndefined();
   });
 
   it('signs a scope token for provisioning (explicit) and for an org-wide call', () => {
@@ -212,15 +213,16 @@ describe('scopeTokenFor in a user request', () => {
     expect(() => scopeTokenFor({ workspaceId: 'ws2' })).toThrow(ScopeTokenError);
   });
 
-  it('a forwarded token comes first, of either kind; one for another workspace sends none', () => {
+  it('a forwarded scope token comes first; one for another workspace sends none', () => {
     const job = mintScopeToken({ wid: 'ws1', sub: 'job:q' });
     expect(runWithJobScope({ token: job, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws1' }))).toBe(job);
-    context.request = undefined;
-    expect(runWithJobScope({ token: accessToken, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws1' }))).toBe(accessToken);
-    expect(runWithJobScope({ token: accessToken, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws2' }))).toBeUndefined();
+    expect(runWithJobScope({ token: job, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws2' }))).toBeUndefined();
     mockConfig.internal.scopeTokenEnforce = true;
-    expect(() => runWithJobScope({ token: accessToken, queue: 'http' }, () => scopeTokenFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
-    expect(scopeTokenWorkspace(accessToken)).toBe('ws1');
+    expect(() => runWithJobScope({ token: job, queue: 'q' }, () => scopeTokenFor({ workspaceId: 'ws2' }))).toThrow(ScopeTokenError);
+  });
+
+  it('reads no workspace from an access token', () => {
+    expect(scopeTokenWorkspace(accessToken)).toBeUndefined();
   });
 
   it('with no request user, signs one', () => {
@@ -242,7 +244,7 @@ describe('callScopeToken', () => {
     context.workspaceId = 'ws2';
     expect(callScopeToken('ws1')).toBeUndefined();
     context.workspaceId = null;
-    mockConfig.internal.tokenSigningKey = '';
+    mockConfig.internal.scopeTokenSigningKey = '';
     expect(callScopeToken('ws1')).toBeUndefined();
   });
 
@@ -251,7 +253,7 @@ describe('callScopeToken', () => {
     context.workspaceId = 'ws2';
     expect(() => callScopeToken('ws1')).toThrow(ScopeTokenError);
     context.workspaceId = null;
-    mockConfig.internal.tokenSigningKey = '';
+    mockConfig.internal.scopeTokenSigningKey = '';
     expect(() => callScopeToken('ws1')).toThrow(ScopeTokenError);
   });
 });

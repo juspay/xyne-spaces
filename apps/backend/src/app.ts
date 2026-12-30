@@ -126,7 +126,7 @@ export class App {
       // The backend signs the scope token every internal service call carries, and every queued job's
       // (workers carry their jobs' tokens and hold no key, so only this deployment needs it).
       if (!scopeSigningKey()) {
-        throw new Error('TOKEN_SIGNING_KEY is not set');
+        throw new Error('SCOPE_TOKEN_SIGNING_KEY is not set');
       }
       // Every mounted typed route has its client manifest rule (loaded by connect): logs the list of
       // routes the manifest misses; boot goes on and only those routes are refused.
@@ -501,7 +501,7 @@ export class App {
 
   /**
    * Loops that run outside any queued job and queue jobs (each behind the flag that started it in the worker). They
-   * run here, not in the worker: a job's scope token is signed only where TOKEN_SIGNING_KEY is, for the workspace the
+   * run here, not in the worker: a job's scope token is signed only where SCOPE_TOKEN_SIGNING_KEY is, for the workspace the
    * work is in, and a worker outside a job has no token to queue under. Each loop works one workspace at a time,
    * inside that workspace's scope, so what it queues is signed for that workspace. Their consumers stay in the worker.
    */

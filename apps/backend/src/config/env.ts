@@ -639,14 +639,23 @@ const envSchema = Joi.object({
   SERVICE_ENCRYPTION_KEY: Joi.string().allow('').default(''),
   // Public keys that calls signed to this backend are checked against: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
-  // 64 hex Ed25519 seed, the backend's one token key: signs scope tokens on internal service calls, users'
-  // access tokens and Claw user tokens (EdDSA); the backend verifies the last two with its public half. Set on
-  // the backend (API) deployment only: workers carry the token their job was queued with, and never get it.
-  TOKEN_SIGNING_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
-  // The public half of TOKEN_SIGNING_KEY (64 hex, the raw 32-byte Ed25519 public key), for workers: they verify
-  // each job's scope token with it before trusting the workspace it names.
-  // Not secret. Unused where TOKEN_SIGNING_KEY is set (its public half is derived).
-  TOKEN_VERIFY_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
+  // 64 hex Ed25519 seed that signs users' access tokens and Claw user tokens (EdDSA); the backend verifies them
+  // with its public half. Set on the backend (API) deployment.
+  USER_TOKEN_SIGNING_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
+  // The public half of USER_TOKEN_SIGNING_KEY (64 hex, the raw 32-byte Ed25519 public key), for a process that
+  // checks users' tokens without the signing key. Not secret. Unused where USER_TOKEN_SIGNING_KEY is set.
+  USER_TOKEN_VERIFY_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
+  // 64 hex Ed25519 seed that signs scope tokens: the backend's statement, on internal service calls and queued
+  // jobs, of which workspace the work is for. Set on the backend (API) deployment only: workers carry the token
+  // their job was queued with, and never get it.
+  SCOPE_TOKEN_SIGNING_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
+  // The public half of SCOPE_TOKEN_SIGNING_KEY (64 hex, the raw 32-byte Ed25519 public key), for workers: they
+  // verify each job's scope token with it before trusting the workspace it names. Not secret. Unused where
+  // SCOPE_TOKEN_SIGNING_KEY is set (its public half is derived).
+  SCOPE_TOKEN_VERIFY_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
+  // The names the two keys had when one key signed every token.
+  TOKEN_SIGNING_KEY: Joi.any().forbidden().messages({ 'any.unknown': '"TOKEN_SIGNING_KEY" was renamed: set USER_TOKEN_SIGNING_KEY and SCOPE_TOKEN_SIGNING_KEY' }),
+  TOKEN_VERIFY_KEY: Joi.any().forbidden().messages({ 'any.unknown': '"TOKEN_VERIFY_KEY" was renamed: set USER_TOKEN_VERIFY_KEY and SCOPE_TOKEN_VERIFY_KEY' }),
   // Off (default): work that reaches a consumer without a usable scope token goes on as it did before tokens, and
   // is counted (utils/scopeCompat.ts). On: it is refused.
   SCOPE_TOKEN_ENFORCE: Joi.boolean().default(false),
@@ -676,7 +685,7 @@ const envSchema = Joi.object({
   TRANSIT_PROXY_EGRESS_KEY_VERSION: Joi.number().integer().min(1).default(1),
   TRANSIT_PROXY_EGRESS_TIMEOUT_MS: Joi.number().integer().min(1).default(15000),
   // Claw calling as a user (/internal/claw/user/...). The backend mints a token for an agent run with
-  // TOKEN_SIGNING_KEY (unset: none is minted) and verifies it in clawUserTokenClaims. It expires after
+  // USER_TOKEN_SIGNING_KEY (unset: none is minted) and verifies it in clawUserTokenClaims. It expires after
   // CLAW_USER_JWT_TTL_SECONDS and isn't refreshed: keep that above the 6 hours claw-auth uses a run's
   // token for (its CLAW_USER_TOKEN_TTL_SECONDS); the default adds 30 minutes for the run to start. Each call
   // carries when it was made, and is refused once older than CLAW_USER_REQUEST_MAX_AGE_SECONDS: Claw and the
@@ -1631,8 +1640,10 @@ export const config = {
   internal: {
     serviceSigningKey: envVars.SERVICE_SIGNING_KEY as string,
     encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
-    tokenSigningKey: envVars.TOKEN_SIGNING_KEY as string,
-    tokenVerifyKey: envVars.TOKEN_VERIFY_KEY as string,
+    userTokenSigningKey: envVars.USER_TOKEN_SIGNING_KEY as string,
+    userTokenVerifyKey: envVars.USER_TOKEN_VERIFY_KEY as string,
+    scopeTokenSigningKey: envVars.SCOPE_TOKEN_SIGNING_KEY as string,
+    scopeTokenVerifyKey: envVars.SCOPE_TOKEN_VERIFY_KEY as string,
     scopeTokenEnforce: envVars.SCOPE_TOKEN_ENFORCE as boolean,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,

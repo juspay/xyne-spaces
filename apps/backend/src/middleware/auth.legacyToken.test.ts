@@ -5,7 +5,7 @@ jest.mock('@/config/env', () => ({
     env: 'test',
     session: { expiryDays: 30 },
     jwt: { secret: 'x'.repeat(32), expirationSeconds: 900 },
-    internal: { tokenSigningKey: '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60' },
+    internal: { userTokenSigningKey: '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60' },
   },
 }));
 jest.mock('@xyne/shared', () => ({
