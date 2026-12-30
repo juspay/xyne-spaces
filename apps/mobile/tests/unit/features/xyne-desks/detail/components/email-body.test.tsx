@@ -57,7 +57,7 @@ it.each([
   [
     'a link in a link',
     '[a [b](xyne://user/u1)](xyne://user/u1) hello',
-    '\\[a b] (xyne://user/u1) hello',
+    '[a b] (xyne://user/u1) hello',
   ],
   [
     'a link defined below',

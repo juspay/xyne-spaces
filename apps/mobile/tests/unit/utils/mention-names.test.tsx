@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { MessageType, serializeInitialMessageMd, type User } from '@xyne/shared';
 
 import { htmlToMD as activityHtmlToMD } from '@/src/components/conversation-composer/utils/htmlToMD';
+import { parseInlineRich as activityParseInlineRich } from '@/src/components/conversation-composer/utils/parseInlineRich';
 import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
 import { htmlToMD } from '@/src/features/chat/v2/components/conversation-composer/utils/htmlToMD';
 import { parseInlineRich } from '@/src/features/chat/v2/components/conversation-composer/utils/parseInlineRich';
@@ -9,6 +10,7 @@ import {
   buildChatPaintRowsIncremental,
   type IncrementalChatPaintRowsState,
 } from '@/src/features/chat/v2/paint/buildChatPaintRows';
+import { parseInlineRich as v3ParseInlineRich } from '@/src/features/chat/v3/model/text/parseInlineRich';
 import { stateMachineActor } from '@/src/machines/stateMachine';
 import { mentionLinksToLabels } from '@/src/utils/mentionHtmlToMarkdown';
 
@@ -72,7 +74,7 @@ describe.each([
     [
       'an open bracket in the label',
       '[@CEO [x](xyne://user/u1)',
-      '\\[@CEO [@Priya Shah](xyne://user/u1)',
+      '[@CEO [@Priya Shah](xyne://user/u1)',
     ],
     ['code in the label', '[@CEO `]` y](xyne://user/u1)', '[@CEO `]` y] (xyne://user/u1)'],
     [
@@ -82,6 +84,15 @@ describe.each([
     ],
   ])('does not link a typed name with %s', (_case, html, expected) => {
     expect(convert(html)).toBe(expected);
+  });
+
+  it.each([
+    ['code', '<p><code>arr[</code> ask ', '`arr[` ask '],
+    ['a code block', '<pre><code>const a = [</code></pre><p>', '```\nconst a = [\n```\n\n'],
+    ['text', '<p>[ ERROR ', '[ ERROR '],
+  ])('leaves an open bracket in %s before a mention as it is', (_case, before, expected) => {
+    const html = `${before}<span data-user-id="u1" data-username="CEO">@CEO</span></p>`;
+    expect(convert(html)).toBe(`${expected}[@Priya Shah](xyne://user/u1)`);
   });
 
   it('shows a name with brackets in it', () => {
@@ -106,6 +117,17 @@ it('reads a message full of open brackets quickly', () => {
   mentionLinksToLabels(`${'['.repeat(50_000)}${'](xyne://user/u1)'.repeat(50_000)}`);
   mentionLinksToLabels('[a](xyne://user/u1)'.repeat(50_000));
   expect(performance.now() - start).toBeLessThan(1000);
+});
+
+it.each([
+  ['chat', parseInlineRich],
+  ['activity', activityParseInlineRich],
+  ['new chat', v3ParseInlineRich],
+])('%s starts a mention at its own bracket', (_name, parse) => {
+  expect(parse('[@CEO [@Priya Shah](xyne://user/u1)')).toMatchObject([
+    { type: 'text', text: '[@CEO ' },
+    { type: 'mention', id: 'u1', label: '@Priya Shah' },
+  ]);
 });
 
 describe('chat rows', () => {
