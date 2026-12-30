@@ -1955,7 +1955,7 @@ router.post(
       log.info(`[agent-chat] local sandbox spec unavailable for /${sandboxCommand} conv=${conversationId} — using the server run`);
     }
 
-    let runBody: { success: boolean; sessionId?: string; error?: string; deferred?: boolean };
+    let runBody: { success: boolean; sessionId?: string; error?: string; errorCode?: string; deferred?: boolean };
     const pickedDevice = sealedTask && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch(() => undefined)
       : undefined;
@@ -2072,7 +2072,7 @@ router.post(
         role: "assistant",
         content: errContent,
         status: "failed",
-        ...(runBody.error ? { errorCode: runBody.error } : {}),
+        ...(runBody.error ? { errorCode: runBody.errorCode ?? runBody.error } : {}),
         parentId: assistantParentId,
       })}\n\n`);
       res.end();
@@ -4586,7 +4586,7 @@ interface RunAgentChatViaSseOpts {
 
 async function runAgentChatViaSse(
   opts: RunAgentChatViaSseOpts,
-): Promise<{ success: boolean; sessionId?: string; error?: string; deferred?: boolean }> {
+): Promise<{ success: boolean; sessionId?: string; error?: string; errorCode?: string; deferred?: boolean }> {
   const { forwardBody, browser, turnRun, callbackId, slug, conversationId, assistantMessageId } = opts;
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
@@ -4597,7 +4597,7 @@ async function runAgentChatViaSse(
     agentChatCallback({ sessionId, userId: liveUserId, agentSlug: slug }, { slug, convId: conversationId, callbackId }, body);
   return new Promise((resolve) => {
     let handed = false;
-    const handoff = (body: { success: boolean; sessionId?: string; error?: string; deferred?: boolean }): void => {
+    const handoff = (body: { success: boolean; sessionId?: string; error?: string; errorCode?: string; deferred?: boolean }): void => {
       if (handed) return;
       handed = true;
       resolve(body);
@@ -4754,7 +4754,7 @@ async function runAgentChatViaSse(
         // If we never handed off, surface the failure synchronously so the
         // outer handler can short-circuit with the proper error message.
         if (!handed) {
-          handoff({ success: false, error: err instanceof Error ? err.message : "Failed to reach agent service" });
+          handoff({ success: false, error: errMsg(err), errorCode: publicError(err, "Failed to reach agent service") });
           return;
         }
         // We already returned success to the outer handler — push a synthetic

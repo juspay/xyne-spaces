@@ -133,7 +133,7 @@ export const skillRepository = {
    */
   replaceFiles: async (actor: TextActor, skill: { id: string; orgId: string }, files: SkillFileInput[], deleteSignature?: string): Promise<void> => {
     const existing = new Map((await prisma.skillFile.findMany({ where: { skillId: skill.id } })).map((f) => [f.relativePath, f]));
-    const rows = [];
+    const rows: Prisma.SkillFileCreateManyInput[] = [];
     for (const f of files) {
       const relativePath = normalizeSkillRelativePath(f.relativePath);
       // Forbid clashing with the auto-materialized SKILL.md — that comes
@@ -142,6 +142,7 @@ export const skillRepository = {
       if (relativePath === "SKILL.md") {
         throw badRequest('relativePath "SKILL.md" is reserved (use Skill.content)');
       }
+      if (rows.some((r) => r.relativePath === relativePath)) throw badRequest(`${relativePath} is there twice`);
       const old = existing.get(relativePath);
       if ("marker" in f.content) {
         if (!old || old.content !== f.content.marker) throw badRequest(`${relativePath}: a kept file must send the marker it holds`);
