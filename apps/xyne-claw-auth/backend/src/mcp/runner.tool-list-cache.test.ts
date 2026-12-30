@@ -63,7 +63,7 @@ vi.mock("../logger.js", () => ({
 }));
 
 const { DataPlaneError } = await import("../lib/data-plane.js");
-const { listToolsForUser, listStoredConnectionTools, clearToolListCache, evictSession, evictSessionLocal, callTool, restartMcpServers } = await import("./runner.js");
+const { listToolsForUser, listStoredConnectionTools, clearToolListCache, evictSession, evictSessionLocal, callTool, restartMcpServers, evictSessions } = await import("./runner.js");
 
 let run = 0;
 const user = (name: string) => `${name}-${run}`;
@@ -326,4 +326,13 @@ describe("listToolsForUser cutoff for slow or failing servers", () => {
     release();
     expect((await pending).tools).toHaveLength(1);
   });
+});
+
+it("closes many people's sessions of one connector, 500 at a time", async () => {
+  const { mcpExecutor } = await import("./executor.js");
+  const evict = vi.spyOn(mcpExecutor(), "evict").mockResolvedValue(undefined);
+  await evictSessions(["agent:ag-1:eu", ...Array.from({ length: 500 }, (_, i) => `u${i}`)], "github");
+  expect(evict.mock.calls.map(([keys]) => keys.length)).toEqual([500, 1]);
+  expect(evict.mock.calls[0]![0].slice(0, 2)).toEqual(["agent:ag-1:eu:github", "u0:github"]);
+  evict.mockRestore();
 });

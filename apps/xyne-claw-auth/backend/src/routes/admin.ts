@@ -13,10 +13,10 @@ import { orgLlmEndpointPolicy, pendingLlmEndpoints, setOrgCustomLlmEndpoints } f
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
 import { prisma } from "../db.js";
 import { findUserByAnyId } from "../lib/users-jit.js";
-import { evictSession } from "../mcp/runner.js";
+import { evictSession, evictSessions } from "../mcp/runner.js";
 import { broadcastMcpRestart } from "../lib/mcp-restart-signal.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
-import { connectorAccessSelect, isUsableInOrg, isVisibleInOrg } from "../lib/connector-visibility.js";
+import { connectorAccessSelect, isBuiltInConnector, isUsableInOrg, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { orgCredentialsFallBack } from "../lib/connector-availability.js";
 
 import { guard, type GuardSpec } from "../acl/guard.js";
@@ -434,16 +434,14 @@ router.post("/mcp-servers/:type/revoke-credentials", guard({ who: ["user"], para
   const mcpServerId = server.id;
   // org.admin checked them, and their passkey: the org's people's connections to it, not only their own.
   addGrant("UserMcpConnection", { mcpServerId, user: { orgId } });
-  const [users, agents, subagents, globals] = await prisma.$transaction([
+  const [pins, users, agents, subagents, globals] = await prisma.$transaction([
+    prisma.agentMcpConnection.findMany({ where: { mcpServerId, agent: { orgId } }, select: { agentId: true, slug: true } }),
     prisma.userMcpConnection.deleteMany({ where: { mcpServerId, user: { orgId } } }),
     prisma.agentMcpConnection.deleteMany({ where: { mcpServerId, agent: { orgId } } }),
     prisma.subagentMcpConnection.deleteMany({ where: { mcpServerId, subagent: { orgId } } }),
     prisma.globalMcpCredentials.deleteMany({ where: { mcpServerId, orgId } }),
   ]);
   const revoked = { users: users.count, agents: agents.count, subagents: subagents.count, globals: globals.count };
-  // Live processes may still hold the revoked credentials; they respawn on the next call.
-  // Every org's: sessions are keyed by person (mcp/runner.ts sessionKey), not by org or credential row.
-  await broadcastMcpRestart(server.type);
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_CREDENTIALS_REVOKED",
@@ -451,6 +449,16 @@ router.post("/mcp-servers/:type/revoke-credentials", guard({ who: ["user"], para
     description: `Revoked org ${orgId}'s stored credentials for MCP server ${server.type}`,
     metadata: { ...revoked, orgId },
   });
+  // Live processes may still hold the revoked credentials; they respawn on the next call.
+  // A built-in is every org's: only this org's people's sessions, and those the agents' connection
+  // screens opened (routes/agents.ts). Agents' own runs share one key across orgs, so theirs end when
+  // idle. A custom connector is this org's alone.
+  if (isBuiltInConnector(server.type)) {
+    const people = await prisma.user.findMany({ where: { orgId }, select: { id: true } });
+    await evictSessions([...people.map((u) => u.id), ...pins.map((c) => `agent:${c.agentId}:${c.slug}`)], server.type);
+  } else {
+    await broadcastMcpRestart(server.type);
+  }
   ok(res, { type: server.type, revoked });
 }));
 
