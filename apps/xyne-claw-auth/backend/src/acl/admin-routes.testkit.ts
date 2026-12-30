@@ -27,10 +27,9 @@ interface Module {
 export interface AdminRoute {
   /** `routes/agents.ts DELETE /:slug` */
   route: string;
-  /** Whether this is the registration of a mounted route, by its verb and the path its router was given. */
-  registers: (verb: string, path: string) => boolean;
-  /** Its path is put together at run time: it may register several. */
-  computed: boolean;
+  /** Its verb (`ALL` for any) and the path its router was given. */
+  verb: string;
+  path: string;
   /** How it reaches a role: the names on the way, the last one a role. */
   byRole: Id[] | undefined;
   asks: boolean;
@@ -66,7 +65,12 @@ function read(file: string): Module {
     if ((ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) && s.name) m.names.set(s.name.text, `${file}#${s.name.text}`);
   }
   for (const s of source.statements) {
-    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) { if (ts.isIdentifier(d.name) && d.initializer) m.uses.set(d.name.text, mentions(d.initializer, m, file)); }
+    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) {
+      if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+      const same = ts.isIdentifier(d.initializer) ? m.names.get(d.initializer.text) : undefined; // export const agentsRouter = router
+      if (same) m.reexports.set(d.name.text, same);
+      else m.uses.set(d.name.text, mentions(d.initializer, m, file));
+    }
     if ((ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) && s.name) m.uses.set(s.name.text, mentions(s, m, file));
   }
   return m;
@@ -99,18 +103,24 @@ function mentions(node: ts.Node, m: Module, file: string): Set<Id> {
   return out;
 }
 
-/** Whether the route's guard lets a person in; a `who` that isn't written out here counts as yes. */
-function takesPeople(route: ts.CallExpression): boolean {
-  let who: ts.Expression | undefined;
+/** The values a path may have: a name or `a.name` in it stands for every string its file (the one it is imported from) gives that name. */
+function paths(node: ts.Expression, m: Module, modules: ReadonlyMap<string, Module>): string[] {
+  if (ts.isStringLiteralLike(node)) return [node.text];
+  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((e) => paths(e, m, modules));
+  if (ts.isTemplateExpression(node)) return node.templateSpans.reduce((all, span) => all.flatMap((start) => paths(span.expression, m, modules).map((v) => start + v + span.literal.text)), [node.head.text]);
+  const name = ts.isPropertyAccessExpression(node) ? node.name.text : node.getText();
+  const { source } = modules.get(m.names.get(name)?.split("#")[0] ?? "") ?? m;
+  const values: string[] = [];
   const visit = (n: ts.Node): void => {
-    if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "who") who ??= n.initializer;
-    else ts.forEachChild(n, visit);
+    if ((ts.isPropertyAssignment(n) || ts.isVariableDeclaration(n)) && n.name.getText() === name && n.initializer && ts.isStringLiteralLike(n.initializer)) values.push(n.initializer.text);
+    ts.forEachChild(n, visit);
   };
-  for (const a of route.arguments) if (ts.isCallExpression(a)) visit(a);
-  return !who || !ts.isArrayLiteralExpression(who) || who.elements.some((e) => !ts.isStringLiteral(e) || e.text === "user" || e.text === "public");
+  visit(source);
+  // A path that can't be read here matches no mounted route, so the test names it.
+  return values.length ? values : [`?${name}`];
 }
 
-/** Every route registered in src that changes something, by the names its guard, middleware and handler reach. */
+/** Every mounted route that changes something, by the names its guard, middleware and handler reach. */
 export function adminRoutes(roles: readonly Id[], asks: Id, onlySees: readonly Id[], src = SRC): AdminRoute[] {
   const abs = (id: Id) => path.join(src, id);
   const targets = { roles: new Set(roles.map(abs)), asks: new Set([abs(asks)]), onlySees: new Set(onlySees.map(abs)) };
@@ -142,7 +152,7 @@ export function adminRoutes(roles: readonly Id[], asks: Id, onlySees: readonly I
     }
     return undefined;
   };
-  const found: Array<{ file: string; router: Id; verb: string; text: string; ids: Id[]; people: boolean }> = [];
+  const found: Array<{ file: string; router: Id; verb: string; at: string; ids: Id[] }> = [];
   /** What runs before a router's routes: its own `use(…)` so far, and what it is mounted behind. */
   const before = new Map<Id, Id[]>();
   const add = (router: Id, ids: Id[]) => before.set(router, [...(before.get(router) ?? []), ...ids]);
@@ -161,26 +171,26 @@ export function adminRoutes(roles: readonly Id[], asks: Id, onlySees: readonly I
           if (routers.length) mounts.push({ routers, ids: ids.filter((id) => !isRouter(id)), on: router });
           else if (local !== "app") add(router, ids);
         } else if (CHANGES.has(verb) && n.arguments.length > 1 && first && /router|^app$/i.test(local)) {
-          for (const p of ts.isArrayLiteralExpression(first) ? first.elements : [first]) {
-            const text = ts.isStringLiteralLike(p) ? p.text : ts.isTemplateExpression(p) ? p.getText().slice(1, -1) : `\${${p.getText()}}`;
-            found.push({ file, router, verb: verb.toUpperCase(), text, ids: [...(before.get(router) ?? []), ...ids], people: takesPeople(n) });
-          }
+          for (const at of paths(first, m, modules)) found.push({ file, router, verb: verb.toUpperCase(), at, ids: [...(before.get(router) ?? []), ...ids] });
         }
       }
       ts.forEachChild(n, visit);
     };
     visit(m.source);
   }
-  return found.map(({ file, router, verb, text, ids, people }) => {
-    const behind = [...ids, ...mounts.filter((m) => m.routers.includes(router)).flatMap((m) => m.ids)];
-    const parts = text.split(/\$\{[^}]*\}/);
-    const like = new RegExp(`^${parts.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+")}$`);
-    return {
-      route: `${path.relative(src, file)} ${verb} ${text}`,
-      registers: (on, at) => (verb === "ALL" || on === verb) && like.test(at),
-      computed: parts.length > 1,
-      byRole: people ? reach(behind, targets.roles, targets.onlySees) : undefined,
-      asks: !!reach(behind, targets.asks),
-    };
+  /** What a router is mounted behind, up to the app; undefined for one that isn't mounted. */
+  const behind = (router: Id, seen: readonly Id[] = []): Id[] | undefined => {
+    if (router.endsWith("#app")) return [];
+    const ways = mounts.filter((m) => m.routers.includes(router) && !seen.includes(m.on)).flatMap((m) => {
+      const above = behind(m.on, [...seen, router]);
+      return above ? [[...m.ids, ...(before.get(m.on) ?? []), ...above]] : [];
+    });
+    return ways.length ? ways.flat() : undefined;
+  };
+  return found.flatMap(({ file, router, verb, at, ids }) => {
+    const above = behind(router);
+    if (!above) return [];
+    const all = [...ids, ...above];
+    return [{ route: `${path.relative(src, file)} ${verb} ${at}`, verb, path: at, byRole: reach(all, targets.roles, targets.onlySees), asks: !!reach(all, targets.asks) }];
   });
 }

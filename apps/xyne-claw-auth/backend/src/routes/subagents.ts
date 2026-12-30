@@ -743,6 +743,8 @@ router.post("/:name/shares", guard({ who: ["user"], params: { name: subagent.edi
     throw badRequest("owner is already the creator — no share needed");
   }
 
+  // As for an agent: only an agent admin's change to another person's.
+  if (!isSelf(principalOf(req), row.createdByUserId) && (await isAgentAdmin(requesterId, row.orgId))) await requireAdminPasskey(req, "subagent-share", `${handleTarget({ id: row.id, slug: name })} ${userIdOrEmail} ${role}`, "agent-admin");
   const share = await subagentShareRepository.upsert(row.id, target.id, role, requesterId);
   res.status(201).json({
     success: true,

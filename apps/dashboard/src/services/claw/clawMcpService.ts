@@ -420,6 +420,7 @@ export function updateMcpDefinition(
   const url = patch.url !== undefined && patch.url !== server.url ? patch.url : undefined;
   return clawApiRequest<McpServer>('/servers', {
     method: 'POST',
+    approves: 'mcp-connector-edit',
     body: JSON.stringify({
       type: server.type,
       transport: server.transport,
@@ -479,6 +480,7 @@ export function createMcpConnector(userId: string, draft: McpConnectorDraft): Pr
   }));
   return clawApiRequest<McpServer>('/servers', {
     method: 'POST',
+    approves: 'mcp-connector-edit',
     body: JSON.stringify({
       name: draft.name,
       type: draft.type,
@@ -508,6 +510,7 @@ export async function deleteMcpServer(
 ): Promise<void> {
   await clawApiRequest(`/servers/${encodeURIComponent(server.id)}`, {
     method: 'DELETE',
+    approves: 'mcp-connector-delete',
     userId,
     shown: server,
   });

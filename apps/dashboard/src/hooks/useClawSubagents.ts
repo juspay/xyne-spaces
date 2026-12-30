@@ -118,16 +118,17 @@ export const useToggleClawSubagent = (): UseMutationResult<
 };
 
 export const useClawSubagentShares = (
-  name: string,
+  subagent: Pick<SubagentDef, 'id' | 'name'>,
 ): {
   add: UseMutationResult<SubagentShareEntry, Error, string>;
   remove: UseMutationResult<void, Error, string>;
 } => {
   const { user } = useAuth();
   const userId = user?.id;
+  const { name } = subagent;
   const invalidate = useInvalidateSubagents(name);
   const add = useMutation<SubagentShareEntry, Error, string>({
-    mutationFn: userIdOrEmail => addClawSubagentShare(name, userIdOrEmail, userId!),
+    mutationFn: userIdOrEmail => addClawSubagentShare(subagent, userIdOrEmail, userId!),
     onSuccess: invalidate,
   });
   const remove = useMutation<void, Error, string>({

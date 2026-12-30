@@ -48,6 +48,7 @@ export const disableClawSubagent = async (
   await clawApiRequest<unknown>(`/subagents/${encodeURIComponent(subagent.name)}`, {
     method: 'DELETE',
     shown: subagent,
+    approves: 'subagent-delete',
     userId,
   });
 };
@@ -63,13 +64,15 @@ export const listClawSubagentShares = (
   });
 
 export const addClawSubagentShare = (
-  name: string,
+  subagent: Pick<SubagentDef, 'id' | 'name'>,
   userIdOrEmail: string,
   userId: string,
 ): Promise<SubagentShareEntry> =>
-  clawApiRequest<SubagentShareEntry>(`/subagents/${encodeURIComponent(name)}/shares`, {
+  clawApiRequest<SubagentShareEntry>(`/subagents/${encodeURIComponent(subagent.name)}/shares`, {
     method: 'POST',
     userId,
+    shown: subagent,
+    approves: 'subagent-share',
     body: JSON.stringify({ userIdOrEmail, role: 'EDITOR' }),
   });
 

@@ -354,7 +354,7 @@ export function SubagentEditPageV3({
       setAddingShare(true);
       try {
         const entry = await addSubagentShare(
-          subagent.name,
+          subagent,
           userIdOrEmail,
         );
         setShares((prev) => [...prev, entry]);

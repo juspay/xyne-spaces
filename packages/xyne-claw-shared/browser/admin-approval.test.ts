@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { adminChange, adminPrompts, sendApproved } from "./admin-approval";
+import { adminChange, type AdminAction, adminPrompts, sendApproved } from "./admin-approval";
 import { forgetClawOrg, listTarget } from "./device";
 import { HttpError } from "./util";
 
@@ -7,7 +7,7 @@ const BASE = "https://claw.example/claw/api/v1";
 const HELPER = { id: "agent-1", slug: "helper" };
 const required = (more: object) => ({ success: false, error: "admin-passkey-required", ...more });
 const agentDelete = required({ action: "agent-delete", target: "agent-1 helper", role: "agent-admin" });
-const deleteHelper = { method: "DELETE", url: `${BASE}/agents/helper`, shown: HELPER };
+const deleteHelper = { method: "DELETE", url: `${BASE}/agents/helper`, shown: HELPER, approves: "agent-delete" as const };
 const answers = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 const devices = { adminPasskey: vi.fn(), agentAdminPasskey: vi.fn() };
@@ -47,9 +47,11 @@ it("asks for the passkey and sends the same request once more, never a third tim
 });
 
 it.each<[string, object, object]>([
-  ["an action the table doesn't have", { action: "org-llm-endpoint" }, {}],
-  ["a name every object has", { action: "constructor" }, {}],
-  ["another action on the same thing", { action: "agent-promote" }, {}],
+  ["an action the table doesn't have", { action: "org-llm-endpoint" }, { approves: "org-llm-endpoint" }],
+  ["a name every object has", { action: "constructor" }, { approves: "constructor" }],
+  ["a request whose button asks for nothing", {}, { approves: undefined }],
+  ["a request whose button asks for something else", {}, { approves: "agent-promote" }],
+  ["another action on the same thing", { action: "agent-promote" }, { approves: ["agent-delete", "agent-promote"] }],
   ["another agent", { target: "agent-9 helper" }, {}],
   ["more than the request says", { target: "agent-1 helper user-3" }, {}],
   ["the other role", { role: "org-admin" }, {}],
@@ -62,23 +64,34 @@ it.each<[string, object, object]>([
   await expect(adminChange({ ...agentDelete, ...answer }, { ...deleteHelper, ...request })).rejects.toThrow("challenge-wrong-action");
 });
 
+it.each<[string, AdminAction, string, string]>([
+  ["the path", "org-member-remove", "../organizations/org-1/members/user-9", "user-9"],
+  ["the query", "role-grant", "../admin/roles?userId=user-9&role=SEARCH_EVAL_ACCESS#", "user-9 SEARCH_EVAL_ACCESS"],
+])("a handle can't make the request another one through %s", async (_name, action, slug, target) => {
+  const asked = required({ action, target, role: "org-admin" });
+  const promote = { method: "POST", url: `${BASE}/agents/${slug}/promote`, shown: { id: "agent-1", slug }, approves: "agent-promote" as const };
+  await expect(adminChange(asked, promote)).rejects.toThrow("challenge-wrong-action");
+  // Nor does a query field stand in for one the request doesn't have.
+  await expect(adminChange(asked, { ...promote, approves: action })).rejects.toThrow("challenge-wrong-action");
+});
+
 it("a row the page shows doesn't stand in for the request's own fields", async () => {
-  const share = { method: "POST", url: `${BASE}/agents/helper/shares`, body: JSON.stringify({ userId: "user-3", role: "VIEWER" }), shown: { ...HELPER, userId: "user-9", role: "EDITOR" } };
+  const share = { method: "POST", url: `${BASE}/agents/helper/shares`, body: JSON.stringify({ userId: "user-3", role: "VIEWER" }), shown: { ...HELPER, userId: "user-9", role: "EDITOR" }, approves: "agent-share" as const };
   const asked = (target: string) => adminChange(required({ action: "agent-share", target, role: "agent-admin" }), share);
   expect((await asked("agent-1 helper user-3 VIEWER")).words).toBe("share the agent helper with user-3 as viewer");
   await expect(asked("agent-1 helper user-9 EDITOR")).rejects.toThrow("challenge-wrong-action");
 });
 
 it("shows a name only next to the id that is signed, on one line", async () => {
-  const change = { method: "PATCH", url: `${BASE}/organizations/org-1/members/user-2`, body: JSON.stringify({ role: "OWNER" }) };
+  const change = { method: "PATCH", url: `${BASE}/organizations/org-1/members/user-2`, body: JSON.stringify({ role: "OWNER" }), approves: "org-member-role" as const };
   const words = async (names: object) => (await adminChange(required({ action: "org-member-role", target: "user-2 OWNER", role: "org-admin", names }), change)).words;
-  expect(await words({ "user-2": "Two (two@example.com)" })).toBe("change the role of Two (two@example.com) [user-2] to owner");
-  expect(await words({ "user-2": "Two\n\u202eevil" })).toBe("change the role of Twoevil [user-2] to owner");
+  expect(await words({ "user-2": "Two (two@example.com)" })).toBe("change the role of user-2 (“Two (two@example.com)”) to owner");
+  expect(await words({ "user-2": "Two”\n\u202e\u3164" })).toBe("change the role of user-2 (“Two”) to owner");
   expect(await words({ "user-9": "Nine" })).toBe("change the role of user-2 to owner");
 });
 
 it("a list is refused unless its hash is of these people and the page names each", async () => {
-  const add = (names: object) => ({ method: "POST", url: `${BASE}/organizations/org-1/members/list`, body: JSON.stringify({ people: ["user-3", "user-2"], role: "MEMBER" }), shown: { names } });
+  const add = (names: object) => ({ method: "POST", url: `${BASE}/organizations/org-1/members/list`, body: JSON.stringify({ people: ["user-3", "user-2"], role: "MEMBER" }), shown: { names }, approves: "org-member-add-list" as const });
   const both = { "user-2": "Two", "user-3": "Three" };
   const asked = async (ids: string[]) => required({ action: "org-member-add-list", target: `MEMBER ${await listTarget(ids)}`, role: "org-admin" });
   expect((await adminChange(await asked(["user-2", "user-3"]), add(both))).words).toBe("add 2 people to the organization as members: Three, Two");
@@ -87,7 +100,7 @@ it("a list is refused unless its hash is of these people and the page names each
 });
 
 it("signs an org admin's change without the org, and only for these two roles", async () => {
-  const revoke = { method: "POST", url: `${BASE}/admin/mcp-servers/acme/revoke-credentials` };
+  const revoke = { method: "POST", url: `${BASE}/admin/mcp-servers/acme/revoke-credentials`, approves: "mcp-connector-revoke" as const };
   expect(await prompts().approve(required({ action: "mcp-connector-revoke", target: "acme", role: "org-admin" }), revoke)).toBe("org-proof");
   expect(devices.adminPasskey.mock.calls).toEqual([[user, "mcp-connector-revoke", "acme"]]);
   expect(devices.agentAdminPasskey).not.toHaveBeenCalled();
