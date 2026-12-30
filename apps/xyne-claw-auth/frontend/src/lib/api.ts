@@ -4784,6 +4784,12 @@ async function sealedSubagent(name: string | null, payload: SubagentInputBody): 
 
 export async function listSubagents(): Promise<SubagentDef[]> {
   const data = await request<{ success: boolean; data: SubagentDef[] }>(
+/** A subagent with its prompt, samples and report opened; its other fields are plain text and stay as they came. */
+async function openSubagent(row: SubagentDef): Promise<SubagentDef> {
+  const { systemPrompt, samples, evalReport } = row;
+  return { ...row, ...(await openStoredTexts({ systemPrompt, samples, evalReport }, SUBAGENT_JSON)) };
+}
+
     `${AUTH_API_URL}/api/v1/subagents`,
   );
   return data.data;
@@ -4802,7 +4808,7 @@ export async function updateSubagent(name: string, payload: SubagentInputBody): 
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}`,
     { method: "PUT", body: JSON.stringify(await sealedSubagent(name, payload)) },
   );
-  return openStoredTexts(data.data, SUBAGENT_JSON);
+  return openSubagent(data.data);
 }
 
 export async function deleteSubagent(name: string): Promise<void> {
@@ -4835,7 +4841,7 @@ export async function getSubagent(name: string): Promise<SubagentDef> {
   const data = await request<{ success: boolean; data: SubagentDef }>(
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}`,
   );
-  return openStoredTexts(data.data, SUBAGENT_JSON);
+  return openSubagent(data.data);
 }
 
 export async function listSubagentShares(name: string): Promise<SubagentShareEntry[]> {

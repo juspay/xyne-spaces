@@ -15,7 +15,7 @@
 import type { SubagentDefinition, Skill, SkillFile } from "@prisma/client";
 import type { AppPrismaClient } from "../db.js";
 import { SUBAGENT_DEFINITIONS, validateDecideQuestions, type DecideQuestion, type SubagentDefinition as BuiltinDef } from "xyne-claw-shared";
-import { isTextMarker } from "xyne-claw-shared/text-refs";
+import { hasAnyMarker, isTextMarker } from "xyne-claw-shared/text-refs";
 
 import { createLogger } from "../logger.js";
 import { currentPrincipal, isPerson } from "../acl/principal.js";
@@ -405,6 +405,9 @@ export async function validateSubagentInput(
     if (existing) {
       throw new ValidationError("name", `a subagent named "${name}" already exists`);
     }
+  }
+  for (const field of ["description", "paramDescription", "progressLabels", "tools", "checks"] as const) {
+    if (hasAnyMarker(input[field])) throw new ValidationError(field, "must be plain text");
   }
   const tools = validateToolsConfig(input.tools);
   const mcpInstanceMap = validateMcpInstanceMap(input.mcpInstanceMap);

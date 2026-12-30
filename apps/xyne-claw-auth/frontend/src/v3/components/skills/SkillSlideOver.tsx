@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useCallback, useEffect, useMemo } from "react";
 import { isCurrentUser } from "../../../lib/identity";
 import {
   SparkleIcon,
@@ -73,7 +73,8 @@ export function SkillSlideOver({
   onDeleteRequest,
 }: SkillSlideOverProps) {
   const { show: showSnackbar } = useSnackbar();
-  const skill = useOpenedTexts(listed);
+  const content = useOpenedTexts(listed?.content);
+  const skill = useMemo(() => listed && { ...listed, content: content ?? listed.content }, [listed, content]);
 
   /* Meta editing */
   const [editingMeta, setEditingMeta] = useState(false);

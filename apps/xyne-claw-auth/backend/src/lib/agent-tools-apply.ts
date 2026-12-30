@@ -24,6 +24,7 @@
  */
 
 import { promptOnCard } from "xyne-claw-shared";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { prisma } from "../db.js";
 import { errMsg } from "./errors.js";
 import {
@@ -55,6 +56,8 @@ export type ApplyResult =
   | { ok: true; message: string; note?: string }
   // `reason`: the approver's browser has to sign (again); nothing was applied.
   | { ok: false; error: string; reason?: string };
+
+const PLAIN_ONLY = "A subagent's description, parameter description and progress labels must be plain text.";
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const strList = (v: unknown): string[] =>
@@ -284,6 +287,7 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
   if (!description || !systemPrompt || !paramDescription) {
     return { ok: false, error: "Subagent description, system prompt and parameter description are all required." };
   }
+  if (hasAnyMarker([description, paramDescription, params["progressLabels"]])) return { ok: false, error: PLAIN_ONLY };
 
   const orgId = await orgOf(userId);
   if (!orgId) return { ok: false, error: "Could not resolve your organization to create the subagent." };
@@ -323,6 +327,7 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
 async function updateSubagent(params: Record<string, unknown>, userId: string, approval: ToolApproval | undefined): Promise<ApplyResult> {
   const name = kebab(str(params["name"]));
   if (!name) return { ok: false, error: "The subagent's name is required." };
+  if (hasAnyMarker([params["description"], params["paramDescription"]])) return { ok: false, error: PLAIN_ONLY };
 
   const orgId = await orgOf(userId);
   if (!orgId) return { ok: false, error: "Could not resolve your organization." };

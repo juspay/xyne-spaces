@@ -52,3 +52,9 @@ describe("update-agent", () => {
     expect(await applyAgentToolAction("update-agent", params, "user-1")).not.toHaveProperty("reason");
   });
 });
+
+it.each(["create-subagent", "update-subagent"])("%s takes only plain text as descriptions", async (tool) => {
+  const sent = { name: "triage", systemPrompt: "Be brief.", paramDescription: "The question", description: `About ⟦text:t_${"a".repeat(24)}⟧` };
+  expect(await applyAgentToolAction(tool, sent, "user-1")).toMatchObject({ ok: false, error: expect.stringContaining("plain text") });
+  expect(m.storeText).not.toHaveBeenCalled();
+});

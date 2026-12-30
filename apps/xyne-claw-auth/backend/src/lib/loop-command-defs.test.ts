@@ -112,6 +112,9 @@ describe("running a custom command", () => {
   });
 });
 
+/** A stored text's marker: only the stored-text fields take one. */
+const MARKER = `⟦text:t_${"a".repeat(24)}⟧`;
+
 describe("sequence commands", () => {
   const seq = { name: "release-check", description: "UI, security and perf before a release", template: "sequence", steps: [{ command: "/ui-test", args: "{focus}" }, { command: "/security-scan", args: "30m auth" }] };
 
@@ -126,6 +129,8 @@ describe("sequence commands", () => {
     [{ steps: [{ command: "ui-test", args: "" }, { command: "/x1", args: "" }] }, "steps[0].command"],
     [{ steps: [{ command: "/release-check", args: "" }, { command: "/ui-test", args: "" }] }, "steps[0].command"],
     [{ steps: [{ command: "/ui-test", args: "x".repeat(301) }, { command: "/ui-test", args: "" }] }, "steps[0].args"],
+    [{ steps: [{ command: "/ui-test", args: `30m ${MARKER}` }, { command: "/ui-test", args: "" }] }, "steps[0].args"],
+    [{ description: `About ${MARKER}` }, "description"],
   ])("rejects %j", (extra, field) => {
     let err: unknown;
     try {
