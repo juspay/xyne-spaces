@@ -12,6 +12,8 @@ const AVATAR_CACHE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif'] as const;
 
 let avatarCacheDir: Directory | null = null;
 const inflight = new Map<string, Promise<string | null>>();
+/** Bumped at sign-out, so a download started before it keeps nothing. */
+let signOutCount = 0;
 
 function getAvatarCacheDir(): Directory {
   if (!avatarCacheDir) {
@@ -23,9 +25,19 @@ function getAvatarCacheDir(): Directory {
 
 /** For sign-out. */
 export function clearNotificationAvatarCache(): void {
+  signOutCount += 1;
   inflight.clear();
   avatarCacheDir = null;
   deleteCacheDirectory(AVATAR_CACHE_DIRECTORY);
+}
+
+function deleteQuietly(uri: string): void {
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // The system clears the cache folder in the end.
+  }
 }
 
 function guessExtension(picturePath: string, contentType?: string): string {
@@ -67,6 +79,7 @@ async function fetchProtectedAvatarUri(
   const existing = inflight.get(cacheKey);
   if (existing) return existing;
 
+  const startedAt = signOutCount;
   const promise = (async (): Promise<string | null> => {
     try {
       const { uri } = await cacheMtlsRemoteFileByType({
@@ -75,11 +88,16 @@ async function fetchProtectedAvatarUri(
         baseName: sanitizeCacheKey(cacheKey),
         extensionFor: mimeType => guessExtension(picturePath, mimeType ?? undefined),
       });
+      // Signed out while it downloaded: the picture belongs to the account that left.
+      if (signOutCount !== startedAt) {
+        deleteQuietly(uri);
+        return null;
+      }
       return uri;
     } catch {
       return null;
     } finally {
-      inflight.delete(cacheKey);
+      if (signOutCount === startedAt) inflight.delete(cacheKey);
     }
   })();
 
