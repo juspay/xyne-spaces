@@ -3,6 +3,7 @@ import '@/services/redisFactory';
 import '@/services/otel/queueMetrics';
 import { App } from './app.js';
 import { mtlsKeysReady } from '@/claw/jwt';
+import { mtlsPasswordKeyReady } from '@/services/mtlsPasswordBox';
 import { config } from '@/config/env';
 import { describeRejection, logger } from '@/utils/logger';
 import { assertJwtSecretConfigured } from '@/services/jwtService';
@@ -50,6 +51,9 @@ async function startServer() {
     // Not a reason to stop: only device certificates need these keys.
     if (config.mtlsService.url && !mtlsKeysReady()) {
       logger.error('[MTLS] MTLS_SPACES_PRIVATE_KEY or MTLS_SERVICE_PUBLIC_KEYS is missing or not valid: calls to or from the mTLS service will fail');
+    }
+    if (config.mtlsService.url && !mtlsPasswordKeyReady()) {
+      logger.error('[MTLS] MTLS_PASSWORD_PRIVATE_KEY is missing or not valid: email sign-in on the mTLS enrollment site will fail');
     }
     app = new App();
     await app.listen();

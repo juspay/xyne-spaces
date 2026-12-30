@@ -692,6 +692,8 @@ const envSchema = Joi.object({
   MTLS_SERVICE_URL: Joi.string().uri().allow('').default(''),
   // Spaces' own P-256 private key (PKCS#8 PEM) for its calls to the mTLS service, used for nothing else.
   MTLS_SPACES_PRIVATE_KEY: Joi.string().allow('').default(''),
+  // P-256 private key(s) (PKCS#8 PEM) that open the passwords sealed by the mTLS enrollment page, used for nothing else.
+  MTLS_PASSWORD_PRIVATE_KEY: Joi.string().allow('').default(''),
   MTLS_SPACES_KEY_ID: Joi.string().allow('').default('spaces-mtls-1'),
   // The mTLS service's public keys for its signed calls: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   MTLS_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
@@ -1601,6 +1603,7 @@ export const config = {
   mtlsService: {
     url: envVars.MTLS_SERVICE_URL as string,
     spacesPrivateKey: envVars.MTLS_SPACES_PRIVATE_KEY as string,
+    passwordPrivateKey: envVars.MTLS_PASSWORD_PRIVATE_KEY as string,
     spacesKeyId: envVars.MTLS_SPACES_KEY_ID as string,
     servicePublicKeys: envVars.MTLS_SERVICE_PUBLIC_KEYS as string,
     requestTimeoutMs: envVars.MTLS_SERVICE_REQUEST_TIMEOUT_MS as number,

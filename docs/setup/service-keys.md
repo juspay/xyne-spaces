@@ -65,6 +65,22 @@ Make them (`spaces-mtls` and `mtls`) with the commands above:
 These replace the shared `INTERNAL_SERVICE_SECRET`, which neither side reads any more: set the keys on
 both sides, then deploy the backend and xyne-mtls-auth together.
 
+The mTLS enrollment page encrypts the password of an email sign-in, so that only the Spaces backend can
+read it. That pair (`mtls-password`) is used for nothing else:
+
+```bash
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out mtls-password.key
+openssl pkey -in mtls-password.key -pubout -outform DER | base64 | tr -d '\n'   # the public key, one line
+```
+
+| Where | Value |
+|---|---|
+| Spaces backend | `MTLS_PASSWORD_PRIVATE_KEY` = `mtls-password.key` (KMS-encrypted in prod) |
+| xyne-mtls-auth dashboard, at build time | `VITE_SPACES_PASSWORD_PUBLIC_KEY` = the public key line. Never serve it from the xyne-mtls-auth backend. |
+
+To rotate it: append the new private key to `MTLS_PASSWORD_PRIVATE_KEY` and deploy Spaces, build and deploy
+the dashboard with the new public key, then remove the old private key.
+
 The kid values (`spaces-1`, `claw-1`, `runtime-1`, `spaces-ysweet-1`, `ysweet-1`, `spaces-mtls-1`, `mtls-1`) must match between the private key's
 `*_KEY_ID` and the key name in the receivers' public-key maps.
 
