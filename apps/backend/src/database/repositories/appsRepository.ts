@@ -1,6 +1,5 @@
 import { BaseRepository } from './base';
 import { Prisma } from '@prisma/client';
-import type { Db } from '@/database/db';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { appSchema } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
@@ -109,7 +108,7 @@ export class AppsRepository extends BaseRepository<
     return this.db.apps.findMany(options || {});
   }
 
-  async findUnique(args: Prisma.Args<Db['apps'], 'findUnique'>) {
+  async findUnique(args: Prisma.AppsFindUniqueArgs) {
     return this.db.apps.findUnique(args);
   }
 

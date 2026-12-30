@@ -20,7 +20,7 @@ import { internal, requireUser } from '../../settings.helpers';
 const messageAttachmentRepository = new MessageAttachmentRepository();
 
 /** GET /apps/files/info/:attachmentId */
-export const fileInfo = controller(api.apps.files.info, { checks: { permission: appPermission('files:read') }, parent: { kind: 'attachment', from: 'params.attachmentId' } }, async (input) => {
+export const fileInfo = controller(api.apps.files.info, { checks: { permission: appPermission('files:read') } }, async (input) => {
   try {
     const user = requireUser(input.user);
     const attachment = await messageAttachmentRepository.findById(input.params.attachmentId);
@@ -48,11 +48,7 @@ export const fileInfo = controller(api.apps.files.info, { checks: { permission: 
  */
 export const uploadFiles = controller(
   api.apps.files.upload,
-  {
-    upload: uploadMultiple,
-    checks: { permission: appPermission('files:write'), channel: botChannel({ allowDm: false }) },
-    parent: { kind: 'channel', from: 'access.channel.channelId' },
-  },
+  { upload: uploadMultiple, checks: { permission: appPermission('files:write'), channel: botChannel({ allowDm: false }) } },
   async ({ body, user, files }, reply) => {
     try {
       const { channelId, channelName, text, markdownText, metadata, conversationId } = body;
@@ -100,7 +96,7 @@ export const uploadFiles = controller(
  * encryption request (the ingress transit proxy with `x-file-encryption`) gets the transit
  * container, whose length is unknown up front: Content-Length is sent only when storage knows it.
  */
-export const downloadFile = controller(api.apps.files.download, { checks: { permission: appPermission('files:read') }, parent: { kind: 'attachment', from: 'params.attachmentId' } }, async (input, reply) => {
+export const downloadFile = controller(api.apps.files.download, { checks: { permission: appPermission('files:read') } }, async (input, reply) => {
   try {
     const userId = input.user?.id;
     if (!userId) throw new ContractError(401, { error: 'Unauthorized', code: 'UNAUTHORIZED' });

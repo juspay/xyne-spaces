@@ -16,8 +16,7 @@ import { logger } from '@/utils/logger';
 const prisma = DatabaseClient.getInstance();
 
 /** POST /encryption/workspaces/backfill-provision: org owner/admin provisions every workspace of the org. */
-// workspace backfill route is off
-export const backfillProvisionWorkspaces = controller(api.encryption.workspaces.backfillProvision, { enabled: () => false }, async (input) => {
+export const backfillProvisionWorkspaces = controller(api.encryption.workspaces.backfillProvision, async (input) => {
   const user = input.user;
   if (!user) {
     throw new ContractError(401, { error: 'Unauthorized' });

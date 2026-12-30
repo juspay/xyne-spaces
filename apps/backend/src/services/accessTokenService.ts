@@ -121,12 +121,12 @@ export function mintAccessToken({ user, sessionId, workspaceAccessId, refreshTok
   return { token, lifetimeSeconds, expiresAt: Date.now() + lifetimeSeconds * 1000, clawToken };
 }
 
-/** Set only the JWT cookie for `workspaceId` (no Claw cookie, `xyne_last_workspace` left as it is). */
-export function setWorkspaceTokenCookie(
+/** Set the JWT cookie for `workspaceId` and point `xyne_last_workspace` at it. */
+export function setAccessCookies(
   req: CookieRequest,
   res: CookieWriter,
   workspaceId: string,
-  minted: Pick<MintedAccessToken, 'token' | 'lifetimeSeconds'>,
+  minted: MintedAccessToken,
   overrides?: AccessCookieOverrides,
 ): void {
   const options = accessCookieOptions(overrides);
@@ -137,18 +137,6 @@ export function setWorkspaceTokenCookie(
       maxAge: minted.lifetimeSeconds * 1000,
     });
   }
-}
-
-/** Set the JWT cookie for `workspaceId` and point `xyne_last_workspace` at it. */
-export function setAccessCookies(
-  req: CookieRequest,
-  res: CookieWriter,
-  workspaceId: string,
-  minted: MintedAccessToken,
-  overrides?: AccessCookieOverrides,
-): void {
-  const options = accessCookieOptions(overrides);
-  setWorkspaceTokenCookie(req, res, workspaceId, minted, overrides);
   if (minted.clawToken) {
     res.cookie(clawTokenCookieName(workspaceId), minted.clawToken, {
       ...options,

@@ -1,12 +1,6 @@
 import { inWorkspace } from './base';
-import type { TransitCaller } from '@/services/encryption/types';
-import { transformPayloadForClient } from '@/services/encryption/transformForRecipient';
-import { previewForWorkspaceLogin } from '@/services/encryption/unreadableBuilder';
 import { repositories } from '@/database/repositories';
 import { activityTrackingService, type ActivityEventPayload } from '@/services/activityTrackingService';
-import { runWithScopeParent } from '@/services/scopeContext';
-import type { Parent } from '@/services/scopeParent';
-import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
 
 /**
  * Socket.io handlers run outside any HTTP request, so there is no ambient tenant context. The socket
@@ -39,36 +33,8 @@ export function isChannelParticipantForSocketData(scope: SocketScope, channelId:
     await repositories.channelParticipants.isParticipant(channelId, scope.userId));
 }
 
-/** Analytics events sent over the socket, saved in the socket user's workspace, for that user (no request token). */
+/** Analytics events sent over the socket, saved in the socket user's workspace. */
 export function saveSocketActivityEventData(scope: SocketScope, event: ActivityEventPayload) {
-  return runWithScopeParent({ kind: 'user', id: scope.userId }, () =>
-    inWorkspace(['UserActivityEvent'], 'websocket activity event: saved for the socket user in their workspace', scope, async () =>
-      await activityTrackingService.saveActivityEvent(event)));
-}
-
-/**
- * Redis-driven pushes run outside any context: a push's encryption calls are made in the workspace
- * of the socket it goes to, for the record pushed (`parent`: the scope token signed for the call names it).
- * A payload's storage ciphertext, re-encrypted for one recipient socket.
- */
-export function transformPushForSocket<T>(scope: SocketScope, parent: Parent, data: T, caller: TransitCaller) {
-  return runWithScopeParent(parent, () =>
-    inWorkspace([], 'websocket push: per-recipient transform in the socket workspace', scope, async () =>
-      await transformPayloadForClient(data, caller, scope.workspaceId)));
-}
-
-/** A notification's preview for one socket's workspace login, in that workspace, for that notification. */
-export function notificationPreviewForSocket(scope: SocketScope, parent: Parent, ...args: Parameters<typeof previewForWorkspaceLogin>) {
-  return runWithScopeParent(parent, () =>
-    inWorkspace([], 'websocket push: notification preview in the socket workspace', scope, async () =>
-      await previewForWorkspaceLogin(...args)));
-}
-
-/**
- * On the last disconnect: queues the grace-period job that marks the socket user offline, from the socket's
- * workspace (the job is for the user, and is queued only for a user of the workspace it is queued from).
- */
-export function scheduleOfflineJobForSocketUser(scope: SocketScope) {
-  return inWorkspace([], 'websocket disconnect: queue the socket user\'s offline job from their workspace', scope, async () =>
-    await presenceCleanupQueue.scheduleOfflineJob(scope.userId));
+  return inWorkspace(['UserActivityEvent'], 'websocket activity event: saved for the socket user in their workspace', scope, async () =>
+    await activityTrackingService.saveActivityEvent(event));
 }

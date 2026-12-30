@@ -17,7 +17,6 @@ import type { FieldFacts, GatewayAnswerName } from '@xyne/spec';
 import type { UnreadableString } from '@xyne/spec';
 import { sendExternal, unreadableText } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
-import { runWithScopeParent } from '@/services/scopeContext';
 
 const hostNotAllowedError = (): VcsProviderError =>
   new VcsProviderError('BITBUCKET_HOST_NOT_ALLOWED', 'This Bitbucket host is not reachable from Xyne Spaces', 400);
@@ -75,16 +74,14 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
     readonly host: string,
     // private readonly git: GitRunner = defaultGitRunner (the unused first-parent history's)
     private readonly workspaceId?: string,
-    cache?: BitbucketHostCache,
-    /** The stored credential (its ExternalSource row) whose token the calls send, if any. */
-    private readonly sourceId?: string
+    cache?: BitbucketHostCache
   ) {
     this.cache = cache ?? { version: null, reach: new Map() };
   }
 
-  /** This adapter for one workspace's calls, and the stored credential sent; the host's caches are shared. */
-  forWorkspace(workspaceId: string, sourceId?: string): BitbucketServerVcsAdapter {
-    return new BitbucketServerVcsAdapter(this.host, workspaceId, this.cache, sourceId);
+  /** This adapter for one workspace's calls; the host's caches are shared. */
+  forWorkspace(workspaceId: string): BitbucketServerVcsAdapter {
+    return new BitbucketServerVcsAdapter(this.host, workspaceId, this.cache);
   }
 
   parseRepositoryUrl(raw: string): ParsedRepository {
@@ -517,7 +514,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
     try {
       // The host is admin-entered: it must resolve outside (the gateway refuses inside addresses too).
       await assertHostIsExternal(this.host);
-      response = await this.asSource(() => sendExternal({
+      response = await sendExternal({
         direct: {
           url: `https://${this.host}${path}`,
           method: options.method ?? 'GET',
@@ -535,7 +532,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
         ...(this.workspaceId ? { workspaceId: this.workspaceId } : {}),
         timeoutMs: 20_000,
         operation: 'bitbucket-sdlc',
-      }));
+      });
     } catch (error) {
       if (error instanceof SsrfBlockedError) {
         throw hostNotAllowedError();
@@ -555,11 +552,6 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
     }
     const facts = await gatewayAnswerFacts(options.answer, response, this.workspaceId ?? '');
     return { body: response.body, headers, facts };
-  }
-
-  /** Runs `fn` with the stored credential's source as the record its call is for. */
-  private asSource<T>(fn: () => Promise<T>): Promise<T> {
-    return this.sourceId ? runWithScopeParent({ kind: 'source', id: this.sourceId }, fn) : fn();
   }
 
   private responseError(status: number): VcsProviderError {

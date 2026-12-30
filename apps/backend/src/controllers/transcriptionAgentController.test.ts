@@ -6,7 +6,6 @@ const mockConfig = { jwt: { secret: 'test-secret-that-is-long-enough-for-hs256' 
 const updateCall = jest.fn();
 const findHeadMessageByCallId = jest.fn();
 const enqueue = jest.fn();
-const callScopeToken = jest.fn();
 
 jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn() } }));
 jest.mock('@/database/repositories', () => ({
@@ -26,7 +25,6 @@ jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ openTranscriptionSession }) }));
-jest.mock('@/services/scopeHeaders', () => ({ callScopeToken }));
 // @xyne/shared ships ESM that jest's transform ignores — stub the enums used.
 jest.mock('@xyne/shared', () => ({
   CallStatus: { PENDING: 'PENDING', SCHEDULED: 'SCHEDULED', ACTIVE: 'ACTIVE', IN_PROGRESS: 'IN_PROGRESS', ENDED: 'ENDED' },
@@ -45,9 +43,8 @@ const ask = { publicKey: 'pk', dispatchId: 'd-1' };
 
 beforeEach(() => {
   jest.clearAllMocks();
-  findByExternalId.mockResolvedValue({ id: 'call-1', externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
+  findByExternalId.mockResolvedValue({ externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
   claimAgentDispatch.mockResolvedValue('claimed_by_caller');
-  callScopeToken.mockImplementation((workspaceId: string, callId: string) => `scope:${workspaceId}:${callId}`);
   mockConfig.internal.transcriptSealingEnabled = true;
 });
 
@@ -60,7 +57,7 @@ describe('POST /transcription-agent/:callId/session', () => {
 
   it('relays what the other services open, with a token for this call and no key of the agent', async () => {
     const res = await session(ask);
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sessionToken: expect.any(String), ...split, scopeToken: 'scope:ws-1:room-1' } });
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sessionToken: expect.any(String), ...split } });
     expect(isAgentSessionFor(res.body.sessionToken, 'room-1')).toBe(true);
     // The route sends what its contract lets through.
     expect(internalApi.transcriptionAgent.session.response.parse(res.body)).toEqual(res.body);
@@ -91,15 +88,6 @@ describe('POST /transcription-agent/:callId/session', () => {
   it('can be retried while the encryption service is down', async () => {
     openTranscriptionSession.mockRejectedValue(new Error('down'));
     expect((await session(ask)).status).toBe(503);
-  });
-
-  it('gives no session when it cannot sign the scope token', async () => {
-    callScopeToken.mockImplementation(() => {
-      throw new Error('cannot sign');
-    });
-    const res = await session(ask);
-    expect(res.status).toBe(503);
-    expect(res.body).not.toHaveProperty('sessionToken');
   });
 });
 

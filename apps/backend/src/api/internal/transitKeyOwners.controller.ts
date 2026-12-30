@@ -23,15 +23,14 @@ const signedBody = { keepRawBody: { jsonLimit: '1mb', urlencodedLimit: '1kb' } }
 /**
  * POST /internal/transit-key-owners/dead: which of the named workspace logins are gone or expired. The
  * encryption service uses a registered transit key only while its login is live, and deletes keys only for
- * these, so whoever reaches its delete route cannot drop the key of a login that is still live. With
- * `workspaceId`, logins whose row is of another workspace are not answered.
+ * these, so whoever reaches its delete route cannot drop the key of a login that is still live.
  */
 export const internalDeadTransitKeyOwners = controller(
   api.internal.deadTransitKeyOwners,
   { ...signedBody, checks: { encryptionService } },
   async ({ body }, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return authSessionService.deadTransitKeyOwners({ workspaceAccessIds: body.workspaceAccessIds }, body.workspaceId);
+    return authSessionService.deadTransitKeyOwners({ workspaceAccessIds: body.workspaceAccessIds });
   },
 );
 

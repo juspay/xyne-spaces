@@ -16,8 +16,6 @@ const JOB_NAME = 'generate-heic-renditions';
 
 export type HeicRenditionJob = {
   storagePath: string;
-  /** The attachment whose file it is: the record the job is for (queues/registry.ts). */
-  attachmentId: string;
   /** Workspace of the enqueuing request; renditions are written under its storage key. */
   workspaceId?: string;
 };

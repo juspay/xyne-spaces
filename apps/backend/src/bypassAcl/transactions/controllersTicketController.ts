@@ -18,7 +18,7 @@ import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { CreateMessageAttachmentInput } from '@/database/repositories/messageAttachmentRepository';
 import { messageClassificationQueue } from '@/queues/messageClassificationQueue';
-import { enqueueRenditions, UploadedFileResult } from '@/services/fileUploadService';
+import { UploadedFileResult } from '@/services/fileUploadService';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { logger } from '@/utils/logger';
 import { generateTicketId } from '@/bypassAcl/transactions/ticketIdService';
@@ -564,7 +564,6 @@ export function createTicketTx(projectId: string, self: TicketController, reques
       }));
 
       await self.messageAttachmentRepository.createMany(attachmentData);
-      enqueueRenditions(attachmentData);
 
       // Fetch back to get real IDs for manual Vespa trigger
       const savedAttachments = await self.messageAttachmentRepository.findByEntityIdAndType(ticket.id, AttachmentEntityType.TICKET);

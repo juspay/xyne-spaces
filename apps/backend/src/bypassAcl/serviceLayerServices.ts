@@ -225,36 +225,16 @@ export async function findWorkspaceLoginsOfSessions(
   authSessionIds: string[],
   workspaceId: string,
 ): Promise<Array<{ id: string; authSessionId: string }>> {
-  // The recipient can be in another workspace than the job sending the notification: crossing is deliberate.
-  return asSystem(['AuthSessionWorkspaceAccess'], "notification delivery: crosses workspaces on purpose, to the recipient's workspace", () =>
-    asService(
-      ['AuthSessionWorkspaceAccess'],
-      'notification delivery: which of these auth sessions have entered the workspace',
-      'notification-delivery',
-      workspaceId,
-      async () =>
-        await db.authSessionWorkspaceAccess.findMany({
-          where: { authSessionId: { in: authSessionIds }, workspaceId, status: AuthSessionStatus.ACTIVE },
-          select: { id: true, authSessionId: true },
-        }),
-    ),
-  );
-}
-
-/**
- * Of these workspace logins, the ones whose row exists (in any state) and is of a workspace other than
- * `workspaceId`. Rows deleted on revoke are not returned. Asked without a tenant context.
- */
-export async function findWorkspaceAccessRowsOutsideWorkspace(
-  workspaceAccessIds: string[],
-  workspaceId: string,
-): Promise<Array<{ id: string }>> {
-  if (workspaceAccessIds.length === 0) return [];
-  return asSystem(['AuthSessionWorkspaceAccess'], 'dead transit key owners: which of these workspace logins are of another workspace', async () =>
-    await db.authSessionWorkspaceAccess.findMany({
-      where: { id: { in: workspaceAccessIds }, workspaceId: { not: workspaceId } },
-      select: { id: true },
-    }),
+  return asService(
+    ['AuthSessionWorkspaceAccess'],
+    'notification delivery: which of these auth sessions have entered the workspace',
+    'notification-delivery',
+    workspaceId,
+    async () =>
+      await db.authSessionWorkspaceAccess.findMany({
+        where: { authSessionId: { in: authSessionIds }, workspaceId, status: AuthSessionStatus.ACTIVE },
+        select: { id: true, authSessionId: true },
+      }),
   );
 }
 
