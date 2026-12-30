@@ -869,6 +869,9 @@ export async function runClawAgentStream(
 
   if (!response.ok) {
     const errorText = await response.text();
+    // 409: the person's account isn't ready in Claw; its text says what to do.
+    const notReady = response.status === 409 ? clawErrorMessage(errorText) : null;
+    if (notReady) throw new Error(notReady);
     // The screens read [429] as "wait and try again" (askAIErrorMapping.ts).
     const status = response.status === 429 ? '[429]' : response.status;
     throw new Error(`xyne-claw returned ${status}: ${errorText}`);

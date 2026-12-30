@@ -77,6 +77,14 @@ describe("/mcp/call", () => {
     expect((await post("/:sessionId/mcp/call", fetchPage)).body.data).toHaveProperty("dispatch");
   });
 
+  it("runs Spaces' tools on app-tools only where the listing offers them: under the app-mode swap", async () => {
+    m.agent = agentWith({ tools: { direct: ["xyne-spaces-app-tools__spaces-messages", "xyne-spaces-app-tools__apps-send-message"] } });
+    const call = (tool: string) => post("/:sessionId/mcp/call", { serverType: "xyne-spaces-app-tools", tool, argsWithheld: true });
+    expect(await call("spaces-messages")).toMatchObject({ status: 403 });
+    expect((await call("apps-send-message")).status).not.toBe(403);
+    expect(await post("/:sessionId/actions/sign", { serverType: "xyne-spaces-app-tools", tool: "spaces-create-ticket", params: {} })).toMatchObject({ status: 403 });
+  });
+
   it("refuses a tool the agent doesn't have, and every tool when the agent isn't found", async () => {
     m.agent = agentWith({ tools: { custom: ["other"] } });
     expect((await post("/:sessionId/mcp/call", fetchPage)).status).toBe(403);

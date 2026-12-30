@@ -52,6 +52,7 @@ import cronParser from "cron-parser";
 
 import { asyncHandler, ok, badRequest, conflict, forbidden, notFound, HttpError } from "../lib/http.js";
 
+import { closeRunOfFormerMember } from "../services/ended-membership.js";
 import { createLogger } from "../logger.js";
 import { isRetiredReplyMode } from "../lib/retired-delivery.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
@@ -1273,6 +1274,7 @@ async function isJobRun(id: string, sid: string): Promise<boolean> {
  * delivers it (lib/reveal-answer.ts).
  */
 export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "sid" | "uid">, id: string, stored: ScheduledJobResultPayload, payload: ScheduledJobResultPayload): Promise<CallbackOutcome> {
+  await closeRunOfFormerMember(run.sid);
   // Only this job's own run, by its token's session and user: no result lands in another job.
   // Checked before the ack: a database or Redis error is a 503, which claw retries.
   let job: { userId: string } | null;

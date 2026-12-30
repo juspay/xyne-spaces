@@ -1,3 +1,6 @@
+/** What a person whose org is closed, or who has left it, is told wherever they reach Claw. */
+export const NOT_IN_ORG_TEXT = "Your account isn't in an active organization in Claw. Ask an organization admin to add you.";
+
 export const unregisteredUserTemplate = (dashboardUrl: string): string => `Hi! You are currently not enrolled in the system.
 
 To get started:

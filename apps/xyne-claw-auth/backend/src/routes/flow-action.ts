@@ -86,7 +86,7 @@ import * as job from "../acl/policies/scheduled-job.js";
 import { currentPrincipal, enterAs, isSelf, personInOrg, principalOf, type PersonPrincipal } from "../acl/principal.js";
 import { cardSealed, hasCardSignature } from "../lib/card-signing.js";
 import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
-import { unregisteredUserTemplate } from "../constants.js";
+import { NOT_IN_ORG_TEXT, unregisteredUserTemplate } from "../constants.js";
 const log = createLogger("flow-action");
 
 function sanitizeForLog(value: unknown): string {
@@ -3131,11 +3131,12 @@ async function actAsClicker(req: Request, res: Response, next: NextFunction): Pr
       res.status(401).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
       return;
     }
-    const userId = (await resolveClawUserIdForSpacesIdentity(raw).catch(() => undefined)) ?? raw;
+    const known = await resolveClawUserIdForSpacesIdentity(raw).catch(() => undefined);
+    const userId = known ?? raw;
     const principal = await userPrincipal(userId, undefined, [raw]);
-    // Someone who hasn't set Claw up yet gets the same notice as when they message an agent.
+    // Someone who hasn't set Claw up yet, or has left the org, gets the same notice as when they message an agent.
     if (principal.kind !== "user" || !principal.orgId) {
-      res.status(403).json({ type: "error", message: unregisteredUserTemplate(CONFIG.spacesAppUrl) } satisfies AppActionResponse);
+      res.status(403).json({ type: "error", message: known ? NOT_IN_ORG_TEXT : unregisteredUserTemplate(CONFIG.spacesAppUrl) } satisfies AppActionResponse);
       return;
     }
     enterAs(req, principal, next);

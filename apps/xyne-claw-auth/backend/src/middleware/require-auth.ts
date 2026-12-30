@@ -1,3 +1,4 @@
+import { NOT_IN_ORG_TEXT } from "../constants.js";
 import { requestPath } from "../lib/request-path.js";
 import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
@@ -395,7 +396,7 @@ function denyNoOrg(req: Request, res: Response): void {
   log.warn(`[require-auth] user in no active org: ${req.method} ${requestPath(req)} refused`);
   res.status(409).json({
     success: false,
-    error: "Your account isn't in an active organization in Claw. Ask an organization admin to add you.",
+    error: NOT_IN_ORG_TEXT,
     code: "NOT_IN_ORG",
   });
 }

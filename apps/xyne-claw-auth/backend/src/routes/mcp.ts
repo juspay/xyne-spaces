@@ -242,6 +242,12 @@ async function toolEnabledForRun(
   serverType: string,
   tool: string,
 ): Promise<boolean> {
+  // As the listing: app-tools serves Spaces' other tools only under the app-mode swap.
+  if (
+    serverType === "xyne-spaces-app-tools" &&
+    !APP_ONLY_TOOL_NAMES.has(tool) &&
+    !(await resolveAppModeSwap(run.userId, run.sessionId, run.spacesAppId)).swap
+  ) return false;
   if (!sessionAgentTools) return !run.agentSlug && !run.spacesAppId;
   const config = await withSurfaceDefaultToolsConfig(sessionAgentTools.toolsConfig, run.sessionId, run.spacesAppId);
   if (!config) return true;
@@ -1659,7 +1665,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         res.status(400).json({ success: false, error: "agentSlug is required for KB tools" });
         return;
       }
-      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool, req.params.sessionId, await runToolLimitFor(req.params.sessionId));
+      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool, req.params.sessionId, await runToolLimitFor(req.params.sessionId), sessionAgentOrgId);
       res.json({ success: true, data: "error" in dispatch ? { content: dispatch.error, isError: true } : { dispatch } });
       return;
     }

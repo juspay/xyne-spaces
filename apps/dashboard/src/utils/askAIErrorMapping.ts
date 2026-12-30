@@ -140,6 +140,14 @@ const ERROR_CLASS_MAPPINGS: ErrorClassMapping[] = [
     retryable: false,
   },
   {
+    // xyne-claw-auth constants.ts NOT_IN_ORG_TEXT: only an org admin can let them back in.
+    keywords: ["isn't in an active organization"],
+    code: 'NOT_IN_ORG',
+    title: 'You are not in an organization',
+    message: 'Ask an organization admin to add you, then send your message again.',
+    retryable: false,
+  },
+  {
     keywords: ['contextexceedederror', 'contextwindowexceedederror'],
     code: 'CONTEXT_LIMIT_EXCEEDED',
     title: 'Context too large',

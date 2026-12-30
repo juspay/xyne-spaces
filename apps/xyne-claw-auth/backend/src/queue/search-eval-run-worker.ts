@@ -21,8 +21,8 @@ import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { searchEvalVespa } from "xyne-claw-shared/mcp/search-eval-vespa";
 import type { SearchEvalRunJobData, SearchEvalRunProgress } from "./search-eval-run-queue.js";
-import { runAs } from "../acl/principal.js";
-import { userPrincipal } from "../acl/identity.js";
+import { isPersonInOrg, runAs } from "../acl/principal.js";
+import { userPrincipal, userPrincipalIn } from "../acl/identity.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("search-eval-run-worker");
@@ -86,7 +86,9 @@ function extractDebugPayloads(resp: unknown): SearchDebugPayload[] {
 
 /** Each job runs as the person who started it, in the run's org. */
 async function processJob(job: Job<SealedJob>, data: SearchEvalRunJobData): Promise<SearchEvalRunProgress> {
-  return runAs(await userPrincipal(data.userId, data.orgId), () => runJob(job, data));
+  const person = await userPrincipal(data.userId, data.orgId);
+  if (!isPersonInOrg(person)) throw new Error("the run's person is not in its org");
+  return runAs(person, () => runJob(job, data));
 }
 
 async function runJob(job: Job<SealedJob>, data: SearchEvalRunJobData): Promise<SearchEvalRunProgress> {
@@ -201,9 +203,9 @@ async function runJob(job: Job<SealedJob>, data: SearchEvalRunJobData): Promise<
   return progress;
 }
 
-/** Mark the run failed, as the person who started it. */
+/** Mark the run failed, as the person who started it, member or not. */
 async function markFailed({ runId, userId, orgId }: SearchEvalRunJobData): Promise<void> {
-  await runAs(await userPrincipal(userId, orgId), () => searchEvalRepository.updateRunStatus(runId, orgId, "failed"));
+  await runAs(await userPrincipalIn(userId, orgId), () => searchEvalRepository.updateRunStatus(runId, orgId, "failed"));
 }
 
 let worker: Worker<SealedJob> | undefined;

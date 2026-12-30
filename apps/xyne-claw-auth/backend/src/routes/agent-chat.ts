@@ -127,6 +127,7 @@ import { addGrant, isPerson, isSelf, memoized, personInOrg, principalOf } from "
 import * as agentAcl from "../acl/policies/agent.js";
 import * as conversation from "../acl/policies/conversation.js";
 import * as attachment from "../acl/policies/attachment.js";
+import { closeRunOfFormerMember } from "../services/ended-membership.js";
 import * as session from "../acl/policies/session.js";
 const log = createLogger("agent-chat");
 
@@ -2485,6 +2486,7 @@ internalRouter.post("/:slug/chat/:convId/callback", requireResultToken((req) => 
  * (lib/reveal-answer.ts).
  */
 export async function handleAgentChatCallback(sid: string, at: AgentChatCallbackAt, stored: Record<string, unknown>, delivered: Record<string, unknown>): Promise<CallbackOutcome> {
+  await closeRunOfFormerMember(sid);
   // The run bound to this stream (lib/callback-binding.ts): its user, org, agent and placeholder
   // (the pre-created row, kept with it so a callback on another pod has it). Checked before the
   // ack: Redis failing is a 503, which claw retries.

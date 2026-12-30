@@ -111,6 +111,12 @@ export function agentPrincipal(orgId: string, agentSlug: string, sessionId = `ag
   return { kind: "run", userId: AGENT_RUN_USER, ids: [AGENT_RUN_USER], orgId, sessionId, agentSlug, ...(workspaceId ? { workspaceId } : {}) };
 }
 
+/** Whose run it is, by its row, for whoever it acts as now. */
+export function storedRun(sessionId: string) {
+  return runAs(servicePrincipal("run-lookup"), () =>
+    prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true, status: true } }));
+}
+
 /**
  * A run by its session's AgentRun row, for code holding the run's ids but not its token (ids
  * claw-auth minted, or signed into a token of its own): a person's run as runPrincipal builds it,
@@ -119,8 +125,7 @@ export function agentPrincipal(orgId: string, agentSlug: string, sessionId = `ag
  * whose org isn't ACTIVE.
  */
 export async function storedRunPrincipal(sessionId: string, held: { userId?: string | undefined; agentSlug?: string | undefined } = {}): Promise<Principal | undefined> {
-  const row = await runAs(servicePrincipal("run-lookup"), () =>
-    prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true } }));
+  const row = await storedRun(sessionId);
   if (!row || (held.userId && held.userId !== row.userId) || (held.agentSlug && held.agentSlug !== row.agentSlug)) return undefined;
   if (row.userId !== AGENT_RUN_USER) return personRun({ userId: row.userId, sessionId, agentSlug: row.agentSlug, workspaceId: row.workspaceId, org: row.orgId });
   const orgId = await activeOrg(row.orgId);

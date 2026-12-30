@@ -973,11 +973,11 @@ const TaskIntakeReply = z.object({
 });
 const intakes = new Map<string, TaskIntake>();
 
-/** claw-auth didn't say how to send this turn, so it isn't sent; `status` is its answer (0: none came). */
+/** claw-auth didn't say how to send this turn, so it isn't sent; `status` is its answer (0: none came), `reason` its text for the person. */
 export class TaskIntakeError extends Error {
   readonly status: number;
-  constructor(status: number) {
-    super("Your message could not be encrypted, so it was not sent. Please try again.");
+  constructor(status: number, reason?: string) {
+    super(reason ?? "Your message could not be encrypted, so it was not sent. Please try again.");
     this.status = status;
     this.name = "TaskIntakeError";
   }
@@ -992,7 +992,10 @@ async function taskIntake(url: string, fetchFn: typeof fetch): Promise<TaskIntak
   const hit = intakes.get(url);
   if (hit) return hit;
   const res = await fetchFn(url, { credentials: "include" }).catch(() => undefined);
-  const reply = res?.status === 200 ? TaskIntakeReply.safeParse(await res.json().catch(() => undefined)).data : undefined;
+  const body: unknown = res?.status === 200 || res?.status === 409 ? await res.json().catch(() => undefined) : undefined;
+  // 409: their account isn't set up in Claw, or is in no org; the answer says what to do.
+  if (res?.status === 409) throw new TaskIntakeError(409, z.object({ error: z.string().min(1) }).safeParse(body).data?.error);
+  const reply = TaskIntakeReply.safeParse(body).data;
   if (!reply) throw new TaskIntakeError(res?.status ?? 0);
   if ("plainOnly" in reply.data) return undefined;
   intakes.set(url, reply.data);

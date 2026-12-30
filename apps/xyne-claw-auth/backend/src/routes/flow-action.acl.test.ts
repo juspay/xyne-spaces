@@ -221,7 +221,11 @@ describe("the click's principal", () => {
     expect((await click("", { actionType: "schedule-approval" }, "schedule-decline")).status).toBe(401);
   });
 
-  it("answers a clicker with no Claw org with the setup notice, not a bare 404", async () => {
+  it("answers a clicker with no Claw org with what to do, not a bare 404", async () => {
+    const { resolveClawUserIdForSpacesIdentity } = await import("../lib/users-jit.js");
+    const left = await click("user-new", { actionType: "schedule-approval" }, "schedule-decline");
+    expect(left).toMatchObject({ status: 403, body: { type: "error", message: expect.stringContaining("organization admin") } });
+    vi.mocked(resolveClawUserIdForSpacesIdentity).mockResolvedValueOnce(undefined);
     const answer = await click("user-new", { actionType: "schedule-approval" }, "schedule-decline");
     expect(answer.status).toBe(403);
     expect(answer.body).toMatchObject({ type: "error", message: expect.stringContaining("not enrolled") });
