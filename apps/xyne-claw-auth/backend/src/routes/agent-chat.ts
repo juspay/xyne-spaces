@@ -1800,7 +1800,6 @@ router.post(
       ? {
           ...(runAgentConfig ?? {}),
           tools: { subagents: [], direct: [], custom: [] },
-          toolPermissions: {},
         }
       : runAgentConfig;
     const fastModeEnabled = await resolveFastMode(conversationId, slug, effectiveAgentConfig);
