@@ -67,7 +67,7 @@ export const resourceAttributes = z.object({
 // written out each time they take the API's type past what the compiler will write out (TS7056).
 
 /** A workflow's published version and its draft (the package's `WorkflowRecord['versions']`). */
-export type WorkflowVersions = {
+export interface WorkflowVersions {
   published: number | null;
   draft: {
     version: number;
@@ -76,7 +76,7 @@ export type WorkflowVersions = {
     needsApproval: boolean;
     rejected?: { reason?: string | undefined } | undefined;
   } | null;
-};
+}
 const workflowVersions: z.ZodType<WorkflowVersions> = z.object({
   published: z.number().nullable(),
   draft: z
@@ -94,12 +94,12 @@ const workflowVersions: z.ZodType<WorkflowVersions> = z.object({
 });
 
 /** One step of a version's way to being live (the package's `WorkflowVersionEvent`). */
-export type WorkflowVersionEvent = {
+export interface WorkflowVersionEvent {
   kind: 'submitted' | 'withdrawn' | 'approved' | 'rejected' | 'published';
   at: number;
   actor: { userId: string } | null;
   reason?: string | undefined;
-};
+}
 const workflowVersionEvents: z.ZodType<WorkflowVersionEvent[]> = z.array(
   z.object({
     kind: z.enum(['submitted', 'withdrawn', 'approved', 'rejected', 'published']),
@@ -135,6 +135,10 @@ export const workflowRecord = z.object({
    */
   versions: workflowVersions.optional(),
 });
+
+/** `workflowRecord`, for the answers that are just that: by name, for the same reason (TS7056). */
+export interface WorkflowRecordAnswer extends z.output<typeof workflowRecord> {}
+const workflowAnswer: z.ZodType<WorkflowRecordAnswer> = workflowRecord;
 
 /** One workflow, with what the caller may do with it. */
 export const workflowWithActions = workflowRecord.extend({ permittedActions: z.array(workflowAction) });
@@ -364,7 +368,7 @@ export const workflows = route('', {
       metadata: metadata.nullish(),
       summary: z.string().nullish(),
     }),
-    response: workflowRecord,
+    response: workflowAnswer,
   },
   /**
    * Change a workflow: its name, definition, metadata (merged), summary (null clears it), or folder
@@ -382,7 +386,7 @@ export const workflows = route('', {
       summary: z.string().nullish(),
       folderId: z.string().nullish(),
     }),
-    response: workflowRecord,
+    response: workflowAnswer,
   },
   /** Turn a workflow on: live, or sent for review when its components require one. 400 when it cannot be. */
   activate: {
@@ -456,7 +460,7 @@ export const workflows = route('', {
     path: '/workflows/:id/submit',
     params: workflowParams,
     body: z.object({ title: z.string().max(200).nullish() }),
-    response: workflowRecord,
+    response: workflowAnswer,
   },
   /**
    * Make the draft version the live one, under an optional title. 404; 400 when there is no draft,
@@ -467,7 +471,7 @@ export const workflows = route('', {
     path: '/workflows/:id/publish',
     params: workflowParams,
     body: z.object({ title: z.string().max(200).nullish() }),
-    response: workflowRecord,
+    response: workflowAnswer,
   },
   /** A workflow's published versions, newest first, a page at a time, without their definitions. 404. */
   listVersions: {
