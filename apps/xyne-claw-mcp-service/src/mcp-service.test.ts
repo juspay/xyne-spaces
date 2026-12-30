@@ -384,6 +384,11 @@ describe("xyne-claw-mcp service", () => {
       const httpTemplate = { url: "https://1.1.1.1/mcp", fallbackUrl: "", headers: { "x-key": "a\n{{token}}" } };
       const listed = await run({ serverType: "acme", httpTemplate }, { session: { key: "u40:acme", serverType: "acme", fingerprint: "" }, action: "list", tool: "" });
       expect(listed).toMatchObject({ code: "tool-error", error: expect.stringMatching(/\[hidden\].*invalid header value/s) });
+      // A launch the policy refuses: the reason, without the host.
+      const inside = { url: "https://10.1.2.3/mcp", fallbackUrl: "", headers: {} };
+      expect(await run({ serverType: "acme", httpTemplate: inside }, { session: { key: "u40:acme", serverType: "acme", fingerprint: "" }, action: "list", tool: "" })).toMatchObject({ code: "launch-not-allowed" });
+      expect(written.join("")).toContain("refused launch for acme from xyne-claw-data-plane: http internal-host");
+      expect(written.join("")).not.toContain("10.1.2.3");
       // What its process writes.
       const noisy = () => run({ serverType: "echo-noisy" }, { session: { key: "u40:noisy", serverType: "echo-noisy", fingerprint: "" } });
       await noisy();

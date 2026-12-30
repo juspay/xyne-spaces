@@ -15,7 +15,7 @@
  *                               as its service account (the server's ACL policy limits it to those keys),
  *                               over TLS checked against REDIS_TLS_CA (base64 PEM)
  *   MCP_MAX_SESSIONS            how many stdio MCP servers may run at once (default 32)
- *   LOG_LEVEL                   "debug" also logs what MCP servers write to stderr and their errors' text
+ *   LOG_LEVEL                   "debug" also logs that MCP servers write to stderr: the lengths, and known error codes
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
  *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay
  *                               (default http://localhost:3003)
@@ -23,7 +23,8 @@
  *                               not passed to MCP servers)
  *   PUBLIC_SPACES_URL           public Spaces URL for links in Spaces tool output
  */
-import { createCheckedLogger, id } from "xyne-claw-shared";
+import { createCheckedLogger } from "xyne-claw-shared";
+import { logId, logMatch } from "xyne-claw-shared/log-values";
 import { callEnv } from "xyne-claw-shared/mcp/call-env";
 import { SPACES_HOST_RELAY_PATH, SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
 import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
@@ -50,7 +51,7 @@ if (!verifier.configured) {
   log.error("[mcp-service] no caller public keys (CLAW_DATA_PLANE_PUBLIC_KEYS); refusing to start");
   process.exit(1);
 }
-log.info`[mcp-service] accepting calls from: ${id(verifier.callerNames)}`;
+log.info`[mcp-service] accepting calls from: ${logId(verifier.callerNames)}`;
 
 const clawAuthBase = clawAuthUrl();
 /** As long as claw-auth's attachment ingest may take (routes/attachments.ts). */
@@ -82,7 +83,7 @@ const port = numberSetting("CLAW_MCP_PORT", 3010, 0);
 checkChildSandbox(childBaseEnv());
 // So does each file and web page read here, without the network: where that can't start, they are refused.
 const noReader = readerSandboxFailure();
-if (noReader) log.error`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${noReader}`;
+if (noReader) log.error`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${logMatch(noReader, /No permissions to create new namespace|Can't mount proc|ENOENT|EACCES|ETIMEDOUT|exit \w+/)}`;
 setUpReader({ sandbox: sandboxedReader, unavailable: noReader !== undefined });
 
 const server = createMcpServiceApp(verifier, undefined, undefined, shared).listen(port, () => {
@@ -102,7 +103,7 @@ let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  log.info`[mcp-service] ${id(signal)}: finishing calls, then closing sessions`;
+  log.info`[mcp-service] ${logId(signal)}: finishing calls, then closing sessions`;
   await finishCalls(server, SHUTDOWN_GRACE_MS);
   await within(poolCloseAll(), CLOSE_LIMIT_MS);
   shared.stop();

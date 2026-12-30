@@ -14,7 +14,8 @@ import { sandboxed } from "./child-sandbox.js";
 import { resolveStdioCommand } from "./installed.js";
 import { numberSetting } from "./number-setting.js";
 import { Places, type Place } from "./places.js";
-import { createCheckedLogger, id } from "xyne-claw-shared";
+import { createCheckedLogger } from "xyne-claw-shared";
+import { logId, logMatch } from "xyne-claw-shared/log-values";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
 import { policyFromEnv } from "xyne-claw-mcp-common/launch-policy";
 import { givePlaces } from "xyne-claw-shared/mcp/file-places";
@@ -43,7 +44,7 @@ const passThroughSchemaValidator: Pick<AjvJsonSchemaValidator, "getValidator"> =
 const TSX_ESM_PATH = path.join(process.cwd(), "node_modules", "tsx", "dist", "esm", "index.mjs");
 const TSX_ESM_URL = `file://${TSX_ESM_PATH}`;
 // The production build runs builtin servers as plain JS and ships no tsx.
-if (!BUNDLED) log.info`[mcp-pool] tsx loader path=${id(TSX_ESM_PATH)} exists=${existsSync(TSX_ESM_PATH)} cwd=${id(process.cwd())}`;
+if (!BUNDLED) log.info`[mcp-pool] tsx loader path=${logId(TSX_ESM_PATH)} exists=${existsSync(TSX_ESM_PATH)} cwd=${logId(process.cwd())}`;
 
 /** Per-request ceiling for tools/call and tools/list (10 minutes). */
 
@@ -134,7 +135,10 @@ const CUT = "The connection was closed while its server was starting. Try again.
 /** The longest line of a server's stderr kept in memory; of a longer one the rest is dropped. */
 const MAX_LINE = 65_536;
 
-/** That a server wrote to its stderr, with each line's length, into this service's debug log: the text may hold what its tools read. */
+/** Error codes of node, npm and the system. */
+const STDERR_CODE = /\b(?:ERR_[A-Z_]{1,40}|MODULE_NOT_FOUND|E(?:NOENT|ACCES|PERM|NOMEM|ADDRINUSE|CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|AI_AGAIN))\b/;
+
+/** That a server wrote to its stderr, with each line's length and the first error code in it, into this service's debug log: the text may hold what its tools read. */
 function logStderr(stream: Stream | null, key: string, owner: string): void {
   if (!stream) return;
   let rest = "";
@@ -143,7 +147,7 @@ function logStderr(stream: Stream | null, key: string, owner: string): void {
     if (!log.isLevelEnabled("debug")) return void (rest = "");
     const lines = (rest + chunk).split("\n");
     rest = (lines.pop() ?? "").slice(0, MAX_LINE);
-    for (const line of lines) if (line.trim()) log.debug`[mcp-pool] ${id(key)} of ${id(owner)} stderr: ${line}`;
+    for (const line of lines) if (line.trim()) log.debug`[mcp-pool] ${logId(key)} of ${logId(owner)} stderr: ${line} ${logMatch(line, STDERR_CODE)}`;
   });
 }
 
@@ -193,7 +197,7 @@ async function closeSession(session: PoolSession, reason: string): Promise<void>
   forget(session);
   if (session.place?.closing) return;
   if (session.place) session.place.closing = true;
-  log.info`[mcp-pool] closing ${id(session.key)} of ${id(session.owner)} (${id(reason)})`;
+  log.info`[mcp-pool] closing ${logId(session.key)} of ${logId(session.owner)} (${logId(reason)})`;
   await session.transport.close().catch(() => {});
   removeDir(session.filesDir);
   if (session.place) places.freeAfterExit(session.place, session.key, EXIT_WAIT_MS);
@@ -282,7 +286,7 @@ async function startSession(target: SessionTarget, owner: string, launch: Launch
   if (launch.transport === "http") {
     if (!launch.url) throw new Error(`Missing HTTP URL for ${target.serverType}`);
     transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: limitedFetch(tooLarge), requestInit: { headers: launch.headers } });
-    log.info`[mcp-pool] connecting HTTP session for ${id(target.key)} of ${id(owner)}`;
+    log.info`[mcp-pool] connecting HTTP session for ${logId(target.key)} of ${logId(owner)}`;
   } else {
     if (!launch.cmd) throw new Error(`Missing stdio command for ${target.serverType}`);
     const prepared = materialiseFiles(launch);
@@ -311,7 +315,7 @@ async function startSession(target: SessionTarget, owner: string, launch: Launch
     logStderr(transport.stderr, target.key, owner);
     // The client keeps this handler beside its own: the process is gone, also when the start fails.
     if (place) transport.onclose = () => places.free(place);
-    log.info`[mcp-pool] spawning stdio session for ${id(target.key)} of ${id(owner)}`;
+    log.info`[mcp-pool] spawning stdio session for ${logId(target.key)} of ${logId(owner)}`;
   }
 
   const client = new Client(
@@ -495,9 +499,9 @@ async function invokeToolCall(
     for await (const message of client.experimental.tasks.callToolStream(args, undefined, options)) {
       if (message.type === "taskCreated") {
         taskId = message.task.taskId;
-        log.info`[mcp/task] server=${id(serverType)} tool=${id(args.name)} created task=${id(taskId)} status=${id(message.task.status)}`;
+        log.info`[mcp/task] server=${logId(serverType)} tool=${logId(args.name)} created task=${taskId} status=${logId(message.task.status)}`;
       } else if (message.type === "taskStatus") {
-        log.info`[mcp/task] server=${id(serverType)} tool=${id(args.name)} task=${id(message.task.taskId)} status=${id(message.task.status)}`;
+        log.info`[mcp/task] server=${logId(serverType)} tool=${logId(args.name)} task=${message.task.taskId} status=${logId(message.task.status)}`;
       } else if (message.type === "result") {
         return message.result;
       } else if (message.type === "error") {

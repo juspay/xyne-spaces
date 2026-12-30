@@ -2,8 +2,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import winston from "winston";
-import { createCheckedLogger, id } from "./checked-logger.js";
-import { logger, withLogContext } from "./logger.js";
+import { type CheckedLogger, createCheckedLogger } from "./checked-logger.js";
+import { logId, logMatch } from "./log-values.js";
+import { createLogger, logger, withLogContext } from "./logger.js";
 
 const lines: string[] = [];
 const transport = new winston.transports.Stream({
@@ -27,6 +28,7 @@ afterEach(() => void logger.remove(transport));
 
 const cuid = `c${"m1b2".repeat(6)}`;
 const uuid = randomUUID();
+const twenty = Array.from({ length: 20 }, (_, i) => i);
 const unreadable = Proxy.revocable({}, {});
 unreadable.revoke();
 
@@ -42,6 +44,9 @@ describe("a value in a line", () => {
     ["empty text", "", "0 chars"],
     ["uuid", uuid, uuid],
     ["cuid", cuid, cuid],
+    ["uuid in capitals", uuid.toUpperCase(), uuid.toUpperCase()],
+    ["one character less than a cuid", cuid.slice(1), "24 chars"],
+    ["one character more than a cuid", `${cuid}a`, "26 chars"],
     ["long word shaped like a cuid", "c".repeat(25), "25 chars"],
     ["text around a cuid", `run ${cuid}`, "29 chars"],
     ["object", { note: "a sentence" }, "object"],
@@ -52,16 +57,21 @@ describe("a value in a line", () => {
     ["invalid date", new Date("x"), "invalid date"],
     ["error with a code", Object.assign(new TypeError("a sentence"), { code: "ECONNRESET" }), "TypeError ECONNRESET"],
     ["object that can't be read", unreadable.proxy, "unreadable value"],
-    ["marked id", id("some-agent"), "some-agent"],
-    ["marked key", id("org:mcp/tool_1.v2"), "org:mcp/tool_1.v2"],
-    ["marked sentence", id("a sentence"), "10 chars"],
-    ["marked address", id("a@example.com"), "13 chars"],
-    ["marked long text", id("a".repeat(129)), "129 chars"],
-    ["marked number", id(404), "404"],
-    ["marked nothing", id(undefined), "undefined"],
-    ["marked list", id(["one", "two words"]), "one, 9 chars"],
-    ["marked empty list", id([]), "none"],
-    ["marked long list", id(Array.from({ length: 22 }, (_, i) => i)), `${Array.from({ length: 20 }, (_, i) => i).join(", ")} and 2 more`],
+    ["marked id", logId("some-agent"), "some-agent"],
+    ["marked key", logId("org:mcp/tool_1.v2"), "org:mcp/tool_1.v2"],
+    ["marked sentence", logId("a sentence"), "10 chars"],
+    ["marked address", logId("a@example.com"), "13 chars"],
+    ["marked text of 128 characters", logId("a+#~".repeat(32)), "a+#~".repeat(32)],
+    ["marked longer text", logId("a".repeat(129)), "129 chars"],
+    ["marked address with a query", logId("https://h/p?q=1"), "15 chars"],
+    ["marked number", logId(404), "404"],
+    ["marked nothing", logId(undefined), "undefined"],
+    ["marked list", logId(["one", "two words"]), "one, 9 chars"],
+    ["marked empty list", logId([]), "none"],
+    ["marked list of 20", logId(twenty), twenty.join(", ")],
+    ["marked list of 21", logId([...twenty, 20]), `${twenty.join(", ")} and 1 more`],
+    ["known words of a text", logMatch("bwrap: not  allowed here", /not\s+allowed/), "not-allowed"],
+    ["text without known words", logMatch("a sentence", /not allowed/), "10 chars"],
   ])("%s", (_name, value, printed) => {
     log.info`got ${value} here`;
     expect(text()).toBe(`got ${printed} here`);
@@ -76,8 +86,8 @@ describe("a value in a line", () => {
     expect(lines.join("")).not.toContain("a sentence");
   });
 
-  it("a marked value is checked in a template string and as JSON too", () => {
-    expect(`${id("two words")} ${JSON.stringify({ a: id("one"), b: id("two words") })}`).toBe('9 chars {"a":"one","b":"9 chars"}');
+  it("a marked value is checked in a template string too", () => {
+    expect(`${logId("one")} ${logId("two words")}`).toBe("one 9 chars");
   });
 });
 
@@ -95,7 +105,7 @@ it("prints values at the start, at the end and next to each other", () => {
 
 it("keeps the line's own fields and masks a marked token", () => {
   const token = `gh${"p"}_${randomBytes(18).toString("hex")}`;
-  withLogContext({ sessionId: "s-1" }, () => log.warn`got ${id(token)}`);
+  withLogContext({ sessionId: "s-1" }, () => log.warn`got ${logId(token)}`);
   expect(fields()).toMatchObject({ traceId: "trace-1", sessionId: "s-1" });
   expect(lines[0]).toContain("warn");
   expect(lines[0]).not.toContain(token);
@@ -122,7 +132,90 @@ it("reads no value when the level is off", () => {
   expect(lines).toEqual([]);
 });
 
-it("doesn't throw when a line can't be written", () => {
-  const broken = Object.defineProperty({}, "a", { enumerable: true, get: () => { throw new Error("no"); } });
-  expect(() => log.info("fields", broken)).not.toThrow();
+it("writes each level at its own", () => {
+  const { level } = logger;
+  logger.level = "debug";
+  try {
+    for (const name of ["error", "warn", "info", "debug"] as const) {
+      expect(log.isLevelEnabled(name)).toBe(true);
+      log[name]`a line`;
+      expect(lines.at(-1)).toContain(name);
+    }
+  } finally {
+    logger.level = level;
+  }
 });
+
+it("prints its component and trace id if they have the shape of an id", () => {
+  createCheckedLogger("other", "two words").info("a line");
+  expect(lines[0]).toContain("[other] a line");
+  expect(fields()["traceId"]).toBe("9 chars");
+});
+
+it("keeps the fields beside a text with a percent sign", () => {
+  log.info("100%done", { n: 1 });
+  expect(text()).toBe("100%done");
+  expect(fields()["n"]).toBe(1);
+});
+
+it("a field can't take the name of one of the line's own, nor a name that isn't one", () => {
+  log.info("a line", { message: logId("m"), level: 1, component: logId("c"), "two words": 2 });
+  expect(lines[0]).toContain("[test] a line");
+  expect(fields()).toMatchObject({ message_: "m", level_: 1, component_: "c", field4: 2 });
+  expect(lines[0]).not.toContain("two words");
+});
+
+it("prints a template with an escape that has no meaning as written", () => {
+  log.info`\u ${5} b`;
+  expect(text()).toBe("\\u 5 b");
+});
+
+it("never throws, and prints what it can read", () => {
+  const broken = { n: 1, get a() { throw new Error("a sentence"); } };
+  const anything = (value: unknown) => value as never;
+  log.info("one", broken);
+  expect(fields()).toMatchObject({ n: 1, a: "unreadable value" });
+  log.child(broken).info("two");
+  expect(fields()).toMatchObject({ n: 1, a: "unreadable value" });
+  log.error("three", anything(new TypeError("a sentence")));
+  expect(fields()["error"]).toContain("TypeError 10 chars");
+  log.error("four", anything("a sentence"));
+  expect(fields()["error"]).toBe("10 chars");
+  for (const value of [null, undefined, unreadable.proxy]) {
+    log.child(anything(value)).info("five", anything(value));
+    expect(text()).toBe("five");
+  }
+});
+
+/** Which calls compile: `tsc` reads this, nothing runs it. */
+export function checkedCalls(words: string, count: number, either: "a" | "b", anything: any): void {
+  log.info("a fixed text");
+  log.info(count > 1 ? "many" : "one");
+  log.info(either);
+  log.info("a fixed text", { words, count, slug: logId(words) });
+  log.info`a ${words} of ${count} for ${logId(words)}`;
+  log.child({ slug: logId(words) }).info`a ${words}`;
+  // @ts-expect-error a string
+  log.info(words);
+  // @ts-expect-error a template string with a text
+  log.info(`a ${words}`);
+  // @ts-expect-error a template string with a number
+  log.info(`a ${count}`);
+  // @ts-expect-error a template string with fields
+  log.info(`a ${words}`, { count });
+  // @ts-expect-error a sum
+  log.info("a " + words);
+  // @ts-expect-error one of two is not fixed
+  log.info(count > 1 ? "many" : words);
+  // @ts-expect-error a value of any type
+  log.info(anything);
+  // @ts-expect-error a text as the second argument
+  log.info("a fixed text", words);
+  // @ts-expect-error an error as the second argument
+  log.info("a fixed text", new Error());
+  // @ts-expect-error a third argument
+  log.info("a fixed text", { count }, count);
+  // @ts-expect-error a logger that doesn't check
+  const other: CheckedLogger = createLogger("other");
+  other.info("a fixed text");
+}

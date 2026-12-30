@@ -70,6 +70,21 @@ describe("closes", () => {
   });
 });
 
+it("logs the code of a Redis refusal, not its text", () => {
+  const written: string[] = [];
+  const { _stdout } = console as unknown as { _stdout: NodeJS.WriteStream };
+  const spy = vi.spyOn(_stdout, "write").mockImplementation((chunk) => (written.push(String(chunk)), true));
+  try {
+    const commands = Object.assign(new EventEmitter(), { set: vi.fn(), get: vi.fn(), publish: vi.fn(), subscribe: vi.fn(), disconnect: vi.fn() });
+    redisSharedState(commands as never, commands as never);
+    commands.emit("error", Object.assign(new Error("WRONGPASS invalid username-password pair"), { name: "ReplyError" }));
+  } finally {
+    spy.mockRestore();
+  }
+  expect(written.join("")).toContain("[redis] commands: WRONGPASS");
+  expect(written.join("")).not.toContain("username");
+});
+
 describe("redisOptionsFromEnv", () => {
   it("is null without a host, and takes the usual settings", () => {
     expect(redisOptionsFromEnv({})).toBeNull();
