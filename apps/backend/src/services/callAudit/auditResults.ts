@@ -1,9 +1,9 @@
-import type { CallAuditRun } from '@prisma/client';
+import type { CallAudit, CallAuditRun } from '@prisma/client';
 import type { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { TERMINAL_EXECUTION_STATUSES } from '@/workflowsV2/constants';
 import { isFinished, withResults } from './callAuditService';
-import { findAuditedCalls, type Desk, type DeskCall } from './deskCalls';
+import { findAuditedCalls, type DeskCall } from './deskCalls';
 import { findAuditedRecordings, type AuditedRecording } from './recordings';
 import type { AuditMoment, RuleResult } from './types';
 
@@ -30,7 +30,7 @@ interface AuditedCall {
   error: string | null;
   /** The desk call. Null for an uploaded recording, and when the call is not on the audit's desk, so its managers may not see it. */
   call: DeskCall | null;
-  /** The recording uploaded for the audit's desk, when it is one. */
+  /** The uploaded recording, when it is one. */
   recording: AuditedRecording | null;
 }
 
@@ -51,7 +51,17 @@ export interface AuditedCallDetails extends AuditedCall {
   }[];
 }
 
-const deskOf = ({ workspaceId, deskId }: CallAuditRun): Desk => ({ workspaceId, channelId: deskId });
+/**
+ * What the audit's calls are, by id: calls of its desk, or for an audit without one, uploads of the person who
+ * ran it. Any other is left out, as those who see the audit may not see that one.
+ */
+async function findAudited({ workspaceId, deskId, requestedBy }: CallAuditRun, rows: readonly Pick<CallAudit, 'callId' | 'recordingId'>[]) {
+  const [calls, recordings] = await Promise.all([
+    deskId === null ? null : findAuditedCalls({ workspaceId, channelId: deskId }, rows.flatMap(({ callId }) => callId ?? [])),
+    deskId === null ? findAuditedRecordings({ workspaceId, userId: requestedBy }, rows.flatMap(({ recordingId }) => recordingId ?? [])) : null,
+  ]);
+  return rows.map(({ callId, recordingId }) => ({ ofDesk: calls?.get(callId ?? ''), recording: recordings?.get(recordingId ?? '') ?? null }));
+}
 
 /** How far each audit is, counted from its calls. */
 async function summariesOf(runs: readonly CallAuditRun[]): Promise<AuditSummary[]> {
@@ -106,10 +116,13 @@ async function summariesOf(runs: readonly CallAuditRun[]): Promise<AuditSummary[
   });
 }
 
-/** The desk's audits, newest first, a page at a time. `cursor` is the `nextCursor` of the page before. */
-export async function findDeskAudits(desk: Desk, cursor?: string): Promise<{ audits: AuditSummary[]; nextCursor: string | null }> {
+/** Whose audits: a desk's, or without one, those a person ran on their own uploads. */
+type AuditsOf = { workspaceId: string; deskId: string } | { workspaceId: string; deskId: null; requestedBy: string };
+
+/** The audits, newest first, a page at a time. `cursor` is the `nextCursor` of the page before. */
+export async function findAudits(of: AuditsOf, cursor?: string): Promise<{ audits: AuditSummary[]; nextCursor: string | null }> {
   const runs = await db.callAuditRun.findMany({
-    where: { workspaceId: desk.workspaceId, deskId: desk.channelId },
+    where: of,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: PAGE_SIZE + 1,
     ...(cursor && { cursor: { id: cursor }, skip: 1 }),
@@ -136,39 +149,34 @@ export async function findAudit(run: CallAuditRun): Promise<{ audit: AuditSummar
       },
     }),
   ]);
-  const [found, recordings] = await Promise.all([
-    findAuditedCalls(deskOf(run), rows.flatMap(({ callId }) => callId ?? [])),
-    findAuditedRecordings(deskOf(run), rows.flatMap(({ recordingId }) => recordingId ?? [])),
-  ]);
+  const audited = await findAudited(run, rows);
   return {
     audit,
-    calls: rows.map(({ id, callId, recordingId, status, error, results, _count }) => ({
+    calls: rows.map(({ id, status, error, results, _count }, index) => ({
       id,
       status: status as CallStatus,
       error,
-      call: found.get(callId ?? '')?.call ?? null,
-      recording: recordings.get(recordingId ?? '') ?? null,
+      call: audited[index].ofDesk?.call ?? null,
+      recording: audited[index].recording,
       brokenRules: results.map(({ ruleName }) => ruleName),
       uncheckedCount: _count.results,
     })),
   };
 }
 
-/** One call of the audit, with every rule it was checked against. Null when it is not there, or not on the audit's desk. */
+/** One call of the audit, with every rule it was checked against. Null when it is not there, or not one that those who see the audit may see. */
 export async function findAuditCall(run: CallAuditRun, callAuditId: string): Promise<AuditedCallDetails | null> {
   const row = await db.callAudit.findFirst({ where: { id: callAuditId, workflowExecutionId: run.id }, include: withResults });
   if (!row) return null;
-  const { callId, recordingId } = row;
-  const found = callId ? (await findAuditedCalls(deskOf(run), [callId])).get(callId) : undefined;
-  const recording = recordingId ? (await findAuditedRecordings(deskOf(run), [recordingId])).get(recordingId) : undefined;
-  if (!found && !recording) return null;
+  const [{ ofDesk, recording }] = await findAudited(run, [row]);
+  if (!ofDesk && !recording) return null;
   return {
     id: row.id,
     status: row.status as CallStatus,
     error: row.error,
-    call: found?.call ?? null,
-    recordingUrl: found?.recordingUrl ?? null,
-    recording: recording ?? null,
+    call: ofDesk?.call ?? null,
+    recordingUrl: ofDesk?.recordingUrl ?? null,
+    recording,
     rules: row.results.map(({ ruleId, ruleName, ruleContent, result, probability, moments }) => ({
       id: ruleId,
       name: ruleName,

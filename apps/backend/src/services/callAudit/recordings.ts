@@ -5,11 +5,10 @@ import { db } from '@/database/client';
 import { getStorageService } from '@/services/storage';
 import { repairMojibakeFilename, toDisplayFilename } from '@/utils/filename';
 import { logger } from '@/utils/logger';
-import type { Desk } from './deskCalls';
 import { MAX_RECORDING_BYTES, RECORDING_EXTENSIONS, RECORDING_TYPES, type RecordingExtension } from './types';
 
-// Recordings uploaded on the Call Audit page (call_audit_recordings), audited like the desk's own calls.
-// Whoever manages the desk may add, audit, play and delete them: the API and the "Audit calls" step see to that.
+// Recordings uploaded on the Call Audit page (call_audit_recordings), audited like a desk's calls. They
+// belong to no desk: only the person who uploaded one may list, audit, play and delete it.
 
 /** Every file here is under this prefix, apart from the files of chats and workflows: their routes never open one. */
 const KEY_PREFIX = 'call-audit/recordings';
@@ -22,6 +21,13 @@ const COUNTED_AUDITS = ['pending', 'running', 'done'];
 /** What may be uploaded: any recording an audit can take. */
 export const UPLOAD_LIMITS = { extensions: RECORDING_EXTENSIONS, maxBytes: MAX_RECORDING_BYTES };
 
+/** Whose uploads are meant. */
+export interface Uploader {
+  workspaceId: string;
+  userId: string;
+}
+const uploadsOf = ({ workspaceId, userId }: Uploader) => ({ workspaceId, uploadedBy: userId });
+
 /** A recording as the page lists it. */
 export interface UploadedRecording {
   id: string;
@@ -29,7 +35,6 @@ export interface UploadedRecording {
   /** What the file is, by its name. */
   contentType: string;
   sizeBytes: number;
-  uploadedBy: string;
   createdAt: Date;
 }
 
@@ -52,8 +57,8 @@ export function recordingType({ storageKey }: Pick<CallAuditRecording, 'storageK
 }
 
 const toRecording = (row: CallAuditRecording): UploadedRecording => {
-  const { id, fileName, sizeBytes, uploadedBy, createdAt } = row;
-  return { id, fileName, contentType: recordingType(row), sizeBytes, uploadedBy, createdAt };
+  const { id, fileName, sizeBytes, createdAt } = row;
+  return { id, fileName, contentType: recordingType(row), sizeBytes, createdAt };
 };
 
 // ─── As a call of an audit ──────────────────────────────────────────────────────────────────────
@@ -101,21 +106,20 @@ export async function readRecording({ storageKey, deletedAt }: CallAuditRecordin
   return storage.getFileBuffer(storageKey);
 }
 
-// ─── The desk's recordings ──────────────────────────────────────────────────────────────────────
+// ─── A person's uploads ─────────────────────────────────────────────────────────────────────────
 
-/** Keeps an upload as a recording of the desk. */
-export async function addRecording(desk: Desk, file: { fileName: string; storageKey: string; sizeBytes: number; uploadedBy: string }): Promise<UploadedRecording> {
-  return toRecording(await db.callAuditRecording.create({ data: { workspaceId: desk.workspaceId, deskId: desk.channelId, ...file } }));
+/** Keeps a stored upload as a recording of the person. */
+export async function addRecording(uploader: Uploader, file: { fileName: string; storageKey: string; sizeBytes: number }): Promise<UploadedRecording> {
+  return toRecording(await db.callAuditRecording.create({ data: { ...uploadsOf(uploader), ...file } }));
 }
 
 /**
- * The desk's recordings that still have their file, newest first, a page at a time. `cursor` is the
+ * The person's uploads that still have their file, newest first, a page at a time. `cursor` is the
  * `nextCursor` of the page before. `auditCount`: the audits that took it, without those that failed.
  */
-export async function findDeskRecordings(desk: Desk, cursor?: string): Promise<{ recordings: (UploadedRecording & { auditCount: number })[]; nextCursor: string | null }> {
-  const { workspaceId, channelId: deskId } = desk;
+export async function findRecordings(uploader: Uploader, cursor?: string): Promise<{ recordings: (UploadedRecording & { auditCount: number })[]; nextCursor: string | null }> {
   const rows = await db.callAuditRecording.findMany({
-    where: { workspaceId, deskId, deletedAt: null },
+    where: { ...uploadsOf(uploader), deletedAt: null },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: PAGE_SIZE + 1,
     ...(cursor && { cursor: { id: cursor }, skip: 1 }),
@@ -124,7 +128,7 @@ export async function findDeskRecordings(desk: Desk, cursor?: string): Promise<{
   if (page.length === 0) return { recordings: [], nextCursor: null };
   const audits = await db.callAudit.groupBy({
     by: ['recordingId'],
-    where: { workspaceId, recordingId: { in: page.map(({ id }) => id) }, status: { in: COUNTED_AUDITS } },
+    where: { workspaceId: uploader.workspaceId, recordingId: { in: page.map(({ id }) => id) }, status: { in: COUNTED_AUDITS } },
     _count: { _all: true },
   });
   const counts = new Map(audits.map((group) => [group.recordingId, group._count._all]));
@@ -135,7 +139,7 @@ export async function findDeskRecordings(desk: Desk, cursor?: string): Promise<{
 }
 
 /**
- * Removes the recording's file and takes it off the desk's list. The row stays, so the results of its
+ * Removes the recording's file and takes it off its uploader's list. The row stays, so the results of its
  * audits still name it. The file goes first: a recording is never listed as gone while its file is kept.
  */
 export async function deleteRecording({ id, storageKey }: CallAuditRecording): Promise<void> {
@@ -143,26 +147,24 @@ export async function deleteRecording({ id, storageKey }: CallAuditRecording): P
   await db.callAuditRecording.update({ where: { id }, data: { deletedAt: new Date() } });
 }
 
-/** The picked recordings of the desk that can still be audited, by id. */
-export async function findPickedRecordings(desk: Desk, ids: string[]): Promise<string[]> {
-  if (ids.length === 0) return [];
+/** The picked uploads of the person that can still be audited, by id. */
+export async function findPickedRecordings(uploader: Uploader, ids: string[]): Promise<string[]> {
   const rows = await db.callAuditRecording.findMany({
-    where: { id: { in: ids }, workspaceId: desk.workspaceId, deskId: desk.channelId, deletedAt: null },
+    where: { id: { in: ids }, ...uploadsOf(uploader), deletedAt: null },
     select: { id: true },
   });
   return rows.map(({ id }) => id);
 }
 
-/** Which desk these recordings were uploaded for, and their names, by id. One that does not exist is left out. */
-export async function findRecordingDetails(ids: string[], workspaceId: string): Promise<Map<string, { deskId: string; fileName: string }>> {
+/** Who uploaded these recordings, and their names, by id. One that does not exist is left out. */
+export async function findRecordingDetails(ids: string[], workspaceId: string): Promise<Map<string, { uploadedBy: string; fileName: string }>> {
   if (ids.length === 0) return new Map();
-  const rows = await db.callAuditRecording.findMany({ where: { id: { in: ids }, workspaceId }, select: { id: true, deskId: true, fileName: true } });
-  return new Map(rows.map(({ id, deskId, fileName }) => [id, { deskId, fileName }]));
+  const rows = await db.callAuditRecording.findMany({ where: { id: { in: ids }, workspaceId }, select: { id: true, uploadedBy: true, fileName: true } });
+  return new Map(rows.map(({ id, uploadedBy, fileName }) => [id, { uploadedBy, fileName }]));
 }
 
-/** Recordings that were audited, by id, also when their file is gone. One that is not of the desk is left out. */
-export async function findAuditedRecordings(desk: Desk, ids: string[]): Promise<Map<string, AuditedRecording>> {
-  if (ids.length === 0) return new Map();
-  const rows = await db.callAuditRecording.findMany({ where: { id: { in: ids }, workspaceId: desk.workspaceId, deskId: desk.channelId } });
+/** The person's uploads that were audited, by id, also when their file is gone. */
+export async function findAuditedRecordings(uploader: Uploader, ids: string[]): Promise<Map<string, AuditedRecording>> {
+  const rows = await db.callAuditRecording.findMany({ where: { id: { in: ids }, ...uploadsOf(uploader) } });
   return new Map(rows.map((row) => [row.id, { ...toRecording(row), deleted: row.deletedAt !== null }]));
 }

@@ -103,14 +103,18 @@ async function newestRecorded(desk: Desk, where: Prisma.EmailWhereInput, wanted:
   return { calls, skipped, cutShort: true };
 }
 
-/** The calls a run can take: the last N of each agent, or all of the last N days. Newest first. */
-export async function findDeskCalls(desk: Desk, agentIds: string[], { last, unit }: { last: number; unit: 'calls' | 'days' }) {
+/** The calls a run can take: all those between two times, or the newest `maxPerAgent` of each agent. Newest first. */
+export async function findDeskCalls(
+  desk: Desk,
+  agentIds: string[],
+  { from, to, maxPerAgent }: { from?: Date; to?: Date; maxPerAgent?: number },
+) {
   const max = CALL_AUDIT_RUN_LIMITS.calls;
-  const walks =
-    unit === 'calls'
-      ? await mapWithConcurrency(agentIds, 5, (agentId) => newestRecorded(desk, takenBy([agentId]), last))
-      : // One more than a run takes, to tell whether any are left out.
-        [await newestRecorded(desk, { ...takenBy(agentIds), createdAt: { gte: daysAgo(last) } }, max + 1)];
+  const createdAt = { gte: from, lte: to };
+  const walks = maxPerAgent
+    ? await mapWithConcurrency(agentIds, 5, (agentId) => newestRecorded(desk, { ...takenBy([agentId]), createdAt }, maxPerAgent))
+    : // One more than a run takes, to tell whether any are left out.
+      [await newestRecorded(desk, { ...takenBy(agentIds), createdAt }, max + 1)];
 
   const calls = walks.flatMap((walk) => walk.calls).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
   return {

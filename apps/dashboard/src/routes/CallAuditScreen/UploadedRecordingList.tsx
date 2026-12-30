@@ -6,18 +6,15 @@ import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
 import { TruncatedTooltip } from '@/components/ui/Tooltip';
 import { formatFileSize } from '@/components/ui/utils/files';
 import { usePlatform } from '@/hooks/usePlatform';
-import { useUsersById } from '@/hooks/useUsers';
-import type { DeskRecording } from '@/services/clients/callAuditApi';
+import type { ListedRecording } from '@/services/clients/callAuditApi';
 import { cn } from '@/utils/classNames';
 import { formatDate, formatTimeAmPm } from '@/utils/dateUtils';
-import { getUserDisplayName } from '@/utils/userDisplayName';
 import { CALL_AUDIT_TRACK, pluralize } from './callAudit.utils';
 import { auditedText } from './recordings.utils';
 import type { UploadedRecordings } from './useUploadedRecordings';
 
 interface RecordingRowProps {
-  recording: DeskRecording;
-  uploadedBy: string;
+  recording: ListedRecording;
   checked: boolean;
   onToggle: () => void;
   onDelete: () => void;
@@ -25,7 +22,6 @@ interface RecordingRowProps {
 
 const RecordingRow = ({
   recording,
-  uploadedBy,
   checked,
   onToggle,
   onDelete,
@@ -55,7 +51,7 @@ const RecordingRow = ({
         </span>
         <span className='text-right'>{auditedText(recording.auditCount)}</span>
         <span className='col-span-2 truncate'>
-          {formatFileSize(recording.sizeBytes)}, uploaded by {uploadedBy}, {formatDate(createdAt)},{' '}
+          {formatFileSize(recording.sizeBytes)}, uploaded {formatDate(createdAt)},{' '}
           {formatTimeAmPm(createdAt)}
         </span>
       </label>
@@ -76,19 +72,18 @@ const RecordingRow = ({
 };
 
 interface UploadedRecordingListProps {
-  recordings: DeskRecording[];
+  recordings: ListedRecording[];
   picker: Pick<UploadedRecordings, 'isPicked' | 'toggle' | 'pickAll' | 'remove'>;
 }
 
-/** The desk's recordings. Those that no audit took yet are checked to begin with. */
+/** The user's uploads. Those that no audit took yet are checked to begin with. */
 export const UploadedRecordingList = ({
   recordings,
   picker: { isPicked, toggle, pickAll, remove },
 }: UploadedRecordingListProps): ReactElement => {
   const { isMobile } = usePlatform();
-  const usersById = useUsersById();
   /** The recording asked about; it stays while the dialog closes. */
-  const [asked, setAsked] = useState<{ open: boolean; recording: DeskRecording | null }>({
+  const [asked, setAsked] = useState<{ open: boolean; recording: ListedRecording | null }>({
     open: false,
     recording: null,
   });
@@ -114,7 +109,6 @@ export const UploadedRecordingList = ({
             <RecordingRow
               key={recording.id}
               recording={recording}
-              uploadedBy={getUserDisplayName(usersById.get(recording.uploadedBy))}
               checked={isPicked(recording)}
               onToggle={() => toggle(recording.id)}
               onDelete={() => setAsked({ open: true, recording })}
@@ -128,7 +122,7 @@ export const UploadedRecordingList = ({
           if (!open) closeDialog();
         }}
         title='Delete this recording?'
-        description={`${asked.recording?.fileName ?? 'It'} is deleted for everyone who manages this desk. The results of its audits stay, but it can no longer be played or audited again.`}
+        description={`${asked.recording?.fileName ?? 'It'} can no longer be played or audited again. The results of its audits stay.`}
         confirmLabel='Delete'
         danger
         loading={remove.isPending}

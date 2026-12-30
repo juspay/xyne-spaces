@@ -3,57 +3,45 @@ import { useNavigate, useOutletContext } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CALL_AUDIT_RUN_LIMITS } from '@xyne/shared';
-import { PlusDefault } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
 import { Field } from '@/components/ui/Field/Field';
-import { SegmentedToggle } from '@/components/ui/SegmentedToggle/SegmentedToggle';
-import { useHasResourceAccess } from '@/hooks/usePermissions';
 import {
   CALL_AUDIT_QUERY_KEYS,
   runDeskAudit,
+  runRecordingsAudit,
   type AuditDesk,
 } from '@/services/clients/callAuditApi';
 import { getApiErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/classNames';
 import { AgentPicker } from './AgentPicker';
 import { auditResultPath } from './auditResults.utils';
-import {
-  CALL_AUDIT_TRACK,
-  CALL_RANGES,
-  failedWith,
-  pluralize,
-  ROOM_FOR_PHONE_NAV,
-} from './callAudit.utils';
+import { AuditSourcePicker } from './AuditSourcePicker';
+import { CALL_AUDIT_TRACK, failedWith, pluralize, ROOM_FOR_PHONE_NAV } from './callAudit.utils';
 import { CallAuditHeader } from './CallAuditHeader';
+import { CallsPicker } from './CallsPicker';
 import { DeskCalls } from './DeskCalls';
 import { LoadError } from './LoadError';
 import { RuleBookDialog } from './RuleBookDialog';
+import { RuleBookField } from './RuleBookField';
 import { SelectField } from './SelectField';
 import { UploadedRecordings } from './UploadedRecordings';
-import { useDeskAudit, type AuditSource } from './useDeskAudit';
+import { useDeskAudit } from './useDeskAudit';
 import { useRecordingUploads } from './useRecordingUploads';
 import { useUploadedRecordings } from './useUploadedRecordings';
 
 const FIELD_IDS = {
   desk: 'call-audit-desk',
-  ruleBook: 'call-audit-rule-book',
   agents: 'call-audit-agents',
-  calls: 'call-audit-calls',
   recordings: 'call-audit-choose-recordings',
+  ruleBook: 'call-audit-rule-book',
 } as const;
 
-const SOURCES: { value: AuditSource; label: string }[] = [
-  { value: 'calls', label: 'Desk calls' },
-  { value: 'uploads', label: 'Uploaded recordings' },
-];
-
-/** Picks what an audit takes, the desk's calls or recordings uploaded for it, and the rule book. Then runs it. */
+/** Picks what an audit takes, a desk's calls or the user's own recordings, and the rule book. Then runs it. */
 export default function DeskAuditForm(): ReactElement {
   const desks = useOutletContext<AuditDesk[]>();
   const audit = useDeskAudit(desks);
   const [uncheckedIds, setUncheckedIds] = useState<ReadonlySet<string>>(new Set());
   const [showMissing, setShowMissing] = useState(false);
-  const canEditRuleBooks = useHasResourceAccess('SUPPORT');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   /** The rule book being written; `id` is null for a new one, and stays while the dialog closes. */
@@ -61,27 +49,30 @@ export default function DeskAuditForm(): ReactElement {
     open: false,
     id: null,
   });
-  const { deskId, ruleBookId, agentIds, source, setPicks, ruleBooks, agents, calls } = audit;
+  const { deskId, ruleBookId, agentIds, source, callsBy, setPicks, ruleBooks, agents, calls } =
+    audit;
   const fromUploads = source === 'uploads';
-  const recordings = useUploadedRecordings(fromUploads ? deskId : '');
-  const uploads = useRecordingUploads(deskId, recordings.limits, recordings.addUploaded);
+  const recordings = useUploadedRecordings({ enabled: fromUploads });
+  const uploads = useRecordingUploads(recordings.limits, recordings.addUploaded);
 
   const listedCalls = calls.data?.calls ?? [];
   const pickedIds = fromUploads
     ? recordings.pickedIds
     : listedCalls.map(call => call.id).filter(id => !uncheckedIds.has(id));
   const noun = fromUploads ? 'recording' : 'call';
-  const hasNoRecordings = recordings.recordings?.length === 0 && !uploads.isUploading;
+  const hasNoRecordings =
+    fromUploads && recordings.recordings?.length === 0 && !uploads.isUploading;
 
   const missing = {
-    desk: deskId ? undefined : 'Pick a desk',
-    ruleBook: ruleBookId ? undefined : 'Pick a rule book',
+    desk: fromUploads || deskId ? undefined : 'Pick a desk',
     agents: fromUploads || agentIds.length > 0 ? undefined : 'Pick at least one agent',
+    recordings: hasNoRecordings ? 'Upload a recording first' : undefined,
+    ruleBook: ruleBookId ? undefined : 'Pick a rule book',
   };
   /** What keeps the picked ones from being audited. Where nothing is listed at all, the list itself says why. */
   const pickProblem = (): string | null => {
     if (fromUploads && uploads.isUploading) return 'Wait for the uploads to finish';
-    if (fromUploads && hasNoRecordings) return 'Upload a recording first';
+    if (missing.recordings) return missing.recordings;
     if (fromUploads ? !recordings.recordings : listedCalls.length === 0) return null;
     if (pickedIds.length === 0) return `Select at least one ${noun}`;
     const { calls: most } = CALL_AUDIT_RUN_LIMITS;
@@ -105,34 +96,36 @@ export default function DeskAuditForm(): ReactElement {
   };
 
   const run = useMutation({
-    mutationFn: (picked: { ids: string[]; areUploads: boolean }) =>
-      runDeskAudit(deskId, {
-        ruleBookId,
-        ...(picked.areUploads ? { recordingIds: picked.ids } : { callIds: picked.ids }),
-      }),
+    mutationFn: ({ ids, areUploads }: { ids: string[]; areUploads: boolean }) =>
+      areUploads
+        ? runRecordingsAudit({ ruleBookId, recordingIds: ids })
+        : runDeskAudit(deskId, { ruleBookId, callIds: ids }),
     onSuccess: ({ started, runId }, { ids, areUploads }) => {
       const left = ids.length - started;
       if (left > 0) {
         toast.warning(`${pluralize(left, areUploads ? 'recording' : 'call')} could not be audited`);
       }
-      void queryClient.invalidateQueries({ queryKey: CALL_AUDIT_QUERY_KEYS.deskAudits(deskId) });
+      void queryClient.invalidateQueries({
+        queryKey: CALL_AUDIT_QUERY_KEYS.audits(areUploads ? null : deskId),
+      });
       void navigate(auditResultPath(runId));
     },
     onError: (error, { areUploads }) => {
       toast.error(getApiErrorMessage(error, 'Could not start the audit'));
       // The rule book was deleted meanwhile: take it off the list.
       if (failedWith(error, 404)) void ruleBooks.refetch();
-      // So were the recordings, by another manager.
+      // So were the recordings, in another tab.
       if (failedWith(error, 409) && areUploads) recordings.refetch();
     },
   });
 
   const handleRun = (): void => {
-    const firstMissing = (['desk', 'ruleBook', 'agents'] as const).find(field => missing[field]);
+    const firstMissing = (['desk', 'agents', 'recordings', 'ruleBook'] as const).find(
+      field => missing[field],
+    );
     if (firstMissing || pickedIds.length === 0 || pickProblem()) {
       setShowMissing(true);
-      const toFocus = firstMissing ?? (fromUploads && hasNoRecordings ? 'recordings' : null);
-      if (toFocus) document.getElementById(FIELD_IDS[toFocus])?.focus();
+      if (firstMissing) document.getElementById(FIELD_IDS[firstMissing])?.focus();
       return;
     }
     run.mutate({ ids: pickedIds, areUploads: fromUploads });
@@ -145,102 +138,31 @@ export default function DeskAuditForm(): ReactElement {
         <div className='mx-auto flex w-full max-w-[800px] flex-col gap-5 px-4 pb-6 pt-5 md:px-6'>
           <CallAuditHeader active='new' />
 
-          <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
-            <SelectField
-              id={FIELD_IDS.desk}
-              label='Desk'
-              value={deskId}
-              options={desks.map(desk => ({ value: desk.id, label: desk.name }))}
-              onChange={id => setPicks({ desk: id, agents: '' })}
-              placeholder='Pick a desk'
-              error={shownError('desk')}
-              trackName='Open_Desks'
-            />
-
-            <SelectField
-              id={FIELD_IDS.ruleBook}
-              label='Rule book'
-              value={ruleBookId}
-              options={(ruleBooks.data ?? []).map(book => ({
-                value: book.id,
-                label: `${book.name} (${pluralize(book.ruleCount, 'rule')})`,
-              }))}
-              onChange={id => setPicks({ ruleBook: id })}
-              placeholder={ruleBooks.isPending ? 'Loading rule books...' : 'Pick a rule book'}
-              error={ruleBooks.data?.length ? shownError('ruleBook') : undefined}
-              trackName='Open_Rule_Books'
-              action={
-                canEditRuleBooks && (
-                  <>
-                    {ruleBookId && (
-                      <Button
-                        type='button'
-                        variant='outline'
-                        aria-label='Edit rule book'
-                        onClick={() => setEditor({ open: true, id: ruleBookId })}
-                        data-track-category={CALL_AUDIT_TRACK}
-                        data-track-name='Edit_Rule_Book'
-                      >
-                        Edit
-                      </Button>
-                    )}
-                    <Button
-                      type='button'
-                      variant='outline'
-                      aria-label='New rule book'
-                      onClick={() => setEditor({ open: true, id: null })}
-                      data-track-category={CALL_AUDIT_TRACK}
-                      data-track-name='New_Rule_Book'
-                    >
-                      <PlusDefault aria-hidden />
-                      New
-                    </Button>
-                  </>
-                )
-              }
-            >
-              {ruleBooks.isLoadingError && (
-                <LoadError what='rule books' onRetry={() => void ruleBooks.refetch()} />
-              )}
-              {ruleBooks.data?.length === 0 && (
-                <p
-                  className={cn(
-                    'text-xs',
-                    showMissing ? 'text-destructive' : 'text-muted-foreground',
-                  )}
-                >
-                  No rule books yet.{' '}
-                  {canEditRuleBooks
-                    ? 'Add one with the rules to check calls against.'
-                    : 'A Support admin has to add one first.'}
-                </p>
-              )}
-            </SelectField>
-          </div>
-
-          <Field label='Audit' className='gap-1.5'>
-            <SegmentedToggle
-              options={SOURCES}
-              value={source}
-              onChange={value => setPicks({ source: value === 'uploads' ? value : '' })}
-              // Taller than it is by itself: each option is then 24 pixels to press, and more.
-              className='h-8 self-start'
-              tone='primary'
-              trackCategory={CALL_AUDIT_TRACK}
-              trackPrefix='Audit_Source'
-            />
-          </Field>
+          <AuditSourcePicker
+            value={source}
+            onChange={picked => setPicks({ source: picked === 'uploads' ? picked : '' })}
+          />
 
           {fromUploads ? (
             <UploadedRecordings
-              deskName={desks.find(desk => desk.id === deskId)?.name}
               chooseButtonId={FIELD_IDS.recordings}
               recordings={recordings}
               uploads={uploads}
             />
           ) : (
-            <>
+            <div className='flex flex-col gap-4'>
               <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+                <SelectField
+                  id={FIELD_IDS.desk}
+                  label='Desk'
+                  value={deskId}
+                  options={desks.map(desk => ({ value: desk.id, label: desk.name }))}
+                  onChange={id => setPicks({ desk: id, agents: '' })}
+                  placeholder='Pick a desk'
+                  error={shownError('desk')}
+                  trackName='Open_Desks'
+                />
+
                 <Field
                   label='Agents'
                   htmlFor={FIELD_IDS.agents}
@@ -264,25 +186,25 @@ export default function DeskAuditForm(): ReactElement {
                     </p>
                   )}
                 </Field>
-
-                <SelectField
-                  id={FIELD_IDS.calls}
-                  label='Calls'
-                  value={audit.callRangeKey}
-                  options={CALL_RANGES.map(range => ({ value: range.key, label: range.label }))}
-                  onChange={key => setPicks({ calls: key })}
-                  trackName='Open_Call_Ranges'
-                />
               </div>
+
+              <CallsPicker
+                callsBy={callsBy}
+                callsPerAgent={audit.callsPerAgent}
+                dates={audit.dates}
+                setPicks={setPicks}
+              />
 
               <DeskCalls
                 calls={calls}
+                hasDesk={!!deskId}
                 hasAgents={agentIds.length > 0}
+                byDate={callsBy === 'date'}
                 agentName={audit.agentName}
                 uncheckedIds={uncheckedIds}
                 onUncheckedIdsChange={setUncheckedIds}
               />
-            </>
+            </div>
           )}
         </div>
       </div>
@@ -290,6 +212,7 @@ export default function DeskAuditForm(): ReactElement {
       <RuleBookDialog
         open={editor.open}
         ruleBookId={editor.id}
+        fallbackFocusId={FIELD_IDS.ruleBook}
         onClose={closeEditor}
         onDone={handleRuleBookDone}
       />
@@ -297,22 +220,29 @@ export default function DeskAuditForm(): ReactElement {
       <div className='border-t border-border'>
         <div
           className={cn(
-            'mx-auto flex w-full max-w-[800px] items-center justify-end gap-3 px-4 py-3 md:px-6',
+            'mx-auto flex w-full max-w-[800px] flex-wrap items-center gap-3 px-4 py-3 md:flex-nowrap md:px-6',
             ROOM_FOR_PHONE_NAV,
           )}
         >
-          {problem && (
-            <p role='alert' className='text-sm text-destructive'>
-              {problem}
-            </p>
-          )}
+          <RuleBookField
+            id={FIELD_IDS.ruleBook}
+            ruleBooks={ruleBooks}
+            value={ruleBookId}
+            onChange={id => setPicks({ ruleBook: id })}
+            onWrite={id => setEditor({ open: true, id })}
+            error={shownError('ruleBook')}
+          />
+          <p role='alert' className='min-w-0 flex-1 text-right text-xs text-destructive'>
+            {problem}
+          </p>
           <Button
             type='button'
+            className='shrink-0'
             onClick={handleRun}
             // Until what can be picked is here, the count is not right.
             disabled={
               fromUploads
-                ? !!deskId && !recordings.recordings && !recordings.isLoadingError
+                ? !recordings.recordings && !recordings.isLoadingError
                 : calls.isLoading || calls.isPlaceholderData
             }
             loading={run.isPending}

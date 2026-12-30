@@ -3,25 +3,24 @@ import { apiInstance } from './apiClient';
 const BASE = '/call-audit';
 const deskPath = (deskId: string): string => `${BASE}/desks/${encodeURIComponent(deskId)}`;
 const auditPath = (auditId: string): string => `${BASE}/audits/${encodeURIComponent(auditId)}`;
+const RECORDINGS = `${BASE}/recordings`;
 const recordingPath = (recordingId: string): string =>
-  `${BASE}/recordings/${encodeURIComponent(recordingId)}`;
+  `${RECORDINGS}/${encodeURIComponent(recordingId)}`;
 const ruleBookPath = (ruleBookId: string): string =>
   `${BASE}/rule-books/${encodeURIComponent(ruleBookId)}`;
 
-/** The last N calls of each agent, or every call of the last N days. */
-export interface CallRange {
-  last: number;
-  unit: 'calls' | 'days';
-}
+/** The calls between two ISO times, or the newest ones of each agent. */
+export type CallRange = { from: string; to: string } | { maxPerAgent: number };
 
 export const CALL_AUDIT_QUERY_KEYS = {
   desks: ['call-audit-desks'] as const,
   deskAgents: (deskId: string) => ['call-audit-desk-agents', deskId] as const,
   deskCalls: (deskId: string, agentIds: string[], range: CallRange) =>
     ['call-audit-desk-calls', deskId, agentIds, range] as const,
-  deskRecordings: (deskId: string) => ['call-audit-desk-recordings', deskId] as const,
+  recordings: ['call-audit-recordings'] as const,
   recordingFile: (recordingId: string) => ['call-audit-recording-file', recordingId] as const,
-  deskAudits: (deskId: string) => ['call-audit-desk-audits', deskId] as const,
+  /** Of a desk, or null for those of the user's uploads. */
+  audits: (deskId: string | null) => ['call-audit-audits', deskId] as const,
   audit: (auditId: string) => ['call-audit-audit', auditId] as const,
   /** By status too: what was found is there once the call has been checked. */
   auditedCall: (auditId: string, { id, status }: Pick<AuditedCall, 'id' | 'status'>) =>
@@ -56,19 +55,17 @@ export interface AuditCalls {
   hasMore: boolean;
 }
 
-/** A recording uploaded for a desk, to be audited like the desk's own calls. */
+/** A recording the user uploaded, to be audited like a desk's calls. Nobody else can play or delete it. */
 export interface UploadedRecording {
   id: string;
   fileName: string;
   /** What the file is, by its name: what a player is told. */
   contentType: string;
   sizeBytes: number;
-  /** A user id. */
-  uploadedBy: string;
   createdAt: string;
 }
 
-export interface DeskRecording extends UploadedRecording {
+export interface ListedRecording extends UploadedRecording {
   /** The audits that took it, without those that could not check it. */
   auditCount: number;
 }
@@ -79,16 +76,16 @@ export interface UploadLimits {
   maxBytes: number;
 }
 
-export interface DeskRecordings {
+export interface RecordingsPage {
   /** Those that still have their file, newest first. */
-  recordings: DeskRecording[];
+  recordings: ListedRecording[];
   /** Where the next page starts; null on the last one. */
   nextCursor: string | null;
   accepts: UploadLimits;
 }
 
 export interface StartedAudit {
-  /** Calls and recordings being audited. */
+  /** Calls or recordings being audited. */
   started: number;
   /** Those that can't be audited any more. */
   skipped: number;
@@ -100,7 +97,8 @@ export interface StartedAudit {
 export interface Audit {
   /** The workflow run that checks its calls. */
   id: string;
-  deskId: string;
+  /** Null for an audit of the user's uploads. */
+  deskId: string | null;
   /** Of the rule book it checks against; more than one when the workflow uses several. */
   ruleBookNames: string[];
   /** A user id. */
@@ -115,7 +113,7 @@ export interface Audit {
   brokenCount: number;
 }
 
-export interface DeskAudits {
+export interface AuditsPage {
   /** Newest first. */
   audits: Audit[];
   /** Where the next page starts; null on the last one. */
@@ -223,37 +221,29 @@ export async function listAuditCalls(
   return res.data;
 }
 
-/** A page of the recordings uploaded for the desk. `cursor` is the `nextCursor` of the page before. */
-export async function listDeskRecordings(
-  deskId: string,
-  cursor: string | null,
-): Promise<DeskRecordings> {
-  const res = await apiInstance.get<DeskRecordings>(`${deskPath(deskId)}/recordings`, {
+/** A page of the user's uploads. `cursor` is the `nextCursor` of the page before. */
+export async function listRecordings(cursor: string | null): Promise<RecordingsPage> {
+  const res = await apiInstance.get<RecordingsPage>(RECORDINGS, {
     params: cursor ? { cursor } : {},
   });
   return res.data;
 }
 
-/** Uploads one recording for the desk. `onProgress` gets how much of it is sent, 0 to 1. */
+/** Uploads one recording. `onProgress` gets how much of it is sent, 0 to 1. */
 export async function uploadRecording(
-  deskId: string,
   file: File,
   { onProgress, signal }: { onProgress: (sent: number) => void; signal: AbortSignal },
 ): Promise<UploadedRecording> {
   const body = new FormData();
   body.append('file', file);
-  const res = await apiInstance.post<{ recording: UploadedRecording }>(
-    `${deskPath(deskId)}/recordings`,
-    body,
-    {
-      signal,
-      onUploadProgress: ({ loaded, total }) => onProgress(total ? Math.min(loaded / total, 1) : 0),
-    },
-  );
+  const res = await apiInstance.post<{ recording: UploadedRecording }>(RECORDINGS, body, {
+    signal,
+    onUploadProgress: ({ loaded, total }) => onProgress(total ? Math.min(loaded / total, 1) : 0),
+  });
   return res.data.recording;
 }
 
-/** Removes the recording's file for everyone. The results of its audits stay. */
+/** Removes the recording's file. The results of its audits stay. */
 export async function deleteRecording(recordingId: string): Promise<void> {
   await apiInstance.delete(recordingPath(recordingId));
 }
@@ -266,21 +256,34 @@ export async function getRecordingFile(recordingId: string): Promise<Blob> {
   return res.data;
 }
 
-/**
- * Audits what was picked against the rule book: desk calls, recordings uploaded for the desk, or
- * both. The results come later (getAudit).
- */
+/** Audits calls of the desk against the rule book. The results come later (getAudit). */
 export async function runDeskAudit(
   deskId: string,
-  input: { ruleBookId: string; callIds?: string[]; recordingIds?: string[] },
+  input: { ruleBookId: string; callIds: string[] },
 ): Promise<StartedAudit> {
   const res = await apiInstance.post<StartedAudit>(`${deskPath(deskId)}/audits`, input);
   return res.data;
 }
 
-/** A page of the desk's audits. `cursor` is the `nextCursor` of the page before. */
-export async function listDeskAudits(deskId: string, cursor: string | null): Promise<DeskAudits> {
-  const res = await apiInstance.get<DeskAudits>(`${deskPath(deskId)}/audits`, {
+/** The same for recordings the user uploaded. */
+export async function runRecordingsAudit(input: {
+  ruleBookId: string;
+  recordingIds: string[];
+}): Promise<StartedAudit> {
+  const res = await apiInstance.post<StartedAudit>(`${RECORDINGS}/audits`, input);
+  return res.data;
+}
+
+/**
+ * A page of the desk's audits, or for null, of those the user ran on their uploads. `cursor` is the
+ * `nextCursor` of the page before.
+ */
+export async function listAudits(
+  deskId: string | null,
+  cursor: string | null,
+): Promise<AuditsPage> {
+  const base = deskId === null ? RECORDINGS : deskPath(deskId);
+  const res = await apiInstance.get<AuditsPage>(`${base}/audits`, {
     params: cursor ? { cursor } : {},
   });
   return res.data;

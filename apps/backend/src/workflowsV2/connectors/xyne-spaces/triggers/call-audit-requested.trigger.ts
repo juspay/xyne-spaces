@@ -14,8 +14,8 @@ const CallAuditRequestedConfigSchema = z.object({
 type CallAuditRequestedConfig = z.infer<typeof CallAuditRequestedConfigSchema>;
 
 const CallAuditRequestedOutputSchema = z.object({
-  callIds: z.array(z.string()).describe('What was picked on the page: desk calls, and uploaded recordings as recording:<id>'),
-  deskId: z.string(),
+  callIds: z.array(z.string()).describe('What was picked on the page: desk calls, or uploaded recordings as recording:<id>'),
+  deskId: z.string().describe('The desk of the calls. For uploaded recordings, a desk of the person who uploaded them'),
   ruleBookId: z.string().describe('The rule book picked on the page'),
   requestedBy: z.string().describe('The user who ran the audit'),
 });

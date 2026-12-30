@@ -609,7 +609,7 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'callAuditRule':
       return new BaseQueryACL(ctx, prisma)
-    // A desk's audits, and the recordings uploaded for it; the API limits them to whoever manages the desk.
+    // Audits, and the recordings people upload. The API limits a desk's to whoever manages it, and uploads to who uploaded them.
     case 'callAuditRun':
       return new BaseQueryACL(ctx, prisma)
     case 'callAuditRecording':

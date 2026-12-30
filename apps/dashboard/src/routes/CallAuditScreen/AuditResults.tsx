@@ -39,7 +39,7 @@ const Message = ({ title, children }: { title: string; children: ReactNode }): R
   </div>
 );
 
-const BackToResults = ({ deskId }: { deskId?: string | undefined }): ReactElement => (
+const BackToResults = ({ deskId }: { deskId?: string | null }): ReactElement => (
   <Link
     to={resultsPath(deskId)}
     aria-label='All results'
@@ -143,7 +143,7 @@ export default function AuditResults(): ReactElement {
       if (failedWith(error, 404)) {
         return (
           <Message title='There is no such audit'>
-            <p>Check the link, or pick the audit from the results of its desk.</p>
+            <p>Check the link, or pick the audit from the results.</p>
           </Message>
         );
       }
@@ -151,8 +151,8 @@ export default function AuditResults(): ReactElement {
         return (
           <Message title="You can't see this audit">
             <p>
-              Only the owner and admins of its desk can. Ask one of them to make you an admin of the
-              desk.
+              Audits of desk calls are for the desk&apos;s owner and admins, and audits of uploaded
+              recordings for the person who ran them.
             </p>
           </Message>
         );
@@ -185,7 +185,10 @@ export default function AuditResults(): ReactElement {
 
   const { audit, calls } = data;
   const createdAt = new Date(audit.createdAt);
-  const deskName = desks.find(({ id }) => id === audit.deskId)?.name;
+  const auditOf =
+    audit.deskId === null
+      ? 'Uploaded recordings'
+      : desks.find(({ id }) => id === audit.deskId)?.name;
   const runLink = canSeeWorkflows && (
     <Link
       to={`/workflows/runs/${encodeURIComponent(audit.id)}`}
@@ -205,7 +208,7 @@ export default function AuditResults(): ReactElement {
           <p>
             {canSeeWorkflows
               ? 'Its run says why.'
-              : 'Ask whoever looks after the workflow of this desk to look at the run.'}
+              : 'Ask whoever looks after the workflow to look at its run.'}
           </p>
         </Message>
       );
@@ -226,7 +229,7 @@ export default function AuditResults(): ReactElement {
             {audit.ruleBookNames.join(', ')}
           </h1>
           <p className='text-sm text-muted-foreground'>
-            {deskName && `${deskName}, `}
+            {auditOf && `${auditOf}, `}
             {formatDate(createdAt)}, {formatTimeAmPm(createdAt)}, by{' '}
             {getUserDisplayName(usersById.get(audit.requestedBy))}
           </p>

@@ -15,14 +15,24 @@ const Message = ({ children }: { children: ReactNode }): ReactElement => (
 
 interface DeskCallsProps {
   calls: UseQueryResult<AuditCalls>;
+  hasDesk: boolean;
   hasAgents: boolean;
+  /** Only the calls of some days are listed. */
+  byDate: boolean;
   agentName: (agentId: string) => string;
   uncheckedIds: ReadonlySet<string>;
   onUncheckedIdsChange: (callIds: ReadonlySet<string>) => void;
 }
 
 /** The picked agents' calls, or why there are none to show. */
-export const DeskCalls = ({ calls, hasAgents, ...listProps }: DeskCallsProps): ReactElement => {
+export const DeskCalls = ({
+  calls,
+  hasDesk,
+  hasAgents,
+  byDate,
+  ...listProps
+}: DeskCallsProps): ReactElement => {
+  if (!hasDesk) return <Message>Pick a desk to see its calls</Message>;
   if (!hasAgents) return <Message>Pick an agent to see their calls</Message>;
 
   if (calls.data && calls.data.calls.length > 0) {
@@ -43,7 +53,7 @@ export const DeskCalls = ({ calls, hasAgents, ...listProps }: DeskCallsProps): R
         <p className='mt-1'>
           {calls.data.skipped > 0
             ? `${pluralize(calls.data.skipped, 'call')} found, but missed or without a recording.`
-            : 'Try a longer period or another agent.'}
+            : `Try ${byDate ? 'other dates or ' : ''}another agent.`}
         </p>
       </Message>
     );

@@ -19,7 +19,7 @@ export type CallRecording =
 
 /**
  * Where a call's recording plays from. A desk call's is at the phone provider. An uploaded one is read
- * through the API, as only the desk's managers may have it, and played from memory.
+ * through the API, as only the person who uploaded it may have it, and played from memory.
  */
 export function useCallRecording(
   call: AuditedCallDetails | undefined,

@@ -1,6 +1,8 @@
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { endOfDay, isValid, parseISO, startOfDay, subDays } from 'date-fns';
 import { UNMATCHED_AGENT } from '@xyne/shared';
+import type { DateRangeValue } from '@/components/ui/DateRangeFilter';
 import {
   CALL_AUDIT_QUERY_KEYS,
   listAuditAgents,
@@ -8,13 +10,17 @@ import {
   listRuleBooks,
   type AuditCalls,
   type AuditDesk,
+  type CallRange,
   type RuleBookSummary,
 } from '@/services/clients/callAuditApi';
-import { CALL_RANGES, DEFAULT_CALL_RANGE, pickById } from './callAudit.utils';
+import { CALLS_PER_AGENT, pickById } from './callAudit.utils';
 import { useAgentName } from './useAgentName';
 
-/** What an audit takes: the desk's own calls, or recordings uploaded for it. */
+/** What an audit takes: a desk's calls, or recordings the user uploads. */
 export type AuditSource = 'calls' | 'uploads';
+
+/** Which of the desk's calls: the latest ones of each agent, or all those of some days. */
+export type CallsBy = 'latest' | 'date';
 
 export interface AuditAgent {
   /** A user id, or UNMATCHED_AGENT. */
@@ -22,15 +28,20 @@ export interface AuditAgent {
   name: string;
 }
 
-interface DeskAudit {
+export interface DeskAudit {
   /** The picks. Empty while nothing is picked. */
   deskId: string;
   ruleBookId: string;
   agentIds: string[];
-  callRangeKey: string;
+  callsBy: CallsBy;
+  /** One of CALLS_PER_AGENT. */
+  callsPerAgent: string;
+  dates: DateRangeValue;
   source: AuditSource;
   setPicks: (
-    picks: Partial<Record<'desk' | 'ruleBook' | 'agents' | 'calls' | 'source', string>>,
+    picks: Partial<
+      Record<'desk' | 'ruleBook' | 'agents' | 'by' | 'perAgent' | 'from' | 'to' | 'source', string>
+    >,
   ) => void;
   ruleBooks: UseQueryResult<RuleBookSummary[]>;
   /** Who took calls on the desk, by name. Calls matched to nobody come last. */
@@ -40,9 +51,18 @@ interface DeskAudit {
   calls: UseQueryResult<AuditCalls>;
 }
 
+/** The days in the URL, `from` and `to`. Without them: the last 7. */
+function pickedDates(params: URLSearchParams): DateRangeValue {
+  const from = parseISO(params.get('from') ?? '');
+  const to = parseISO(params.get('to') ?? '');
+  if (isValid(from) && isValid(to)) return { startDate: startOfDay(from), endDate: endOfDay(to) };
+  const today = new Date();
+  return { startDate: startOfDay(subDays(today, 6)), endDate: endOfDay(today) };
+}
+
 /**
- * What one audit run takes: a desk's recorded calls, by agent and period, or recordings uploaded for
- * the desk, and a rule book.
+ * What one audit run takes: a desk's recorded calls, the latest of each agent or those of some days,
+ * or the user's uploads (useUploadedRecordings), and a rule book.
  * The picks live in the URL, so they survive a reload.
  */
 export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
@@ -51,8 +71,10 @@ export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
 
   const deskId = pickById(desks, params.get('desk'))?.id ?? '';
   const source: AuditSource = params.get('source') === 'uploads' ? 'uploads' : 'calls';
-  const callRange =
-    CALL_RANGES.find(option => option.key === params.get('calls')) ?? DEFAULT_CALL_RANGE;
+  const callsBy: CallsBy = params.get('by') === 'date' ? 'date' : 'latest';
+  const callsPerAgent =
+    CALLS_PER_AGENT.find(count => count === params.get('perAgent')) ?? CALLS_PER_AGENT[0];
+  const dates = pickedDates(params);
 
   const ruleBooks = useQuery({
     queryKey: CALL_AUDIT_QUERY_KEYS.ruleBooks,
@@ -80,12 +102,16 @@ export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
     id => !agents.data || agents.data.some(agent => agent.id === id),
   );
 
+  const range: CallRange =
+    callsBy === 'date'
+      ? { from: dates.startDate.toISOString(), to: dates.endDate.toISOString() }
+      : { maxPerAgent: Number(callsPerAgent) };
   const calls = useQuery({
-    queryKey: CALL_AUDIT_QUERY_KEYS.deskCalls(deskId, agentIds, callRange.range),
-    queryFn: () => listAuditCalls(deskId, agentIds, callRange.range),
+    queryKey: CALL_AUDIT_QUERY_KEYS.deskCalls(deskId, agentIds, range),
+    queryFn: () => listAuditCalls(deskId, agentIds, range),
     enabled: source === 'calls' && agentIds.length > 0,
     staleTime: 0,
-    // Keep this desk's list on screen while another agent or period loads.
+    // Keep this desk's list on screen while other agents or dates load.
     placeholderData: (previous, query) =>
       agentIds.length > 0 && query?.queryKey[1] === deskId ? previous : undefined,
   });
@@ -107,7 +133,9 @@ export function useDeskAudit(desks: AuditDesk[]): DeskAudit {
     deskId,
     ruleBookId: pickById(ruleBooks.data, params.get('ruleBook'))?.id ?? '',
     agentIds,
-    callRangeKey: callRange.key,
+    callsBy,
+    callsPerAgent,
+    dates,
     source,
     setPicks,
     ruleBooks,

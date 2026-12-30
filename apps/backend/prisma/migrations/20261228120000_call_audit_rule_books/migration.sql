@@ -34,7 +34,7 @@ CREATE TABLE "non_zero"."call_audit_rules" (
 CREATE TABLE "non_zero"."call_audit_runs" (
     "id" TEXT NOT NULL,
     "workspaceId" TEXT NOT NULL,
-    "deskId" TEXT NOT NULL,
+    "deskId" TEXT,
     "ruleBookId" TEXT NOT NULL,
     "callCount" INTEGER NOT NULL,
     "requestedBy" TEXT NOT NULL,
@@ -47,7 +47,6 @@ CREATE TABLE "non_zero"."call_audit_runs" (
 CREATE TABLE "non_zero"."call_audit_recordings" (
     "id" TEXT NOT NULL,
     "workspaceId" TEXT NOT NULL,
-    "deskId" TEXT NOT NULL,
     "fileName" TEXT NOT NULL,
     "storageKey" TEXT NOT NULL,
     "sizeBytes" INTEGER NOT NULL,
@@ -122,7 +121,7 @@ CREATE INDEX "call_audit_rules_ruleBookId_position_idx" ON "non_zero"."call_audi
 CREATE INDEX "call_audit_runs_workspaceId_deskId_createdAt_idx" ON "non_zero"."call_audit_runs"("workspaceId", "deskId", "createdAt");
 
 -- CreateIndex
-CREATE INDEX "call_audit_recordings_workspaceId_deskId_createdAt_idx" ON "non_zero"."call_audit_recordings"("workspaceId", "deskId", "createdAt");
+CREATE INDEX "call_audit_recordings_workspaceId_uploadedBy_createdAt_idx" ON "non_zero"."call_audit_recordings"("workspaceId", "uploadedBy", "createdAt");
 
 -- CreateIndex
 CREATE INDEX "call_audits_workspaceId_createdAt_idx" ON "non_zero"."call_audits"("workspaceId", "createdAt");

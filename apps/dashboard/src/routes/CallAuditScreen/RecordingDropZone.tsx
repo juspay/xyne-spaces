@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactElement } from 'react';
+import { useRef, type ReactElement } from 'react';
 import { FileMusicNote, MultipleCrossCancelDefault, UploadUp } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
 import { formatFileSize } from '@/components/ui/utils/files';
@@ -26,7 +26,7 @@ const UploadRow = ({ upload, onRetry, onRemove }: UploadRowProps): ReactElement 
         <div className='flex items-baseline justify-between gap-3 text-sm'>
           <span className='truncate text-foreground'>{file.name}</span>
           <span className='shrink-0 tabular-nums text-muted-foreground'>
-            {hasFailed || status === 'waiting' ? formatFileSize(file.size) : sentText(sent)}
+            {status === 'uploading' ? sentText(sent) : formatFileSize(file.size)}
           </span>
         </div>
         {hasFailed ? (
@@ -70,90 +70,86 @@ const UploadRow = ({ upload, onRetry, onRemove }: UploadRowProps): ReactElement 
   );
 };
 
+/** The files on their way, and those that did not get there. */
+export const RecordingUploadList = ({
+  uploads: { uploads, retry, remove },
+}: {
+  uploads: RecordingUploads;
+}): ReactElement => (
+  <ul
+    aria-label='Files being uploaded'
+    className='divide-y divide-border rounded-lg border border-border'
+  >
+    {uploads.map(upload => (
+      <UploadRow
+        key={upload.key}
+        upload={upload}
+        onRetry={() => retry(upload.key)}
+        onRemove={() => remove(upload.key)}
+      />
+    ))}
+  </ul>
+);
+
 interface RecordingDropZoneProps {
   /** Of the button that opens the file picker. */
   buttonId: string;
-  limits: UploadLimits;
-  uploads: RecordingUploads;
+  /** What can be uploaded. Undefined until that is known. */
+  limits: UploadLimits | undefined;
+  /** Whether files are being dragged over the part of the page that takes them. */
+  isOver: boolean;
+  onAdd: (files: File[]) => void;
 }
 
-/** Where recordings are added, by dropping them or picking them, and the files on their way. */
+/** Says where to drop recordings, and opens the file picker. The drop itself is up to what it is in. */
 export const RecordingDropZone = ({
   buttonId,
   limits,
-  uploads: { uploads, add, retry, remove },
+  isOver,
+  onAdd,
 }: RecordingDropZoneProps): ReactElement => {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [isOver, setIsOver] = useState(false);
   const { isMobile } = usePlatform();
 
   return (
-    <div className='flex flex-col gap-2'>
-      <div
-        className={cn(
-          'flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-4 py-7 text-center transition-colors',
-          isOver && 'border-ring bg-accent/50',
-        )}
-        onDragOver={event => {
-          event.preventDefault();
-          setIsOver(true);
-        }}
-        onDragLeave={event => {
-          // Not when the pointer only moved onto something inside.
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsOver(false);
-        }}
-        onDrop={event => {
-          event.preventDefault();
-          setIsOver(false);
-          add([...event.dataTransfer.files]);
-        }}
-      >
-        <UploadUp className='size-5 text-muted-foreground' aria-hidden />
-        <div className='flex flex-col gap-1 text-sm text-muted-foreground'>
-          <p className='font-medium text-foreground'>
-            {isMobile ? 'Add recordings to audit' : 'Drop recordings here to audit them'}
-          </p>
-          <p>{acceptsText(limits)}</p>
-        </div>
-        <input
-          ref={inputRef}
-          type='file'
-          multiple
-          accept={acceptedTypes(limits)}
-          className='hidden'
-          onChange={event => {
-            add([...(event.target.files ?? [])]);
-            // So the same file can be picked again after it failed.
-            event.target.value = '';
-          }}
-        />
-        <Button
-          id={buttonId}
-          type='button'
-          variant='outline'
-          size='sm'
-          onClick={() => inputRef.current?.click()}
-          data-track-category={CALL_AUDIT_TRACK}
-          data-track-name='Choose_Recordings'
-        >
-          Choose files
-        </Button>
-      </div>
-      {uploads.length > 0 && (
-        <ul
-          aria-label='Files being uploaded'
-          className='divide-y divide-border rounded-lg border border-border'
-        >
-          {uploads.map(upload => (
-            <UploadRow
-              key={upload.key}
-              upload={upload}
-              onRetry={() => retry(upload.key)}
-              onRemove={() => remove(upload.key)}
-            />
-          ))}
-        </ul>
+    <div
+      className={cn(
+        'flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-4 py-6 text-center transition-colors',
+        isOver && 'border-ring bg-accent/50',
       )}
+    >
+      <UploadUp className='size-5 text-muted-foreground' aria-hidden />
+      <div className='flex flex-col gap-1'>
+        <p className='text-sm font-medium text-foreground'>
+          {isMobile ? 'Add recordings to audit' : 'Drop recordings here to audit them'}
+        </p>
+        <p className='text-xs text-muted-foreground'>
+          {limits ? acceptsText(limits) : 'mp3, wav, m4a and other audio files'}
+        </p>
+      </div>
+      <input
+        ref={inputRef}
+        type='file'
+        multiple
+        accept={limits && acceptedTypes(limits)}
+        className='hidden'
+        onChange={event => {
+          onAdd([...(event.target.files ?? [])]);
+          // So the same file can be picked again after it failed.
+          event.target.value = '';
+        }}
+      />
+      <Button
+        id={buttonId}
+        type='button'
+        variant='outline'
+        size='sm'
+        onClick={() => inputRef.current?.click()}
+        data-track-category={CALL_AUDIT_TRACK}
+        data-track-name='Choose_Recordings'
+      >
+        Choose files
+      </Button>
     </div>
   );
 };

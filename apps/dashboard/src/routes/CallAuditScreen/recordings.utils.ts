@@ -1,4 +1,4 @@
-import type { DeskRecording, UploadLimits } from '@/services/clients/callAuditApi';
+import type { ListedRecording, UploadLimits } from '@/services/clients/callAuditApi';
 
 const megabytes = (bytes: number): number => Math.floor(bytes / 1024 / 1024);
 
@@ -38,7 +38,7 @@ export const acceptedTypes = ({ extensions }: UploadLimits): string =>
  * uploaded to be audited. `flippedIds` are those the user ticked or unticked since.
  */
 export const isPicked = (
-  { id, auditCount }: Pick<DeskRecording, 'id' | 'auditCount'>,
+  { id, auditCount }: Pick<ListedRecording, 'id' | 'auditCount'>,
   flippedIds: ReadonlySet<string>,
 ): boolean => (auditCount === 0) !== flippedIds.has(id);
 

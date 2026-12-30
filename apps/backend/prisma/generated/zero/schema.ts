@@ -3470,7 +3470,7 @@ export const callAuditRunTable = table("call_audit_runs")
   .columns({
     id: string(),
     workspaceId: string(),
-    deskId: string(),
+    deskId: string().optional(),
     ruleBookId: string(),
     callCount: number(),
     requestedBy: string(),
@@ -3482,7 +3482,6 @@ export const callAuditRecordingTable = table("call_audit_recordings")
   .columns({
     id: string(),
     workspaceId: string(),
-    deskId: string(),
     fileName: string(),
     storageKey: string(),
     sizeBytes: number(),

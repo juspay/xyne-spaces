@@ -64,7 +64,7 @@ const stepOf = ({ runtime }: StepExecutionContext) => ({
 });
 
 /**
- * Checks many calls in one run: a desk's own calls, and recordings uploaded for it on the Call Audit page
+ * Checks many calls in one run: a desk's own calls, and recordings uploaded on the Call Audit page
  * (`recording:<id>` among the calls). Each is a job of its own in the call audit queue: the step adds the
  * jobs and pauses, and the queue lets the run go on once the last one is done (queues/callAuditQueue.ts).
  * A call that can't be checked is listed with its reason and doesn't stop the others.
@@ -130,11 +130,13 @@ export class AuditCallsStep extends BaseActionStep<typeof AuditCallsConfigSchema
       findRecordingDetails(recordingIds, workspaceId),
       this.activeOwners(ctx),
     ]);
-    // An uploaded recording is as private as the calls of the desk it was uploaded for.
-    const deskIds = [...new Set([...found.values(), ...recordings.values()].map(({ deskId }) => deskId))];
-    const managed = await Promise.all(owners.map((userId) => listManagedDesks(userId, workspaceId, ChannelType.CALL)));
-    const owner = owners.find((_, index) => deskIds.every((deskId) => managed[index]!.some(({ id }) => id === deskId)));
-    if (!owner) throw new Error("The workflow's owner does not manage the desk of these calls");
+    const desksOf = async (userId: string) => (await listManagedDesks(userId, workspaceId, ChannelType.CALL)).map(({ id }) => id);
+    const uploaders = [...new Set([...recordings.values()].map(({ uploadedBy }) => uploadedBy))];
+    const [managed, uploaderDesks] = await Promise.all([Promise.all(owners.map(desksOf)), Promise.all(uploaders.map(desksOf))]);
+    // The owner has to manage the desk of each call, and for an uploaded recording, a desk together with its uploader.
+    const needed = [...[...found.values()].map(({ deskId }) => [deskId]), ...uploaderDesks];
+    const owner = owners.find((_, index) => needed.every((deskIds) => deskIds.some((id) => managed[index]!.includes(id))));
+    if (!owner) throw new Error("The workflow's owner does not manage the desk of these calls, or one together with the person who uploaded them");
     const calls = refs.map((ref): CallToAudit => {
       const recordingId = recordingIdOf(ref);
       return recordingId === null ? { callId: ref } : { recordingId };

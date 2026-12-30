@@ -18,7 +18,7 @@ export const CALL_AUDIT_LIMITS = {
 export const CALL_AUDIT_RUN_LIMITS = {
   /** Calls in one run. */
   calls: 1000,
-  /** The furthest back "the last N days" goes. */
+  /** How far back agents are looked for. */
   days: 90,
 } as const;
 

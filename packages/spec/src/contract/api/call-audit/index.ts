@@ -8,9 +8,10 @@ import { z } from 'zod';
 // - Rule books: named lists of rules, shared by the whole workspace. Support admins write them;
 //   whoever manages a call desk may list them, to pick one. A rule's content is sealed
 //   (CallAuditRule): the controller checks it on facts, item by item (required, length cap).
-// - A call desk's recorded calls, the recordings uploaded for it, running an audit on either, and the
-//   desk's audits with their results, for the desk's creator, owner and admins. A rule's text and the
-//   quotes of a call are sealed.
+// - A call desk's recorded calls, running an audit on them, and the desk's audits with their results,
+//   for the desk's creator, owner and admins. A rule's text and the quotes of a call are sealed.
+// - Recordings people upload, audited the same way. They belong to no desk: whoever manages a call desk
+//   may upload, and only they see their uploads and what was found in them.
 
 const dateish = z.union([z.date(), z.string()]);
 const ruleBookId = z.object({ ruleBookId: z.string().min(1) });
@@ -60,21 +61,19 @@ const deskCallShape = z.object({
 export interface DeskCallSchema extends Named<typeof deskCallShape> {}
 const deskCall: DeskCallSchema = deskCallShape;
 
-/** A recording uploaded for a desk, to be audited like the desk's own calls. */
+/** A recording the caller uploaded, to be audited like a desk's calls. */
 const uploadedRecordingShape = z.object({
   id: z.string(),
   fileName: z.string(),
   /** What the file is, by its name: what a player is told. */
   contentType: z.string(),
   sizeBytes: z.number(),
-  /** A user id. */
-  uploadedBy: z.string(),
   createdAt: dateish,
 });
 export interface UploadedRecordingSchema extends Named<typeof uploadedRecordingShape> {}
 const uploadedRecording: UploadedRecordingSchema = uploadedRecordingShape;
 
-/** As the desk's list has it. */
+/** As the list of uploads has it. */
 const listedRecordingShape = uploadedRecordingShape.extend({
   /** The audits that took it, without those that could not check it. */
   auditCount: z.number(),
@@ -91,7 +90,8 @@ const auditedRecording: AuditedRecordingSchema = auditedRecordingShape;
 const auditShape = z.object({
   /** The workflow run that checks its calls. */
   id: z.string(),
-  deskId: z.string(),
+  /** Null for an audit of uploaded recordings. */
+  deskId: z.string().nullable(),
   /** Of the rule book it checks against; more than one when the workflow uses several. */
   ruleBookNames: z.array(z.string()),
   /** A user id. */
@@ -161,6 +161,20 @@ const auditedCallDetailsShape = auditedCall.extend({
 export interface AuditedCallDetailsSchema extends Named<typeof auditedCallDetailsShape> {}
 const auditedCallDetails: AuditedCallDetailsSchema = auditedCallDetailsShape;
 
+/** What one audit takes: ids of desk calls, or of uploaded recordings. */
+const pickedIds = z.array(z.string().min(1)).min(1).max(CALL_AUDIT_RUN_LIMITS.calls);
+
+const startedAudit = z.object({
+  /** Calls or recordings being audited. */
+  started: z.number(),
+  /** Those that can't be audited any more. */
+  skipped: z.number(),
+  /** The workflow run that audits them: the id of the audit. */
+  runId: z.string(),
+});
+
+const auditsPage = z.object({ audits: z.array(audit), nextCursor: z.string().nullable() });
+
 /** `/call-audit`. Key order is the mount order. */
 export const callAudit = route('/call-audit', {
   /** The call desks the caller manages, by name. */
@@ -177,8 +191,8 @@ export const callAudit = route('/call-audit', {
     response: z.object({ agentIds: z.array(z.string()) }),
   },
   /**
-   * The calls a run can take, newest first: answered, with a recording. `last` 10 `calls` is ten
-   * per agent, `last` 30 `days` is every call since then.
+   * The calls a run can take, newest first: answered, with a recording. Either those that started
+   * from `from` to `to` (ISO), or the newest `maxPerAgent` of each agent.
    */
   deskCalls: {
     method: 'GET',
@@ -187,8 +201,9 @@ export const callAudit = route('/call-audit', {
     query: z.object({
       /** Comma-separated, as `deskAgents` answers them. */
       agentIds: z.string().min(1),
-      last: z.coerce.number().int().min(1).max(CALL_AUDIT_RUN_LIMITS.days),
-      unit: z.enum(['calls', 'days']),
+      from: z.coerce.date().optional(),
+      to: z.coerce.date().optional(),
+      maxPerAgent: z.coerce.number().int().min(1).max(CALL_AUDIT_RUN_LIMITS.calls).optional(),
     }),
     response: z.object({
       calls: z.array(deskCall),
@@ -199,13 +214,12 @@ export const callAudit = route('/call-audit', {
     }),
   },
   /**
-   * The recordings uploaded for the desk that still have their file, newest first. `cursor` is the
-   * `nextCursor` of the page before.
+   * The caller's uploads that still have their file, newest first. `cursor` is the `nextCursor` of the
+   * page before.
    */
-  deskRecordings: {
+  recordings: {
     method: 'GET',
-    path: '/desks/:channelId/recordings',
-    params: deskId,
+    path: '/recordings',
     query: z.object({ cursor: z.string().optional() }),
     response: z.object({
       recordings: z.array(listedRecording),
@@ -215,42 +229,34 @@ export const callAudit = route('/call-audit', {
     }),
   },
   /**
-   * Uploads one recording for the desk: multipart, the file in the field `file`. Answers 201. 400 when
-   * the file is not a recording, 413 when it is too large.
+   * Uploads one recording: multipart, the file in the field `file`. Answers 201. 400 when the file is
+   * not a recording, 413 when it is too large.
    */
   recordingUpload: {
     method: 'POST',
-    path: '/desks/:channelId/recordings',
-    params: deskId,
+    path: '/recordings',
     response: z.object({ recording: uploadedRecording }),
   },
   /**
-   * Runs the workflow that audits this desk, once for everything picked: desk calls, recordings
-   * uploaded for the desk, or both, 1 to CALL_AUDIT_RUN_LIMITS.calls together. Answers 202: the results
+   * Runs the workflow that audits this desk, once for all the picked calls. Answers 202: the results
    * come later, in that run. 409 when no workflow is on for the desk.
    */
   deskAudit: {
     method: 'POST',
     path: '/desks/:channelId/audits',
     params: deskId,
-    body: z
-      .object({
-        ruleBookId: z.string().min(1),
-        callIds: z.array(z.string().min(1)).max(CALL_AUDIT_RUN_LIMITS.calls).default([]),
-        recordingIds: z.array(z.string().min(1)).max(CALL_AUDIT_RUN_LIMITS.calls).default([]),
-      })
-      .refine(({ callIds, recordingIds }) => {
-        const picked = callIds.length + recordingIds.length;
-        return picked >= 1 && picked <= CALL_AUDIT_RUN_LIMITS.calls;
-      }, `Pick 1 to ${CALL_AUDIT_RUN_LIMITS.calls} calls`),
-    response: z.object({
-      /** Calls and recordings being audited. */
-      started: z.number(),
-      /** Those that can't be audited any more. */
-      skipped: z.number(),
-      /** The workflow run that audits them: the id of the audit. */
-      runId: z.string(),
-    }),
+    body: z.object({ ruleBookId: z.string().min(1), callIds: pickedIds }),
+    response: startedAudit,
+  },
+  /**
+   * The same for the caller's uploads. They have no desk, so the workflow of the first of the caller's
+   * desks that has one on takes them. 409 when none has.
+   */
+  recordingsAudit: {
+    method: 'POST',
+    path: '/recordings/audits',
+    body: z.object({ ruleBookId: z.string().min(1), recordingIds: pickedIds }),
+    response: startedAudit,
   },
   /** The desk's audits, newest first. `cursor` is the `nextCursor` of the page before. */
   deskAudits: {
@@ -258,7 +264,14 @@ export const callAudit = route('/call-audit', {
     path: '/desks/:channelId/audits',
     params: deskId,
     query: z.object({ cursor: z.string().optional() }),
-    response: z.object({ audits: z.array(audit), nextCursor: z.string().nullable() }),
+    response: auditsPage,
+  },
+  /** The audits of the caller's uploads, in the same way. */
+  recordingsAudits: {
+    method: 'GET',
+    path: '/recordings/audits',
+    query: z.object({ cursor: z.string().optional() }),
+    response: auditsPage,
   },
   /** An audit and its calls, in the order they were picked. */
   audit: {
@@ -274,14 +287,14 @@ export const callAudit = route('/call-audit', {
     params: auditId.extend({ callAuditId: z.string().min(1) }),
     response: z.object({ call: auditedCallDetails }),
   },
-  /** Removes an uploaded recording's file and takes it off its desk's list. The results of its audits stay. */
+  /** Removes the file of one of the caller's uploads and takes it off their list. The results of its audits stay. */
   recordingDelete: {
     method: 'DELETE',
     path: '/recordings/:recordingId',
     params: recordingId,
     response: z.object({ success: z.boolean() }),
   },
-  /** An uploaded recording's file, to play. 404 once it is deleted. */
+  /** The file of one of the caller's uploads, to play. 404 once it is deleted. */
   recordingFile: {
     method: 'GET',
     path: '/recordings/:recordingId/file',

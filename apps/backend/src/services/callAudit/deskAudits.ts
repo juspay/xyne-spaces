@@ -1,51 +1,57 @@
+import type { CallAuditRun } from '@prisma/client';
 import { WorkflowEventType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { workflowRuntime } from '@/workflowsV2/runtime';
 import { findPickedCalls, type Desk } from './deskCalls';
-import { findPickedRecordings, recordingRef } from './recordings';
+import { findPickedRecordings, recordingRef, type Uploader } from './recordings';
 import type { CallAuditRequest } from './types';
 
-/** What "Run audit" was pressed with: the desk's own calls, recordings uploaded for it, or both. */
-type Picks = Pick<CallAuditRequest, 'ruleBookId' | 'requestedBy'> & { callIds: string[]; recordingIds: string[] };
+/** `skipped`: what can't be audited any more. `runId`: null when no workflow took the rest. */
+export interface StartedAudit {
+  started: number;
+  skipped: number;
+  runId: string | null;
+}
 
 /**
- * "Run audit" on the Call Audit page: one event with everything picked. The workflow that is on for
- * the desk (triggers/call-audit-requested.trigger.ts) takes it in one run. Every run is kept as an
- * audit of the desk (call_audit_runs), whose results the page shows (auditResults.ts).
- *
- * `skipped`: what can't be audited any more. `runId`: null when no workflow took them.
+ * "Run audit" on the Call Audit page: one event with everything picked. The workflow that is on for a
+ * desk (triggers/call-audit-requested.trigger.ts) takes it in one run: of `deskIds`, the first desk that
+ * has one. Every run is kept as an audit (call_audit_runs), whose results the page shows (auditResults.ts).
  */
-export async function startDeskAudit(
-  desk: Desk,
-  { callIds, recordingIds, ruleBookId, requestedBy }: Picks,
-): Promise<{ started: number; skipped: number; runId: string | null }> {
-  const pickedCalls = [...new Set(callIds)];
-  const pickedRecordings = [...new Set(recordingIds)];
-  const [foundCalls, foundRecordings] = await Promise.all([findPickedCalls(desk, pickedCalls), findPickedRecordings(desk, pickedRecordings)]);
-  const callsLeft = new Set(foundCalls.map(({ id }) => id));
-  const recordingsLeft = new Set(foundRecordings);
-  // As they were picked, the desk's calls first.
-  const calls = [...pickedCalls.filter((id) => callsLeft.has(id)), ...pickedRecordings.filter((id) => recordingsLeft.has(id)).map(recordingRef)];
-  const skipped = pickedCalls.length + pickedRecordings.length - calls.length;
-  if (calls.length === 0) return { started: 0, skipped, runId: null };
+async function startRun(
+  audit: Pick<CallAuditRun, 'workspaceId' | 'deskId' | 'ruleBookId' | 'requestedBy'>,
+  callIds: string[],
+  deskIds: string[],
+): Promise<string | null> {
+  if (callIds.length === 0) return null;
+  const { workspaceId, ruleBookId, requestedBy } = audit;
+  for (const deskId of deskIds) {
+    const payload: CallAuditRequest = { deskId, ruleBookId, callIds, requestedBy };
+    const runIds = await workflowRuntime.dispatchEvent({ type: WorkflowEventType.CALL_AUDIT_REQUESTED, payload, metadata: { workspaceId } });
+    if (runIds.length === 0) continue;
+    // More than one workflow can be on for the desk: each takes the calls in a run of its own.
+    await db.callAuditRun.createMany({ data: runIds.map((id) => ({ ...audit, id, callCount: callIds.length })) });
+    return runIds[0];
+  }
+  return null;
+}
 
-  const payload: CallAuditRequest = { deskId: desk.channelId, ruleBookId, callIds: calls, requestedBy };
-  const runIds = await workflowRuntime.dispatchEvent({
-    type: WorkflowEventType.CALL_AUDIT_REQUESTED,
-    payload,
-    metadata: { workspaceId: desk.workspaceId },
-  });
-  if (runIds.length === 0) return { started: calls.length, skipped, runId: null };
-  // More than one workflow can be on for the desk: each takes the calls in a run of its own.
-  await db.callAuditRun.createMany({
-    data: runIds.map((id) => ({
-      id,
-      workspaceId: desk.workspaceId,
-      deskId: desk.channelId,
-      ruleBookId,
-      callCount: calls.length,
-      requestedBy,
-    })),
-  });
-  return { started: calls.length, skipped, runId: runIds[0] };
+/** Audits calls of the desk, in the order they were picked. */
+export async function startDeskAudit(desk: Desk, callIds: string[], ruleBookId: string, requestedBy: string): Promise<StartedAudit> {
+  const { workspaceId, channelId: deskId } = desk;
+  const picked = [...new Set(callIds)];
+  const left = new Set((await findPickedCalls(desk, picked)).map(({ id }) => id));
+  const calls = picked.filter((id) => left.has(id));
+  const runId = await startRun({ workspaceId, deskId, ruleBookId, requestedBy }, calls, [deskId]);
+  return { started: calls.length, skipped: picked.length - calls.length, runId };
+}
+
+/** Audits a person's uploads. They have no desk, so the workflow of one of the desks that person manages, `deskIds`, takes them. */
+export async function startRecordingsAudit(uploader: Uploader, recordingIds: string[], ruleBookId: string, deskIds: string[]): Promise<StartedAudit> {
+  const { workspaceId, userId: requestedBy } = uploader;
+  const picked = [...new Set(recordingIds)];
+  const left = new Set(await findPickedRecordings(uploader, picked));
+  const recordings = picked.filter((id) => left.has(id)).map(recordingRef);
+  const runId = await startRun({ workspaceId, deskId: null, ruleBookId, requestedBy }, recordings, deskIds);
+  return { started: recordings.length, skipped: picked.length - recordings.length, runId };
 }

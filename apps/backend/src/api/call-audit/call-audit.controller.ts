@@ -8,18 +8,19 @@ import { db } from '@/database/client';
 import { ContractError, controller, file, type AccessCheck } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
 import { callRecordingUpload } from '@/middleware/upload';
-import { findAudit, findAuditCall, findDeskAudits } from '@/services/callAudit/auditResults';
-import { startDeskAudit } from '@/services/callAudit/deskAudits';
+import { findAudit, findAuditCall, findAudits } from '@/services/callAudit/auditResults';
+import { startDeskAudit, startRecordingsAudit, type StartedAudit } from '@/services/callAudit/deskAudits';
 import { findDeskAgentIds, findDeskCalls, type Desk } from '@/services/callAudit/deskCalls';
 import {
   UPLOAD_LIMITS,
   addRecording,
   deleteRecording,
   discardStoredRecording,
-  findDeskRecordings,
+  findRecordings,
   openRecording,
   recordingType,
   uploadedName,
+  type Uploader,
 } from '@/services/callAudit/recordings';
 import { createRuleBookTx, saveRuleBookTx, withRules, type RuleBookInput, type RuleBookWithRules } from '@/services/callAudit/ruleBooks';
 import { sortRules } from '@/services/callAudit/sortRules';
@@ -58,39 +59,51 @@ export const listAuditAgents = controller(api.callAudit.deskAgents, { checks: { 
 }));
 
 export const listAuditCalls = controller(api.callAudit.deskCalls, { checks: { desk: callDesk } }, async ({ access, query }) => {
-  const { agentIds, last, unit } = query;
-  return findDeskCalls(access.desk, [...new Set(agentIds.split(','))], { last, unit });
+  const { agentIds, ...range } = query;
+  return findDeskCalls(access.desk, [...new Set(agentIds.split(','))], range);
 });
 
 const ruleBookNotFound = () => new ContractError(404, { error: 'Rule book not found' });
 
+async function checkRuleBookExists(id: string, workspaceId: string): Promise<void> {
+  const books = await db.callAuditRuleBook.count({ where: { id, workspaceId, archivedAt: null } });
+  if (books === 0) throw ruleBookNotFound();
+}
+
+/** The audit, or why none was started: nothing that was picked is left, or no workflow is on for the desk. */
+function startedAudit({ started, skipped, runId }: StartedAudit, picked: 'calls' | 'recordings', desk: string) {
+  if (started === 0) throw new ContractError(409, { error: `These ${picked} can no longer be audited` });
+  if (!runId) throw new ContractError(409, { error: `No workflow audits ${desk}. Turn on one that starts with "When an audit is run"` });
+  return { started, skipped, runId };
+}
+
 export const runDeskAudit = controller(api.callAudit.deskAudit, { checks: { desk: callDesk } }, async ({ access, user, body }, reply) => {
   const { userId, workspaceId } = signedIn(user);
-  const { ruleBookId, callIds, recordingIds } = body;
-  const books = await db.callAuditRuleBook.count({ where: { id: ruleBookId, workspaceId, archivedAt: null } });
-  if (books === 0) throw ruleBookNotFound();
-
-  const { started, skipped, runId } = await startDeskAudit(access.desk, { callIds, recordingIds, ruleBookId, requestedBy: userId });
-  if (started === 0) {
-    throw new ContractError(409, { error: `These ${callIds.length > 0 ? 'calls' : 'recordings'} can no longer be audited` });
-  }
-  if (!runId) {
-    throw new ContractError(409, { error: 'No workflow audits this desk. Turn on one that starts with "When an audit is run"' });
-  }
-  logger.info('[CallAudit] Audit started', { deskId: access.desk.channelId, ruleBookId, runId, started, skipped, userId });
+  const { ruleBookId, callIds } = body;
+  await checkRuleBookExists(ruleBookId, workspaceId);
+  const audit = startedAudit(await startDeskAudit(access.desk, callIds, ruleBookId, userId), 'calls', 'this desk');
+  logger.info('[CallAudit] Audit started', { deskId: access.desk.channelId, ruleBookId, ...audit, userId });
   reply.status(202);
-  return { started, skipped, runId };
+  return audit;
 });
 
-// ─── Call audit: recordings uploaded for a desk, for whoever manages it ─────────────────────
-// (/call-audit/desks/:channelId/recordings to list and add, /call-audit/recordings/:recordingId for one)
+// ─── Call audit: uploaded recordings (/call-audit/recordings), each for whoever uploaded it ─
+
+/** The caller, when they may upload recordings and have them audited: they manage a call desk. */
+async function callDeskManager(user: AuthenticatedUser | undefined): Promise<Uploader & { deskIds: string[] }> {
+  const desks = await managedCallDesks(user);
+  if (desks.length === 0) throw new ContractError(403, { error: 'Only the managers of a call desk can audit recordings' });
+  return { ...signedIn(user), deskIds: desks.map(({ id }) => id) };
+}
+
+const uploader: AccessCheck<Uploader & { deskIds: string[] }> = ({ user }) => callDeskManager(user);
 
 /**
  * The upload step of `recordingUpload`. A typed route reads its upload before its access checks, so
- * who may upload is decided here first: nothing is read or stored for anyone but the desk's managers.
+ * who may upload is decided here first: nothing is read or stored for anyone who manages no call desk.
  */
-const uploadToManagedDesk: RequestHandler = (req, res, next) => {
-  managedCallDesk(String(req.params['channelId']), req.user)
+const uploadByManager: RequestHandler = (req, res, next) => {
+  callDeskManager(req.user)
     .then(() => callRecordingUpload(req, res, next))
     .catch((error: unknown) => {
       if (error instanceof ContractError) res.status(error.status).json(error.body);
@@ -98,37 +111,35 @@ const uploadToManagedDesk: RequestHandler = (req, res, next) => {
     });
 };
 
-/** The uploaded recording in the path, when the caller manages its desk. */
-const managedRecording: AccessCheck<CallAuditRecording> = async ({ user, params }) => {
+/** The recording in the path, when the caller uploaded it. */
+const ownRecording: AccessCheck<CallAuditRecording> = async ({ user, params }) => {
   const { userId, workspaceId } = signedIn(user);
-  const recording = await db.callAuditRecording.findFirst({ where: { id: (params as { recordingId: string }).recordingId, workspaceId } });
+  const { recordingId } = params as { recordingId: string };
+  const recording = await db.callAuditRecording.findFirst({ where: { id: recordingId, workspaceId, uploadedBy: userId } });
   if (!recording) throw new ContractError(404, { error: 'Recording not found' });
-  await authorizeAppDeskManager(recording.deskId, userId, workspaceId);
   return recording;
 };
 
-export const listAuditRecordings = controller(api.callAudit.deskRecordings, { checks: { desk: callDesk } }, async ({ access, query }) => ({
-  ...(await findDeskRecordings(access.desk, query.cursor)),
+export const listAuditRecordings = controller(api.callAudit.recordings, { checks: { uploader } }, async ({ access, query }) => ({
+  ...(await findRecordings(access.uploader, query.cursor)),
   accepts: UPLOAD_LIMITS,
 }));
 
 export const uploadAuditRecording = controller(
   api.callAudit.recordingUpload,
-  { checks: { desk: callDesk }, upload: uploadToManagedDesk },
-  async ({ access, user, files }, reply) => {
-    const { userId } = signedIn(user);
+  { checks: { uploader }, upload: uploadByManager },
+  async ({ access, files }, reply) => {
     // A file that is no recording was passed over by the upload step.
     const stored = files?.[0];
     if (!stored) throw new ContractError(400, { error: `Upload a recording: a ${UPLOAD_LIMITS.extensions.join(', ')} file` });
     try {
       if (stored.size === 0) throw new ContractError(400, { error: 'This file is empty' });
-      const recording = await addRecording(access.desk, {
+      const recording = await addRecording(access.uploader, {
         fileName: uploadedName(stored.originalname),
         storageKey: stored.path,
         sizeBytes: stored.size,
-        uploadedBy: userId,
       });
-      logger.info('[CallAudit] Recording uploaded', { deskId: access.desk.channelId, recordingId: recording.id, bytes: stored.size, userId });
+      logger.info('[CallAudit] Recording uploaded', { recordingId: recording.id, bytes: stored.size, userId: access.uploader.userId });
       reply.status(201);
       return { recording };
     } catch (error) {
@@ -138,15 +149,25 @@ export const uploadAuditRecording = controller(
   },
 );
 
-export const deleteAuditRecording = controller(api.callAudit.recordingDelete, { checks: { recording: managedRecording } }, async ({ access, user }) => {
+export const runRecordingsAudit = controller(api.callAudit.recordingsAudit, { checks: { uploader } }, async ({ access, body }, reply) => {
+  const { userId, workspaceId, deskIds } = access.uploader;
+  const { ruleBookId, recordingIds } = body;
+  await checkRuleBookExists(ruleBookId, workspaceId);
+  const audit = startedAudit(await startRecordingsAudit(access.uploader, recordingIds, ruleBookId, deskIds), 'recordings', 'any of your desks');
+  logger.info('[CallAudit] Audit of uploads started', { ruleBookId, ...audit, userId });
+  reply.status(202);
+  return audit;
+});
+
+export const deleteAuditRecording = controller(api.callAudit.recordingDelete, { checks: { recording: ownRecording } }, async ({ access, user }) => {
   const { recording } = access;
   if (recording.deletedAt) throw new ContractError(404, { error: 'Recording not found' });
   await deleteRecording(recording);
-  logger.info('[CallAudit] Recording deleted', { deskId: recording.deskId, recordingId: recording.id, userId: signedIn(user).userId });
+  logger.info('[CallAudit] Recording deleted', { recordingId: recording.id, userId: signedIn(user).userId });
   return { success: true };
 });
 
-export const getAuditRecordingFile = controller(api.callAudit.recordingFile, { checks: { recording: managedRecording } }, async ({ access }, reply) => {
+export const getAuditRecordingFile = controller(api.callAudit.recordingFile, { checks: { recording: ownRecording } }, async ({ access }, reply) => {
   const { recording } = access;
   const opened = await openRecording(recording);
   if (!opened) throw new ContractError(404, { error: 'This recording was deleted' });
@@ -157,24 +178,30 @@ export const getAuditRecordingFile = controller(api.callAudit.recordingFile, { c
   return file(opened.stream as Readable);
 });
 
-// ─── Call audit: results (/call-audit/audits), for whoever manages the audit's desk ─────────
+// ─── Call audit: results, for whoever manages the audit's desk, or ran it on their own uploads ─
 
-/** The audit in the path, when the caller manages its desk. */
-const managedAudit: AccessCheck<CallAuditRun> = async ({ user, params }) => {
+/** The audit in the path, when the caller may see it. */
+const visibleAudit: AccessCheck<CallAuditRun> = async ({ user, params }) => {
   const { userId, workspaceId } = signedIn(user);
   const audit = await db.callAuditRun.findFirst({ where: { id: (params as { runId: string }).runId, workspaceId } });
   if (!audit) throw new ContractError(404, { error: 'Audit not found' });
-  await authorizeAppDeskManager(audit.deskId, userId, workspaceId);
+  if (audit.deskId) await authorizeAppDeskManager(audit.deskId, userId, workspaceId);
+  else if (audit.requestedBy !== userId) throw new ContractError(403, { error: 'Only the person who uploaded these recordings can see this audit' });
   return audit;
 };
 
-export const listDeskAudits = controller(api.callAudit.deskAudits, { checks: { desk: callDesk } }, async ({ access, query }) =>
-  findDeskAudits(access.desk, query.cursor),
+export const listDeskAudits = controller(api.callAudit.deskAudits, { checks: { desk: callDesk } }, async ({ access: { desk }, query }) =>
+  findAudits({ workspaceId: desk.workspaceId, deskId: desk.channelId }, query.cursor),
 );
 
-export const getAudit = controller(api.callAudit.audit, { checks: { audit: managedAudit } }, async ({ access }) => findAudit(access.audit));
+export const listRecordingsAudits = controller(api.callAudit.recordingsAudits, { checks: { uploader } }, async ({ access, query }) => {
+  const { workspaceId, userId } = access.uploader;
+  return findAudits({ workspaceId, deskId: null, requestedBy: userId }, query.cursor);
+});
 
-export const getAuditCall = controller(api.callAudit.auditCall, { checks: { audit: managedAudit } }, async ({ access, params }) => {
+export const getAudit = controller(api.callAudit.audit, { checks: { audit: visibleAudit } }, async ({ access }) => findAudit(access.audit));
+
+export const getAuditCall = controller(api.callAudit.auditCall, { checks: { audit: visibleAudit } }, async ({ access, params }) => {
   const call = await findAuditCall(access.audit, params.callAuditId);
   if (!call) throw new ContractError(404, { error: 'Call not found' });
   return { call };

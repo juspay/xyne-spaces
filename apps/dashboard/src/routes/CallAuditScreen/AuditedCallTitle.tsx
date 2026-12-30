@@ -1,21 +1,18 @@
 import type { ReactElement } from 'react';
 import { UNMATCHED_AGENT } from '@xyne/shared';
 import { FileMusicNote } from '@xyne/icons';
-import { useUsersById } from '@/hooks/useUsers';
 import type { AuditedCall } from '@/services/clients/callAuditApi';
 import { formatDate, formatTimeAmPm } from '@/utils/dateUtils';
-import { getUserDisplayName } from '@/utils/userDisplayName';
 import { AgentAvatar } from './AgentPicker';
 import { useAgentName } from './useAgentName';
 
-/** Whose call it was, with whom and when. For an uploaded recording: its file, and who uploaded it. */
+/** Whose call it was, with whom and when. For an uploaded recording: its file, and when it was uploaded. */
 export const AuditedCallTitle = ({
   call: { call, recording },
 }: {
   call: Pick<AuditedCall, 'call' | 'recording'>;
 }): ReactElement => {
   const agentName = useAgentName();
-  const usersById = useUsersById();
 
   if (recording) {
     const uploadedAt = new Date(recording.createdAt);
@@ -25,8 +22,7 @@ export const AuditedCallTitle = ({
         <span className='flex min-w-0 flex-col text-sm'>
           <span className='truncate font-medium text-foreground'>{recording.fileName}</span>
           <span className='truncate text-muted-foreground'>
-            Uploaded by {getUserDisplayName(usersById.get(recording.uploadedBy))},{' '}
-            {formatDate(uploadedAt)}, {formatTimeAmPm(uploadedAt)}
+            Uploaded {formatDate(uploadedAt)}, {formatTimeAmPm(uploadedAt)}
           </span>
         </span>
       </span>

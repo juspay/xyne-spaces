@@ -14,10 +14,15 @@ import { RuleBookForm, type RuleBookFormProps } from './RuleBookForm';
 
 interface RuleBookEditorProps extends Omit<RuleBookFormProps, 'book' | 'onReload'> {
   ruleBookId: string | null;
+  fallbackFocusId: string;
 }
 
 /** The form, once the book is here. */
-const RuleBookEditor = ({ ruleBookId, ...formProps }: RuleBookEditorProps): ReactElement => {
+const RuleBookEditor = ({
+  ruleBookId,
+  fallbackFocusId,
+  ...formProps
+}: RuleBookEditorProps): ReactElement => {
   const {
     data: book,
     error,
@@ -35,9 +40,11 @@ const RuleBookEditor = ({ ruleBookId, ...formProps }: RuleBookEditorProps): Reac
   useEffect(() => {
     const opener = document.activeElement;
     return (): void => {
-      if (opener instanceof HTMLElement) opener.focus();
+      const isGone = !opener?.isConnected || opener === document.body;
+      const next = isGone ? document.getElementById(fallbackFocusId) : opener;
+      if (next instanceof HTMLElement) next.focus();
     };
-  }, []);
+  }, [fallbackFocusId]);
 
   const handleReload = async (): Promise<void> => {
     const { isError } = await refetch();
@@ -99,6 +106,8 @@ interface RuleBookDialogProps {
   open: boolean;
   /** The book to edit, or null for a new one. */
   ruleBookId: string | null;
+  /** Gets the focus on closing when what opened the dialog is gone: an item of a list, or a deleted book's "Edit". */
+  fallbackFocusId: string;
   onClose: () => void;
   /** Saved under this id, or deleted (null). */
   onDone: (ruleBookId: string | null) => Promise<void>;
@@ -108,6 +117,7 @@ interface RuleBookDialogProps {
 export const RuleBookDialog = ({
   open,
   ruleBookId,
+  fallbackFocusId,
   onClose,
   onDone,
 }: RuleBookDialogProps): ReactElement => {
@@ -174,6 +184,7 @@ export const RuleBookDialog = ({
           </div>
           <RuleBookEditor
             ruleBookId={ruleBookId}
+            fallbackFocusId={fallbackFocusId}
             onChangedChange={setChanged}
             onCancel={handleClose}
             onDone={onDone}

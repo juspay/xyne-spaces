@@ -5907,7 +5907,7 @@ model CallAuditRule {
 model CallAuditRun {
   id          String   @id // workflow_executions.id
   workspaceId String // denormalized tenant key (stamped on insert)
-  deskId      String // channels.id: whoever manages this desk sees the results
+  deskId      String? // channels.id: whoever manages this desk sees the results; null for uploaded recordings, whose results only requestedBy sees
   ruleBookId  String // call_audit_rule_books.id, as picked on the page
   callCount   Int // calls given to the run
   requestedBy String // users.id
@@ -5918,14 +5918,13 @@ model CallAuditRun {
   @@schema("non_zero")
 }
 
-/// A recording uploaded on the Call Audit page, to be audited like the desk's own calls. Whoever manages
-/// its desk may audit, play and delete it. Its bytes are in the object store under `storageKey`. Deleting
+/// A recording uploaded on the Call Audit page, to be audited like a desk's calls. Only the person who
+/// uploaded it may audit, play and delete it. Its bytes are in the object store under `storageKey`. Deleting
 /// removes them and keeps the row, so the results of its audits still say which file they are about.
 /// Server-only (non_zero).
 model CallAuditRecording {
   id          String    @id @default(cuid())
   workspaceId String // denormalized tenant key (stamped on insert)
-  deskId      String // channels.id
   fileName    String // as it was uploaded
   storageKey  String // the file in the object store
   sizeBytes   Int
@@ -5933,7 +5932,7 @@ model CallAuditRecording {
   deletedAt   DateTime? // when its file was removed
   createdAt   DateTime  @default(now())
 
-  @@index([workspaceId, deskId, createdAt])
+  @@index([workspaceId, uploadedBy, createdAt])
   @@map("call_audit_recordings")
   @@schema("non_zero")
 }

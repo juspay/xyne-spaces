@@ -1,8 +1,11 @@
 import type { Audit, AuditedCallSummary, AuditMoment } from '@/services/clients/callAuditApi';
 import { pluralize } from './callAudit.utils';
 
-export const resultsPath = (deskId?: string): string =>
-  deskId ? `/call-audit/results?desk=${encodeURIComponent(deskId)}` : '/call-audit/results';
+/** The list of audits: a desk's, or for null, those of the user's uploads. */
+export const resultsPath = (deskId?: string | null): string => {
+  if (deskId === null) return '/call-audit/results?source=uploads';
+  return deskId ? `/call-audit/results?desk=${encodeURIComponent(deskId)}` : '/call-audit/results';
+};
 
 export const auditResultPath = (auditId: string): string =>
   `/call-audit/results/${encodeURIComponent(auditId)}`;

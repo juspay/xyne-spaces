@@ -22,9 +22,11 @@ export const MAX_RECORDING_BYTES = 40 * 1024 * 1024;
 
 /** What "Run audit" sends to the workflows (the event `CALL_AUDIT_REQUESTED`). */
 export type CallAuditRequest = {
+
+  /** The desk of the calls. Uploaded recordings have none: here, one that their uploader manages. */
   deskId: string;
   ruleBookId: string;
-  /** What was picked: a desk call by its id, a recording uploaded for the desk as `recording:<id>` (recordings.ts). */
+  /** What was picked: a desk call by its id, an uploaded recording as `recording:<id>` (recordings.ts). */
   callIds: string[];
   requestedBy: string;
 };

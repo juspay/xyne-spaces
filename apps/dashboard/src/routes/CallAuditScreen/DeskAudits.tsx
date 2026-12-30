@@ -8,6 +8,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/Select';
@@ -17,7 +18,7 @@ import { usePlatform } from '@/hooks/usePlatform';
 import { useUsersById } from '@/hooks/useUsers';
 import {
   CALL_AUDIT_QUERY_KEYS,
-  listDeskAudits,
+  listAudits,
   type Audit,
   type AuditDesk,
 } from '@/services/clients/callAuditApi';
@@ -62,23 +63,27 @@ const AuditRow = ({ audit, runBy }: { audit: Audit; runBy: string }): ReactEleme
   );
 };
 
-/** The audits that were run on a desk, newest first. */
+/** The choice beside the desks: the audits of the user's own uploads. In the URL it is `source`, as in the form. */
+const UPLOADS = 'uploads';
+
+/** The audits that were run on a desk, or on the user's uploads, newest first. */
 export default function DeskAudits(): ReactElement {
   const desks = useOutletContext<AuditDesk[]>();
   const [params, setParams] = useSearchParams();
   const { isMobile } = usePlatform();
   const usersById = useUsersById();
 
+  const ofUploads = params.get('source') === UPLOADS;
   const desk = desks.find(({ id }) => id === params.get('desk')) ?? desks[0];
-  const deskId = desk?.id ?? '';
-  const queryKey = CALL_AUDIT_QUERY_KEYS.deskAudits(deskId);
+  const deskId = ofUploads ? null : (desk?.id ?? '');
+  const queryKey = CALL_AUDIT_QUERY_KEYS.audits(deskId);
   const isShown = usePollWhenShown(queryKey);
   const { data, isLoadingError, isRefetchError, refetch, ...pages } = useInfiniteQuery({
     queryKey,
-    queryFn: ({ pageParam }) => listDeskAudits(deskId, pageParam),
+    queryFn: ({ pageParam }) => listAudits(deskId, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: page => page.nextCursor,
-    enabled: !!deskId,
+    enabled: deskId !== '',
     staleTime: 0,
     refetchInterval: ({ state }) => {
       const isRunning = state.data?.pages.some(({ audits }) =>
@@ -90,13 +95,18 @@ export default function DeskAudits(): ReactElement {
 
   const audits = data?.pages.flatMap(page => page.audits) ?? [];
 
-  const pickDesk = (id: string): void =>
+  const pick = (id: string): void =>
     setParams(
       previous => {
         const next = new URLSearchParams(previous);
+        if (id === UPLOADS) {
+          next.set('source', UPLOADS);
+          return next;
+        }
+        next.delete('source');
         next.set('desk', id);
         // The form's agents are those of the desk it had.
-        next.delete('agents');
+        if (id !== desk?.id) next.delete('agents');
         return next;
       },
       { replace: true },
@@ -142,10 +152,17 @@ export default function DeskAudits(): ReactElement {
         <div className='flex flex-col items-center gap-4 rounded-lg border border-dashed border-border px-4 py-12 text-center'>
           <div className='flex flex-col gap-1 text-sm text-muted-foreground'>
             <p className='font-medium text-foreground'>No audits yet</p>
-            <p>Audits that are run on {desk?.name} show here with their results.</p>
+            <p>
+              Audits {ofUploads ? 'of recordings you upload' : `that are run on ${desk?.name}`} show
+              here with their results.
+            </p>
           </div>
           <Link
-            to={`/call-audit?desk=${encodeURIComponent(deskId)}`}
+            to={
+              deskId === null
+                ? `/call-audit?source=${UPLOADS}`
+                : `/call-audit?desk=${encodeURIComponent(deskId)}`
+            }
             className={buttonVariants({ variant: 'outline', size: 'sm' })}
             data-track-category={CALL_AUDIT_TRACK}
             data-track-name='Start_First_Audit'
@@ -180,27 +197,27 @@ export default function DeskAudits(): ReactElement {
         )}
       >
         <CallAuditHeader active='results' />
-        {desks.length > 1 && (
-          <Field label='Desk' htmlFor='call-audit-results-desk' className='gap-1.5'>
-            <Select value={deskId} onValueChange={pickDesk}>
-              <SelectTrigger
-                id='call-audit-results-desk'
-                className='w-full md:w-[calc(50%-0.5rem)] [&>span]:truncate'
-                data-track-category={CALL_AUDIT_TRACK}
-                data-track-name='Open_Result_Desks'
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {desks.map(({ id, name }) => (
-                  <SelectItem key={id} value={id}>
-                    {name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        )}
+        <Field label='Audits of' htmlFor='call-audit-results-desk' className='gap-1.5'>
+          <Select value={deskId ?? UPLOADS} onValueChange={pick}>
+            <SelectTrigger
+              id='call-audit-results-desk'
+              className='w-full md:w-[calc(50%-0.5rem)] [&>span]:truncate'
+              data-track-category={CALL_AUDIT_TRACK}
+              data-track-name='Open_Result_Desks'
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {desks.map(({ id, name }) => (
+                <SelectItem key={id} value={id}>
+                  {name}
+                </SelectItem>
+              ))}
+              <SelectSeparator />
+              <SelectItem value={UPLOADS}>Uploaded recordings</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
         {isRefetchError && audits.length > 0 && (
           <LoadError what='latest results' onRetry={() => void refetch()} />
         )}
