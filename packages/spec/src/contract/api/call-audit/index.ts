@@ -1,4 +1,4 @@
-import { route } from '../../../core/api-route.js';
+import { type Named, route } from '../../../core/api-route.js';
 import { derive } from '../../../core/extractors.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { CALL_AUDIT_LIMITS, CALL_AUDIT_RUN_LIMITS } from '../../types.js';
@@ -11,13 +11,6 @@ import { z } from 'zod';
 // - A call desk's recorded calls, the recordings uploaded for it, running an audit on either, and the
 //   desk's audits with their results, for the desk's creator, owner and admins. A rule's text and the
 //   quotes of a call are sealed.
-
-/**
- * A schema under a name of its own (`interface CallSchema extends Named<typeof call> {}`). The type of
- * the whole API then refers to it by that name wherever it is nested, instead of spelling it out each
- * time: the compiler refuses a type whose text passes a million characters (TS7056).
- */
-type Named<T> = T;
 
 const dateish = z.union([z.date(), z.string()]);
 const ruleBookId = z.object({ ruleBookId: z.string().min(1) });

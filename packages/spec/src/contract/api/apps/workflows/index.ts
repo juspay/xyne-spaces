@@ -1,4 +1,4 @@
-import { route } from '../../../../core/api-route.js';
+import { type Named, route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { unreadableJson, unreadableString } from '../../../../core/unreadable-string.js';
 
@@ -95,7 +95,7 @@ export const turnScreen = z.object({
 });
 
 /** One turn of a conversation: what is asked now, how to answer, and what happened since the last answer. */
-export const turn = z.object({
+const turnShape = z.object({
   conversationId: z.string(),
   /** The step waiting for this reply. Answer with it; null when nothing is asked. */
   turnId: z.string().nullable(),
@@ -112,6 +112,8 @@ export const turn = z.object({
   /** When still working: how soon asking again is worthwhile. */
   retryAfterMs: z.number().optional(),
 });
+export interface TurnSchema extends Named<typeof turnShape> {}
+export const turn: TurnSchema = turnShape;
 
 /**
  * A conversation's server-sent events (`stream: true`, or `?stream` on the read): one frame per
