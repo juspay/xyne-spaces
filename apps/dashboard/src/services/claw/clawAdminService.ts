@@ -11,8 +11,6 @@ import {
   openClawTexts,
 } from './clawRequest';
 import {
-  clawAdminPasskeyHeaders,
-  clawAdminRequest,
   clawConnectorAddressPasskeyHeaders,
   clawTextActivateSignature,
   credentialPlace,
@@ -20,7 +18,6 @@ import {
   type ClawHandle,
   type ConnectorRef,
 } from './clawDevice';
-import { handleTarget } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { connectorApprovalTarget } from '../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
 import type {
   AdminAccessFlags,
@@ -87,58 +84,35 @@ export async function getClawAgentBySlug(
 }
 
 export async function approveAgentRequest(userId: string, asked: AgentRequestItem): Promise<void> {
-  const what =
-    asked.targetType === 'skill' ? `skill ${asked.skillSlug}` : `agent ${asked.agentSlug}`;
-  const target =
-    asked.targetType === 'skill'
-      ? `skill ${asked.skillId} ${asked.skillSlug}`
-      : `agent ${asked.agentId} ${asked.agentSlug}`;
-  await clawAdminRequest(
+  await clawApiRequest<unknown>(`/agents/requests/${encodeURIComponent(asked.id)}/approve`, {
     userId,
-    {
-      role: 'agent-admin',
-      action: 'request-approve',
-      target: `${asked.requestType} ${target}`,
-      words:
-        asked.requestType === 'push_to_global'
-          ? `make the ${what} available to everyone`
-          : `approve the request for the ${what}`,
-    },
-    `/agents/requests/${encodeURIComponent(asked.id)}/approve`,
-    { method: 'POST' },
-  );
+    method: 'POST',
+    shown: asked,
+  });
 }
 
 /**
  * Approve or reject a skill_update proposal (applied by claw-auth, not just marked). A sealed one
  * (`proposedTextKey`, `t_…@n`) is signed by this device: the data plane activates or rejects that version.
- * Approving one for a skill everyone uses also asks for the admin's passkey.
  */
 export async function resolveSkillUpdateRequest(
   userId: string,
   asked: AgentRequestItem,
   decision: 'approve' | 'reject',
 ): Promise<void> {
-  const { proposedTextKey, skillId, skillSlug } = asked;
-  const init = async (): Promise<RequestInit> => {
+  const { proposedTextKey } = asked;
+  const body = async (): Promise<string> => {
     const deviceSignature = proposedTextKey
       ? await clawTextActivateSignature(
           proposedTextKey,
           decision === 'approve' ? 'activate' : 'reject',
         )
       : undefined;
-    return { method: 'POST', body: JSON.stringify(deviceSignature ? { deviceSignature } : {}) };
+    return JSON.stringify(deviceSignature ? { deviceSignature } : {});
   };
-  await clawAdminRequest(
-    userId,
-    {
-      role: 'agent-admin',
-      action: 'skill-update-approve',
-      target: `${skillId} ${skillSlug} ${proposedTextKey}`,
-      words: `update the skill ${skillSlug} for everyone`,
-    },
+  await clawApiRequest<unknown>(
     `/skills/skill-update-requests/${encodeURIComponent(asked.id)}/${decision}`,
-    init,
+    { userId, method: 'POST', body, shown: asked },
   );
 }
 
@@ -286,10 +260,9 @@ export async function listAdminMcpServers(userId: string): Promise<AdminMcpServe
  * Asks for the admin's passkey (from the click).
  */
 export async function revokeMcpServerCredentials(userId: string, type: string): Promise<void> {
-  const headers = await clawAdminPasskeyHeaders('mcp-connector-revoke', type);
   await clawApiRequest<unknown>(
     `/admin/mcp-servers/${encodeURIComponent(type)}/revoke-credentials`,
-    { userId, method: 'POST', headers },
+    { userId, method: 'POST' },
   );
 }
 
@@ -315,59 +288,38 @@ export async function setMcpGlobalCredentials(
   const path = `/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
   const place = credentialPlace.orgConnector(server);
   const box = await connectorCredentialsBody(`${path}/intake`, userId, place, credentials);
-  await clawAdminRequest(
-    userId,
-    {
-      role: 'org-admin',
-      action: 'org-connection-save',
-      target: server.type,
-      words: `save the organization’s shared ${server.type} connection`,
-    },
-    path,
-    { method: 'PUT', body: JSON.stringify(box) },
-  );
+  await clawApiRequest<unknown>(path, { userId, method: 'PUT', body: JSON.stringify(box) });
 }
 
 export async function deleteMcpGlobalCredentials(userId: string, type: string): Promise<void> {
-  await clawAdminRequest(
-    userId,
-    {
-      role: 'org-admin',
-      action: 'org-connection-remove',
-      target: type,
-      words: `delete the organization’s shared ${type} connection`,
-    },
+  await clawApiRequest<unknown>(
     `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`,
-    { method: 'DELETE' },
+    { userId, method: 'DELETE' },
   );
 }
 
 export async function promoteAgent(userId: string, agent: ClawHandle): Promise<void> {
-  await clawAdminRequest(
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/promote`, {
     userId,
-    {
-      role: 'agent-admin',
-      action: 'agent-promote',
-      target: handleTarget(agent),
-      words: `make the agent ${agent.slug} available to everyone`,
-    },
-    `/agents/${encodeURIComponent(agent.slug)}/promote`,
-    { method: 'POST' },
-  );
+    method: 'POST',
+    shown: agent,
+  });
 }
 
 export async function demoteAgent(userId: string, agent: ClawHandle): Promise<void> {
-  await clawAdminRequest(
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/demote`, {
     userId,
-    {
-      role: 'agent-admin',
-      action: 'agent-demote',
-      target: handleTarget(agent),
-      words: `make the agent ${agent.slug} personal again`,
-    },
-    `/agents/${encodeURIComponent(agent.slug)}/demote`,
-    { method: 'POST' },
-  );
+    method: 'POST',
+    shown: agent,
+  });
+}
+
+export async function deleteAgent(userId: string, agent: ClawHandle): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}`, {
+    userId,
+    method: 'DELETE',
+    shown: agent,
+  });
 }
 
 /**

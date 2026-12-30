@@ -19,7 +19,6 @@ import {
   textActivateSignature,
   textDeleteSignature,
   clawOrg,
-  ADMIN_ACTION_FAILURES,
   forgetClawOrg,
   textSignature,
   type NewTextRow,
@@ -42,7 +41,6 @@ import {
   type ConnectionDelegation,
   type ConnectionFeature,
   type ConnectionOwner,
-  type AdminAction,
   type DeviceList,
   type ToolCall,
   withSealedTexts,
@@ -52,6 +50,10 @@ import { apiInstance, tabWorkspaceId } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
+import {
+  adminPrompts,
+  type AdminRequest,
+} from '../../../../../packages/xyne-claw-shared/browser/admin-approval';
 import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawErrorText } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
@@ -604,127 +606,53 @@ export async function setClawConnectionDelegation(
 /** An agent or skill as the page shows it: an approval names both its id and its handle. */
 export type ClawHandle = { readonly id: string; readonly slug: string };
 
-/** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
-export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
-
-/** An admin's prompt is open: a second click must not open another. */
-let passkeyAsked = false;
-
-/** One passkey prompt of an admin, saying what it approves (`words`) while it is open. */
-const askAdmin = async <T>(words: string, prompt: () => Promise<T>): Promise<T> => {
-  if (passkeyAsked) throw new Error('Finish the passkey prompt that is open first.');
-  passkeyAsked = true;
-  const done = passkeyNotice(words);
-  try {
-    return await prompt();
-  } catch (err) {
-    throw notApprovedByPasskey(err);
-  } finally {
-    passkeyAsked = false;
-    done();
-  }
-};
-
-/** Says what the open passkey prompt approves; returns how to take it away. */
-const passkeyNotice = (words: string): (() => void) => {
-  const notice = toast.loading('Confirm with your passkey', {
-    description: `To ${words}.`,
-    classNames: { description: 'max-h-60 overflow-y-auto' },
-  });
-  return () => void toast.dismiss(notice);
-};
-
-/** Why the passkey didn't approve an admin's change: a reason clawErrorText puts in words, or words. */
-const notApprovedByPasskey = (err: unknown): unknown => {
-  if (err instanceof ClawApiError) return err;
-  if (err instanceof TypeError || (err instanceof HttpError && err.status >= 500))
-    return new Error("Couldn't reach Claw. Try again.");
-  return err instanceof HttpError && ADMIN_ACTION_FAILURES[err.reason]
-    ? new ClawApiError(403, err.reason)
-    : new Error("Your passkey couldn't be used. Try again.");
-};
-
-/**
- * An admin's change. claw-auth checks it first and says when it needs the passkey; then the admin
- * approves exactly `change`, as this page knows it, and it is sent again. Call from a click.
- * `init` as a function is made for each send: a device signature in it is short-lived.
- */
-export async function clawAdminRequest<T = unknown>(
-  userId: string,
-  change: AdminAction,
-  path: string,
-  init: RequestInit | (() => Promise<RequestInit>),
-): Promise<T> {
-  const send = async (headers: Record<string, string> = {}): Promise<T> =>
-    clawApiRequest<T>(path, {
-      ...(typeof init === 'function' ? await init() : init),
-      userId,
-      headers,
+/** An admin's passkey prompts: what one approves is said while it is open. */
+const prompts = adminPrompts(
+  devices,
+  `${CLAW_API_BASE}/api/v1`,
+  () => passkeyUser(signedInPasskeyUser()),
+  words => {
+    const notice = toast.loading('Confirm with your passkey', {
+      description: `To ${words}.`,
+      classNames: { description: 'max-h-60 overflow-y-auto' },
     });
-  try {
-    return await send();
-  } catch (err) {
-    if (!(err instanceof ClawApiError && err.message === 'admin-passkey-required')) throw err;
-  }
-  const approval = await askAdmin(change.words, async () => {
-    const user = passkeyUser(signedInPasskeyUser());
-    // Asked for afresh: a workspace switch changes it.
-    forgetClawOrg();
-    return change.role === 'agent-admin'
-      ? devices.agentAdminPasskey(
-          user,
-          (await clawOrg(`${CLAW_API_BASE}/api/v1`)) ?? '',
-          change.action,
-          change.target,
-        )
-      : devices.adminPasskey(user, change.action, change.target);
-  });
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
-  return send({ 'x-claw-admin-passkey': approval });
-}
+    return () => void toast.dismiss(notice);
+  },
+);
 
-/** Put `target` (`name`: who, for the admin to read) on the org's list of admins, or take them off it, with the admin's passkey. */
-export async function changeClawOrgAdmin(
+/** clawErrorText puts the reason in words. */
+const asClawError = (err: unknown): never => {
+  throw err instanceof HttpError ? new ClawApiError(err.status, err.reason) : err;
+};
+
+/** The admin's passkey approval claw-auth asked for in `answer`, for clawRequest. */
+export const approveClawChange = (answer: unknown, request: AdminRequest): Promise<string> =>
+  prompts.approve(answer, request).catch(asClawError);
+
+/** Put `people` (`name`: who, for the admin to read) on the org's list of admins with one approval, or take one off it. */
+export async function changeClawOrgAdmins(
   orgId: string,
   change: 'add' | 'remove',
-  target: { id: string; name: string },
+  people: { id: string; name: string }[],
 ): Promise<void> {
+  const who = people.map(({ name }) => name).join(', ');
+  const several = people.length > 1;
   const words =
-    change === 'add'
-      ? `make ${target.name} an admin of the organization`
-      : `stop ${target.name} being an admin of the organization`;
-  await askAdmin(words, () =>
-    devices.changeOrgAdmin(passkeyUser(signedInPasskeyUser()), orgId, change, target.id),
-  );
-}
-
-/** Put several people on that list with one approval (`words`: who, for the admin to read). */
-export async function addClawOrgAdmins(
-  orgId: string,
-  targetUserIds: string[],
-  words: string,
-): Promise<void> {
-  await askAdmin(words, () =>
-    devices.addOrgAdmins(passkeyUser(signedInPasskeyUser()), orgId, targetUserIds),
-  );
+    change === 'remove'
+      ? `stop ${who} being an admin of the organization`
+      : `make ${several ? `${people.length} people admins` : `${who} an admin`} of the organization${several ? `: ${who}` : ''}`;
+  await prompts
+    .ask(words, async () => {
+      const user = passkeyUser(signedInPasskeyUser());
+      const ids = people.map(({ id }) => id);
+      if (several && change === 'add') await devices.addOrgAdmins(user, orgId, ids);
+      else for (const id of ids) await devices.changeOrgAdmin(user, orgId, change, id);
+    })
+    .catch(asClawError);
 }
 
 /**
- * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's
- * passkey (Touch ID) every time. Call from the click that asked for the action.
- */
-export async function clawAdminPasskeyHeaders(
-  action: ClawAdminAction,
-  target: string,
-  user: ClawPasskeyUser = signedInPasskeyUser(),
-): Promise<Record<string, string>> {
-  const proof = await devices.adminPasskey(passkeyUser(user), action, target);
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
-  return { 'x-claw-admin-passkey': proof };
-}
-
-/**
- * The same header for approving where a connector of `orgId` goes (`target`: connectorApprovalTarget):
+ * The `x-claw-admin-passkey` header for approving where a connector of `orgId` goes (`target`: connectorApprovalTarget):
  * the passkey approves it for that org.
  */
 export async function clawConnectorAddressPasskeyHeaders(

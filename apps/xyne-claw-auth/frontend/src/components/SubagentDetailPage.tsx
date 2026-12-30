@@ -175,7 +175,7 @@ export function SubagentDetailPage({ userId, isAgentAdmin, mode }: Props) {
     if (!row || row.source !== "custom") return;
     if (!confirm(`Disable subagent "${row.name}"?`)) return;
     try {
-      await deleteSubagent(row, userId);
+      await deleteSubagent(row);
       navigate("/v1");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

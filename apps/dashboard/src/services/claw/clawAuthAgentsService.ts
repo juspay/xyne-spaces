@@ -12,13 +12,7 @@ import type {
 import { sealedNote } from './clawAdminService';
 import { clawApiRequest, clawRequest } from './clawRequest';
 import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
-import { handleTarget } from '../../../../../packages/xyne-claw-shared/browser/device';
-import {
-  clawAdminRequest,
-  clawTextActivateSignature,
-  withSealedClawTexts,
-  type ClawHandle,
-} from './clawDevice';
+import { clawTextActivateSignature, withSealedClawTexts, type ClawHandle } from './clawDevice';
 export { ClawApiError } from './clawRequest';
 
 /**
@@ -54,19 +48,13 @@ export async function updateClawAgent(slug: string, payload: UpdateAgentPayload)
   });
 }
 
-/** Deletes an agent. An agent admin deleting another person's approves it with their passkey. */
+/** Deletes an agent (owner only). */
 export async function deleteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
-  await clawAdminRequest(
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}`, {
+    method: 'DELETE',
     userId,
-    {
-      role: 'agent-admin',
-      action: 'agent-delete',
-      target: handleTarget(agent),
-      words: `delete the agent ${agent.slug}`,
-    },
-    `/agents/${encodeURIComponent(agent.slug)}`,
-    { method: 'DELETE' },
-  );
+    shown: agent,
+  });
 }
 
 /**
@@ -110,27 +98,19 @@ export async function listClawAgentShares(slug: string, userId: string): Promise
   return clawApiRequest<AgentShare[]>(`/agents/${encodeURIComponent(slug)}/shares`, { userId });
 }
 
-/**
- * Adds (or updates) a contributor share. Owner-gated server-side. An agent admin sharing another
- * person's agent approves it with their passkey.
- */
+/** Adds (or updates) a contributor share. Owner-gated server-side. */
 export async function addClawAgentShare(
   agent: ClawHandle,
   requesterId: string,
-  person: { id: string; name: string },
+  targetUserId: string,
   role: AgentShareRole,
 ): Promise<AgentShare> {
-  return clawAdminRequest<AgentShare>(
-    requesterId,
-    {
-      role: 'agent-admin',
-      action: 'agent-share',
-      target: `${handleTarget(agent)} ${person.id} ${role}`,
-      words: `make ${person.name} ${role === 'EDITOR' ? 'an' : 'a'} ${role.toLowerCase()} of the agent ${agent.slug}`,
-    },
-    `/agents/${encodeURIComponent(agent.slug)}/shares`,
-    { method: 'POST', body: JSON.stringify({ userId: person.id, role }) },
-  );
+  return clawApiRequest<AgentShare>(`/agents/${encodeURIComponent(agent.slug)}/shares`, {
+    method: 'POST',
+    userId: requesterId,
+    shown: agent,
+    body: JSON.stringify({ userId: targetUserId, role }),
+  });
 }
 
 /** Removes a contributor share. Owner-gated server-side. */
@@ -145,26 +125,18 @@ export async function removeClawAgentShare(
   );
 }
 
-/**
- * Owner/admin only. The previous owner is kept on as an EDITOR. An agent admin moving another
- * person's agent approves it with their passkey.
- */
+/** Owner/admin only. The previous owner is kept on as an EDITOR. */
 export async function transferClawAgentOwnership(
   agent: ClawHandle,
   requesterId: string,
-  newOwner: { userId: string; name: string },
+  newOwnerUserId: string,
 ): Promise<void> {
-  await clawAdminRequest(
-    requesterId,
-    {
-      role: 'agent-admin',
-      action: 'agent-transfer',
-      target: `${handleTarget(agent)} ${newOwner.userId}`,
-      words: `make ${newOwner.name} the owner of the agent ${agent.slug}`,
-    },
-    `/agents/${encodeURIComponent(agent.slug)}/transfer-ownership`,
-    { method: 'POST', body: JSON.stringify({ newOwnerUserId: newOwner.userId }) },
-  );
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/transfer-ownership`, {
+    method: 'POST',
+    userId: requesterId,
+    shown: agent,
+    body: JSON.stringify({ newOwnerUserId }),
+  });
 }
 
 export function getClawUser(id: string, requesterId: string): Promise<ClawUser> {
@@ -178,6 +150,22 @@ export async function searchClawUsers(query: string, requesterId: string): Promi
   });
 }
 
+export async function promoteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/promote`, {
+    method: 'POST',
+    userId,
+    shown: agent,
+  });
+}
+
+export async function demoteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/demote`, {
+    method: 'POST',
+    userId,
+    shown: agent,
+  });
+}
+
 export function listIncomingCloneRequests(userId: string): Promise<CloneRequestItem[]> {
   return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/incoming', { userId });
 }
@@ -186,23 +174,13 @@ export function listOutgoingCloneRequests(userId: string): Promise<CloneRequestI
   return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/outgoing', { userId });
 }
 
-/** An agent admin approving a copy of another person's agent confirms it with their passkey. */
 export function approveCloneRequest(
   asked: CloneRequestItem,
   userId: string,
 ): Promise<Agent | null> {
-  const slug = asked.agentSlug ?? '';
-  const who = asked.requesterEmail ?? asked.requesterName ?? asked.requesterId;
-  return clawAdminRequest<Agent | null>(
-    userId,
-    {
-      role: 'agent-admin',
-      action: 'clone-approve',
-      target: `${handleTarget({ id: asked.agentId ?? '', slug })} ${asked.requesterId}`,
-      words: `give ${who} their own copy of the agent ${slug}`,
-    },
+  return clawApiRequest<Agent | null>(
     `/agents/clone-requests/${encodeURIComponent(asked.id)}/approve`,
-    { method: 'POST' },
+    { method: 'POST', userId, shown: asked },
   );
 }
 

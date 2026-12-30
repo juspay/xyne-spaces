@@ -128,17 +128,17 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
       // Becoming or stopping being an admin changes the data plane's list first (passkey), once
       // claw-auth said it would allow the change.
       if (isAdminRole(role) !== isAdminRole(m.role)) {
-        await updateOrgMemberRole(userId, org.id, m, role, true);
+        await updateOrgMemberRole(userId, org.id, m.userId, role, true);
         await setOrgAdmin(userId, org.id, m, isAdminRole(role));
       }
       // An owner is made an admin first; being an owner is approved on its own.
       if (role === "OWNER" && m.role === "MEMBER") {
-        await updateOrgMemberRole(userId, org.id, m, "ADMIN");
-        await updateOrgMemberRole(userId, org.id, m, role).catch((e: unknown) => {
+        await updateOrgMemberRole(userId, org.id, m.userId, "ADMIN");
+        await updateOrgMemberRole(userId, org.id, m.userId, role).catch((e: unknown) => {
           throw new Error(`${m.email} is now an admin, but not an owner yet. ${isPasskeyCancelled(e) || !(e instanceof Error) ? "Choose Owner again to finish." : e.message}`);
         });
       } else {
-        await updateOrgMemberRole(userId, org.id, m, role);
+        await updateOrgMemberRole(userId, org.id, m.userId, role);
       }
       show({ variant: "success", title: `${m.email} is now ${role}` });
       await load();
@@ -150,7 +150,7 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
   async function handleAgentAdmin(m: OrgMemberRow, agentAdmin: boolean) {
     if (!org) return;
     try {
-      await setOrgAgentAdmin(userId, org.id, m, agentAdmin);
+      await setOrgAgentAdmin(userId, org.id, m.userId, agentAdmin);
       show({ variant: "success", title: agentAdmin ? `${m.email} is now an agent admin` : `${m.email} is no longer an agent admin` });
       await load();
     } catch (e) {
@@ -177,10 +177,10 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     setRemoveTarget(null);
     try {
       if (isAdminRole(target.role)) {
-        await removeOrgMember(userId, org.id, target, true);
+        await removeOrgMember(userId, org.id, target.userId, true);
         await setOrgAdmin(userId, org.id, target, false);
       }
-      await removeOrgMember(userId, org.id, target);
+      await removeOrgMember(userId, org.id, target.userId);
       show({ variant: "success", title: `Removed ${target.email}` });
       await load();
     } catch (e) {

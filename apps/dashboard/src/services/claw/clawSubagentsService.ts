@@ -1,6 +1,5 @@
-import { handleTarget } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { clawApiRequest } from './clawRequest';
-import { clawAdminRequest, sealedClawCreate, withSealedClawTexts } from './clawDevice';
+import { sealedClawCreate, withSealedClawTexts } from './clawDevice';
 import type { SubagentDef, SubagentInputBody, SubagentShareEntry } from './clawSubagentsTypes';
 
 export const listClawSubagents = (userId: string): Promise<SubagentDef[]> =>
@@ -42,22 +41,15 @@ export const enableClawSubagent = (name: string, userId: string): Promise<Subage
     userId,
   });
 
-/** An agent admin turning off another person's approves it with their passkey. */
 export const disableClawSubagent = async (
-  { id = '', name }: Pick<SubagentDef, 'id' | 'name'>,
+  subagent: Pick<SubagentDef, 'id' | 'name'>,
   userId: string,
 ): Promise<void> => {
-  await clawAdminRequest(
+  await clawApiRequest<unknown>(`/subagents/${encodeURIComponent(subagent.name)}`, {
+    method: 'DELETE',
+    shown: subagent,
     userId,
-    {
-      role: 'agent-admin',
-      action: 'subagent-delete',
-      target: handleTarget({ id, slug: name }),
-      words: `turn off the subagent ${name}`,
-    },
-    `/subagents/${encodeURIComponent(name)}`,
-    { method: 'DELETE' },
-  );
+  });
 };
 
 export const deleteClawSubagent = disableClawSubagent;

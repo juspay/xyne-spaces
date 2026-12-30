@@ -9,7 +9,6 @@ import { readMultipleSkillBundles, type PendingSkillFile, type NamedSkillBundle 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  userId: string;
   onCreated?: () => void;
 }
 
@@ -17,7 +16,7 @@ function slugify(s: string) {
   return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
-export function CreateSkillDialog({ open, onOpenChange, userId, onCreated }: Props) {
+export function CreateSkillDialog({ open, onOpenChange, onCreated }: Props) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   /**
@@ -87,7 +86,7 @@ export function CreateSkillDialog({ open, onOpenChange, userId, onCreated }: Pro
     if (b.files.length > 0) {
       await replaceSkillFiles(skill, b.files.map(({ relativePath, content: c, contentType }) => ({
         relativePath, content: c, ...(contentType ? { contentType } : {}),
-      })), userId);
+      })));
     }
   }
 

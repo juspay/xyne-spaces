@@ -311,7 +311,7 @@ export function SubagentEditPageV3({
         if (value) {
           await enableSubagent(subagent.name);
         } else {
-          await disableSubagent(subagent, userId);
+          await disableSubagent(subagent);
         }
         setSubagent((prev) =>
           prev ? { ...prev, enabled: value } : null,

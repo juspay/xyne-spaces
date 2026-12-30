@@ -74,7 +74,7 @@ function TerminalNode({ id, data }: NodeProps) {
 
 const nodeTypes = { step: StepNode, terminal: TerminalNode };
 
-function EditorInner({ userId }: { userId: string }) {
+function EditorInner() {
   const navigate = useNavigate();
   const { show: showSnackbar } = useSnackbar();
   const [params] = useSearchParams();
@@ -180,7 +180,7 @@ function EditorInner({ userId }: { userId: string }) {
   const togglePublish = async () => {
     if (!row) return;
     try {
-      setRow(await publishLoopCommand(row, !row.published, userId));
+      setRow(await publishLoopCommand(row, !row.published));
     } catch (err) {
       showSnackbar({ variant: "error", title: "Could not change visibility", description: err instanceof Error ? err.message : undefined });
     }
@@ -275,10 +275,10 @@ function EditorInner({ userId }: { userId: string }) {
   );
 }
 
-export function LoopGraphEditor({ userId }: { userId: string }) {
+export function LoopGraphEditor() {
   return (
     <ReactFlowProvider>
-      <EditorInner userId={userId} />
+      <EditorInner />
     </ReactFlowProvider>
   );
 }

@@ -39,7 +39,7 @@ export function useSubagentDetailActions(subagent: SubagentDef | undefined): Sub
   const toggleEnabled = async (next: boolean): Promise<void> => {
     if (!subagent || toggle.isPending) return;
     try {
-      await toggle.mutateAsync({ id: subagent.id, name: subagent.name, enabled: next });
+      await toggle.mutateAsync({ ...subagent, enabled: next });
       toast.success(next ? `${subagent.name} enabled` : `${subagent.name} disabled`);
     } catch (err) {
       toast.error(clawErrorText(err, 'Could not update this subagent'));
@@ -50,7 +50,7 @@ export function useSubagentDetailActions(subagent: SubagentDef | undefined): Sub
     if (!subagent || removing) return;
     setRemoving(true);
     try {
-      await toggle.mutateAsync({ id: subagent.id, name: subagent.name, enabled: false });
+      await toggle.mutateAsync({ ...subagent, enabled: false });
       toast.success(`${subagent.name} removed`);
       void navigate(`${libraryPath}?tab=subagents`);
     } catch (err) {

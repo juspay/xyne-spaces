@@ -50,7 +50,7 @@ function sendControlError(res: Response, error: unknown): void {
     return;
   }
   if (error instanceof HttpError) {
-    res.status(error.status).json({ success: false, error: error.message });
+    res.status(error.status).json({ success: false, error: error.message, ...error.extra });
     return;
   }
   log.error("Admin Digital Twin control failed", {

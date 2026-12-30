@@ -7,7 +7,6 @@ import type {
 } from './clawMcpTypes';
 import { clawApiRequest } from './clawRequest';
 import {
-  clawAdminRequest,
   clawConnectionHeaders,
   clawConnectorBox,
   clawOAuthStartSignature,
@@ -411,8 +410,7 @@ export interface McpDefinitionPatch {
 /**
  * Submit a definition change. The connector is identified by `type`, matching
  * the server's own upsert-by-type behaviour. The definition is sent whole:
- * what `patch` doesn't change goes back as it is. An admin changing another person's connector
- * approves it with their passkey.
+ * what `patch` doesn't change goes back as it is.
  */
 export function updateMcpDefinition(
   userId: string,
@@ -420,34 +418,25 @@ export function updateMcpDefinition(
   patch: McpDefinitionPatch,
 ): Promise<McpServer> {
   const url = patch.url !== undefined && patch.url !== server.url ? patch.url : undefined;
-  return clawAdminRequest<McpServer>(
+  return clawApiRequest<McpServer>('/servers', {
+    method: 'POST',
+    body: JSON.stringify({
+      type: server.type,
+      transport: server.transport,
+      name: patch.name,
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      url: url ?? server.url,
+      ...(server.httpConfigTemplate
+        ? {
+            httpConfigTemplate: {
+              ...server.httpConfigTemplate,
+              ...(url !== undefined ? { url } : {}),
+            },
+          }
+        : {}),
+    }),
     userId,
-    {
-      role: 'org-admin',
-      action: 'mcp-connector-edit',
-      target: server.type,
-      words: `change the connector ${server.name} (${server.type})`,
-    },
-    '/servers',
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        type: server.type,
-        transport: server.transport,
-        name: patch.name,
-        ...(patch.description !== undefined ? { description: patch.description } : {}),
-        url: url ?? server.url,
-        ...(server.httpConfigTemplate
-          ? {
-              httpConfigTemplate: {
-                ...server.httpConfigTemplate,
-                ...(url !== undefined ? { url } : {}),
-              },
-            }
-          : {}),
-      }),
-    },
-  );
+  });
 }
 
 export interface McpConnectorDraft {
@@ -512,25 +501,16 @@ export function createMcpConnector(userId: string, draft: McpConnectorDraft): Pr
   });
 }
 
-/**
- * Its owner or an org admin; the server removes the definition and its connections. An admin
- * deleting another person's approves it with their passkey.
- */
+/** Owner or CLAW_ADMIN only; the server removes the definition and its connections. */
 export async function deleteMcpServer(
   userId: string,
-  server: { id: string; type: string; name: string },
+  server: { id: string; type: string },
 ): Promise<void> {
-  await clawAdminRequest(
+  await clawApiRequest(`/servers/${encodeURIComponent(server.id)}`, {
+    method: 'DELETE',
     userId,
-    {
-      role: 'org-admin',
-      action: 'mcp-connector-delete',
-      target: server.type,
-      words: `delete the connector ${server.name} (${server.type})`,
-    },
-    `/servers/${encodeURIComponent(server.id)}`,
-    { method: 'DELETE' },
-  );
+    shown: server,
+  });
 }
 
 /** Author-only; flips `publishStatus` to pending for the Admin -> Requests queue. */

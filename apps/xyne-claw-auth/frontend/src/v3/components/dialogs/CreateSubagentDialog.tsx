@@ -772,7 +772,6 @@ export function CreateSubagentDialog({
     <CreateSkillDialog
       open={skillDialogOpen}
       onOpenChange={setSkillDialogOpen}
-      userId={userId}
       onCreated={handleSkillsCreated}
     />
     </>

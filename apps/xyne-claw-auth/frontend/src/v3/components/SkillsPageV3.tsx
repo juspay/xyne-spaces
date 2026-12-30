@@ -162,7 +162,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
   ) => {
     setTogglingSlug(skill.slug);
     try {
-      await updateSkill(skill, { enabled: value }, userId);
+      await updateSkill(skill, { enabled: value });
       showSnackbar({
         variant: "success",
         title: value
@@ -184,7 +184,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await deleteSkill(deleteTarget, userId);
+      await deleteSkill(deleteTarget);
       setDeleteTarget(null);
       setSelectedSlug(null);
       showSnackbar({
@@ -494,7 +494,6 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
       <CreateSkillDialog
         open={showCreateDialog}
         onOpenChange={(open) => setShowCreateDialog(open)}
-        userId={userId}
         onCreated={() => {
           setShowCreateDialog(false);
           reload();

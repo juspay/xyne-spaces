@@ -9,11 +9,12 @@ import { getAgentPermissions, type AgentPermissions } from '@/services/claw/agen
 import {
   ClawApiError,
   cloneClawAgent,
+  demoteClawAgent,
   deleteClawAgent,
+  promoteClawAgent,
   submitClawAgentRequest,
   updateClawAgent,
 } from '@/services/claw/clawAuthAgentsService';
-import { demoteAgent, promoteAgent } from '@/services/claw/clawAdminService';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 
@@ -146,17 +147,19 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
   const moderate = async (action: ModerationAction): Promise<void> => {
     if (!agent || !userId || moderating) return;
     setModerating(action);
+    const previous = agent;
     const scope = action === 'promote' ? 'global' : 'personal';
+    queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, scope });
     try {
-      if (action === 'promote') await promoteAgent(userId, agent);
-      else await demoteAgent(userId, agent);
-      queryClient.setQueryData(clawAgentDetailKey(agent.slug), { ...agent, scope });
+      if (action === 'promote') await promoteClawAgent(agent, userId);
+      else await demoteClawAgent(agent, userId);
       refreshLists();
       void queryClient.invalidateQueries({ queryKey: clawAgentDetailKey(agent.slug) });
       toast.success(
         `${agent.name} ${action === 'promote' ? 'promoted to global' : 'demoted to personal'}`,
       );
     } catch (err) {
+      queryClient.setQueryData(clawAgentDetailKey(agent.slug), previous);
       toast.error(clawErrorText(err, action === 'promote' ? 'Promote failed' : 'Demote failed'));
     } finally {
       setModerating(null);

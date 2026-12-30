@@ -1,8 +1,5 @@
-import {
-  listTarget,
-  type ListResult,
-} from '../../../../../packages/xyne-claw-shared/browser/device';
-import { addClawOrgAdmins, changeClawOrgAdmin, clawAdminRequest } from './clawDevice';
+import type { ListResult } from '../../../../../packages/xyne-claw-shared/browser/device';
+import { changeClawOrgAdmins } from './clawDevice';
 import { clawApiRequest, clawErrorText, clawRequest, isPasskeyCancelled } from './clawRequest';
 import type {
   AddableOrgRole,
@@ -47,8 +44,10 @@ const isAdminRole = (role: OrgRole): boolean => role !== 'MEMBER';
 const changedSinceShown = (): Error =>
   new Error('Someone’s account changed since you opened this page. Reload it and try again.');
 
-const memberLabel = ({ name, email }: OrgMemberRow): string =>
-  name ? `${name} (${email})` : email;
+const labelled = ({ userId, name, email }: OrgMemberRow): { id: string; name: string } => ({
+  id: userId,
+  name: name ? `${name} (${email})` : email,
+});
 
 const memberPath = (orgId: string, userId: string): string =>
   `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`;
@@ -68,19 +67,9 @@ export const addClawOrganizationMember = async (
   if (isAdminRole(role)) {
     const added = await clawApiRequest<{ userId: string }>(`${path}?check=1`, { ...init, userId });
     if (added.userId !== person.id) throw changedSinceShown();
-    await changeClawOrgAdmin(orgId, 'add', person);
+    await changeClawOrgAdmins(orgId, 'add', [person]);
   }
-  await clawAdminRequest(
-    userId,
-    {
-      role: 'org-admin',
-      action: 'org-member-add',
-      target: `${person.id} ${role}`,
-      words: `add ${person.name} to the organization`,
-    },
-    path,
-    init,
-  );
+  await clawApiRequest<unknown>(path, { ...init, userId });
 };
 
 /** Add several people with one approval of the list; what happened to each. */
@@ -93,26 +82,20 @@ export const addClawOrganizationMembers = async (
   const path = `/organizations/${encodeURIComponent(orgId)}/members/list`;
   const ids = people.map(person => person.id);
   const init = { method: 'POST', body: JSON.stringify({ people: ids, role }) };
-  const words = `add ${people.length} people to the organization as ${isAdminRole(role) ? 'admins' : 'members'}: ${people.map(person => person.name).join(', ')}`;
   if (isAdminRole(role)) {
     const { userIds } = await clawApiRequest<{ userIds: string[] }>(`${path}?check=1`, {
       ...init,
       userId,
     });
     if (userIds.join('\n') !== ids.join('\n')) throw changedSinceShown();
-    await addClawOrgAdmins(orgId, ids, words);
+    await changeClawOrgAdmins(orgId, 'add', people);
   }
-  const { results } = await clawAdminRequest<{ results: ListResult[] }>(
+  const names = Object.fromEntries(people.map(({ id, name }) => [id, name]));
+  const { results } = await clawApiRequest<{ results: ListResult[] }>(path, {
+    ...init,
     userId,
-    {
-      role: 'org-admin',
-      action: 'org-member-add-list',
-      target: `${role} ${await listTarget(ids)}`,
-      words,
-    },
-    path,
-    init,
-  );
+    shown: { names },
+  });
   return results;
 };
 
@@ -130,19 +113,10 @@ export const updateClawOrganizationMemberRole = async (
   const init = { method: 'PATCH', body: JSON.stringify({ role }) };
   if (isAdminRole(role) !== isAdminRole(member.role)) {
     await clawApiRequest<unknown>(`${path}?check=1`, { ...init, userId });
-    await changeClawOrgAdmin(orgId, isAdminRole(role) ? 'add' : 'remove', {
-      id: member.userId,
-      name: memberLabel(member),
-    });
+    await changeClawOrgAdmins(orgId, isAdminRole(role) ? 'add' : 'remove', [labelled(member)]);
   }
-  const change = {
-    role: 'org-admin',
-    action: 'org-member-role',
-    target: `${member.userId} ${role}`,
-    words: `change ${memberLabel(member)}’s role to ${role.toLowerCase()}`,
-  } as const;
   if (role !== 'OWNER' || member.role !== 'MEMBER') {
-    await clawAdminRequest(userId, change, path, init);
+    await clawApiRequest<unknown>(path, { ...init, userId });
     return;
   }
   await clawApiRequest<unknown>(path, {
@@ -151,7 +125,7 @@ export const updateClawOrganizationMemberRole = async (
     userId,
   });
   try {
-    await clawAdminRequest(userId, change, path, init);
+    await clawApiRequest<unknown>(path, { ...init, userId });
   } catch (err) {
     const why = isPasskeyCancelled(err)
       ? 'Choose Owner again to finish.'
@@ -168,17 +142,7 @@ export const removeClawOrganizationMember = async (
   const path = memberPath(orgId, member.userId);
   if (isAdminRole(member.role)) {
     await clawApiRequest<unknown>(`${path}?check=1`, { method: 'DELETE', userId });
-    await changeClawOrgAdmin(orgId, 'remove', { id: member.userId, name: memberLabel(member) });
+    await changeClawOrgAdmins(orgId, 'remove', [labelled(member)]);
   }
-  await clawAdminRequest(
-    userId,
-    {
-      role: 'org-admin',
-      action: 'org-member-remove',
-      target: member.userId,
-      words: `remove ${memberLabel(member)} from the organization`,
-    },
-    path,
-    { method: 'DELETE' },
-  );
+  await clawApiRequest<unknown>(path, { method: 'DELETE', userId });
 };

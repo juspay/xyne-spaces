@@ -180,7 +180,7 @@ const GLOBAL_SKILL = { id: "skill-1", orgId: "org-1", slug: "report", scope: "gl
 const CLONE = { id: "req-1", orgId: "org-1", status: "pending", requestType: "clone", agentId: "agent-1", requesterId: "user-3", count: 1 };
 
 const CASES: Case[] = [
-  ["add a member", organizationsRouter, "POST /:id/members", { params: person, body: { userIdOrEmail: "two@example.com" } }, org("org-member-add", "two@example.com MEMBER"), { orgMember: { leftAt: new Date() } }],
+  ["add a member", organizationsRouter, "POST /:id/members", { params: person, body: { userIdOrEmail: "two@example.com", role: "MEMBER" } }, org("org-member-add", "two@example.com MEMBER"), { orgMember: { leftAt: new Date() } }],
   ["change an admin to owner", organizationsRouter, "PATCH /:id/members/:userId", { params: person, body: { role: "OWNER" } }, org("org-member-role", "user-2 OWNER"), { orgMember: { role: "ADMIN", leftAt: null } }],
   ["make someone an agent admin", organizationsRouter, "PUT /:id/members/:userId/agent-admin", { params: person, body: { agentAdmin: true } }, org("agent-admin-add", "user-2"), { orgMember: { leftAt: null } }],
   ["stop someone being an agent admin", organizationsRouter, "PUT /:id/members/:userId/agent-admin", { params: person, body: { agentAdmin: false } }, org("agent-admin-remove", "user-2"), { orgMember: { leftAt: null } }],
@@ -226,6 +226,39 @@ const CASES: Case[] = [
   ["change the local harness mode", localHarnessRouter, "PUT /workspace-settings", { body: { mode: "all" } }, org("local-harness-mode", "all")],
 ];
 
+/** What both screens' shared table makes of the same request (packages/xyne-claw-shared/browser/admin-approval.ts); by URL, as it isn't part of this package. */
+const { adminChange } = (await import(new URL("../../../../../packages/xyne-claw-shared/browser/admin-approval.ts", import.meta.url).href)) as {
+  adminChange: (answer: unknown, request: { method: string; url: string; body?: unknown; shown?: object }) => Promise<{ role: string; action: string; target: string; words: string }>;
+};
+const MOUNTED = new Map<unknown, string>([
+  [organizationsRouter, "/organizations"], [adminRouter, "/admin"], [adminDigitalTwinRouter, "/admin/digital-twin"], [agentsRouter, "/agents"], [skillsRouter, "/skills"], [serversRouter, "/servers"],
+  [dailyBriefRouter, "/daily-brief"], [localHarnessRouter, "/local-harness"], [subagentsRouter, "/subagents"], [loopCommandsRouter, "/loop-commands"], [designSystemsRouter, "/design-systems"], [settingsRouter, "/settings"],
+]);
+/** The request as a page sends it, with the row the page shows. */
+function sentBy(router: unknown, route: string, { params = {}, body, query = {} }: Sent, shown?: object) {
+  const [method, path] = route.split(" ") as [string, string];
+  const url = `https://claw.example/claw/api/v1${MOUNTED.get(router)}${path.replace(/:(\w+)/g, (_m, name: string) => encodeURIComponent(params[name]!)).replace(/\/$/, "")}?${new URLSearchParams(query)}`;
+  return { method, url, ...(body ? { body: JSON.stringify(body) } : {}), ...(shown ? { shown } : {}) };
+}
+const names = { "agent-2": "two", "agent-3": "three", "user-2": "Two", "user-3": "Three" };
+const AGENT = { id: "agent-1", slug: "helper" };
+const SKILL = { id: "skill-1", slug: "report" };
+const LOOP_ROW = { id: "loop-1", name: "tidy" };
+const REQUEST = { requestType: "push_to_global", agentId: "agent-1", agentSlug: "helper", skillId: "skill-1", skillSlug: "report" };
+/** The row a page shows with each case below. */
+const SHOWN: Record<string, object> = {
+  "agent-delete": AGENT, "agent-promote": AGENT, "agent-demote": AGENT, "agent-share": AGENT, "agent-transfer": AGENT,
+  "skill-edit": SKILL, "skill-files": SKILL, "skill-delete": SKILL,
+  "clone-approve": { ...REQUEST, requesterId: "user-3" },
+  "skill-update-approve": { ...REQUEST, proposedTextKey: "t_0123456789abcdef01234567@9" },
+  "shared-key-unbind": { id: "agent-1", sharedCredentialId: "key-1" },
+  "subagent-delete": { id: "sub-1", name: "digger" },
+  "loop-command-publish": LOOP_ROW, "loop-command-unpublish": LOOP_ROW, "loop-command-delete": LOOP_ROW,
+  "mcp-connector-delete": { type: "acme" },
+};
+/** Asked for by the API alone: no screen has them, so the shared table refuses them. */
+const NO_SCREEN = ["change the AI endpoint policy", "bind a shared key", "unbind a shared key", "delete a shared key", "promote a skill", "demote a skill", "choose the daily brief's agent", "delete another person's design system", "change the local harness mode"];
+
 beforeEach(() => {
   Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set(), audited: [], fails: "", orgAdmin: true, isAdmin: true });
 });
@@ -235,7 +268,7 @@ describe("an admin's change", () => {
     state.rows = rows;
 
     const without = await call(router, route, sent);
-    expect(without).toMatchObject({ status: 403, body: { error: "admin-passkey-required" } });
+    expect(without).toMatchObject({ status: 403, body: { error: "admin-passkey-required", role: "org-admin", ...approval } });
     const other = await call(router, route, sent, { ...approval, target: `${approval.target}-other` });
     expect(other).toMatchObject({ status: 403, body: { error: "challenge-wrong-action" } });
     expect(state.writes).toEqual([]);
@@ -244,6 +277,19 @@ describe("an admin's change", () => {
     expect(approved.status, JSON.stringify(approved.body)).toBeLessThan(300);
     expect(state.writes).not.toEqual([]);
     expect(state.asked).toEqual([approval, approval]);
+  });
+});
+
+describe("what the screens ask the passkey for", () => {
+  it.each(CASES)("%s: the shared table makes the same target from the request", async (name, router, route, sent, approval, rows = {}) => {
+    state.rows = rows;
+    const { body: answer } = await call(router, route, sent);
+    const shown = approval.action === "request-approve" ? { ...REQUEST, targetType: approval.target.split(" ")[1] }
+      : approval.action === "shared-key-share" ? { ...(router === agentsRouter ? AGENT : {}), names }
+      : SHOWN[approval.action];
+    const asked = adminChange(answer, sentBy(router, route, sent, shown));
+    if (NO_SCREEN.includes(name)) await expect(asked).rejects.toThrow("challenge-wrong-action");
+    else expect(await asked).toMatchObject({ role: "org-admin", ...approval });
   });
 });
 
@@ -267,8 +313,17 @@ describe("a change to several people", () => {
     ["turn on twins with a backfill", (a?: Approval, who = both) => twins("enable", who, a, { backfill: window }), org("digital-twin-enable-list", `${LIST} ${dates}`)],
     ["turn off twins", (a?: Approval, who = both) => twins("disable", who, a), org("digital-twin-disable-list", LIST)],
     ["backfill twins", (a?: Approval, who = both) => twins("backfill", who, a, { backfill: window }), org("digital-twin-backfill-list", `${LIST} ${dates}`)],
-  ])("%s: one approval of exactly these people and this change", async (_name, send, approval) => {
-    expect(await send()).toMatchObject({ status: 403, body: { error: "admin-passkey-required" } });
+  ])("%s: one approval of exactly these people and this change", async (name, send, approval) => {
+    const { status, body: answer } = await send();
+    expect({ status, answer }).toMatchObject({ status: 403, answer: { error: "admin-passkey-required", ...approval } });
+    const change = approval.action.split("-")[2];
+    const page = name === "add members"
+      ? sentBy(organizationsRouter, members.route, { params: members.params, body: { people: both, role: "MEMBER" } }, { names })
+      : sentBy(adminDigitalTwinRouter, "POST /users/list", { body: { change, userIds: both, ...(name.includes("backfill") ? { backfill: window } : {}) } }, { names });
+    const asked = await adminChange(answer, page);
+    expect(asked).toMatchObject(approval);
+    expect(asked.words).toContain("2 people");
+    expect(asked.words).toContain("Three, Two");
     const other = `2 ${sha256("user-2\nuser-4")}`;
     expect((await send({ ...approval, target: approval.target.replace(LIST, other) })).status).toBe(403);
     expect((await send({ ...approval, action: "digital-twin-other-list" })).status).toBe(403);

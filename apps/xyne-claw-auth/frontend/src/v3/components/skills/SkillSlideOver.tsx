@@ -139,7 +139,7 @@ export function SkillSlideOver({
       await updateSkill(skill, {
         name: editName,
         description: editDescription,
-      }, userId);
+      });
       setEditingMeta(false);
       showSnackbar({ variant: "success", title: "Skill updated" });
       onUpdated();
@@ -157,13 +157,13 @@ export function SkillSlideOver({
     } finally {
       setSaving(false);
     }
-  }, [skill, userId, saving, editName, editDescription, onUpdated, showSnackbar]);
+  }, [skill, saving, editName, editDescription, onUpdated, showSnackbar]);
 
   const handleSaveContent = useCallback(async () => {
     if (!skill || saving) return;
     setSaving(true);
     try {
-      await updateSkill(skill, { content: editContent }, userId);
+      await updateSkill(skill, { content: editContent });
       setEditingContent(false);
       showSnackbar({ variant: "success", title: "Content saved" });
       onUpdated();
@@ -181,7 +181,7 @@ export function SkillSlideOver({
     } finally {
       setSaving(false);
     }
-  }, [skill, userId, saving, editContent, onUpdated, showSnackbar]);
+  }, [skill, saving, editContent, onUpdated, showSnackbar]);
 
   // Upload a markdown file to populate the skill's content (SKILL.md body).
   // Loads it into the editor so the user can review/tweak before saving.
@@ -211,7 +211,7 @@ export function SkillSlideOver({
         const pending = await readSkillFilesFromFileList(browserFiles);
         await replaceSkillFiles(skill, pending.map(({ relativePath, content, contentType }) => ({
           relativePath, content, ...(contentType ? { contentType } : {}),
-        })), userId);
+        })));
         setFiles(await listSkillFiles(skill.slug));
         showSnackbar({ variant: "success", title: "Files uploaded" });
       } catch (err) {
@@ -221,7 +221,7 @@ export function SkillSlideOver({
         if (inputEl) inputEl.value = "";
       }
     },
-    [skill, userId, showSnackbar],
+    [skill, showSnackbar],
   );
 
   const canPublish =

@@ -174,12 +174,12 @@ export function AppV3() {
             } />
             <Route path="/v3/loop-commands/editor" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <LoopGraphEditor userId={userId} />
+                <LoopGraphEditor />
               </div>
             } />
             <Route path="/v3/loop-commands" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <LoopCommandsPage userId={userId} />
+                <LoopCommandsPage />
               </div>
             } />
             <Route path="/v3/fast-subagents" element={

@@ -4174,7 +4174,7 @@ router.post(
         return;
       }
       if (err instanceof HttpError) {
-        res.status(err.status).json({ success: false, error: err.message });
+        res.status(err.status).json({ success: false, error: err.message, ...err.extra });
         return;
       }
       log.error("[agents] share provider-credential error:", err);

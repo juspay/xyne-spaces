@@ -401,7 +401,7 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
           Gated on owner/admin: contributors and viewers don't see the tab
           button at all (defense in depth: backend also enforces). */}
       {activeTab === "provider" && (isOwner || !!isAgentAdmin) && agent && (
-        <ProviderTab agent={agent} userId={userId} onSave={loadData} />
+        <ProviderTab agent={agent} onSave={loadData} />
       )}
 
     </div>
@@ -425,7 +425,7 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
  * credential" flow writes encrypted-at-rest; subsequent loads show only
  * { provider, model, baseUrl, authType, configured: true } metadata.
  */
-function ProviderTab({ agent, userId, onSave }: { agent: Agent; userId: string; onSave: () => void }) {
+function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
   // Provider preference order is now the single source of truth — first entry
   // serves as the parent (formerly "default provider"), subsequent entries
   // form the quota-fallback chain. Backwards compat: if no list is set we
@@ -588,7 +588,7 @@ function ProviderTab({ agent, userId, onSave }: { agent: Agent; userId: string; 
     if (!confirm(`Remove ${provider} credentials from this agent? Users who run the agent without their own ${provider} key will fall back to the platform default.`)) return;
     try {
       const { deleteAgentProviderCredential } = await import("../lib/api");
-      await deleteAgentProviderCredential(userId, agent, cred);
+      await deleteAgentProviderCredential(agent, cred);
       await reload();
     } catch (err) {
       alert(err instanceof Error ? err.message : String(err));
@@ -971,7 +971,7 @@ function ContributorsPanel({ agent, userId, onUpdate }: { agent: Agent; userId: 
     setAdding(true);
     setError(null);
     try {
-      await addAgentShare(agent, userId, { userId: selected.id, email: selected.email }, newRole);
+      await addAgentShare(agent, userId, selected.id, newRole);
       setQuery("");
       setSelected(null);
       setResults([]);
