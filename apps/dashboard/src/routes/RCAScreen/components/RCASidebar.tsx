@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../../components/ui/PiiChip';
 import { ClipboardCheck, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { Badge } from '../../../components/ui/Badge';
@@ -77,7 +78,7 @@ export const RCASidebar = ({
                     {ticketCode}
                   </p>
                   <p className='mt-1 text-sm font-medium text-slate-700 line-clamp-1'>
-                    {ticketTitle}
+                    <TextWithPiiChips text={ticketTitle} />
                   </p>
                 </div>
                 <p className='text-xs text-slate-600 line-clamp-1'>Owner: {ownerLabel}</p>
@@ -104,7 +105,7 @@ export const RCASidebar = ({
                     {ticketCode}
                   </p>
                   <p className='mt-1 text-sm font-medium text-slate-700 line-clamp-1'>
-                    {ticketTitle}
+                    <TextWithPiiChips text={ticketTitle} />
                   </p>
                 </div>
 

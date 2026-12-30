@@ -9,7 +9,11 @@ import type {
 } from '@xyne/shared';
 import { queries, parseAssigneeFilter } from '../../zero/queries';
 import type { TicketFilters } from '../../components/Tickets/TicketFilters/types';
-import { FormFieldType } from '@xyne/shared';
+import {
+  FormFieldType,
+  isFingerprintFilterValue,
+  textHashOfFingerprintFilterValue,
+} from '@xyne/shared';
 import { useVespaTicketSearch } from '../../hooks/useVespaTicketSearch';
 import { useCachedQuery } from '@xyne/shared/hooks';
 import { sortByKanbanPosition } from './KanbanBoardScreen.utils';
@@ -263,6 +267,9 @@ export const getFormFieldValue = (
   if (typeof groupBy !== 'object' || groupBy === null || groupBy.type !== 'formField')
     return undefined;
   if (MISSING_FORM_FIELD_GROUP_KEYS.has(groupKey)) return undefined;
+  // A hidden-value group is named by its fingerprint (`fp…`, set by the screen). Its page is
+  // selected on `textHash`, which the query does for a fingerprint value.
+  if (isFingerprintFilterValue(groupKey)) return groupKey;
   if (
     groupBy.fieldType === FormFieldType.MULTI_SELECT ||
     groupBy.fieldType === FormFieldType.USER ||
@@ -435,7 +442,8 @@ export const useKanbanTicketsPage = (
 
     if (MISSING_FORM_FIELD_GROUP_KEYS.has(groupKey) || !groupKey) {
       pageVespaTokensSet.add(`${fieldId}::${VESPA_MISSING_DYNAMIC_FIELD_VALUE}`);
-    } else {
+    } else if (textHashOfFingerprintFilterValue(groupKey) === null) {
+      // A hidden-value group has no token in the index to select on: see getFormFieldValue.
       pageVespaTokensSet.add(`${fieldId}::${groupKey}`);
     }
   }

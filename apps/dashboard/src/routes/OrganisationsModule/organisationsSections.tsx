@@ -9,7 +9,7 @@ import {
   UserShield,
   UserThree,
 } from '@xyne/icons';
-import { Bot, Mail, UserCheck } from 'lucide-react';
+import { Bot, Lock, Mail, UserCheck } from 'lucide-react';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useAuth } from '../../hooks/useAuth';
 import { useUserGroups } from '../../hooks/useUserGroup';
@@ -48,6 +48,9 @@ const GuestIcon: PikaIcon = ({ size, className }) => (
 );
 const AgentIcon: PikaIcon = ({ size, className }) => (
   <Bot size={typeof size === 'number' ? size : 16} className={className} />
+);
+const DataProtectionIcon: PikaIcon = ({ size, className }) => (
+  <Lock size={typeof size === 'number' ? size : 16} className={className} />
 );
 
 // Sidebar order. Workspace holds the workspace settings (formerly Workspace
@@ -141,6 +144,19 @@ export const ORGANISATIONS_SECTION_GROUPS: OrganisationsSectionGroup[] = [
         label: 'Roles',
         description: 'Permissions each role grants',
         icon: ShieldCheck,
+      },
+    ],
+  },
+  {
+    key: 'data-protection',
+    label: 'Data protection',
+    icon: DataProtectionIcon,
+    sections: [
+      {
+        key: 'data-protection',
+        label: 'Data protection',
+        description: 'Who may see hidden personal values, and the log of who did',
+        icon: DataProtectionIcon,
       },
     ],
   },

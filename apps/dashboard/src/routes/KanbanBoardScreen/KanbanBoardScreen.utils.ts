@@ -20,6 +20,7 @@ import {
 } from '@xyne/shared';
 import { resolveDisplayFormFields } from '../../utils/board/resolveDisplayFormFields';
 import { matchesDynamicFieldValue } from '../../utils/board/dynamicFieldFilters';
+import { hiddenValueGroupKey } from './kanbanHiddenValues';
 
 export type TicketFormEntityValue = FormEntityValues & { items: TypedFormEntityValueRow['items'] };
 
@@ -519,6 +520,7 @@ export const applyTicketFilters = (
             fieldInfo.fieldType,
             filterValue,
             readFormEntityValue(fieldValue),
+            fieldValue.textHash,
           )
         ) {
           return false;
@@ -603,11 +605,15 @@ export const groupTicketsByFormField = (
         // "mid 1" are one group — the column page is fetched with an uncased Vespa token and
         // cannot tell them apart. The column header uses the server's displayName, so the
         // stored spelling is still what the user sees.
-        const groupKey = val
-          ? fieldType === FormFieldType.STRING
-            ? val.toLowerCase()
-            : val
-          : 'No Value';
+        // A hidden value is keyed on its fingerprint: each ticket holds its own token for the
+        // same value, so the token would give one group per ticket (kanbanHiddenValues.ts).
+        const hiddenKey =
+          fieldType === FormFieldType.STRING
+            ? hiddenValueGroupKey(val, fieldEntry?.textHash)
+            : null;
+        const groupKey =
+          hiddenKey ??
+          (val ? (fieldType === FormFieldType.STRING ? val.toLowerCase() : val) : 'No Value');
         if (!groups[groupKey]) groups[groupKey] = [];
         groups[groupKey].push(ticket);
       }

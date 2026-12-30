@@ -1,3 +1,5 @@
+import { stripDlpTokens } from '@xyne/shared';
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import React, { createContext, useContext, useMemo, useRef, useState } from 'react';
 import {
   CalendarDefault as Calendar,
@@ -634,7 +636,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
               ticket.xyneId
             )}
           </span>
-          <TruncatedTooltip content={ticket.title}>
+          <TruncatedTooltip content={stripDlpTokens(ticket.title ?? '')}>
             <h3
               data-testid='ticket-card-title'
               className='flex-1 min-w-0 truncate text-sm font-medium text-foreground'
@@ -642,7 +644,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
               {ticketHighlight?.titleHtml ? (
                 <RenderMessageWithHTML message={ticketHighlight.titleHtml} />
               ) : (
-                ticket.title
+                <TextWithPiiChips text={ticket.title} />
               )}
             </h3>
           </TruncatedTooltip>
@@ -859,7 +861,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
           <div className={`${releaseBoardBgColor} rounded-b-xl`}>
             {/* Title */}
             {ticket.title && (
-              <TruncatedTooltip content={ticket.title}>
+              <TruncatedTooltip content={stripDlpTokens(ticket.title ?? '')}>
                 <h3
                   data-testid='ticket-card-title'
                   className={cn(
@@ -872,7 +874,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
                     isCompact && isEmailRead ? 'text-muted-foreground' : 'text-foreground',
                   )}
                 >
-                  {ticket.title}
+                  <TextWithPiiChips text={ticket.title} />
                 </h3>
               </TruncatedTooltip>
             )}

@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import React, { ReactElement, useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -5811,7 +5812,7 @@ const ChannelCommandMenuContent = ({
                                     <Hashtag size={16} className='text-muted-foreground shrink-0' />
                                   ))}
                                 <span className='flex-1 min-w-0 text-left text-[15px] leading-[1.2] tracking-[-0.1px] text-foreground truncate'>
-                                  {item.title}
+                                  {stripDlpTokens(item.title)}
                                 </span>
                                 {isSelected && (
                                   <span className={selectionTickClass(selectionVariant)}>

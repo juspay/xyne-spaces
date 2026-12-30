@@ -253,6 +253,7 @@ const CreateTicketWindow = lazy(() =>
 const RoleManagementScreen = lazy(() =>
   import('./RoleManagementScreen').then(m => ({ default: m.RoleManagementScreen })),
 );
+const DataProtectionScreen = lazy(() => import('./DataProtectionScreen/DataProtectionScreen'));
 const WorkflowScreen = lazy(() =>
   import('./WorkflowScreen').then(m => ({ default: m.WorkflowScreen })),
 );
@@ -1993,6 +1994,16 @@ export const router = createBrowserRouter([
                     element: (
                       <OrganisationsSectionGuard section='roles'>
                         <RoleManagementScreen />
+                      </OrganisationsSectionGuard>
+                    ),
+                  },
+                  {
+                    path: 'data-protection',
+                    element: (
+                      <OrganisationsSectionGuard section='data-protection'>
+                        <OrganisationsPage wide>
+                          <DataProtectionScreen />
+                        </OrganisationsPage>
                       </OrganisationsSectionGuard>
                     ),
                   },

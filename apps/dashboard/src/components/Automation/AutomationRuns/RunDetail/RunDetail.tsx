@@ -1,3 +1,4 @@
+import { stripDlpInValue, stripDlpTokens } from '@xyne/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, CheckCircle2, Hourglass, Loader2, XCircle } from 'lucide-react';
 import { cn } from '../../../../utils/classNames';
@@ -136,7 +137,7 @@ function SummaryCard({
       {error && status === 'FAILED' && (
         <div className='rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700'>
           <div className='font-medium'>Error</div>
-          <div className='mt-0.5 whitespace-pre-wrap'>{error}</div>
+          <div className='mt-0.5 whitespace-pre-wrap'>{stripDlpTokens(error)}</div>
         </div>
       )}
     </div>
@@ -257,7 +258,9 @@ function SectionCard({
 
 function prettyJson(value: unknown): string {
   try {
-    return JSON.stringify(value, null, 2);
+    // A stored run can hold hidden-value tokens (a changed description, a copied title): they
+    // are printed as placeholders, never as token strings.
+    return JSON.stringify(stripDlpInValue(value), null, 2);
   } catch {
     return String(value);
   }

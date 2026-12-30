@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import { parseForwardedMessageXml } from '@xyne/shared';
 import { marked } from 'marked';
 import { getUserDisplayName } from './userDisplayName';
@@ -14,6 +15,11 @@ function messageMetadata(message: { metadata?: unknown }): Record<string, unknow
 
 /** Preserve Markdown messages exactly; only composer HTML needs conversion. */
 export function threadMessageToMarkdown(message: { content: string; metadata?: unknown }): string {
+  // An exported file never holds a hidden-value token: each becomes its placeholder (`[PHONE]`).
+  return rawThreadMessageToMarkdown({ ...message, content: stripDlpTokens(message.content) });
+}
+
+function rawThreadMessageToMarkdown(message: { content: string; metadata?: unknown }): string {
   const isMarkdown = messageMetadata(message)['contentFormat'] === 'markdown';
   const forwarded = parseForwardedMessageXml(message.content);
   if (!forwarded) return isMarkdown ? message.content : messageHtmlToMarkdown(message.content);

@@ -1,4 +1,9 @@
 import {
+  TextWithPiiChips,
+  applyEditableTextChange,
+  toEditableText,
+} from '../../../components/ui/PiiChip';
+import {
   useCallback,
   useDeferredValue,
   useEffect,
@@ -338,7 +343,7 @@ function ReleaseTitle({
   const headingText = (
     <>
       {xyneId && <span className='whitespace-nowrap'>{title ? prefix : xyneId}</span>}
-      {title}
+      <TextWithPiiChips text={title} />
     </>
   );
 
@@ -367,8 +372,9 @@ function ReleaseTitle({
         <input
           ref={inputRef}
           type='text'
-          value={draft}
-          onChange={e => setDraft(e.target.value)}
+          // A hidden value shows as its placeholder; a token left alone is saved unchanged.
+          value={toEditableText(draft)}
+          onChange={e => setDraft(applyEditableTextChange(draft, e.target.value))}
           onBlur={finish}
           onKeyDown={e => {
             if (e.key === 'Enter') finish();
@@ -449,8 +455,8 @@ function ReleaseDescription({
       <div className='-mx-2.5 rounded-xl border border-border bg-background'>
         <textarea
           ref={textareaRef}
-          value={draft}
-          onChange={e => setDraft(e.target.value)}
+          value={toEditableText(draft)}
+          onChange={e => setDraft(applyEditableTextChange(draft, e.target.value))}
           onBlur={finish}
           onKeyDown={e => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {

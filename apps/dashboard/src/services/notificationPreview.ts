@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import {
   TransitKeyring,
   decryptField,
@@ -71,6 +72,11 @@ async function openPreview(
  * front outside a DM (as the server writes `message`); else `message`. Never rejects.
  */
 export async function notificationMessage(notification: NotificationText): Promise<string> {
+  // A notification is plain text: a hidden-value token in it shows as its placeholder.
+  return stripDlpTokens(await rawNotificationMessage(notification));
+}
+
+async function rawNotificationMessage(notification: NotificationText): Promise<string> {
   if (!notification.preview) return notification.message;
   const text = await openPreview(notification.preview, notification.workspaceId);
   if (!text) return notification.message;

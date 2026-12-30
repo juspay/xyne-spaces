@@ -1,4 +1,5 @@
 /* eslint-disable local-rules/require-tracking-on-click */
+import { TextWithPiiChips } from '../../components/ui/PiiChip';
 import { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import {
@@ -568,7 +569,9 @@ const ReleaseDetailScreen = (): ReactElement => {
           <div className='bg-background rounded-lg shadow-xs border border-border p-6 space-y-6'>
             {/* Header */}
             <div className='flex items-start justify-between gap-4'>
-              <h1 className='text-2xl font-bold text-foreground'>{releaseLabel}</h1>
+              <h1 className='text-2xl font-bold text-foreground'>
+                <TextWithPiiChips text={releaseLabel} />
+              </h1>
               <div className='flex items-center gap-2 shrink-0'>
                 {canGoToTicket && (
                   <button

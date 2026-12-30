@@ -22,6 +22,7 @@ import { websocketService } from '../../services/clients/socketClient';
 import { decryptSocketPayload } from '../../services/encryptionInterceptors';
 import type { TicketFilters } from '../../components/Tickets/TicketFilters/types';
 import { usePollWhenShown } from '../../hooks/usePageCoverage';
+import { countsNeedRefetchForHiddenValues } from './kanbanHiddenValues';
 
 interface UseKanbanCountsOptions extends FlowStepVisibilityOptions {
   viewMode: KanbanCountsViewMode;
@@ -702,6 +703,12 @@ export const useKanbanCounts = (options: UseKanbanCountsOptions): UseKanbanCount
       // counts so materialized flow steps cannot leak into the total. Nor do they
       // say which track a ticket is in, so a track's counts are refetched too.
       if (request.excludeFlowSteps || hasUnmatchableDeskFilter(request.deskFilters) || track) {
+        refetchCounts();
+        return;
+      }
+      // Nor do they carry a value's fingerprint, which is what a filter on a hidden value matches
+      // and what a hidden-value group is keyed on (kanbanHiddenValues.ts).
+      if (countsNeedRefetchForHiddenValues(request, event)) {
         refetchCounts();
         return;
       }

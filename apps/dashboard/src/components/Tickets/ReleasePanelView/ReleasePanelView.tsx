@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import { useNavigate } from 'react-router-dom';
 import { useReleaseForDevTicket } from '../../../hooks/useReleaseForDevTicket';
 import { Rocket, SquareArrowOutUpRight, ArrowRight } from 'lucide-react';
@@ -66,7 +67,7 @@ export const ReleasePanelView = ({ ticketId }: ReleasePanelViewProps): React.Rea
         <div className='mt-2 flex items-baseline gap-2'>
           <span className='font-mono text-sm text-primary'>{releaseTicket?.xyneId ?? '—'}</span>
           <span className='text-sm text-foreground'>
-            {releaseTicket?.title ?? 'Release ticket'}
+            <TextWithPiiChips text={releaseTicket?.title ?? 'Release ticket'} />
           </span>
         </div>
         {releaseTicket?.stageName && (

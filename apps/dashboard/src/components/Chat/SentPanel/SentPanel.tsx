@@ -1,3 +1,4 @@
+import { htmlToPlainText } from '../../../utils/sanitizer';
 import { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Send } from 'lucide-react';
@@ -100,7 +101,7 @@ const SentGroupMessageRow = ({
   const navigate = useNavigate();
   const conversation = message.conversation;
   const recipientName = useRecipientName(message, conversation ?? null);
-  const plainPreview = message.content.replace(/<[^>]+>/g, '').trim() || '(no text)';
+  const plainPreview = htmlToPlainText(message.content) || '(no text)';
   const timestamp = format(new Date(message.createdAt), 'h:mm a');
   const panelAttachments = useMemo(() => {
     const raw = message.attachments;

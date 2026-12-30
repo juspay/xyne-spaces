@@ -1,3 +1,6 @@
+import { stripDlpTokens, toFingerprintFilterValue } from '@xyne/shared';
+import { canSeedGroupValue, hiddenValueGroupName, isTextHashGroupKey } from './kanbanHiddenValues';
+import { TextWithPiiChips } from '../../components/ui/PiiChip';
 import React, { useState, useMemo, useCallback, useEffect, useRef, useDeferredValue } from 'react';
 import {
   useParams,
@@ -505,6 +508,18 @@ function projectIdsForBoardSelection(
 // Bucket for tickets with no merchant link when grouping by Merchant ID.
 // Mirrors the backend's NO_MERCHANT_GROUP in services/tickets/kanbanCountsService.ts.
 const NO_MERCHANT_GROUP = 'No Merchant';
+
+type GroupKeyAndName = { key: string; displayName: string };
+const isHiddenValueGroup = (group: GroupKeyAndName): boolean =>
+  hiddenValueGroupName(group.key, group.displayName) !== null;
+/** The key a group's page is fetched with: a hidden-value group's fingerprint goes as `fp…`. */
+const pageGroupKeyOf = (group: GroupKeyAndName): string =>
+  isHiddenValueGroup(group) && isTextHashGroupKey(group.key)
+    ? toFingerprintFilterValue(group.key)
+    : group.key;
+/** The key sent with a tracked click: a hidden-value group is not named. */
+const trackedGroupKeyOf = (group: GroupKeyAndName): string =>
+  isHiddenValueGroup(group) ? 'HIDDEN_VALUE' : group.key;
 
 // Stable identity for the empty case: a fresh [] would re-key every query that takes it.
 const EMPTY_FIELD_IDS: string[] = [];
@@ -3048,7 +3063,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
     userNamesById,
   ]);
   const selectedRunExportTitle = selectedFlowRunRootTicket
-    ? `${selectedFlowRunRootTicket.xyneId} ${selectedFlowRunRootTicket.title} — ${noun.singularTitle} Tracker`
+    ? `${selectedFlowRunRootTicket.xyneId} ${stripDlpTokens(selectedFlowRunRootTicket.title ?? '')} — ${noun.singularTitle} Tracker`
     : flowRunExportTitle;
   const flowAskAIThreadInfo = useMemo((): ThreadInfo | null => {
     if (!selectedFlowRunRootTicket?.conversationId) return null;
@@ -3057,7 +3072,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
       ...(selectedFlowRunRootTicket.channelId && {
         channelId: selectedFlowRunRootTicket.channelId,
       }),
-      previewText: `${selectedFlowRunRootTicket.xyneId} ${selectedFlowRunRootTicket.title}`,
+      previewText: `${selectedFlowRunRootTicket.xyneId} ${stripDlpTokens(selectedFlowRunRootTicket.title ?? '')}`,
     };
   }, [selectedFlowRunRootTicket]);
   const handleFlowRunExport = useCallback(
@@ -3922,13 +3937,15 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
         isFormFieldGroup(groupBy) && groupBy.fieldType === FormFieldType.STRING
           ? group.displayName
           : group.key;
+      // A group named by a hidden value cannot seed a new ticket: its token belongs to another row.
+      const seedsGroupValue = canSeedGroupValue(group.key, formFieldGroupValue);
       setCreateTicketSeed({
         ...viewCreateTicketSeed,
         status: groupStatus ?? column.status,
         stageName: column.stageName,
         assignee: groupAssignee ?? viewCreateTicketSeed?.assignee ?? null,
         priority: group.priority ?? viewCreateTicketSeed?.priority ?? null,
-        ...(isFormFieldGroup(groupBy) && hasGroupValue
+        ...(isFormFieldGroup(groupBy) && hasGroupValue && seedsGroupValue
           ? {
               dynamicFields: {
                 // Only MULTI_SELECT and USER take an array; a scalar field rejects one.
@@ -4228,6 +4245,8 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
         // lower case (getFormFieldGroupKeys), so the key is not the stored spelling and
         // showing it would rewrite the user's value as "mid 1".
         displayName = serverCountGroup?.displayName ?? displayName;
+        // A hidden value's group shows the value as a chip, or a plain label: never its key.
+        displayName = hiddenValueGroupName(groupName, displayName) ?? displayName;
       } else if (groupBy !== 'none') {
         displayName = groupName
           .replace('user:', '')
@@ -4708,7 +4727,10 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                 <div className='h-6 w-px shrink-0 bg-border' aria-hidden='true' />
                 <div className='flex min-w-0 flex-auto items-center gap-2.5'>
                   <h2 className='truncate text-[15px] font-bold tracking-[-0.01em] text-foreground'>
-                    {selectedFlowRunRootTicket?.title ?? noun.singularTitle} run
+                    <TextWithPiiChips
+                      text={selectedFlowRunRootTicket?.title ?? noun.singularTitle}
+                    />{' '}
+                    run
                   </h2>
                   <span className='shrink-0 whitespace-nowrap rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground'>
                     {flowRunGraph.nodes.length} nodes
@@ -4924,7 +4946,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                             )}
                           </div>
                           <div className='truncate text-sm font-semibold text-foreground'>
-                            {root.title}
+                            <TextWithPiiChips text={root.title} />
                           </div>
                           {summary && (
                             <div className='h-1 w-full overflow-hidden rounded-full bg-muted'>
@@ -5332,7 +5354,11 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                                       <div className='mb-1 flex items-center justify-between gap-2'>
                                         <span
                                           className='max-w-[160px] truncate rounded-md bg-background px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground/70 ring-1 ring-inset ring-border/70'
-                                          title={activityTicket?.title ?? undefined}
+                                          title={
+                                            activityTicket?.title
+                                              ? stripDlpTokens(activityTicket.title)
+                                              : undefined
+                                          }
                                         >
                                           {activityTicket?.xyneId ??
                                             activity.ticketId.slice(0, 8).toUpperCase()}
@@ -5464,7 +5490,10 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                     className={`flex items-center gap-3 px-4 py-3 bg-muted transition-colors w-full text-left ${isExpanded ? 'border-b border-border' : 'border-none'} `}
                     data-track-category='Tickets'
                     data-track-name='ToggleGroupExpansion'
-                    data-track-metadata={JSON.stringify({ groupKey: group.key, isExpanded })}
+                    data-track-metadata={JSON.stringify({
+                      groupKey: trackedGroupKeyOf(group),
+                      isExpanded,
+                    })}
                   >
                     {isExpanded ? (
                       <ChevronDownIcon className='w-4 h-4 text-muted-foreground shrink-0' />
@@ -5495,7 +5524,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                             groupBy !== 'merchantId' && 'capitalize',
                           )}
                         >
-                          {group.displayName}
+                          <TextWithPiiChips text={group.displayName} />
                         </h3>
                       </div>
                       <span className='text-xs font-medium bg-background text-muted-foreground px-2 py-0.5 rounded-lg'>
@@ -5520,7 +5549,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                       // derivable groups) spans every group.
                       groupBy: group.key === 'All Tickets' ? 'none' : groupBy,
                       ...(groupBy !== 'none' && group.key !== 'All Tickets'
-                        ? { groupKey: group.key }
+                        ? { groupKey: pageGroupKeyOf(group) }
                         : {}),
                     }}
                     enabled={canUseTablePagination}
@@ -5594,7 +5623,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                         dynamicFieldTypes,
                         showOverdueOnly,
                         groupBy,
-                        ...(groupBy !== 'none' ? { groupKey: group.key } : {}),
+                        ...(groupBy !== 'none' ? { groupKey: pageGroupKeyOf(group) } : {}),
                       },
                     }
                   : null;
@@ -5611,7 +5640,10 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                         onClick={() => toggleGroupExpansion(group.key)}
                         data-track-category='KANBAN'
                         data-track-name='ToggleGroupExpansion'
-                        data-track-metadata={JSON.stringify({ groupKey: group.key, groupBy })}
+                        data-track-metadata={JSON.stringify({
+                          groupKey: trackedGroupKeyOf(group),
+                          groupBy,
+                        })}
                         className={`flex items-center gap-3 p-4 bg-muted hover:bg-border transition-colors sticky left-0 z-10 w-full text-left border-b border-border ${isExpanded ? 'rounded-t-lg ' : 'rounded-lg'}`}
                       >
                         {isExpanded ? (
@@ -5643,7 +5675,7 @@ const KanbanBoardScreenContent: React.FC<Omit<BoardKanbanScreenProps, 'noun'>> =
                                 groupBy !== 'merchantId' && 'capitalize',
                               )}
                             >
-                              {group.displayName}
+                              <TextWithPiiChips text={group.displayName} />
                             </h3>
                           </div>
                           <span

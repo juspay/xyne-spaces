@@ -1,3 +1,5 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
+import { stripDlpTokens } from '@xyne/shared';
 import React, { ReactElement, useMemo, useState, useCallback, useEffect, useRef } from 'react';
 import { useAuth } from '../../../hooks/useAuth';
 import {
@@ -460,7 +462,7 @@ const downloadCsv = (
   ];
   const rows = tickets.map(t => [
     t.xyneId ?? t.ticketId.slice(0, 8),
-    `"${(t.title ?? '').replace(/"/g, '""')}"`,
+    `"${stripDlpTokens(t.title ?? '').replace(/"/g, '""')}"`,
     `"${(t.assigneeName ?? 'Unassigned').replace(/"/g, '""')}"`,
     `"${channelNameOf(t.channelId).replace(/"/g, '""')}"`,
     t.priority,
@@ -474,7 +476,9 @@ const downloadCsv = (
       .join('; ')
       .replace(/"/g, '""')}"`,
     t.hasMergedTickets ? 'Yes' : 'No',
-    ...customKeys.map(k => `"${customFieldValue(t.customFields, k).replace(/"/g, '""')}"`),
+    ...customKeys.map(
+      k => `"${stripDlpTokens(customFieldValue(t.customFields, k)).replace(/"/g, '""')}"`,
+    ),
     formatTicketDate(t.createdAt),
     formatTicketTime(t.createdAt),
     ...disposedCells(t).map(value => `"${value.replace(/"/g, '""')}"`),
@@ -1110,10 +1114,12 @@ const MetricsTicketTable = ({
                       })}
                       className='max-w-[200px] truncate text-left hover:text-desk-accent hover:underline'
                     >
-                      {row.title ?? '—'}
+                      <TextWithPiiChips text={row.title ?? '—'} />
                     </button>
                   ) : (
-                    <div className='max-w-[200px] truncate'>{row.title ?? '—'}</div>
+                    <div className='max-w-[200px] truncate'>
+                      <TextWithPiiChips text={row.title ?? '—'} />
+                    </div>
                   )}
                 </td>
                 <td className='px-4 py-2 text-xs text-muted-foreground'>
@@ -1188,7 +1194,9 @@ const MetricsTicketTable = ({
                     hidden={hideFieldColumn(key)}
                   >
                     <div className='max-w-[160px] truncate'>
-                      {customFieldValue(row.customFields, key, canSeeField) || '—'}
+                      <TextWithPiiChips
+                        text={customFieldValue(row.customFields, key, canSeeField) || '—'}
+                      />
                     </div>
                   </td>
                 ))}
@@ -1925,7 +1933,8 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
         return tags.length > 0 ? tags : ['Not tagged'];
       }
       if (chartView === 'status') return [getStageStatusMeta(ticket.statusV2).label];
-      const value = ticket.customFields?.[fieldName]?.trim();
+      // A chart label is a plain string: a hidden value shows as its placeholder.
+      const value = stripDlpTokens(ticket.customFields?.[fieldName]?.trim() ?? '');
       if (!value) return ['Not set'];
       return customFieldDefinitionByName.get(fieldName)?.fieldType === FormFieldType.MULTI_SELECT
         ? value.split(', ')

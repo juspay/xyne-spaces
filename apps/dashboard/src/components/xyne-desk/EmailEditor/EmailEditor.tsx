@@ -7,6 +7,7 @@ import {
   type Extensions,
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import { DlpTokenExtensions } from '../../ui/TipTapExtensions/DlpTokenExtension';
 import Placeholder from '@tiptap/extension-placeholder';
 import LinkExtension from '@tiptap/extension-link';
 import Image from '@tiptap/extension-image';
@@ -249,6 +250,7 @@ export const EmailEditor = ({
 
   const editor = useEditor({
     extensions: [
+      ...DlpTokenExtensions,
       StarterKit.configure({
         paragraph: { HTMLAttributes: { style: 'margin: 0 0 0.75em 0;' } },
         bulletList: {

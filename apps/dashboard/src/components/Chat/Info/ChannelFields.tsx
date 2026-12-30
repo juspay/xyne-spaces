@@ -1,6 +1,7 @@
 // A channel's fields (e.g. which merchant it is for), from the workspace's channel form. Shown only on
 // channels that have values, and only the fields the channel has (the form may hold other use cases' fields);
 // channel admins correct them or add another. A Channels desk copies them onto the tickets it opens for the channel.
+import { applyEditableTextChange, toEditableText } from '../../ui/PiiChip';
 import { useState, type ReactElement } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { toast } from 'sonner';
@@ -44,10 +45,14 @@ function TextFieldInput({
     <Input
       variant='flat'
       type={type === FormFieldType.NUMBER ? 'number' : 'text'}
-      value={draft}
+      // A hidden value shows as its placeholder; a token the user leaves alone is saved unchanged.
+      value={toEditableText(draft)}
       disabled={disabled}
       placeholder={disabled ? '-' : 'Not set'}
-      onChange={e => setDraft(e.target.value)}
+      onChange={e => {
+        const next = e.target.value;
+        setDraft(stored => applyEditableTextChange(stored, next));
+      }}
       onBlur={commit}
       onKeyDown={e => {
         if (e.key === 'Enter') e.currentTarget.blur();

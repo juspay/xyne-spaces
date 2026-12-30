@@ -1,3 +1,4 @@
+import { TextWithPiiChips } from '../../ui/PiiChip';
 import { useState, useEffect } from 'react';
 import { ChevronDown, ChevronRight, Clock } from 'lucide-react';
 import { apiInstance } from '../../../services/clients/apiClient';
@@ -87,7 +88,9 @@ export function InstagramCustomerHistory({ channelId, conversationId, onTicketCl
             >
               <div className='flex items-center gap-2 min-w-0'>
                 <span className='text-xs font-mono text-muted-foreground shrink-0'>{t.xyneId}</span>
-                <span className='text-xs text-foreground truncate flex-1'>{t.title}</span>
+                <span className='text-xs text-foreground truncate flex-1'>
+                  <TextWithPiiChips text={t.title} />
+                </span>
               </div>
               <div className='flex items-center gap-2 text-xs text-muted-foreground'>
                 <Clock size={10} />

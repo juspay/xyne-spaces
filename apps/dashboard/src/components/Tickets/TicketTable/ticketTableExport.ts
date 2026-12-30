@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import type { Ticket, TicketTag } from '@xyne/shared';
 import { serializeCsv, type CsvCell } from '@xyne/shared';
 import { formatStatusLabel } from '../TicketCard/TicketCard.utils';
@@ -78,7 +79,7 @@ const EXPORT_COLUMNS: ExportColumn[] = [
   { key: null, header: 'Ticket ID', value: ticket => ticket.xyneId ?? '' },
   // Always exported: the table forces the title column on (it isn't a toggle), so
   // key `null` keeps Ticket name in every export regardless of `visibleColumns`.
-  { key: null, header: 'Ticket name', value: ticket => ticket.title ?? '' },
+  { key: null, header: 'Ticket name', value: ticket => stripDlpTokens(ticket.title ?? '') },
   {
     key: 'status',
     header: 'Status',

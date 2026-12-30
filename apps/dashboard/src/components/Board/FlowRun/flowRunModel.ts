@@ -1,3 +1,4 @@
+import { stripDlpTokens } from '@xyne/shared';
 import {
   deserializeFlowPlan,
   FlowPlanModel,
@@ -211,7 +212,8 @@ export function summarizeFlowRuns(
       const runTicket = runTickets.get(node.id);
       return {
         id: node.id,
-        title: runTicket?.title ?? node.title,
+        // A plain string for list cards, search and exports: a hidden value shows as its placeholder.
+        title: stripDlpTokens(runTicket?.title ?? node.title),
         groupId: node.groupId ?? null,
         groupName: node.groupId
           ? (getFlowMeta(runTicket ?? {})?.nodeSnapshot?.groupName ??
