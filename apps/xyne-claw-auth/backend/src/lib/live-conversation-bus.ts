@@ -15,18 +15,19 @@
 // and then live deltas from here.
 //
 // Transport: ONE pattern-subscriber connection per pod (psubscribe
-// "claw:live:*"), then an in-process EventEmitter fans each message out to the
+// "sealed:claw:live:*"), then an in-process EventEmitter fans each message out to the
 // N local SSE handlers for that conversationId. This avoids a Redis connection
 // per SSE client.
 
 import { EventEmitter } from "node:events";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
+import { eventReader, sealEvent } from "./channel-events.js";
 import { boundToCaller, inRootContext } from "./root-context.js";
 
 const log = createLogger("live-bus");
 
-const CHANNEL_PREFIX = "claw:live:";
+const CHANNEL_PREFIX = "sealed:claw:live:";
 const channelFor = (conversationId: string) => CHANNEL_PREFIX + conversationId;
 
 /** One thinking/text fragment of a coalesced live `delta`, tagged with its part. */
@@ -67,6 +68,7 @@ function ensureSubscriber(): void {
 function openSubscriber(): void {
   _subReady = true;
   // Subscribe mode needs a dedicated connection (can't issue commands on it).
+  const readEvent = eventReader();
   const sub = redisService.getConnection().duplicate();
   sub
     .psubscribe(`${CHANNEL_PREFIX}*`)
@@ -77,13 +79,8 @@ function openSubscriber(): void {
     });
   sub.on("pmessage", (_pattern: string, channel: string, raw: string) => {
     const conversationId = channel.slice(CHANNEL_PREFIX.length);
-    let evt: LiveEvent;
-    try {
-      evt = JSON.parse(raw) as LiveEvent;
-    } catch {
-      return;
-    }
-    local.emit(conversationId, evt);
+    const evt = readEvent<LiveEvent>(channel, raw);
+    if (evt) local.emit(conversationId, evt);
   });
   sub.on("error", (err: Error) => log.error("[live-bus] subscriber error:", err.message));
 }
@@ -93,7 +90,7 @@ export function publishLiveEvent(conversationId: string, event: LiveEvent): void
   if (!conversationId) return;
   redisService
     .getConnection()
-    .publish(channelFor(conversationId), JSON.stringify(event))
+    .publish(channelFor(conversationId), sealEvent(channelFor(conversationId), event))
     .then((n) => log.info(`[live-bus] publish ${event.type} conv=${conversationId} → ${n} subscriber(s)`))
     .catch((err) => log.warn("[live-bus] publish failed:", err instanceof Error ? err.message : err));
 }

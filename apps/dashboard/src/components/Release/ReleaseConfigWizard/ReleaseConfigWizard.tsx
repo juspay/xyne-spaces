@@ -1,27 +1,22 @@
 /* eslint-disable local-rules/require-tracking-on-click */
-import { ReactElement, useEffect, useMemo, useState } from 'react';
+import { ReactElement, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { apiInstance } from '../../../services/clients/apiClient';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { Button } from '../../ui/Button';
 import {
   AlertCircle,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   GitCommit,
-  PlugZap,
   Sparkles,
   Trash2,
   Users,
   X,
-  XCircle,
 } from 'lucide-react';
 import { EntitySelector } from '../../ui/EntitySelector/EntitySelector';
 import type { SelectorOption } from '../../ui/EntitySelector/EntitySelector.types';
 import { useUserGroups } from '../../../hooks/useUserGroup';
 import { cn } from '../../../utils/classNames';
-import { getApiErrorMessage } from '../../../utils/apiError';
 import { SearchChannel } from '../../ui/SearchChannel/SearchChannel';
 import { ChannelScopeType } from '@xyne/shared';
 import { useReleaseConfigForm } from './useReleaseConfigForm';
@@ -386,10 +381,6 @@ interface Step3Props {
   onSharedRepoUrlChange: (v: string) => void;
   showGroupControls: boolean;
   allowApplicationListChanges: boolean;
-  onTestConnection: () => Promise<void>;
-  isTestingConnection: boolean;
-  /** null = not tested yet; otherwise the last test result. */
-  connectionTest: { ok: boolean; message: string } | null;
   lockTrackingMode: boolean;
   onSuggestServices: () => Promise<void>;
   isSuggesting: boolean;
@@ -410,9 +401,6 @@ const Step3Applications = ({
   onSharedRepoUrlChange,
   showGroupControls,
   allowApplicationListChanges,
-  onTestConnection,
-  isTestingConnection,
-  connectionTest,
   lockTrackingMode,
   onSuggestServices,
   isSuggesting,
@@ -434,46 +422,16 @@ const Step3Applications = ({
               <label className={LABEL_CLASS} htmlFor='release-repository-url'>
                 Repository URL *
               </label>
-              <div className='flex gap-2'>
-                <input
-                  id='release-repository-url'
-                  type='text'
-                  value={sharedRepoUrl}
-                  onChange={e => onSharedRepoUrlChange(e.target.value)}
-                  data-track-category='Release'
-                  data-track-name='REPOSITORY_URL_INPUT'
-                  placeholder='https://bitbucket.example.com/scm/PROJECT/repo.git'
-                  className={INPUT_CLASS}
-                />
-                <Button
-                  variant='secondary'
-                  size='sm'
-                  onClick={() => void onTestConnection()}
-                  data-track-category='Release'
-                  data-track-name='TEST_REPO_CONNECTION'
-                  disabled={isTestingConnection || !sharedRepoUrl.trim()}
-                  title='Verify the repo URL and token before configuring services'
-                  trackId='test_release_repo_connection'
-                >
-                  <PlugZap size={14} />
-                  {isTestingConnection ? 'Testing…' : 'Test'}
-                </Button>
-              </div>
-              {connectionTest ? (
-                <p
-                  className={cn(
-                    'text-[11px] mt-1 flex items-center gap-1',
-                    connectionTest.ok ? 'text-green-600 dark:text-green-500' : 'text-destructive',
-                  )}
-                >
-                  {connectionTest.ok ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
-                  {connectionTest.message}
-                </p>
-              ) : (
-                <p className={HELP_CLASS}>
-                  Verifies the repo URL + token before you configure services.
-                </p>
-              )}
+              <input
+                id='release-repository-url'
+                type='text'
+                value={sharedRepoUrl}
+                onChange={e => onSharedRepoUrlChange(e.target.value)}
+                data-track-category='Release'
+                data-track-name='REPOSITORY_URL_INPUT'
+                placeholder='https://bitbucket.example.com/scm/PROJECT/repo.git'
+                className={INPUT_CLASS}
+              />
             </div>
           </div>
 
@@ -668,31 +626,6 @@ const ReleaseConfigWizardForm = ({
       ? form.applications.filter(application => application.boardId === selectedApplication.boardId)
       : form.applications;
 
-  const [isTestingConnection, setIsTestingConnection] = useState(false);
-  const [connectionTest, setConnectionTest] = useState<{ ok: boolean; message: string } | null>(
-    null,
-  );
-  const handleTestConnection = async (): Promise<void> => {
-    if (!form.sharedRepoUrl.trim()) return;
-    setIsTestingConnection(true);
-    setConnectionTest(null);
-    try {
-      const response = await apiInstance.post<{ ok: boolean; message: string }>(
-        '/commits/analyze/test-connection',
-        { repoUrl: form.sharedRepoUrl.trim() },
-      );
-      setConnectionTest(response.data);
-    } catch (err) {
-      setConnectionTest({ ok: false, message: getApiErrorMessage(err, 'Test failed') });
-    } finally {
-      setIsTestingConnection(false);
-    }
-  };
-
-  useEffect(() => {
-    setConnectionTest(null);
-  }, [form.sharedRepoUrl]);
-
   const isSuggesting = false;
   const [suggestions, setSuggestions] = useState<SuggestedService[] | null>(null);
   const [suggestChecked, setSuggestChecked] = useState<boolean[]>([]);
@@ -850,9 +783,6 @@ const ReleaseConfigWizardForm = ({
             onSharedRepoUrlChange={form.setSharedRepoUrl}
             showGroupControls={!isSingleService}
             allowApplicationListChanges={!isSingleService}
-            onTestConnection={handleTestConnection}
-            isTestingConnection={isTestingConnection}
-            connectionTest={connectionTest}
             onSuggestServices={handleSuggestServices}
             isSuggesting={isSuggesting}
           />

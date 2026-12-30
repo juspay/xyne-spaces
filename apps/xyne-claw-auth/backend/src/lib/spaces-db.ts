@@ -15,6 +15,7 @@ import type { Request } from "express";
 import { errMsg } from "./errors.js";
 import { prisma } from "../db.js";
 import { workspaceOfBot } from "../acl/identity.js";
+import { currentPrincipal } from "../acl/principal.js";
 import { agentCallsConfigured, agentDirectoryGet, serviceCall, SpacesAgentError, type DirectoryAuth } from "./spaces-agent-client.js";
 import { spacesAppFetch } from "../surfaces/spaces/client.js";
 
@@ -197,7 +198,8 @@ export async function getSpacesUserById(
  * lives on the user row itself, so this session-independent lookup is the
  * reliable fallback. A canonical Claw user with several Spaces memberships
  * must supply its selected workspace; this helper deliberately refuses to
- * choose an arbitrary workspace.
+ * choose an arbitrary workspace. Inside the user's own run it is the workspace
+ * the run started in, unless the caller names one.
  *
  * Returns null when the user is missing, has no workspace, or the lookup fails
  * — callers treat null as "couldn't resolve".
@@ -208,6 +210,8 @@ export async function getWorkspaceIdForUser(
   requestedWorkspaceId?: string | null,
 ): Promise<string | null> {
   if (!userId) return null;
+  const run = currentPrincipal();
+  if (run?.kind === "run" && run.userId === userId) requestedWorkspaceId ??= run.workspaceId;
 
   const started = Date.now();
   try {
@@ -236,47 +240,6 @@ export async function getWorkspaceIdForUser(
     const identity = await resolveSpacesIdentity(userId, requestedWorkspaceId);
     if (identity?.surfaceWorkspaceId) {
       return identity.surfaceWorkspaceId;
-    }
-
-    // Backward compatibility for legacy Claw users that predate
-    // UserSurfaceIdentity. This is deliberately allowed only when the org has
-    // exactly one Spaces workspace; choosing from two or more would attach a
-    // request to the wrong membership.
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
-    if (!user?.orgId) return null;
-    const connected = await prisma.connectedSurface.findMany({
-      where: { surfaceId: "spaces", orgId: user.orgId, surfaceTenantId: { not: "" } },
-      select: { surfaceTenantId: true },
-      take: 2,
-    });
-    if (connected.length === 1) {
-      log.warn(
-        `[spaces-db] workspace-lookup userId=${userId} caller=${caller} used legacy single-workspace connected-surface fallback`,
-      );
-      return connected[0]!.surfaceTenantId;
-    }
-    if (connected.length > 1) {
-      log.warn(
-        `[spaces-db] workspace-lookup userId=${userId} caller=${caller} result=ambiguous-connected-surfaces orgId=${user.orgId}`,
-      );
-      return null;
-    }
-
-    const links = await prisma.surfaceTenantLink.findMany({
-      where: { surfaceType: "spaces", orgId: user.orgId },
-      select: { surfaceTenantId: true },
-      take: 2,
-    });
-    if (links.length === 1) {
-      log.warn(
-        `[spaces-db] workspace-lookup userId=${userId} caller=${caller} used deprecated single-workspace surface-tenant-link fallback`,
-      );
-      return links[0]!.surfaceTenantId;
-    }
-    if (links.length > 1) {
-      log.warn(
-        `[spaces-db] workspace-lookup userId=${userId} caller=${caller} result=ambiguous-legacy-surface-tenant-links orgId=${user.orgId}`,
-      );
     }
     return null;
   } catch (err) {

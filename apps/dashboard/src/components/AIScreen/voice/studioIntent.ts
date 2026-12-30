@@ -1,7 +1,6 @@
 import { commandsForSurface, type CommandDef } from '@xyne/shared/commands';
 
 const PATTERNS: { name: string; re: RegExp }[] = [
-  { name: 'dashboard', re: /\b(dashboard|analytics|kpis?|charts?|graphs?|metrics)\b/i },
   {
     name: 'design',
     re: /\b(design|mockup|wireframe|landing page|redesign|poster|flyer|brochure|banner|figma|ui screen)\b/i,

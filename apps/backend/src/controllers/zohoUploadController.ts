@@ -303,7 +303,7 @@ export class ZohoUploadController {
       );
       return response.data.id as string;
     } catch (error: any) {
-      logger.error(`[emailUpload] Zoho upload failed for ${file.originalname}: ${error?.message}`);
+      logger.error(`[emailUpload] Zoho upload failed: ${error?.message}`);
       return null;
     }
   }

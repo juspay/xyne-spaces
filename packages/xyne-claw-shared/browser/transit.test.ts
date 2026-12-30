@@ -10,7 +10,7 @@ vi.mock("./util", async (importOriginal) => ({
 }));
 
 const { openTexts, openTextMarkers, openRows, TransitReader } = await import("./transit");
-const { sha256Hex } = await import("./device");
+const { forgetClawOrg, sha256Hex } = await import("./device");
 
 const A = `t_${"a".repeat(24)}`;
 const B = `t_${"b".repeat(24)}`;
@@ -20,15 +20,25 @@ beforeAll(async () => {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
   held.set("xyne-claw-device", { id: "dev1", privateKey: pair.privateKey, expiresAt: Math.floor(Date.now() / 1000) + 3600 });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  org.now = "org-1";
+  forgetClawOrg();
+});
+
+/** The org the session acts in, as the fake claw-auth's /users/me says it. */
+const org = { now: "org-1" };
+const claimsOf = (jws: string) => JSON.parse(Buffer.from(jws.split(".")[1]!, "base64url").toString()) as Record<string, unknown>;
 
 /** A fake claw-auth /texts/open: each item sealed to the browser key under `aadOf(itemKey)`. */
 function plane(items: Record<string, string>, active: Record<string, number>, aadOf = (k: string) => k) {
   const asked: Asked[] = [];
   vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    if (url === "/claw/api/v1/users/me") return new Response(JSON.stringify({ success: true, data: { orgId: org.now } }), { status: 200 });
     expect(url).toBe("/claw/api/v1/texts/open");
     const body = JSON.parse(init.body) as Asked;
     asked.push(body);
+    if (claimsOf(body.deviceSignature)["org"] !== org.now) return new Response(JSON.stringify({ success: false, error: "signature-wrong-org" }), { status: 403 });
     const { epk, key } = await sealingKey(unb64url(body.key.publicKey), "claw-open/v1");
     const sealed: Record<string, string> = {};
     for (const [k, text] of Object.entries(items)) sealed[k] = Buffer.from(await aesSeal(key, `claw-open/v1|${aadOf(k)}`, enc.encode(text))).toString("base64url");
@@ -49,6 +59,14 @@ describe("openTexts", () => {
     const claims = JSON.parse(Buffer.from(asked[0]!.deviceSignature.split(".")[1]!, "base64url").toString()) as Record<string, unknown>;
     expect(claims).toMatchObject({ op: "text-open", texts: await sha256Hex(`${A}\n${A}@3`) });
     expect(String(claims["transitKey"])).toMatch(new RegExp(`^${asked[0]!.key.id}\\.`));
+  });
+
+  it("names the session's org, and asks for it again when it changed", async () => {
+    const asked = plane({ [`${A}@1`]: "body" }, { [A]: 1 });
+    await openTexts("/claw/api/v1", {}, [A]);
+    org.now = "org-2";
+    expect((await openTexts("/claw/api/v1", {}, [A])).get(A)).toBe("body");
+    expect(asked.map((a) => claimsOf(a.deviceSignature)["org"])).toEqual(["org-1", "org-1", "org-2"]);
   });
 
   it("refuses a box relabelled as another text's (claw-auth swapping items)", async () => {

@@ -374,3 +374,22 @@ export const createMarkdownComponents = (
     );
   },
 });
+
+const { img: guardedImg } = createMarkdownComponents('untrusted') as Required<
+  Pick<Components, 'img'>
+>;
+
+// No hooks in `a`: this also renders on the guest page, which has no auth or Zero provider.
+export const untrustedMarkdownComponents: Components = {
+  img: guardedImg,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target='_blank'
+      rel='noopener noreferrer'
+      className='text-primary hover:underline'
+    >
+      {children}
+    </a>
+  ),
+};

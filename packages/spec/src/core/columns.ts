@@ -35,6 +35,7 @@ const email = ['subject', 'body'] as const;
 // A source's OAuth tokens: from the token endpoint through the egress gateway, sent out as an Authorization header's
 // parts (opened inside the seal). The rest of `credentials` (expiry, channel ids) stays readable.
 const externalSource = ['accessToken', 'refreshToken'] as const;
+const apps = ['signingSecret'] as const;
 const emailChannelPreference = ['classificationPrompt', 'priorityClassificationPrompt'] as const;
 const emailDraft = ['subject', 'draftContent'] as const;
 const emailSignature = ['content'] as const;
@@ -44,7 +45,7 @@ const impact = ['impact'] as const;
 const message = ['content', 'link_preview_md'] as const;
 const messageArtifact = ['messagePreview'] as const;
 const messageAttachment = ['originalFilename'] as const;
-const recurringCallSeries = ['description'] as const;
+const recurringCallSeries = ['title', 'description'] as const;
 const rca = ['title', 'summary', 'rootCause'] as const;
 const scheduledMessage = ['title', 'messageContent'] as const;
 const sdlcItemComment = ['body', 'anchorQuote'] as const;
@@ -113,6 +114,7 @@ export const UNREADABLE_ZERO_COLUMNS = {
  */
 export const UNREADABLE_PRISMA_COLUMNS = {
   AgentToolsMapping: agentToolsMapping,
+  Apps: apps,
   BrainPage: brainPage,
   Call: call,
   CallMessage: callMessage,

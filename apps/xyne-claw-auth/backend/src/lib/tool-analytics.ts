@@ -589,12 +589,15 @@ export interface AgentPaletteRow {
 
 const GRANT_KINDS = ["subagents", "direct", "custom"] as const satisfies ReadonlyArray<keyof AgentToolsConfig>;
 
-/** The server a grant belongs to, so the Coverage tab can group unused grants. */
-async function grantServers(grants: Array<{ kind: keyof AgentToolsConfig; grant: string }>): Promise<Map<string, string | null>> {
+const grantKey = (g: { orgId: string; kind: string; grant: string }): string => `${g.orgId}\u0000${g.kind}\u0000${g.grant}`;
+
+/** The server a grant belongs to, among those its org can see, so the Coverage tab can group unused grants. */
+async function grantServers(grants: Array<{ orgId: string; kind: keyof AgentToolsConfig; grant: string }>): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
   const lookups = new Set<string>();
-  for (const { kind, grant } of grants) {
-    const key = `${kind}\u0000${grant}`;
+  for (const g of grants) {
+    const { kind, grant } = g;
+    const key = grantKey(g);
     if (kind === "subagents") out.set(key, getSubagentDefinition(grant)?.serverType ?? grant);
     else if (grant.includes("__")) out.set(key, grant.slice(0, grant.indexOf("__")));
     else lookups.add(grant);
@@ -607,12 +610,21 @@ async function grantServers(grants: Array<{ kind: keyof AgentToolsConfig; grant:
       select: { slug: true, source: true },
       orderBy: { slug: "asc" },
     });
-    const sourceOf = (g: string): string | null =>
-      (tools.find((t) => t.slug === g) ?? tools.find((t) => t.slug.endsWith(`__${g}`)))?.source ?? null;
-    for (const { kind, grant } of grants) {
-      const key = `${kind}\u0000${grant}`;
+    // Imported here: routes/tools.ts loads the adapters, and one of them loads this file.
+    const { hiddenToolSources } = await import("../routes/tools.js");
+    const orgs = [...new Set(grants.map((g) => g.orgId))];
+    const visible = new Map(await Promise.all(orgs.map(async (orgId) => {
+      const hidden = await hiddenToolSources(orgId);
+      return [orgId, tools.filter((t) => !hidden.has(t.source))] as const;
+    })));
+    const sourceOf = (orgId: string, g: string): string | null => {
+      const own = visible.get(orgId) ?? [];
+      return (own.find((t) => t.slug === g) ?? own.find((t) => t.slug.endsWith(`__${g}`)))?.source ?? null;
+    };
+    for (const g of grants) {
+      const key = grantKey(g);
       if (out.has(key)) continue;
-      const source = sourceOf(grant);
+      const source = sourceOf(g.orgId, g.grant);
       out.set(key, source ? (source.startsWith("mcp:") ? source.slice(4) : source) : null);
     }
   }
@@ -680,7 +692,7 @@ export async function fetchUnusedGrants(w: AnalyticsWindow): Promise<{
   const servers = await grantServers(unused);
   return {
     agents: rows,
-    unusedGrants: unused.map((u) => ({ ...u, server: servers.get(`${u.kind}\u0000${u.grant}`) ?? null })),
+    unusedGrants: unused.map((u) => ({ ...u, server: servers.get(grantKey(u)) ?? null })),
   };
 }
 

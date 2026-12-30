@@ -255,6 +255,24 @@ describe("users", () => {
 });
 
 describe("connections", () => {
+  it("shows connector literals to the author and org admins and keeps templates for members", async () => {
+    const value = crypto.randomUUID();
+    const url = `https://${value}:${value}@example.org/?a=${value}&a={{field}}`;
+    const httpConfigTemplate = { url, headers: { Fixed: value, Dynamic: "Bearer {{field}}" } };
+    const server = { name: "Example", type: "example", url, httpConfigTemplate };
+    state.servers = [{ ...server, custom: {
+      orgId: "org-1", ownerUserId: "user-a", status: "approved", updatedAt: new Date(), httpConfigTemplate,
+    } }];
+    const row = async (viewer: Principal) => ((await call(serversRouter, viewer, "GET", "/")).body["data"] as Row[])[0]!;
+    const member = await row(B);
+    const masked = "https://[redacted]:[redacted]@example.org/?a=[redacted]&a={{field}}";
+    expect(member).toMatchObject({ url: masked, httpConfigTemplate: {
+      url: masked, headers: { Fixed: "[redacted]", Dynamic: "Bearer {{field}}" },
+    } });
+    for (const viewer of [A, ADMIN]) expect(await row(viewer)).toMatchObject(server);
+    expect((await call(serversRouter, A, "POST", "/", { body: { ...server, httpConfigTemplate: member["httpConfigTemplate"] } })).status).toBe(400);
+  });
+
   it("lists no connector for Spaces, which every run already has", async () => {
     state.servers = ["xyne-spaces", "xyne-spaces-app-tools", "github"].map((type) => ({ id: `srv-${type}`, type, enabled: true, custom: null, globalCredentials: [] }));
     const types = (got: Call) => (got.body as { data: Array<{ type: string }> }).data.map((s) => s.type);

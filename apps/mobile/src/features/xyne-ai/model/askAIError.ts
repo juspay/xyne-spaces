@@ -40,7 +40,7 @@ const HTTP_STATUS_ERRORS: Record<number, AskAIErrorInfo> = {
   ),
   429: info(
     'Rate limit reached',
-    'The model provider rate-limited this request.',
+    'Too many requests were sent in a short time.',
     'Wait a moment and try again, or reduce how many concurrent Ask AI requests are running.',
   ),
   500: info(

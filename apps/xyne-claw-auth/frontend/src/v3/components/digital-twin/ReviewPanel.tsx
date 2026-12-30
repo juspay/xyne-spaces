@@ -149,18 +149,18 @@ export function ReviewPanel({ userId, refreshKey, onApproved, onBackfill, onUplo
     onApproved?.();
   }, [removeFromList, onApproved]);
 
-  /* ── Approve all pending proposals across every subsystem ──
-     Each subsystem is approved via /clusters/:subsystem/approve, which retains
-     every pending candidate to Hindsight in the background (returns 202). We
-     optimistically clear the list; the parent's onApproved re-syncs other tiles. */
+  /* ── Approve the proposals listed here ──
+     Each subsystem's are approved via /clusters/:subsystem/approve, which retains
+     them to Hindsight in the background (returns 202). We optimistically take
+     them off the list; the parent's onApproved re-syncs other tiles. */
   const handleApproveAll = useCallback(async () => {
-    const subsystems = (clusters ?? []).map((cl) => cl.subsystem);
-    if (subsystems.length === 0 || bulkApproving) return;
+    const shown = (clusters ?? []).filter((cl) => cl.top3.length > 0);
+    if (shown.length === 0 || bulkApproving) return;
     setBulkApproving(true);
     try {
-      await Promise.all(subsystems.map((s) => approveDigitalTwinCluster(userId, s)));
-      showSnackbar({ variant: "success", title: `Approving all ${totalPending} proposals \u2014 saving to Hindsight` });
-      setClusters([]);
+      await Promise.all(shown.map((cl) => approveDigitalTwinCluster(userId, cl.subsystem, cl.top3.map((t) => t.id))));
+      showSnackbar({ variant: "success", title: `Approving ${totalShown} proposals \u2014 saving to Hindsight` });
+      setClusters((prev) => prev?.map((cl) => ({ ...cl, pending: Math.max(0, cl.pending - cl.top3.length), top3: [] })).filter((cl) => cl.pending > 0) ?? null);
       clusterCacheRef.current.clear();
       onApproved?.();
     } catch {
@@ -169,7 +169,7 @@ export function ReviewPanel({ userId, refreshKey, onApproved, onBackfill, onUplo
     } finally {
       setBulkApproving(false);
     }
-  }, [clusters, bulkApproving, userId, totalPending, showSnackbar, onApproved, load]);
+  }, [clusters, bulkApproving, userId, totalShown, showSnackbar, onApproved, load]);
 
   /* ── All caught up ── */
   if (!loading && totalPending === 0 && clusters !== null) {
@@ -205,18 +205,18 @@ export function ReviewPanel({ userId, refreshKey, onApproved, onBackfill, onUplo
             </span>
           )}
           <div className="ml-auto flex items-center gap-[6px]">
-            {!loading && totalPending > 0 && (
-              <Tooltip content={`Approve all ${totalPending} proposals`} side="bottom">
+            {!loading && totalShown > 0 && (
+              <Tooltip content={`Approve the ${totalShown} proposals listed here`} side="bottom">
                 <button
                   onClick={handleApproveAll}
                   disabled={bulkApproving}
                   className="flex h-[28px] items-center gap-[5px] rounded-full border border-xyne-success-border bg-xyne-success-bg px-[10px] text-[11px] font-semibold text-xyne-success-fg shadow-sm transition hover:opacity-80 disabled:opacity-40"
-                  aria-label="Approve all proposals"
+                  aria-label="Approve the proposals listed here"
                 >
                   {bulkApproving
                     ? <SpinnerGapIcon size={13} className="animate-spin" />
                     : <CheckCircleIcon size={13} weight="duotone" />}
-                  Approve all
+                  Approve {totalShown}
                 </button>
               </Tooltip>
             )}
@@ -261,7 +261,7 @@ export function ReviewPanel({ userId, refreshKey, onApproved, onBackfill, onUplo
         )}
 
         {/* ── Flat proposal rows ── */}
-        {!loading && flatRows.length > 0 && (
+        {!loading && (flatRows.length > 0 || overflow > 0) && (
           <div className="divide-y divide-xyne-border">
             {flatRows.map((row) => {
               const info = SUBSYSTEM_CONFIG[row.subsystem] ?? { label: row.subsystem, icon: null };

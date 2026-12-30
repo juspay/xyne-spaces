@@ -207,6 +207,7 @@ export const sdlc = route('/sdlc', {
     method: 'POST',
     path: '/vcs/credentials',
     body: createSdlcVcsCredentialSchema,
+    sourceToDerived: { token: {} },
     response: z.object({ success: ok, credential: z.unknown() }),
   },
   updateVcsCredential: {
@@ -214,6 +215,7 @@ export const sdlc = route('/sdlc', {
     path: '/vcs/credentials/:credentialId',
     params: credentialId,
     body: updateSdlcVcsCredentialSchema,
+    sourceToDerived: { token: {} },
     response: z.object({ success: ok, credential: z.unknown() }),
   },
   validateVcsCredential: {

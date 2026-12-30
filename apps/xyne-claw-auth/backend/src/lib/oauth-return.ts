@@ -37,9 +37,6 @@ function allowedOrigins(): Set<string> {
     [
       originOf(CONFIG.frontendUrl),
       originOf(CONFIG.spacesAppUrl),
-      // Our own pages: a sign-in started from a chat link returns to
-      // /surfaces/:channel/connect/:token/done here.
-      originOf(CONFIG.selfUrl),
       ...configured,
     ].filter((entry): entry is string => !!entry),
   );
@@ -58,7 +55,7 @@ function isDevLoopback(origin: string): boolean {
 
 /** The default target — exactly what every callback did before `returnTo`. */
 export function defaultOAuthReturn(): string {
-  return process.env["FRONTEND_URL"] ?? "http://localhost:5174/claw/";
+  return CONFIG.frontendUrl;
 }
 
 /**

@@ -12,7 +12,7 @@ import { ActAsRefused, asOwnerOnApproval, asPerson } from "./act-as.js";
 import { currentPrincipal } from "../acl/principal.js";
 import { settle } from "../acl/guard.js";
 import * as conversationAcl from "../acl/policies/conversation.js";
-import { mintChatSessionId } from "./chat-run-record.js";
+import { failChatRun, mintChatSessionId } from "./chat-run-record.js";
 import { PLATFORM_TEXT, type BrowserRun } from "./transit.js";
 
 const log = createLogger("xyne-ai-continuation");
@@ -23,7 +23,7 @@ const LOCK_POLL_MS = 2_000;
 
 /**
  * Continuation run for a Xyne AI card. No channel for /webhook/result to post
- * into, so this mirrors artifact-app-agents' dispatchRun: pre-create the row,
+ * into, so this mirrors artifact-app-agents' dispatchRun: pre-create the rows,
  * then finalize onto it via agent-chat's internal callback.
  *
  * Runs as the card's person, and only into a conversation they may write (acl/policies/conversation.ts).
@@ -41,8 +41,7 @@ export async function dispatchXyneAiContinuationRun(input: ContinuationInput): P
         log.warn(`[xyne-ai-continuation] refused: user=${input.userId} may not write conversation=${input.conversationId}`);
         return { started: false, error: "This conversation can't be continued from here." };
       }
-      await dispatchAsUser(input);
-      return { started: true };
+      return (await dispatchAsUser(input)) ? { started: true } : { started: false, error: "The agent could not be started again." };
     });
   } catch (err) {
     if (!(err instanceof ActAsRefused)) throw err;
@@ -71,7 +70,8 @@ interface ContinuationInput {
   chatMessageId: string;
 }
 
-async function dispatchAsUser(input: ContinuationInput): Promise<void> {
+/** Whether the run was dispatched. */
+async function dispatchAsUser(input: ContinuationInput): Promise<boolean> {
   try {
     // No user row (the answer or approval is on the card), and the assistant row chains
     // onto the card's turn — off the ROOT the chat reads it as a regenerate
@@ -173,31 +173,38 @@ async function dispatchAsUser(input: ContinuationInput): Promise<void> {
         ? { providerOrder: providers.providerOrder }
         : {}),
       fastMode: fastModeEnabled,
-    }, { userId: input.userId, ...(input.browser ? { browser: input.browser } : {}), ...(input.ownerCardApproved ? { ownerCardApproved: true } : {}) });
+    }, {
+      userId: input.userId,
+      // Its row, before it is dispatched. No row, no run.
+      onTask: async (marker) => {
+        await agentRunRepository.start({
+          sessionId,
+          userId: input.userId,
+          agentSlug: input.agentSlug,
+          orgId: input.orgId,
+          triggerSource: "chat",
+          task: marker,
+          conversationId: input.conversationId,
+        });
+      },
+      ...(input.browser ? { browser: input.browser } : {}),
+      ...(input.ownerCardApproved ? { ownerCardApproved: true } : {}),
+    });
 
     if (!started.ok) {
+      await failChatRun(sessionId, started.error);
       await chatMessageRepository
         .update(assistantMsg.id, { status: "failed", content: PLATFORM_TEXT.runFailed })
         .catch(() => {});
       log.error(`[continuation] xyne-ai run failed: ${started.error}`);
-      return;
+      return false;
     }
 
-    await agentRunRepository
-      .start({
-        sessionId: started.sessionId,
-        userId: input.userId,
-        agentSlug: input.agentSlug,
-        orgId: input.orgId,
-        triggerSource: "chat",
-        task: started.task,
-        conversationId: input.conversationId,
-      })
-      .catch((err: unknown) => log.warn(`[continuation] xyne-ai run not tracked: ${errMsg(err)}`));
-
     log.info(`[continuation] xyne-ai → run ${started.sessionId} conv=${input.conversationId}`);
+    return true;
   } catch (err) {
     log.error(`[continuation] xyne-ai dispatch error: ${errMsg(err)}`);
+    return false;
   }
 }
 

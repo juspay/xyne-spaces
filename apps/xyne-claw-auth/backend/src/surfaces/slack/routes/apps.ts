@@ -240,7 +240,6 @@ router.get("/agents/status", requireUserAuth, guard({ who: ["user"], check: org.
         installs,
         manifestStale: row.manifestHash !== serializedSlackManifest(row.agent).hash,
         installUrl: await createAgentInstallUrl({
-          orgId: requestedOrgId,
           userId,
           surfaceAgentId: row.id,
           clientId: row.clientId,
@@ -317,7 +316,6 @@ router.post("/agents/:slug/sync-app", requireUserAuth, guard({ who: ["user"], pa
       data: {
         appId,
         installUrl: await createAgentInstallUrl({
-          orgId: agent.orgId,
           userId,
           surfaceAgentId: surfaceAgent.id,
           clientId,
@@ -369,7 +367,6 @@ router.post("/agents/:slug/create-app", requireUserAuth, guard({ who: ["user"], 
           data: {
             appId: existingAppId,
             installUrl: await createAgentInstallUrl({
-              orgId: agent.orgId,
               userId,
               surfaceAgentId: existingSurfaceAgent.id,
               clientId: existingClientId,
@@ -440,7 +437,6 @@ router.post("/agents/:slug/create-app", requireUserAuth, guard({ who: ["user"], 
       createdByUserId: userId,
     });
     const installUrl = await createAgentInstallUrl({
-      orgId: agent.orgId,
       userId,
       surfaceAgentId: surfaceAgent.id,
       clientId,

@@ -7,8 +7,9 @@
  *     semantic search — exact fetch. Lets the agent read files that aren't in
  *     the always-loaded set (e.g. expertise.md).
  *   - write-memory-file — create / append / replace a named memory file mid-
- *     chat, so the agent can jot a new memory during a conversation. Written
- *     with provenance "agent"; the user sees it in the memory-files editor.
+ *     chat, so the agent can jot a new memory during a conversation, where
+ *     claw-auth lets this run change files. Written with provenance "agent";
+ *     the user sees it in the memory-files editor.
  *
  * Both are twin-scoped: they operate on (agentSlug, userId)'s files in claw-auth.
  * Registered per-session alongside memory-search when the agent is the twin.
@@ -34,6 +35,20 @@ function clawHeaders(_userId: string, method: string, url: string): Record<strin
 function baseUrl(): string {
   return SERVER.authServiceUrl.replace(/\/+$/, "");
 }
+
+/** Whether claw-auth answered that this run doesn't change the user's memory files. */
+async function notAllowedHere(res: Response): Promise<boolean> {
+  const { code } = (await res.clone().json().catch(() => null) ?? {}) as { code?: unknown };
+  return code === "memory-file-not-allowed";
+}
+
+const NOT_ALLOWED_HERE = {
+  content: [{
+    type: "text" as const,
+    text: "The file was not changed: in this run, only the user changes their memory files, in their Digital Twin settings. If the fact is worth keeping, record it with memory-write: it then waits for the user in their Digital Twin proposals.",
+  }],
+  details: { notAllowed: true },
+};
 
 export function buildMemoryFileTools(
   agentSlug: string,
@@ -112,7 +127,8 @@ export function buildMemoryFileTools(
     name: "write-memory-file",
     label: "Write Memory File",
     description: [
-      "Save a new memory to one of the user's named memory files during the chat.",
+      "Write a new memory to one of the user's named memory files during the chat.",
+      "It may not be allowed in this run: the file then stays as it is, and the answer says so.",
       "Use this when you learn a durable fact worth remembering (a project update, a new preference, a person).",
       "mode='append' (default) adds to the file; mode='replace' overwrites it. Keep entries concrete and short.",
       "Write to the most fitting file: projects.md, people.md, playbook.md, expertise.md, or soul.md for voice/identity.",
@@ -145,12 +161,14 @@ export function buildMemoryFileTools(
         // A file that still holds legacy plaintext is moved to the data plane first, so an append keeps it.
         const prepared = await post({ agentSlug, userId, name, prepare: true });
         if (!prepared.ok) {
+          if (await notAllowedHere(prepared)) return NOT_ALLOWED_HERE;
           return { content: [{ type: "text" as const, text: `Could not save memory (${prepared.status}).` }], details: {} };
         }
         // `content` is the model's reference (sealArgs): the data plane writes the text, claw-auth keeps its marker.
         const text = await writeMemoryText(run, { agentSlug, name, mode, content });
         const res = await post({ agentSlug, userId, name, ref: text.marker, chars: text.facts.chars });
         if (!res.ok) {
+          if (await notAllowedHere(res)) return NOT_ALLOWED_HERE;
           const txt = await res.text().catch(() => "");
           return { content: [{ type: "text" as const, text: `Could not save memory (${res.status}): ${txt.slice(0, 160)}` }], details: {} };
         }

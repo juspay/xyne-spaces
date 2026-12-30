@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { sameEmail } from '@/utils/sameEmail';
 import { OrgRole } from '@xyne/shared';
 import { db } from '@/database/client';
 import { currentWorkspaceScope } from '@/database/tenant/context';
@@ -68,6 +69,20 @@ export function generateOrgMemberTempPassword(prisma: Db, email: string): Promis
 
       return tempPassword;
     },
+  );
+}
+
+/** An email's org membership record, looked up across every org. */
+export function findOrgMembershipOfEmail(prisma: Db, email: string): Promise<{ orgId: string; leftAt: Date | null } | null> {
+  return inWorkspace(
+    ['OrgMember'],
+    'one email, one organization: the check has to see members of other orgs and removed members',
+    currentWorkspaceScope(),
+    async () =>
+      await prisma.orgMember.findFirst({
+        where: { email: sameEmail(email.trim()) },
+        select: { orgId: true, leftAt: true },
+      }),
   );
 }
 
@@ -155,7 +170,7 @@ export function isOrgAdminForWorkspace(
       const member = await db.orgMember.findFirst({
         where: {
           orgId: { in: links.map((l) => l.orgId) },
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
           leftAt: null,
         },
         select: { role: true },
@@ -184,7 +199,7 @@ export function findOrgUsersByEmail(orgId: string, email: string) {
       return db.user.findMany({
         where: {
           workspaceId: { in: links.map((l) => l.workspaceId) },
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
         },
         select: { id: true },
       });

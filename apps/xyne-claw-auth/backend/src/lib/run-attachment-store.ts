@@ -29,6 +29,15 @@ export function runAttachmentObjectPath(scopeId: string, attachmentId: string): 
   return `${RUN_ATTACHMENT_PREFIX}/${safe(scopeId)}/${safe(attachmentId)}`;
 }
 
+/** What runAttachmentObjectPath gives. */
+const RUN_ATTACHMENT_REF = new RegExp(`^${RUN_ATTACHMENT_PREFIX}(?:/(?!\\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,160}){2}$`);
+
+/** The bytes of a run attachment by its ref; null when the ref isn't one or it can't be read. */
+export async function readRunAttachment(gcsRef: string): Promise<Buffer | null> {
+  if (!RUN_ATTACHMENT_REF.test(gcsRef)) return null;
+  return gcsService.getFileBuffer(gcsRef).catch(() => null);
+}
+
 export interface UploadedRunAttachment {
   gcsRef: string;
   sizeBytes: number;

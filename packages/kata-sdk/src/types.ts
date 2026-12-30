@@ -33,8 +33,10 @@ export interface GitScopeClaim {
 export interface CreateSessionOptions {
   template?: string;
   namespace?: string;
+  /** How long the sandbox lives; at most 24 hours. */
   timeoutMs?: number;
   readyTimeoutMs?: number;
+  /** How long it stays while nobody uses it; at most 24 hours. */
   idleTimeoutMs?: number;
   /**
    * Returns the signed git scope for this claim. Called once, after the claim
@@ -68,20 +70,24 @@ export interface SandboxTarget {
   sandboxId: string;
   namespace: string;
   port: number;
+  method: string;
+  /** Without its query. */
+  path: string;
 }
 
-/** Returns the headers that let the router accept calls to `target` for `lifetimeSeconds`. */
+/** Returns the headers that let the router accept a call to `target` for `lifetimeSeconds`. */
 export type SandboxCallSigner = (target: SandboxTarget, lifetimeSeconds: number) => Record<string, string>;
 
 export interface KataClientOptions {
   routerUrl: string;
   /** Signs each call to the router. The router refuses a call without it. */
-  signCall?: SandboxCallSigner;
+  signCall: SandboxCallSigner;
   namespace?: string;
   template?: string;
   /**
-   * Minimum spacing between successive `createSession` calls on this client
-   * instance, in milliseconds. Each SandboxClaim triggers a CoW clone off the
+   * Minimum spacing between successive `createSession` calls for one template
+   * by all clients of this process, in milliseconds: they wait in order, and
+   * one that would wait over 10 minutes fails. Each SandboxClaim triggers a CoW clone off the
    * template's source VolumeSnapshot; GCP enforces a per-source-snapshot
    * `CreateVolume` rate limit and every retry counts. Spacing calls out ~10s
    * apart keeps well under that budget under bursty callers. Set 0 to
@@ -97,7 +103,7 @@ export interface SessionConstructorOptions {
   namespace: string;
   routerUrl: string;
   k8sClient: CustomObjectsApi;
-  signCall?: SandboxCallSigner;
+  signCall: SandboxCallSigner;
   idleTimeoutMs?: number;
   /** The sandbox has an owner: it stays when this process stops, and another one may use it too. */
   kept?: boolean;

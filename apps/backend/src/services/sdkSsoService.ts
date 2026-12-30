@@ -10,8 +10,10 @@
  * dashboard runs on, so `/api/sdk` authenticates it with the ordinary
  * `authMiddleware` — there is no SDK-specific credential on ordinary calls.
  *
- * A client that asks for one at init also gets a refresh token, backed by an
- * `auth_sessions` row of its own (platform `sdk`) that lives as long as a browser
+ * Every approved sign-in gets an `auth_sessions` row of its own (platform `sdk`),
+ * and the session JWT names it (`sid`), so the session can be revoked. The JWT
+ * is minted when the poll collects it, never stored. A client that asks for one
+ * at init also gets a refresh token, and its row lives as long as a browser
  * login. `refresh` trades it for a new JWT and a new refresh token (rotation);
  * see `refresh` for reuse detection and the grace window that lets several
  * local processes share one sign-in.
@@ -26,7 +28,12 @@
  * session is an `auth_sessions` row.
  */
 
-import { getSdkSsoRefreshUserData, getSdkSsoSignedInUserData } from '@/bypassAcl/sdkSsoServices';
+import { getLastWorkspaceAccessForRefreshData } from '@/bypassAcl/appCoreServices';
+import {
+  getSdkSsoRefreshUserData,
+  getSdkSsoSessionByTokenData,
+  getSdkSsoSignedInUserData,
+} from '@/bypassAcl/sdkSsoServices';
 import crypto from 'crypto';
 import { Platform, UserStatus } from '@xyne/shared';
 import { redisService } from './redisService';
@@ -34,7 +41,6 @@ import { authSessionService, AuthSessionRevokeReason, AuthSessionStatus } from '
 import { mintAccessToken } from './accessTokenService';
 import { userActivityTrackingService } from './userActivityTrackingService';
 import { config } from '@/config/env';
-import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { isEmailDomainAllowed } from './emailDomainPolicy';
 
@@ -115,7 +121,13 @@ const TAKE_LUA = `
 /** Status of a device authorization request */
 export type DeviceAuthStatus = 'pending' | 'approved' | 'denied';
 
-/** The session issued to the SDK on approval */
+/** Who approved a request: all the device-flow record holds until the poll mints the session. */
+export interface SdkSsoApproval {
+  userId: string;
+  workspaceId: string;
+}
+
+/** A session issued to the SDK */
 export interface SdkSsoSession {
   userId: string;
   workspaceId: string;
@@ -133,13 +145,14 @@ export interface SdkSsoRefreshGrant {
 }
 
 /**
- * What starting a refresh session hands back: its refresh token, and an access token minted
- * for the new auth session (with its `sid`), which replaces the one minted at approval.
+ * What starting a session hands back: an access token for the new auth session (with its
+ * `sid`), and a refresh token when the client asked for one.
  */
-export interface SdkSsoRefreshStart extends SdkSsoRefreshGrant {
+export interface SdkSsoSessionStart {
   token: string;
   /** When `token` expires, in epoch milliseconds */
   expiresAt: number;
+  refresh?: SdkSsoRefreshGrant;
 }
 
 /** What a refresh hands back: a new session and the refresh token that replaces the old one. */
@@ -165,8 +178,8 @@ export interface DeviceAuthRequest {
   createdAt: number;
   origin: DeviceAuthOrigin;
   refresh?: boolean;
-  /** Populated on approval */
-  session?: SdkSsoSession;
+  /** Populated on approval. Never a token: the poll mints that. */
+  approval?: SdkSsoApproval;
 }
 
 /** Result of initiating device flow */
@@ -182,7 +195,7 @@ export interface DeviceFlowInitResult {
 /** Result of polling for authorization */
 export interface DeviceFlowPollResult {
   status: 'pending' | 'approved' | 'denied' | 'expired';
-  session?: SdkSsoSession;
+  approval?: SdkSsoApproval;
   /** Whether the client asked for a refresh token; see `DeviceAuthRequest.refresh` */
   refresh?: boolean;
 }
@@ -210,6 +223,35 @@ function storedRefreshToken(hash: string): string {
 
 function newRefreshToken(): string {
   return crypto.randomBytes(32).toString('base64url');
+}
+
+/**
+ * The key a rotation's grace record is sealed under: derived from the refresh token it
+ * answers, which Redis never holds (its key names only the token's hash).
+ */
+function rotationKey(refreshToken: string): Buffer {
+  return Buffer.from(crypto.hkdfSync('sha256', refreshToken, Buffer.alloc(0), 'sdk-sso-rotation/v1', 32));
+}
+
+/** The pair a token was rotated to, sealed with AES-256-GCM for its grace record. */
+function sealRotation(refreshToken: string, session: SdkSsoRefreshedSession): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', rotationKey(refreshToken), iv);
+  const sealed = Buffer.concat([cipher.update(JSON.stringify(session), 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64');
+}
+
+/** `sealRotation`, opened. Null if it does not open with this token. */
+function openRotation(refreshToken: string, sealed: string): SdkSsoRefreshedSession | null {
+  try {
+    const raw = Buffer.from(sealed, 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', rotationKey(refreshToken), raw.subarray(0, 12));
+    decipher.setAuthTag(raw.subarray(12, 28));
+    const opened = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
+    return JSON.parse(opened) as SdkSsoRefreshedSession;
+  } catch {
+    return null;
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -325,10 +367,10 @@ class SdkSsoService {
   }
 
   /**
-   * Approve (with the session to hand out) or deny a pending request.
+   * Approve (naming who approved it) or deny a pending request.
    * Returns false if the request is missing, expired or already decided.
    */
-  async approveOrDeny(rawUserCode: string, session: SdkSsoSession | null): Promise<boolean> {
+  async approveOrDeny(rawUserCode: string, approval: SdkSsoApproval | null): Promise<boolean> {
     const userCode = normalizeUserCode(rawUserCode);
     if (!userCode) return false;
     const deviceCodeHash = await redisService.get(`${USER_CODE_KEY_PREFIX}${userCode}`);
@@ -343,8 +385,8 @@ class SdkSsoService {
       return false;
     }
 
-    const decided: DeviceAuthRequest = session
-      ? { ...request, status: 'approved', session }
+    const decided: DeviceAuthRequest = approval
+      ? { ...request, status: 'approved', approval }
       : { ...request, status: 'denied' };
 
     // The pending check above is advisory; this is the one that counts.
@@ -356,10 +398,10 @@ class SdkSsoService {
       return false;
     }
 
-    logger.info(`[SDK-SSO] Device auth ${session ? 'approved' : 'denied'}`, {
+    logger.info(`[SDK-SSO] Device auth ${approval ? 'approved' : 'denied'}`, {
       userCode,
-      userId: session?.userId,
-      workspaceId: session?.workspaceId,
+      userId: approval?.userId,
+      workspaceId: approval?.workspaceId,
     });
 
     return true;
@@ -368,7 +410,7 @@ class SdkSsoService {
   /**
    * Poll for the authorization result.
    * A decided request is deleted in the same step it is read, so a session is
-   * handed out once even to concurrent polls.
+   * minted once even for concurrent polls.
    */
   async pollForAuthorization(deviceCode: string): Promise<DeviceFlowPollResult> {
     const data = (await redisService
@@ -396,40 +438,46 @@ class SdkSsoService {
     // removing it is housekeeping and need not be atomic with the take.
     await redisService.del(`${USER_CODE_KEY_PREFIX}${authRequest.userCode}`);
 
-    return authRequest.status === 'approved'
-      ? { status: 'approved', session: authRequest.session, refresh: authRequest.refresh === true }
-      : { status: 'denied' };
+    if (authRequest.status === 'denied') return { status: 'denied' };
+    if (!authRequest.approval) {
+      logger.error('[SDK-SSO] Approved request names no approver');
+      return { status: 'expired' };
+    }
+    return { status: 'approved', approval: authRequest.approval, refresh: authRequest.refresh === true };
   }
 
   /**
-   * Start the auth session a refresh token renews, for a session just handed
-   * out by `pollForAuthorization`. It lasts as long as a browser login. One row
-   * per approved device flow: the device key is unique to this sign-in.
-   *
-   * The access token minted at approval predates this auth session, so it carries
-   * no `sid` or `wsa`; anything keyed by them (the transit key a client registers,
-   * `POST /api/transit/register`) would refuse it until the first refresh. A token
-   * for the new session is minted here, as a refresh would, and replaces it.
+   * Start the session for a request `pollForAuthorization` just handed out: an auth session
+   * of its own (one row per approved device flow: the device key is unique to this sign-in)
+   * and an access token that names it (`sid`), so it can be revoked. A client that asked for
+   * a refresh token gets one, and its session lasts as long as a browser login; otherwise the
+   * session ends with its access token.
    */
-  async startRefreshSession(
-    session: SdkSsoSession,
+  async startSession(
+    approval: SdkSsoApproval,
     origin: DeviceAuthOrigin,
-  ): Promise<SdkSsoRefreshStart> {
+    options: { refresh: boolean },
+  ): Promise<SdkSsoSessionStart> {
     // A public route (/poll): no request user, so the lookup runs as system (bypassAcl).
-    const user = await getSdkSsoSignedInUserData(session.userId);
+    const user = await getSdkSsoSignedInUserData(approval.userId);
     if (!user?.orgMember) {
-      throw new Error(`SDK SSO: user ${session.userId} has no org membership`);
+      throw new Error(`SDK SSO: user ${approval.userId} has no org membership`);
+    }
+    if (user.workspaceId !== approval.workspaceId) {
+      throw new Error(`SDK SSO: user ${approval.userId} is not in workspace ${approval.workspaceId}`);
     }
 
     const refreshToken = newRefreshToken();
     const refreshTokenExpiry = new Date();
-    refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + config.session.expiryDays);
+    if (options.refresh) refreshTokenExpiry.setDate(refreshTokenExpiry.getDate() + config.session.expiryDays);
+    else refreshTokenExpiry.setTime(refreshTokenExpiry.getTime() + config.jwt.expirationSeconds * 1000);
 
     const { sessionId, workspaceAccessId } = await authSessionService.createExternalSession({
       orgMemberId: user.orgMemberId,
       orgId: user.orgMember.orgId,
       deviceKey: `sdk-${crypto.randomUUID()}`,
       platform: 'sdk',
+      // Without a refresh grant the token is never handed out, so the session cannot be renewed.
       refreshTokenHash: storedRefreshToken(hashRefreshToken(refreshToken)),
       refreshTokenExpiry,
       deviceInfo: {
@@ -438,10 +486,10 @@ class SdkSsoService {
         ip: origin.ip,
         timestamp: new Date().toISOString(),
       },
-      workspaceId: session.workspaceId,
+      workspaceId: approval.workspaceId,
     });
 
-    void userActivityTrackingService.trackLogin(session.userId, {
+    void userActivityTrackingService.trackLogin(approval.userId, {
       sessionId,
       method: 'SDK_SSO',
       platform: Platform.WEB,
@@ -449,10 +497,9 @@ class SdkSsoService {
 
     const minted = mintAccessToken({ user, sessionId, workspaceAccessId, refreshTokenExpiry });
     return {
-      refreshToken,
-      refreshExpiresAt: refreshTokenExpiry.getTime(),
       token: minted.token,
       expiresAt: minted.expiresAt,
+      ...(options.refresh ? { refresh: { refreshToken, refreshExpiresAt: refreshTokenExpiry.getTime() } } : {}),
     };
   }
 
@@ -467,24 +514,24 @@ class SdkSsoService {
    *   token answers with the pair it was rotated to, so local processes sharing
    *   one sign-in that refresh at the same moment all land on the same pair.
    *   Two refreshes racing on the same token are settled by a SET NX on the
-   *   grace key: one rotates, the other waits for its result.
+   *   grace key: one rotates, the other waits for its result. The pair is
+   *   sealed under a key derived from the old token, so only a holder of that
+   *   token can read it from Redis.
    */
   async refresh(refreshToken: string): Promise<SdkSsoRefreshResult> {
     const hash = hashRefreshToken(refreshToken);
     const rotatedKey = `${ROTATED_KEY_PREFIX}${hash}`;
 
-    const settled = await this.awaitRotation(rotatedKey);
+    const settled = await this.awaitRotation(rotatedKey, refreshToken);
     if (settled) return settled;
 
-    const session = await db.authSession.findUnique({
-      where: { refreshToken: storedRefreshToken(hash) },
-      select: { id: true, orgMemberId: true, status: true, refreshTokenExpiry: true },
-    });
+    // A public route (/refresh): no request user, so the lookup runs as system (bypassAcl).
+    const session = await getSdkSsoSessionByTokenData(storedRefreshToken(hash));
 
     if (!session) {
       // Checked again: a concurrent rotation may have claimed the token
       // between the first check and the lookup.
-      const late = await this.awaitRotation(rotatedKey);
+      const late = await this.awaitRotation(rotatedKey, refreshToken);
       if (late) return late;
 
       const spentSessionId = await redisService.get(`${SPENT_KEY_PREFIX}${hash}`);
@@ -502,8 +549,7 @@ class SdkSsoService {
     if (session.status !== AuthSessionStatus.ACTIVE || session.refreshTokenExpiry <= new Date()) {
       return { status: 'invalid' };
     }
-    const access = await authSessionService.lastWorkspaceAccess(session.id);
-    // A public route (/refresh): no request user, so the lookup runs as system (bypassAcl).
+    const access = await getLastWorkspaceAccessForRefreshData(session.id);
     const user = access ? await getSdkSsoRefreshUserData(session.orgMemberId, access.workspaceId) : null;
     if (
       !access ||
@@ -524,7 +570,7 @@ class SdkSsoService {
       ROTATION_GRACE_SECONDS,
       true,
     );
-    if (!claimed) return (await this.awaitRotation(rotatedKey)) ?? { status: 'busy' };
+    if (!claimed) return (await this.awaitRotation(rotatedKey, refreshToken)) ?? { status: 'busy' };
 
     const nextRefreshToken = newRefreshToken();
     const rotated = await authSessionService.rotateTokenHash(
@@ -553,7 +599,7 @@ class SdkSsoService {
       refreshExpiresAt: session.refreshTokenExpiry.getTime(),
     };
 
-    await redisService.set(rotatedKey, JSON.stringify({ session: refreshed }), ROTATION_GRACE_SECONDS);
+    await redisService.set(rotatedKey, JSON.stringify({ sealed: sealRotation(refreshToken, refreshed) }), ROTATION_GRACE_SECONDS);
     const remainingSeconds = Math.ceil((session.refreshTokenExpiry.getTime() - Date.now()) / 1000);
     if (remainingSeconds > 0) {
       await redisService.set(`${SPENT_KEY_PREFIX}${hash}`, session.id, remainingSeconds);
@@ -568,14 +614,17 @@ class SdkSsoService {
    * the pair it was rotated to, `busy` if it does not finish in time, or null
    * if there is none.
    */
-  private async awaitRotation(rotatedKey: string): Promise<SdkSsoRefreshResult | null> {
+  private async awaitRotation(rotatedKey: string, refreshToken: string): Promise<SdkSsoRefreshResult | null> {
     const deadline = Date.now() + ROTATION_WAIT_MS;
     for (;;) {
       const raw = await redisService.get(rotatedKey);
       if (!raw) return null;
       try {
-        const record = JSON.parse(raw) as { pending?: boolean; session?: SdkSsoRefreshedSession };
-        if (record.session) return { status: 'refreshed', session: record.session };
+        const record = JSON.parse(raw) as { pending?: boolean; sealed?: string };
+        if (record.sealed) {
+          const session = openRotation(refreshToken, record.sealed);
+          return session ? { status: 'refreshed', session } : { status: 'invalid' };
+        }
       } catch {
         return null;
       }
@@ -590,10 +639,8 @@ class SdkSsoService {
    */
   async revokeRefreshToken(refreshToken: string): Promise<void> {
     const hash = hashRefreshToken(refreshToken);
-    const session = await db.authSession.findUnique({
-      where: { refreshToken: storedRefreshToken(hash) },
-      select: { id: true },
-    });
+    // A public route (/logout): no request user, so the lookup runs as system (bypassAcl).
+    const session = await getSdkSsoSessionByTokenData(storedRefreshToken(hash));
     const sessionId = session?.id ?? (await redisService.get(`${SPENT_KEY_PREFIX}${hash}`));
     if (!sessionId) return;
     await authSessionService.revokeById(sessionId, AuthSessionRevokeReason.LOGOUT);

@@ -107,6 +107,7 @@ import {
   UserWorkloadMappingsACL,
   WorkflowExecutionsACL,
   WorkflowsACL,
+  WorkflowTemplatesACL,
   WorkflowStepsACL,
   WorkspaceOrganizationsACL,
   WorkspacesACL,
@@ -552,9 +553,19 @@ export class ACLFactory {
       return new UnscopedACL(ctx, prisma)
     case 'workflowCredential':
       return new BaseQueryACL(ctx, prisma)
+    case 'workflowCredentialAccess':
+      return new BaseQueryACL(ctx, prisma)
+    case 'workflowAttachment':
+      return new BaseQueryACL(ctx, prisma)
+    case 'workflowAttachmentLink':
+      return new BaseQueryACL(ctx, prisma)
     case 'workflowFolder':
       return new BaseQueryACL(ctx, prisma)
+    case 'workflowTemplate':
+      return new WorkflowTemplatesACL(ctx, prisma)
     case 'workflowTriggerDraft':
+      return new BaseQueryACL(ctx, prisma)
+    case 'workflowResourcePermission':
       return new BaseQueryACL(ctx, prisma)
     case 'workflowAuditEntry':
       return new BaseQueryACL(ctx, prisma)

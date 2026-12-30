@@ -75,6 +75,20 @@ describe("renderTemplate", () => {
     expect(out).toBe("- x: 1\n- y: 2\n");
   });
 
+  it("stops when the result would be longer than 1,000,000 characters", () => {
+    const items = Array.from({ length: 200 }, () => ({}));
+    const row = "{{long}}".repeat(300);
+    const start = performance.now();
+    expect(() => renderTemplate(`{{#each items}}${row}{{/each}}`, { items, long: "x".repeat(10_000) })).toThrow("more than 1000000 characters");
+    expect(() => renderTemplate(`{{#each items}}${" ".repeat(10_000)}{{/each}}`, { items })).toThrow("more than 1000000 characters");
+    expect(performance.now() - start).toBeLessThan(2000);
+    // What counts is the result: not a placeholder's name, and the text around it too.
+    const most = "x".repeat(1_000_000);
+    expect(renderTemplate("{{long}}", { long: most })).toHaveLength(1_000_000);
+    expect(renderTemplate("{{#each items}}{{.}}{{/each}}", { items: [most] })).toHaveLength(1_000_000);
+    expect(() => renderTemplate("a{{long}}", { long: most })).toThrow("more than 1000000 characters");
+  });
+
   it("supports {{.}} for scalar items inside #each", () => {
     expect(renderTemplate("{{#each xs}}{{.}} {{/each}}", { xs: ["a", "b"] })).toBe("a b ");
   });

@@ -733,7 +733,7 @@ export class ConversationController {
         conversationId: conversation.conversationId,
         channelId,
         messageId: message.messageId,
-        senderName: senderInfo.name,
+        senderId: message.senderId,
       });
 
       // Real-time broadcast via WebSocket (using session method for now)
@@ -778,6 +778,7 @@ export class ConversationController {
         role: input.user!.role!,
         memberId: input.user!.memberId!,
         orgRole: input.user!.orgRole!,
+        sid: input.user!.sid,
       });
       handler
         .onInsert({
@@ -1078,6 +1079,7 @@ export class ConversationController {
       role: user.role!,
       memberId: user.memberId!,
       orgRole: user.orgRole!,
+      sid: user.sid,
     });
     handler
       .onInsert({
@@ -1294,7 +1296,7 @@ export class ConversationController {
           // Remove description parameter from stored content
           storedContent = commandParts[0].trim();
           logger.info(
-            `✂️ [BOT-CMD] Simplified stored content: ${storedContent.substring(0, 100)}...`
+            `✂️ [BOT-CMD] Simplified stored content for ${parseResult.botName} (${storedContent.length} chars)`
           );
         }
       }
@@ -1645,7 +1647,7 @@ export class ConversationController {
       const conversation = await this.conversationRepository.findById(conversationId);
       const channelId = conversation?.channelId;
       if (!channelId) return;
-      await clearConversationAgentProgress(conversationId, channelId);
+      await clearConversationAgentProgress(conversation.workspaceId, conversationId, channelId);
     } catch (error) {
       logger.error('[clearConversationAgentProgress] failed:', error);
       throw error;
@@ -1754,7 +1756,7 @@ export class ConversationController {
         }
       }
 
-      const data = await readAgentProgress(conversationId);
+      const data = await readAgentProgress(progressChannel.workspaceId, conversationId);
       return { success: true, data };
     } catch (error) {
       // A refusal decided above, answered as it is.
@@ -1868,7 +1870,10 @@ export class ConversationController {
 
 
 
-  /** Tells claw-auth what the owner decided, for the Twin's learning. Never fails the owner's request. */
+  /**
+   * Tells claw-auth what the owner decided, for the Twin's learning. Never fails the owner's request.
+   * Only the decision and the draft's ids: claw-auth keeps the draft's text from when it made it.
+   */
   private reportTwinDraftOutcome = async (
     draft: TwinReplyDraft,
     action: 'approved' | 'decline',
@@ -1877,11 +1882,23 @@ export class ConversationController {
   ): Promise<void> => {
     const url = `${config.xyneClaw.authUrl.replace(/\/+$/, '')}/claw/api/v1/internal/twin-draft/action`;
     try {
+      const edited = editedMessage !== undefined && editedMessage.trim() !== '' && editedMessage.trim() !== (draft.message ?? '').trim();
       const body = JSON.stringify({
         action,
         actorUserId,
-        ...(editedMessage !== undefined ? { editedMessage } : {}),
-        draft,
+        edited,
+        draft: {
+          conversationId: draft.conversationId,
+          channelId: draft.channelId,
+          ownerUserId: draft.ownerUserId,
+          mentionedUserId: draft.mentionedUserId,
+          workspaceId: draft.workspaceId,
+          sourceMessageId: draft.sourceMessageId,
+          agentSlug: draft.agentSlug,
+          action: draft.action,
+          emoji: draft.emoji,
+          destinationKind: draft.destinationKind,
+        },
       });
       const resp = await fetch(url, {
         method: 'POST',

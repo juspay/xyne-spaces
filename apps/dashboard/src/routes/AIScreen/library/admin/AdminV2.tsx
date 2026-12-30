@@ -14,11 +14,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useCachedQuery } from '@/hooks/useCachedQuery';
 import { queries } from '@/zero/queries';
 import { listClawAuthAgents } from '@/services/claw/clawAuthAgentsService';
-import {
-  listMcpPublishRequests,
-  listPendingRequests,
-  listWorkflowGlobalRequests,
-} from '@/services/claw/clawAdminService';
+import { listMcpPublishRequests, listPendingRequests } from '@/services/claw/clawAdminService';
 import { appsService } from '@/services/Apps/appsService';
 import type { AdminOrgScope } from '@/services/claw/clawAdminTypes';
 import { AgentsTab } from './AgentsTab';
@@ -37,7 +33,6 @@ import {
   adminAgentsPrefix,
   mcpPublishKey,
   pendingRequestsKey,
-  workflowRequestsKey,
 } from './hooks/adminQueryKeys';
 import { useAgentRegistration } from './hooks/useAgentRegistration';
 import { orgLabel } from './orgLabel';
@@ -165,12 +160,6 @@ export default function AdminV2(): ReactElement {
     queryKey: mcpPublishKey(),
     queryFn: () => listMcpPublishRequests(userId),
     enabled: Boolean(userId) && isOrgAdmin,
-  });
-
-  useQuery({
-    queryKey: workflowRequestsKey(scope),
-    queryFn: () => listWorkflowGlobalRequests(userId, scope),
-    enabled: Boolean(userId),
   });
 
   const tabs = useMemo<TabItem[]>(

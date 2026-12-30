@@ -1,3 +1,4 @@
+import { sameEmail } from '@/utils/sameEmail';
 import { BaseRepository } from './base';
 import { Prisma } from '@prisma/client';
 
@@ -63,7 +64,7 @@ export class InstalledAppsRepository extends BaseRepository<
         userId: true,
         webhookUrl: true,
         // signingSecret is app-level now — pulled via the relation.
-        app: { select: { signingSecret: true } },
+        app: { select: { signingSecret: true, workspaceId: true } },
       },
     });
   }
@@ -100,7 +101,7 @@ export class InstalledAppsRepository extends BaseRepository<
   async findTwinByWorkspaceId(workspaceId: string, twinEmail: string) {
     return this.db.installedApps.findFirst({
       where: {
-        user: { workspaceId, email: { equals: twinEmail, mode: 'insensitive' } },
+        user: { workspaceId, email: sameEmail(twinEmail) },
         webhookUrl: { not: null },
         AND: [{ webhookUrl: { not: '' } }],
       },

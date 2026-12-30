@@ -5,9 +5,8 @@ import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
-import { type Prisma } from '@prisma/client';
+import type { SeriesUpdate } from '@/database/repositories/recurringCallSeriesRepository';
 import { CallOrigin, CallStatus, ChannelScopeType } from '@xyne/shared';
-import { extractTextDigest } from '@xyne/transform';
 import { api, derive, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { concatMailText, type MailText } from '@/services/email/unreadableMail';
@@ -142,6 +141,17 @@ export class ScheduleCallController {
   private async assertInCallChannel(channelId: string, userId: string): Promise<void> {
     if (await repositories.channelParticipants.isParticipant(channelId, userId)) return;
     throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
+  }
+
+  /** Posting call updates into a channel takes being in it. Skips values already checked or already stored. */
+  private async assertInUpdatesChannel(
+    updatesChannel: string | null | undefined,
+    userId: string,
+    ...alreadyOk: Array<string | null | undefined>
+  ): Promise<void> {
+    if (!updatesChannel || alreadyOk.includes(updatesChannel)) return;
+    if (await repositories.channelParticipants.isParticipant(updatesChannel, userId)) return;
+    throw new ContractError(403, { success: false, error: 'Join the updates channel to post call updates there' });
   }
 
   /** Hand-picked invitees must be users of the caller's workspace. Call before creating anything. */
@@ -291,10 +301,12 @@ export class ScheduleCallController {
     body: RouteBody<typeof api.calls.series.create>,
     /** Facts of the sealed description (none when it is empty or absent). */
     descriptionFacts?: { rawLength: number },
+    /** Facts of the UnreadableString title (none when it is empty). */
+    titleFacts?: { textIsEmpty: boolean; textLength: number },
   ): Promise<RouteResponse<typeof api.calls.series.create>> {
     const userId = user.id;
-    // The description's 1000 limit, answered like the rest of a bad body (the route's 500).
-    if ((descriptionFacts?.rawLength ?? 0) > 1000) {
+    // The title's and description's limits, answered like the rest of a bad body (the route's 500).
+    if (!titleFacts || titleFacts.textIsEmpty || titleFacts.textLength > 200 || (descriptionFacts?.rawLength ?? 0) > 1000) {
       throw new ContractError(500, { success: false, error: 'Failed to create recurring call series' });
     }
     try {
@@ -333,7 +345,9 @@ export class ScheduleCallController {
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
       if (channelId) {
         await this.assertInCallChannel(channelId, userId);
-      } else {
+      }
+      await this.assertInUpdatesChannel(callUpdatesChannel, userId, channelId);
+      if (!channelId) {
         // No channel supplied → direct group call, create a GROUP_DM for the participants
         // (the organizer's self-DM for a guest-only series).
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
@@ -431,8 +445,13 @@ export class ScheduleCallController {
   async schedule(
     user: AuthenticatedUser,
     body: RouteBody<typeof api.calls.schedule.create>,
+    /** Facts of the UnreadableString title (none when it is empty). */
+    titleFacts?: { textIsEmpty: boolean },
   ): Promise<RouteResponse<typeof api.calls.schedule.create>> {
     const userId = user.id;
+    if (!titleFacts || titleFacts.textIsEmpty) {
+      throw new ContractError(400, { success: false, error: 'Invalid schedule call request', details: [{ path: ['title'], message: 'Title is required' }] });
+    }
     try {
       const {
         title,
@@ -466,7 +485,9 @@ export class ScheduleCallController {
 
       if (channelId) {
         await this.assertInCallChannel(channelId, userId);
-      } else {
+      }
+      await this.assertInUpdatesChannel(callUpdatesChannel, userId, channelId);
+      if (!channelId) {
         if (conversationId && !targetUserIds?.length) {
           throw new ContractError(400, { success: false, error: 'channelId is required for a thread-linked call' });
         }
@@ -618,15 +639,23 @@ export class ScheduleCallController {
     user: AuthenticatedUser,
     externalId: string,
     body: RouteBody<typeof api.calls.call.update>,
+    /** Facts of the UnreadableString title (none when it is empty or not sent). */
+    titleFacts?: { textIsEmpty: boolean; textLength: number; textDigest: string },
   ): Promise<RouteResponse<typeof api.calls.call.update>> {
     const userId = user.id;
+    if (body.title !== undefined && (!titleFacts || titleFacts.textIsEmpty)) {
+      throw new ContractError(400, { success: false, error: 'Title is required' });
+    }
+    if ((titleFacts?.textLength ?? 0) > 200) {
+      throw new ContractError(400, { success: false, error: 'Title must be at most 200 characters' });
+    }
     try {
       const { title, startsAt, endsAt, targetUserIds, channelId: reqChannelId, callUpdatesChannel: reqCallUpdatesChannel, externalInvitees, summaryTemplateId, notifyParticipantsByEmail, ringNotification } = body;
       const normalizedExternalInvitees = externalInvitees !== undefined
         ? normalizeEmailList(externalInvitees)
         : undefined;
 
-      logger.info(`[updateScheduledCall] request | externalId=${externalId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${JSON.stringify(normalizedExternalInvitees)} startsAt=${startsAt} endsAt=${endsAt}`);
+      logger.info(`[updateScheduledCall] request | externalId=${externalId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${normalizedExternalInvitees?.length ?? 'unchanged'} startsAt=${startsAt} endsAt=${endsAt}`);
 
       const call = await repositories.calls.findByExternalId(externalId);
       if (!call) {
@@ -696,6 +725,9 @@ export class ScheduleCallController {
       let newCallUpdatesChannel: string | null | undefined; // undefined = don't touch
 
       if (modeChanged) {
+        if (call.createdByUserId === userId) {
+          await this.assertInUpdatesChannel(reqCallUpdatesChannel, userId, reqChannelId, call.callUpdatesChannel);
+        }
         // Resolve the call's channel — frontend owns scope, backend does NO scopeType inspection.
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
@@ -832,8 +864,8 @@ export class ScheduleCallController {
           // The stored title is sealed: whether it changed is decided on digests, and the old
           // one goes into the mail as it is.
           const facts = await readRowFacts('Call', call, { title: { textDigest: derive.textDigest } }, call.workspaceId);
-          if (facts.title?.textDigest !== extractTextDigest(title)) {
-            changeLines.push(concatMailText('Title: ', call.title ?? '', ` → ${title}`));
+          if (facts.title?.textDigest !== titleFacts?.textDigest) {
+            changeLines.push(concatMailText('Title: ', call.title ?? '', ' → ', title));
           }
         }
         if (
@@ -937,15 +969,23 @@ export class ScheduleCallController {
     user: AuthenticatedUser,
     seriesId: string,
     body: RouteBody<typeof api.calls.series.update>,
+    /** Facts of the UnreadableString title (none when it is empty or not sent). */
+    titleFacts?: { textIsEmpty: boolean; textLength: number; textDigest: string },
   ): Promise<RouteResponse<typeof api.calls.series.update>> {
     const userId = user.id;
+    if (body.title !== undefined && (!titleFacts || titleFacts.textIsEmpty)) {
+      throw new ContractError(400, { success: false, error: 'Title is required' });
+    }
+    if ((titleFacts?.textLength ?? 0) > 200) {
+      throw new ContractError(400, { success: false, error: 'Title must be at most 200 characters' });
+    }
     try {
       const { title, recurrenceRule, startTime, endTime, endsOn, timezone, targetUserIds, channelId: reqChannelId, callUpdatesChannel: reqCallUpdatesChannel, externalInvitees, summaryTemplateId, notifyParticipantsByEmail, ringNotification } = body;
       const normalizedExternalInvitees = externalInvitees !== undefined
         ? normalizeEmailList(externalInvitees)
         : undefined;
 
-      logger.info(`[updateRecurringSeries] request | seriesId=${seriesId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${JSON.stringify(normalizedExternalInvitees)} title=${title}`);
+      logger.info(`[updateRecurringSeries] request | seriesId=${seriesId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${normalizedExternalInvitees?.length ?? 'unchanged'}`);
 
       const db = DatabaseClient.getInstance();
       const series = await repositories.recurringCallSeries.findById(seriesId);
@@ -1031,6 +1071,9 @@ export class ScheduleCallController {
       let newCallUpdatesChannel: string | null | undefined; // undefined = don't touch
 
       if (seriesModeChanged) {
+        if (series.organizerId === userId) {
+          await this.assertInUpdatesChannel(reqCallUpdatesChannel, userId, reqChannelId, series.callUpdatesChannel);
+        }
         // Resolve the series' channel — frontend owns scope, backend does NO scopeType inspection.
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
@@ -1074,7 +1117,7 @@ export class ScheduleCallController {
       const needsRegeneration = ruleChanged;
 
       // Build the series update payload
-      const seriesUpdate: Prisma.RecurringCallSeriesUncheckedUpdateInput = { updatedAt: new Date() };
+      const seriesUpdate: SeriesUpdate = { updatedAt: new Date() };
       if (title !== undefined) seriesUpdate.title = title;
       if (recurrenceRule !== undefined) seriesUpdate.recurrenceRule = recurrenceRule;
       if (startTime !== undefined) seriesUpdate.startTime = startTime;
@@ -1088,7 +1131,7 @@ export class ScheduleCallController {
       // RRULE dtstart anchor and must remain unchanged. The frontend may send startsOn as the
       // instance date, but overwriting the series start would corrupt the recurrence calculation.
 
-      logger.info(`[updateRecurringSeries] seriesUpdate payload=${JSON.stringify(seriesUpdate)}`);
+      logger.info(`[updateRecurringSeries] seriesUpdate fields=${Object.keys(seriesUpdate).join(',')}`);
 
       const updatedSeries = await updateRecurringSeriesTx(db, seriesId, seriesUpdate, recurringParticipantUserIds, series, userId, { user } as Request, normalizedExternalInvitees, ringNotification);
 
@@ -1179,7 +1222,7 @@ export class ScheduleCallController {
         if (summaryTemplateId !== undefined) instanceCascade.summaryTemplateId = summaryTemplateId;
 
         if (Object.keys(instanceCascade).length > 0 && allScheduledInstances.length > 0) {
-          logger.info(`[updateRecurringSeries] cascading ${JSON.stringify(instanceCascade)} to ${allScheduledInstances.length} instances`);
+          logger.info(`[updateRecurringSeries] cascading fields=${Object.keys(instanceCascade).join(',')} to ${allScheduledInstances.length} instances`);
           await repositories.scheduledCalls.updateScheduledInstanceFields({
             callIds: allScheduledInstances.map((i) => i.id),
             title: title !== undefined ? title : undefined,
@@ -1194,7 +1237,8 @@ export class ScheduleCallController {
 
         // Reschedule Bull jobs for instances with time changes
         if (instancesNeedingTimeUpdate.length > 0) {
-          const callTitle = title ?? series.title;
+          // The title is sealed: the reminder job and its notification carry a generic name.
+          const callTitle = 'Scheduled Call';
           for (const instance of instancesNeedingTimeUpdate) {
             try {
               const participants = await repositories.calls.findParticipants(instance.id);
@@ -1297,8 +1341,12 @@ export class ScheduleCallController {
       if (emailInstance?.startsAt && emailInstance.endsAt) {
         const seriesTimezone = timezone ?? series.timezone;
         const changeLines: MailText[] = [];
-        if (title !== undefined && title !== series.title) {
-          changeLines.push(`Title: ${series.title} → ${title}`);
+        if (title !== undefined) {
+          // The stored title is sealed: whether it changed is decided on digests.
+          const facts = await readRowFacts('RecurringCallSeries', series, { title: { textDigest: derive.textDigest } }, series.workspaceId);
+          if (facts.title?.textDigest !== titleFacts?.textDigest) {
+            changeLines.push(concatMailText('Title: ', series.title, ' → ', title));
+          }
         }
         const nextStartTime = startTime ?? series.startTime;
         const nextEndTime = endTime ?? series.endTime;
@@ -1353,7 +1401,8 @@ export class ScheduleCallController {
         await scheduledCallNotificationService.sendCallUpdatedNotifications({
           callId: seriesId,
           callExternalId: seriesId,
-          title: title ?? series.title,
+          // The title is sealed: notifications use a generic name.
+          title: 'Scheduled Call',
           startsAt: notifyStartsAt,
           endsAt: notifyEndsAt,
           channelId: effectiveChannelId,

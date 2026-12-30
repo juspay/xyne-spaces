@@ -135,9 +135,6 @@ export interface XyneAIInputBoxProps {
   webSearchEnabled?: boolean;
   webSearchAccessible?: boolean;
   onWebSearchToggle?: () => void;
-  deepResearchEnabled?: boolean;
-  deepResearchAccessible?: boolean;
-  onDeepResearchToggle?: () => void;
   createCanvasEnabled?: boolean;
   onCreateCanvasToggle?: () => void;
   onUserTagsChange?: (userTags: Record<string, UserTag>) => void;
@@ -241,9 +238,6 @@ export const XyneAIInputBox = forwardRef<XyneAIInputBoxHandle, XyneAIInputBoxPro
       webSearchEnabled = false,
       webSearchAccessible = false,
       onWebSearchToggle,
-      deepResearchEnabled = false,
-      deepResearchAccessible = false,
-      onDeepResearchToggle,
       createCanvasEnabled = false,
       onCreateCanvasToggle,
       kbCollectionId = '',
@@ -974,7 +968,6 @@ export const XyneAIInputBox = forwardRef<XyneAIInputBoxHandle, XyneAIInputBoxPro
               model: selectedModel,
               thinkingLevel,
               webSearchEnabled,
-              deepResearchEnabled,
               createCanvasEnabled,
             }),
           )}
@@ -1004,9 +997,6 @@ export const XyneAIInputBox = forwardRef<XyneAIInputBoxHandle, XyneAIInputBoxPro
             webSearchEnabled,
             webSearchAccessible,
             ...(onWebSearchToggle ? { onWebSearchToggle } : {}),
-            deepResearchEnabled,
-            deepResearchAccessible,
-            ...(onDeepResearchToggle ? { onDeepResearchToggle } : {}),
           }}
           agent={
             onSelectAgent

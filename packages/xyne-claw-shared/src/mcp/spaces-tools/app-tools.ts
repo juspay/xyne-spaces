@@ -154,9 +154,12 @@ export async function callAppTool(name: string, args: Record<string, unknown> | 
       }
 
       // Cross-channel: join (idempotent) then post
+      if (!/^[\w-]+$/.test(targetChannelId)) {
+        return { content: [{ type: "text", text: "targetChannelId must be a channel ID (letters, digits, - and _). Resolve it with spaces-channels." }], isError: true };
+      }
       let channelName = targetChannelId;
       try {
-        const joinRes = (await spacesAppFetch(`/channel/${targetChannelId}/join`, {})) as { channelName?: string };
+        const joinRes = (await spacesAppFetch(`/channel/${encodeURIComponent(targetChannelId)}/join`, {})) as { channelName?: string };
         channelName = joinRes.channelName ?? targetChannelId;
       } catch (e) {
         const errText = errMsg(e);

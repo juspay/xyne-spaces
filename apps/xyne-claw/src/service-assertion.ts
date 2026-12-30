@@ -8,7 +8,8 @@
  * run-scoped calls it comes from the run's session token, which claw-auth issued.
  *
  * Header `x-service-assertion: <JWT>`, typ "xyne-service+jwt", ES256, kid.
- * Claims { iss <service>, aud <service>, htm, htu (path, no query), iat, exp ≤ 60 s, jti }.
+ * Claims { iss <service>, aud <service>, htm, htu (path, no query), iat, exp ≤ 60 s, jti, bh (optional:
+ * the request body's hash, which binds it) }.
  *
  * The private key stays in this process: tools and sandboxes get a signing
  * function (serviceAuthHeaders), never the key.
@@ -72,34 +73,58 @@ function signJwt(typ: string, payload: Record<string, unknown>): string {
   return `${input}.${b64url(sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }))}`;
 }
 
-/** One-shot assertion from the runtime to `aud` for `method path`. Throws when no key is configured. */
-export function signServiceAssertion(aud: Audience, method: string, path: string): string {
+/**
+ * One-shot assertion from the runtime to `aud` for `method path`, and for one body when given its
+ * hash (as `aud` reads `bh`). Throws when no key is configured.
+ */
+export function signServiceAssertion(aud: Audience, method: string, path: string, bodyHash?: string): string {
   const now = Math.floor(Date.now() / 1000);
-  return signJwt(SERVICE_ASSERTION_TYP, { iss: SELF, aud, iat: now, exp: now + LIFETIME_SECONDS, jti: randomUUID(), htm: method.toUpperCase(), htu: path.split("?")[0] });
+  return signJwt(SERVICE_ASSERTION_TYP, { iss: SELF, aud, iat: now, exp: now + LIFETIME_SECONDS, jti: randomUUID(), htm: method.toUpperCase(), htu: path.split("?")[0], ...(bodyHash ? { bh: bodyHash } : {}) });
 }
 
 /**
- * Lets the sandbox router (claw-deployments/kata-infra/sandbox-router-ws) pass calls to one port of
- * one sandbox. The router checks it when a call or connection starts and doesn't forward it.
+ * Lets the sandbox router (claw-deployments/kata-infra/sandbox-router-ws) pass one call to one port of
+ * one sandbox. The router checks it when the call starts and sends it on: the sandbox can check it too.
  */
-export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port }, lifetimeSeconds) => {
+export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port, method, path }, lifetimeSeconds) => {
   const now = Math.floor(Date.now() / 1000);
   return {
     "X-Sandbox-Token": signJwt("xyne-sandbox+jwt", {
-      iss: SELF, aud: "xyne-sandbox-router", iat: now, exp: now + lifetimeSeconds, sbx: sandboxId, ns: namespace, port,
+      iss: SELF, aud: "xyne-sandbox-router", iat: now, exp: now + lifetimeSeconds, sbx: sandboxId, ns: namespace, port, htm: method, htu: path,
     }),
   };
 };
+
+const POD_ADDRESS_TYP = "xyne-pod-address+jwt";
+
+/** This pod's address as it publishes it for the other pods (run-ownership.ts), signed with the key they share. */
+export function signPodAddress(pod: string, url: string, lifetimeSeconds: number): string {
+  const now = Math.floor(Date.now() / 1000);
+  return signJwt(POD_ADDRESS_TYP, { iss: SELF, aud: SELF, iat: now, exp: now + lifetimeSeconds, pod, url });
+}
+
+/** The address in `raw` when a runtime pod signed it for `pod` and it is current, else null. */
+export function readPodAddress(raw: string, pod: string): string | null {
+  const [h, p, sig, ...more] = raw.split(".");
+  const header = decodePart(h);
+  const claims = decodePart(p);
+  if (!header || !claims || !sig || more.length || header["alg"] !== "ES256" || header["typ"] !== POD_ADDRESS_TYP) return null;
+  const key = issuerKey(SELF, typeof header["kid"] === "string" ? header["kid"] : "");
+  if (!key || !verify("sha256", Buffer.from(`${h}.${p}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"))) return null;
+  const { pod: named, url, exp } = claims;
+  const current = typeof exp === "number" && exp >= Math.floor(Date.now() / 1000) - CLOCK_SKEW_SECONDS;
+  return named === pod && current && typeof url === "string" && url ? url : null;
+}
 
 /**
  * Headers proving the runtime is calling `url` with `method` (default claw-auth).
  * Pass a run's session token as `sessionToken` for run-scoped calls; claw-auth
  * takes the user from it, never from x-user-id.
  */
-export function serviceAuthHeaders(method: string, url: string, opts: { aud?: Audience; sessionToken?: string } = {}): Record<string, string> {
+export function serviceAuthHeaders(method: string, url: string, opts: { aud?: Audience; sessionToken?: string; bodyHash?: string } = {}): Record<string, string> {
   const path = /^https?:\/\//i.test(url) ? new URL(url).pathname : (url.split("?")[0] ?? url);
   return {
-    [SERVICE_ASSERTION_HEADER]: signServiceAssertion(opts.aud ?? "xyne-claw-auth", method, path),
+    [SERVICE_ASSERTION_HEADER]: signServiceAssertion(opts.aud ?? "xyne-claw-auth", method, path, opts.bodyHash),
     ...(opts.sessionToken ? { "x-session-token": opts.sessionToken } : {}),
   };
 }

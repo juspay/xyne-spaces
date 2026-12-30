@@ -85,6 +85,43 @@ describe('FlowJSON mobile normalization', () => {
     assert.match(markdown, /---/);
   });
 
+  it('keeps all three fields visible when a broadcast label ends on another line', () => {
+    const fields = 'First: <!here|\nSecond: visible\nThird: a > b';
+    assert.equal(normalizeFlowTextToMarkdown(fields), fields);
+    for (const token of ['<@u|', '<#c|', '<!subteam^g|', '<userid:u:', '<https://example.com|']) {
+      const text = token + '\r\nlabel>';
+      assert.equal(normalizeFlowTextToMarkdown(text), text);
+    }
+  });
+
+  it('preserves inline code and fenced code while normalizing surrounding text', () => {
+    const tokens = '<@u> <!here> <https://example.com|link> :alert:';
+    const code = [
+      '`' + tokens + '` and ``a ` ' + tokens + '``',
+      '```' + tokens + '```',
+      '````ts',
+      '```',
+      tokens,
+      '````more',
+      tokens,
+      '  ````` ',
+    ].join('\n');
+    const text = ':alert: ' + code + '\n:alert:';
+    const expected = '⚠️ ' + code + '\n⚠️';
+    assert.equal(normalizeFlowTextToMarkdown(text), expected);
+    assert.equal(replaceEmojiShortcodesWithMarkdown(text), expected);
+    assert.equal(normalizeFlowTextToMarkdown('<@u> `<@u>`', { mentionLinks: false }), '@u `<@u>`');
+  });
+
+  it('knows tilde fences, and a line of inline code with text after it', () => {
+    const fenced = ['~~~ts', ':alert:', '```', '~~', ':alert:', '~~~~'].join('\n');
+    assert.equal(normalizeFlowTextToMarkdown(fenced + '\n:alert:'), fenced + '\n⚠️');
+    assert.equal(
+      normalizeFlowTextToMarkdown('```:alert:``` :alert:\n:alert:'),
+      '```:alert:``` ⚠️\n⚠️',
+    );
+  });
+
   it('recognizes every embedded FlowJSON wrapper', () => {
     const first = { version: '2.0', screenId: 'one', components: [] };
     const second = { version: '2.0', screenId: 'two', components: [] };

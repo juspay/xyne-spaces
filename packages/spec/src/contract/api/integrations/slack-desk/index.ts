@@ -1,5 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { SlackDeskTriggerMode } from '../../../enums.js';
 
 const dateish = z.union([z.date(), z.string()]);
@@ -36,7 +37,7 @@ const ozonetelMutation = z.object({ ok: z.literal(true), subscribeMessage: z.str
 const channelId = z.object({ channelId: z.string() });
 const conversationId = z.object({ conversationId: z.string() });
 /** A reply posted from the desk into the source thread. */
-const deskReplyBody = z.object({ body: z.string().optional(), attachmentIds: z.array(z.string()).optional() });
+const deskReplyBody = z.object({ body: unreadableString().optional(), attachmentIds: z.array(z.string()).optional() });
 
 // ─── Slack desk (`/integrations/slack-desk`) ───────────────────────────────────
 
@@ -150,7 +151,7 @@ export const integrationsSlackDesk = route('/slack-desk', {
     body: z.object({ slackChannelId: z.string().trim().min(1) }),
     response: z.object({ slackChannel: z.object({ sourceId: z.string(), slackChannelId: z.string() }) }),
   },
-  reply: { method: 'POST', path: '/:conversationId/reply', params: conversationId, body: deskReplyBody, response: z.object({ ...deskReplyResult, slackTs: z.string() }) },
+  reply: { method: 'POST', path: '/:conversationId/reply', params: conversationId, body: deskReplyBody, sourceToDerived: { body: {} }, response: z.object({ ...deskReplyResult, slackTs: z.string() }) },
   disconnect: {
     method: 'POST',
     path: '/:channelId/disconnect',

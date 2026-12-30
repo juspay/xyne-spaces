@@ -16,21 +16,21 @@ import { logger } from '@/utils/logger';
  */
 export const createRecurringSeries = controller(
   api.calls.series.create,
-  { invalidRequest: () => new ContractError(500, { success: false, error: 'Failed to create recurring call series' }) },
-  ({ body, derived, user }) => scheduleCallController.createSeries(user!, body, derived?.fields.description),
+  { rateLimit: 'callInvite', invalidRequest: () => new ContractError(500, { success: false, error: 'Failed to create recurring call series' }) },
+  ({ body, derived, user }) => scheduleCallController.createSeries(user!, body, derived?.fields.description, derived?.fields.title),
 );
 
 /** POST /calls/series/:seriesId/update: edit a series; title and time changes cascade to its SCHEDULED instances. */
 export const updateRecurringSeries = controller(
   api.calls.series.update,
-  { invalidRequest: invalidEditRequest },
-  ({ params, body, user }) => scheduleCallController.updateSeries(user!, params.seriesId, body),
+  { rateLimit: 'callInvite', invalidRequest: invalidEditRequest },
+  ({ params, body, derived, user }) => scheduleCallController.updateSeries(user!, params.seriesId, body, derived?.fields.title),
 );
 
 /**
  * DELETE /calls/series/:seriesId: cancel an entire recurring series. Marks all future SCHEDULED
  * instances as CANCELLED (preserves records), removes their Bull jobs, and marks the series as
- * CANCELLED. The emails carry the series title, which is not stored encrypted.
+ * CANCELLED. The emails carry the series title as an UnreadableString.
  */
 export const cancelRecurringSeries = controller(api.calls.series.cancel, async ({ params, query, user }) => {
   const userId = user!.id;

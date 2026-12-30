@@ -11,7 +11,7 @@
  * Pure data: no runtime imports, so any service can load it.
  */
 
-export type OptimizationGroup = "answering" | "tools" | "context" | "routing" | "twin" | "messaging";
+export type OptimizationGroup = "answering" | "tools" | "context" | "routing" | "twin";
 
 export interface OptimizationSpec {
   /** Short sentence-case name shown on the toggle. */
@@ -57,11 +57,6 @@ export const OPTIMIZATION_GROUPS: ReadonlyArray<{ id: OptimizationGroup; title: 
     id: "twin",
     title: "Digital twin & memory",
     description: "Only affects twin (@user) runs and the memory that feeds them.",
-  },
-  {
-    id: "messaging",
-    title: "Messaging channels",
-    description: "How progress reaches people on channels that show nothing while the agent works.",
   },
 ];
 
@@ -208,14 +203,6 @@ export const OPTIMIZATIONS = {
     summary: "Built-in server subagents (spaces, bitbucket, …) are not offered; their tools are catalogued and the agent loads and calls them itself.",
     detail: "No run waits on a nested subagent. Custom subagents are kept.",
     group: "tools",
-    defaultOn: false,
-    scope: "agent",
-  },
-  interim_messages: {
-    label: "Send interim messages",
-    summary: "Text the model writes alongside a tool call is sent as soon as that turn ends, and only the last turn is kept as the final answer.",
-    detail: "For messaging channels such as WhatsApp, where nothing else shows progress.",
-    group: "messaging",
     defaultOn: false,
     scope: "agent",
   },

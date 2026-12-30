@@ -357,8 +357,6 @@ class VespaClient {
   }
 
   /**
-   * `privateQuery`: the query is unsent text, so an error body, which can echo it, is not logged.
-   *
    * `encryptedSummaries`: the encryption gateway answers this search from the encrypted twins
    * (`X-Vespa-Summaries: encrypted`): text fields come back as workspace-key ciphertext, not hashes.
    * Only for answers read as they are, with no Postgres refill: the Claw routes, which re-encrypt
@@ -372,11 +370,11 @@ class VespaClient {
    */
   async search<T>(
     payload: object,
-    { privateQuery = false, encryptedSummaries = false, workspaceId }: { privateQuery?: boolean; encryptedSummaries?: boolean; workspaceId?: string } = {},
+    { encryptedSummaries = false, workspaceId }: { encryptedSummaries?: boolean; workspaceId?: string } = {},
   ): Promise<T> {
     const workspace = workspaceId ?? currentWorkspaceId() ?? undefined;
     if (!this.searchServiceUrl) {
-      return this.searchDirect<T>(payload, { privateQuery, encryptedSummaries, workspaceId: workspace });
+      return this.searchDirect<T>(payload, { encryptedSummaries, workspaceId: workspace });
     }
     return this.searchThroughOrchestrator<T>(payload, encryptedSummaries, workspace);
   }
@@ -410,7 +408,7 @@ class VespaClient {
    */
   async searchDirect<T>(
     searched: object,
-    { privateQuery = false, encryptedSummaries = false, workspaceId }: { privateQuery?: boolean; encryptedSummaries?: boolean; workspaceId?: string } = {},
+    { encryptedSummaries = false, workspaceId }: { encryptedSummaries?: boolean; workspaceId?: string } = {},
   ): Promise<T> {
     const url = `${this.queryEndpoint}/search/`;
 
@@ -442,12 +440,9 @@ class VespaClient {
       });
 
       if (!response.ok) {
-        const errorText = response.statusText;
-        const errorBody = await response.text();
-        this.logger.error(
-          `Vespa search failed - Status: ${response.status}, StatusText: ${errorText}`,
-        );
-        this.logger.error(`Vespa error body: ${privateQuery ? '(private query, not logged)' : errorBody}`);
+        // The body can quote the query: it is read, to free the connection, but not logged.
+        await response.text();
+        this.logger.error(`Vespa search failed - Status: ${response.status}, StatusText: ${response.statusText}`);
         throw new Error(`Failed to search: ${response.status} ${response.statusText}`);
       }
 

@@ -57,6 +57,22 @@ export function scopeHint(scope: McpScope): string {
   return SCOPE_HINTS.get(scope) ?? 'This connector has no publish scope recorded.';
 }
 
+/** A connector the tool catalog leaves out: a custom one no admin has approved yet, so without tools. */
+export function unapprovedEntry(server: McpServer): McpCatalogEntry {
+  return {
+    slug: server.type,
+    label: server.name,
+    description: server.description ?? '',
+    iconType: server.type,
+    usageCount: 0,
+    tools: [],
+    server,
+    category: deriveMcpCategory(server),
+    scope: connectorScope(server),
+    selectable: false,
+  };
+}
+
 export function buildMcpCatalog(
   availableTools: AvailableTools | null,
   servers: readonly McpServer[],

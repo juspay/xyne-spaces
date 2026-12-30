@@ -52,6 +52,12 @@ describe("buildSetupOrchestratorScript", () => {
     expect(script).toContain("PREBAKE_DEADLINE");
   });
 
+  it("doesn't wait for a prebake when setup itself clones the repository", () => {
+    const own = buildSetupOrchestratorScript({ ...makeConfig(), skipBakedCloneWait: true });
+    expect(own).not.toContain("prebake");
+    expect(own).toContain(`echo ready > "$READY_FILE"`);
+  });
+
   it("guards services/devserver launch on the markerPath", () => {
     expect(script).toContain("[ -f '/tmp/services-up' ]");
     expect(script).toContain("[ -f '/tmp/dev-up' ]");

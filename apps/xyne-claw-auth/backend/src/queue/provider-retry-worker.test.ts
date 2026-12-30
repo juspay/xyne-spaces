@@ -2,20 +2,30 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   store: new Map<string, string>(),
+  waiting: new Map<string, Set<string>>(),
   runFor: vi.fn(),
+  providerState: "capacity",
+  cancelRun: vi.fn(async () => ({ status: 200, body: {} })),
+  cancelRunRecovery: vi.fn(async () => true),
   order: [] as string[],
+  queues: [] as string[],
+  added: [] as Array<{ id: string; data: unknown }>,
   startRetry: vi.fn(),
   failIfRunning: vi.fn(async () => 1),
-  process: undefined as undefined | ((job: { data: unknown }) => Promise<void>),
+  process: undefined as undefined | ((job: { id: string; data: unknown }) => Promise<void>),
   findBySlug: vi.fn(),
   getAgentBotAuth: vi.fn(),
   spacesBot: vi.fn(),
+  answersAsBefore: vi.fn(async () => {}),
 }));
 
 vi.mock("bullmq", () => ({
-  Queue: class {},
+  Queue: class {
+    constructor(name: string) { mocks.queues.push(name); }
+    async add(_n: string, data: unknown, opts: { jobId: string }) { mocks.added.push({ id: opts.jobId, data }); }
+  },
   Worker: class {
-    constructor(_name: string, process: (job: { data: unknown }) => Promise<void>) { mocks.process = process; }
+    constructor(name: string, process: (job: { id: string; data: unknown }) => Promise<void>) { mocks.queues.push(name); mocks.process = process; }
     on() { return this; }
   },
 }));
@@ -23,22 +33,31 @@ vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
       get: async (k: string) => mocks.store.get(k) ?? null,
-      set: async (k: string, v: string) => {
+      eval: async (_lua: string, _n: number, k: string, v: string) => (mocks.store.get(k) === v && mocks.store.delete(k) ? 1 : 0),
+      set: async (k: string, v: string, _ex?: string, _ttl?: number, nx?: string) => {
+        if (nx && mocks.store.has(k)) return null;
         mocks.store.set(k, v);
         return "OK";
       },
       del: async (k: string) => (mocks.store.delete(k) ? 1 : 0),
+      sadd: async (k: string, v: string) => mocks.waiting.set(k, (mocks.waiting.get(k) ?? new Set()).add(v)),
+      srem: async (k: string, v: string) => mocks.waiting.get(k)?.delete(v),
+      smembers: async (k: string) => [...(mocks.waiting.get(k) ?? [])],
+      expire: async () => 1,
     }),
   },
 }));
-vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://claw-auth", xyneClawUrl: "http://claw" } }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), internalUrl: "http://claw-auth", xyneClawUrl: "http://claw" } }));
 vi.mock("../repositories/index.js", () => ({ agentRepository: { findBySlug: mocks.findBySlug }, agentRunRepository: { startRetry: mocks.startRetry, failIfRunning: mocks.failIfRunning } }));
 vi.mock("xyne-claw-shared", () => ({ buildCapacityRetryFlow: vi.fn() }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: mocks.getAgentBotAuth, spacesBotUrl: vi.fn() }));
 vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: mocks.spacesBot }));
 vi.mock("../lib/card-signing.js", () => ({ sealCard: (flow: unknown) => flow }));
-vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor }));
+vi.mock("../lib/session-context.js", () => ({ answersAsBefore: mocks.answersAsBefore }));
+vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor, cancelRun: mocks.cancelRun }));
+vi.mock("./run-recovery-worker.js", () => ({ cancelRunRecovery: mocks.cancelRunRecovery }));
+vi.mock("../lib/safe-fetch.js", () => ({ internalFetch: async () => Response.json({ data: { state: mocks.providerState } }) }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({}) }));
 vi.mock("../acl/identity.js", () => ({
   userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId }),
@@ -46,14 +65,15 @@ vi.mock("../acl/identity.js", () => ({
     ({ kind: "run", userId: "agent", ids: ["agent"], orgId, sessionId, agentSlug, workspaceId }),
 }));
 
-import { cancelRetryByToken, initProviderRetryWorker, rerun, retryNowByToken } from "./provider-retry-worker.js";
+import { cancelRetryByToken, expectProviderRetry, initProviderRetryWorker, rerun, retryNowByToken, scheduleProviderRetry, stopProviderRetries } from "./provider-retry-worker.js";
+import { signNote } from "../lib/session-note.js";
 import { currentPrincipal } from "../acl/principal.js";
 
 const redispatch = { userId: "claw-user-1", task: "hi", agentSlug: "a", orgId: "o", conversationId: "c-1", channelId: "ch" };
 function stored(extra: Record<string, unknown> = {}): void {
   mocks.store.set(
-    "capacity-retry-ctx:tok",
-    JSON.stringify({ retryToken: "tok", provider: "spaces", automation: false, redispatch: { ...redispatch, ...extra } }),
+    "sealed:capacity-retry-ctx:tok",
+    signNote("sealed:capacity-retry-ctx:tok", { retryToken: "tok", provider: "spaces", automation: false, redispatch: { ...redispatch, ...extra } }),
   );
 }
 
@@ -94,7 +114,7 @@ describe("Retry now", () => {
     stored();
     expect(await retryNowByToken("tok", ["claw-user-1"])).toBe("failed");
     expect(mocks.store.has("capacity-retry-cancel:tok")).toBe(false);
-    expect(mocks.store.has("capacity-retry-ctx:tok")).toBe(true);
+    expect(mocks.store.has("sealed:capacity-retry-ctx:tok")).toBe(true);
   });
 });
 
@@ -199,9 +219,125 @@ describe("the retry card", () => {
     mocks.getAgentBotAuth.mockImplementation(async () => { seen.push(currentPrincipal()); return { token: "t", botUserId: "bot-1", appId: "app-1", workspaceId: "ws-1" }; });
     mocks.spacesBot.mockImplementation(async () => { seen.push(currentPrincipal()); return {}; });
     initProviderRetryWorker();
-    await mocks.process!({ data: { retryToken: "tok-card", provider: "spaces", automation: false, attempt: 1, startedAt: 0, card: { messageId: "m1" }, redispatch: { ...redispatch, workspaceId: "ws-1" } } });
+    const id = "capacity-retry:tok-card:1";
+    const job = { retryToken: "tok-card", provider: "spaces", automation: false, attempt: 1, startedAt: 0, card: { messageId: "m1" }, redispatch: { ...redispatch, workspaceId: "ws-1" } };
+    // Only a job this service queued, under its own id, is taken.
+    await mocks.process!({ id, data: job });
+    await mocks.process!({ id: "capacity-retry:other:1", data: { sealed: signNote(id, job) } });
+    expect(seen).toEqual([]);
+    await mocks.process!({ id, data: { sealed: signNote(id, job) } });
     expect(mocks.getAgentBotAuth).toHaveBeenCalledWith("agent-1", "ws-1");
     expect(mocks.spacesBot).toHaveBeenCalledWith("chat/updateMessage", expect.anything(), { clawAgentId: "agent-1", workspaceId: "ws-1" });
     expect(seen).toEqual([expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" }), expect.objectContaining({ userId: "claw-user-1" })]);
   });
+});
+
+it("a message that is in the conversation already isn't stored again", async () => {
+  mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
+  await rerun({ ...redispatch, alreadyPersisted: true }, undefined);
+  await rerun(redispatch, undefined);
+  expect(mocks.runFor.mock.calls.map(([body]) => (body as Record<string, unknown>)["__skipUserMessagePersist"])).toEqual([true, undefined]);
+});
+
+it("a message's recordings are named to its new run", async () => {
+  mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
+  const recordingRefs = [{ attachmentId: "att-1", fileName: "demo.mp4", mimeType: "video/mp4", fileSize: 10 }];
+  await rerun({ ...redispatch, recordingRefs });
+  expect(mocks.runFor).toHaveBeenCalledWith(expect.objectContaining({ recordingRefs }), expect.anything());
+});
+
+it("a retry that started answers as the run before it did", async () => {
+  mocks.runFor.mockReset().mockResolvedValueOnce({ ok: false, status: 503, error: "busy" }).mockResolvedValue({ ok: true, sessionId: "s" });
+  await rerun({ ...redispatch, responseMode: "conversation" });
+  expect(mocks.answersAsBefore).not.toHaveBeenCalled();
+  await rerun({ ...redispatch, responseMode: "conversation" });
+  expect(mocks.answersAsBefore).toHaveBeenCalledExactlyOnceWith("s", { agentSlug: "a", responseMode: "conversation" });
+});
+
+describe("a scheduled retry", () => {
+  it("is queued and kept closed, for this release's worker only, and its button starts it", async () => {
+    mocks.store.clear();
+    await scheduleProviderRetry({ retryToken: "tok-new", provider: "spaces", automation: false, redispatch, stoppedIn: "c-1" });
+    expect(JSON.stringify([mocks.added, [...mocks.store.values()]])).not.toContain("claw-user-1");
+    expect(mocks.added.at(-1)!.id).toBe("capacity-retry:tok-new:0");
+    initProviderRetryWorker();
+    expect(new Set(mocks.queues)).toEqual(new Set(["provider-capacity-retry-sealed"]));
+    mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
+    expect(await retryNowByToken("tok-new", ["claw-user-1"])).toBe("started");
+    // The queued job itself opens too, under the id it was queued with.
+    mocks.store.clear();
+    await mocks.process!(mocks.added.at(-1)!);
+    expect(mocks.added.at(-1)!.id).toBe("capacity-retry:tok-new:1");
+  });
+});
+
+describe("/stop while the provider has room again", () => {
+  const schedule = (retryToken: string) => scheduleProviderRetry({ retryToken, provider: "spaces", automation: false, redispatch, stoppedIn: "c-1" });
+  beforeEach(() => {
+    mocks.store.clear();
+    mocks.waiting.clear();
+    mocks.providerState = "available";
+    mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "started" });
+    mocks.cancelRun.mockClear();
+    mocks.cancelRunRecovery.mockClear();
+    initProviderRetryWorker();
+  });
+
+  it("ends the retries that wait in the conversation for that agent, once", async () => {
+    await schedule("tok-stop");
+    const job = mocks.added.at(-1)!;
+    expect(await stopProviderRetries("c-1", "other")).toBe(0);
+    expect(await stopProviderRetries("c-2", "a")).toBe(0);
+    expect(await stopProviderRetries("c-1", "a")).toBe(1);
+    expect(await stopProviderRetries("c-1", "a")).toBe(0);
+    await mocks.process!(job);
+    expect(mocks.runFor).not.toHaveBeenCalled();
+    expect(mocks.added.at(-1)).toBe(job);
+  });
+
+  it("cancels a run that was being started", async () => {
+    await schedule("tok-late");
+    mocks.runFor.mockImplementation(async () => {
+      expect(await stopProviderRetries("c-1", "a")).toBe(1);
+      return { ok: true, sessionId: "started" };
+    });
+    await mocks.process!(mocks.added.at(-1)!);
+    expect(mocks.cancelRunRecovery).toHaveBeenCalledWith("started");
+    expect(mocks.cancelRun).toHaveBeenCalledWith("started", "claw-user-1");
+  });
+
+  it("is not undone by the card's button, before or while that starts the run", async () => {
+    await schedule("tok-click");
+    const job = mocks.added.at(-1)!;
+    mocks.runFor.mockImplementation(async () => {
+      await stopProviderRetries("c-1", "a");
+      return { ok: false, error: "busy" };
+    });
+    expect(await retryNowByToken("tok-click", ["claw-user-1"])).toBe("ended");
+    expect(await retryNowByToken("tok-click", ["claw-user-1"])).toBe("ended");
+    await mocks.process!(job);
+    expect(mocks.runFor).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds a retry whose card is just being shown", async () => {
+    await expectProviderRetry("tok-early", "c-1", "a");
+    expect(await stopProviderRetries("c-1", "a")).toBe(1);
+    await schedule("tok-early");
+    await mocks.process!(mocks.added.at(-1)!);
+    expect(mocks.runFor).not.toHaveBeenCalled();
+  });
+
+  it("does not count a retry that its card ended", async () => {
+    await schedule("tok-card");
+    expect(await cancelRetryByToken("tok-card", ["claw-user-1"])).toBe(true);
+    expect(await stopProviderRetries("c-1", "a")).toBe(0);
+  });
+});
+
+it("a retry plans first when the run before it did", async () => {
+  mocks.runFor.mockReset().mockResolvedValue({ ok: true, sessionId: "s" });
+  mocks.answersAsBefore.mockClear();
+  await rerun({ ...redispatch, mode: "plan", responseMode: "conversation" });
+  expect(mocks.runFor.mock.calls[0]![0]).toMatchObject({ mode: "plan" });
+  expect(mocks.answersAsBefore).toHaveBeenCalledExactlyOnceWith("s", { agentSlug: "a", responseMode: "conversation", mode: "plan" });
 });

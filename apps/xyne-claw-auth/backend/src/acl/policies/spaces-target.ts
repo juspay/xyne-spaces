@@ -54,7 +54,7 @@ async function spacesMember(p: PersonInOrg, req: Request): Promise<{ spacesUserI
 /** May the agent post in this channel for `p`? */
 export async function channel(p: Principal, channelId: string, req: Request): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
-  // A run may always post where it already is (a Spaces channel, a WhatsApp chat, a Slack channel).
+  // A run may always post where it already is (a Spaces channel, a Slack channel).
   // A browser chat isn't in its row's channel, it was only opened there: that one is asked about.
   if (p.kind === "run") {
     const own = await ownRun(p);

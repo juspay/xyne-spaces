@@ -6,11 +6,11 @@ import type {
   BotEvent,
 } from '@/bots/unified/types/index.js';
 
-type AutomationsBotInput = { message: string };
+type AutomationsBotInput = { message?: string };
 type AutomationsBotOutput = { response: string };
 
 const AutomationsBotInputSchema = z.object({
-  message: z.string(),
+  message: z.string().optional(),
 });
 
 const AutomationsBotOutputSchema: z.ZodType<AutomationsBotOutput> = z.object({

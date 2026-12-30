@@ -61,7 +61,8 @@ export function encryptResponseBodyMiddleware(
   const originalJson = res.json.bind(res);
 
   res.json = ((body?: unknown): Response => {
-    if (!req.user?.sid || !body || typeof body !== 'object' || transformedAnswers.has(req)) {
+    // A signed-in session's answer, and a pinned proxy's (Claw, the transit proxies), are encrypted for that caller.
+    if (!req.user || !(req.user.sid || req.proxyClient) || !body || typeof body !== 'object' || transformedAnswers.has(req)) {
       return originalJson(body);
     }
 

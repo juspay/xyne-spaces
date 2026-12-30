@@ -43,15 +43,16 @@ interface Chunk {
 }
 
 const CHUNK_WORDS = 450;
+/** A source with more is refused: thousands of tiny sections, each to be encrypted, embedded and stored. */
+export const MAX_CHUNKS = 2000;
 
 /**
  * Split a source on markdown headings, then on paragraphs when a section is long. Each chunk starts with
- * "title > heading path" so it keeps its context when retrieved alone.
+ * the title, so it keeps its context when retrieved alone. Throws past MAX_CHUNKS.
  */
 export function chunkSource(text: string, title: string): Chunk[] {
   const lines = text.split('\n');
   const chunks: Chunk[] = [];
-  const headings: string[] = [];
   let buf: string[] = [];
   let start = 1;
   let words = 0;
@@ -59,9 +60,8 @@ export function chunkSource(text: string, title: string): Chunk[] {
   const flush = (endLine: number) => {
     const body = buf.join('\n').trim();
     if (body) {
-      const parts = [title, ...headings.filter(Boolean)];
-      const path = parts.filter((h, i) => i === 0 || h.toLowerCase() !== parts[i - 1]!.toLowerCase()).join(' > ');
-      chunks.push({ text: `${path}\n\n${body}`, span: `L${start}-${endLine}` });
+      if (chunks.length === MAX_CHUNKS) throw new Error(`brain: the source makes more than ${MAX_CHUNKS} chunks`);
+      chunks.push({ text: `${title}\n\n${body}`, span: `L${start}-${endLine}` });
     }
     buf = [];
     words = 0;
@@ -69,13 +69,8 @@ export function chunkSource(text: string, title: string): Chunk[] {
 
   lines.forEach((line, i) => {
     const lineNo = i + 1;
-    // The rest of the line is cut off, not matched: an upload can have one line of 1 MB.
-    const h = /^(#{1,6})[ \t]/.exec(line);
-    if (h) {
+    if (/^#{1,6}[ \t]/.test(line)) {
       flush(lineNo - 1);
-      const level = h[1]!.length;
-      headings.length = Math.max(0, level - 1);
-      headings[level - 1] = line.slice(h[0].length).trim();
       start = lineNo;
       buf.push(line);
       return;

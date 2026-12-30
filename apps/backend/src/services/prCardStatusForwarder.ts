@@ -3,14 +3,17 @@
 // webhook services).
 
 import { config } from '@/config/env';
-import { sanitizeForLog } from '@/git-providers/github/apis';
+import { sanitizeForLog } from '@/utils/sanitizeForLog';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { workspaceQuery } from '@/claw/workspaceFacts';
 import { logger } from '@/utils/logger';
 
 /** The PR card statuses a webhook can drive (subset of PrStatus in xyne-claw-shared/flow/pr-flow.ts). */
 export type PrCardStatus = 'created' | 'merged' | 'declined' | 'deleted';
 
 export interface PrCardStatusEvent {
+  /** The workspace the git webhook is for: only a card of its org is updated. */
+  workspaceId: string;
   provider: 'github' | 'bitbucket';
   status: PrCardStatus;
   prUrl: string;
@@ -33,28 +36,30 @@ export function forwardPrCardStatus(ev: PrCardStatusEvent, logPrefix: string): v
   const base = config.xyneClaw?.webhookUrl;
   if (!base) return; // not wired in this env → skip silently
 
-  const url = `${base.replace(/\/+$/, '')}/pr-event`;
-  let auth: Record<string, string>;
-  try {
-    auth = serviceAuthHeaders('xyne-claw-auth', 'POST', url);
-  } catch {
-    return; // Spaces can't sign in this env → skip silently, like an unwired URL
-  }
-
-  void fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...auth },
-    body: JSON.stringify(ev),
-    signal: AbortSignal.timeout(10_000),
-  })
-    .then((res) => {
-      if (!res.ok) {
-        logger.warn(`${logPrefix} pr-card forward non-OK (HTTP ${res.status}) for PR ${sanitizeForLog(ev.prUrl)}`);
-      }
-    })
-    .catch((err) => {
-      logger.warn(
-        `${logPrefix} pr-card forward failed for PR ${sanitizeForLog(ev.prUrl)}: ${err instanceof Error ? err.message : String(err)}`,
-      );
+  const { workspaceId, ...event } = ev;
+  const forward = async (): Promise<void> => {
+    const url = `${base.replace(/\/+$/, '')}/pr-event?${await workspaceQuery(workspaceId)}`;
+    let auth: Record<string, string>;
+    try {
+      auth = serviceAuthHeaders('xyne-claw-auth', 'POST', url);
+    } catch {
+      return; // Spaces can't sign in this env → skip silently, like an unwired URL
+    }
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...auth },
+      body: JSON.stringify(event),
+      signal: AbortSignal.timeout(10_000),
     });
+    if (!res.ok) {
+      logger.warn(
+        `${logPrefix} pr-card forward non-OK (HTTP ${res.status}) for PR ${sanitizeForLog(ev.prUrl)}`
+      );
+    }
+  };
+  void forward().catch((err) => {
+    logger.warn(
+      `${logPrefix} pr-card forward failed for PR ${sanitizeForLog(ev.prUrl)}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  });
 }

@@ -4,6 +4,8 @@ import { Check, Copy, ExternalLink, Link2, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Popover } from '../../../ui/Popover';
 import {
+  DESIGN_SHARE_DAYS,
+  designShareEnds,
   designShareQueryKey,
   designShareUrl,
   designShareViews,
@@ -12,6 +14,8 @@ import {
   publishShareErrorMessage,
   revokeDesignShare,
   type DesignShare,
+  type DesignShareDays,
+  type DesignShareInput,
 } from '../../../../services/XyneAI/designShareService';
 
 const ACTION =
@@ -36,7 +40,9 @@ export function DesignShareButton({
       type='button'
       disabled={!shareable}
       aria-label='Share design'
-      title={shareable ? 'Share a public link' : 'Only saved versions can be shared'}
+      title={
+        shareable ? 'Share a link with your organization' : 'Only saved versions can be shared'
+      }
       className='inline-flex h-7 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:bg-secondary/60 hover:text-foreground disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-secondary data-[state=open]:text-foreground'
       data-track-category='AskAI'
       data-track-name='design-share-open'
@@ -105,16 +111,30 @@ function DesignSharePanel({
   const url = share ? designShareUrl(share.sharePath, window.location.origin) : '';
   const outdated = share !== null && share.attachmentId !== attachmentId;
 
-  const publish = async (): Promise<void> => {
+  const publish = async (
+    input: DesignShareInput = { attachmentId, conversationId, title },
+  ): Promise<void> => {
     setBusy('publish');
     try {
-      const next = await publishDesignShare({ attachmentId, conversationId, title });
+      const next = await publishDesignShare(input);
       queryClient.setQueryData<DesignShare | null>(queryKey, next);
     } catch (error) {
-      toast.error(publishShareErrorMessage(error, 'Could not create the link'));
+      toast.error(publishShareErrorMessage(error, 'Could not save the link'));
     } finally {
       setBusy(null);
     }
+  };
+
+  // The version published last, which may be newer than the one shown here.
+  const changeEnd = async (days: DesignShareDays): Promise<void> => {
+    const current = (await getDesignShare(conversationId).catch(() => null)) ?? share;
+    if (!current) return;
+    await publish({
+      attachmentId: current.attachmentId,
+      conversationId,
+      title: current.title,
+      expiresInDays: days,
+    });
   };
 
   const revoke = async (): Promise<void> => {
@@ -144,7 +164,7 @@ function DesignSharePanel({
       <div>
         <p className='text-sm font-semibold text-foreground'>Share design</p>
         <p className='text-xs text-muted-foreground'>
-          Anyone with the link can view it, without signing in.
+          Members of your organization can view it with the link, signed in.
         </p>
       </div>
 
@@ -200,6 +220,29 @@ function DesignSharePanel({
               <ExternalLink className='h-3.5 w-3.5' />
             </a>
           </div>
+          <div className='flex items-center justify-between gap-2 text-xs text-muted-foreground'>
+            <span data-testid='design-share-ends'>{designShareEnds(share.expiresAt)}</span>
+            <select
+              value=''
+              disabled={busy !== null}
+              aria-label='Change end date'
+              onChange={event => {
+                const days = DESIGN_SHARE_DAYS.find(d => d === Number(event.target.value));
+                if (days) void changeEnd(days);
+              }}
+              className='h-7 rounded-md border border-border bg-background px-1.5 text-xs text-foreground disabled:opacity-50'
+              data-track-category='AskAI'
+              data-track-name='design-share-end-date'
+              data-testid='design-share-end-date'
+            >
+              <option value=''>Change</option>
+              {DESIGN_SHARE_DAYS.map(days => (
+                <option key={days} value={days}>
+                  {days === 1 ? 'In 1 day' : `In ${days} days`}
+                </option>
+              ))}
+            </select>
+          </div>
           <p className='text-xs text-muted-foreground' data-testid='design-share-views'>
             {designShareViews(share.viewCount)}
           </p>
@@ -222,7 +265,7 @@ function DesignSharePanel({
           )}
           {confirmRevoke ? (
             <div className='flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-foreground'>
-              <span>Anyone with the link loses access.</span>
+              <span>The link stops working for everyone.</span>
               <span className='flex gap-1'>
                 <button
                   type='button'

@@ -1,3 +1,4 @@
+// Lint exceptions are named here: eslint-disable comments have no effect.
 import tseslint from "typescript-eslint";
 import { ssrfRules } from "../../packages/xyne-claw-shared/eslint-ssrf.mjs";
 
@@ -19,6 +20,7 @@ export default [
   {
     files: ["src/**/*.ts", "scripts/**/*.ts"],
     languageOptions,
+    linterOptions: { noInlineConfig: true },
     // SSRF: every outbound HTTP call goes through src/safe-fetch.ts, which names what it
     // calls (a configured service, a callback origin, a provider's host) or checks the
     // address before connecting. The rules are shared with xyne-claw-shared, whose tools run

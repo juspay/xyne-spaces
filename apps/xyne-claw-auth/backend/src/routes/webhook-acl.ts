@@ -7,7 +7,7 @@ import type { SpacesEvent } from "../lib/spaces-delegation.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { prisma } from "../db.js";
-import { getSession, setSession, type SessionContext } from "../lib/session-context.js";
+import { contextFromRow, getSession, keepContext, type SessionContext } from "../lib/session-context.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { Request, Response } from "express";
 import { currentPrincipal, principalOf, runAs, type Principal } from "../acl/principal.js";
@@ -38,39 +38,12 @@ export async function resolveResultContext(sessionId: string): Promise<SessionCo
   if (registered) return registered;
   const p = currentPrincipal();
   if (p?.kind !== "run" || p.sessionId !== sessionId || !p.orgId) return null;
-  const run = await prisma.agentRun.findUnique({
-    where: { sessionId },
-    select: { userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true },
-  });
-  if (!run?.conversationId || run.orgId !== p.orgId || !p.ids.includes(run.userId)) {
+  const ctx = await contextFromRow(sessionId);
+  if (!ctx || ctx.agentOrgId !== p.orgId || !p.ids.includes(ctx.senderId)) {
     log.warn(`[webhook/result] no context for session ${sessionId}: not registered and no run row of the token's run`);
     return null;
   }
-  const agent = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
-    select: { id: true, spacesAppId: true, spacesAppUserId: true },
-  });
-  const ctx: SessionContext = {
-    mentionedUserId: run.userId,
-    senderId: run.userId,
-    targetUserId: run.userId,
-    senderName: "",
-    channelId: run.channelId ?? "",
-    channelName: "",
-    conversationId: run.conversationId,
-    task: run.task,
-    agentSlug: run.agentSlug,
-    agentOrgId: run.orgId,
-    ...(agent ? { agentId: agent.id } : {}),
-    responseMode: "conversation",
-    bot: { clawAgentId: agent?.id ?? "", workspaceId: run.workspaceId },
-    spacesAppId: agent?.spacesAppId ?? "",
-    spacesAppUserId: agent?.spacesAppUserId ?? "",
-    ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}),
-  };
-  // Under its session only: it must not stand in for the conversation's live context.
-  await setSession(sessionId, ctx, { skipConversationIndex: true });
-  return ctx;
+  return keepContext(sessionId, ctx);
 }
 
 /**

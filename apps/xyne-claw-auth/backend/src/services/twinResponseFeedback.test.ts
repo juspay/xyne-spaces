@@ -83,4 +83,16 @@ describe("renderTwinFeedbackRecord", () => {
     expect(r.text).toContain("Someone messaged the user:");
     expect(r.channelId).toBeUndefined();
   });
+
+  it("counts only the text the user posted as their own line", () => {
+    const ownText = (overrides: Parameters<typeof row>[0]) => {
+      const r = row({ incomingTask: "first\nsecond", draftMessage: "draft\nof two lines", ...overrides });
+      return r.text.split("\n").filter((_, i) => r.ownLines!.includes(i));
+    };
+    expect(ownText({ status: "accepted" })).toEqual(['"draft', 'of two lines"']);
+    expect(ownText({ status: "accepted_edited", finalMessage: "my\nwords" })).toEqual(['"my', 'words"']);
+    expect(ownText({ status: "accepted", draftMessage: null, deliveryAction: "react", deliveryEmoji: "👍" })).toEqual([]);
+    expect(ownText({ status: "declined" })).toEqual([]);
+    expect(ownText({ status: "ignored" })).toEqual([]);
+  });
 });

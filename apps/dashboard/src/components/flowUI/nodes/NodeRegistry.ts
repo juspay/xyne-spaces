@@ -8,6 +8,7 @@ import { TextareaNode } from './TextareaNode';
 import { SelectNode } from './SelectNode';
 import { CheckboxNode } from './CheckboxNode';
 import { RadioNode } from './RadioNode';
+import { WorkflowFilesNode } from './WorkflowFilesNode';
 import { RowNode, ColumnNode, CardNode } from './ContainerNodes';
 import { DividerNode } from './DividerNode';
 import { ImageNode } from './ImageNode';
@@ -64,6 +65,7 @@ NodeRegistry.register('textarea', TextareaNode);
 NodeRegistry.register('dropdown', SelectNode); // single-option dropdown
 NodeRegistry.register('select', RadioNode); // single-option radio group
 NodeRegistry.register('multiselect', CheckboxNode); // multi-option checkbox group
+NodeRegistry.register('workflow_files', WorkflowFilesNode);
 NodeRegistry.register('row', RowNode);
 NodeRegistry.register('column', ColumnNode);
 NodeRegistry.register('card', CardNode);

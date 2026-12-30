@@ -1,6 +1,8 @@
+import { requestPath } from "../lib/request-path.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
 import { isAgentRunUser } from "../lib/agent-owned-run.js";
+import { encodedTerms, newWriteActionTerms } from "../lib/write-action-terms.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { errMsg } from "../lib/errors.js";
 import { sdlcRunChannelId, withSdlcRunTools } from "../lib/sdlc-run-tools.js";
@@ -8,7 +10,7 @@ import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
-import { dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
+import { DataPlaneError, dataPlaneRunFor, listRunCredential, runTools } from "../lib/data-plane.js";
 import { connectionTarget } from "../lib/mcp-connection-relay.js";
 import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { recordServerTools } from "../tool-sync.js";
@@ -26,17 +28,6 @@ import { GRAFANA_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/grafa
 import { isConnectorTool, isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
 import { type Citation } from "xyne-claw-shared";
 import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
-import {
-  channelAgentTools,
-  // findNotifyTarget, // Disabled: WhatsApp is off (canNotifyOnWhatsApp).
-  handleChannelAgentTool,
-  isChannelAgentTool,
-  NOTIFY_SERVER_TYPE,
-  NOTIFY_TOOL,
-  NOTIFY_TOOL_NAME,
-  notifyUser,
-} from "../surfaces/messaging/agent-tools.js";
-import { getChannel, isMessagingChannelKey, MESSAGING_CHANNEL_KEYS } from "../surfaces/messaging/plugin.js";
 import { POSTMAN_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/postman";
 import { WEBFETCH_SERVER_TYPE, WEBFETCH_SERVER_NAME, WEBFETCH_TOOLS } from "xyne-claw-shared/mcp/webfetch-tools";
 import { knowledgeBaseDispatch, webfetchDispatch } from "../mcp/in-process-dispatch.js";
@@ -64,7 +55,8 @@ import { callerService, requireRuntime, requireService } from "../lib/service-as
 import { validateWriteAction, validatorCredentials } from "../mcp/validators.js";
 import { KB_TOOLS, KB_TOOL_NAMES } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/tools";
 import { createLogger } from "../logger.js";
-import { buildAgentCallProposalFlow, isEmptyToolsSelection, parseToolsConfig, resolveAgentToolsConfig, type AgentToolsConfig } from "xyne-claw-shared";
+import { buildAgentCallProposalFlow, isEmptyToolsSelection, parseToolsConfig, resolveAgentToolsConfig, limitToolsConfig, runToolLimitAllows, type AgentToolsConfig } from "xyne-claw-shared";
+import { runToolLimitFor } from "../lib/run-tool-limit-note.js";
 import { findUnresolvedConfiguredServers, visibleConnectors, type UnresolvedConfiguredServer } from "../lib/connector-access.js";
 import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.js";
 import { loadKnownMcpTools } from "../lib/mcp-tool-name-index.js";
@@ -142,6 +134,8 @@ async function loadSessionAgentToolsContext(
   agentSlug: string | undefined,
   spacesAppId: string | undefined,
   agentOrgId: string | undefined,
+  /** The run's session: a limited run (lib/run-tool-limit-note.ts) keeps only its listed custom subagents' tools. */
+  sessionId?: string,
 ): Promise<SessionAgentToolsContext | null> {
   if (!agentSlug && !spacesAppId) return null;
   const agent = spacesAppId
@@ -160,8 +154,10 @@ async function loadSessionAgentToolsContext(
   const toolsConfig = resolveAgentToolsConfig(storedConfig, agent.delegationTier);
 
   let subagentToolRefs: SubagentToolRefs[] = [];
+  // A limited run's custom-subagent escape hatch covers only the subagents on its limit.
+  const limit = sessionId ? await runToolLimitFor(sessionId) : undefined;
   const subagentNames = (toolsConfig?.subagents ?? []).filter(
-    (name) => typeof name === "string" && name.trim().length > 0,
+    (name) => typeof name === "string" && name.trim().length > 0 && runToolLimitAllows(limit, "subagents", name),
   );
   if (isStrictAgentToolsEnabled() && subagentNames.length > 0) {
     try {
@@ -275,8 +271,10 @@ function hmac(key: string | Buffer, payload: string): string {
   return crypto.createHmac("sha256", key).update(payload).digest("hex");
 }
 
-export function signAction(action: Record<string, unknown>): string {
-  return hmac(CONFIG.actionSigningKey, canonicalActionPayload(action));
+/** `terms` (lib/write-action-terms.ts): signed with the action and carried in the signature. */
+export function signAction(action: Record<string, unknown>, terms = ""): string {
+  const signature = hmac(CONFIG.actionSigningKey, canonicalActionPayload(terms ? { ...action, terms } : action));
+  return terms ? `${signature}.${terms}` : signature;
 }
 
 /** The fields an agent-call proposal card's HMAC covers (minted in postAgentCallProposal, checked by flow-action). */
@@ -336,8 +334,12 @@ function candidateSignatures(action: Record<string, unknown>): string[] {
 }
 
 function matchesAny(action: Record<string, unknown>, signature: string): boolean {
-  const given = Buffer.from(signature, "hex");
-  return candidateSignatures(action).some((candidate) => {
+  const [mac = ""] = signature.split(".");
+  const terms = encodedTerms(signature);
+  // One spelling per signature: a use is remembered by its text.
+  if (!/^[0-9a-f]{64}$/.test(mac) || signature !== (terms ? `${mac}.${terms}` : mac)) return false;
+  const given = Buffer.from(mac, "hex");
+  return candidateSignatures(terms ? { ...action, terms } : action).some((candidate) => {
     const current = Buffer.from(candidate, "hex");
     return current.length === given.length && crypto.timingSafeEqual(current, given);
   });
@@ -606,41 +608,8 @@ const CUSTOM_TOOL_INJECTIONS: ReadonlyArray<{
   { match: (t) => t === "github", tools: [...GITHUB_CUSTOM_TOOLS, ...GITHUB_INSIGHTS_TOOLS], createIfMissing: true },
   { match: (t) => t === "postman", tools: POSTMAN_CUSTOM_TOOLS, createIfMissing: false },
   { match: (t) => t === "slack", tools: SLACK_CUSTOM_TOOLS, createIfMissing: true },
-  // Messaging channels (WhatsApp over Baileys, WhatsApp Cloud API, …): fully
-  // virtual — no upstream MCP server, every tool executes in claw-auth against
-  // the account's connection. A getter, not a value: the list depends on the
-  // channel plugin's capabilities, and plugins register at boot, after this
-  // module loads — computed here it saw no plugin, so only the
-  // capability-free send tool was ever offered.
-  ...MESSAGING_CHANNEL_KEYS.map((key) => ({
-    match: (t: string) => t === key,
-    get tools() {
-      return channelAgentTools(key);
-    },
-    createIfMissing: true,
-  })),
-  // "Message me on WhatsApp" for runs that did not start in a chat — granted
-  // per run only when the user can be reached (canNotifyOnWhatsApp below).
-  { match: (t) => t === NOTIFY_SERVER_TYPE, tools: [NOTIFY_TOOL], createIfMissing: true },
   { match: isGrafanaFamilyType, tools: GRAFANA_CUSTOM_TOOLS, createIfMissing: true },
 ];
-
-/**
- * Whether this run gets the WhatsApp notify tool: it did not start in a chat
- * (those reply with the channel's own send tool) and its user has a WhatsApp
- * to be reached on. Shared by the listing, the call gate and start-run's
- * forwarded config, so the three can never disagree.
- *
- * Disabled: WhatsApp is off, so no run gets the notify tool.
- */
-export async function canNotifyOnWhatsApp(
-  _userId: string | undefined,
-  _runCtx: { channelDelivery?: unknown; agentOrgId?: string | null | undefined } | null | undefined,
-): Promise<boolean> {
-  return false;
-  // if (!userId || runCtx?.channelDelivery) return false;
-  // return (await findNotifyTarget(userId, runCtx?.agentOrgId ?? null).catch(() => null)) !== null;
-}
 
 /**
  * Append each injection's custom tools to every matching server in `data`,
@@ -725,23 +694,6 @@ async function loadSlackSurfaceCredentials(
   };
 }
 
-/**
- * Add a tool to the agent's `direct` allowlist for THIS run only.
- *
- * For a tool that never appears in the agent tool picker, so a strict
- * `tools.direct` allowlist would always exclude it.
- *
- * Per-run and in-memory: the stored agent config is untouched, and other
- * runs of the same agent are unaffected.
- */
-function withDirectTool(config: AgentToolsConfig, toolName: string): AgentToolsConfig {
-  const direct = Array.isArray(config.direct)
-    ? config.direct.filter((value): value is string => typeof value === "string")
-    : [];
-  if (direct.includes(toolName)) return config;
-  return { ...config, direct: [...direct, toolName] };
-}
-
 function withSubagent(config: AgentToolsConfig, subagentName: string): AgentToolsConfig {
   const subagents = Array.isArray(config.subagents)
     ? config.subagents.filter((value): value is string => typeof value === "string")
@@ -756,11 +708,22 @@ function withSubagent(config: AgentToolsConfig, subagentName: string): AgentTool
  * override forwarded to claw, so without this a surface-default virtual group
  * is created and then immediately filtered back out.
  */
-export async function withSurfaceDefaultToolsConfig(
+async function withSurfaceDefaultToolsConfig(
   config: AgentToolsConfig | undefined,
   sessionId: string,
   sessionSpacesAppId?: string,
-  sessionUserId?: string,
+): Promise<AgentToolsConfig | undefined> {
+  // A limited run (lib/run-tool-limit-note.ts) gets only what is both its own, surface defaults
+  // and SDLC tools included, and on its limit: never "unrestricted". An unreadable note throws.
+  const limit = await runToolLimitFor(sessionId);
+  const effective = await surfaceDefaultToolsConfig(config, sessionId, sessionSpacesAppId);
+  return limit ? limitToolsConfig(effective, limit) : effective;
+}
+
+async function surfaceDefaultToolsConfig(
+  config: AgentToolsConfig | undefined,
+  sessionId: string,
+  sessionSpacesAppId?: string,
 ): Promise<AgentToolsConfig | undefined> {
   if (!config) return undefined;
 
@@ -771,9 +734,6 @@ export async function withSurfaceDefaultToolsConfig(
   if (runCtx?.slackDelivery?.surfaceAgentId && runCtx.slackDelivery.teamId) {
     effective = withSubagent(effective, "slack");
   }
-  if (runCtx?.channelDelivery) {
-    effective = withSubagent(effective, runCtx.channelDelivery.channel);
-  }
 
   // Spaces-originated runs already carry the agent's Spaces app/user context in
   // the session and credential fallback. Give those runs the Spaces subagent by
@@ -782,7 +742,7 @@ export async function withSurfaceDefaultToolsConfig(
   // jobs post their result into a Spaces channel, so a scheduled run that
   // carries Spaces app context counts as a Spaces surface too and gets the same
   // default (a non-Spaces scheduled run, lacking that context, does not).
-  const hasSpacesContext = !!runCtx?.spacesAppId && !!runCtx?.spacesAppUserId && !runCtx?.slackDelivery && !runCtx?.channelDelivery;
+  const hasSpacesContext = !!runCtx?.spacesAppId && !!runCtx?.spacesAppUserId && !runCtx?.slackDelivery;
   // The run-context (`getSession`) can come back empty or partial at tool-list
   // time — a Redis miss or a race — and that silently strips a Spaces-app
   // agent's Spaces tools (prod 2026-08-24: agent `xyne` kept only its hand-
@@ -795,7 +755,6 @@ export async function withSurfaceDefaultToolsConfig(
   const sessionIsSpacesApp =
     !!sessionSpacesAppId &&
     !runCtx?.slackDelivery &&
-    !runCtx?.channelDelivery &&
     runCtx?.triggerSource !== "api" &&
     runCtx?.triggerSource !== "chat";
   const isSpacesSurface =
@@ -810,11 +769,6 @@ export async function withSurfaceDefaultToolsConfig(
       log.info(`[mcp/tools] spaces default injected from session spacesAppId (run-context absent) app=${sessionSpacesAppId}`);
     }
     effective = withSubagent(effective, "spaces");
-  }
-
-  // A run that can reach its user on WhatsApp may message them there.
-  if (await canNotifyOnWhatsApp(sessionUserId, runCtx)) {
-    effective = withDirectTool(effective, NOTIFY_TOOL_NAME);
   }
 
   // A run in an SDLC hub gets the SDLC tools; start-run adds the same ones to the config claw filters by.
@@ -876,8 +830,7 @@ async function loadEffectiveCredentialsWithSpacesFallback(
 
 /**
  * What a run's dispatched call carries: a sealed row by handle (listed in the run's token so
- * the data plane may open it), else the issued or opened credentials. Bitbucket connections
- * without their own baseUrl use this deployment's.
+ * the data plane may open it), else the ones claw-auth issued.
  */
 async function runDispatchCredentials(sessionId: string, serverType: string, effective: EffectiveCredentials): Promise<DispatchCredentials> {
   if (effective.sealed) await listRunCredential(sessionId, effective.sealed.scope);
@@ -918,7 +871,7 @@ function mcpCallerGate(req: Request, res: Response, next: NextFunction): void {
     next();
     return;
   }
-  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${req.originalUrl ?? req.path}`);
+  log.warn(`[mcp] ${caller ?? "unknown"} may not call ${req.method} ${requestPath(req)}`);
   res.status(403).json({ success: false, error: isCall ? "MCP tool calls go through the data plane" : "Not allowed for this caller" });
 }
 
@@ -1156,18 +1109,6 @@ async function buildMcpResolutionEntries(args: {
     }
   }
 
-  // Messaging-channel runs get their channel's action tools (send, react,
-  // list groups) as a virtual server; execution is local (agent-tools.ts).
-  if (runCtx?.channelDelivery && !entries.some((entry) => entry.serverType === runCtx.channelDelivery?.channel)) {
-    const channel = runCtx.channelDelivery.channel;
-    entries.push({ type: "user", serverType: channel, serverName: getChannel(channel)?.displayName ?? channel, enforcementType: "virtual" });
-    log.info(`[mcp/tools] added virtual ${channel} entry (channel account) for userId=${userId}`);
-  }
-
-  if (await canNotifyOnWhatsApp(userId, runCtx)) {
-    entries.push({ type: "user", serverType: NOTIFY_SERVER_TYPE, serverName: "WhatsApp", enforcementType: "virtual" });
-  }
-
   // A proactivity run uses only what the agent itself was given: drop personal and
   // org-wide fallback connectors, so an unprompted answer never shows more than
   // tagging the agent would. The call route enforces the same (agent-proactivity/).
@@ -1212,7 +1153,10 @@ async function listStoredForRun(
       const target = await connectionTarget(userId, serverType, sealed, agentSlug, instance);
       const listed = (await runTools(sessionId, [{ key: serverType, credential: sealed.scope, ...target }])).get(serverType);
       if (!listed) throw new Error(`${serverType}: the data plane returned no listing`);
-      if (!Array.isArray(listed)) throw new Error(`${serverType}: ${listed.error}`);
+      if (!Array.isArray(listed)) {
+        const message = `${serverType}: ${listed.error}`;
+        throw listed.busy ? new DataPlaneError(429, message) : new Error(message);
+      }
       void recordServerTools(serverType, listed).catch((err: unknown) => log.warn(`[mcp/tools] catalog record failed for ${serverType}:`, err));
       return listed;
     },
@@ -1225,9 +1169,9 @@ async function listStoredForRun(
 async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId }: McpListingContext) {
   const listingStartedAt = Date.now();
   const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
-  const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
+  const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId, sessionId);
   const strictAgentToolsConfig = isStrictAgentToolsEnabled()
-    ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, sessionId, spacesAppId, userId)
+    ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, sessionId, spacesAppId)
     : undefined;
 
   const { entries, automationAppSwap, runCtx } = await buildMcpResolutionEntries({
@@ -1456,7 +1400,12 @@ export async function listSessionMcpTools(run: { userId: string; sessionId: stri
         : null;
     const isUserScoped = agentRow?.kbScope === "USER";
     const kbCount = agentRow?._count.collections ?? 0;
-    if (isUserScoped || kbCount > 0) {
+    // A limited run lists the knowledge base only when its limit lets it search some of it. This
+    // counts grants, not which ones: a listed collection the agent lacks still lists the tools, and
+    // the dispatch (in-process-dispatch.ts, limitKnowledgeScope) then refuses the search.
+    const limit = await runToolLimitFor(run.sessionId);
+    const limitAllowsKnowledge = !limit || (isUserScoped ? limit.allKnowledge : kbCount > 0 && limit.collections.length > 0);
+    if ((isUserScoped || kbCount > 0) && limitAllowsKnowledge) {
       data.push({
         serverType: KNOWLEDGE_BASE_SERVER_TYPE,
         serverName: "Knowledge Base",
@@ -1603,9 +1552,9 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
     const sessionAgentOrgId = await resolveSessionAgentOrgId(userId, spacesAppId);
-    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId);
+    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, sessionAgentOrgId, req.params.sessionId);
     const strictAgentToolsConfig = isStrictAgentToolsEnabled()
-      ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId, userId)
+      ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId)
       : undefined;
     const { serverType: requestedServerType, tool, params, permission, subagentId, argsWithheld, needsApproval } = req.body as {
       serverType?: string;
@@ -1645,7 +1594,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
     // never come here. Before the connector and credential checks: it has neither.
     // - All kb-* tools are read-only (writeTools []), so none goes through the approval below.
     // - agentSlug and userId come from the signed session token (require-session-token.ts).
-    // - Every call re-reads what the agent's bot can see in Spaces, so a revoked permission
+    // - Every call re-reads what its caller (the person or the agent's bot) can see in Spaces, so a revoked permission
     //   stops working at once.
     if (serverType === KNOWLEDGE_BASE_SERVER_TYPE) {
       if (!(KB_TOOL_NAMES as readonly string[]).includes(tool)) {
@@ -1656,7 +1605,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         res.status(400).json({ success: false, error: "agentSlug is required for KB tools" });
         return;
       }
-      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool);
+      const dispatch = await knowledgeBaseDispatch(userId, agentSlug, tool, req.params.sessionId, await runToolLimitFor(req.params.sessionId));
       res.json({ success: true, data: "error" in dispatch ? { content: dispatch.error, isError: true } : { dispatch } });
       return;
     }
@@ -1750,57 +1699,6 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
       !subagentReferencingTool(sessionAgentTools?.subagentToolRefs ?? [], { name: tool })
     ) {
       res.status(403).json({ success: false, error: "MCP tool is not enabled for this agent" });
-      return;
-    }
-
-    // WhatsApp notify — virtual server. The recipient is the session's own
-    // user, never a parameter, and the grant is re-checked here because the
-    // listing is not the authority.
-    if (serverType === NOTIFY_SERVER_TYPE) {
-      const { getSession } = await import("./webhook.js");
-      const notifyCtx = await getSession(req.params.sessionId).catch(() => null);
-      if (tool !== NOTIFY_TOOL_NAME || !(await canNotifyOnWhatsApp(userId, notifyCtx))) {
-        res.status(403).json({ success: false, error: "WhatsApp notifications are not available for this run" });
-        return;
-      }
-      if (withheld) {
-        needArgs("builtin");
-        return;
-      }
-      const text = typeof (params as Record<string, unknown> | undefined)?.["text"] === "string"
-        ? ((params as Record<string, unknown>)["text"] as string).trim()
-        : "";
-      if (!text) {
-        res.json({ success: true, data: { content: JSON.stringify({ ok: false, error: "text is required" }) } });
-        return;
-      }
-      const sent = await notifyUser({ userId, orgId: notifyCtx?.agentOrgId ?? null, text });
-      res.json({ success: true, data: { content: JSON.stringify(sent) } });
-      return;
-    }
-
-    // Messaging-channel action tools — virtual server, no connector / no
-    // credentials; the account's live connection is the credential. Only a run
-    // that ORIGINATED on that channel account may use them (the session ctx
-    // is the authority), and per-account gates decide what the agent may do.
-    if (isMessagingChannelKey(serverType)) {
-      const { getSession } = await import("./webhook.js");
-      const channelCtx = await getSession(req.params.sessionId).catch(() => null);
-      const delivery = channelCtx?.channelDelivery;
-      if (!delivery || delivery.channel !== serverType) {
-        res.status(403).json({ success: false, error: `${serverType} tools are only available to runs started from a ${serverType} account` });
-        return;
-      }
-      if (!isChannelAgentTool(serverType, tool)) {
-        res.status(400).json({ success: false, error: `Unknown ${serverType} tool: ${tool}` });
-        return;
-      }
-      if (withheld) {
-        needArgs("builtin");
-        return;
-      }
-      const content = await handleChannelAgentTool({ target: delivery, tool, params: (params ?? {}) as Record<string, unknown> });
-      res.json({ success: true, data: { content } });
       return;
     }
 
@@ -1974,7 +1872,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         return;
       }
       const action = writeActionPayload({
-        // The executing server (app-tools under the swap): approved-write runs the action
+        // The executing server (app-tools under the swap): approving the card runs the action
         // by this type, with that server's credentials.
         serverType,
         tool,
@@ -1983,7 +1881,7 @@ router.post("/:sessionId/mcp/call", guard({ who: ["run"], body: { subagentId: ow
         subagentId: effective.viaSubagent,
         queuedBy: req.session!.callee ? agentSlug : undefined,
       });
-      const signature = signAction(action);
+      const signature = signAction(action, newWriteActionTerms(req.params.sessionId, canonicalActionPayload(action), effective.sealed && effective.connectionId));
       res.json({
         success: true,
         data: { content: queuedForApproval(tool), pendingAction: { ...action, signature } },
@@ -2093,6 +1991,9 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
     // fresh signature binds whatever the resolver reports below.
     let subagentId = body.subagentId;
     let signedSubagentId: string | undefined;
+    // A re-sign keeps the terms the action was queued with.
+    let terms = "";
+    let connection: string | undefined;
     let queuedBy: string | undefined = req.session!.callee ? req.session!.agentSlug : undefined;
 
     if (body.pendingAction && typeof body.pendingAction === "object") {
@@ -2121,6 +2022,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         res.status(400).json({ success: false, error: "Invalid pendingAction signature" });
         return;
       }
+      terms = encodedTerms(signature);
       subagentId = action.subagentId;
       signedSubagentId = action.subagentId;
       queuedBy = action.queuedBy;
@@ -2181,7 +2083,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
       }
     } else {
       // Sign for the server that executes the action (app-tools for xyne-spaces under the
-      // swap): approved-write runs it by the signed type, with that server's credentials.
+      // swap): approving the card runs it by the signed type, with that server's credentials.
       serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
       if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
         res.status(400).json({ success: false, error: `No adapter for server type: ${serverType}` });
@@ -2205,6 +2107,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
         return;
       }
       if (!body.pendingAction) signedSubagentId = effective.viaSubagent;
+      connection = effective.sealed && effective.connectionId;
       const validationError = await validateWriteAction(serverType, tool, actionParams, {
         ...validatorCredentials(serverType, effective.credentials),
         userId,
@@ -2216,7 +2119,7 @@ router.post("/:sessionId/actions/sign", guard({ who: ["run"], body: { subagentId
     }
 
     const signedAction = writeActionPayload({ serverType, tool, params: actionParams, userId, subagentId: signedSubagentId, queuedBy });
-    const signedSignature = signAction(signedAction);
+    const signedSignature = signAction(signedAction, terms || newWriteActionTerms(req.params.sessionId, canonicalActionPayload(signedAction), connection));
 
     log.info(`[actions/sign] Signed write action: user=${userId} server=${serverType} tool=${tool}`);
 
@@ -2252,7 +2155,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
     const opts = {
       ...(integrations.length ? { integrations } : {}),
       ...(maxRisk ? { maxRisk } : {}),
-      ...(orgId ? { orgId } : {}),
+      orgId: orgId ?? null,
       limit,
     };
 
@@ -2268,7 +2171,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
     // dropped — search must not advertise what the Connect card cannot offer.
     const agentSlug = req.session?.agentSlug;
     const spacesAppId = req.session?.spacesAppId;
-    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, orgId);
+    const sessionAgentTools = await loadSessionAgentToolsContext(agentSlug, spacesAppId, orgId, req.params.sessionId);
     const { entries } = await buildMcpResolutionEntries({
       userId,
       sessionId: req.params.sessionId,

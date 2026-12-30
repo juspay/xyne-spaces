@@ -3,6 +3,9 @@ import { chatMessageRepository, userAgentConfigRepository } from "../repositorie
 import { isDirectChatConversation } from "./conversation-kind.js";
 import { resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider } from "./local-harness.js";
 import { splitLocalFolderContext } from "./local-folder-context.js";
+import { credentialIntakeKey } from "./data-plane.js";
+import { runScopeOwner } from "./encryption-scope-token.js";
+import { resolveCanonicalUserIdOrSelf } from "./users-jit.js";
 
 /** cmd+K's answer agent (Spaces' CMDK_ANSWER_AGENT_SLUG): Spaces searches with its query. */
 const CMDK_ANSWER_AGENT = "cmdk-answer";
@@ -33,6 +36,16 @@ export async function turnRunsOnDevice(turn: ChatTurnTarget): Promise<boolean> {
   const providerOrder = Array.isArray(rawOrder) ? rawOrder.filter((p): p is string => typeof p === "string") : [];
   const personalProvider = (await userAgentConfigRepository.findByUserAndAgent(userId, orgId, agentSlug))?.provider;
   return Boolean(await resolveLocalHarnessTarget({ userId, orgId, providerOrder, personalProvider }));
+}
+
+/**
+ * What a browser seals a turn to: the data plane's intake key, and the org, user and agent the
+ * run's scope token names (the user as start-run resolves them, so the box opens for that token).
+ */
+export async function taskIntakeFor(agent: { id: string; orgId: string }, userId: string): Promise<{ keyId: string; publicKey: string; org: string; user: string; agent: string }> {
+  const owner = runScopeOwner({ id: agent.id, orgId: agent.orgId }, await resolveCanonicalUserIdOrSelf(userId));
+  const { keyId, publicKey } = await credentialIntakeKey();
+  return { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId };
 }
 
 /**

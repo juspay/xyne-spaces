@@ -27,7 +27,7 @@ export interface XyneAISelection {
   /** `undefined` lets the agent pick its recommended model. */
   model: string | undefined;
   thinkingLevel: ThinkingLevel | undefined;
-  modes: { webSearch: ModeState; deepResearch: ModeState };
+  modes: { webSearch: ModeState };
   requestOptions: XyneAIRequestOptions;
   selectAgent: (slug: string | undefined) => void;
   selectModel: (model: string | undefined) => void;
@@ -47,7 +47,6 @@ export function useXyneAISelection(): XyneAISelection {
   const [model, setModel] = useState<string>();
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>();
   const [webSearch, setWebSearch] = useState(false);
-  const [deepResearch, setDeepResearch] = useState(false);
 
   const { data: agents } = useXyneAIAgents();
   const agent = agents?.find(candidate => candidate.slug === storedSlug);
@@ -57,9 +56,7 @@ export function useXyneAISelection(): XyneAISelection {
   const { data: catalog } = useXyneAIModels(agentSlug ?? DEFAULT_AGENT_SLUG);
   const { data: config } = useXyneAIConfig();
   const webSearchAccessible = config?.webSearchAccessible ?? false;
-  const deepResearchAccessible = config?.deepResearchAccessible ?? false;
   const webSearchEnabled = webSearchAccessible && webSearch;
-  const deepResearchEnabled = deepResearchAccessible && deepResearch;
 
   const selectAgent = useCallback((slug: string | undefined): void => {
     writeStoredAgentSlug(slug);
@@ -76,17 +73,8 @@ export function useXyneAISelection(): XyneAISelection {
       thinkingLevel,
       instant: agent?.instantAgent,
       webSearchEnabled,
-      deepResearchEnabled,
     }),
-    [
-      agentSlug,
-      model,
-      catalog?.pinProvider,
-      thinkingLevel,
-      agent?.instantAgent,
-      webSearchEnabled,
-      deepResearchEnabled,
-    ],
+    [agentSlug, model, catalog?.pinProvider, thinkingLevel, agent?.instantAgent, webSearchEnabled],
   );
 
   return {
@@ -102,11 +90,6 @@ export function useXyneAISelection(): XyneAISelection {
         accessible: webSearchAccessible,
         enabled: webSearchEnabled,
         toggle: (): void => setWebSearch(on => !on),
-      },
-      deepResearch: {
-        accessible: deepResearchAccessible,
-        enabled: deepResearchEnabled,
-        toggle: (): void => setDeepResearch(on => !on),
       },
     },
     requestOptions,

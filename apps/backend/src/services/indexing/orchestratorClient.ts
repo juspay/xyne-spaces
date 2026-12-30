@@ -138,20 +138,21 @@ async function update(updates: DocumentUpdate[], schema: VespaSchema, options?: 
   return pushAll(target, items);
 }
 
-async function remove(docId: string, schema: VespaSchema): Promise<void> {
+/** `workspaceId`: the workspace it is deleted for. The orchestrator refuses a document of another one. */
+async function remove(docId: string, schema: VespaSchema, workspaceId: string | undefined): Promise<void> {
   const target = orchestratorClient(schema);
   if (!target) {
     await vespaClient.crudService.delete(docId, schema);
     return;
   }
-  await target.push({ op: 'delete', schema, docId });
+  await target.push({ op: 'delete', schema, docId, ...(workspaceId ? { workspaceId } : {}) });
 }
 
 export { BRAIN_SCHEMAS } from './brainSchemas';
 
 type BrainWrite =
   | { op: 'put'; fields: DocFields }
-  | { op: 'delete' };
+  | { op: 'delete'; ownerId: string };
 
 /**
  * A Brain document write under its explicit id: to the orchestrator when ORCHESTRATOR_URL is set (it seals the
@@ -167,7 +168,9 @@ export async function writeBrainDocument(
   const target = orchestratorClient(schema);
   if (target) {
     const item: WriteItem = { op: write.op, schema, docId: id, workspaceId: options.workspaceId };
-    if (write.op !== 'delete') {
+    if (write.op === 'delete') {
+      item.ownerId = write.ownerId;
+    } else {
       item.fields = write.fields;
     }
     await target.push(item);

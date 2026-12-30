@@ -34,28 +34,4 @@ describe("dispatchRun", () => {
     expect(result.success).toBe(false);
     expect(result.status).toBe(500);
   });
-
-  it("runs the onEnqueued hook with the minted sessionId", async () => {
-    const onEnqueued = vi.fn(async () => undefined);
-
-    const result = await dispatchRun(
-      { sessionId: "minted-by-start-run", userId: "u1", task: "hello" },
-      { onEnqueued },
-    );
-
-    expect(enqueueRun).toHaveBeenCalledTimes(1);
-    expect(enqueueRun).toHaveBeenCalledWith({
-      sessionId: "minted-by-start-run",
-      userId: "u1",
-      task: "hello",
-    });
-    expect(onEnqueued).toHaveBeenCalledWith("minted-by-start-run");
-    expect(result).toEqual({
-      success: true,
-      sessionId: "minted-by-start-run",
-      status: 202,
-      queued: true,
-      queuePosition: 0,
-    });
-  });
 });

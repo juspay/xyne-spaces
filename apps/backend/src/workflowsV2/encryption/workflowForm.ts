@@ -26,6 +26,13 @@ export async function workflowForm(
   return JSON.parse(received) as Record<string, unknown>;
 }
 
+/** A run's form as its caller sent it, without `chat`: only /workflow says which thread a run belongs to. */
+export async function runForm(value: UnreadableString, workspaceId: string): Promise<Record<string, unknown>> {
+  const { chat, ...form } = await workflowForm(value, workspaceId);
+  const isThread = typeof chat === 'object' && chat !== null && 'conversationId' in chat;
+  return chat === undefined || isThread ? form : { ...form, chat };
+}
+
 /**
  * A text field the browser encrypted (a wait step's feedback, a conversation's typed answer, a
  * credential's secret), as the package stores it: its storage ciphertext, as a run's other text is

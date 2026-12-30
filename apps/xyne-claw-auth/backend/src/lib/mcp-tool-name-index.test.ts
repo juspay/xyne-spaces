@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => new Map<string, string>());
 
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({
@@ -33,7 +34,9 @@ describe("mcp tool name index", () => {
   });
 
   it("treats a corrupt entry as unknown", async () => {
-    store.set("claw:mcp-tool-names:u1:port", "{not json");
-    expect((await loadKnownMcpTools("u1", ["port"])).has("port")).toBe(false);
+    for (const raw of ["{not json", JSON.stringify([{ name: "list_entities" }])]) {
+      store.set("sealed:claw:mcp-tool-names:u1:port", raw);
+      expect((await loadKnownMcpTools("u1", ["port"])).has("port")).toBe(false);
+    }
   });
 });

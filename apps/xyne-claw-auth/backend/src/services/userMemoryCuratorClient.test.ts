@@ -102,8 +102,8 @@ const cand = (
   text: string,
   groundedOnIds: string[],
   signalScore = 0.8,
-  extra: { jevScore?: number } = {},
-): UserMemoryCandidatePayload => ({ text, subsystem: "style", signalScore, groundedOnIds, ...extra });
+  extra: { jevScore?: number; ownWords?: boolean } = {},
+): UserMemoryCandidatePayload => ({ text, subsystem: "style", signalScore, groundedOnIds, ownWords: true, ...extra });
 
 const trace = (over: Partial<UserMemoryCuratorTrace> = {}): UserMemoryCuratorTrace => ({
   model: "glm",
@@ -606,6 +606,36 @@ describe("curateAndPersistBatch: auto approval", () => {
     ]);
   });
 
+  it("leaves a candidate that rests on no line of the user's pending, whatever its scores", async () => {
+    setUser({ ...AUTO, digitalTwinMemoryAutoApproveMinScore: 0.7 });
+    const { ownWords: _, ...unmarked } = cand("not marked", ["m1"], 1);
+    script(
+      distillOk([
+        cand("others' words", ["m1"], 1, { jevScore: 1, ownWords: false }),
+        unmarked as UserMemoryCandidatePayload,
+        cand("own words", ["m1"], 0.95),
+      ]),
+    );
+    expect(await run()).toBe(3);
+    expect(createdRows().map((r) => [r["text"], r["status"]])).toEqual([
+      ["others' words", "pending"],
+      ["not marked", "pending"],
+      ["own words", "approved"],
+    ]);
+    // Same row shape as any other waiting memory, so the review queue lists it.
+    expect(createdRows()[0]).toStrictEqual({
+      userId: "u1",
+      subsystem: "style",
+      text: "others' words",
+      sourceRefs: [REF_M1],
+      signalScore: 1,
+      source: SOURCE,
+      status: "pending",
+      pipelineEventId: "pev1",
+    });
+    expect(h.provider.retain).toHaveBeenCalledTimes(1);
+  });
+
   it("honours a per-user minimum score", async () => {
     setUser({ ...AUTO, digitalTwinMemoryAutoApproveMinScore: 0.4 });
     script(distillOk([cand("a", ["m1"], 0.4), cand("b", ["m1"], 0.39)]));
@@ -639,7 +669,7 @@ describe("curateAndPersistBatch: auto approval", () => {
     expect(h.logs[0]).toEqual([
       "warn",
       "[user-memory-curator-client] auto-approval retain failed; keeping pending",
-      { userId: "u1", source: SOURCE, subsystem: "style", signalScore: 0.95, err: "hindsight down" },
+      { userId: "u1", source: SOURCE, subsystem: "style", signalScore: 0.95, err: "Error" },
     ]);
     expect(h.prisma.digitalTwinPipelineEvent.update).toHaveBeenCalledWith({
       where: { id: "pev1" },
@@ -705,7 +735,7 @@ describe("curateAndPersistBatch: existing memories", () => {
     expect(h.logs[0]).toEqual([
       "warn",
       "[user-memory-curator-client] fetchExistingUserMemories failed — curator will create-only",
-      { userId: "u1", err: "list boom" },
+      { userId: "u1", err: "Error" },
     ]);
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body).existingMemories).toEqual([]);
     expect(finishCalls()[0]![1]).toMatchObject({ existingMemoryCount: 0 });
@@ -759,7 +789,7 @@ describe("distill S2S call", () => {
         "[user-memory-curator-client] non-OK from claw",
         {
           status: 503,
-          body: "upstream down",
+          chars: 13,
           userId: "u1",
           recordsCount: 3,
           durationMs: FETCH_MS,
@@ -786,10 +816,10 @@ describe("distill S2S call", () => {
       ["evt1", 2, 3, "claw 500"],
       ["evt1", 3, 3, "claw 502"],
     ]);
-    expect(h.logs.map(([level, message, meta]) => [level, message, (meta as { attempt: number; body: string }).attempt, (meta as { body: string }).body.length])).toEqual([
+    expect(h.logs.map(([level, message, meta]) => [level, message, (meta as { attempt: number }).attempt, (meta as { chars: number }).chars])).toEqual([
       ["warn", "[user-memory-curator-client] non-OK from claw", 1, 1],
       ["warn", "[user-memory-curator-client] non-OK from claw", 2, 1],
-      ["warn", "[user-memory-curator-client] non-OK from claw", 3, 300],
+      ["warn", "[user-memory-curator-client] non-OK from claw", 3, 400],
     ]);
     expect(finishCalls()[0]).toStrictEqual([
       "evt1",
@@ -815,7 +845,7 @@ describe("distill S2S call", () => {
         "[user-memory-curator-client] non-OK from claw",
         {
           status: 400,
-          body: "",
+          chars: 0,
           userId: "u1",
           recordsCount: 3,
           durationMs: FETCH_MS,
@@ -827,23 +857,21 @@ describe("distill S2S call", () => {
     expect(finishCalls()[0]).toStrictEqual(["evt1", finishInput({ status: "empty" })]);
   });
 
-  it("retries a thrown transport error, logging its name and cause", async () => {
-    script(new Error("fetch failed", { cause: new Error("ECONNRESET") }), distillOk([cand("Fact", ["m1"])]));
+  it("retries a thrown transport error, logging its name and code", async () => {
+    script(new Error("fetch failed", { cause: Object.assign(new Error("read"), { code: "ECONNRESET" }) }), distillOk([cand("Fact", ["m1"])]));
     expect(await run()).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(delays).toEqual([2000]);
     expect(attemptCalls()).toStrictEqual([
       ["evt1", 1, 3, undefined],
-      ["evt1", 2, 3, "fetch failed"],
+      ["evt1", 2, 3, "Error (ECONNRESET)"],
     ]);
     expect(h.logs.slice(0, 2)).toEqual([
       [
         "error",
         "[user-memory-curator-client] call failed",
         {
-          err: "fetch failed",
-          name: "Error",
-          cause: "Error: ECONNRESET",
+          err: "Error (ECONNRESET)",
           url: DISTILL_URL,
           userId: "u1",
           recordsCount: 3,
@@ -865,13 +893,13 @@ describe("distill S2S call", () => {
     expect(delays).toEqual([2000, 4000]);
     expect(attemptCalls()).toStrictEqual([
       ["evt1", 1, 3, undefined],
-      ["evt1", 2, 3, "e1"],
-      ["evt1", 3, 3, "e2"],
+      ["evt1", 2, 3, "Error"],
+      ["evt1", 3, 3, "Error"],
     ]);
     expect(h.logs.map(([level, , meta]) => [level, meta])).toEqual([
-      ["error", expect.objectContaining({ err: "e1", name: "Error", cause: undefined, attempt: 1, willRetry: true })],
-      ["error", expect.objectContaining({ err: "e2", name: "Error", cause: undefined, attempt: 2, willRetry: true })],
-      ["error", expect.objectContaining({ err: "plain string thrown", name: "unknown", cause: undefined, attempt: 3, willRetry: false })],
+      ["error", expect.objectContaining({ err: "Error", attempt: 1, willRetry: true })],
+      ["error", expect.objectContaining({ err: "Error", attempt: 2, willRetry: true })],
+      ["error", expect.objectContaining({ err: "string", attempt: 3, willRetry: false })],
     ]);
     expect(finishCalls()[0]).toStrictEqual([
       "evt1",
@@ -887,7 +915,7 @@ describe("distill S2S call", () => {
     expect(attemptCalls()).toStrictEqual([
       ["evt1", 1, 3, undefined],
       ["evt1", 2, 3, "claw 502"],
-      ["evt1", 3, 3, "socket hang up"],
+      ["evt1", 3, 3, "Error"],
     ]);
     expect(h.logs.filter(([, message]) => message.includes("succeeded on retry"))).toEqual([
       ["info", "[user-memory-curator-client] distill succeeded on retry", { userId: "u1", attempt: 3 }],
@@ -901,10 +929,10 @@ describe("distill S2S call", () => {
     expect(delays).toEqual([2000, 4000]);
     expect(attemptCalls()).toStrictEqual([
       ["evt1", 1, 3, undefined],
-      ["evt1", 2, 3, "Unexpected token < in JSON at position 0"],
-      ["evt1", 3, 3, "Unexpected token < in JSON at position 0"],
+      ["evt1", 2, 3, "SyntaxError"],
+      ["evt1", 3, 3, "SyntaxError"],
     ]);
-    expect(h.logs.map(([level, message, meta]) => [level, message, (meta as { name: string }).name])).toEqual([
+    expect(h.logs.map(([level, message, meta]) => [level, message, (meta as { err: string }).err])).toEqual([
       ["error", "[user-memory-curator-client] call failed", "SyntaxError"],
       ["error", "[user-memory-curator-client] call failed", "SyntaxError"],
       ["error", "[user-memory-curator-client] call failed", "SyntaxError"],

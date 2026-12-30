@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { createLogger } from "xyne-claw-shared";
-import { AssertionVerifier, SERVICE_ASSERTION_HEADER } from "./auth.js";
+import { SERVICE_ASSERTION_HEADER, type AssertionError, type AssertionVerifier, type CheckedAssertion } from "./auth.js";
 import { checkLaunch, checkLaunchAddresses, policyFromEnv, type LaunchPolicy } from "xyne-claw-mcp-common/launch-policy";
 import {
   poolCallTool,
@@ -23,12 +23,14 @@ import {
   poolListTools,
   poolRestart,
   poolStats,
+  personOf,
   type PoolTarget,
 } from "./pool.js";
+import { PoolBusyError } from "./places.js";
 import { localSharedState, type CloseMessage, type SharedState } from "./shared-state.js";
 import { shapeCallResult, ToolResultError, withExtraCitations } from "xyne-claw-shared/mcp/shape";
 import { callBitbucketThrottled } from "./bitbucket-throttle.js";
-import { hideValues, type Hide } from "./hide-values.js";
+import { hideValues, parseJson, type Hide } from "./hide-values.js";
 import { buildConnectorLaunch, connectorCredentials, type ConnectorSpec, type HttpTemplate } from "xyne-claw-shared/mcp/connectors/launch";
 import { callSpacesTool, listSpacesTools, SPACES_SERVERS } from "xyne-claw-shared/mcp/spaces-tools/servers";
 import { callWebfetchTool, listWebfetchTools } from "xyne-claw-shared/mcp/webfetch";
@@ -36,6 +38,7 @@ import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import { buildUpstreamBitbucketCitation } from "xyne-claw-mcp-common/connector-tools/bitbucket";
 import { buildUpstreamGrafanaCitation, inlineCitationToken } from "xyne-claw-mcp-common/connector-tools/grafana";
 import { isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
+import { withReaderCall } from "xyne-claw-shared/reader";
 import { parseLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
 import {
   LaunchRequiredError,
@@ -54,7 +57,7 @@ import {
 
 const log = createLogger("mcp-service");
 
-type RawRequest = Request & { rawBody?: Buffer; caller?: string };
+type RawRequest = Request & { assertion?: CheckedAssertion; caller?: string };
 
 function send<T>(res: Response, status: number, body: ServiceResponse<T>): void {
   res.status(status).json(body);
@@ -147,7 +150,7 @@ function parseConnector(v: unknown, caller: string | undefined): ConnectorSpec |
   const creds = v["credentials"];
   if (creds["sealed"] !== undefined) return null;
   if (creds["opened"] !== undefined && caller !== DATA_PLANE) return null;
-  for (const k of ["opened", "inline", "defaults"]) if (creds[k] !== undefined && !isRecord(creds[k])) return null;
+  for (const k of ["opened", "inline"]) if (creds[k] !== undefined && !isRecord(creds[k])) return null;
   const t = v["httpTemplate"];
   if (t !== undefined && !(isRecord(t) && typeof t["url"] === "string" && typeof t["fallbackUrl"] === "string" && isRecord(t["headers"]) && Object.values(t["headers"]).every((h) => typeof h === "string"))) {
     return null;
@@ -173,20 +176,23 @@ const sealedOk = (v: unknown): v is SpacesCall["sealed"] =>
       typeof e["door"] === "string" &&
       (e["body"] === undefined || typeof e["body"] === "string"),
   );
+const filesOk = (v: unknown): v is SpacesCall["files"] =>
+  v === undefined ||
+  (isRecord(v) && Object.entries(v).every(([id, f]) => /^download GET \S+$/.test(id) && isRecord(f) && typeof f["contentType"] === "string" && typeof f["data"] === "string"));
 const recorded = (e: unknown): e is Record<string, unknown> => isRecord(e) && nat(e["status"]) && "answer" in e;
 const HOST_OPS = new Set<string>([...SPACES_HOST_OPS, "clock"]);
 
 /** The data plane's call record for a Spaces call round; null when any field is off. */
 function parseSpaces(v: unknown): SpacesCall | null {
   if (!isRecord(v) || !isRecord(v["record"])) return null;
-  const { round, lane, opened, sealed } = v;
+  const { round, lane, opened, sealed, files } = v;
   const { gets, bodies, host } = v["record"];
   if (!nat(round) || round < 1 || typeof lane !== "string" || parseLane(lane) === undefined) return null;
-  if (!strings(opened) || !sealedOk(sealed)) return null;
+  if (!strings(opened) || !sealedOk(sealed) || !filesOk(files)) return null;
   if (!Array.isArray(gets) || !gets.every((e) => recorded(e) && typeof e["key"] === "string" && e["key"].startsWith("GET "))) return null;
   if (!Array.isArray(bodies) || !bodies.every((e) => recorded(e) && nat(e["k"]) && typeof e["method"] === "string" && typeof e["path"] === "string" && typeof e["digest"] === "string")) return null;
   if (!Array.isArray(host) || !host.every((e) => recorded(e) && nat(e["k"]) && HOST_OPS.has(e["op"] as string))) return null;
-  return { round, lane, opened, sealed, record: { gets, bodies, host } as SpacesCallRecord };
+  return { round, lane, opened, sealed, ...(files ? { files } : {}), record: { gets, bodies, host } as SpacesCallRecord };
 }
 
 /** The Grafana Explore / Bitbucket PR link for an upstream call, from the connection's URL. */
@@ -202,14 +208,27 @@ function upstreamCitation(serverType: string, tool: string, args: Record<string,
   return null;
 }
 
+/** An error for the log: its type and codes. Its text may hold what the connection's tools read, and goes to the caller. */
+function errorKind(err: unknown): string {
+  if (!(err instanceof Error)) return "error";
+  const codes = [err, err.cause].map((e) => (e as { code?: unknown } | undefined)?.code).filter((code) => typeof code === "string" || typeof code === "number");
+  return [err.name, ...codes].join(" ");
+}
+
 /** `hide` takes the connection's credential values out of the error: a server or a client can repeat them. */
 function handleError(res: Response, err: unknown, label: string, hide: Hide): void {
   if (err instanceof LaunchRequiredError) {
     send(res, 409, { ok: false, code: "launch-required", error: err.message });
     return;
   }
+  if (err instanceof PoolBusyError) {
+    log.warn(`[mcp-service] ${label} refused: every server is busy`);
+    send(res, 429, { ok: false, code: "unavailable", error: err.message });
+    return;
+  }
   const error = hide(errMsg(err));
-  log.warn(`[mcp-service] ${label} failed: ${error}`);
+  log.warn(`[mcp-service] ${label} failed (${errorKind(err)})`);
+  log.debug(`[mcp-service] ${label}: ${error}`);
   send(res, 502, { ok: false, code: "tool-error", error });
 }
 
@@ -245,44 +264,38 @@ export function createMcpServiceApp(
     res.json({ ok: true, ...poolStats() });
   });
 
-  // Keeps the raw body for the body-hash check.
-  app.use(
-    express.json({
-      limit: process.env["MCP_SERVICE_BODY_LIMIT"] ?? "25mb",
-      verify: (req, _res, buf) => {
-        (req as RawRequest).rawBody = Buffer.from(buf);
-      },
-    }),
-  );
+  const refuse = (req: Request, res: Response, error: AssertionError): void => {
+    if (error === "unavailable") return send(res, 503, { ok: false, code: "unavailable", error: "Service authentication unavailable" });
+    log.warn(`[mcp-service] rejected ${req.method} ${req.path} (${error})`);
+    send(res, 401, { ok: false, code: "unauthorized", error: "Unauthorized" });
+  };
 
-  app.use(async (req: Request, res: Response, next: NextFunction) => {
-    const result = await verifier
-      .verify(req.headers[SERVICE_ASSERTION_HEADER], {
-        method: req.method,
-        path: req.path,
-        body: (req as RawRequest).rawBody ?? Buffer.alloc(0),
-      })
-      .catch((err: unknown) => {
-        next(err);
-        return null;
-      });
-    if (!result) return;
-    if (result === "unavailable") {
-      send(res, 503, { ok: false, code: "unavailable", error: "Service authentication unavailable" });
-      return;
+  // The caller first, then its body: read whole, matched to the assertion, and only then parsed.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const assertion = verifier.check(req.headers[SERVICE_ASSERTION_HEADER], { method: req.method, path: req.path });
+    // The connection closes with the refusal: its body stays unread.
+    if (typeof assertion === "string") return refuse(req, res.set("connection", "close"), assertion);
+    if (!CALLER_ROUTES[assertion.caller]?.has(req.path)) {
+      log.warn(`[mcp-service] ${assertion.caller} may not call ${req.method} ${req.path}`);
+      return send(res.set("connection", "close"), 403, { ok: false, code: "unauthorized", error: "Not allowed for this caller" });
     }
-    if (typeof result === "string") {
-      log.warn(`[mcp-service] rejected ${req.method} ${req.path} (${result})`);
-      send(res, 401, { ok: false, code: "unauthorized", error: "Unauthorized" });
-      return;
-    }
-    if (!CALLER_ROUTES[result.caller]?.has(req.path)) {
-      log.warn(`[mcp-service] ${result.caller} may not call ${req.method} ${req.path}`);
-      send(res, 403, { ok: false, code: "unauthorized", error: "Not allowed for this caller" });
-      return;
-    }
-    (req as RawRequest).caller = result.caller;
+    (req as RawRequest).assertion = assertion;
     next();
+  });
+  // Room for a call record (16 MB) and the files the data plane opened (SPACES_MAX_FILE_BYTES, as base64).
+  app.use(express.raw({ type: () => true, limit: process.env["MCP_SERVICE_BODY_LIMIT"] ?? "64mb" }));
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const { assertion } = req as RawRequest;
+    if (!assertion) return refuse(req, res, "missing");
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    verifier.take(assertion, raw).then((error) => {
+      if (error) return refuse(req, res, error);
+      const body = raw.length > 0 ? parseJson(raw.toString("utf8")) : {};
+      if (!isRecord(body)) return send(res, 400, { ok: false, code: "bad-request", error: "the body must be a JSON object" });
+      req.body = body;
+      (req as RawRequest).caller = assertion.caller;
+      next();
+    }).catch(next);
   });
 
   // A call or listing: the launch is built here from the connector and its credentials (opened
@@ -315,11 +328,17 @@ export function createMcpServiceApp(
       return send(res, 400, { ok: false, code: "bad-request", error: "spaces is only for the data plane's Spaces calls" });
     }
     const args = (rawArgs as Record<string, unknown> | undefined) ?? {};
+    // A caller that ends the connection waits for nothing any more: its call ends too.
+    const gone = new AbortController();
+    const leave = () => void (res.writableEnded || gone.abort());
+    res.on("close", leave);
+    // It may have left while the assertion was checked.
+    if (req.socket.destroyed) leave();
     if (connector.serverType === WEBFETCH_SERVER_TYPE) {
       if (action === "list") return send(res, 200, { ok: true, result: { tools: listWebfetchTools() } });
       if (caller !== DATA_PLANE) return send(res, 403, { ok: false, code: "unauthorized", error: "webfetch runs only for the data plane" });
       try {
-        const result = await callWebfetchTool(tool, args);
+        const result = await callWebfetchTool(tool, args, gone.signal);
         send(res, 200, { ok: true, result: shapeCallResult(result, { tool, serverType: WEBFETCH_SERVER_TYPE, forwardFiles: false }, () => {}) });
       } catch {
         // The error can name the URL: only that it failed.
@@ -328,15 +347,17 @@ export function createMcpServiceApp(
       return;
     }
     const credentials = connectorCredentials(connector);
-    let hide = hideValues(credentials);
+    // Until the values are known nothing of an error is shown.
+    let hide: Hide = () => "the credentials can't be read";
     let launch: LaunchSpec;
     try {
+      hide = hideValues(credentials);
       launch = buildConnectorLaunch(connector, credentials);
+      // Its headers too: one can join several values (Basic).
+      if (launch.transport === "http") hide = hideValues(credentials, launch.headers);
     } catch (err) {
       return send(res, 400, { ok: false, code: "bad-request", error: hide(errMsg(err)) });
     }
-    // Its headers too: one can join several values (Basic).
-    if (launch.transport === "http") hide = hideValues({ credentials, headers: launch.headers });
     const meta = isRecord(body["meta"]) ? body["meta"] : undefined;
     if (spacesServer) {
       const serverType = connector.serverType;
@@ -352,7 +373,7 @@ export function createMcpServiceApp(
       const spaces = parseSpaces(body["spaces"]);
       if (!spaces) return send(res, 400, { ok: false, code: "bad-request", error: "invalid spaces call record" });
       try {
-        const round = await callSpacesTool(serverType, launch, tool, args, meta, spaces);
+        const round = await withReaderCall({ person: personOf(session.key), signal: gone.signal }, () => callSpacesTool(serverType, launch, tool, args, meta, spaces));
         const reply: SpacesDispatchReply =
           "needs" in round
             ? { ok: true, needs: round.needs }
@@ -375,7 +396,7 @@ export function createMcpServiceApp(
     if (await launchRefused(res, req, target, policy, check, hide)) return;
     if (action === "list") {
       try {
-        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller) } });
+        send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller, gone.signal) } });
       } catch (err) {
         handleError(res, err, `list ${target.serverType}`, hide);
       }
@@ -383,7 +404,7 @@ export function createMcpServiceApp(
     }
     const call = async () =>
       shapeCallResult(
-        await poolCallTool(target, caller, tool, args, meta),
+        await poolCallTool(target, caller, tool, args, meta, gone.signal),
         { tool, serverType: target.serverType, forwardFiles: flags.forwardFiles === true },
         (names) => log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${target.serverType}/${tool}: forwardFiles is off`),
       );

@@ -21,6 +21,7 @@ import {
   isConnectorTool,
 } from "xyne-claw-shared/mcp/connector-tools/index";
 import { runConnectorTool } from "xyne-claw-mcp-common/connector-tools/index";
+import { hideValues } from "../hide-values.js";
 
 const serverType = process.env[CONNECTOR_TYPE_ENV] ?? "";
 const credentials = (() => {
@@ -48,7 +49,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
     return { content: [{ type: "text", text: `Unknown tool: ${tool}` }], isError: true };
   }
   try {
-    const result = await runConnectorTool(serverType, tool, credentials, request.params.arguments ?? {});
+    const result = await runConnectorTool(serverType, tool, credentials, request.params.arguments ?? {}, hideValues(credentials));
     return {
       content: [{ type: "text", text: result.content }],
       ...(result.citations?.length ? { _meta: { citations: result.citations } } : {}),

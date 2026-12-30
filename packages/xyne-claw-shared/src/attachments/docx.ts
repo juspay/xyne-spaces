@@ -10,7 +10,6 @@
  * file shouldn't fail the whole /run.
  */
 import mammoth from "mammoth";
-import { matchesAttachmentType, DOCX_ATTACHMENT } from "../attachment-types.js";
 
 // Mammoth's bundled .d.ts only types `convertToHtml` / `extractRawText`,
 // but the runtime exposes `convertToMarkdown` too (see node_modules/mammoth
@@ -24,10 +23,6 @@ type MammothMarkdown = {
   }>;
 };
 const mammothMd = mammoth as unknown as MammothMarkdown;
-
-export function isDocxAttachment(fileName: string, mimeType?: string | null): boolean {
-  return matchesAttachmentType(fileName, mimeType, DOCX_ATTACHMENT.mimeTypes, DOCX_ATTACHMENT.extensions);
-}
 
 /** Cap on per-file markdown output so a 200-page contract doesn't drown
  *  the agent's context window. Truncated content gets a footer note. */

@@ -27,7 +27,8 @@
  * legacy flat `fetchUserMessages` path for rollback or comparison.
  */
 
-import type { UserMemoryChannelType, UserMemoryRecord, UserMemoryThreadContext } from "xyne-claw-shared";
+import { stripTags } from "xyne-claw-shared/text-clean";
+import { userMemoryText, type UserMemoryChannelType, type UserMemoryRecord, type UserMemoryTextPart, type UserMemoryThreadContext } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
 import { resolveAuthForUser } from "./userMemoryFetcher.js";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
@@ -271,7 +272,7 @@ function cleanContent(raw: string | undefined | null, nameOf: (id: string) => st
   let s = raw;
   s = s.replace(/<userid:([a-zA-Z0-9_-]+)>/g, (_m, id: string) => `@${nameOf(id)}`);
   s = s.replace(/<@([a-zA-Z0-9_-]+)>/g, (_m, id: string) => `@${nameOf(id)}`);
-  s = s.replace(/<[^>]+>/g, " "); // strip HTML (incl. mention spans; inner @Name text is kept)
+  s = stripTags(s, " "); // strip HTML (incl. mention spans; inner @Name text is kept)
   s = s
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
@@ -674,7 +675,7 @@ export async function assembleConversationUnits(
   const parentMsgs = await getClawMessagesByIds(parentIds, auth).then(withContent).catch(() => [] as MsgRow[]);
   const parentById = new Map(parentMsgs.map((m) => [m.messageId, m]));
 
-  const senderIds = new Set<string>([userId]);
+  const senderIds = new Set<string>([spacesUserId]);
   for (const m of ownMsgs) senderIds.add(m.senderId);
   for (const list of threadByConv.values()) for (const m of list) senderIds.add(m.senderId);
   for (const a of mentions) if (a.actorId) senderIds.add(a.actorId);
@@ -691,7 +692,7 @@ export async function assembleConversationUnits(
   }
   const userRows = await getUsersByIds(Array.from(senderIds), auth).catch(() => [] as UserRow[]);
   const nameById = new Map(userRows.map((u) => [u.id, u.name || u.email || u.id]));
-  const nameOf = (id: string): string => (id === userId ? "you" : nameById.get(id) ?? "someone");
+  const nameOf = (id: string): string => (id === spacesUserId ? "you" : nameById.get(id) ?? "someone");
 
   // 6. Build a unit per conversation.
   const units: UserMemoryRecord[] = [];
@@ -702,7 +703,7 @@ export async function assembleConversationUnits(
     const conv = convById.get(cid);
     const chan = conv?.channelId ? chanById.get(conv.channelId) : undefined;
     const channelType = channelTypeOf(chan?.scopeType, chan?.visibility);
-    const channelName = channelLabel(chan?.name ?? undefined, channelType, userId, nameById);
+    const channelName = channelLabel(chan?.name ?? undefined, channelType, spacesUserId, nameById);
 
     // Thread messages: fetched for interesting convs; else the user's own
     // messages in this conv (lightweight).
@@ -714,7 +715,7 @@ export async function assembleConversationUnits(
     const messages = rawThread
       .map((m) => ({
         author: nameOf(m.senderId),
-        authorIsUser: m.senderId === userId,
+        authorIsUser: m.senderId === spacesUserId,
         text: cleanContent(m.content, nameOf),
         tsEpoch: epochOf(m.createdAt),
       }))
@@ -726,12 +727,12 @@ export async function assembleConversationUnits(
     const parentMsg = conv?.parentMessageId ? parentById.get(conv.parentMessageId) : undefined;
     if (parentMsg) {
       const ptext = cleanContent(parentMsg.content, nameOf);
-      if (ptext) parent = { author: nameOf(parentMsg.senderId), text: ptext };
+      if (ptext) parent = { author: nameOf(parentMsg.senderId), authorIsUser: parentMsg.senderId === spacesUserId, text: ptext };
     }
 
     // Role.
     const wasMentioned = mentionedConvs.has(cid);
-    const authored = conv?.createdBy === userId;
+    const authored = conv?.createdBy === spacesUserId;
     const userRole: UserMemoryThreadContext["userRole"] = wasMentioned
       ? "mentioned"
       : authored
@@ -741,7 +742,7 @@ export async function assembleConversationUnits(
     // Behaviour (mentioned only): responded vs ignored.
     let behavior: UserMemoryThreadContext["behavior"] | undefined;
     // Q3 hydration lines (ignored mentions only) — see buildHydrationLines.
-    let hydrationLines: string[] | undefined;
+    let hydrationLines: UserMemoryTextPart[] | undefined;
     if (wasMentioned) {
       const mention = mentions
         .filter((a) => a.conversationId === cid)
@@ -763,7 +764,7 @@ export async function assembleConversationUnits(
       // engagement, not strictly a reply after the tag). Latency is measured to
       // the first user message at/after the tag, when one exists.
       const ownInThread = rawThread
-        .filter((m) => m.senderId === userId)
+        .filter((m) => m.senderId === spacesUserId)
         .sort((a, b) => epochOf(a.createdAt) - epochOf(b.createdAt));
       const replied = ownInThread.length > 0;
       const firstReplyAfter = ownInThread.find((m) => epochOf(m.createdAt) >= mentionEpoch);
@@ -822,8 +823,7 @@ export async function assembleConversationUnits(
     };
 
     const latestEpoch = messages.reduce((mx, m) => Math.max(mx, m.tsEpoch), 0);
-    const text = renderUnit({ channelName, channelType, thread, ...(hydrationLines ? { hydration: hydrationLines } : {}) });
-    if (!text) continue;
+    const rendered = renderUnit({ channelName, channelType, thread, ...(hydrationLines ? { hydration: hydrationLines } : {}) });
 
     units.push({
       id: cid,
@@ -834,7 +834,7 @@ export async function assembleConversationUnits(
       ...(channelName ? { channelName } : {}),
       channelType,
       conversationId: cid,
-      text,
+      ...rendered,
       thread,
     });
   }
@@ -945,7 +945,7 @@ function buildHydrationLines(args: {
   convById: Map<string, ConvRow>;
   chanById: Map<string, ChannelRow>;
   nameOf: (id: string) => string;
-}): string[] | undefined {
+}): UserMemoryTextPart[] | undefined {
   const { ownMsgs, excludeConvId, mentionEpoch, askerName, convById, chanById, nameOf } = args;
   const upper = mentionEpoch + HYDRATION_WINDOW_MS;
   const next = ownMsgs
@@ -958,10 +958,13 @@ function buildHydrationLines(args: {
     .slice(0, HYDRATION_MAX_MSGS);
   if (next.length === 0) return undefined;
 
-  const lines: string[] = [
-    `— What @you did NEXT, elsewhere (CONTEXT — the ping above was from @${askerName} and went unanswered IN-THREAD; ` +
-      `these are the user's own later messages in OTHER channels/DMs, NOT part of the thread above. Use them only to judge ` +
-      `whether the user actually engaged with @${askerName}'s ping elsewhere vs truly ignored it):`,
+  const lines: UserMemoryTextPart[] = [
+    {
+      text:
+        `— What @you did NEXT, elsewhere (CONTEXT — the ping above was from @${askerName} and went unanswered IN-THREAD; ` +
+        `these are the user's own later messages in OTHER channels/DMs, NOT part of the thread above. Use them only to judge ` +
+        `whether the user actually engaged with @${askerName}'s ping elsewhere vs truly ignored it):`,
+    },
   ];
   for (const m of next) {
     const conv = convById.get(m.conversationId);
@@ -970,7 +973,7 @@ function buildHydrationLines(args: {
     const name = chan?.name ? `#${chan.name}` : "(dm/unknown)";
     const txt = clip(cleanContent(m.content, nameOf), MSG_CHAR_CAP);
     if (!txt) continue;
-    lines.push(`  [+${humanDur(epochOf(m.createdAt) - mentionEpoch)}] (${type} ${name}) "${txt}"`);
+    lines.push({ text: `  [+${humanDur(epochOf(m.createdAt) - mentionEpoch)}] (${type} ${name}) "${txt}"`, own: true });
   }
   return lines.length > 1 ? lines : undefined;
 }
@@ -983,8 +986,11 @@ function buildHydrationLines(args: {
  * full thread is still fetched + used for behaviour/hydration; only the rendered
  * transcript is trimmed, and only for genuinely huge threads.
  */
-function renderThreadLines(messages: UserMemoryThreadContext["messages"]): string[] {
-  const line = (m: UserMemoryThreadContext["messages"][number]): string => `  ─ @${m.author}: "${clip(m.text, MSG_CHAR_CAP)}"`;
+function renderThreadLines(messages: UserMemoryThreadContext["messages"]): UserMemoryTextPart[] {
+  const line = (m: UserMemoryThreadContext["messages"][number]): UserMemoryTextPart => ({
+    text: `  ─ @${m.author}: "${clip(m.text, MSG_CHAR_CAP)}"`,
+    own: m.authorIsUser,
+  });
   const n = messages.length;
   if (n <= THREAD_RENDER_CAP) return messages.map(line);
 
@@ -998,12 +1004,12 @@ function renderThreadLines(messages: UserMemoryThreadContext["messages"]): strin
       for (let j = lo; j <= hi; j++) keep.add(j);
     }
   }
-  const out: string[] = [];
+  const out: UserMemoryTextPart[] = [];
   let prev = -1;
   for (const i of [...keep].sort((a, b) => a - b)) {
     if (prev >= 0 && i > prev + 1) {
       const gap = i - prev - 1;
-      out.push(`  (… ${gap} turn${gap === 1 ? "" : "s"} omitted …)`);
+      out.push({ text: `  (… ${gap} turn${gap === 1 ? "" : "s"} omitted …)` });
     }
     out.push(line(messages[i]!));
     prev = i;
@@ -1023,8 +1029,8 @@ function renderUnit(u: {
   channelName: string | undefined;
   channelType: UserMemoryChannelType;
   thread: UserMemoryThreadContext;
-  hydration?: string[];
-}): string {
+  hydration?: UserMemoryTextPart[];
+}): { text: string; ownLines: number[] } {
   const { thread } = u;
   const chan = u.channelName ? `#${u.channelName}` : "(no channel)";
   const roleLabel = thread.userRole.toUpperCase();
@@ -1043,17 +1049,20 @@ function renderUnit(u: {
     `${chan} (${u.channelType}) · ${thread.messages.length} msgs · user ${roleLabel}` +
     (behaviorLabel ? ` · ${behaviorLabel}` : "");
 
-  const lines: string[] = [
-    "Conversation the user took part in — other people's lines are CONTEXT; extract facts about the user only.",
-    header,
+  const lines: UserMemoryTextPart[] = [
+    { text: "Conversation the user took part in — other people's lines are CONTEXT; extract facts about the user only." },
+    { text: header },
   ];
   if (thread.parent) {
-    lines.push(`  parent  @${thread.parent.author}: "${clip(thread.parent.text, MSG_CHAR_CAP)}"`);
+    lines.push({
+      text: `  parent  @${thread.parent.author}: "${clip(thread.parent.text, MSG_CHAR_CAP)}"`,
+      own: thread.parent.authorIsUser,
+    });
   }
   lines.push(...renderThreadLines(thread.messages));
   if (u.hydration && u.hydration.length > 0) {
     lines.push(...u.hydration);
   }
 
-  return lines.join("\n");
+  return userMemoryText(lines);
 }

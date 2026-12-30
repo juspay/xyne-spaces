@@ -1,3 +1,4 @@
+import { sameEmail } from '@/utils/sameEmail';
 import { db } from '@/database/client';
 import { teamIntelligenceContentStorageService } from '@/team-intelligence/services/team-intelligence-content-storage.service';
 import {
@@ -174,10 +175,7 @@ class TeamIntelligenceUserRepository {
     const ingestions = await db.teamIntelligenceUserIngestionV2.findMany({
       where: {
         reportDate: { gte: rangeStart, lte: rangeEnd },
-        userEmail: {
-          equals: userEmail,
-          mode: 'insensitive',
-        },
+        userEmail: sameEmail(userEmail),
         ...(orgId ? { orgId } : {}),
       },
       orderBy: [{ reportDate: 'desc' }, { updatedAt: 'desc' }],
@@ -421,7 +419,7 @@ class TeamIntelligenceUserRepository {
 
     // Find user by email to get their ID
     const user = await db.user.findFirst({
-      where: { email: { equals: userEmail, mode: 'insensitive' } },
+      where: { email: sameEmail(userEmail) },
       select: { id: true },
     });
 
@@ -515,10 +513,7 @@ class TeamIntelligenceUserRepository {
       where: {
         reportDate: { gte: rangeStart, lte: rangeEnd },
         processingStatus: 'COMPLETED',
-        userEmail: {
-          equals: userEmail,
-          mode: 'insensitive',
-        },
+        userEmail: sameEmail(userEmail),
         contentUrl: { not: null },
         ...(orgId ? { orgId } : {}),
       },
@@ -602,10 +597,7 @@ class TeamIntelligenceUserRepository {
     // Find user by email (case-insensitive)
     const user = await db.user.findFirst({
       where: {
-        email: {
-          equals: userEmail,
-          mode: 'insensitive',
-        },
+        email: sameEmail(userEmail),
       },
       select: {
         id: true,

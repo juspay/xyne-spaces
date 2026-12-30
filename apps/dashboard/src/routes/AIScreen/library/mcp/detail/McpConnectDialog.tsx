@@ -6,6 +6,7 @@ import { useSelectedAgent } from '@/hooks/useSelectedAgent';
 import { xyneAIActor } from '@/machines/xyneAIMachine';
 import type { AccessibleClawAgent } from '@/services/clawAgentListService';
 import { createMcpConnection } from '@/services/claw/clawMcpService';
+import { clawAdminActionErrorText } from '@/services/claw/clawDevice';
 import type { McpServer } from '@/services/claw/clawMcpTypes';
 import { V2Dialog } from '../../shared/primitives/V2Dialog';
 import { McpLogo } from '../../shared/pickers/mcp/McpLogo';
@@ -76,11 +77,11 @@ export const McpConnectDialog = ({
     setError(null);
     setSubmitting(true);
     try {
-      await createMcpConnection(userId, server.id, values);
+      await createMcpConnection(userId, server, values);
       onConnected();
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not connect. Check the details above.');
+      setError(clawAdminActionErrorText(err, 'Could not connect. Check the details above.'));
     } finally {
       setSubmitting(false);
     }

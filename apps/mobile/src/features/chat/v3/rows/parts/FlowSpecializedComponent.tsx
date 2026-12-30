@@ -183,11 +183,7 @@ export const renderFlowSpecializedComponent = (
   if (componentType === 'mcp_suggest') {
     return createMcpSuggestViewModel(component) ? (
       <View key={componentKey} style={[CARD_WRAPPER_STYLE, renderStyle]}>
-        <FlowMcpSuggestCard
-          component={component}
-          containerStyle={inheritedContainerStyle}
-          recyclingKey={`${model.conversationId}:${componentKey}`}
-        />
+        <FlowMcpSuggestCard component={component} containerStyle={inheritedContainerStyle} />
       </View>
     ) : null;
   }

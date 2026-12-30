@@ -18,9 +18,11 @@
  * version upgrades.
  */
 
-import type { ToolDefinition } from "../types.js";
+import type { ToolDefinition, ToolExecutionContext } from "../types.js";
+import { redactSecrets } from "../sandbox/redact.js";
+import { refusedAddress } from "../browser-address.js";
 import { getSandboxPwClient, evictSandboxPwClient } from "./client.js";
-import { buildSandboxStoreKey, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
+import { buildSandboxStoreKey, SANDBOX_CONFIG_SCHEMA, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
 
 /** The arguments as @playwright/mcp names them: an element is its `target`. Only a screenshot
  *  without a file name comes back as an image. */
@@ -35,24 +37,15 @@ interface ContentBlock { type: string; text?: string; data?: string; mimeType?: 
  * then its text. A page's text can't carry a marker of its own.
  */
 function toolResult(content: ContentBlock[], upstreamName: string): string {
-  const text = content
+  const text = redactSecrets(content
     .flatMap((c) => (c.type === "text" && typeof c.text === "string" ? [c.text] : []))
-    .join("\n")
+    .join("\n"))
     .replace(/\[(ATTACHMENT|INSPECT):/g, "[$1 ");
   const image = content.find((c) => c.type === "image" && typeof c.data === "string");
   if (!image) return text || "(no result)";
   const mime = image.mimeType ?? "image/png";
   return `[ATTACHMENT:${upstreamName}-${Date.now()}.${mime.split("/").pop()}:${mime}]\n${image.data}\n${text}`;
 }
-
-export const SANDBOX_PW_CONFIG_SCHEMA = {
-  SANDBOX_PW_ROUTER_URL: {
-    label: "Sandbox Playwright Router URL",
-    default: "http://sandbox-router-test-svc:8080",
-    required: false,
-    placeholder: "http://sandbox-router-test-svc:8080",
-  },
-};
 
 interface PwToolSpec {
   slug: string;
@@ -210,78 +203,86 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
     name: spec.name,
     description: spec.description,
     source: "custom:sandbox",
-    configSchema: SANDBOX_PW_CONFIG_SCHEMA,
+    configSchema: SANDBOX_CONFIG_SCHEMA,
     inputSchema: {
       type: "object",
       properties: spec.parameters,
       required: spec.required ?? [],
     },
 
-    async execute(params, context) {
-      if (!context) return "Error: No execution context available.";
-      const conversationId = context.meta?.["conversationId"];
-      if (!conversationId) return "Error: No conversationId in context.";
-      const storeKey = buildSandboxStoreKey(
-        context.meta?.["userId"],
-        sandboxConversationIdFromMeta(context.meta) ?? conversationId,
-        context.meta?.["agentSlug"],
-      );
-      if (!storeKey) return "Error: No userId/conversationId in context.";
-
-      // URL validation for navigate. Common upstream bug: chat UI renders a
-      // markdown link as visible text "Open link" / similar, parent agent
-      // extracts the visible text and passes it as the URL. Catch malformed
-      // URLs here so the LLM gets a clear hint instead of an
-      // "ERR_NAME_NOT_RESOLVED" / DNS error 30s later from chromium.
-      if (spec.upstreamName === "browser_navigate") {
-        const raw = (params as Record<string, unknown>)?.["url"];
-        if (typeof raw !== "string" || raw.trim() === "") {
-          return "Error: missing or empty `url` parameter for sandbox-pw-navigate.";
-        }
-        const url = raw.trim();
-        // Reject URLs that look like UI placeholders ("Open link", "click here", etc.)
-        // or are missing a scheme, or have whitespace inside the URL itself.
-        try {
-          const parsed = new URL(url);
-          if (!["http:", "https:"].includes(parsed.protocol)) {
-            return `Error: unsupported URL scheme '${parsed.protocol}'. Use http:// or https://. Got: ${url}`;
-          }
-          // /\s/ catches the "Open link" / "Open%20link"-after-scheme cases.
-          if (/\s/.test(parsed.hostname) || parsed.hostname.includes("%20")) {
-            return `Error: malformed hostname '${parsed.hostname}' in URL '${url}'. Looks like a UI placeholder ("Open link" etc.) was passed instead of an actual URL. Ask the user for the literal URL (e.g. http://localhost:5173).`;
-          }
-          // Catch the specific "https://https//..." double-scheme cookie.
-          if (/^https?:\/\/https?[:/]/i.test(url)) {
-            return `Error: URL has duplicated scheme: '${url}'. Pass a single http://... or https://... URL.`;
-          }
-        } catch {
-          return `Error: '${url}' is not a valid URL. Pass a literal URL like http://localhost:5173, not visible link text.`;
-        }
-      }
-
-      const routerUrl =
-        context.config["SANDBOX_PW_ROUTER_URL"] ??
-        SANDBOX_PW_CONFIG_SCHEMA.SANDBOX_PW_ROUTER_URL.default;
-
-      const got = await getSandboxPwClient(storeKey, routerUrl, context);
-      if (!got.ok) return `Error: ${got.error}`;
-
-      try {
-        const result = await got.client.callTool({
-          name: spec.upstreamName,
-          arguments: upstreamArguments((params ?? {}) as Record<string, unknown>),
-        });
-        return toolResult((result.content ?? []) as ContentBlock[], spec.upstreamName);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (STALE_PATTERNS.some((re) => re.test(msg))) {
-          evictSandboxPwClient(storeKey, got.sessionId);
-          return `Error: lost the browser connection (${msg}). Re-run sandbox-repo-setup if the sandbox was replaced; otherwise retry this tool.`;
-        }
-        return `Error: ${msg}`;
-      }
-    },
+    execute: (params, context) => callPw(spec, params, context),
   };
 }
+
+/** `addressChecked`: the caller had `refusedAddress` check this address. */
+async function callPw(spec: PwToolSpec, params: Record<string, unknown>, context: ToolExecutionContext | undefined, addressChecked = false): Promise<string> {
+  if (!context) return "Error: No execution context available.";
+  const conversationId = context.meta?.["conversationId"];
+  if (!conversationId) return "Error: No conversationId in context.";
+  const storeKey = buildSandboxStoreKey(
+    context.meta?.["userId"],
+    sandboxConversationIdFromMeta(context.meta) ?? conversationId,
+    context.meta?.["agentSlug"],
+  );
+  if (!storeKey) return "Error: No userId/conversationId in context.";
+
+  // URL validation for navigate. Common upstream bug: chat UI renders a
+  // markdown link as visible text "Open link" / similar, parent agent
+  // extracts the visible text and passes it as the URL. Catch malformed
+  // URLs here so the LLM gets a clear hint instead of an
+  // "ERR_NAME_NOT_RESOLVED" / DNS error 30s later from chromium.
+  if (spec.upstreamName === "browser_navigate") {
+    const raw = (params as Record<string, unknown>)?.["url"];
+    if (typeof raw !== "string" || raw.trim() === "") {
+      return "Error: missing or empty `url` parameter for sandbox-pw-navigate.";
+    }
+    const url = raw.trim();
+    // Reject URLs that look like UI placeholders ("Open link", "click here", etc.)
+    // or are missing a scheme, or have whitespace inside the URL itself.
+    try {
+      const parsed = new URL(url);
+      if (!["http:", "https:"].includes(parsed.protocol)) {
+        return `Error: unsupported URL scheme '${parsed.protocol}'. Use http:// or https://. Got: ${url}`;
+      }
+      // /\s/ catches the "Open link" / "Open%20link"-after-scheme cases.
+      if (/\s/.test(parsed.hostname) || parsed.hostname.includes("%20")) {
+        return `Error: malformed hostname '${parsed.hostname}' in URL '${url}'. Looks like a UI placeholder ("Open link" etc.) was passed instead of an actual URL. Ask the user for the literal URL (e.g. http://localhost:5173).`;
+      }
+      // Catch the specific "https://https//..." double-scheme cookie.
+      if (/^https?:\/\/https?[:/]/i.test(url)) {
+        return `Error: URL has duplicated scheme: '${url}'. Pass a single http://... or https://... URL.`;
+      }
+    } catch {
+      return `Error: '${url}' is not a valid URL. Pass a literal URL like http://localhost:5173, not visible link text.`;
+    }
+    const refusal = addressChecked ? null : await refusedAddress(url, context);
+    if (refusal) return refusal;
+  }
+
+  const got = await getSandboxPwClient(storeKey, context, spec.upstreamName);
+  if (!got.ok) return got.error.startsWith("Error:") ? got.error : `Error: ${got.error}`;
+
+  const ended = got.session.callStarted();
+  try {
+    const result = await got.client.callTool({
+      name: spec.upstreamName,
+      arguments: upstreamArguments((params ?? {}) as Record<string, unknown>),
+    });
+    return toolResult((result.content ?? []) as ContentBlock[], spec.upstreamName);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (STALE_PATTERNS.some((re) => re.test(msg))) {
+      evictSandboxPwClient(storeKey, got.session.id);
+      return `Error: lost the browser connection (${msg}). Re-run sandbox-repo-setup if the sandbox was replaced; otherwise retry this tool.`;
+    }
+    return `Error: ${msg}`;
+  } finally {
+    ended();
+  }
+}
+
+/** Open `url`, which `refusedAddress` let through, in the sandbox's browser. */
+export const openCheckedAddress = (url: string, context: ToolExecutionContext | undefined): Promise<string> =>
+  callPw(PW_TOOLS.find((t) => t.slug === "sandbox-pw-navigate")!, { url }, context, true);
 
 export const SANDBOX_PW_TOOLS: ToolDefinition[] = PW_TOOLS.map(makeSandboxPwTool);

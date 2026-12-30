@@ -2,11 +2,13 @@
  * Gmail API helpers.
  */
 
-import { PDFParse } from "pdf-parse";
 import { googleFetch } from "./oauth.js";
-import { xlsxToText, docxToText, pptxToText } from "./office.js";
+import { quotedLine, withoutCitationMarks } from "../../mcp/quoted-text.js";
+import { readFailure, readFile } from "../../reader/index.js";
+import { orUnreadable, type FileContent } from "../file-limits.js";
 import { type CitedText, inlineCitationToken, externalCitation, gmailUrl } from "./citations.js";
 import type { Citation } from "../../types/citation.js";
+import { dropElement, replaceLinks, replaceTags, stripTags } from "../../text-clean.js";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -34,7 +36,7 @@ interface GmailMessage {
   id: string;
   threadId: string;
   labelIds?: string[];
-  snippet: string;
+  snippet?: string;
   payload?: {
     headers?: GmailHeader[];
     mimeType: string;
@@ -120,28 +122,25 @@ function decodeHtmlEntities(s: string): string {
  * `<p>/<li>/<tr>` boundaries into one run-on line, and decoded only `&nbsp;`.
  */
 function htmlToText(html: string): string {
-  let text = html
-    // (a) remove <style>/<script> ELEMENT CONTENT (not just the tags) so their
-    //     CSS/JS never leaks into the extracted body.
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-    // (b) keep the href target: <a href="URL">text</a> -> "text (URL)" so reset
-    //     links, unsubscribe links, etc. survive tag stripping.
-    .replace(/<a\b[^>]*\bhref\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, url: string, inner: string) => {
-      const label = inner.replace(/<[^>]+>/g, "").trim();
-      const href = url.trim();
-      if (!href || href.startsWith("#")) return label; // in-page anchor: no URL worth keeping
-      return label && label !== href ? `${label} (${href})` : href;
-    })
-    // (c) turn line/block boundaries into newlines BEFORE stripping other tags
-    //     so paragraphs, list items, table rows and headings stay on their own
-    //     lines instead of collapsing together.
-    .replace(/<br\b[^>]*\/?>/gi, "\n")
-    .replace(/<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n");
+  // (a) remove <style>/<script> ELEMENT CONTENT (not just the tags) so their
+  //     CSS/JS never leaks into the extracted body.
+  // (b) keep the href target: <a href="URL">text</a> -> "text (URL)" so reset
+  //     links, unsubscribe links, etc. survive tag stripping.
+  let text = replaceLinks(dropElement(dropElement(html, "style"), "script"), (link, inner) => {
+    const label = stripTags(inner).trim();
+    const href = link.trim();
+    if (!href || href.startsWith("#")) return label; // in-page anchor: no URL worth keeping
+    return label && label !== href ? `${label} (${href})` : href;
+  });
+  // (c) turn line/block boundaries into newlines BEFORE stripping other tags
+  //     so paragraphs, list items, table rows and headings stay on their own
+  //     lines instead of collapsing together.
+  text = replaceTags(text, /<br\b[^>]*>/gi, "\n");
+  text = replaceTags(text, /<\/(?:p|div|li|tr|h[1-6])\s*>/gi, "\n");
 
   // Strip any remaining tags, THEN decode entities (decoding first could
   // reintroduce `<`/`>` that the tag stripper would then eat).
-  text = text.replace(/<[^>]+>/g, "");
+  text = stripTags(text);
   text = decodeHtmlEntities(text);
 
   // (e) collapse runs of spaces/tabs but PRESERVE newlines; trim per-line
@@ -209,7 +208,7 @@ export async function searchEmails(
 
     idx++;
     results.push(
-      `${inlineCitationToken(idx)} [${msg.id}] ${date}${flagTag ? ` ${flagTag}` : ""}\n  From: ${from}\n  To: ${to}\n  Subject: ${subject}\n  ${snippet}`,
+      `${inlineCitationToken(idx)} [${msg.id}] ${quotedLine(date)}${flagTag ? ` ${flagTag}` : ""}\n  From: ${quotedLine(from)}\n  To: ${quotedLine(to)}\n  Subject: ${quotedLine(subject)}\n  ${quotedLine(snippet ?? "")}`,
     );
     const c = externalCitation({ app: "gmail", url: gmailUrl(msg.id), chunkIndex: idx, label: `Gmail: ${subject}` });
     if (c) citations.push(c);
@@ -277,7 +276,7 @@ export async function readEmail(token: string, messageId: string): Promise<Cited
 
   const citation = externalCitation({ app: "gmail", url: gmailUrl(msg.id), chunkIndex: 1, label: `Gmail: ${subject}` });
   return {
-    text: `${inlineCitationToken(1)}\n${parts.join("\n")}`,
+    text: `${inlineCitationToken(1)}\n${withoutCitationMarks(parts.join("\n"))}`,
     ...(citation ? { citations: [citation] } : {}),
   };
 }
@@ -301,24 +300,34 @@ const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.
 
 /**
  * Extract readable text from an Office Open XML attachment (.xlsx/.docx/.pptx),
- * matched by extension OR mime type. Returns undefined when the attachment isn't
+ * matched by extension OR mime type. Returns null when the attachment isn't
  * an Office doc, or when the buffer can't be parsed (caller falls back).
  */
-function extractOfficeText(buffer: Buffer, ext: string, mimeType: string): string | undefined {
-  if (ext === ".xlsx" || mimeType === XLSX_MIME) return xlsxToText(buffer); // sheet cells (dates converted)
-  if (ext === ".docx" || mimeType === DOCX_MIME) return docxToText(buffer); // paragraphs + tables
-  if (ext === ".pptx" || mimeType === PPTX_MIME) return pptxToText(buffer); // slide text + notes
-  return undefined;
+async function extractOfficeText(buffer: Buffer, filename: string, ext: string, mimeType: string): Promise<string | null> {
+  if (ext === ".xlsx" || mimeType === XLSX_MIME) return readFile("xlsx-text", filename, buffer); // sheet cells (dates converted)
+  if (ext === ".docx" || mimeType === DOCX_MIME) return readFile("docx-text", filename, buffer); // paragraphs + tables
+  if (ext === ".pptx" || mimeType === PPTX_MIME) return readFile("pptx-text", filename, buffer); // slide text + notes
+  return null;
 }
 
 /** Download an attachment. Returns text content for text files, data URL for visual files. */
-export async function getAttachment(
+export function getAttachment(
   token: string,
   messageId: string,
   attachmentId: string,
   filename: string,
   mimeType: string,
-): Promise<{ text: string; dataUrl?: string; mime: string }> {
+): Promise<FileContent> {
+  return orUnreadable(() => readAttachment(token, messageId, attachmentId, filename, mimeType));
+}
+
+async function readAttachment(
+  token: string,
+  messageId: string,
+  attachmentId: string,
+  filename: string,
+  mimeType: string,
+): Promise<FileContent> {
   const data = (await googleFetch(
     `${BASE}/messages/${messageId}/attachments/${attachmentId}`,
     token,
@@ -339,31 +348,21 @@ export async function getAttachment(
 
   // Office Open XML docs (.xlsx/.docx/.pptx): extract text so the model sees the
   // sheet/paragraph/slide content instead of "binary file — cannot be displayed".
-  const officeText = extractOfficeText(buffer, ext, mimeType);
-  if (officeText != null) {
+  const officeText = await extractOfficeText(buffer, filename, ext, mimeType);
+  if (officeText !== null) {
     return {
       text: `File: ${filename} (${mimeType}, ${formatSize(data.size)})\n\n${officeText}`,
       mime: mimeType,
     };
   }
 
-  // PDFs — extract text with pdf-parse
+  // PDFs — extract their text
   if (mimeType === "application/pdf") {
-    const parser = new PDFParse({ data: new Uint8Array(buffer) });
     try {
-      const result = await parser.getText();
-      const content = result.text.trim();
-      return {
-        text: `File: ${filename} (PDF, ${formatSize(data.size)}, ${result.total} pages)\n\n${content}`,
-        mime: mimeType,
-      };
-    } catch {
-      return {
-        text: `File: ${filename} (PDF, ${formatSize(data.size)})\nFailed to extract text from PDF. The user can open this PDF directly.`,
-        mime: mimeType,
-      };
-    } finally {
-      await parser.destroy().catch(() => {});
+      const { text, pages } = await readFile("pdf-text", filename, buffer);
+      return { text: `File: ${filename} (PDF, ${formatSize(data.size)}, ${pages} pages)\n\n${text}`, mime: mimeType };
+    } catch (err) {
+      return { text: `File: ${filename} (PDF, ${formatSize(data.size)})\n${readFailure(err)} The user can open this PDF directly.`, mime: mimeType };
     }
   }
 

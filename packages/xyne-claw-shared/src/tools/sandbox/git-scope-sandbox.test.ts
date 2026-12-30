@@ -3,15 +3,25 @@
  * claims go to a fake Kubernetes API (via KUBECONFIG), commands to a fake
  * sandbox router, list requests to a fake data plane that signs with a test key.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { gitScopeReposForProfile } from "../../git-scope/repos.js";
 import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
 import { REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
-import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
+import { postmanSbxRunCollection } from "../postman-sbx/tools.js";
+import { analyzeSkillRecording } from "../record-skill/tools.js";
+import { createVideoExplainer } from "../video-explainer/tools.js";
+import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, sandboxWriteFile, type RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, fakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
 
 const ANNOTATION = "xyne.ai/git-scope";
 const REPO_URL = "ssh://git@example.test/acme/app.git";
@@ -36,6 +46,7 @@ const PROFILES: Record<string, RepoSetupConfig> = {
   "proj-aux": profile("sandbox-proj-aux-setup", {
     repoUrl: "ssh://git@example.test/acme/aux-app.git",
     template: "test-aux-tpl",
+    cloneTimeoutMs: 3_000,
     auxRepos: [{ name: "lib", url: "ssh://git@example.test/acme/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }],
   }),
   "browser-test": (({ repoUrl: _none, ...noRepo }) => noRepo)(
@@ -75,8 +86,9 @@ beforeEach(() => {
 function chat(meta: Record<string, string> = {}, noRun = false): ToolExecutionContext {
   conversation += 1;
   return {
+    signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
-    meta: { userId: "user-1", conversationId: `conv-${conversation}`, agentSlug: "test-agent", ...meta },
+    meta: { userId: "user-1", orgId: "org-a", conversationId: `conv-${conversation}`, agentSlug: "test-agent", ...meta },
     sessionId: `run-${conversation}`,
     ...(noRun ? {} : signer.forRun(`run-${conversation}`)),
   };
@@ -136,6 +148,16 @@ describe("sandbox-create", () => {
     expect(Object.keys(claim!.metadata)).toEqual(["name", "namespace", "labels"]);
     expect(claim!.spec.sandboxTemplateRef.name).toBe("kata-workspace-template");
     expect(signer.requests.length).toBe(requests);
+  });
+
+  it("a sandbox lives at most a day, whatever the model asks for", async () => {
+    const before = k8s.claimBodies.length;
+    await sandboxCreate.execute({ timeoutMs: 30 * 24 * 3600_000, idleTimeoutMs: 2 ** 31 }, chat());
+    const [claim] = claimsSince(before);
+    const left = Date.parse(claim!.spec.lifecycle.shutdownTime) - Date.now();
+    expect(left).toBeGreaterThan(23 * 3600_000);
+    expect(left).toBeLessThanOrEqual(24 * 3600_000 + 60_000);
+    expect(claim!.metadata.labels!["xyne.ai/sandbox-idle-ms"]).toBe(String(3 * 3600_000));
   });
 
   it("with a template named by the agent and no profile: no annotation", async () => {
@@ -333,6 +355,34 @@ describe("sandbox-repo-setup", () => {
     expect(out.log.join("\n")).toContain("Aux lib: WARN main checkout failed (exit 128); leaving on baked default.");
   }, 30_000);
 
+  it("an extra repo that was never fetched gets the time of a clone, and the answer says when it isn't there", async () => {
+    const auxSetup = (ctx: ToolExecutionContext) =>
+      sandboxRepoSetup.execute({ write: true, branchName: "feat/y" }, { ...ctx, meta: { ...ctx.meta!, sandboxRepo: "proj-aux" } });
+    const dir = mkdtempSync(join(tmpdir(), "aux-"));
+    execFileSync("bash", ["-c", `git init -q ${dir}/lib && git -C ${dir}/lib remote add origin ${dir}/none.git`]);
+    let running = false;
+    router.jobStatus = (job) => {
+      if (!job.command.includes("/workspace/lib")) return undefined;
+      const { status, stdout } = spawnSync("bash", ["-c", job.command.replaceAll("/workspace/lib", `${dir}/lib`)], { encoding: "utf8" });
+      return running ? { done: false, exitCode: null, stdout } : { done: true, exitCode: status, stdout };
+    };
+    try {
+      const ctx = chat();
+      const out = JSON.parse(await auxSetup(ctx));
+      expect(out.sessionId).toBeTypeOf("string");
+      expect(out.note).toBe("Repository lib is not in this sandbox: /workspace/lib has no files, because fetching main failed (exit 1). Call this tool again to retry, or work without it.");
+      expect(out.log.join("\n")).toContain("Aux lib: WARN not in the sandbox");
+      expect(out.log.join("\n")).not.toContain("baked default");
+      running = true;
+      const again = JSON.parse(await auxSetup(ctx));
+      expect(again.sessionId).toBe(out.sessionId);
+      expect(again.note).toContain("Repository lib is not in this sandbox: /workspace/lib has no files, because fetching main is still running after 3s.");
+    } finally {
+      router.jobStatus = null;
+      rmSync(dir, { recursive: true });
+    }
+  }, 30_000);
+
   it("a reused sandbox whose fetch fails is still returned, and says so", async () => {
     const ctx = chat();
     const first = JSON.parse(await setup(ctx, "proj-a"));
@@ -372,6 +422,41 @@ describe("sandbox-repo-setup", () => {
       expectVerifiedList(claims[0]!, SHARED_SANDBOX_PROFILE_KEY);
     });
   });
+
+  it("keeps a delegated sandbox read-only even when setup asks to write", async () => {
+    await withSharedSandboxBuiltIn(async () => {
+      const ctx = chat({
+        forceReadOnlySandbox: "true",
+        taskCommand: "/record-skill",
+        recordingFiles: JSON.stringify([{ fileName: "clip.mp4", mimeType: "video/mp4", attachmentId: "clip" }]),
+      });
+      expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
+      const before = router.sent.length;
+      expect(await postmanSbxRunCollection.execute({ collectionJson: "{}" }, ctx)).toContain("read-only");
+      expect(await analyzeSkillRecording.execute({}, ctx)).toContain("read-only");
+      const story = { title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] };
+      expect(await createVideoExplainer.execute(story, ctx)).toContain("read-only");
+      expect(router.sent).toHaveLength(before);
+    });
+  });
+
+  it("lets an automation with write access claim its profile sandbox", async () => {
+    const ctx = chat({ eventType: "automation", allowWriteInReadOnlyJob: "true" });
+    const { sessionId } = JSON.parse(await setup(ctx, "proj-a"));
+    const result = await sandboxWriteFile.execute({ sessionId, path: "/workspace/note.txt", content: "hello" }, ctx);
+    expect(JSON.parse(result)).toMatchObject({ written: true });
+  }, 30_000);
+
+  it("a failed video render gives its error with secrets masked", async () => {
+    const ctx = chat();
+    expect(await setup(ctx, "proj-a")).not.toMatch(/^Error/);
+    const secret = randomBytes(24).toString("hex");
+    router.execute = (_sandbox, command) =>
+      command.includes("command -v ffmpeg") ? { stdout: "", stderr: `render failed\nAPI_TOKEN=${secret}`, exit_code: 1 } : undefined;
+    const out = await createVideoExplainer.execute({ title: "Demo", scenes: [{ kind: "title", narration: "Hello." }] }, ctx);
+    expect(out).toContain("render failed");
+    expect(out).not.toContain(secret);
+  }, 30_000);
 
   it("a chat that is later pointed at the shared read-only sandbox does not get it back as its profile's sandbox", async () => {
     await withSharedSandboxBuiltIn(async () => {

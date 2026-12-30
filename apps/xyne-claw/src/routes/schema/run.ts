@@ -9,7 +9,6 @@
  * cloneSessionSchema         -> POST /clone-session
  * runSessionParamsSchema     -> the :sessionId in POST /run/:sessionId/cancel
  *                               and POST /run/:sessionId/interrupt-with-reply
- * chainJudgeSchema           -> POST /chain-judge
  * providerProbeSchema        -> POST /internal/provider-probe
  * generatePromptSchema       -> POST /generate-prompt
  * generateRoutingCardSchema  -> POST /generate-routing-card
@@ -34,6 +33,7 @@
  * behaviour.
  */
 import { z } from "zod";
+import { isSessionOf } from "../../safe-id.js";
 import { boundedText, nonBlankString, safeId, trimmedSafeId, truncatedText } from "./common.js";
 
 const skill = z.looseObject({
@@ -158,8 +158,9 @@ export const internalRunPayloadSchema = z.looseObject({
   fastMode: z.boolean().optional(),
   resumedFromHandoff: z.boolean().optional(),
   optimizations: z.unknown().optional(),
+  // Still sent by claw-auth, not read: the bank is named by the agent and its org (runMemoryBankId).
   memoryBankId: z.string().optional(),
-  // The org the run acts in; names the agent's memory bank when memoryBankId is absent.
+  // The org the run acts in.
   orgId: z.string().optional(),
   senderName: z.string().optional(),
   channelName: z.string().optional(),
@@ -173,6 +174,9 @@ export const internalRunPayloadSchema = z.looseObject({
   // `__persistedByCaller` is consumed by claw-auth's own start-run.ts and only
   // rides along because the same object is forwarded verbatim.
   __persistedByCaller: z.boolean().optional(),
+}).refine((run) => run.piSessionConversationId === undefined || isSessionOf(run.conversationId, run.piSessionConversationId), {
+  path: ["piSessionConversationId"],
+  error: "must be the conversation's own session, or a branch of it",
 });
 
 export type InternalRunPayloadInput = z.infer<typeof internalRunPayloadSchema>;
@@ -187,29 +191,23 @@ export const clearSessionSchema = z.looseObject({
   conversationId: z.string().min(1),
   userId: z.string().optional(),
   agentSlug: z.string().optional(),
+  /** The message whose `/clear` this is, for the data plane to check (data-plane.ts checkCommand). */
+  signed: z
+    .object({ scopeToken: z.string().min(1), deviceSignature: z.string().min(1), message: z.string().min(1), spacesAgent: z.string().optional() })
+    .optional(),
 });
 
 export type ClearSessionBody = z.infer<typeof clearSessionSchema>;
 
-/**
- * `branchSession` falls through to lastUser for any mode it does not match, so
- * an unvalidated "Full" silently produced the wrong branch and answered 200.
- * `.optional()` not `.default()` — the handler keeps its own `?? "lastUser"`.
- */
 export const cloneSessionSchema = z.looseObject({
   sourceConversationId: safeId,
   targetConversationId: safeId,
-  branchMode: z
-    .enum(["lastUser", "beforeLastUser", "full"], {
-      error: "branchMode must be lastUser, beforeLastUser or full",
-    })
-    .optional(),
-  // Present only when claw-auth is transferring an encrypted session; the
-  // handler forwards it to branchSession and uses it to decide whether to copy
-  // the history's references.
+  /** "beforeLastUser": a chat's new branch, up to its last user message; "full": a fork, the whole session. */
+  branchMode: z.enum(["beforeLastUser", "full"], { error: "branchMode must be beforeLastUser or full" }),
+  /** The person's device asking for this copy, for the data plane to check (data-plane.ts checkCopy). */
+  signed: z.object({ scopeToken: z.string().min(1), deviceSignature: z.string().min(1).max(4096) }).optional(),
+  // A fork's: claw-auth's authorisation to re-seal the session for the target conversation.
   encryptionTransferToken: z.string().min(1).optional(),
-  // The user's device asking for the fork: the data plane re-seals a sealed session only with it.
-  forkSignature: z.string().min(1).max(4096).optional(),
   // The references the copied chat rows hold (claw-auth's stored answers, cards and titles),
   // copied with the transcript's own.
   refs: z.array(z.string().regex(/^r_[0-9a-f]{24}$/)).max(20_000).optional(),
@@ -232,32 +230,6 @@ export const runSessionParamsSchema = z.object({
 });
 
 export type RunSessionParams = z.infer<typeof runSessionParamsSchema>;
-
-/**
- * Permissive on purpose: the caller treats ANY non-2xx as "stop the chain"
- * (webhook.ts FAIL-CLOSED), so an over-tightening here silently halts a
- * workflow rather than surfacing an error.
- */
-const chainJudgeToolInvocation = z.looseObject({
-  // Per-field, not whole-array: catching on the array would drop a malformed
-  // entry's VALID siblings, which summarizeInvocations keeps.
-  toolName: z.string().optional().catch(undefined),
-  command: z.string().optional().catch(undefined),
-  isError: z.boolean().optional().catch(undefined),
-});
-
-export const chainJudgeSchema = z.looseObject({
-  agentResult: z.string().min(1),
-  sourceAgent: z.string().min(1),
-  targetAgent: z.string().min(1),
-  taskTemplate: z.string().optional(),
-  judgeContext: z.string().optional(),
-  // `.catch(undefined)` reproduces the handler's
-  // `Array.isArray(x) ? x : undefined`: a non-array must not 400.
-  toolInvocations: z.array(chainJudgeToolInvocation).optional().catch(undefined),
-});
-
-export type ChainJudgeBody = z.infer<typeof chainJudgeSchema>;
 
 /**
  * `providerConfig` must NOT get `.catch(undefined)`. Discarding a malformed

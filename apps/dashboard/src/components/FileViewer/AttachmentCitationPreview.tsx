@@ -259,7 +259,7 @@ const AttachmentCitationPreviewInner: React.FC = () => {
         );
       case 'md':
       case 'markdown':
-        return <ReadmeViewer source={fileWithType} />;
+        return <ReadmeViewer source={fileWithType} notBrain />;
       case 'docx':
       case 'doc':
         return <DocxViewer source={fileWithType} />;

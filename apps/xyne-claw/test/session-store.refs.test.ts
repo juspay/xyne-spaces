@@ -32,5 +32,19 @@ describe("sessionRefIds", () => {
     const a = "r_0000000000000000000000aa";
     await writeFile(path.join(dir, "1_s.jsonl.enc"), `{"i":"e1","t":"message","r":"user","f":["${a}"]}\txce1.sealed\n{"i":"e2","t":"message","r":"assistant"}\txce1.sealed\n`);
     expect(await store.sessionRefIds("conv-sealed")).toEqual([a]);
+    const sub = path.join(dir, "subagents", "researcher", "h1");
+    const b = "r_0000000000000000000000bb";
+    await mkdir(sub, { recursive: true });
+    await writeFile(path.join(sub, "1_s.jsonl.enc"), `{"i":"e1","t":"message","r":"user","f":["${b}"]}\txce1.sealed\n`);
+    expect((await store.sessionRefIds("conv-sealed")).sort()).toEqual([a, b]);
   });
+});
+
+it("a session's folder is one name right under the sessions root", () => {
+  for (const name of ["conv", "conv_helper", "conv-eval-a.b", "a2a_1_my.agent", "conv..x"]) {
+    expect(store.sessionDir(name)).toBe(path.join(root, "sessions", name));
+  }
+  for (const name of ["..", ".", "a/b", "/a", "a2a_1_/../conv", "a\\b", "a\0b"]) {
+    expect(() => store.sessionDir(name), name).toThrow("not a session's name");
+  }
 });

@@ -142,7 +142,7 @@ export const REPO_CONFIGS: Record<string, RepoSetupConfig> = {
 //
 // Scheduled / automation runs that ask for ANY repo are transparently routed
 // here instead of cloning that repo's heavy golden snapshot (see
-// sandboxRepoSetup in tools.ts). One long-lived shared session backs all such
+// sandboxRepoSetup in tools.ts). One long-lived shared session per org backs all such
 // runs, so there is NO per-claim snapshot clone — which is what caused the
 // GCP per-snapshot RESOURCE_OPERATION_RATE_EXCEEDED storm when many scheduled
 // PR-patrol jobs fired at once.
@@ -153,19 +153,16 @@ export const REPO_CONFIGS: Record<string, RepoSetupConfig> = {
 export interface SbxGitConfig {
   /** Kata template the shared read-only sandbox boots from. */
   template: string;
-  /** Stable key under which the single shared session is cached + reused. */
-  sharedSessionKey: string;
   /** Long session lifetime — this sandbox is meant to stay up. */
   sessionTimeoutMs: number;
   /** Where each repo is checked out inside the shared pod: repoName → path. */
   repoPaths: Record<string, string>;
-  /** Tools that must NOT be offered to a run pinned to this sandbox. */
+  /** Tools that must NOT be offered to a run pinned to this sandbox, or to a plan, brief or proactive run. */
   disabledTools: string[];
 }
 
 export const SBX_GIT: SbxGitConfig = {
   template: "sbx-git-template",
-  sharedSessionKey: "sbx-git:shared",
   sessionTimeoutMs: 24 * 60 * 60 * 1000, // 24h; kept warm/refreshed by a cron
   // Repos cloned to /workspace/<repo> in the shared pod's prebake. MUST stay in
   // sync with the prebake clone list (02-sbx-git-prebake CM `REPOS`). This is the
@@ -177,13 +174,18 @@ export const SBX_GIT: SbxGitConfig = {
     "xyne-spaces": "/workspace/xyne-spaces",
   },
   // Read-only enforcement (belt to the FS suspenders): anything that can mutate
-  // or run code is stripped from the palette for sbx-git-routed runs.
+  // or run code is stripped from the palette for sbx-git-routed runs and the
+  // read-only modes (run.ts), before any subagent gets its tools.
   disabledTools: [
     "sandbox-run",
     "sandbox-run-detached",
     "sandbox-write-file",
+    "sandbox-edit-file",
+    "sandbox-copy-in",
     "sandbox-create",
     "sandbox-destroy",
+    "postman-sbx-run-collection",
+    "create-video-explainer",
     "write",
   ],
 };

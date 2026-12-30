@@ -24,7 +24,6 @@ export interface XyneAIModels {
 
 export interface XyneAIConfig {
   webSearchAccessible: boolean;
-  deepResearchAccessible: boolean;
 }
 
 export const DEFAULT_AGENT_SLUG = 'ask-ai';
@@ -53,6 +52,5 @@ export async function fetchConfig(): Promise<XyneAIConfig> {
   const config = await apiGet<Partial<XyneAIConfig>>('/xyne-ai/config');
   return {
     webSearchAccessible: config.webSearchAccessible ?? false,
-    deepResearchAccessible: config.deepResearchAccessible ?? false,
   };
 }

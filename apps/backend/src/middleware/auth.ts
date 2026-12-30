@@ -148,6 +148,13 @@ export class AuthMiddleware {
         this.reject(res, 'TOKEN_INVALID', 'Token payload is invalid');
         return;
       }
+      // A Bearer session is the SDK's, minted for an auth session of its own. One that names no
+      // session (`sid`) could not be revoked, so it is refused.
+      if (bearer && !payload.sid) {
+        logger.warn(`${logPrefix} Bearer session names no auth session`, { tokenPreview });
+        this.reject(res, 'TOKEN_INVALID', 'This session cannot be revoked; sign in again');
+        return;
+      }
       await this.admit(req, res, next, payload, token);
     } catch (error) {
       logger.error(`${logPrefix} Authentication error`, {
@@ -205,7 +212,7 @@ export class AuthMiddleware {
     const tokenPreview = token ? `${token.slice(0, 8)}...${token.slice(-6)}` : 'claw-session';
     const payload = claims;
     try {
-      if (payload.sid && (await authSessionService.isSessionRevoked(payload.sid))) {
+      if (payload.sid && (await authSessionService.isSessionRevoked(payload.sid, payload))) {
         logger.warn(`${logPrefix} Token belongs to a logged-out session`, { tokenPreview, sid: payload.sid });
         this.reject(res, 'SESSION_REVOKED', 'Session has been logged out');
         return;
@@ -221,7 +228,7 @@ export class AuthMiddleware {
       }
 
       if (user.leftAt || user.status === UserStatus.INACTIVE) {
-        logger.warn(`${logPrefix} User removed from or deactivated in workspace: ${user.email}`, {
+        logger.warn(`${logPrefix} User removed from or deactivated in workspace`, {
           userId: user.id,
           leftAt: user.leftAt,
           status: user.status,
@@ -231,7 +238,7 @@ export class AuthMiddleware {
       }
 
       if (orgMember.leftAt) {
-        logger.warn(`${logPrefix} User removed from organization: ${user.email}`, {
+        logger.warn(`${logPrefix} User removed from organization`, {
           userId: user.id,
           orgMemberLeftAt: orgMember.leftAt,
         });
@@ -298,9 +305,9 @@ export class AuthMiddleware {
 
       this.setCohortCookie(req, res, user.id);
 
-      const context: LogContext = { ...loggerContext.getStore(), emailId: user.email };
+      const context: LogContext = { ...loggerContext.getStore() };
       loggerContext.run(context, () => {
-        logger.info(`${logPrefix} Authenticated user: ${user.email} (${user.id})`, { tokenPreview });
+        logger.info(`${logPrefix} Authenticated user: ${user.id}`, { tokenPreview });
         next();
       });
     } catch (error) {

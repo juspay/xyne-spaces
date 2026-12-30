@@ -1,18 +1,15 @@
-import { promisify } from "node:util";
-import { exec as execCb } from "node:child_process";
-
-const execAsync = promisify(execCb);
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { createReadStream } from "node:fs";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
-import multer from "multer";
-import { jobs, MAX_COMMAND_BUFFER, openFile, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
+import { browserServer, fromDataPlane, fromRuntime } from "./callers.js";
+import { bytesOf, DEFAULT_COMMAND_MS, jobs, MAX_STREAMED_BYTES, openFile, runCommand, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
 
-const PORT = 8888;
+/** This server's, the browser tools' and the Playwright MCP server's behind it; a test gives its own. */
+const [PORT, BROWSER_PORT, PLAYWRIGHT_PORT] = [8888, 8931, 8932].map((port, i) => Number(process.argv[2 + i] ?? port)) as [number, number, number];
 
 interface ExecuteRequestBody {
   command?: unknown;
+  timeoutMs?: unknown;
 }
 
 interface ExecuteResponseBody {
@@ -28,14 +25,13 @@ interface FileEntryResponse {
   mod_time: number;
 }
 
-interface ExecSyncErrorLike {
-  stdout?: string | Buffer;
-  stderr?: string | Buffer;
-  status?: number | null;
-}
-
-const upload = multer({ storage: multer.memoryStorage() });
 const app = express();
+
+// Before a body is read.
+app.use((request, response, next) => {
+  if (fromRuntime(request, PORT)) next();
+  else jsonError(response, 401, "Unauthorized");
+});
 
 // /write receives whole files as base64 JSON (video-explainer ships per-scene
 // mp3 narration and inlined-library HTML); express's default 100kb 413s them.
@@ -43,22 +39,6 @@ app.use(express.json({ limit: "50mb" }));
 
 function jsonError(response: Response, status: number, message: string): void {
   response.status(status).json({ message });
-}
-
-function isExecSyncErrorLike(value: unknown): value is ExecSyncErrorLike {
-  return typeof value === "object" && value !== null;
-}
-
-function outputToString(output: string | Buffer | undefined): string {
-  if (typeof output === "string") {
-    return output;
-  }
-
-  if (output instanceof Buffer) {
-    return output.toString("utf8");
-  }
-
-  return "";
 }
 
 function resolveWorkspacePath(requestPath: string): string {
@@ -89,14 +69,6 @@ async function resolveExistingWorkspacePath(requestPath: string): Promise<string
   return ensureWithinWorkspace(resolveWorkspacePath(requestPath));
 }
 
-async function resolveWritableWorkspacePath(requestPath: string): Promise<string> {
-  const resolvedPath = resolveWorkspacePath(requestPath);
-  const parentDirectory = path.dirname(resolvedPath);
-  await mkdir(parentDirectory, { recursive: true });
-  await ensureWithinWorkspace(parentDirectory);
-  return resolvedPath;
-}
-
 function getRoutePath(request: Request): string {
   const wildcardPath = request.params[0];
   if (typeof wildcardPath === "string") {
@@ -108,7 +80,7 @@ function getRoutePath(request: Request): string {
 
 // Sandbox-side service-discovery endpoint. Read by xyne-claw via the
 // kata-sdk's session.request('/services') so it can decide which port
-// to send X-Sandbox-Port for tools like sandbox-pw__* (browser/CDP) and
+// to send X-Sandbox-Port for tools like sandbox-pw__* (browser) and
 // gate on backend/dashboard markers without scraping log files. All disk
 // reads are async (node:fs/promises) — never blocks the event loop.
 app.get("/services", async (_request, response) => {
@@ -120,15 +92,13 @@ app.get("/services", async (_request, response) => {
     }
   }
   const [
-    cdpUp, cdpPort,
-    pwMcpUp, pwMcpPort,
+    cdpUp,
+    pwMcpUp,
     servicesUp, backendUp, dashboardUp,
     prebakeDone,
   ] = await Promise.all([
-    read("/tmp/cdp-up"),         // marker; content irrelevant
-    read("/tmp/cdp-port"),       // forwarder port (default 9223)
-    read("/tmp/pw-mcp-up"),      // marker; content irrelevant
-    read("/tmp/pw-mcp-port"),    // playwright-mcp HTTP port (default 8931)
+    read("/tmp/cdp-up"),         // chromium answers on its loopback port
+    read("/tmp/pw-mcp-up"),      // the Playwright MCP server answers
     read("/tmp/services-up"),    // postgres :5433, redis :6379, zero :4848
     read("/tmp/backend-up"),     // backend :3001
     read("/tmp/dashboard-up"),   // dashboard :5173
@@ -139,8 +109,8 @@ app.get("/services", async (_request, response) => {
     services:    { up: servicesUp  !== null }, // ports baked into repo-config (5433/6379/4848)
     backend:     { up: backendUp   !== null, port: 3001 },
     dashboard:   { up: dashboardUp !== null, port: 5173 },
-    cdp:         { up: cdpUp       !== null, port: cdpPort ? Number(cdpPort) : null },
-    playwrightMcp: { up: cdpUp !== null && pwMcpUp !== null, port: pwMcpPort ? Number(pwMcpPort) : null },
+    cdp:         { up: cdpUp       !== null },
+    playwrightMcp: { up: cdpUp !== null && pwMcpUp !== null, port: BROWSER_PORT },
   });
 });
 
@@ -148,9 +118,16 @@ app.get("/", (_request, response) => {
   response.json({ status: "ok", message: "Kata Workspace Agent is active." });
 });
 
+/** A sealed call's own signature, which the router sends with what was in it. */
+function checkSealed(request: Request, response: Response, next: NextFunction): void {
+  if (fromDataPlane((request.body as { call?: unknown }).call)) next();
+  else jsonError(response, 401, "Unauthorized");
+}
+
 // A sealed call the sandbox router opened (tools.ts).
-app.post("/tool", async (request: Request<unknown, unknown, { tool?: unknown; args?: unknown }>, response: Response) => {
-  const result = await runTool(request.body.tool, request.body.args);
+app.post("/tool", checkSealed, async (request: Request, response: Response) => {
+  const { tool, args, timeoutSeconds } = request.body as { tool?: unknown; args?: unknown; timeoutSeconds?: unknown };
+  const result = await runTool(tool, args, typeof timeoutSeconds === "number" ? timeoutSeconds * 1000 : undefined);
   if (!result) {
     jsonError(response, 400, "Unknown tool.");
     return;
@@ -159,7 +136,7 @@ app.post("/tool", async (request: Request<unknown, unknown, { tool?: unknown; ar
 });
 
 // A file to deliver, as a stream: what it is in x-file (base64url JSON), its bytes as the body.
-app.post("/file", async (request: Request, response: Response) => {
+app.post("/file", checkSealed, async (request: Request, response: Response) => {
   const file = await openFile(request.body);
   if ("error" in file) {
     response.status(422).json(file);
@@ -185,29 +162,12 @@ app.post("/execute", async (request: Request<unknown, unknown, ExecuteRequestBod
     return;
   }
 
-  // Async exec — does NOT block the event loop. Previously this used
-  // execSync which froze every other HTTP handler for the duration of
-  // the command, causing sandbox-router to time out and return 500s
-  // ("An unexpected error occurred"). Heavy commands like `npm install`
-  // (which trigger cc1plus / native extension builds) made the pod look
-  // dead even though it was 1/1 Ready.
+  // Never a blocking call: every other request waits for it.
   try {
-    const { stdout, stderr } = await execAsync(request.body.command, {
-      cwd: WORKSPACE_ROOT,
-      encoding: "utf8",
-      shell: "/bin/bash",
-      maxBuffer: MAX_COMMAND_BUFFER,
-    });
-    response.json({ stdout: outputToString(stdout), stderr: outputToString(stderr), exit_code: 0 });
-  } catch (error: unknown) {
-    if (isExecSyncErrorLike(error)) {
-      response.json({
-        stdout: outputToString(error.stdout),
-        stderr: outputToString(error.stderr),
-        exit_code: typeof error.status === "number" ? error.status : 1,
-      });
-      return;
-    }
+    const { timeoutMs } = request.body;
+    const { stdout, stderr, exitCode } = await runCommand(request.body.command, typeof timeoutMs === "number" ? timeoutMs : DEFAULT_COMMAND_MS);
+    response.json({ stdout, stderr, exit_code: exitCode });
+  } catch {
     jsonError(response, 500, "Failed to execute command.");
   }
 });
@@ -218,8 +178,11 @@ app.post("/execute/detached", (request: Request<unknown, unknown, ExecuteRequest
     return;
   }
 
-  const jobId = startJob(request.body.command);
-  response.status(202).json({ jobId });
+  try {
+    response.status(202).json({ jobId: startJob(request.body.command, jobs) });
+  } catch (error) {
+    jsonError(response, 503, (error as Error).message);
+  }
 });
 
 app.get("/jobs/:jobId", (request: Request<{ jobId: string }>, response: Response) => {
@@ -233,71 +196,10 @@ app.get("/jobs/:jobId", (request: Request<{ jobId: string }>, response: Response
   response.json(job);
 });
 
-app.post("/upload", upload.single("file"), async (request, response, next) => {
+async function list(requestPath: string, response: Response, next: NextFunction): Promise<void> {
   try {
-    if (!request.file) {
-      jsonError(response, 400, "No file provided.");
-      return;
-    }
-
-    const targetPath = await resolveWritableWorkspacePath(request.file.originalname);
-    await writeFile(targetPath, request.file.buffer);
-
-    response.json({ message: `File '${request.file.originalname}' uploaded successfully.` });
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.get("/download", (_request, response) => {
-  jsonError(response, 400, "Path is required.");
-});
-
-app.get("/download/*", async (request, response, next) => {
-  try {
-    const targetPath = await resolveExistingWorkspacePath(getRoutePath(request));
-    const fileStats = await stat(targetPath);
-
-    if (!fileStats.isFile()) {
-      jsonError(response, 404, "File not found.");
-      return;
-    }
-
-    response.setHeader("Content-Type", "application/octet-stream");
-    createReadStream(targetPath).pipe(response);
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.get("/list", async (_request, response, next) => {
-  try {
-    const entries = await readdir(WORKSPACE_ROOT, { withFileTypes: true });
-    const result: FileEntryResponse[] = [];
-
-    for (const entry of entries) {
-      const entryPath = path.join(WORKSPACE_ROOT, entry.name);
-      const entryStats = await stat(entryPath);
-      result.push({
-        name: entry.name,
-        size: entryStats.size,
-        type: entry.isDirectory() ? "directory" : "file",
-        mod_time: entryStats.mtimeMs / 1000,
-      });
-    }
-
-    response.json(result);
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.get("/list/*", async (request, response, next) => {
-  try {
-    const targetPath = await resolveExistingWorkspacePath(getRoutePath(request));
-    const directoryStats = await stat(targetPath);
-
-    if (!directoryStats.isDirectory()) {
+    const targetPath = await resolveExistingWorkspacePath(requestPath);
+    if (!(await stat(targetPath)).isDirectory()) {
       jsonError(response, 404, "Path is not a directory.");
       return;
     }
@@ -306,8 +208,7 @@ app.get("/list/*", async (request, response, next) => {
     const result: FileEntryResponse[] = [];
 
     for (const entry of entries) {
-      const entryPath = path.join(targetPath, entry.name);
-      const entryStats = await stat(entryPath);
+      const entryStats = await stat(path.join(targetPath, entry.name));
       result.push({
         name: entry.name,
         size: entryStats.size,
@@ -320,21 +221,49 @@ app.get("/list/*", async (request, response, next) => {
   } catch (error) {
     next(error);
   }
-});
+}
 
-app.get("/exists", (_request, response) => {
-  response.json({ exists: true });
-});
+async function exists(requestPath: string, response: Response, next: NextFunction): Promise<void> {
+  try {
+    await resolveExistingWorkspacePath(requestPath);
+    response.json({ exists: true });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      response.json({ exists: false });
+      return;
+    }
+
+    next(error);
+  }
+}
+
+async function read(filePath: unknown, response: Response, next: NextFunction): Promise<void> {
+  if (typeof filePath !== "string" || filePath.trim().length === 0) {
+    jsonError(response, 400, "path must be a non-empty string.");
+    return;
+  }
+
+  try {
+    const buffer = await bytesOf(filePath.trim(), MAX_STREAMED_BYTES);
+    response.json({ content: buffer.toString("base64"), encoding: "base64" });
+  } catch (error) {
+    next(error);
+  }
+}
+
+// kata-sdk names the path in the body; an older one, in the URL.
+const bodyPath = (request: Request<unknown, unknown, { path?: unknown }>): unknown => request.body.path;
+app.post("/list", (request, response, next) => void list(String(bodyPath(request) ?? ""), response, next));
+app.post("/exists", (request, response, next) => void exists(String(bodyPath(request) ?? ""), response, next));
+app.post("/read", (request, response, next) => void read(bodyPath(request), response, next));
+app.get(["/list", "/list/*"], (request, response, next) => void list(getRoutePath(request), response, next));
+app.get(["/exists", "/exists/*"], (request, response, next) => void exists(getRoutePath(request), response, next));
+app.get("/read", (request, response, next) => void read(request.query["path"], response, next));
 
 interface WriteRequestBody {
   path?: unknown;
   content?: unknown;
   encoding?: unknown;
-}
-
-interface ReadResponse {
-  content: string;
-  encoding: "base64" | "utf8";
 }
 
 app.post("/write", async (request: Request<unknown, unknown, WriteRequestBody>, response: Response) => {
@@ -359,37 +288,6 @@ app.post("/write", async (request: Request<unknown, unknown, WriteRequestBody>, 
   }
 });
 
-app.get("/read", async (request: Request, response: Response<ReadResponse | { message: string }>, next: NextFunction) => {
-  const filePath = typeof request.query["path"] === "string" ? request.query["path"] : undefined;
-  if (!filePath || filePath.trim().length === 0) {
-    jsonError(response, 400, "path query parameter is required.");
-    return;
-  }
-
-  try {
-    const { readFile: fsReadFile } = await import("node:fs/promises");
-    const buffer = await fsReadFile(filePath.trim());
-    response.json({ content: buffer.toString("base64"), encoding: "base64" });
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.get("/exists/*", async (request, response, next) => {
-  try {
-    const targetPath = await resolveExistingWorkspacePath(getRoutePath(request));
-    await stat(targetPath);
-    response.json({ exists: true });
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      response.json({ exists: false });
-      return;
-    }
-
-    next(error);
-  }
-});
-
 app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
   if (error instanceof Error && error.message.startsWith("Access denied:")) {
     jsonError(response, 403, error.message);
@@ -398,11 +296,6 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
 
   if (error instanceof Error && "code" in error && error.code === "ENOENT") {
     jsonError(response, 404, "Path not found.");
-    return;
-  }
-
-  if (error instanceof multer.MulterError) {
-    jsonError(response, 400, error.message);
     return;
   }
 
@@ -420,3 +313,7 @@ await mkdir(WORKSPACE_ROOT, { recursive: true });
 app.listen(PORT, () => {
   console.log(`Kata Workspace Agent listening on port ${PORT}`);
 });
+// Only the browser tools need it: without it the server stays up.
+browserServer(BROWSER_PORT, PLAYWRIGHT_PORT)
+  .on("error", (error) => console.error(`The browser tools' port ${BROWSER_PORT} isn't open: ${error.message}`))
+  .listen(BROWSER_PORT);

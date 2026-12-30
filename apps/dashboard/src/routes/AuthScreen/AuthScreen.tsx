@@ -50,7 +50,7 @@ const AuthScreen = (): ReactElement | null => {
     signInWithMicrosoft,
     logout,
     signInWithEmail,
-    enterpriseJoinTarget,
+    // enterpriseJoinTarget,
   } = useAuth();
   const navigate = useNavigate();
   const { data: providers, isPending: isProvidersPending } = useOAuthProviders();
@@ -61,9 +61,9 @@ const AuthScreen = (): ReactElement | null => {
   const [showCreateOrgForm, setShowCreateOrgForm] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [isRequestingEnterpriseJoin, setIsRequestingEnterpriseJoin] = useState(false);
-  const [enterpriseJoinRequestMessage, setEnterpriseJoinRequestMessage] = useState('');
-  const [enterpriseJoinRequestError, setEnterpriseJoinRequestError] = useState('');
+  // const [isRequestingEnterpriseJoin, setIsRequestingEnterpriseJoin] = useState(false);
+  // const [enterpriseJoinRequestMessage, setEnterpriseJoinRequestMessage] = useState('');
+  // const [enterpriseJoinRequestError, setEnterpriseJoinRequestError] = useState('');
   // const [newEnterpriseWorkspaceName, setNewEnterpriseWorkspaceName] = useState('');
   // const [isCreatingEnterpriseWorkspace, setIsCreatingEnterpriseWorkspace] = useState(false);
   // const [createEnterpriseWorkspaceError, setCreateEnterpriseWorkspaceError] = useState('');
@@ -81,7 +81,8 @@ const AuthScreen = (): ReactElement | null => {
     !userExistsButRemoved &&
     !isOrganizationDomainConflictError &&
     !isPublicEmailDomainError;
-  const isOrgCreationDisabled = isNewOrgFlow && providers?.orgCreationEnabled === false;
+  // Invitation only: a new user is always told to ask for an invite.
+  const isOrgCreationDisabled = isNewOrgFlow;
 
   // Forgot password flow
   const [showForgotPassword, setShowForgotPassword] = useState(false);
@@ -180,36 +181,37 @@ const AuthScreen = (): ReactElement | null => {
     }
   };
 
-  const handleRequestEnterpriseJoin = async (
-    workspaceId: string,
-    workspaceName: string,
-  ): Promise<void> => {
-    setIsRequestingEnterpriseJoin(true);
-    setEnterpriseJoinRequestMessage('');
-    setEnterpriseJoinRequestError('');
-    try {
-      const response = await apiInstance.post<{
-        joinRequest?: { isExisting?: boolean; status?: string };
-      }>(`/join-requests/${workspaceId}`);
-      const isExisting = response.data.joinRequest?.isExisting;
-      const requestStatus = response.data.joinRequest?.status;
-      setEnterpriseJoinRequestMessage(
-        requestStatus === 'APPROVED'
-          ? `Your request to join ${workspaceName} is approved. Continue to Enterprise login.`
-          : isExisting
-            ? `Your request to join ${workspaceName} is already pending.`
-            : `Your request to join ${workspaceName} has been submitted.`,
-      );
-    } catch (err) {
-      if (err instanceof Error && err.message) {
-        setEnterpriseJoinRequestError(err.message);
-      } else {
-        setEnterpriseJoinRequestError('Failed to request enterprise access.');
-      }
-    } finally {
-      setIsRequestingEnterpriseJoin(false);
-    }
-  };
+  // Disabled: join requests.
+  // const handleRequestEnterpriseJoin = async (
+  //   workspaceId: string,
+  //   workspaceName: string,
+  // ): Promise<void> => {
+  //   setIsRequestingEnterpriseJoin(true);
+  //   setEnterpriseJoinRequestMessage('');
+  //   setEnterpriseJoinRequestError('');
+  //   try {
+  //     const response = await apiInstance.post<{
+  //       joinRequest?: { isExisting?: boolean; status?: string };
+  //     }>(`/join-requests/${workspaceId}`);
+  //     const isExisting = response.data.joinRequest?.isExisting;
+  //     const requestStatus = response.data.joinRequest?.status;
+  //     setEnterpriseJoinRequestMessage(
+  //       requestStatus === 'APPROVED'
+  //         ? `Your request to join ${workspaceName} is approved. Continue to Enterprise login.`
+  //         : isExisting
+  //           ? `Your request to join ${workspaceName} is already pending.`
+  //           : `Your request to join ${workspaceName} has been submitted.`,
+  //     );
+  //   } catch (err) {
+  //     if (err instanceof Error && err.message) {
+  //       setEnterpriseJoinRequestError(err.message);
+  //     } else {
+  //       setEnterpriseJoinRequestError('Failed to request enterprise access.');
+  //     }
+  //   } finally {
+  //     setIsRequestingEnterpriseJoin(false);
+  //   }
+  // };
 
   // const handleCreateEnterpriseWorkspace = async (): Promise<void> => {
   // if (!newEnterpriseWorkspaceName.trim()) return;
@@ -527,6 +529,7 @@ const AuthScreen = (): ReactElement | null => {
                     <p className='text-sm text-warning'>{error}</p>
                   </div>
 
+                  {/* Disabled: join requests.
                   {enterpriseJoinRequestMessage ? (
                     <div className='rounded-lg border border-status-success/30 bg-status-success/10 p-3 text-center text-sm text-status-success'>
                       {enterpriseJoinRequestMessage}
@@ -574,6 +577,7 @@ const AuthScreen = (): ReactElement | null => {
                       </div>
                     </div>
                   ) : null}
+                  */}
 
                   {/*
                   <div className='border-t border-border pt-4'>

@@ -5,13 +5,15 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
-import { answerWithFiles, inlineBytes, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
+import { resolveWorkspaceOrg, spacesWorkspaceFacts, type SpacesWorkspaceFacts } from "../lib/spaces-mapping.js";
+import { UploadBudget } from "../lib/run-files.js";
+import { answerWithFiles, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import {
   deliveredDesignCommand,
   recordDeliveredArtifacts,
@@ -28,7 +30,6 @@ import {
   userAgentConfigRepository,
   agentRunRepository,
   chatMessageRepository,
-  agentChainWorkflowRepository,
   activeGoalRepository,
 } from "../repositories/index.js";
 // Direct import: route tests stub the index with factories lacking this.
@@ -36,17 +37,17 @@ import { clawMetricsFields } from "../repositories/agentRunRepository.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { createAgentQueueError, draftCardCarriesReply, postAgentDraftCard, draftSpecFromCreateAgentParams } from "../lib/agent-draft-card.js";
 import { toResolvedAgent, type ResolvedAgent } from "../lib/resolved-agent.js";
+import { answersInRetiredChat } from "../lib/retired-delivery.js";
 import { stripLeadingAgentMention } from "../lib/strip-agent-mention.js";
 import { resolveUserSpacesAuth, resolveAgentSpacesAuth, clawAgentIdForSlug } from "../surfaces/spaces/user-auth.js";
-import { IMMEDIATE_TASK_COMMAND_RE, RECORD_SKILL_COMMAND_RE, isVideoAttachment, videoFileExtension, SDLC_AGENT_SLUG } from "xyne-claw-shared";
+import { IMMEDIATE_TASK_COMMAND_RE, RECORD_SKILL_COMMAND_RE, isVideoAttachment, SDLC_AGENT_SLUG } from "xyne-claw-shared";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
 import { resolveProvidersForDispatch } from "../lib/provider-resolution.js";
 import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTarget } from "../lib/local-harness.js";
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { startRun, type StartRunResult } from "../lib/start-run.js";
-import { sliceOutsideMarkers } from "xyne-claw-shared/text-refs";
-import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld } from "../lib/data-plane.js";
+import { dataPlaneRunFor, hasPasskey, heldOwnerOfRun, runInputMarkers, sealHeld, signedCommand, type SignedCommand } from "../lib/data-plane.js";
 import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry, RUN_APPROVAL_REQUIRED, runApprovalNotice, type ApprovalRetry } from "../lib/approval-retry.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
@@ -66,11 +67,14 @@ import {
   attachSlotSession,
   enqueueMessage,
   dequeueMessage,
+  dropOldQueue,
   clearQueue,
   queueDepth,
   type QueuedMessage,
+  isSlotBusy,
+  getSlotOwner,
 } from "../lib/message-queue.js";
-import { createTraceId, createLogger } from "../logger.js";
+import { createTraceId, createLogger, type Logger } from "../logger.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent, type SpacesEvent } from "../lib/spaces-delegation.js";
@@ -87,27 +91,19 @@ import {
   handleRunCompletion,
   classifyRunRecoveryCallback,
   cancelRunRecovery,
+  getRecoveryRootSessionId,
   getRecoveryContextForSession,
   type RecoverySessionContext,
 } from "../queue/run-recovery-worker.js";
+import { anyRunStopped } from "../lib/brain-run-stops.js";
+import { draftOwnerScope } from "../lib/twin-scope.js";
 import { appendCitations, buildThreadCitationMeta } from "../lib/citations.js";
 import { cleanSpacesAnswer, friendlyRunError, stripWorkingNote } from "../lib/answer-cleanup.js";
 import { runErrorClass } from "../lib/run-error-class.js";
 import { htmlToPlainText } from "../lib/html-to-text.js";
-import {
-  parseChainWorkflowDefinition,
-  resolveChainEdgeMode,
-  evaluateChainToolConditions,
-  evaluateChainCommandConditions,
-  resolveChainResultText,
-  summarizeChainToolInvocations,
-  type ChainWorkflowDefinition,
-  type ChainWorkflowEdge,
-  type ChainWorkflowNode,
-} from "../lib/chain-workflow.js";
 import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
-import { ensureUserExists, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
+import { ensureUserExists, linkedClawUserId, resolveClawUserIdForSpacesIdentity, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
@@ -129,11 +125,9 @@ import {
   setAutomationRunDispatcher,
 } from "../lib/agent-run-queue.js";
 import { deliverSlackResult } from "../surfaces/slack/delivery.js";
-import { deliverChannelResult, enqueueOutbound } from "../surfaces/messaging/delivery.js";
-import { sendInterimMessage } from "../surfaces/messaging/interim.js";
 import { claimOrQueue } from "../lib/conversation-gate.js";
-import { buildHandoffContext, downloadRootAttachments, mergeHandoffAttachments, toRootAttachmentRefs } from "../lib/workflow-handoff.js";
 import {
+  answersAsBefore,
   getActivePlanCard,
   setActivePlanCard,
   clearActivePlanCard,
@@ -164,15 +158,15 @@ import {
   isUiWidget,
   withSpacesAppId,
 } from "xyne-claw-shared";
-import { scheduleProviderRetry } from "../queue/provider-retry-worker.js";
+import { expectProviderRetry, scheduleProviderRetry, stopProviderRetries } from "../queue/provider-retry-worker.js";
 import type { TwinDelivery, UiWidget, PrProvider, PrStatus, FlowDefinition } from "xyne-claw-shared";
-import { isAgentInvocableBy } from "xyne-claw-shared";
+import { isAgentInvocableBy, parseRunToolLimit, RUN_TOOL_LIMIT_KEY } from "xyne-claw-shared";
 import { isSupportedInboundAttachment } from "xyne-claw-shared";
 import type { Todo } from "xyne-claw-shared";
 
 import { countTrailingBase64Padding, safePathSegment } from "../lib/url-path.js";
 import { callbackFetch, internalFetch, safeFetch } from "../lib/safe-fetch.js";
-import { asyncHandler, G4_PAUSED, usageHeaders, type UsageScope } from "../lib/http.js";
+import { asyncHandler, G4_PAUSED } from "../lib/http.js";
 import { openSealedJson, revealAnswerKeepFiles, revealForRun } from "../lib/reveal-answer.js";
 
 const clog = createLogger("webhook");
@@ -199,10 +193,11 @@ function isCapacityFailure(payload: { status?: string; error?: unknown; emptyRea
  * generic failure notice).
  */
 /**
- * Why the model refused this run, for the thread, when the run failed on a model call the
- * provider turned down for good (claw agent.ts isPermanentProviderDetail). Null otherwise.
+ * Why this run failed, for the thread: Claw was updated, or a model call the provider turned
+ * down for good (claw agent.ts isPermanentProviderDetail). Null otherwise.
  */
-function modelRefusalNotice(rawErr: string): string | null {
+function failureNotice(rawErr: string): string | null {
+  if (/Claw was updated while this waited/.test(rawErr)) return "Claw was updated while your message waited, so I didn't start on it. Please send it again.";
   if (/data plane: ref-unavailable/i.test(rawErr)) {
     return "I couldn't respond: part of this conversation is no longer available to me. Start a new thread and try again.";
   }
@@ -222,7 +217,7 @@ function modelRefusalNotice(rawErr: string): string | null {
   }
 }
 
-async function scheduleCapacityRetryIfNeeded(
+export async function scheduleCapacityRetryIfNeeded(
   ctx: SessionContext,
   payload: { sessionId?: string; conversationId?: string | null; status?: string; error?: unknown; emptyReason?: string; provider?: string; model?: string },
   interactive: boolean,
@@ -230,6 +225,8 @@ async function scheduleCapacityRetryIfNeeded(
   // Experiments run their own recovery loop (experiment supervisor); don't
   // double-drive them.
   if (ctx.isExperiment) return false;
+  // A draft nobody asked for isn't retried: nobody waits for it, and a retry has neither its limits nor its session.
+  if (isProactivityRun(ctx.triggerSource)) return false;
   if (!isCapacityFailure(payload)) return false;
   const provider = payload.provider ?? ctx.provider;
   const isPlatform = !provider || provider === "litellm" || provider === "spaces";
@@ -251,6 +248,9 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.runApproval ? { runApproval: ctx.runApproval } : {}),
     ...(ctx.runMessage ? { message: ctx.runMessage } : {}),
     ...(ctx.spacesAgent ? { spacesAgent: ctx.spacesAgent } : {}),
+    ...(ctx.recordingRefs?.length ? { recordingRefs: ctx.recordingRefs } : {}),
+    // A retry is limited as the run it retries was.
+    ...(ctx.runToolLimit ? { runToolLimit: ctx.runToolLimit } : {}),
     // Automation retries MUST re-declare their run type: claw's read-only tool
     // gating (isReadOnlyJob) keys on eventType, and losing it would hand the
     // retried automation write tools the original never had.
@@ -259,8 +259,12 @@ async function scheduleCapacityRetryIfNeeded(
     ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
     ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
     ...(payload.sessionId ? { fromSessionId: payload.sessionId } : {}),
+    // A result that is forwarded isn't an answer in the conversation.
+    ...(ctx.resultForwardUrl ? {} : { responseMode: ctx.responseMode }),
+    ...(ctx.mode ? { mode: ctx.mode } : {}),
   };
 
+  await expectProviderRetry(retryToken, ctx.conversationId, ctx.agentSlug);
   let card: { messageId: string; spacesAppId?: string } | undefined;
   if (interactive) {
     try {
@@ -294,6 +298,7 @@ async function scheduleCapacityRetryIfNeeded(
     automation: !!ctx.resultForwardUrl,
     redispatch,
     ...(card ? { card } : {}),
+    stoppedIn: ctx.conversationId,
   });
   clog.info(`[capacity-retry] scheduled token=${retryToken} interactive=${interactive} automation=${!!ctx.resultForwardUrl} conv=${ctx.conversationId}`);
   return true;
@@ -304,24 +309,6 @@ const router = Router();
 
 // ── Agent Chain Config Types ────────────────────────────────────────
 
-interface ChainConditions {
-  /** Tools that MUST have been called for the chain to trigger */
-  toolsMustInclude?: string[];
-  /** Tools that must NOT have been called (e.g. skip chain if error-related tool ran) */
-  toolsMustExclude?: string[];
-}
-
-interface ChainOnComplete {
-  /** Slug of the agent to trigger next */
-  triggerAgent: string;
-  /** Task template for the next agent. Supports {{result}} and {{agentSlug}} */
-  task: string;
-  /** Instructions for the LLM judge on when to CONTINUE vs STOP */
-  judgeContext?: string;
-  /** Deterministic conditions that must pass before triggering */
-  conditions?: ChainConditions;
-}
-
 interface ChainOnFailure {
   /** Agent to trigger on failure, or null to do nothing */
   triggerAgent?: string | null;
@@ -330,167 +317,13 @@ interface ChainOnFailure {
 }
 
 interface ChainConfig {
-  onComplete?: ChainOnComplete;
   onFailure?: ChainOnFailure;
-  maxRetries?: number;
-  /** Max times the chain can loop back (for bidirectional chains like doctor↔RCA). Default 1 (no loops). */
-  maxDepth?: number;
-}
-
-/**
- * LLM-as-judge: determines whether a chain should continue or stop
- * based on the agent's natural response. Uses a fast/cheap model.
- */
-/** Call xyne-claw's /chain-judge endpoint to decide if a chain should continue */
-async function judgeChainContinuation(
-  agentResult: string,
-  sourceAgent: string,
-  targetAgent: string,
-  taskTemplate?: string,
-  judgeContext?: string,
-  toolInvocations?: unknown,
-  usage: UsageScope = {},
-): Promise<"continue" | "stop"> {
-  try {
-    const invocationSummary = summarizeChainToolInvocations(toolInvocations);
-    const res = await internalFetch(`${CONFIG.xyneClawUrl}/chain-judge`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", `${CONFIG.xyneClawUrl}/chain-judge`),
-        ...usageHeaders(usage),
-      },
-      body: JSON.stringify({
-        agentResult,
-        sourceAgent,
-        targetAgent,
-        taskTemplate,
-        judgeContext,
-        ...(invocationSummary.length > 0 ? { toolInvocations: invocationSummary } : {}),
-      }),
-      signal: AbortSignal.timeout(45_000),
-    });
-
-    if (!res.ok) {
-      clog.warn(`[chain-judge] FAIL-CLOSED: xyne-claw returned ${res.status} for ${sourceAgent} → ${targetAgent}, not traversing edge`);
-      return "stop";
-    }
-
-    const data = (await res.json()) as { success: boolean; data?: { action: string; reason: string } };
-    if (data.success && data.data) {
-      clog.info(`[chain-judge] ${sourceAgent} → ${targetAgent}: ${data.data.action} (${data.data.reason})`);
-      return data.data.action === "continue" ? "continue" : "stop";
-    }
-
-    clog.warn(`[chain-judge] FAIL-CLOSED: malformed response body for ${sourceAgent} → ${targetAgent}, not traversing edge`);
-    return "stop";
-  } catch (err) {
-    clog.warn(
-      `[chain-judge] FAIL-CLOSED: transport failure for ${sourceAgent} → ${targetAgent}, not traversing edge:`,
-      err instanceof Error ? err.message : err,
-    );
-    return "stop";
-  }
 }
 
 function parseChainConfig(agentConfig: Record<string, unknown> | null): ChainConfig | undefined {
   const chain = (agentConfig as Record<string, unknown> | null)?.["chain"];
   if (!chain || typeof chain !== "object") return undefined;
   return chain as ChainConfig;
-}
-
-const parseWorkflowDefinition = parseChainWorkflowDefinition;
-
-function hasWorkflowCycle(workflow: ChainWorkflowDefinition): boolean {
-  const nodeIds = workflow.nodes.map((node) => node.id);
-  const graph = new Map<string, string[]>();
-  for (const id of nodeIds) graph.set(id, []);
-  for (const edge of workflow.edges) {
-    const outgoing = graph.get(edge.fromNodeId);
-    if (outgoing) outgoing.push(edge.toNodeId);
-  }
-
-  const color = new Map<string, 0 | 1 | 2>();
-  for (const id of nodeIds) color.set(id, 0);
-
-  const visit = (nodeId: string): boolean => {
-    color.set(nodeId, 1);
-    for (const next of graph.get(nodeId) ?? []) {
-      const nextColor = color.get(next) ?? 0;
-      if (nextColor === 1) return true;
-      if (nextColor === 0 && visit(next)) return true;
-    }
-    color.set(nodeId, 2);
-    return false;
-  };
-
-  for (const id of nodeIds) {
-    if ((color.get(id) ?? 0) === 0 && visit(id)) return true;
-  }
-
-  return false;
-}
-
-async function selectNextWorkflowEdge(
-  workflow: ChainWorkflowDefinition,
-  currentAgentSlug: string,
-  toolsUsed: string[],
-  resultText: string,
-  toolInvocations?: unknown,
-  usage: UsageScope = {},
-): Promise<{ edge: ChainWorkflowEdge; nextNode: ChainWorkflowNode } | null> {
-  const currentNode = workflow.nodes.find((node) => node.agentSlug === currentAgentSlug);
-  if (!currentNode) return null;
-
-  const outgoingEdges = workflow.edges.filter((edge) => edge.fromNodeId === currentNode.id);
-  for (const edge of outgoingEdges) {
-    const nextNode = workflow.nodes.find((node) => node.id === edge.toNodeId);
-    if (!nextNode) continue;
-
-    const mode = resolveChainEdgeMode(edge);
-    if (mode === "always") {
-      return { edge, nextNode };
-    }
-
-    if (mode === "tools") {
-      const matched = evaluateChainToolConditions({
-        ...(edge.toolsMustInclude?.length ? { toolsMustInclude: edge.toolsMustInclude } : {}),
-        ...(edge.toolsMustExclude?.length ? { toolsMustExclude: edge.toolsMustExclude } : {}),
-      }, toolsUsed);
-      if (matched) return { edge, nextNode };
-      continue;
-    }
-
-    if (mode === "commands") {
-      const matched = evaluateChainCommandConditions({
-        ...(edge.commandsMustMatch?.length ? { commandsMustMatch: edge.commandsMustMatch } : {}),
-        ...(edge.commandsMustNotMatch?.length ? { commandsMustNotMatch: edge.commandsMustNotMatch } : {}),
-      }, toolInvocations);
-      if (matched) return { edge, nextNode };
-      continue;
-    }
-
-    const decision = await judgeChainContinuation(
-      resultText,
-      currentAgentSlug,
-      nextNode.agentSlug,
-      edge.taskTemplate ?? nextNode.taskTemplate,
-      edge.judgeContext,
-      toolInvocations,
-      usage,
-    );
-    if (decision === "continue") return { edge, nextNode };
-  }
-
-  return null;
-}
-
-function interpolateChainTask(template: string, vars: Record<string, string>): string {
-  let result = template;
-  for (const [key, value] of Object.entries(vars)) {
-    result = result.replace(new RegExp(`\\{\\{${key}\\}\\}`, "g"), value);
-  }
-  return result;
 }
 
 import {
@@ -573,19 +406,24 @@ import {
   queueEventFor,
   queueNoticeTargetFor,
   refreshQueueNotice,
+  type QueueNoticeTarget,
 } from "../lib/queue-notice.js";
 import { postGoalPhase, USE_EPHEMERAL_PROGRESS } from "../lib/goal-phase.js";
 import { postGeneratedMarkdownFile } from "../lib/spaces-generated-file.js";
-import { handleWebhookCommands, type PendingGoalStart } from "../lib/webhook-commands/index.js";
+import { handleWebhookCommands, type PendingGoalStart, type WebhookCommandCtx } from "../lib/webhook-commands/index.js";
+import { CommandFailed, CommandNotApproved, CommandUsed } from "../lib/webhook-commands/context.js";
+import { handleSignedCommand } from "../lib/webhook-commands/signed.js";
+import { isControlCommand, QUEUE_MESSAGE_COMMAND } from "xyne-claw-shared/task-command-names";
 import {
   MAX_MESSAGE_CHARS,
   type OutgoingAttachment,
   prepareAgentResultForPosting,
 } from "../surfaces/spaces/attachments.js";
+import { recordingsOf } from "../surfaces/spaces/recordings.js";
 import { internalServiceHeaders, isOwnUrl } from "../lib/internal-service-auth.js";
 import { postOwnCallback } from "../lib/run-callbacks.js";
 import { deskCanvasOf } from "../lib/callback-binding.js";
-import { callerService, requireRuntime, requireSpacesService, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { callerService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { cancelRun, runFor } from "../lib/run-control.js";
 import { brainBuildRunEnded } from "../lib/brain-card.js";
 import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
@@ -752,8 +590,8 @@ export async function postRunApprovalCards(actions: unknown, target: ApprovalCar
   return sent;
 }
 
-/** What a person outside Spaces (Slack, WhatsApp) is told about their run's approval cards. */
-export function approvalCardsNote(sent: number, total: number): string {
+/** What a person outside Spaces (Slack) is told about their run's approval cards. */
+function approvalCardsNote(sent: number, total: number): string {
   if (sent === 0) return "This needs your approval, but I couldn't send you the approval card in Xyne Spaces, so it won't run.";
   const where = `This needs your approval before it runs. The approval card${sent > 1 ? "s are" : " is"} in your DM with me in Xyne Spaces.`;
   return sent < total ? `${where} I couldn't send ${total - sent} of ${total}, so ${total - sent > 1 ? "those" : "that one"} won't run.` : where;
@@ -926,6 +764,41 @@ async function postWriteApprovalAction(args: {
 
 // ── POST /webhook/app/:appId — receive events from Xyne Spaces (verified by verifyAppEvent) ──
 
+/** How a command answers in its Spaces thread, as the agent's bot. */
+function commandReplies(agent: ResolvedAgent, thread: { channelId: string; conversationId: string }, log: Logger): Pick<WebhookCommandCtx, "reply" | "attach"> {
+  const { channelId, conversationId } = thread;
+  return {
+    reply: async (markdownText, failureLabel) => {
+      await postAgentMessage(agent.bot, { channelId, conversationId, markdownText, metadata: { contentFormat: "markdown" } }).catch((err) => {
+        log.warn(failureLabel, { error: errMsg(err) });
+      });
+    },
+    attach: async (file) => {
+      await postGeneratedMarkdownFile({
+        channelId,
+        conversationId,
+        userId: agent.spacesAppUserId,
+        bot: agent.bot,
+        filename: file.fileName,
+        markdown: file.content,
+        mimeType: file.mimeType,
+        summary: file.summary,
+      });
+    },
+  };
+}
+
+/** Carry out a control command `userId` sent `agent` in a Spaces thread (handleSignedCommand). */
+export function runSignedCommand(agent: ResolvedAgent, payload: { conversationId: string; channelId: string; userId: string }, signed: SignedCommand, log: Logger): Promise<void> {
+  return handleSignedCommand({ agent, payload, log, ...commandReplies(agent, payload, log), reconcileStoppedRuns }, signed);
+}
+
+/** Whether the event is a message its sender wrote to the agent. An email auto-draft comes as a mention too, with a forward URL. */
+export function isSendersMessage({ eventType, payload }: Pick<WebhookEvent, "eventType"> & { payload: object }): boolean {
+  return (eventType === "APP_MENTIONED" || eventType === "DIRECT_MESSAGE")
+    && !(payload as { metadata?: Record<string, unknown> }).metadata?.["resultForwardUrl"];
+}
+
 async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
   const log = createLogger("webhook", traceId);
@@ -1022,20 +895,50 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // names its message instead, as the data plane's message-bound task does, so every path reads it.
   const userText = payload.messageId ? `Reply to message ${payload.messageId} in this conversation.` : payload.cleanContent?.trim();
   if (!userText) return;
+  // Invocation whitelist: this is the "someone called the agent" path, so
+  // gate it on agent.config.privacy before anything the message can do: a
+  // command, the queue, a run. Denied callers get the same shape of notice as
+  // a disabled agent (per product decision), never a silent drop. Twin
+  // (USER_MENTIONED) runs are a persona of the mentioned user, not an agent
+  // call, so they are intentionally not gated.
+  if (eventType !== "USER_MENTIONED") {
+    const invocRow = await agentRepository.findBySlug(agent.slug, agent.orgId).catch(() => null);
+    // The whitelist stores Claw user ids — compare against the canonical
+    // sender, not the raw workspace membership id.
+    if (invocRow && !isAgentInvocableBy(invocRow.config as Record<string, unknown> | null, clawSenderId)) {
+      log.warn(`Invocation denied (not whitelisted) agent=${agent.slug} userId=${clawSenderId} conv=${payload.conversationId}`);
+      if (payload.conversationId) {
+        await postAgentMessage(
+          agent.bot,
+          {
+            channelId: payload.channelId,
+            conversationId: payload.conversationId,
+            markdownText: systemNote(`**${agent.slug}** is restricted — you don't have access to it. Ask the agent's owner to add you.`),
+            metadata: { contentFormat: "markdown" },
+          }
+        ).catch((err) =>
+          log.warn("Failed to post invocation-denied notice", { error: errMsg(err) }),
+        );
+      }
+      return;
+    }
+  }
   // The sender's device signature for the run this message starts (Spaces claw/runApproval.ts):
   // it names the conversation and this message. Never logged.
   const rawRunApproval = (payload as { clawRunApproval?: unknown }).clawRunApproval;
   const clawRunApproval = typeof rawRunApproval === "string" && payload.messageId ? rawRunApproval : undefined;
   const rawRunAgent = (payload as { clawRunAgent?: unknown }).clawRunAgent;
   const clawRunAgent = typeof rawRunAgent === "string" && rawRunAgent ? rawRunAgent : undefined;
+  // The command this message is, as its sender's device signed it. A control command starts no run.
+  const command = clawRunApproval && !runAsTwin ? signedCommand(clawRunApproval) : undefined;
   // Task commands must reach claw verbatim at byte zero, so strip only THIS
   // agent's leading mention (a generic @-strip would eat user prose) and keep
   // these messages out of the auto-goal/plan transforms below. The command
   // set lives in xyne-claw-shared (task-command-names.ts), shared with claw's
   // TASK_COMMANDS registry.
   const taskCommandText = stripLeadingAgentMention(userText, [agent.name, agent.slug]);
-  const immediateTaskCommand = IMMEDIATE_TASK_COMMAND_RE.test(taskCommandText);
-  const recordSkillCommand = RECORD_SKILL_COMMAND_RE.test(taskCommandText);
+  const immediateTaskCommand = IMMEDIATE_TASK_COMMAND_RE.test(command ?? taskCommandText);
+  const recordSkillCommand = RECORD_SKILL_COMMAND_RE.test(command ?? taskCommandText);
 
   // ── Config flags. autoGoal wraps every non-slash message as `/goal <text>`;
   //   planMode starts non-twin thread mentions in propose-plan-await-approval
@@ -1050,6 +953,59 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     log.warn("autoGoal config lookup failed — treating as off", {
       error: errMsg(err),
     });
+  }
+  const startedByPerson = isSendersMessage(event);
+  // Decided here for every start of this message: at once, after it waited, once approved, or again
+  // (they carry it). A twin never plans. start-run.ts honors it only for an agent that has it on.
+  const planFirst = planModeEnabled && !immediateTaskCommand && eventType !== "USER_MENTIONED" ? { mode: "plan" as const } : {};
+  // The agent's reply that asks the sender to approve this message; its button starts it.
+  const askApproval = (message: string) =>
+    postRunRefusal({
+      refusal: RUN_APPROVAL_REQUIRED,
+      agent: { slug: agent.slug, spacesAppId: agent.spacesAppId, bot: agent.bot },
+      retry: { userId: clawSenderId, task: userText, agentSlug: agent.slug, orgId: agent.orgId, conversationId: payload.conversationId, channelId: payload.channelId, eventType, workspaceId: spacesEventWorkspaceId, message, startedByPerson, ...planFirst },
+      spacesUserId: payload.userId,
+      context: {
+        mentionedUserId: agent.spacesAppUserId,
+        senderSpacesUserId: spacesSenderId,
+        targetUserId: clawSenderId,
+        senderId: clawSenderId,
+        senderName: payload.senderName ?? spacesSenderId,
+        channelId: payload.channelId,
+        channelName: payload.channelName ?? payload.channelId,
+        conversationId: payload.conversationId,
+        sourceMessageId: message,
+        task: userText,
+        agentId: agent.id,
+        agentOrgId: agent.orgId,
+        agentSlug: agent.slug,
+        agentName: agent.name,
+        responseMode: "conversation",
+        bot: agent.bot,
+        spacesAppId: agent.spacesAppId,
+        spacesAppUserId: agent.spacesAppUserId,
+        traceId,
+        rootAgentSlug: agent.slug,
+        triggerSource: "spaces",
+        ...(spacesEventWorkspaceId ? { workspaceId: spacesEventWorkspaceId } : {}),
+        ...planFirst,
+      },
+    });
+  if (command && clawRunApproval && payload.messageId && isControlCommand(command)) {
+    const place = { conversationId: payload.conversationId, channelId: payload.channelId, userId: clawSenderId };
+    const signed = { command, deviceSignature: clawRunApproval, message: payload.messageId, spacesAgent: clawRunAgent };
+    await runSignedCommand(agent, place, signed, log).catch(async (err: unknown) => {
+      if (!(err instanceof CommandNotApproved || err instanceof CommandUsed || err instanceof CommandFailed)) throw err;
+      log.info(`${command} not carried out for ${agent.slug} conv=${payload.conversationId}: ${err.message}`);
+      if (err instanceof CommandNotApproved) await askApproval(signed.message);
+    });
+    return;
+  }
+  // Unsigned, the message can't start a run, nor say whether it is a command: with a run going on,
+  // its sender is asked at once and the run goes on. An email auto-draft waits in the queue instead.
+  if (!clawRunApproval && payload.messageId && startedByPerson && (await isSlotBusy(payload.conversationId, agent.slug))) {
+    await askApproval(payload.messageId);
+    return;
   }
   const commandAgent = agent;
   const commandOutcome = await handleWebhookCommands({
@@ -1068,48 +1024,20 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     immediateTaskCommand,
     autoGoalEnabled,
     isTwin: runAsTwin,
-    reply: async (markdownText, failureLabel) => {
-      await postAgentMessage(
-        commandAgent.bot,
-        {
-          channelId: payload.channelId,
-          conversationId: payload.conversationId,
-          markdownText,
-          metadata: { contentFormat: "markdown" },
-        }
-      ).catch((err) => {
-        log.warn(failureLabel, { error: errMsg(err) });
-      });
-    },
-    attach: async (file) => {
-      await postGeneratedMarkdownFile({
-        channelId: payload.channelId,
-        conversationId: payload.conversationId,
-        userId: commandAgent.spacesAppUserId,
-        bot: commandAgent.bot,
-        filename: file.fileName,
-        markdown: file.content,
-        mimeType: file.mimeType,
-        summary: file.summary,
-      });
-    },
+    ...commandReplies(commandAgent, payload, log),
     reconcileStoppedRuns,
   });
   if (commandOutcome.kind === "handled") return;
 
-  const { compactBeforeRun, explicitQueueOnly, taskCommand } = commandOutcome;
+  const { compactBeforeRun, taskCommand } = commandOutcome;
+  const explicitQueueOnly = commandOutcome.explicitQueueOnly || command === QUEUE_MESSAGE_COMMAND;
   const pendingGoalStart: PendingGoalStart | null = commandOutcome.pendingGoalStart;
   let task = commandOutcome.task;
 
 
-  // For USER_MENTIONED: run as the mentioned user (their tools, their twin).
   const allMentionedIds = (payload as { mentionedUserIds?: string[] }).mentionedUserIds ?? [];
-  const targetUserId = eventType === "USER_MENTIONED" && allMentionedIds.length > 0
-    ? (await resolveClawUserIdForSpacesIdentity(
-        allMentionedIds[0]!,
-        payload.workspaceId,
-      ).catch(() => undefined) ?? allMentionedIds[0]!)
-    : clawSenderId;
+  // A message to the agent runs as its sender. A twin's runs find their own people below.
+  const targetUserId = clawSenderId;
 
   const runAgentSlug = agent.slug;
   if (runAsTwin) {
@@ -1120,6 +1048,21 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // function scope so both the try body (acquire) and the catch (dispatch-error
   // drain) can release owner-checked. null until/unless we acquire the slot.
   let slotToken: string | null = null;
+
+  // Before the slot: a message that waits for it keeps its recordings.
+  const recordings = recordSkillCommand ? recordingsOf(payload.attachments ?? []) : undefined;
+  const sayRecordingsDropped = () => {
+    for (const { name, reason } of recordings?.dropped ?? []) {
+      log.warn(`Skipping a /record-skill recording — ${reason}`);
+      if (!payload.conversationId) continue;
+      void postAgentMessage(agent.bot, {
+        channelId: payload.channelId,
+        conversationId: payload.conversationId,
+        markdownText: systemNote(`Recording **${name}** was skipped: ${reason}. The run will continue without it.`),
+        metadata: { contentFormat: "markdown" },
+      }).catch(() => {});
+    }
+  };
 
   // Claim the conversation slot before slow provider/history/attachment setup.
   // Ack-only commands must not reserve a run slot.
@@ -1140,6 +1083,9 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         ...(clawRunApproval ? { runApproval: clawRunApproval } : {}),
         ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}),
         spacesUserId: payload.userId,
+        startedByPerson,
+        ...planFirst,
+        ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
       },
       explicitQueueOnly,
     });
@@ -1155,10 +1101,13 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         },
         queueEventFor(gate.enq, gate.interrupted),
       );
+      // Not again for a message that is in the queue already.
+      if (gate.enq.enqueued) sayRecordingsDropped();
       return;
     }
     slotToken = gate.slotToken;
   }
+  sayRecordingsDropped();
 
   try {
     const prBindingsBlock = payload.conversationId
@@ -1228,82 +1177,36 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     }> = [];
     const refAttachments = runAttachmentRefsEnabled();
     const attachmentScopeId = payload.conversationId || payload.channelId || "unscoped";
-    // Large /record-skill videos travel as authenticated references. The
-    // internal /run proxy binds these to its newly minted session; xyne-claw
-    // later streams the bytes through claw-auth into the sandbox in bounded
-    // chunks. Never base64 a screen recording into the 50 MB JSON body.
-    const inboundRecordingRefs: Array<{
-      attachmentId: string;
-      fileName: string;
-      mimeType: string;
-      fileSize: number;
-    }> = [];
     const skippedRecordingNames: string[] = [];
     const failedAttachmentNames: string[] = [];
     const isAllowedAttachment = (att: WebhookAttachment): boolean =>
       isSupportedInboundAttachment(att.fileName ?? "", att.mimeType);
     if (payload.attachments?.length) {
+      const budget = new UploadBudget();
       for (const att of payload.attachments) {
         if (!isAllowedAttachment(att)) {
           log.warn(
-            `Skipping attachment ${att.attachmentId} (${att.fileName}, ${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
+            `Skipping attachment ${att.attachmentId} (${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
           );
           continue;
         }
-        const videoExt = videoFileExtension(att.fileName);
         const isVideoRecording = isVideoAttachment(att.fileName, att.mimeType);
-        if (recordSkillCommand && isVideoRecording) {
-            const notifyRecordingDropped = (reason: string) => {
-            log.warn(`Skipping /record-skill recording ${att.attachmentId} (${att.fileName}) — ${reason}`);
-            if (!payload.conversationId) return;
-            void postAgentMessage(
-              agent.bot,
-              {
-                channelId: payload.channelId,
-                conversationId: payload.conversationId,
-                markdownText: systemNote(`Recording **${att.fileName ?? att.attachmentId}** was skipped: ${reason}. The run will continue without it.`),
-                metadata: { contentFormat: "markdown" },
-              }
-            ).catch(() => {});
-          };
-          const fileSize = Number(att.fileSize);
-          if (!Number.isFinite(fileSize) || fileSize <= 0) {
-            notifyRecordingDropped("its size was not reported by the upload — please re-upload it");
-            continue;
-          }
-          if (fileSize > 1024 * 1024 * 1024) {
-            notifyRecordingDropped("it exceeds the 1 GB recording limit");
-            continue;
-          }
-          if (inboundRecordingRefs.length >= 4) {
-            notifyRecordingDropped("at most 4 recordings are analyzed per run");
-            continue;
-          }
-          const normalizedMime = att.mimeType?.toLowerCase().startsWith("video/")
-            ? att.mimeType
-            : `video/${videoExt ?? "mp4"}`;
-          const safeFileName = (att.fileName ?? `recording-${att.attachmentId}`)
-            .replace(/[/\\]/g, "_")
-            .slice(0, 255);
-          inboundRecordingRefs.push({
-            attachmentId: att.attachmentId,
-            fileName: safeFileName,
-            mimeType: normalizedMime,
-            fileSize,
-          });
-          log.info(
-            `Deferred /record-skill recording ${att.attachmentId} (${safeFileName}, ${fileSize} bytes, ${normalizedMime}) to sandbox stream`,
-          );
-          continue;
-        }
+        if (recordSkillCommand && isVideoRecording) continue; // in `recordings`
         if (isVideoRecording) {
           skippedRecordingNames.push(att.fileName ?? att.attachmentId);
-          log.info(`Skipping video recording ${att.attachmentId} (${att.fileName}) — recording processing disabled for non-/record-skill runs`);
+          log.info(`Skipping video recording ${att.attachmentId} — recording processing disabled for non-/record-skill runs`);
           continue;
         }
         log.info(
-          `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? `"${att.fileUrl.slice(0, 120)}"` : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
+          `Attachment ${att.attachmentId}: fileUrl=${att.fileUrl ? "set" : "(empty)"} hasAgentToken=${!!userSpacesToken}`,
         );
+
+        const maxResponseBytes = Math.min(budget.room(att.mimeType, refAttachments), ATTACHMENT_MAX_BYTES);
+        if (Number(att.fileSize) > maxResponseBytes) {
+          failedAttachmentNames.push(att.fileName ?? att.attachmentId);
+          log.warn(`Attachment ${att.attachmentId} is larger than the ${maxResponseBytes} bytes left for this run's files`);
+          continue;
+        }
 
         const safeAttachmentId = safePathSegment(att.attachmentId);
         const sources: Array<{ label: string; url: string; headers?: Record<string, string>; external?: boolean }> = [];
@@ -1343,7 +1246,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             const dlRes = await (src.external ? safeFetch : internalFetch)(src.url, {
               signal: AbortSignal.timeout(CONFIG.attachmentDownloadTimeoutMs),
               ...(src.headers ? { headers: src.headers } : {}),
-            }, { maxResponseBytes: ATTACHMENT_MAX_BYTES });
+            }, { maxResponseBytes });
             if (dlRes.ok) {
               const buffer = Buffer.from(await dlRes.arrayBuffer());
               const uploaded = refAttachments
@@ -1354,6 +1257,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                     att.mimeType,
                   )
                 : null;
+              if (!budget.add(att.mimeType, buffer.length, !!uploaded)) {
+                failures.push(`${src.label}: no room left for it`);
+                break;
+              }
               if (uploaded) {
                 inboundAttachments.push({
                   fileName: att.fileName,
@@ -1369,30 +1276,31 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                 });
               }
               log.info(
-                `Downloaded attachment ${att.attachmentId} (${att.fileName}, ${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
+                `Downloaded attachment ${att.attachmentId} (${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
               );
               downloaded = true;
               break;
             }
-            const body = await dlRes.text().catch(() => "");
-            failures.push(`${src.label}: HTTP ${dlRes.status} ${body.slice(0, 120)}`);
+            failures.push(`${src.label}: HTTP ${dlRes.status}`);
           } catch (err) {
-            failures.push(`${src.label}: ${errMsg(err)}`);
+            failures.push(`${src.label}: ${errKind(err)}`);
           }
         }
         if (!downloaded) {
           failedAttachmentNames.push(att.fileName ?? att.attachmentId);
           log.warn(
-            `Failed to download attachment ${att.attachmentId} (${att.fileName}); tried ${sources.length} source(s): ${failures.join(" | ")}`,
+            `Failed to download attachment ${att.attachmentId}; tried ${sources.length} source(s): ${failures.join(" | ")}`,
           );
         }
       }
     }
+    // In the context, which a signed run gets too (its task is built from the message itself).
+    const fileNotes: string[] = [];
     if (skippedRecordingNames.length > 0) {
-      task = `${task}\n\n[${skippedRecordingNames.length} video recording(s) attached (${skippedRecordingNames.join(", ")}) were not processed due to compute constraints — tell the user if the recording content matters for their request.]`;
+      fileNotes.push(`[${skippedRecordingNames.length} video recording(s) attached (${skippedRecordingNames.join(", ")}) were not processed due to compute constraints — tell the user if the recording content matters for their request.]`);
     }
     if (failedAttachmentNames.length > 0) {
-      task = `${task}\n\n[${failedAttachmentNames.length} attachment(s) (${failedAttachmentNames.join(", ")}) could not be downloaded — tell the user their content is missing from this run.]`;
+      fileNotes.push(`[${failedAttachmentNames.length} attachment(s) (${failedAttachmentNames.join(", ")}) could not be downloaded or are too large — tell the user their content is missing from this run.]`);
     }
 
     const fastModeEnabled = await resolveFastMode(payload.conversationId, runAgentSlug, agentRow?.config);
@@ -1410,16 +1318,13 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     // "acknowledging the AI provider card" to questions that never asked for it.
     // suggest-providers decides during the run, and its tool result tells the
     // agent exactly what will render.
-    const dispatchContext = [twinMentionNote, prBindingsBlock]
+    const dispatchContext = [twinMentionNote, prBindingsBlock, ...fileNotes]
       .filter(Boolean)
       .join("\n\n");
 
     // Email auto-draft forward target — suppresses placeholder+DM (see /webhook/result).
     const resultForwardUrl =
       ((payload as { metadata?: Record<string, unknown> }).metadata?.["resultForwardUrl"] as string | undefined) || undefined;
-
-    // Plan mode: interactive non-twin mentions only (twin never plans).
-    const planModeSpread = planModeEnabled && !immediateTaskCommand && eventType !== "USER_MENTIONED" ? { mode: "plan" as const } : {};
 
     // Built once pre-dispatch so a queued twin tag can replay it verbatim on drain.
     const dispatchPayload = {
@@ -1447,14 +1352,13 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
       ...(pendingGoalStart?.providerOverride ? { providerOverride: pendingGoalStart.providerOverride } : {}),
       ...(inboundAttachments.length > 0 ? { attachments: inboundAttachments } : {}),
-      ...(inboundRecordingRefs.length > 0 ? { recordingRefs: inboundRecordingRefs } : {}),
+      ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
       ...(agentRow?.config ? { agentConfig: agentRow.config as Record<string, unknown> } : {}),
       fastMode: fastModeEnabled,
       ...(compactBeforeRun ? { compactBeforeRun: true } : {}),
-      ...planModeSpread,
+      ...planFirst,
     };
 
-    const rootAttachmentRefs = toRootAttachmentRefs(payload.attachments);
     // progressMessageId is assigned post-placeholder below; everything else is final here.
     const sessionContext: SessionContext = {
       mentionedUserId: eventType === "USER_MENTIONED" ? targetUserId : agent.spacesAppUserId,
@@ -1483,11 +1387,11 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       traceId,
       rootAgentSlug: agent.slug,
       triggerSource: "spaces",
-      ...(rootAttachmentRefs.length > 0 ? { rootAttachments: rootAttachmentRefs } : {}),
       ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
       ...(resultForwardUrl ? { resultForwardUrl } : {}),
-      ...planModeSpread,
+      ...planFirst,
+      ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
     };
 
     // Per-user twin FIFO: same-owner tags serialize; queued tags replay the
@@ -1607,6 +1511,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             ...(approval?.deviceSignature ? { browser: approval } : {}),
             ...(taskCommand ? { taskCommand } : {}),
             ...(payload.messageId ? { replyToMessage: payload.messageId } : {}),
+            startedByPerson,
           },
         );
         body = started.ok
@@ -1749,6 +1654,9 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
           // What the sender's browser signs at the card (`message`): this message.
           ...(payload.messageId ? { message: payload.messageId } : {}),
           ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
+          startedByPerson,
+          ...planFirst,
+          ...(recordings?.refs.length ? { recordingRefs: recordings.refs } : {}),
         },
         spacesUserId: payload.userId,
         context: sessionContext,
@@ -1771,10 +1679,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       );
       const twins: Array<{ userId: string; workspaceId: string; respondPolicy: string }> = [];
       for (const uid of mentioned) {
-        const clawTwinUserId = await resolveClawUserIdForSpacesIdentity(uid).catch(() => undefined);
+        const clawTwinUserId = await linkedClawUserId(uid, spacesEventWorkspaceId).catch(() => undefined);
         const u = clawTwinUserId ? await userRepository.findById(clawTwinUserId).catch(() => null) : null;
         if (!clawTwinUserId || !u) {
-          log.info(`Twin: skipping ${uid} — not registered in claw-auth`);
+          log.info(`Twin: skipping ${uid} — no linked user in workspace ${spacesEventWorkspaceId}`);
           continue;
         }
         if (!u.digitalTwinEnabled) {
@@ -1822,39 +1730,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     }
 
     // Conversation mode (APP_MENTIONED / DIRECT_MESSAGE): a single run as the
-    // sender — one call, sender is the target, no twin workspaceId. Behavior
-    // unchanged from before the per-target refactor.
-    //
-    // Invocation whitelist: this is the "someone called the agent" path, so
-    // gate it on agent.config.privacy before dispatch. Denied callers get the
-    // same shape of notice as a disabled agent (per product decision), never a
-    // silent drop. Twin (USER_MENTIONED) runs above are a persona of the
-    // mentioned user, not an agent call, so they are intentionally not gated.
-    {
-      const invocRow = await agentRepository.findBySlug(agent.slug, agent.orgId ?? undefined).catch(() => null);
-      // The whitelist stores Claw user ids — compare against the canonical
-      // sender, not the raw workspace membership id.
-      if (invocRow && !isAgentInvocableBy(invocRow.config as Record<string, unknown> | null, clawSenderId)) {
-        log.warn(`Invocation denied (not whitelisted) agent=${agent.slug} userId=${clawSenderId} conv=${payload.conversationId}`);
-        if (payload.conversationId) {
-          await postAgentMessage(
-            agent.bot,
-            {
-              channelId: payload.channelId,
-              conversationId: payload.conversationId,
-              markdownText: systemNote(`**${agent.slug}** is restricted — you don't have access to it. Ask the agent's owner to add you.`),
-              metadata: { contentFormat: "markdown" },
-            }
-          ).catch((err) =>
-            log.warn("Failed to post invocation-denied notice", { error: errMsg(err) }),
-          );
-        }
-        if (payload.conversationId) {
-          await drainNextQueued(payload.conversationId, agent.slug, slotToken).catch(() => {});
-        }
-        return;
-      }
-    }
+    // sender — one call, sender is the target, no twin workspaceId.
     await dispatchRunForTarget(clawSenderId, payload.workspaceId);
   } catch (err) {
     log.error("Error forwarding:", { error: errMsg(err) });
@@ -1901,6 +1777,8 @@ interface StopReconcileSummary {
   stopped: number;
   cleaned: number;
   queued: number;
+  /** Runs that waited for the model provider to have room again. */
+  retries: number;
   hadRunningRows: boolean;
 }
 
@@ -1908,6 +1786,8 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
   // Any participant may stop the agent here: a writer of the thread sees its running runs.
   const p = currentPrincipal();
   if (p) await threadRuns(p, conversationId, targetAgentSlug);
+  // First: a retry that starts meanwhile has its row by now, or sees that it was stopped.
+  const retries = await stopProviderRetries(conversationId, targetAgentSlug);
   const runningRuns = (await agentRunRepository.listRunningByConversation(conversationId))
     .filter((run) => run.agentSlug === targetAgentSlug);
   const dropped = await clearQueue(conversationId, targetAgentSlug);
@@ -1919,6 +1799,7 @@ export async function reconcileStoppedRuns(conversationId: string, targetAgentSl
     stopped: 0,
     cleaned: 0,
     queued,
+    retries,
     hadRunningRows: runningRuns.length > 0,
   };
   if (runningRuns.length === 0) return summary;
@@ -2001,6 +1882,7 @@ async function postRunRefusal(a: {
   retry: ApprovalRetry;
   /** The sender's raw Spaces id: the button is theirs. */
   spacesUserId: string;
+  /** Where the run's answer goes, and whose it is. */
   context: SessionContext;
 }): Promise<void> {
   const { refusal, agent, retry } = a;
@@ -2134,6 +2016,9 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
       ? { runApproval: msg.runApproval, runMessage: msg.runMessage ?? msg.eventId, ...(msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}) }
       : {}),
     ...(own && msg.spacesAgent ? { spacesAgent: msg.spacesAgent } : {}),
+    ...(msg.mode ? { mode: msg.mode } : {}),
+    ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
+    ...(msg.runToolLimit ? { runToolLimit: msg.runToolLimit } : {}),
   };
   const res = await runFor({
     userId: msg.userId,
@@ -2152,10 +2037,13 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     // Experiment epochs re-dispatched from the queue must keep their context,
     // else claw injects no experiment-ledger/-review tools on the retry.
     ...(msg.experiment ? { experiment: msg.experiment } : {}),
+    ...(msg.mode ? { mode: msg.mode } : {}),
     // /record-skill refs must survive the hop too — /run re-binds them in
     // Redis under the fresh sessionId; without this the retried run's
     // analyze-skill-recording finds no registered recordings (404).
     ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
+    // A queued run is limited as it was when it was queued.
+    ...(msg.runToolLimit ? { agentConfig: { [RUN_TOOL_LIMIT_KEY]: msg.runToolLimit } } : {}),
     // A lock-contention retry already persisted its user message on the first
     // dispatch — skip re-persisting so the retry doesn't create a duplicate
     // root user row (branch). Proactively-queued mentions leave this unset and
@@ -2164,6 +2052,7 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     fastMode: fastModeEnabled,
   }, {
     userId: msg.userId,
+    startedByPerson: msg.startedByPerson,
     spacesAgent: msg.spacesAgent,
     ...(own && deskCanvasOf(msg.conversationId) ? { canvasConversationId: msg.conversationId } : {}),
     // The sender's approval for this message (it names the message, eventId, or the card it
@@ -2190,6 +2079,11 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
           eventType: msg.eventType,
           message: msg.runMessage ?? msg.eventId,
           ...(workspaceId ? { workspaceId } : {}),
+          ...(msg.startedByPerson ? { startedByPerson: true } : {}),
+          ...(msg.alreadyPersisted ? { alreadyPersisted: true } : {}),
+          ...(msg.mode ? { mode: msg.mode } : {}),
+          ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
+          ...(msg.runToolLimit ? { runToolLimit: msg.runToolLimit } : {}),
         },
         spacesUserId: msg.spacesUserId,
         context: queuedContext,
@@ -2214,6 +2108,8 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
   clog.info(`[msg-queue] registered queued session context sessionId=${res.sessionId} conv=${msg.conversationId} agent=${msg.agentSlug} workspaceId=${workspaceId ?? "(none)"}`);
 }
 
+const UNREAD_REASON = "An update came while it waited.";
+
 // Drain the next queued message for a conversation, or release the slot when
 // the queue is empty. Called from the /webhook/result finalizer (no token) and
 // the same-request dispatch-failure paths (token in hand). The slot stays HELD
@@ -2221,18 +2117,34 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
 // is refreshed so a long drain-chain can't let the marker expire mid-flight; it
 // is released only when nothing remains to run. Release is owner-checked when a
 // `token` is supplied, so a late finalizer can't delete a newer run's slot.
-export async function drainNextQueued(conversationId: string, agentSlug: string, token?: string | null, twinUserScopeId?: string): Promise<void> {
+// `droppedAt`: where a finished run can say that messages which waited were dropped.
+export async function drainNextQueued(conversationId: string, agentSlug: string, token?: string | null, twinUserScopeId?: string, droppedAt?: QueueNoticeTarget): Promise<void> {
   if (!conversationId || !agentSlug) return;
-  const next = await dequeueMessage(conversationId, agentSlug, twinUserScopeId);
+  const noticeScope = { conversationId, agentSlug, twinUserScopeId };
+  let unread = 0;
+  const next = await dequeueMessage(conversationId, agentSlug, twinUserScopeId, () => unread++);
   if (!next) {
     await releaseSlot(conversationId, agentSlug, token ?? undefined, twinUserScopeId);
+    if (droppedAt) unread += await dropOldQueue(conversationId, agentSlug, twinUserScopeId);
+    if (!unread) return;
+    clog.error(`[msg-queue] conv ${conversationId} agent ${agentSlug}: ${unread} queued message(s) dropped unread`);
+    if (droppedAt) await postDroppedNotice(droppedAt, unread, UNREAD_REASON);
+    await refreshQueueNotice(noticeScope, { kind: "cleared", discarded: droppedAt ? 0 : unread });
     return;
   }
-  const noticeScope = { conversationId, agentSlug, twinUserScopeId };
+  if (unread) {
+    // Never for a twin: its thread doesn't know of the owner's queue.
+    const to = droppedAt ?? (twinUserScopeId || next.resultForwardUrl ? null : await queueNoticeTargetFor(next));
+    if (to) await postDroppedNotice(to, unread, UNREAD_REASON);
+  }
+  if (answersInRetiredChat(next.sessionContext)) {
+    clog.warn(`[msg-queue] conv ${conversationId} agent ${agentSlug}: dropped queued eventId=${next.eventId}, its chat is no longer answered`);
+    return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId, droppedAt);
+  }
   try {
-    // Twin and messaging-channel FIFO entries carry a fully-built replay blob
+    // Twin FIFO entries carry a fully-built replay blob
     // (dispatchPayload + sessionContext) and are replayed VERBATIM (approval
-    // mode and channel delivery preserved, user message created fresh on
+    // mode preserved, user message created fresh on
     // drain). Conversation-mode entries carry a thin task and re-derive
     // context — the legacy path.
     await runAs(await queuedPrincipal(next), () =>
@@ -2248,12 +2160,12 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
     if (err instanceof QueuedApprovalAsked) {
       // Only this message waits for its sender: the next one goes on.
       clog.info(`[msg-queue] conv ${conversationId} agent ${agentSlug}: eventId=${next.eventId} asked for approval again`);
-      return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId);
+      return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId, droppedAt);
     }
     clog.warn(`[msg-queue] conv ${conversationId} agent ${agentSlug}: redispatch failed, releasing slot: ${errMsg(err)}`);
     await releaseSlot(conversationId, agentSlug, token ?? undefined, twinUserScopeId);
     await failQueuedAutomations([next], errMsg(err));
-    const target = next.resultForwardUrl ? null : await queueNoticeTargetFor(next);
+    const target = twinUserScopeId || next.resultForwardUrl ? null : await queueNoticeTargetFor(next);
     if (target) await postDroppedNotice(target, 1, "It could not be started after the previous reply finished.");
     const remaining = await queueDepth(conversationId, agentSlug, twinUserScopeId);
     await refreshQueueNotice(noticeScope, remaining > 0 ? { kind: "queued", depth: remaining } : { kind: "cleared", discarded: 0 });
@@ -2271,20 +2183,12 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
 async function redispatchStoredQueuedMessage(msg: QueuedMessage): Promise<void> {
   const traceId = createTraceId();
   const dispatch: Record<string, unknown> = { ...(msg.dispatchPayload as Record<string, unknown>), traceId };
-  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined });
+  const body = await runFor(dispatch, { userId: typeof dispatch["userId"] === "string" ? dispatch["userId"] : undefined, startedByPerson: msg.startedByPerson });
   if (!body.ok) {
     throw new Error(`run for queued twin message failed conv=${msg.conversationId} owner=${msg.twinUserScopeId ?? "?"}: ${body.error}`);
   }
   const sessionContext = { ...(msg.sessionContext as unknown as SessionContext), traceId };
   await setSession(body.sessionId, sessionContext);
-  if (sessionContext.channelDelivery) {
-    const target = sessionContext.channelDelivery;
-    await attachSlotSession(msg.conversationId, msg.agentSlug, body.sessionId).catch(() => {});
-    const { rememberActiveRun } = await import("../surfaces/messaging/commands.js");
-    await rememberActiveRun(target.connectedSurfaceId, target.chatId, { sessionId: body.sessionId, agentSlug: msg.agentSlug, startedAt: Date.now() });
-    clog.info(`[msg-queue] redispatched queued ${target.channel} message sessionId=${body.sessionId} conv=${msg.conversationId}`);
-    return;
-  }
   await registerRunRecovery({
     rootSessionId: body.sessionId,
     maxRetries: CONFIG.runRecoveryMaxRetries,
@@ -2377,6 +2281,9 @@ async function handleAutomationWebhookAs(
     allowWriteInReadOnlyJob?: boolean;
     executionProfile?: "sdlc";
     sdlcContext?: Record<string, unknown>;
+    attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+    /** Only these of the agent's tools, skills, sub-agents and knowledge (xyne-claw-shared run-tool-limit.ts). */
+    allowedTools?: unknown;
     /** "agent": the run is the agent's own, no person in it (POST /automation, lib/agent-owned-run.ts). */
     runAs?: "agent";
     /** Spaces' note for the run, which the data plane checks. */
@@ -2407,6 +2314,12 @@ async function handleAutomationWebhookAs(
     res.status(400).json({ success: false, error: `missing required fields: ${missing.join(", ")}` });
     return;
   }
+  // A limit that is not one is refused: running the agent with all its tools instead is what it exists to stop.
+  const runToolLimit = parseRunToolLimit(payload.allowedTools);
+  if (runToolLimit === "invalid") {
+    res.status(400).json({ success: false, error: "allowedTools is not a tool limit" });
+    return;
+  }
   if (callbackSecret !== undefined && (typeof callbackSecret !== "string" || callbackSecret.length > 256)) {
     res.status(400).json({
       success: false,
@@ -2425,7 +2338,7 @@ async function handleAutomationWebhookAs(
   const automationOrgId = pathAgentOrgId ?? null;
   if (!automationOrgId) {
     clog.error(
-      `[webhook/automation-run] orgId is required agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ?? "none"}`,
+      `[webhook/automation-run] orgId is required agentSlug=${agentSlug} sessionId=${sessionId} callbackUrl=${callbackUrl ? "set" : "none"}`,
     );
     res.status(400).json({ success: false, error: "orgId is required" });
     return;
@@ -2569,6 +2482,7 @@ async function handleAutomationWebhookAs(
         eventType: "automation",
         runConversationId,
         ...runNote,
+        ...(runToolLimit ? { runToolLimit } : {}),
         ...(context ? { context } : {}),
         resultForwardUrl: callbackUrl!,
         resolveMentions: true,
@@ -2623,6 +2537,8 @@ async function handleAutomationWebhookAs(
       // MCP swap on this (not on the resolveMentions proxy).
       isAutomation: true,
       triggerSource: "automation",
+      // Kept for retries and re-queues; the MCP gate reads the session's note (lib/run-tool-limit-note.ts).
+      ...(runToolLimit ? { runToolLimit } : {}),
       // Forward the resolved result to the automation's original callback (so
       // step-1.output.result carries clickable mentions) instead of posting a
       // bot message, and turn on mention resolution for that forward.
@@ -2671,11 +2587,13 @@ async function handleAutomationWebhookAs(
   const baseAgentConfig = (agent.config as Record<string, unknown> | null) ?? {};
   // SDLC tools are merged in start-run for any run carrying hub context.
   const forwardedAgentConfig: Record<string, unknown> | undefined =
-    agent.config || allowSandboxWrite
+    agent.config || allowSandboxWrite || runToolLimit
       ? {
           ...baseAgentConfig,
           ...(allowSandboxWrite ? { allowWriteInReadOnlyJob: true } : {}),
           ...(sdlcProfile ? { sdlcContext: payload.sdlcContext } : {}),
+          // start-run narrows the run to it (lib/start-run.ts), and claw again (routes/run.ts).
+          ...(runToolLimit ? { [RUN_TOOL_LIMIT_KEY]: runToolLimit } : {}),
         }
       : undefined;
   const resultToken = interpose
@@ -2789,6 +2707,7 @@ async function handleAutomationWebhookAs(
         ...(Object.keys(providerConfigs).length > 0 ? { providerConfigs } : {}),
         ...(providerOrder.length > 1 ? { providerOrder } : {}),
         ...(context ? { context } : {}),
+        ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
         // The agent's own run gets its own conversation: the Spaces thread's history is the
         // people's who mentioned the agent there, sealed for them.
         conversationId: runConversationId,
@@ -2872,6 +2791,7 @@ async function handleAutomationWebhookAs(
       // retried run silently downgrades to the platform default.
       ...(providerParent ? { provider: providerParent } : {}),
       ...(context ? { context } : {}),
+      ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     };
     const recoveryCtx: RecoverySessionContext = {
       mentionedUserId: automationBotUserId,
@@ -3077,7 +2997,7 @@ async function persistCallbackAttachments(
 }
 
 /**
- * Auto-publish for /design and /dashboard runs delivered into Spaces threads: the thread
+ * Auto-publish for /design runs delivered into Spaces threads: the thread
  * already holds the artifact file, so mint (or refresh) the conversation's
  * stable share link and post it — one click to the rendered design instead of
  * a download. Reuses the Studio share model: per (owner, conversation) row,
@@ -3294,12 +3214,14 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // logical run id. Capture the root returned by recovery settlement and use
   // it only for the external callback identity.
   let externalCallbackSessionId = sessionId;
-  let resultConversationId = payload.conversationId ?? "";
-  let resultAgentSlug = payload.agentSlug ?? "";
+  // The run's own, once its context is read: never a queue the body named.
+  let resultConversationId = "";
+  let resultAgentSlug = "";
   // Per-user twin FIFO scope for the finalizer's drain. MUST be declared at THIS
   // scope (not inside the try) so the approval-mode early return — the twin case —
   // still drains the right owner's queue in the finally. Empty for non-twin.
   let resultUserScope = "";
+  let droppedTarget: QueueNoticeTarget | undefined;
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
@@ -3312,20 +3234,33 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }
     }
 
-    let ctx = await resolveResultContext(sessionId);
-    if (!ctx) {
-      // Nothing of this run's to settle: never drain or release a queue the body named.
-      resultConversationId = "";
-      resultAgentSlug = "";
+    const resolved = await resolveResultContext(sessionId).catch(async (error) => {
+      // Without a context, the run's own row names the queue to drain below.
+      const run = await prisma.agentRun.findUnique({
+        where: { sessionId },
+        select: { conversationId: true, agentSlug: true, userId: true },
+      }).catch(() => null);
+      resultConversationId = run?.conversationId ?? "";
+      resultAgentSlug = run?.agentSlug ?? "";
+      // A twin that was written to took the conversation's own slot, which names its session.
+      if (resultAgentSlug === "digital-twin" && (await getSlotOwner(resultConversationId, resultAgentSlug))?.sessionId !== sessionId) {
+        resultUserScope = run?.userId ?? "";
+      }
+      throw error;
+    });
+    if (resolved) {
+      resultConversationId = resolved.conversationId ?? "";
+      resultAgentSlug = resolved.agentSlug ?? "";
+      // A twin's drafts are drained per owner (mentionedUserId = the twin owner). A twin that was
+      // itself mentioned or messaged waits as any agent does (conversation-gate.ts), unscoped.
+      resultUserScope = draftOwnerScope(resolved) ?? "";
+      dedupReleaseConversationId = resolved.conversationId ?? "";
+      dedupReleaseAgentSlug = resolved.agentSlug ?? "";
     }
-    ctx = await ensureSessionContextOrg(ctx, sessionId);
-    resultConversationId = ctx?.conversationId ?? resultConversationId;
-    resultAgentSlug = ctx?.agentSlug ?? resultAgentSlug;
-    // Twin runs are drained per-owner (mentionedUserId = the twin owner). Only
-    // digital-twin uses a user-scoped queue; everything else stays unscoped.
-    resultUserScope = ctx?.agentSlug === "digital-twin" ? (ctx?.mentionedUserId ?? "") : "";
-    dedupReleaseConversationId = ctx?.conversationId ?? "";
-    dedupReleaseAgentSlug = ctx?.agentSlug ?? "";
+    const ctx = await ensureSessionContextOrg(resolved, sessionId);
+    if (ctx?.bot && ctx.agentSlug && ctx.channelId && ctx.responseMode === "conversation" && !answersInRetiredChat(ctx) && !ctx.resultForwardUrl) {
+      droppedTarget = { conversationId: ctx.conversationId, agentSlug: ctx.agentSlug, channelId: ctx.channelId, orgId: ctx.agentOrgId, spacesAppUserId: ctx.spacesAppUserId ?? "", bot: ctx.bot };
+    }
 
   // ── Digital Twin mention flow (approval) ───────────────────────────────────
   // The run delivered a STRUCTURED proposal via the mandatory twin_deliver tool.
@@ -3375,16 +3310,6 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     }, llmCitations)
     : payload.result ?? "";
 
-  if (ctx?.replyPrefix && resultWithCitations.trim()) {
-    // {provider}/{model} resolve from the RESULT, not from dispatch: a run that
-    // fell back to another provider must not be labelled with the pin it
-    // ignored, or the thread and the comparison report disagree.
-    const prefix = ctx.replyPrefix
-      .replace(/\{provider\}/g, typeof payload.provider === "string" && payload.provider ? payload.provider : "unknown")
-      .replace(/\{model\}/g, typeof payload.model === "string" && payload.model ? ` · \`${payload.model}\`` : "");
-    resultWithCitations = `${prefix}\n\n${resultWithCitations}`;
-  }
-
   // Memory footer: count successful memory-search tool invocations for the run
   // and append a single italic line. Tool-based recall replaced prefetch-and-inject
   // — the agent now searches on demand, so the footer reflects calls, not facts.
@@ -3393,9 +3318,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         (inv) => inv.toolName === "memory-search" && inv.isError !== true,
       ).length
     : 0;
-  // Not on a messenger: a footer line about the agent's own plumbing reads as
-  // a bot talking, which is the opposite of what a chat there should feel like.
-  if (payload.status === "completed" && resultWithCitations.trim() && memorySearchCount > 0 && !ctx?.channelDelivery) {
+  if (payload.status === "completed" && resultWithCitations.trim() && memorySearchCount > 0) {
     const label = memorySearchCount === 1 ? "time" : "times";
     resultWithCitations = `${resultWithCitations.trimEnd()}\n\n_Searched agent memory ${memorySearchCount} ${label}._`;
   }
@@ -3570,14 +3493,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     let sessionLockRecovered = Boolean(
       recoveryFailure && !recoveryFailure.exhausted && recoveryFailure.terminalDrop !== true,
     );
-    if (!recoveryFailure && ctx?.channelDelivery) {
-      const { notifyChannelRunLocked } = await import("../surfaces/messaging/busy.js");
-      await notifyChannelRunLocked(ctx.channelDelivery).catch((err) => {
-        clog.warn(`[webhook/result] channel lock notice failed session=${sessionId}: ${errMsg(err)}`);
-      });
-      await deleteSession(sessionId);
-      sessionLockRecovered = true;
-    } else if (!recoveryFailure && ctx?.responseMode === "conversation" && ctx.conversationId && ctx.agentSlug) {
+    if (!recoveryFailure && ctx?.responseMode === "conversation" && ctx.conversationId && ctx.agentSlug && !answersInRetiredChat(ctx)) {
       const queuedMsg: QueuedMessage = {
         eventId: `lock:${sessionId || ctx.traceId || createTraceId()}`,
         conversationId: ctx.conversationId,
@@ -3598,6 +3514,13 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         ...(ctx.runMessage && ctx.senderSpacesUserId ? { spacesUserId: ctx.senderSpacesUserId } : {}),
         ...(ctx.resultForwardUrl ? { resultForwardUrl: ctx.resultForwardUrl } : {}),
         ...(ctx.resolveMentions ? { resolveMentions: ctx.resolveMentions } : {}),
+        ...(ctx.mode ? { mode: ctx.mode } : {}),
+        ...(ctx.recordingRefs?.length ? { recordingRefs: ctx.recordingRefs } : {}),
+        // Queued again, it runs limited as it was.
+        ...(ctx.runToolLimit ? { runToolLimit: ctx.runToolLimit } : {}),
+        startedByPerson: await agentRunRepository.startedByPerson(sessionId, ctx.senderId).catch(() => false),
+        // Its first dispatch kept the user's message.
+        alreadyPersisted: true,
         ts: Date.now(),
       };
       const enq = await enqueueMessage(queuedMsg);
@@ -3642,7 +3565,14 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     return;
   }
 
-  if (payload.status === "failed" || payload.status === "cancelled") {
+  // Stopped by someone: never started again, whichever pod took the stop. A run abandoned at its time
+  // limit reports "cancelled" too, and is retried like any failure.
+  const stoppedByPerson = payload.status === "cancelled" && (await anyRunStopped([sessionId]));
+  if (stoppedByPerson) {
+    externalCallbackSessionId = (await getRecoveryRootSessionId(sessionId).catch(() => null)) ?? sessionId;
+    await cancelRunRecovery(sessionId).catch((err) => clog.warn(`[webhook/result] recovery of ${sessionId} not cancelled: ${errMsg(err)}`));
+  }
+  if (payload.status === "failed" || (payload.status === "cancelled" && !stoppedByPerson)) {
     const recoveryFailure = await handleRunCompletion(sessionId, "failed", payload.error ?? payload.status).catch((err) => {
       clog.warn(`[webhook/result] Failed to process ${sessionId} failure in run recovery:`, err instanceof Error ? err.message : err);
       return null;
@@ -3738,120 +3668,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     return;
   }
 
-  // Messaging-channel runs (WhatsApp, Telegram, …): same finalisation, then
-  // the reply is queued to the account's outbox for the pod that owns it.
-  if (ctx?.channelDelivery) {
-    const channelTarget = ctx.channelDelivery;
-    const channelUserId = ctx.targetUserId ?? ctx.mentionedUserId ?? "";
-    const channelPendingActions = (payload as { pendingActions?: Array<Record<string, unknown>> }).pendingActions;
+  if (answersInRetiredChat(ctx)) {
+    clog.warn(`[webhook/result] session ${sessionId} answers a chat that is no longer answered; its result is kept, not sent`);
     await deleteSession(sessionId);
-    // A run that produced nothing is not a success worth reporting as one.
-    // Downgrading here rather than in claw keeps the change to this surface:
-    // the person gets "couldn't complete — try again", which is both true and
-    // actionable, instead of a blank or a shrug.
-    if (payload.emptyReason === "no_output") {
-      clog.warn(`[webhook/result] channel run produced no output session=${sessionId}`);
-    }
-    const channelStatus = payload.emptyReason === "no_output" ? "failed" : (payload.status ?? "failed");
-    // Transcript row, same as the conversation path below — without it the
-    // channel conversation shows only the person's side in Claw.
-    if (stored.result?.trim() && channelUserId && ctx.conversationId && ctx.agentSlug && ctx.agentOrgId) {
-      const parentId = await chatMessageRepository.latestMessageId(ctx.conversationId, ctx.agentSlug).catch(() => null);
-      chatMessageRepository.create({
-        conversationId: ctx.conversationId,
-        agentSlug: ctx.agentSlug,
-        userId: channelUserId,
-        orgId: ctx.agentOrgId,
-        ...(parentId ? { parentId } : {}),
-        role: "assistant",
-        content: stored.result,
-        status: channelStatus === "completed" ? "completed" : "failed",
-        ...(stored.reasoning ? { reasoning: stored.reasoning } : {}),
-      })
-        .then((msg) => persistCallbackAttachments(msg.id, channelUserId, payload.attachments))
-        .catch((e) => clog.warn(`[webhook/result] failed to save channel assistant ChatMessage session=${sessionId}: ${errMsg(e)}`));
-    }
-    // A silent run (an /experiment checker) records its result but never
-    // speaks in the chat — a verdict landing after the person's next message
-    // would read as an answer to it.
-    if (ctx.suppressThreadReply) {
-      clog.info(`[webhook/result] silent channel run finished session=${sessionId}`);
-      return;
-    }
-    const answer = await answerWithFiles({ result: resultWithCitations, attachments: payload.attachments ?? [] });
-    await deliverChannelResult({
-      target: channelTarget,
-      status: channelStatus,
-      result: answer.result,
-      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
-    }).catch((err) => {
-      clog.warn(`[webhook/result] channel delivery failed for session ${sessionId}: ${errMsg(err)}`);
-    });
-    // Cards the run queued, translated for the messenger — after the reply,
-    // so each lands under the text that explains it.
-    if (channelUserId) {
-      await deliverChannelRunCards({
-        sessionId,
-        ctx,
-        target: channelTarget,
-        userId: channelUserId,
-        payload,
-      }).catch((err) => {
-        clog.warn(`[webhook/result] channel cards failed for session ${sessionId}: ${errMsg(err)}`);
-      });
-    }
-    // A gated write needs a human even when the human is on WhatsApp. Queued
-    // AFTER the reply so the card lands under the text that explains it.
-    if (channelPendingActions?.length && channelUserId) {
-      const { enqueueApprovalCards } = await import("../surfaces/messaging/approvals.js");
-      await enqueueApprovalCards({
-        target: channelTarget,
-        userId: channelUserId,
-        pendingActions: channelPendingActions,
-        ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
-        ...(ctx.agentSlug ? { agentSlug: ctx.agentSlug } : {}),
-        ...(ctx.agentId ? { clawAgentId: ctx.agentId } : {}),
-        ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
-      }).catch((err) => {
-        clog.warn(`[webhook/result] channel approval cards failed for session ${sessionId}: ${errMsg(err)}`);
-      });
-    }
-    // /goal in a chat: same relooper as a Spaces thread — judge the turn, then
-    // end the loop or fire the next turn while this one still holds the slot.
-    if (channelStatus === "completed" && resultWithCitations.trim() && ctx.conversationId && ctx.agentSlug && channelUserId) {
-      try {
-        const decision = await recordTurnAndDecide({
-          conversationId: ctx.conversationId,
-          agentSlug: ctx.agentSlug,
-          lastTurnResult: resultWithCitations,
-        });
-        if (decision.kind === "terminated") {
-          await enqueueOutbound(channelTarget.connectedSurfaceId, { kind: "text", chatId: channelTarget.chatId, text: decision.replyToUser });
-          clog.info(`[goal] terminated for chat conv ${ctx.conversationId}: ${decision.reason}`);
-        } else if (decision.kind === "continue") {
-          const { dispatchGoalTurn } = await import("../surfaces/messaging/busy.js");
-          const next = await dispatchGoalTurn({
-            target: channelTarget,
-            userId: channelUserId,
-            agentSlug: ctx.agentSlug,
-            turn: decision.nextTurn,
-            idempotencyKey: `goal-${sessionId}`,
-          }).catch((err: unknown) => {
-            clog.warn(`[goal] chat turn failed to start: ${errMsg(err)}`);
-            return null;
-          });
-          if (next) {
-            goalContinues = true;
-            clog.info(`[goal] continuing for chat conv ${ctx.conversationId} session=${next}`);
-          } else {
-            await activeGoalRepository.terminate(ctx.conversationId, "failed", "next_turn_not_started");
-            await enqueueOutbound(channelTarget.connectedSurfaceId, { kind: "text", chatId: channelTarget.chatId, text: GOAL_NOT_CONTINUED });
-          }
-        }
-      } catch (err) {
-        clog.warn(`[goal] chat relooper hook errored — leaving goal in current state: ${errMsg(err)}`);
-      }
-    }
     return;
   }
 
@@ -3861,8 +3680,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   // cancelled run too — those are exactly the ones that die mid-step.
   await reconcileStalePlanTodos(
     sessionId,
-    ctx?.conversationId ?? payload.conversationId ?? null,
-    ctx?.agentSlug ?? payload.agentSlug ?? null,
+    ctx?.conversationId ?? null,
+    ctx?.agentSlug ?? null,
   ).catch((err) =>
     clog.warn(
       "[webhook/result] plan todo reconcile failed (non-fatal):",
@@ -3964,12 +3783,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
               spacesAppId: failureAgentRow.spacesAppId ?? "",
               spacesAppUserId: failureBotUserId,
               ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
-              chainDepth: (ctx.chainDepth ?? 0) + 1,
-              // Thread workflow identity through failure chains so the next
-              // agent in the chain can re-resolve the same workflow binding
-              // and continue from where this one failed.
               rootAgentSlug: ctx.rootAgentSlug ?? ctx.agentSlug,
-              ...(ctx.workflowId ? { workflowId: ctx.workflowId } : {}),
             };
             await setSession(run.sessionId, failureContext);
             const failureDispatchPayload = {
@@ -4003,7 +3817,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // Capacity auto-retry (interactive): a "wait for the same model to come
     // back" card when nothing above has already surfaced the failure.
     // Shutdown drains are pod restarts, not capacity — run-recovery refires them.
-    if (!failureSurfaced && !isShutdownDrain && ctx) {
+    if (!failureSurfaced && !isShutdownDrain && ctx?.responseMode === "conversation") {
       const scheduled = await scheduleCapacityRetryIfNeeded(ctx, payload, true).catch(() => false);
       if (scheduled) failureSurfaced = true;
     }
@@ -4031,7 +3845,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       ctx.responseMode === "conversation"
     ) {
       const isQuota = /\b429\b|quota|rate.?limit|exceeded|out of credit/i.test(rawErr);
-      const refused = modelRefusalNotice(rawErr);
+      const refused = failureNotice(rawErr);
       const harnessLabel = payload.localHarnessProvider === "codex-cli" ? "Codex CLI" : "Claude Code";
       const notice = payload.localHarnessUnreachable
         ? `I couldn't reach **${harnessLabel}** on your machine, and running this on Xyne's servers instead didn't start either. Open the Xyne desktop app (or turn off the local harness for this agent) and try again.`
@@ -4869,191 +4683,6 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       return meta;
     };
 
-    const dispatchAgentChain = async (): Promise<void> => {
-      // ── Agent chaining: channel-level workflow keyed by (channelId, rootAgentSlug) ──
-      // Experiment/understanding epochs are exempt: they fire dozens of times per
-      // run and their result is a proof artifact, not a user turn to hand off. A
-      // chain here just makes the next agent (e.g. euler-reviewer) reject every
-      // epoch, once per epoch. The user drives the loop; the loop does not chain.
-      if (ctx.isExperiment) {
-        log.info(`Chain: skipped for experiment epoch (conversation=${ctx.conversationId})`);
-      } else if (ctx.agentSlug && ctx.agentOrgId) {
-        try {
-          const rootAgentSlug = ctx.rootAgentSlug ?? ctx.agentSlug;
-          const binding = await agentChainWorkflowRepository.findActiveWorkflowForChannel(ctx.channelId, rootAgentSlug, ctx.senderId);
-          if (!binding) {
-            log.info(`Chain: no active workflow bound for channel=${ctx.channelId} root=${rootAgentSlug}`);
-            return;
-          }
-
-          const workflow = parseWorkflowDefinition(binding.workflow.definition);
-          if (!workflow) {
-            log.warn(`Chain: workflow ${binding.workflowId} has invalid definition`);
-            return;
-          }
-
-          const currentDepth = ctx.chainDepth ?? 0;
-          const isCycleWorkflow = hasWorkflowCycle(workflow);
-          const maxDepth = isCycleWorkflow
-            ? 3
-            : Math.max(1, Math.min(workflow.maxDepth ?? 6, 12));
-          if (currentDepth >= maxDepth) {
-            await spacesBot("chat/postMessage", { body: {
-              channelId: ctx.channelId,
-              conversationId: ctx.conversationId,
-              text: isCycleWorkflow
-                ? `<span data-mention="" data-mention-type="user" data-user-id="${ctx.senderId}" data-username="${ctx.senderName}" class="chat-input-mention">@${ctx.senderName}</span> Agent workflow cycle limit is breached (3 turns).`
-                : `<span data-mention="" data-mention-type="user" data-user-id="${ctx.senderId}" data-username="${ctx.senderName}" class="chat-input-mention">@${ctx.senderName}</span> Agent workflow reached max depth (${maxDepth}).`,
-              userId: ctx.spacesAppUserId,
-            } }, token).catch(() => {});
-            log.info(`Chain: max depth ${maxDepth} reached for workflow ${binding.workflowId} (cycle=${isCycleWorkflow})`);
-            return;
-          }
-
-          const toolsUsed = (payload as { toolsUsed?: string[] }).toolsUsed ?? [];
-          // The judge reads the delivered answer, in memory. The next hop carries markers only: the
-          // stored answer, and the root request's marker (on hop 1 `ctx.task` is the request).
-          const resultText = resolveChainResultText(payload.result, payload.pendingResponses);
-          const storedResultText = resolveChainResultText(stored.result, stored.pendingResponses);
-          const rootTask = ctx.rootTask ?? ctx.task;
-          const selected = await selectNextWorkflowEdge(workflow, ctx.agentSlug, toolsUsed, resultText, payload.toolInvocations, {
-            userId: ctx.senderId, agentSlug: ctx.agentSlug, conversationId: ctx.conversationId, orgId: ctx.agentOrgId,
-          });
-
-          if (!selected) {
-            log.info(`Chain: no matching edge from ${ctx.agentSlug} in workflow ${binding.workflowId}`);
-            return;
-          }
-
-          const taskTemplate = selected.edge.taskTemplate ?? selected.nextNode.taskTemplate ?? "{{result}}";
-          const interpolatedTask = interpolateChainTask(taskTemplate, {
-            result: sliceOutsideMarkers(storedResultText, 0, 4000),
-            agentSlug: ctx.agentSlug,
-            channelId: ctx.channelId,
-            conversationId: ctx.conversationId,
-            rootAgentSlug,
-          });
-
-          const targetAgentSlug = selected.nextNode.agentSlug;
-          const targetAgentRow = await agentRepository.findBySlug(targetAgentSlug, ctx.agentOrgId);
-          const targetBot: BotRef | undefined = targetAgentRow ? { clawAgentId: targetAgentRow.id, workspaceId: ctx.workspaceId ?? null } : undefined;
-          const targetBotUserId = targetBot ? await botUserIdFor(targetBot) : "";
-          if (!targetAgentRow || !targetBot || !targetBotUserId) {
-            log.error(`Chain: target agent "${targetAgentSlug}" not found or not added to this Spaces workspace`);
-            return;
-          }
-
-          // Hand the next agent the previous agent's FINAL output verbatim (via
-          // `context`, independent of whether the task template used {{result}}),
-          // plus any attachments the previous agent produced — so artifacts (CSV,
-          // PDF, screenshots, …) carry across the hop instead of being dropped.
-          // The human's original request and the files on it are pinned on every
-          // hop too: they reach only the first agent through the @mention path,
-          // and a later agent otherwise never sees them.
-          const rootAttachmentRefs = ctx.rootAttachments ?? [];
-          const rootFiles = rootAttachmentRefs.length > 0
-            ? await downloadRootAttachments(rootAttachmentRefs, {
-                appToken: await botBearer(targetBot).catch(() => ""),
-                scopeId: ctx.conversationId || ctx.channelId || "unscoped",
-              })
-            : { attachments: [], failed: [] };
-          if (rootFiles.failed.length > 0) {
-            log.warn(`Chain: could not carry original file(s) to ${targetAgentSlug}: ${rootFiles.failed.join(", ")}`);
-          }
-          // The runtime takes the request's files and these in one body of at most 50 MB.
-          const answer = await answerWithFiles({ result: storedResultText, attachments: payload.attachments ?? [] }, MAX_OPENED_BYTES - inlineBytes(rootFiles.attachments));
-          const handoffContext = buildHandoffContext({
-            rootTask,
-            senderName: ctx.senderName,
-            rootFileNames: rootFiles.attachments.map((att) => att.fileName),
-            failedFileNames: rootFiles.failed,
-            previousAgentSlug: ctx.agentSlug ?? "",
-            previousOutput: answer.result,
-          });
-          const forwardedAttachments = mergeHandoffAttachments(rootFiles.attachments, answer.attachments);
-
-          const run = await runFor({
-            userId: ctx.senderId,
-            task: interpolatedTask,
-            context: handoffContext,
-            ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
-            agentSlug: targetAgentSlug,
-            orgId: targetAgentRow.orgId,
-            eventType: "APP_MENTIONED",
-            channelId: ctx.channelId,
-            ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
-            callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-            progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-          }, { userId: ctx.senderId });
-
-          if (!run.ok) { log.error(`Chain trigger HTTP ${run.status}: ${run.error}`); return; }
-
-          if (run.sessionId) {
-            const targetContext: SessionContext = {
-              mentionedUserId: targetBotUserId,
-              senderId: ctx.senderId,
-              senderName: ctx.senderName,
-              channelId: ctx.channelId,
-              channelName: ctx.channelName,
-              conversationId: ctx.conversationId,
-              task: interpolatedTask,
-              rootTask,
-              ...(rootAttachmentRefs.length > 0 ? { rootAttachments: rootAttachmentRefs } : {}),
-              agentId: targetAgentRow.id,
-              agentOrgId: targetAgentRow.orgId ?? null,
-              agentSlug: targetAgentSlug,
-              responseMode: "conversation",
-              bot: targetBot,
-              spacesAppId: targetAgentRow.spacesAppId ?? "",
-              spacesAppUserId: targetBotUserId,
-              ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
-              chainDepth: currentDepth + 1,
-              rootAgentSlug,
-              workflowId: binding.workflowId,
-              triggerSource: "spaces",
-              ...(ctx.traceId ? { traceId: ctx.traceId } : {}),
-            };
-            await setSession(run.sessionId, targetContext);
-            const targetDispatchPayload = {
-              userId: ctx.senderId,
-              task: interpolatedTask,
-              context: handoffContext,
-              conversationId: ctx.conversationId,
-              agentSlug: targetAgentSlug,
-              orgId: targetAgentRow.orgId,
-              eventType: "APP_MENTIONED",
-              traceId: ctx.traceId ?? run.sessionId,
-              ...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
-              callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-              progressUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`,
-              channelId: ctx.channelId,
-            };
-            await registerRunRecovery({
-              rootSessionId: run.sessionId,
-              maxRetries: CONFIG.runRecoveryMaxRetries,
-              timeoutMs: CONFIG.runRecoveryTimeoutMs,
-              retryBackoffMs: CONFIG.runRecoveryBackoffMs,
-              dispatchPayload: targetDispatchPayload,
-              sessionContext: targetContext,
-            });
-
-            log.info(`Chain: ${ctx.agentSlug} → ${targetAgentSlug} (step ${currentDepth + 1}/${maxDepth}, workflow ${binding.workflowId})`);
-            await postAgentMessage(
-              token,
-              {
-                channelId: ctx.channelId,
-                conversationId: ctx.conversationId,
-                markdownText: `⛓️ **Agent workflow**: \`${ctx.agentSlug}\` → \`${targetAgentSlug}\` (step ${currentDepth + 1}/${maxDepth})`,
-                metadata: { contentFormat: "markdown" },
-              }
-            ).catch(() => {});
-          }
-        } catch (chainErr) {
-          log.error("Chain trigger failed (non-fatal):", { error: errMsg(chainErr) });
-        }
-      }
-    };
-
     // ── Copilot mode: post pendingResponses instead of result.text ──
     if (payload.pendingResponses?.length) {
       if (ctx.responseMode === "approval") {
@@ -5174,11 +4803,6 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         }
         log.info(`Copilot: posted ${copilotApprovalCardsSent}/${copilotPendingActions.length} write action approval(s)`);
       }
-
-      // Pending-response delivery must not bypass workflow chaining. Keep this
-      // before the persistent-copilot return so command/tool conditions observe
-      // the completed run, while the normal post-processing path stays skipped.
-      await dispatchAgentChain();
 
       // Don't delete session — copilot sessions persist for multi-turn
       return;
@@ -5386,7 +5010,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
                 metadata: { contentFormat: "markdown" },
               }
             ).catch(() => {});
-            log.info(`[goal] terminated for conv ${ctx.conversationId}: ${decision.reason}`);
+            log.info(`[goal] terminated for conv ${ctx.conversationId}`);
           } else if (decision.kind === "continue") {
             // Per-turn "Turn N/M — reason" rides the ephemeral progress spinner
             // (same surface as tool calls), not a new chat message — only the
@@ -5419,6 +5043,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
               : { ok: false as const, status: 400, error: "the goal names no user or org" };
             if (next.ok) {
               goalContinues = true;
+              await answersAsBefore(next.sessionId, ctx);
               log.info(`[goal] continuing for conv ${ctx.conversationId}`);
             } else {
               // Left active, the person's next message would be judged as this turn.
@@ -5451,7 +5076,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
           type: "question",
           operation: "create",
           payload: { questionId: q.questionId, questions },
-        }, ctx.conversationId, ctx.agentSlug, ctx);
+        }, ctx.conversationId, ctx.agentSlug);
         if (posted) postedQuestionSets += 1;
       }
       log.info(`Delivered ${postedQuestionSets} question set fallback(s) in thread ${ctx.conversationId}`);
@@ -5462,8 +5087,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // config.suggestGoal=true. Renders a one-button FlowUI card — tapping
     // hits /claw/api/v1/flow/action with actionType="start-goal" which
     // dispatches the same flow as a user typing /goal <condition>.
-    // Condition rides in flowJSON.data (not the rendered rationale) so
-    // multi-paragraph goals don't bloat the user-visible message. The card
+    // The card shows the signed condition in a scrollable section and
     // collapses to a confirmation line after tap via replaceFlowCardWithText.
     // No card to start a /goal while it is paused.
     const goalSuggestion = G4_PAUSED ? undefined : payload.pendingGoalSuggestion;
@@ -5539,7 +5163,6 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       log.info(`Sent ${approvalCardsSent}/${pendingActionsPayload.length} write action approval(s) to ${ctx.senderId}`);
     }
 
-    await dispatchAgentChain();
   } catch (err) {
     // Include enough context to diagnose env-mismatch / token / channel
     // issues from logs alone. Earlier the catch only surfaced `err.message`,
@@ -5579,7 +5202,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       }).catch(() => false);
     }
     if (resultConversationId && resultAgentSlug && !goalContinues && !experimentContinues && !skipQueueDrain && !brainContinues) {
-      await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined).catch(() => {});
+      await drainNextQueued(resultConversationId, resultAgentSlug, undefined, resultUserScope || undefined, droppedTarget).catch(() => {});
     }
     scheduleAgentRunQueueDrain();
   }
@@ -5979,7 +5602,7 @@ function renderPrCard(
 //
 // The MAIN backend receives + HMAC-verifies the GitHub / Bitbucket webhook and
 // forwards a normalized PR fact HERE (fire-and-forget, Spaces service assertion). We look up the
-// durable AgentWidgetBinding for this PR by its normalized URL and — only if an
+// durable AgentWidgetBinding for this PR by the workspace's org and its normalized URL and — only if an
 // agent originally posted a card for it — move THAT card to the new status in
 // place (same screenId, updateMessage on the bound messageId): one evolving card
 // per PR, as pr-flow.ts lays out. A fresh card is posted only when there is
@@ -6024,8 +5647,10 @@ function coercePrEventInput(raw: unknown): PrEventInput | null {
 
 type PrEventOutcome = { outcome: "updated" | "posted" } | { outcome: "skipped"; reason: string };
 
-async function syncWebhookPrCard(ev: PrEventInput): Promise<PrEventOutcome> {
-  const binding = await findPrBindingByUrl(ev.prUrl);
+async function syncWebhookPrCard(ev: PrEventInput, workspaceId: string, facts: SpacesWorkspaceFacts | undefined): Promise<PrEventOutcome> {
+  const workspace = await resolveWorkspaceOrg(workspaceId, facts);
+  if (workspace.kind !== "active") return { outcome: "skipped", reason: "no-org" };
+  const binding = await findPrBindingByUrl(workspace.orgId, ev.prUrl);
   if (!binding) return { outcome: "skipped", reason: "no-binding" };
 
   const cardData = readPrBindingData(binding);
@@ -6161,13 +5786,16 @@ router.post("/agent-conversation", requireSpacesService, guard({ who: ["service:
 router.post("/agent-conversation/cancel", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(handleAgentConversationCancel));
 router.post("/agent-conversation/:sessionId/progress", requireRuntime, requireResultToken((req) => req.params["sessionId"]), guard({ who: ["run"], params: { sessionId: session.own } }), handleAgentConversationProgress);
 
-router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), async (req: Request, res: Response) => {
+router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-spaces"] }), asyncHandler(async (req: Request, res: Response) => {
+  // The workspace the git webhook is for, and what Spaces says about it (both in the signed query).
+  const workspaceId = typeof req.query["workspaceId"] === "string" ? req.query["workspaceId"].trim() : "";
+  const facts = spacesWorkspaceFacts(req);
   // Ack immediately — never block the caller (the backend webhook handler).
   res.json({ success: true });
 
   const ev = coercePrEventInput(req.body);
-  if (!ev) {
-    clog.warn(`[webhook/pr-event] rejected payload: ${JSON.stringify(req.body)?.slice(0, 300)}`);
+  if (!ev || !workspaceId) {
+    clog.warn(`[webhook/pr-event] rejected payload with fields: ${Object.keys(req.body ?? {}).slice(0, 20).join(", ")}`);
     return;
   }
 
@@ -6177,7 +5805,7 @@ router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-space
   const prev = prEventQueue.get(key) ?? Promise.resolve();
   const next = prev.catch(() => {}).then(async () => {
     try {
-      const r = await syncWebhookPrCard(ev);
+      const r = await syncWebhookPrCard(ev, workspaceId, facts);
       clog.info(
         `[webhook/pr-event] provider=${ev.provider} status=${ev.status} url=${key} → ${r.outcome === "skipped" ? `skipped:${r.reason}` : r.outcome.toUpperCase()}`,
       );
@@ -6189,7 +5817,7 @@ router.post("/pr-event", requireSpacesService, guard({ who: ["service:xyne-space
   void next.finally(() => {
     if (prEventQueue.get(key) === next) prEventQueue.delete(key);
   });
-});
+}));
 
 // ── Unified tool-authored UI widgets ───────────────────────────────────────
 //
@@ -6368,71 +5996,11 @@ export async function deliverXyneAiWidget(args: {
   return flow;
 }
 
-/**
- * The result-payload cards of a messaging-channel run: connector and
- * provider suggestions as sign-in links, and the question set the run asked
- * (also published live, so the widget claim keeps it to one delivery).
- */
-async function deliverChannelRunCards(args: {
-  sessionId: string;
-  ctx: SessionContext;
-  target: NonNullable<SessionContext["channelDelivery"]>;
-  userId: string;
-  payload: {
-    pendingConnectorSuggestions?: PendingConnectorSuggestions;
-    pendingProviderSuggestions?: PendingProviderSuggestions;
-    blockedConnectors?: string[];
-    pendingAgentCard?: { variant: string; slug?: string; slugs?: string[] };
-  };
-}): Promise<void> {
-  const { ctx, target, userId, payload } = args;
-  const { deliverChannelAgentCards, deliverChannelConnectorCards, deliverChannelProviderCards } = await import("../surfaces/messaging/widgets.js");
-  const agentCard = payload.pendingAgentCard;
-  if (agentCard && ctx.agentOrgId && agentCard.variant !== "draft") {
-    await deliverChannelAgentCards({
-      target,
-      userId,
-      orgId: ctx.agentOrgId,
-      currentAgentSlug: ctx.agentSlug,
-      card:
-        agentCard.variant === "profile-list"
-          ? { variant: "profile-list", slugs: agentCard.slugs ?? [] }
-          : agentCard.variant === "summary"
-            ? { variant: "summary" }
-            : { variant: "profile", ...(agentCard.slug ? { slug: agentCard.slug } : {}) },
-    });
-  }
-  if (payload.pendingConnectorSuggestions) {
-    await deliverChannelConnectorCards({
-      target,
-      userId,
-      agentSlug: ctx.agentSlug,
-      agentOrgId: ctx.agentOrgId ?? null,
-      suggestions: payload.pendingConnectorSuggestions,
-      blockedConnectors: payload.blockedConnectors,
-    });
-  }
-  if (payload.pendingProviderSuggestions) {
-    await deliverChannelProviderCards({ target, userId, suggestions: payload.pendingProviderSuggestions });
-  }
-  const pendingQuestions = (payload as { pendingQuestions?: Array<{ questionId: string; questions?: import("xyne-claw-shared").UserQuestion[] }> }).pendingQuestions;
-  for (const q of pendingQuestions ?? []) {
-    if (!q.questions?.length) continue;
-    await renderUiWidget(args.sessionId, {
-      id: `question:${q.questionId}`,
-      type: "question",
-      operation: "create",
-      payload: { questionId: q.questionId, questions: q.questions },
-    }, ctx.conversationId, ctx.agentSlug, ctx);
-  }
-}
-
 async function renderUiWidget(
   sessionId: string,
   widget: UiWidget,
   conversationId?: string | null,
   agentSlug?: string | null,
-  knownContext?: SessionContext,
 ): Promise<boolean> {
   if (widget.type === "plan") {
     await renderPlanCard(sessionId, widget.payload.todos, conversationId, agentSlug);
@@ -6443,24 +6011,8 @@ async function renderUiWidget(
   if (!claim) return false;
   let delivered = false;
   try {
-    const ctx = knownContext ?? await resolveSessionContext(sessionId, conversationId ?? null, agentSlug ?? null);
-    // Messaging channels have no Flow renderer: the card is translated into
-    // the messenger's own buttons, lists and files instead. A question waits
-    // for the result callback (knownContext set) so it lands under the reply
-    // that introduces it rather than ahead of it.
-    if (ctx?.channelDelivery) {
-      if (widget.type === "question" && !knownContext) return false;
-      const { deliverChannelWidget } = await import("../surfaces/messaging/widgets.js");
-      delivered = await deliverChannelWidget({
-        target: ctx.channelDelivery,
-        userId: ctx.targetUserId ?? ctx.mentionedUserId ?? ctx.senderId ?? "",
-        widget,
-        agentSlug: ctx.agentSlug,
-        conversationId: ctx.conversationId,
-      });
-      return delivered;
-    }
-    if (!ctx || !ctx.channelId || !ctx.bot) return false;
+    const ctx = await resolveSessionContext(sessionId, conversationId ?? null, agentSlug ?? null);
+    if (!ctx || !ctx.channelId || !ctx.bot || answersInRetiredChat(ctx)) return false;
     // Static/live artifacts historically render only for conversation replies;
     // clarification questions also support approval-mode agent runs.
     if (widget.type !== "question" && ctx.responseMode !== "conversation") return false;
@@ -6505,7 +6057,8 @@ router.post("/progress", requireRuntime, requireResultToken((req) => req.body?.s
  * Also called in-process by run-stream.ts for the same events, never by a request back to
  * claw-auth: the mesh doesn't let claw-auth call itself.
  */
-export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {  const { sessionId, toolLabel, toolInvocation } = body as {
+export async function handleRunProgress(body: Record<string, unknown>): Promise<void> {
+  const { sessionId, toolLabel, toolInvocation } = body as {
     sessionId?: string;
     toolLabel?: string;
     toolInvocation?: unknown;
@@ -6527,7 +6080,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   // prevents a long run from TTL-expiring its slot and letting a second message
   // acquire concurrently (and a late finalizer from releasing the wrong slot).
   if (conversationId && agentSlug) {
-    // A twin's busy marker is PER-USER, so a plain refreshSlot(conv, agent) would
+    // A mentioned twin's busy marker is PER-USER (one that is written to has the conversation's), so a plain refreshSlot(conv, agent) would
     // PEXPIRE the wrong (unscoped) key and let the real per-user marker TTL-expire
     // → a queued same-owner tag could then SET NX its way in as a second
     // concurrent run (the exact slot-theft this closes). Resolve the owner from
@@ -6535,10 +6088,11 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
     // touch the unscoped key (a missed refresh only shortens the TTL — safe; a
     // wrong-key refresh reintroduces the concurrency bug).
     if (agentSlug === "digital-twin") {
-      const ctx = sessionId ? await getSession(sessionId).catch(() => null) : null;
-      if (ctx?.mentionedUserId) {
-        await refreshSlot(conversationId, agentSlug, undefined, ctx.mentionedUserId).catch(() => {});
-        if (sessionId) await attachSlotSession(conversationId, agentSlug, sessionId, ctx.mentionedUserId).catch(() => {});
+      const ctx = sessionId ? (await getSession(sessionId).catch(() => null)) ?? (await getRecoveryContextForSession(sessionId).catch(() => null)) : null;
+      if (ctx) {
+        const owner = draftOwnerScope(ctx);
+        await refreshSlot(conversationId, agentSlug, undefined, owner).catch(() => {});
+        if (sessionId) await attachSlotSession(conversationId, agentSlug, sessionId, owner).catch(() => {});
       }
     } else {
       await refreshSlot(conversationId, agentSlug).catch(() => {});
@@ -6628,19 +6182,8 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
       );
     } else {
       clog.warn(
-        `[webhook/progress] kind:pr REJECTED by coercePrInput sessionId=${sessionId} raw=${JSON.stringify(rawPr)?.slice(0, 300)}`,
+        `[webhook/progress] kind:pr REJECTED by coercePrInput sessionId=${sessionId} fields=${Object.keys(rawPr ?? {}).join(",").slice(0, 300)}`,
       );
-    }
-    return;
-  }
-
-  if (body["kind"] === "interim" && typeof body["text"] === "string") {
-    const interimText = body["text"];
-    const ctx = await resolveSessionContext(sessionId, conversationId, agentSlug).catch(() => null);
-    if (ctx?.channelDelivery) {
-      await sendInterimMessage(sessionId, ctx.channelDelivery, interimText).catch((err) => {
-        clog.warn(`[webhook/progress] interim message failed for ${sessionId}: ${errMsg(err)}`);
-      });
     }
     return;
   }
@@ -6701,8 +6244,6 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
 
   const log = createLogger("webhook/progress", ctx.traceId ?? sessionId.slice(0, 8));
 
-  if (ctx.channelDelivery) return;
-
   // Spaces-side progress needs a real Spaces surface. Two cases produce
   // thousands of guaranteed-4xx calls a day (prod 2026-08-11):
   //  - digital-twin: the shared twin app user isn't a participant of most
@@ -6714,7 +6255,7 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
   //    so a missing channelId marks a conversation Spaces can't resolve.
   // The v3 live tap above already delivered the label to claw's own UI.
   const spacesProgressDeliverable = ctx.agentSlug !== "digital-twin" && Boolean(ctx.channelId);
-  if (!spacesProgressDeliverable) return;
+  if (!spacesProgressDeliverable || answersInRetiredChat(ctx)) return;
 
   try {
     if (USE_EPHEMERAL_PROGRESS) {

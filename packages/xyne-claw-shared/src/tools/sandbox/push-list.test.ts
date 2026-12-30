@@ -2,7 +2,7 @@
  * Who uses which of a thread's sandboxes, end to end through the real tools (fakes as in
  * git-scope-sandbox.test.ts): one that can push goes to runs that may push, the rest get a fetch-only one.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { REPO_CONFIGS } from "./repo-configs.js";
@@ -21,6 +21,8 @@ import {
   type RepoSetupConfig,
 } from "./tools.js";
 import { startFakeK8s, startFakeRouter, fakeSigner, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
 
 const base: RepoSetupConfig = {
   slug: "sandbox-app-setup", name: "app", description: "app", repoUrl: "ssh://git@example.test/acme/app.git",
@@ -67,6 +69,7 @@ function run(name: string, onList: boolean, profile = "app"): ToolExecutionConte
   const sessionId = `run-${n}-${name}`;
   if (onList) listed.add(sessionId);
   return {
+    signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
     meta: { userId: name, conversationId: `push-conv-${n}`, agentSlug: "test-agent", sandboxRepo: profile, workspaceId: "ws-1" },
     sessionId,
@@ -201,13 +204,19 @@ describe("the answer", () => {
 });
 
 describe("a custom profile", () => {
+  it("that the org's admins added gets its sandbox", async () => {
+    PROFILES["custom-listed"] = { ...PROFILES["custom"]!, listed: true };
+    signer.reposFor["custom-listed"] = [{ repo: "example.test/acme/app", access: "rw" }];
+    expect(await create(run("asha", true, "custom-listed"))).toHaveProperty("sessionId");
+  });
+
   it.each([["custom", "test-tpl"], ["custom-no-repo", "test-browser-tpl"]])("%s: no sandbox, no repository is sent, and the agent is told what an admin can do", async (profile, tpl) => {
     const asha = run("asha", true, profile);
     const claims = k8s.claims().length;
     for (const tool of [sandboxCreate, sandboxRepoSetup, sandboxRun]) {
       const out = await tool.execute({ write: true, branchName: "feat/x", cmd: "ls" }, asha);
       expect(out, tool.slug).toContain(`403 not-built-in: the vault has no profile "${profile}"`);
-      expect(out, tool.slug).toContain("only built-in profiles get a sandbox. An admin has to set the agent to a built-in profile");
+      expect(out, tool.slug).toContain("An org admin has to add the profile on the Organization page");
     }
     expect(k8s.claims()).toHaveLength(claims);
     expect(signer.requests).toHaveLength(3);

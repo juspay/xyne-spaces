@@ -9,15 +9,15 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAllCustomTools, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type SealedJson, type ToolExecutionContext, type PendingQuestion, type PendingResponse, type UserQuestion } from "xyne-claw-shared";
-import { SERVER, PATHS } from "./config.js";
-import { join } from "node:path";
+import { SERVER } from "./config.js";
+import { sessionSkillsDir } from "./session-skills.js";
 
 import { createLogger } from "./logger.js";
 import { SandboxUnavailableError, isSandboxUnavailableDeferEnabled, isSandboxUnavailable } from "./sandbox-unavailable.js";
 import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, createAgentRefusedText, createAgentUnknownToolsText } from "./create-agent-check.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { signerFor, signSandboxCall } from "./service-assertion.js";
-import { judgeWebEgress } from "./xor-decide.js";
+import { judgeWebEgress, judgeWebEgressInRun } from "./xor-decide.js";
 import { callbackFetch, internalFetch } from "./safe-fetch.js";
 import { sealedSandboxCalls } from "./sealed-sandbox.js";
 import { currentDataPlaneRun, proposeSkillText, sealArgsFor, sealPendingAction, sealReplyTexts, sealSandboxClaim, QUESTION_TEXT_KEYS, type TextChange } from "./data-plane.js";
@@ -239,7 +239,7 @@ export function loadCustomTools(
     // open palette is allowed to reconsider.
     let selected = true;
     if (ct.source === "custom:research-agent") selected = agentSlug === "research-agent" || agentSlug === "ask-ai" || hasResearchAgentSelected;
-    // web-search / deep-research are unrestricted — any agent gets them.
+    // web-search is unrestricted — any agent gets it.
     // Removed the prior agentSlug + config-flag gate per request.
     else if (ct.source === "custom:generate-image") selected = agentSlug === "ask-ai" || forcedCustom.has(ct.slug);
     else if (ct.source === "custom:sandbox") selected = hasSandboxSelected;
@@ -299,7 +299,7 @@ export function loadCustomTools(
   // Absolute root of THIS run's materialized skills (`<dataDir>/session-skills/<sessionId>`).
   // Injected so `sandbox-copy-in` can stream a skill's companion file into the
   // sandbox server-side, confined to this root (mirrors the agent's skill read root).
-  const skillsRoot = sessionId ? join(PATHS.dataDir, "session-skills", sessionId) : "";
+  const skillsRoot = sessionId ? sessionSkillsDir(sessionId) : null;
   const toolMeta: Record<string, string> | undefined = (meta || pinnedSandboxRepo || skillsRoot)
     ? {
         ...(meta ?? {}),
@@ -333,6 +333,7 @@ export function loadCustomTools(
       ...(run ? { push: run.push, sealForClaim: (request) => sealSandboxClaim(run, request) } : {}),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
+      judgeWebEgressInRun,
       ...(run ? { proposeSkillText: (skill: string, change: TextChange, summary?: string) => proposeSkillText(run, skill, change, summary) } : {}),
       ...(run ? { sealQuestions: (questions: UserQuestion[]) => sealReplyTexts(questions, QUESTION_TEXT_KEYS) } : {}),
     };
@@ -357,8 +358,10 @@ export function loadCustomTools(
       async execute(_toolCallId: string, params: unknown) {
         // Pass the framework-assigned tool call ID into the context
         // so child tools (like research agent) can nest their invocations under this parent
+        let ownText = false;
         const toolContext: ToolExecutionContext = {
           ...context,
+          ownReply: () => void (ownText = true),
           toolCallId: _toolCallId,
         };
         // Write tools require user approval — don't execute, produce pendingAction
@@ -608,7 +611,7 @@ export function loadCustomTools(
 
         return {
           content: [{ type: "text" as const, text: result }],
-          details: {},
+          details: ownText ? { ownText } : {},
         };
       },
     };

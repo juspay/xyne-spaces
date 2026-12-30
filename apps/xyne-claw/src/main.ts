@@ -4,7 +4,7 @@ process.env.SERVICE_NAME ||= "xyne-claw";
 import express from "express";
 import { DATA_DIR_IS_EXPLICIT, PATHS, SERVER } from "./config.js";
 import { initStore } from "./store.js";
-import { runRouter, getActiveRunCount, getActiveSessionIds, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
+import { runRouter, getActiveRunCount, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
 import { curatorRouter } from "./routes/curator.js";
 import { userMemoryRouter } from "./routes/user-memory.js";
 import { usagePatternCuratorRouter } from "./routes/usage-pattern-curator.js";
@@ -12,16 +12,16 @@ import { goalJudgeRouter } from "./routes/goal-judge.js";
 import { inboxRouter } from "./routes/inbox.js";
 import { debugRouter } from "./routes/debug.js";
 import { taskCommandsInternalRouter } from "./routes/task-commands-internal.js";
-import { evalJudgeRouter } from "./routes/eval-judge.js";
-import { evalExtractRouter } from "./routes/eval-extract.js";
-import { entityLlmRouter } from "./routes/entity-llm.js";
+// import { entityLlmRouter } from "./routes/entity-llm.js"; // disabled below: no caller
 import { attachmentsRouter } from "./routes/attachments.js";
 import { xorDecideTryRouter } from "./routes/xor-decide-try.js";
 import { litellmModelsRouter } from "./routes/litellm-models.js";
-import { workflowSandboxRouter } from "./routes/workflow-sandbox.js";
+// import { workflowSandboxRouter } from "./routes/workflow-sandbox.js"; // disabled below: no caller
 import { startSessionCleanup, flushAllActiveSessions } from "./session-store.js";
 import { beginDraining, isDraining } from "./drain.js";
-import { RUN_EXECUTION_QUEUE_NAME, markRunQueueDrainPaused, runQueueConcurrency, runQueueConnectionOptions, startRunQueueWorker } from "./run-queue-worker.js";
+import { readinessReply } from "./readiness.js";
+import { runQueueConcurrency } from "./automation-cap.js";
+import { RUN_EXECUTION_QUEUE_NAME, markRunQueueDrainPaused, runQueueConnectionOptions, startRunQueueWorker } from "./run-queue-worker.js";
 import { startLoopWatchdog, stopLoopWatchdog } from "./loop-watchdog.js";
 import { startPressureMetrics } from "./pressure.js";
 import { startTelemetry, stopTelemetry } from "./telemetry.js";
@@ -97,11 +97,8 @@ app.get("/health", (_req, res) => {
 });
 
 app.get("/healthz/ready", (_req, res) => {
-  if (isDraining()) {
-    res.status(503).json({ status: "draining", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
-    return;
-  }
-  res.json({ status: "ready", service: "xyne-claw", activeRuns: getActiveRunCount(), activeSessionIds: getActiveSessionIds() });
+  const { status, body } = readinessReply(isDraining(), getActiveRunCount());
+  res.status(status).json(body);
 });
 
 app.use(runRouter);
@@ -112,13 +109,13 @@ app.use(goalJudgeRouter);
 app.use(inboxRouter);
 app.use(debugRouter);
 app.use(taskCommandsInternalRouter);
-app.use(evalJudgeRouter);
-app.use(evalExtractRouter);
-app.use(entityLlmRouter);
+// Disabled: claw-auth's entity extraction is off (its http/routes.ts).
+// app.use(entityLlmRouter);
 app.use(xorDecideTryRouter);
 app.use(attachmentsRouter);
 app.use(litellmModelsRouter);
-app.use(workflowSandboxRouter);
+// Disabled: claw-auth's workflow sandbox route is off (its http/routes.ts).
+// app.use(workflowSandboxRouter);
 
 const server = app.listen(SERVER.port, () => {
   log.info(`[xyne-claw] Server listening on port ${SERVER.port}`);

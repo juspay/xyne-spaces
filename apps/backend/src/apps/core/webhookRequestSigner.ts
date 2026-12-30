@@ -70,9 +70,10 @@ export function signAppRequest(params: SignedAppRequestParams): {
 }
 
 export function buildSignedAppRequestHeaders(
-  params: SignedAppRequestParams,
+  signed: { timestamp: number; signature: string },
+  params: { installedAppId: string; channelId: string },
 ): Record<string, string> {
-  const { timestamp, signature } = signAppRequest(params);
+  const { timestamp, signature } = signed;
   return {
     [XYNE_TIMESTAMP_HEADER]: String(timestamp),
     [XYNE_REQUEST_SIGNATURE_HEADER]: signature,

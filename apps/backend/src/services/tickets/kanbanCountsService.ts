@@ -12,6 +12,9 @@ import {
   type KanbanTicketQueryContext,
 } from './kanbanQueryBuilder';
 
+/** Tickets the grouped-row fallback (a form field group or filter) counts; above it the answer is `truncated`. */
+const MAX_FALLBACK_TICKETS = 10_000;
+
 export const TICKET_ENTITY_TYPE = 'TICKET';
 export const NO_VALUE_GROUP = 'No Value';
 export const UNASSIGNED_GROUP = 'Unassigned';
@@ -67,6 +70,7 @@ type CountedGroup = Omit<KanbanCountGroup, 'groupKey' | 'displayName'> & { group
 
 export type KanbanCountsResponse = {
   groups: KanbanCountGroup[];
+  truncated?: boolean;
 };
 
 type KanbanCountColumnType = 'stage' | 'status';
@@ -327,13 +331,14 @@ const sortName = (name: GroupName): string => (name instanceof UnreadableString 
  * The counted groups as the answer carries them. A sealed name can't be sorted or folded here, so
  * it is the group's key too: the dashboard folds it into the key and sorts by it.
  */
-const countsAnswer = (groupsByKey: Map<string, CountedGroup>): KanbanCountsResponse => ({
+const countsAnswer = (groupsByKey: Map<string, CountedGroup>, truncated = false): KanbanCountsResponse => ({
   groups: [...groupsByKey.values()]
     .sort((a, b) => sortName(a.name).localeCompare(sortName(b.name)))
     .map(({ groupKey, name, ...counts }) => {
       const displayName = name instanceof UnreadableString ? name : UnreadableString.make(name);
       return { ...counts, groupKey: name instanceof UnreadableString ? name : UnreadableString.make(groupKey), displayName };
     }),
+  ...(truncated ? { truncated } : {}),
 });
 
 export const getKanbanCounts = async (
@@ -413,13 +418,18 @@ export const getKanbanCounts = async (
     'id' | 'assignedTo' | 'createdBy' | 'stageName' | 'statusV2' | 'priority' | 'merchantId'
   >;
 
-  const tickets = (await db.ticket.groupBy({
+  // One row per ticket: capped, so a wide view grouped by a form field never loads a whole workspace.
+  const rows = (await db.ticket.groupBy({
     by: fallbackFields,
     where,
+    orderBy: { id: 'asc' },
+    take: MAX_FALLBACK_TICKETS + 1,
     _count: {
       _all: true,
     },
   })) as unknown as KanbanCountGroupedRow[];
+  const truncated = rows.length > MAX_FALLBACK_TICKETS;
+  const tickets = truncated ? rows.slice(0, MAX_FALLBACK_TICKETS) : rows;
 
   const formFieldIds = new Set<string>(dynamicFieldIds);
   if (isFormFieldGroup(groupBy)) {
@@ -469,5 +479,5 @@ export const getKanbanCounts = async (
     }
   }
 
-  return countsAnswer(groupsByKey);
+  return countsAnswer(groupsByKey, truncated);
 };

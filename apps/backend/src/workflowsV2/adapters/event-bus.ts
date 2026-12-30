@@ -22,12 +22,15 @@ interface TopicState {
   readonly ready: Promise<void>;
 }
 
+/** Told of each event once, by the process that publishes it. */
+export type PublishListener = (topic: EventTopic, event: BusEvent) => Promise<void>;
+
 export class RedisEventBus implements EventBusAdapter {
   private readonly publisher: Redis;
   private readonly subscriber: Redis;
   private readonly topics = new Map<EventTopic, TopicState>();
 
-  constructor() {
+  constructor(private readonly onPublish?: PublishListener) {
     this.publisher = createRedisClient('workflows-events-pub');
     this.subscriber = createRedisClient('workflows-events-sub');
     this.subscriber.on('message', (channel: string, payload: string) => {
@@ -36,7 +39,10 @@ export class RedisEventBus implements EventBusAdapter {
   }
 
   async publish(topic: EventTopic, event: BusEvent): Promise<void> {
-    await this.publisher.publish(channelFor(topic), JSON.stringify(event));
+    await Promise.all([
+      this.publisher.publish(channelFor(topic), JSON.stringify(event)),
+      this.onPublish?.(topic, event),
+    ]);
   }
 
   async subscribe(topic: EventTopic, listener: BusListener): Promise<Unsubscribe> {

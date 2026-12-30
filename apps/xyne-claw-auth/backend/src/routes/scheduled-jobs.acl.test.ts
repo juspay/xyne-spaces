@@ -9,6 +9,7 @@ import type { Request, Response } from "express";
  */
 
 const state = vi.hoisted(() => ({
+  replaced: undefined as string | undefined,
   tables: {} as Record<string, Array<Record<string, any>>>,
   agentAdmins: new Set<string>(),
   members: new Map<string, string[]>(),
@@ -62,7 +63,7 @@ vi.mock("../queue/scheduled-jobs-queue.js", () => ({
   cancelJob: vi.fn(async () => undefined),
   cancelCronJob: vi.fn(async () => undefined),
 }));
-vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: vi.fn(async () => null) }));
+vi.mock("../queue/run-recovery-worker.js", () => ({ handleRunCompletion: vi.fn(async () => null), isReplacedRun: async (id: string) => state.replaced === id }));
 vi.mock("../repositories/index.js", () => ({
   agentRunRepository: {
     withOpenScope: async (rows: unknown) => rows,
@@ -82,7 +83,6 @@ vi.mock("../surfaces/spaces/user-auth.js", () => ({
     access.clawAgentId ? { agentToken: `bot-of-${access.clawAgentId}` } : null,
 }));
 vi.mock("../lib/mention-lookups.js", () => ({ buildSpacesMentionLookups: vi.fn() }));
-vi.mock("../services/dashboardShareRefreshService.js", () => ({ isDashboardCommand: (c?: string) => c === "/dashboard", refreshScheduledDashboardShare: vi.fn(async () => ({ share: null, reason: "missing_html" })) }));
 // The data plane holds each text: here it hands back a marker and keeps what it was given.
 vi.mock("../lib/data-plane.js", () => ({
   storeText: vi.fn(async (actor: { userId: string }, kind: string, row: { jobId: string }, source: Record<string, unknown>, opts: { base?: number }) => {
@@ -106,8 +106,6 @@ vi.mock("./texts.js", async () => {
 });
 vi.mock("./design-shares.js", () => ({ designShareUrl: vi.fn() }));
 vi.mock("../lib/scheduled-job-card.js", async (importOriginal) => ({ ...(await importOriginal<object>()), deliverToJobThread: vi.fn() }));
-vi.mock("../surfaces/messaging/agent-tools.js", () => ({ notifyUser: vi.fn() }));
-vi.mock("../surfaces/messaging/ids.js", () => ({ channelOfConversationId: (id?: string) => (id === "wa-conv" ? "whatsapp" : null) }));
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(async () => ({ botUserId: "bot-1" })) }));
 vi.mock("../lib/session-context.js", () => ({ resolveSessionContext: vi.fn(async (id: string) => state.sessions[id] ?? null) }));
 vi.mock("../lib/card-signing.js", () => ({ sealCard: (flow: unknown) => flow }));
@@ -155,7 +153,6 @@ type Principal = import("../acl/principal.js").Principal;
 const { handleScheduledJobResult, scheduledJobsRouter } = await import("./scheduled-jobs.js");
 const { getAgentBotAuth } = await import("../lib/spaces-bot.js");
 const { deliverToJobThread } = await import("../lib/scheduled-job-card.js");
-const { refreshScheduledDashboardShare } = await import("../services/dashboardShareRefreshService.js");
 
 const ORG1 = "org-1";
 const ORG2 = "org-2";
@@ -244,6 +241,14 @@ describe("POST /scheduled-jobs (scheduled-jobs.ts:395)", () => {
     expect(jobs()[1]).toMatchObject({ userId: "user-a", orgId: ORG1, channelId: "chan-a", conversationId: "chat-of-a", workspaceId: "ws-1" });
   });
 
+  it("refuses a person's next schedule at 100 live ones, counting only their own", async () => {
+    const held = (userId: string, status: string) => Array.from({ length: 100 }, (_, i) => ({ id: `${userId}-${status}-${i}`, userId, orgId: ORG1, agentSlug: "helper", status }));
+    jobs().push(...held("user-b", "active"), ...held("user-a", "cancelled"));
+    expect((await call(A, "POST", "/", create())).status).toBe(200);
+    jobs().push(...held("user-a", "paused"));
+    expect((await call(A, "POST", "/", create({ id: "cabcdefabcdefabcdefabcdee" }))).status).toBe(409);
+  });
+
   it("refuses another member's private agent, and another org's caller, creating nothing", async () => {
     expect((await call(B, "POST", "/", create(), session("spaces-b"))).status).toBe(404);
     expect((await call(C, "POST", "/", create())).status).toBe(404);
@@ -277,8 +282,8 @@ describe("POST /scheduled-jobs from a run", () => {
 
   beforeEach(() => {
     state.tables["AgentRun"] = [
-      // A WhatsApp run: its channel is the phone chat, and it has no workspace.
-      { id: "ar-wa", sessionId: "sess-wa", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "wa-chat", conversationId: "wa-conv" },
+      // A Slack run: its channel is Slack's, and it has no workspace.
+      { id: "ar-slack", sessionId: "sess-slack", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "slack-chan", conversationId: "slack-conv" },
       { id: "ar-ask", sessionId: "sess-ask", userId: "user-a", orgId: ORG1, agentSlug: "helper", channelId: "chan-ask", conversationId: "chat-ask" },
       // Another person's run in a channel A's runs are not in.
       { id: "ar-b", sessionId: "sess-b", userId: "user-b", orgId: ORG1, agentSlug: "helper", channelId: "chan-b", conversationId: "chat-b" },
@@ -287,11 +292,9 @@ describe("POST /scheduled-jobs from a run", () => {
 
   it("schedules into its own run's channel and conversation without a workspace", async () => {
     state.homeWorkspace = "ws-home";
-    const res = await call(runOf("sess-wa"), "POST", "/", asked({ channelId: "wa-chat", conversationId: "wa-conv" }));
+    const res = await call(runOf("sess-slack"), "POST", "/", asked({ channelId: "slack-chan", conversationId: "slack-conv" }));
     expect(res.status).toBe(200);
-    expect(jobs()[1]).toMatchObject({ userId: "user-a", channelId: "wa-chat", conversationId: "wa-conv", workspaceId: "ws-home" });
-    // The card can't go to a phone chat: it is a Spaces DM.
-    expect(state.cards[0]).toMatchObject({ channelId: "dm-1" });
+    expect(jobs()[1]).toMatchObject({ userId: "user-a", channelId: "slack-chan", conversationId: "slack-conv", workspaceId: "ws-home" });
   });
 
   it("needs its recorded workspace and the Spaces check for any other channel", async () => {
@@ -341,6 +344,13 @@ describe("POST /scheduled-jobs from a run", () => {
     expect(state.stored).toEqual([]);
     expect(state.cards[0]!["flow"].data).toMatchObject({ creatorUserId: "agent", conversationId: "thread-1" });
     expect(state.enqueued).toEqual([]);
+  });
+
+  it("a run doesn't resume a paused job", async () => {
+    jobs()[0]!["status"] = "paused";
+    expect((await call(runOf("sess-ask", "ws-1"), "POST", "/job-a/resume")).status).toBe(403);
+    expect(jobs()[0]!["status"]).toBe("paused");
+    expect((await call(A, "POST", "/job-a/resume")).status).toBe(200);
   });
 
   it("schedules nothing when the card can't be posted", async () => {
@@ -570,21 +580,17 @@ describe("a job's result (handleScheduledJobResult)", () => {
     expect(JSON.stringify([state.finalized, state.messages, state.tables["ScheduledJobRun"]])).not.toContain("Three new tickets");
   });
 
-  it("refreshes a dashboard share for a run whose task began with /dashboard (its row's command), not for another", async () => {
+  it.each(["completed", "cancelled"])("writes and posts nothing for a run recovery replaced (%s)", async (status) => {
+    Object.assign(state, { finalized: [], messages: [], replaced: "sess-job-a" });
+    state.tables["ScheduledJobRun"] = [];
+    vi.mocked(deliverToJobThread).mockClear();
+    const payload = { sessionId: "sess-job-a", status, result: "late" };
     const asRun = <T>(fn: () => Promise<T>) => runAs({ kind: "run", userId: "user-a", ids: ["user-a"], orgId: ORG1, sessionId: "sess-job-a", agentSlug: "helper" }, fn);
-    const deliver = async () => {
-      state.tables["ScheduledJobRun"] = [];
-      const payload = { sessionId: "sess-job-a", status: "completed", result: "done", attachments: [{ fileName: "a.html", mimeType: "text/html", data: "PGh0bWw+" }] };
-      const out = await asRun(() => handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", payload, payload));
-      await asRun(() => out.after!());
-    };
-    Object.assign(state.tables["AgentRun"]![0]!, { conversationId: "chat-of-a", task: "⟦ref:r_task⟧", metadata: { command: "/dashboard" } });
-    await deliver();
-    expect(vi.mocked(refreshScheduledDashboardShare)).toHaveBeenCalledWith(expect.objectContaining({ command: "/dashboard", ownerUserId: "user-a" }));
-    vi.mocked(refreshScheduledDashboardShare).mockClear();
-    state.tables["AgentRun"]![0]!["metadata"] = null;
-    await deliver();
-    expect(vi.mocked(refreshScheduledDashboardShare)).not.toHaveBeenCalled();
+    const out = await asRun(() => handleScheduledJobResult({ sid: "sess-job-a", uid: "user-a" }, "job-a", payload, payload));
+    await asRun(() => out.after!());
+    state.replaced = undefined;
+    expect([state.finalized, state.messages, state.tables["ScheduledJobRun"]]).toEqual([[], [], []]);
+    expect(vi.mocked(deliverToJobThread)).not.toHaveBeenCalled();
   });
 
   it("refuses a session with no row: nothing ties it to the job", async () => {

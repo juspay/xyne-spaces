@@ -32,7 +32,8 @@ import {
 
 import { postChatCompletion, tokenUsage, type ChatCompletionResponse } from "./litellm-chat.js";
 import { createLogger } from "./logger.js";
-import { EMIT_CANDIDATES_TOOL, MAX_CANDIDATES_PER_BATCH, SYSTEM_PROMPT, buildUserPrompt } from "./user-memory-curator-prompt.js";
+import { errorName } from "./error-name.js";
+import { EMIT_CANDIDATES_TOOL, MAX_CANDIDATES_PER_BATCH, SYSTEM_PROMPT, buildUserPrompt, type PromptLine } from "./user-memory-curator-prompt.js";
 import { recordChatCompletion } from "./llm-usage.js";
 const log = createLogger("user-memory-curator");
 
@@ -147,45 +148,65 @@ type AttemptResult =
       salvage?: UserMemoryCandidatePayload[];
     };
 
+const GARBLED_KEY = /^candidates(?:<\/arg_key>)?\s*<tool_call>\s*emit_user_candidates\s*<arg_key>/;
+
+/**
+ * The answer's list of candidates. glm-latest at times runs its own tool-call marks into the key's
+ * name (`candidates<tool_call>…<arg_key>`) and gives the list as a JSON string: taken when it is the only such key.
+ */
+function candidateList(answer: unknown): unknown[] | null {
+  if (!answer || typeof answer !== "object") return null;
+  const { candidates } = answer as { candidates?: unknown };
+  if (Array.isArray(candidates)) return candidates;
+  const [garbled, ...more] = Object.entries(answer).filter(([key]) => GARBLED_KEY.test(key));
+  if (candidates !== undefined || !garbled || more.length || typeof garbled[1] !== "string") return null;
+  try {
+    const list: unknown = JSON.parse(garbled[1]);
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Parse the model's tool-call arguments and apply the server-side filter
  *  (empty → bad-subsystem → low-signal → ungrounded). Returns an AttemptResult
  *  so the retry loop can decide whether to try again. */
 function parseCandidates(
   raw: string,
-  batch: UserMemoryRecord[],
+  cited: PromptLine[],
   userId: string,
   meta: AttemptMeta,
 ): AttemptResult {
-  let parsed: { candidates?: unknown };
+  let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    log.warn(`[user-memory-curator] bad JSON from LLM userId=${userId}: ${err instanceof Error ? err.message : String(err)}`);
+  } catch {
+    log.warn(`[user-memory-curator] bad JSON from LLM userId=${userId} chars=${raw.length}`);
     return { ok: false, error: "bad-json", retryable: true, rawResponse: raw, meta };
   }
 
-  if (!Array.isArray(parsed.candidates)) {
+  const list = candidateList(parsed);
+  if (!list) {
     log.warn(`[user-memory-curator] malformed candidates field userId=${userId}`);
     return { ok: false, error: "malformed-candidates", retryable: true, rawResponse: raw, meta };
   }
 
-  const recordIds = new Set(batch.map((r) => r.id));
-  /** Cited ids that match no record in this batch — kept for diagnostics, since
-   *  "the model cited something" and "the model cited OUR ids" are very
-   *  different failures and the logs could not previously tell them apart. */
-  const unknownCitedIds = new Set<string>();
+  /** Cited numbers that match no line of the prompt — kept for diagnostics, since
+   *  "the model cited something" and "the model cited OUR lines" are very
+   *  different failures. */
+  const unknownCitations = new Set<number>();
   const out: UserMemoryCandidatePayload[] = [];
   const emitted: UserMemoryCuratorEmittedCandidate[] = [];
-  /** Well-formed candidates dropped only for citing unknown ids — the caller's
+  /** Well-formed candidates dropped only for citing unknown lines — the caller's
    *  batch-level-grounding fallback (groundedOnIds is filled in there). */
   const salvage: UserMemoryCandidatePayload[] = [];
 
-  if (parsed.candidates.length > MAX_CANDIDATES_PER_BATCH) {
+  if (list.length > MAX_CANDIDATES_PER_BATCH) {
     log.warn(
-      `[user-memory-curator] candidate output truncated ${parsed.candidates.length} → ${MAX_CANDIDATES_PER_BATCH} userId=${userId}`,
+      `[user-memory-curator] candidate output truncated ${list.length} → ${MAX_CANDIDATES_PER_BATCH} userId=${userId}`,
     );
   }
-  for (const c of parsed.candidates.slice(0, MAX_CANDIDATES_PER_BATCH)) {
+  for (const c of list.slice(0, MAX_CANDIDATES_PER_BATCH)) {
     // malformed = the entry isn't an object; we can't report its fields.
     if (!c || typeof c !== "object") {
       emitted.push({ text: "", verdict: "dropped", dropReason: "malformed" });
@@ -195,9 +216,11 @@ function parseCandidates(
     const text = typeof cand["text"] === "string" ? cand["text"].trim() : "";
     const subsystem = cand["subsystem"];
     const signalScore = typeof cand["signalScore"] === "number" ? cand["signalScore"] : 0;
-    const groundedOnIds = Array.isArray(cand["groundedOnIds"])
-      ? cand["groundedOnIds"].filter((id): id is string => typeof id === "string")
-      : [];
+    const citations = Array.isArray(cand["citedLines"]) ? cand["citedLines"] : [];
+    // The mark's own author decides, not what the model says about the line.
+    const citedLines = citations.flatMap((n) => (typeof n === "number" ? (cited[n - 1] ?? []) : []));
+    const groundedOnIds = Array.from(new Set(citedLines.map((l) => l.recordId)));
+    const ownWords = citedLines.some((l) => l.own);
 
     const base: UserMemoryCuratorEmittedCandidate = {
       text,
@@ -220,28 +243,26 @@ function parseCandidates(
       continue;
     }
     const clampedScore = Math.min(1, Math.max(0, signalScore));
-    const validIds = groundedOnIds.filter((id) => recordIds.has(id));
-    if (validIds.length === 0) {
-      for (const id of groundedOnIds) unknownCitedIds.add(id);
+    if (groundedOnIds.length === 0) {
+      for (const n of citations) unknownCitations.add(Number(n));
       emitted.push({ ...base, dropReason: "ungrounded" });
-      salvage.push({ text, subsystem, signalScore: clampedScore, groundedOnIds: [] });
+      salvage.push({ text, subsystem, signalScore: clampedScore, groundedOnIds: [], ownWords: false });
       continue;
     }
 
-    out.push({ text, subsystem, signalScore: clampedScore, groundedOnIds: validIds });
-    emitted.push({ ...base, verdict: "kept", groundedOnIds: validIds });
+    out.push({ text, subsystem, signalScore: clampedScore, groundedOnIds, ownWords });
+    emitted.push({ ...base, verdict: "kept" });
   }
 
-  // Every candidate the model produced was otherwise valid but cited ids we do
-  // not recognise. That is a CITATION failure, not "the batch had nothing worth
-  // remembering" — and it used to look identical to the latter: ok:true with an
+  // Every candidate the model produced was otherwise valid but cited lines
+  // the prompt does not have. That is a CITATION failure, not "the batch had
+  // nothing worth remembering" — and it used to look identical to the latter: ok:true with an
   // empty list, no retry, a whole batch of good candidates silently gone.
   // Surface it as retryable so the loop gets another attempt.
   if (out.length === 0 && salvage.length > 0) {
     log.warn(
-      `[user-memory-curator] all ${salvage.length} candidate(s) cited unknown record ids userId=${userId} ` +
-        `cited=[${Array.from(unknownCitedIds).slice(0, 5).join(", ")}] ` +
-        `expected=[${Array.from(recordIds).slice(0, 3).join(", ")}]`,
+      `[user-memory-curator] all ${salvage.length} candidate(s) cited unknown lines userId=${userId} ` +
+        `cited=${unknownCitations.size} lines=${cited.length}`,
     );
     return { ok: false, error: "all-ungrounded", retryable: true, rawResponse: raw, meta, emitted, salvage };
   }
@@ -254,7 +275,7 @@ function parseCandidates(
 async function runDistillAttempt(
   userId: string,
   prompt: string,
-  batch: UserMemoryRecord[],
+  cited: PromptLine[],
   timeoutMs: number,
 ): Promise<AttemptResult> {
   const meta: AttemptMeta = {};
@@ -279,7 +300,7 @@ async function runDistillAttempt(
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      log.warn(`[user-memory-curator] LiteLLM returned ${res.status} userId=${userId}: ${body.slice(0, 200)}`);
+      log.warn(`[user-memory-curator] LiteLLM returned ${res.status} userId=${userId} chars=${body.length}`);
       // Retry 5xx AND 429 (rate-limit) at the curator level now that the inner
       // helper no longer retries them (maxRetries:0 above).
       return { ok: false, error: `llm-http-${res.status}`, retryable: res.status >= 500 || res.status === 429, meta };
@@ -336,17 +357,16 @@ async function runDistillAttempt(
         `content:\n${content.slice(0, 4_000)}`;
       log.warn(
         `[user-memory-curator] no tool_call in response userId=${userId} model=${CURATOR_MODEL} ` +
-          `finish_reason=${choice?.finish_reason ?? "unknown"} tool_calls=${toolCallCount} content_chars=${content.length} ` +
-          `content_preview=${JSON.stringify(content.slice(0, 300))}`,
+          `finish_reason=${choice?.finish_reason ?? "unknown"} tool_calls=${toolCallCount} content_chars=${content.length}`,
       );
       return { ok: false, error: "no-tool-call", retryable: true, rawResponse: diag, meta };
     }
   } catch (err) {
-    log.warn(`[user-memory-curator] LLM call failed userId=${userId}: ${err instanceof Error ? err.message : String(err)}`);
-    return { ok: false, error: err instanceof Error ? err.message : String(err), retryable: true, meta };
+    log.warn(`[user-memory-curator] LLM call failed userId=${userId}: ${errorName(err)}`);
+    return { ok: false, error: errorName(err), retryable: true, meta };
   }
 
-  return parseCandidates(raw, batch, userId, meta);
+  return parseCandidates(raw, cited, userId, meta);
 }
 
 /**
@@ -392,7 +412,7 @@ export async function distillUserMemory(
     log.warn(`[user-memory-curator] batch truncated ${records.length} → ${MAX_RECORDS_PER_BATCH} records userId=${userId}`);
   }
 
-  const prompt = buildUserPrompt(batch, window, existingMemories);
+  const { prompt, cited } = buildUserPrompt(batch, window, existingMemories);
   const promptChars = prompt.length;
 
   const traceBase = (meta: AttemptMeta, attempts: number) => ({
@@ -424,7 +444,7 @@ export async function distillUserMemory(
     attempts = i;
     // Escalate the per-call timeout on each retry (10m → 12m → 14m).
     const attemptTimeoutMs = CURATOR_TIMEOUT_MS + (i - 1) * CURATOR_TIMEOUT_STEP_MS;
-    const result = await runDistillAttempt(userId, prompt, batch, attemptTimeoutMs);
+    const result = await runDistillAttempt(userId, prompt, cited, attemptTimeoutMs);
 
     if (result.ok) {
       if (i > 1) {
@@ -446,13 +466,14 @@ export async function distillUserMemory(
   // context + the failing stage in the trace.
   const f = failure!;
 
-  // SALVAGE: the model kept producing good candidates but never cited ids we
-  // recognise. Dropping the whole batch loses real memories over a citation
+  // SALVAGE: the model kept producing good candidates but never cited lines
+  // we recognise. Dropping the whole batch loses real memories over a citation
   // formatting problem, so fall back to BATCH-level provenance: ground each
   // candidate on every record in the batch. Coarser than per-record grounding
   // (the reason it is a last resort, not the default), but the candidate
   // demonstrably came from these records, and sourceRefs still resolve — which
-  // is what downstream event-timestamp picking needs.
+  // is what downstream event-timestamp picking needs. `ownWords` stays false, so
+  // they wait for the user.
   if (f.error === "all-ungrounded" && f.salvage?.length) {
     const batchIds = batch.map((r) => r.id);
     const salvaged = f.salvage.map((c) => ({ ...c, groundedOnIds: batchIds }));

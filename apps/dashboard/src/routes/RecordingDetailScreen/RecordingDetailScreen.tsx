@@ -31,6 +31,7 @@ import remarkGfm from 'remark-gfm';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import Dialog from '../../components/ui/Dialog';
+import { AnswerImage } from '../../components/Markdown/AnswerImage';
 import { formatRecordingDuration, logRecordingError } from '../../utils/recordingUtils';
 import { useSpeakerIdentificationEnabled } from '../../components/SpeakerIdentification/useSpeakerIdentificationEnabled';
 import { CanvasEditor } from '../../components/Canvas/CanvasEditor/CanvasEditor';
@@ -541,7 +542,9 @@ export default function RecordingDetailScreen(): ReactElement {
               <h2 className='text-lg font-semibold text-foreground'>AI Summary</h2>
             </div>
             <div className='bot-markdown-content-call-summary' style={{ marginLeft: '10px' }}>
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{recording.aiSummary}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: AnswerImage }}>
+                {recording.aiSummary}
+              </ReactMarkdown>
             </div>
           </div>
         )}

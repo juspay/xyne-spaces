@@ -136,20 +136,6 @@ export const auditEventLabel = (value: string): string =>
 export const auditDescription = (value: string): string =>
   value.replace(/("[^"]*")\s*\([^)]*\)/g, '$1');
 
-export interface WorkflowGlobalRequest {
-  id: string;
-  workflowId: string;
-  workflow: { id: string; name: string; description?: string | null } | null;
-  requestedByUserId: string;
-  requestedByUser?: { id: string; name: string | null; email: string } | null;
-  orgId?: string;
-  orgName?: string | null;
-  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
-  reviewedByUserId?: string | null;
-  reviewNote?: string | null;
-  createdAt: string;
-}
-
 export interface AdminMcpServerSummary {
   id: string;
   type: string;
@@ -164,6 +150,8 @@ export interface AdminMcpServerSummary {
 
 export interface McpPublishRequest {
   id: string;
+  /** The Claw org the connector belongs to. */
+  orgId: string;
   name: string;
   type: string;
   description: string | null;

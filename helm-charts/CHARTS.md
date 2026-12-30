@@ -493,10 +493,9 @@ you change `DRAIN_TIMEOUT`. In-flight runs live in one pod's memory, hence the s
 **Storage.** EmptyDirs `repos` at `/repos` and `claw-data` at `/repo/apps/xyne-claw/data`.
 `persistence` is off; enabling it mounts a 20 GiB claim at `/repo/apps/xyne-claw/data/sessions`.
 
-**Security.** The image starts as root and drops to `claw` (uid 1001) with `setpriv`, which needs
-`CAP_SETUID` / `CAP_SETGID`: the chart sets only `allowPrivilegeEscalation: false` and
-`RuntimeDefault` seccomp. Do not add `runAsNonRoot`, `runAsUser` or `capabilities.drop: [ALL]`.
-`privileged` is not needed. `fsGroup: 1001`.
+**Security.** The image is distroless (entrypoint `node`, no shell) and runs as uid 1001. It needs
+no capabilities and no `privileged`. Don't set `runAsUser: 0`: nothing in the image drops it. The
+chart sets `allowPrivilegeEscalation: false`, `RuntimeDefault` seccomp and `fsGroup: 1001`.
 
 **Chart-specific values.** `rbac.create` (default `false`) renders ClusterRole and
 ClusterRoleBinding `<fullname>-sandboxclaims` (`templates/rbac.yaml`): full access to
@@ -963,12 +962,12 @@ uses `xyne-redis.<namespace>.svc`), port 6379, and their own `REDIS_PASSWORD` en
 
 ## xyne-sandbox-router
 
-Forwards HTTP and WebSocket traffic to Kata sandbox pods, by `X-Sandbox-*` headers. Only claw
+Forwards HTTP calls to Kata sandbox pods, by `X-Sandbox-*` headers. Only claw
 calls it; nothing routes it outside the cluster.
 
 **Image.** `ghcr.io/juspay/xyne-spaces-sandbox-router`, release-stamped, built from
 `claw-deployments/kata-infra/sandbox-router-ws/Dockerfile` (a fork of the upstream agent-sandbox
-`sandbox_router.py` with WebSocket proxying added).
+`sandbox_router.py` with signed and sealed calls).
 
 **Ports.** Container and Service `http` 8080. xyne-claw reaches it at
 `KATA_ROUTER_URL=http://xyne-sandbox-router:8080`.
@@ -980,16 +979,19 @@ calls it; nothing routes it outside the cluster.
 `SANDBOX_ROUTER_PRIVATE_KEY`, the router's own P-256 key; the data plane holds its public half as
 `CLAW_SANDBOX_ROUTER_PUBLIC_KEY` and seals sandbox tool calls to it. The router doesn't start without
 all three. Each call carries `X-Sandbox-Token`, which the runtime signs for
-one port of one sandbox; any other call is refused.
+one call to one port of one sandbox; any other call is refused. The router passes it on, and a sandbox whose template sets
+`WORKSPACE_RUNTIME_PUBLIC_KEYS` and `WORKSPACE_DATA_PLANE_PUBLIC_KEYS` (the same maps) checks it too.
 
 **Environment.** `PROXY_TIMEOUT_SECONDS` (`"300"`; 180 in code). `SANDBOX_NAMESPACES`: comma-separated
-namespaces calls may go to (empty: any the runtime signed for). `SANDBOX_PORTS`: ports calls may go to
-(`8888,9223,8931` in code).
+namespaces calls may go to (the router doesn't start without it). `SANDBOX_PORTS`: ports calls may go to
+(`8888,8931` in code). `UVICORN_SSL_CERTFILE` and `UVICORN_SSL_KEYFILE`, the paths of a mounted certificate and
+key, make it serve HTTPS; the probes then need `scheme: HTTPS`, and claw an `https://` `KATA_ROUTER_URL` and the CA in
+`NODE_EXTRA_CA_CERTS`.
 
 **Scaling and disruption.** 1 replica, HPA 1-3 on CPU/memory, PDB off, `RollingUpdate`
-`maxSurge: 1`. Requests 100m CPU / 256 MiB, limit 2 GiB (connections are long-lived WebSockets).
+`maxSurge: 1`. Requests 100m CPU / 256 MiB, limit 2 GiB (a command holds its connection until it ends).
 
-**Storage.** None. **Security.** `runAsUser: 10001` is `appuser` from the Dockerfile;
+**Storage.** None. **Security.** `runAsUser: 10001` is the user the Dockerfile sets;
 capabilities dropped, `runAsNonRoot`.
 
 **Talks to.** Sandbox pods, purely by DNS: each request goes to

@@ -1,8 +1,6 @@
 import { sanitizeAgentHandoff } from "./multi-agent-chat.js";
 import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
-import { scopeReplyFormat } from "./reply-format-scope.js";
 import { randomUUID } from "crypto";
-import { isMessagingChannelKey, type MessagingChannelKey } from "../surfaces/messaging/plugin.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
@@ -33,13 +31,20 @@ import {
 import {
   mergeSdlcToolProfile,
   parseToolsConfig,
+  resolveAgentToolsConfig,
   stripPlatformConfigKeys,
   isAgentInvocableBy,
   SDLC_AGENT_SLUG,
+  runToolLimitOf,
+  limitToolsConfig,
+  runToolLimitAllows,
+  type RunToolLimit,
 } from "xyne-claw-shared";
+import { markRunToolLimit, recordRunToolLimit } from "./run-tool-limit-note.js";
 import { markSdlcRun, SDLC_AGENT_TOOL_PROFILE } from "./sdlc-run-tools.js";
 import { getSessionByConv } from "./session-context.js";
 import { mintSessionToken } from "./session-tokens.js";
+import { failChatRun } from "./chat-run-record.js";
 import { runEncryptionScopeToken, runScopeOwner } from "./encryption-scope-token.js";
 import type { BrowserRun, RunSigned } from "./transit.js";
 import { runFiles } from "./run-files.js";
@@ -51,6 +56,7 @@ import {
   type ProviderConfig,
 } from "./agent-provider-config.js";
 import { resolveFastMode } from "./fast-mode.js";
+import { withoutMissingPin } from "./sandbox-repo-configs.js";
 import { redisService } from "../redis.js";
 import { getDmChannelForUserAndAgent, getWorkspaceIdForUser } from "./spaces-db.js";
 import {
@@ -68,6 +74,7 @@ import { createLogger } from "../logger.js";
 import type { SessionContext } from "../routes/webhook.js";
 import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "./approval-retry.js";
 import { getAgentBotAuth, type BotRef } from "./spaces-bot.js";
+import { signNote } from "./session-note.js";
 
 const log = createLogger("run");
 
@@ -77,7 +84,7 @@ export const JOB_APPROVAL_ENDED = "This scheduled job's approval has ended. Appr
 
 export const RECORDING_MAX_BYTES = 1024 * 1024 * 1024;
 const RECORDING_REF_TTL_SECONDS = 6 * 60 * 60;
-export const RECORDING_REF_PREFIX = "run-recordings:";
+export const RECORDING_REF_PREFIX = "sealed:run-recordings:";
 
 export interface RunRecordingRef {
   attachmentId: string;
@@ -209,7 +216,7 @@ function normalizeRecordingRefs(value: unknown): RunRecordingRef[] | null {
     const fileName = typeof row["fileName"] === "string" ? row["fileName"].trim() : "";
     const mimeType = typeof row["mimeType"] === "string" ? row["mimeType"].trim().toLowerCase() : "";
     const fileSize = Number(row["fileSize"]);
-    const reject = (why: string) => log.warn(`[recordings] skipping ref ${attachmentId || "<no-id>"} (${fileName || "<no-name>"}): ${why}`);
+    const reject = (why: string) => log.warn(`[recordings] skipping ref ${attachmentId || "<no-id>"}: ${why}`);
     if (!attachmentId || !/^[A-Za-z0-9_-]{8,160}$/.test(attachmentId)) { reject("bad attachmentId"); continue; }
     if (!fileName || fileName.length > 255 || /[/\\]/.test(fileName)) { reject("bad fileName"); continue; }
     if (!mimeType.startsWith("video/")) { reject(`non-video mimeType "${mimeType}"`); continue; }
@@ -227,11 +234,10 @@ function isExperimentContext(value: unknown): boolean {
     typeof obj["deadlineAt"] === "string" && obj["deadlineAt"].trim() !== "";
 }
 
-export type AgentRunTriggerSource = "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | MessagingChannelKey;
+export type AgentRunTriggerSource = "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity";
 
 function triggerSourceForEventType(eventType: unknown, requested: unknown): AgentRunTriggerSource {
   if (requested === "slack") return "slack";
-  if (isMessagingChannelKey(requested)) return requested;
   if (eventType === "automation") return "automation";
   if (eventType === "scheduled_job") return "scheduled";
   return "spaces";
@@ -446,6 +452,11 @@ export interface StartRunInput {
   /** The desk canvas the run generates (`desk-canvas-<id>`): its row, which binds the canvas, is
    *  written before the run is dispatched. */
   canvasConversationId?: string | undefined;
+  /**
+   * The run's user started it with a message of their own, and the task has no one else's words in
+   * front of it. Set only where such a message comes in; its row keeps it (metadata.startedByPerson).
+   */
+  startedByPerson?: boolean | undefined;
 }
 
 export type StartRunResult =
@@ -453,6 +464,8 @@ export type StartRunResult =
   | { ok: false; status: number; code?: string; error: string };
 
 export interface PreparedRun {
+  /** Its row was already there, written by an earlier start of the same session. */
+  alreadyStarted?: boolean;
   sessionId: string;
   sessionToken: string;
   forwardBody: Record<string, unknown>;
@@ -480,6 +493,9 @@ export interface PreparedRun {
   canvasConversationId: string | undefined;
   /** The /command the task starts with, as the data plane read it from the text it filled. */
   command: string | undefined;
+  startedByPerson: boolean;
+  /** The run's tool limit, kept on its row too once the row is written (lib/run-tool-limit-note.ts). */
+  runToolLimit: RunToolLimit | undefined;
 }
 
 export type PrepareRunResult =
@@ -512,52 +528,64 @@ function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
     fastMode: prepared.effectiveFastMode,
     ...(prepared.workspaceId ? { workspaceId: prepared.workspaceId } : {}),
     ...(prepared.canvasConversationId ? { canvasConversationId: prepared.canvasConversationId } : {}),
+    startedByPerson: prepared.startedByPerson,
   };
 }
 
-export async function persistRunStart(prepared: PreparedRun, rowSessionId?: string): Promise<void> {
-  const sessionId = rowSessionId ?? prepared.sessionId;
-  const { body, conversationId, agentSlug, userId, orgId, task, defaultTriggerSource, eventType } = prepared;
-  const persistedByCaller = (body as { __persistedByCaller?: boolean }).__persistedByCaller;
-  const skipUserMessagePersist =
-    (body as { __skipUserMessagePersist?: boolean }).__skipUserMessagePersist === true;
-  if (conversationId && !persistedByCaller && !skipUserMessagePersist) {
-    try {
-      await chatMessageRepository.create({
-        conversationId,
-        agentSlug: agentSlug || "assistant",
-        userId,
-        role: "user",
-        content: task,
-        orgId,
-      });
-    } catch (msgErr) {
-      log.warn("[run] Failed to persist user message:", msgErr instanceof Error ? msgErr.message : msgErr);
+/** The caller writes the run's row and closes it if the run doesn't start. */
+const persistedByCaller = (prepared: PreparedRun): boolean =>
+  (prepared.body as { __persistedByCaller?: boolean }).__persistedByCaller === true;
+
+/**
+ * Write the run's row, before it is dispatched: its token is taken only while it has one
+ * (lib/run-ended.ts). False when it can't be written; such a run must not be dispatched.
+ */
+export async function persistRunStart(prepared: PreparedRun): Promise<boolean> {
+  try {
+    if (!persistedByCaller(prepared) || prepared.canvasConversationId) {
+      const row = await agentRunRepository.start({ ...runRow(prepared, prepared.sessionId), restart: true });
+      prepared.alreadyStarted = "alreadyStarted" in row;
     }
-  }
-  if (
-    (conversationId || isScheduledOrAutomationEvent(eventType) || defaultTriggerSource === "api") &&
-    !persistedByCaller
-  ) {
-    agentRunRepository
-      .start(runRow(prepared, sessionId))
-      .catch((e) => log.warn("[run] AgentRun.start failed:", e instanceof Error ? e.message : e));
+    // A limited run's limit outlives its Redis note on the row; with no row to keep it, it isn't run.
+    if (prepared.runToolLimit && !(await recordRunToolLimit(prepared.sessionId, prepared.runToolLimit))) {
+      log.error(`[run] no row to keep the tool limit of run session=${prepared.sessionId}; refusing it`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    log.error(`[run] could not record run session=${prepared.sessionId}: ${errMsg(err)}`);
+    return false;
   }
 }
 
-async function persistDetachedRunStart(prepared: PreparedRun): Promise<void> {
-  const detachedPersistedByCaller = (prepared.body as { __persistedByCaller?: boolean })
-    .__persistedByCaller;
-  if (detachedPersistedByCaller) return;
-  await agentRunRepository
-    .start(runRow(prepared, prepared.sessionId))
-    .catch((e) => log.warn("[run] AgentRun.start failed (detached):", e instanceof Error ? e.message : e));
+/** Close the row of a run that was not dispatched, unless an earlier start wrote it. */
+export async function failRunStart(prepared: PreparedRun, error: unknown): Promise<void> {
+  if (!persistedByCaller(prepared) && !prepared.alreadyStarted) await failChatRun(prepared.sessionId, error);
+}
+
+/** The user's message of a dispatched run's turn, unless its caller writes it. */
+export async function persistUserMessage(prepared: PreparedRun): Promise<void> {
+  const { body, conversationId, agentSlug, userId, orgId, task } = prepared;
+  const skip = (body as { __skipUserMessagePersist?: boolean }).__skipUserMessagePersist === true;
+  if (!conversationId || skip || persistedByCaller(prepared)) return;
+  try {
+    await chatMessageRepository.create({
+      conversationId,
+      agentSlug: agentSlug || "assistant",
+      userId,
+      role: "user",
+      content: task,
+      orgId,
+    });
+  } catch (msgErr) {
+    log.warn("[run] Failed to persist user message:", msgErr instanceof Error ? msgErr.message : msgErr);
+  }
 }
 
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
   const body = input.body;
   {
-    const { task: bodyTask, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, channelDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
+    const { task: bodyTask, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
       task?: string;
       context?: string;
       conversationId?: string;
@@ -577,7 +605,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       eventType?: string;
       triggerSource?: string;
       slackDelivery?: SessionContext["slackDelivery"];
-      channelDelivery?: SessionContext["channelDelivery"];
       traceId?: string;
       provider?: string;
       providerOrder?: string[];
@@ -652,13 +679,13 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       return { ok: false, status: 400, error: "recordingRefs must contain at most four valid video references, each no larger than 1 GB" };
     }
     if (callbackUrl && !isInternalCallbackOrigin(callbackUrl) && !isAllowedExternalCallbackUrl(callbackUrl)) {
-      return { ok: false, status: 400, error: "callbackUrl is not an allowed target" };
+      return { ok: false, status: 400, error: "callbackUrl is not an allowed target: use an https URL" };
     }
     if (progressUrl !== undefined && typeof progressUrl !== "string") {
       return { ok: false, status: 400, error: "progressUrl must be a string" };
     }
     if (progressUrl && !isInternalCallbackOrigin(progressUrl) && !isAllowedExternalCallbackUrl(progressUrl)) {
-      return { ok: false, status: 400, error: "progressUrl is not an allowed target" };
+      return { ok: false, status: 400, error: "progressUrl is not an allowed target: use an https URL" };
     }
     if (callbackSecret !== undefined && (typeof callbackSecret !== "string" || callbackSecret.length > 256)) {
       return { ok: false, status: 400, error: "callbackSecret must be a string of at most 256 characters" };
@@ -946,11 +973,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ...storedAgentConfig
     } = agent.agentConfig;
     let mergedAgentConfig = stripPlatformConfigKeys(
-      scopeReplyFormat(
-        storedAgentConfig,
-        (body as { agentConfig?: Record<string, unknown> }).agentConfig,
-        channelDelivery !== undefined,
-      ),
+      { ...storedAgentConfig, ...(body as { agentConfig?: Record<string, unknown> }).agentConfig },
     );
     if (!isInternalRun) {
       const {
@@ -961,6 +984,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       } = mergedAgentConfig;
       mergedAgentConfig = safeAgentConfig;
     }
+    // The run's tool limit, when whoever started it set one (xyne-claw-shared run-tool-limit.ts):
+    // the run gets only what is both the agent's and the limit's, applied below.
+    const runToolLimit = runToolLimitOf(mergedAgentConfig);
     let sdlcAgentRunContext = parseSdlcAgentRunContext(mergedAgentConfig["sdlcContext"]);
     let sdlcContextError: string | undefined;
     if (!sdlcAgentRunContext) {
@@ -1000,7 +1026,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       });
     }
     let hubSkills: ReturnType<typeof toRunSkill>[] = [];
-    if (effectiveChannelId) {
+    // A limited run gets no hub knowledge or skills: they are not on any list it was given.
+    if (effectiveChannelId && !runToolLimit) {
       try {
         // Hub Knowledge membership (channelParticipant.userId) is keyed by the
         // workspace-scoped Spaces id, while resolved.userId is the canonical
@@ -1022,6 +1049,12 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const effectiveFastMode =
       explicitFastMode ??
       (await resolveFastMode(conversationId, agentSlug || "assistant", mergedAgentConfig));
+    if (runToolLimit) {
+      // Exactly the lists, never "everything" (an orchestrator's empty selection), never an open
+      // palette, and no memory carried between conversations. claw narrows again (routes/run.ts).
+      const granted = resolveAgentToolsConfig(mergedAgentConfig, agent.delegationTier);
+      mergedAgentConfig = { ...mergedAgentConfig, tools: limitToolsConfig(granted, runToolLimit), memoryEnabled: false };
+    }
     const requestedSubagentNames = parseToolsConfig(mergedAgentConfig)?.subagents ?? [];
     const customSubagents =
       requestedSubagentNames.length > 0
@@ -1039,7 +1072,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ? (toolsCfg!.callableAgents as unknown[]).filter((x): x is string => typeof x === "string")
       : [];
     const runningUserIsAdmin = await isAgentAdmin(resolved.userId, agent.orgId);
-    const callableAgents =
+    const grantedCallableAgents =
       agent.delegationTier === "orchestrator"
         ? await resolveOrchestratorCallableAgentsForRun(prisma, agent.id, agent.orgId, {
             runningUserId: resolved.userId,
@@ -1051,6 +1084,10 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
               isAdmin: runningUserIsAdmin,
             })
           : [];
+    // An orchestrator is offered every agent it may call: a limited run only those on its list.
+    const callableAgents = (grantedCallableAgents as Array<{ slug: string }>).filter((callee) =>
+      runToolLimitAllows(runToolLimit, "callableAgents", callee.slug),
+    ) as typeof grantedCallableAgents;
 
     const requestedSessionId = (body as { sessionId?: unknown }).sessionId;
     const internalSessionId =
@@ -1087,11 +1124,20 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         await redisService.getConnection().setex(
           `${RECORDING_REF_PREFIX}${sessionId}`,
           RECORDING_REF_TTL_SECONDS,
-          JSON.stringify({ userId: resolved.userId, refs: normalizedRecordingRefs }),
+          signNote(`${RECORDING_REF_PREFIX}${sessionId}`, { userId: resolved.userId, refs: normalizedRecordingRefs }),
         );
       } catch (error) {
         log.error(`[run] Failed to bind recording references to session ${sessionId}:`, error);
         return { ok: false, status: 503, error: "Could not initialize recording transfer" };
+      }
+    }
+    if (runToolLimit) {
+      try {
+        await markRunToolLimit(sessionId, runToolLimit);
+      } catch (error) {
+        // Without the note claw-auth's MCP gate would list the agent's whole palette: refuse.
+        log.error(`[run] Failed to note the tool limit of run ${sessionId}; refusing it:`, error);
+        return { ok: false, status: 503, error: "Could not limit the run's tools" };
       }
     }
     if (sdlcAgentRunContext) {
@@ -1171,8 +1217,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         // drop to the platform default).
         // Resolve the agent's own configs when the request did not carry one for
         // this provider. Without this the pin is silently dropped and the run
-        // lands on the platform default — /eval saw all four arms report
-        // "spaces" while each claimed a different pin.
+        // lands on the platform default.
         let cfg = effectiveProviderConfigs?.[runOverride.provider];
         if (!cfg) {
           const fromAgent = await resolveAgentProviderConfigs({ id: agent.id, config: agent.config })
@@ -1257,7 +1302,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     try {
       // Uploads are converted here and kept at the data plane with the context files; claw
       // gets their names, and only images and videos as attachments (run-files.ts).
-      const run = await runFiles(attachments, contextFiles ?? [], (m) => log.info(`[run] ${m}`));
+      const run = await runFiles(attachments, contextFiles ?? [], (m) => log.info(`[run] ${m}`), resolved.userId);
       claimAttachments = run.forClaw;
       dataPlaneRun = await prepareDataPlaneRun({
         files: run.files,
@@ -1337,31 +1382,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ? injectedCallbackUrl
       : (callbackUrl ?? injectedCallbackUrl);
 
-    // Same two-gate rule for the WhatsApp notify tool (routes/mcp.ts lists and
-    // gates it; claw would strip it from a stored selection that lacks it —
-    // and a virtual server's tool survives claw's gate only as a direct pick).
-    // An agent with no selection gets an empty one in claw unless it is an
-    // orchestrator, which is unrestricted: inventing a selection there would
-    // restrict it to this one tool, so it is left alone.
-    const storedTools = mergedAgentConfig["tools"];
-    const selection =
-      storedTools && typeof storedTools === "object" && !Array.isArray(storedTools)
-        ? (storedTools as Record<string, unknown>)
-        : agent.delegationTier === "orchestrator"
-          ? null
-          : {};
-    if (selection) {
-      const { canNotifyOnWhatsApp } = await import("../routes/mcp.js");
-      const { NOTIFY_TOOL_NAME } = await import("../surfaces/messaging/agent-tools.js");
-      if (await canNotifyOnWhatsApp(resolved.userId, { channelDelivery, agentOrgId: agent.orgId })) {
-        const tools = selection;
-        const direct = Array.isArray(tools["direct"]) ? tools["direct"].filter((v): v is string => typeof v === "string") : [];
-        if (!direct.includes(NOTIFY_TOOL_NAME)) {
-          mergedAgentConfig = { ...mergedAgentConfig, tools: { ...tools, direct: [...direct, NOTIFY_TOOL_NAME] } };
-        }
-      }
-    }
-
     if (injectedCallbackUrl) {
       try {
         const bot = runBotRef(agent.id, body);
@@ -1386,7 +1406,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           ...(traceId ? { traceId } : {}),
           ...(externalResultCallback ? { externalResultCallback } : {}),
           ...(defaultTriggerSource === "slack" && slackDelivery ? { slackDelivery } : {}),
-          ...(isMessagingChannelKey(defaultTriggerSource) && channelDelivery ? { channelDelivery } : {}),
         };
         const { setSession } = await import("../routes/webhook.js");
         await setSession(
@@ -1461,7 +1480,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         description: sk.description ?? "",
         content: sk.content,
       })).filter((sk) => !takenSlugs.has(sk.slug)),
-    ];
+    ].filter((sk) => runToolLimitAllows(runToolLimit, "skills", sk.slug ?? sk.name));
 
     const toolUsageRank =
       agentSlug && wantsToolUsageRank(mergedAgentConfig["optimizations"], optimizations, agent.delegationTier)
@@ -1469,6 +1488,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         : [];
     const { toolUsageRank: _suppliedToolUsageRank, ...agentConfigWithoutRank } = mergedAgentConfig;
     mergedAgentConfig = toolUsageRank.length > 0 ? { ...agentConfigWithoutRank, toolUsageRank } : agentConfigWithoutRank;
+    mergedAgentConfig = await withoutMissingPin(agent.orgId, mergedAgentConfig);
     // Sandbox tools see built-in profiles plus this workspace's own. Set last so a caller can't pick another.
     const { workspaceId: _suppliedWorkspaceId, spacesUserId: _suppliedSpacesUserId, ...agentConfigWithoutWorkspace } = mergedAgentConfig;
     const runSpacesUserId = runWorkspaceId
@@ -1535,7 +1555,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       fastMode: effectiveFastMode,
       // /compact — every surface sends this, and dropping it here meant the
       // session was never actually compacted, only summarised.
-      ...((body as { compactBeforeRun?: unknown }).compactBeforeRun === true ? { compactBeforeRun: true } : {}),
+      // From a Spaces message, the command is the one signed beside it.
+      ...((body as { compactBeforeRun?: unknown }).compactBeforeRun === true || dataPlaneRun.taskMeta.command === "/compact" ? { compactBeforeRun: true } : {}),
       ...(resumedFromHandoff === true ? { resumedFromHandoff: true } : {}),
       ...(typeof optimizations === "string" && /^[a-z0-9_,+\-]{1,400}$/i.test(optimizations) ? { optimizations } : {}),
       // Plan/auto mode gate. This forwardBody is an explicit allowlist, so these
@@ -1594,6 +1615,8 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         workspaceId: runWorkspaceId ?? undefined,
         canvasConversationId: input.canvasConversationId,
         command: dataPlaneRun.taskMeta.command,
+        startedByPerson: input.startedByPerson === true,
+        runToolLimit,
       },
     };
   }
@@ -1659,38 +1682,28 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     log.error("[run] Error starting the run:", err);
     started = { ok: false, status: 502, error: "Failed to reach agent service" };
   }
-  // A run that didn't start ends at the data plane too (Spaces' note has one live run at a time: it
-  // would hold back its retry).
-  if (!started.ok && prepared) await cancelDataPlaneRun(prepared.sessionId);
+  // Spaces' note has one live run at a time: this one would hold back its retry.
+  if (!started.ok && prepared && isAgentRunUser(input.body["userId"] as string | undefined)) await cancelDataPlaneRun(prepared.sessionId);
   return started;
 }
 
 async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
-  // A desk canvas's run: its row binds the canvas (acl/policies/runtime.ts canvasRun), so it is
-  // written before the run can call back. No row, no run.
-  if (prepared.canvasConversationId) {
-    try {
-      await agentRunRepository.start(runRow(prepared, prepared.sessionId));
-    } catch (err) {
-      log.error(`[run] could not record desk canvas run session=${prepared.sessionId}: ${errMsg(err)}`);
-      return { ok: false, status: 503, error: "try again" };
-    }
+  // Before the run can call back: a desk canvas's row binds the canvas (acl/policies/runtime.ts canvasRun).
+  if (!(await persistRunStart(prepared))) return { ok: false, status: 503, error: "try again" };
+
+  let dispatched: Awaited<ReturnType<typeof dispatchRun>>;
+  try {
+    dispatched = await dispatchRun(prepared.forwardBody);
+  } catch (err) {
+    await failRunStart(prepared, err);
+    throw err;
   }
-
-  const dispatched = await dispatchRun(prepared.forwardBody, {
-    onEnqueued: async () => {
-      if (prepared.detached) await persistDetachedRunStart(prepared);
-      else await persistRunStart(prepared);
-    },
-  });
-
   if (!dispatched.success || !dispatched.sessionId) {
-    return {
-      ok: false,
-      status: dispatched.status,
-      error: dispatched.error ?? "Failed to reach agent service",
-    };
+    const error = dispatched.error ?? "Failed to reach agent service";
+    await failRunStart(prepared, error);
+    return { ok: false, status: dispatched.status, error };
   }
+  if (!prepared.detached) await persistUserMessage(prepared);
   return {
     ok: true,
     sessionId: dispatched.sessionId,

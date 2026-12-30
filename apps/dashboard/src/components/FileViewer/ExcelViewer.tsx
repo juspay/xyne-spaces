@@ -314,7 +314,7 @@ const ExcelViewer: React.FC<BaseViewerProps> = ({ source, searchable }) => {
             }`}
             data-track-category='FileViewer'
             data-track-name='SWITCH_SHEET'
-            data-track-metadata={JSON.stringify({ sheetName: sheet.name, sheetIndex: idx })}
+            data-track-metadata={JSON.stringify({ sheetIndex: idx })}
           >
             {sheet.name}
           </button>

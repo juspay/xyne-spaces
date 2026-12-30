@@ -19,8 +19,7 @@ import {
 } from "../lib/agent-run-queue.js";
 
 import { createLogger } from "../logger.js";
-import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
-import { notificationSurfaceInstructions } from "../surfaces/messaging/dispatch.js";
+import { isRetiredReplyMode } from "../lib/retired-delivery.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { runFor } from "../lib/run-control.js";
 import { recordRunTask } from "../lib/chat-run-record.js";
@@ -67,6 +66,13 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
   if (!row || row.status !== "active") {
     log.info(`[scheduler] Job ${scheduledJobId} is ${row?.status ?? "missing"}, skipping`);
     return;
+  }
+  if (isRetiredReplyMode(row.replyMode)) {
+    log.error(`[scheduler] Job ${scheduledJobId} not dispatched: the chat it answers in is no longer supported`);
+    await prisma.scheduledJobRun.create({
+      data: { scheduledJobId, status: "failed", error: runErrorClass("the job's delivery target is no longer supported"), completedAt: new Date() },
+    });
+    throw new UnrecoverableError(`job ${scheduledJobId} answers in a chat that is no longer supported`);
   }
 
   // Read the prompt/context LIVE from the DB row rather than the BullMQ job
@@ -136,14 +142,11 @@ async function fireJob(job: Job<ScheduledJobData>, userId: string, token?: strin
   const fastModeEnabled = await resolveFastMode(runConversationId, agentSlug, agentRow?.config);
 
   const progressUrl = `${CONFIG.internalUrl}/claw/api/v1/webhook/progress`;
-  // A job set up from a WhatsApp chat answers there (scheduled-jobs.ts
-  // result handler), so its run writes for a phone.
-  const textsBack = row.replyMode === WHATSAPP_REPLY_MODE;
   const dispatchPayload = {
     userId,
     task: task.trim(),
     ...(scheduledContext ? { context: scheduledContext } : {}),
-    additionalInstructions: textsBack ? `${scheduledInstructions}\n\n${notificationSurfaceInstructions()}` : scheduledInstructions,
+    additionalInstructions: scheduledInstructions,
     agentSlug,
     orgId: row.orgId,
     channelId: channelId ?? "",

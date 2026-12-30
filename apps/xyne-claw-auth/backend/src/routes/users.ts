@@ -3,6 +3,7 @@ import { asyncHandler, ok, badRequest, notFound, HttpError } from "../lib/http.j
 import { prisma } from "../db.js";
 import { ensureOrgMembership, ensureUserExists, findUserByAnyId } from "../lib/users-jit.js";
 import { guard } from "../acl/guard.js";
+import { getOrgId } from "../middleware/agent-acl.js";
 import { isPerson, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import * as userAcl from "../acl/policies/user.js";
@@ -27,6 +28,8 @@ router.get("/me", guard({ who: ["user"] }), (req: Request, res: Response) => {
     return;
   }
 
+  // The org the session acts in: browsers name it in what they sign for stored texts.
+  const orgId = getOrgId(req);
   const spacesUserId = req.headers["x-spaces-user-id"];
   const spacesWorkspaceId = req.headers["x-spaces-workspace-id"];
   const spacesOrgMemberId = req.headers["x-spaces-org-member-id"];
@@ -34,6 +37,7 @@ router.get("/me", guard({ who: ["user"] }), (req: Request, res: Response) => {
     success: true,
     data: {
       userId,
+      ...(orgId ? { orgId } : {}),
       ...(typeof spacesUserId === "string" && spacesUserId ? { spacesUserId } : {}),
       ...(typeof spacesWorkspaceId === "string" && spacesWorkspaceId ? { spacesWorkspaceId } : {}),
       ...(typeof spacesOrgMemberId === "string" && spacesOrgMemberId ? { spacesOrgMemberId } : {}),

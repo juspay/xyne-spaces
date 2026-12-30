@@ -6,14 +6,19 @@
  * Ordering of `derivedContextFiles` is significant: text → xlsx → pdf → video → docx → pptx →
  * html → zip (the original order).
  */
-import { isVideoAttachment } from "../attachment-types.js";
-import { isXlsxAttachment, xlsxBufferToMarkdown } from "./xlsx.js";
-import { isPdfAttachment, pdfBufferToMarkdown } from "./pdf.js";
-import { isDocxAttachment, docxBufferToMarkdown } from "./docx.js";
-import { isPptxAttachment, pptxBufferToMarkdown } from "./pptx.js";
-import { isHtmlAttachment, htmlBufferToMarkdown } from "./html.js";
-import { isZipAttachment, zipBufferToContextFiles } from "./zip.js";
+import {
+  isDocxAttachment,
+  isHtmlAttachment,
+  isPdfAttachment,
+  isPptxAttachment,
+  isVideoAttachment,
+  isXlsxAttachment,
+  isZipAttachment,
+} from "../attachment-types.js";
+import { readFailure, readFile, withReaderCall } from "../reader/index.js";
+import { htmlBufferToMarkdown } from "./html.js";
 import { isTextAttachment, normalizeAttachmentBase64 } from "./text.js";
+import type { ZipContents } from "./zip.js";
 
 /** A raw attachment: base64 `data`, or a `gcsRef` its holder resolves first. */
 export interface AttachmentInput {
@@ -91,51 +96,45 @@ function decodeTextAttachment(data: string): string {
   return decoded.charCodeAt(0) === 0xfeff ? decoded.slice(1) : decoded;
 }
 
-// Types whose pipeline is identical: filter → decode → bufferToMarkdown →
-// `{ path: <name><suffix>, content }`. html keeps the raw filename (suffix ""),
-// the rest get a `.md` sibling.
-const MD_CONVERTERS: ReadonlyArray<{
-  match: (fileName: string, mimeType: string) => boolean;
-  convert: (buf: Buffer, fileName: string) => Promise<string>;
-  suffix: string;
-}> = [
-  { match: isXlsxAttachment, convert: xlsxBufferToMarkdown, suffix: ".md" },
-  { match: isDocxAttachment, convert: docxBufferToMarkdown, suffix: ".md" },
-  { match: isPptxAttachment, convert: pptxBufferToMarkdown, suffix: ".md" },
-  { match: isHtmlAttachment, convert: htmlBufferToMarkdown, suffix: "" },
-];
+const READ_KINDS = [
+  { match: isPdfAttachment, kind: "pdf" },
+  { match: isXlsxAttachment, kind: "xlsx" },
+  { match: isDocxAttachment, kind: "docx" },
+  { match: isPptxAttachment, kind: "pptx" },
+] as const;
+
+/** How long the files of one message may take together, waiting for their turn included. */
+const MESSAGE_READ_MS = 60_000;
 
 /**
- * Convert a single document buffer to markdown iff its type is convertible —
- * the one reusable "is this convertible + convert it" decision, shared by the
- * /run attachment pipeline above and skill-file materialization
- * (session-skills.ts). Returns null for unsupported types. Throws whatever
- * the underlying converter throws (corrupt file etc.) — callers decide
- * whether that is fatal (attachments) or skippable (skill files).
+ * A document's text as markdown, read in a process of its own (reader/), or null for a type that
+ * isn't converted. Never throws: a file that can't be read gives a sentence that says so.
  */
 export async function documentBufferToMarkdown(
   buf: Buffer,
   fileName: string,
   mimeType: string,
 ): Promise<string | null> {
-  if (isPdfAttachment(fileName, mimeType)) return pdfBufferToMarkdown(buf, fileName);
-  for (const c of MD_CONVERTERS) {
-    if (c.match(fileName, mimeType)) return c.convert(buf, fileName);
-  }
-  return null;
+  const kind = READ_KINDS.find((k) => k.match(fileName, mimeType))?.kind;
+  if (kind) return readDocument(kind, buf, fileName);
+  return isHtmlAttachment(fileName, mimeType) ? htmlBufferToMarkdown(buf, fileName) : null;
 }
 
-async function convertAll(
-  attachments: ResolvedAttachment[],
-  convert: (buf: Buffer, fileName: string) => Promise<string>,
-  suffix: string,
-): Promise<ContextFile[]> {
-  return Promise.all(
-    attachments.map(async (a) => ({
-      path: `${a.fileName}${suffix}`,
-      content: await convert(decode(a), a.fileName),
-    })),
-  );
+type DocumentKind = (typeof READ_KINDS)[number]["kind"];
+
+async function readDocument(kind: DocumentKind, buf: Buffer, fileName: string): Promise<string> {
+  try {
+    return await readFile(kind, fileName, buf);
+  } catch (err) {
+    return `# ${fileName}\n\n_(${readFailure(err)})_\n`;
+  }
+}
+
+/** `attachments` as markdown, one after the other: a person has one place. */
+async function convertAll(attachments: ResolvedAttachment[], kind: DocumentKind): Promise<ContextFile[]> {
+  const out: ContextFile[] = [];
+  for (const a of attachments) out.push({ path: `${a.fileName}.md`, content: await readDocument(kind, decode(a), a.fileName) });
+  return out;
 }
 
 /**
@@ -144,12 +143,19 @@ async function convertAll(
  * the user attached before it reaches a run; the claw pod uses `documentBufferToMarkdown` for
  * skill files.
  */
-export async function convertAttachments(
+export function convertAttachments(
   all: ResolvedAttachment[],
   log: (message: string) => void,
   options: IngestAttachmentOptions = {},
 ): Promise<IngestedAttachments> {
+  return withReaderCall({ signal: AbortSignal.timeout(MESSAGE_READ_MS) }, () => convertEach(all, log, options));
+}
 
+async function convertEach(
+  all: ResolvedAttachment[],
+  log: (message: string) => void,
+  options: IngestAttachmentOptions,
+): Promise<IngestedAttachments> {
   // Only mime types every LLM provider accepts as an image block may be sent as
   // one. A single unsupported media_type (e.g. image/svg+xml) makes the provider
   // reject the WHOLE request with a 400 — and because the block is then baked
@@ -207,15 +213,13 @@ export async function convertAttachments(
   const docxAttachments = all.filter((a) => isDocxAttachment(a.fileName, a.mimeType));
   const pptxAttachments = all.filter((a) => isPptxAttachment(a.fileName, a.mimeType));
   const htmlAttachments = all.filter((a) => isHtmlAttachment(a.fileName, a.mimeType));
-  const [xlsxDerived, docxDerived, pptxDerived, htmlDerived] = await Promise.all([
-    convertAll(xlsxAttachments, xlsxBufferToMarkdown, ".md"),
-    convertAll(docxAttachments, docxBufferToMarkdown, ".md"),
-    convertAll(pptxAttachments, pptxBufferToMarkdown, ".md"),
-    convertAll(htmlAttachments, htmlBufferToMarkdown, ""),
-  ]);
-
   const pdfAttachments = all.filter((a) => isPdfAttachment(a.fileName, a.mimeType));
-  const pdfDerived = await convertAll(pdfAttachments, pdfBufferToMarkdown, ".md");
+  const xlsxDerived = await convertAll(xlsxAttachments, "xlsx");
+  const docxDerived = await convertAll(docxAttachments, "docx");
+  const pptxDerived = await convertAll(pptxAttachments, "pptx");
+  const pdfDerived = await convertAll(pdfAttachments, "pdf");
+  // HTML stays as it is.
+  const htmlDerived = await Promise.all(htmlAttachments.map(async (a) => ({ path: a.fileName, content: await htmlBufferToMarkdown(decode(a), a.fileName) })));
 
   // Video — narrative file + keyframes for the prompt.
   const videoAttachments = all.filter((a) => isVideoAttachment(a.fileName, a.mimeType));
@@ -249,7 +253,14 @@ export async function convertAttachments(
   const zipAttachments = all.filter((a) => isZipAttachment(a.fileName, a.mimeType));
   const zipDerived: ContextFile[] = [];
   for (const a of zipAttachments) {
-    const { files: entries, manifest } = await zipBufferToContextFiles(decode(a), a.fileName);
+    let contents: ZipContents;
+    try {
+      contents = await readFile("zip", a.fileName, decode(a));
+    } catch (err) {
+      zipDerived.push({ path: `${a.fileName}/_MANIFEST.md`, content: `# Archive: ${a.fileName}\n\n${readFailure(err)}\n` });
+      continue;
+    }
+    const { files: entries, manifest } = contents;
     const extractedCount = manifest.filter((m) => m.status === "extracted").length;
     const skippedCount = manifest.length - extractedCount;
     log(`Zip ingest: ${a.fileName} → extracted=${extractedCount} skipped=${skippedCount}`);

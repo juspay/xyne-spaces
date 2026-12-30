@@ -61,11 +61,9 @@ export interface ResolvedConnectorSuggestions {
  * unless one of its calls failed with 401/403 this turn (`blockedConnectors`):
  * then the working credential is not working, and reconnecting is the fix.
  *
- * This resolves WHICH connectors the card offers — the half every surface
- * shares; messaging channels render the same list as buttons
- * (surfaces/messaging/widgets.ts). Null when nothing is left to offer.
+ * This resolves WHICH connectors the card offers. Null when nothing is left to offer.
  */
-export async function resolveSuggestedConnectors(args: {
+async function resolveSuggestedConnectors(args: {
   suggestions: PendingConnectorSuggestions;
   blockedConnectors: string[] | undefined;
   id: Pick<ConnectorCardIdentity, "agentSlug" | "agentOrgId" | "userId">;

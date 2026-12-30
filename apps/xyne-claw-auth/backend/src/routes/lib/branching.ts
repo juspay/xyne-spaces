@@ -10,7 +10,7 @@
  * returns the right branch id for a given leaf.
  */
 
-import { cloneSession, type CloneSessionArgs } from "../../lib/run-control.js";
+import type { Response } from "express";
 
 export type ChatTreeMessage = {
   id: string;
@@ -19,18 +19,9 @@ export type ChatTreeMessage = {
   createdAt: Date;
 };
 
-/** "full" clones the whole session (no branch point) — used to fork a finished
- *  run into a per-user thread that must keep the run's final reply in context. */
-export type BranchMode = "lastUser" | "beforeLastUser" | "full";
-
 /** PI session JSONL id for the branch that hangs off `assistantMessageId`. */
 export function branchPiConversationId(conversationId: string, assistantMessageId: string): string {
   return `${conversationId}__branch__${assistantMessageId}`;
-}
-
-/** Storage key claw uses for the session dir under data/sessions. */
-export function piSessionStoreKey(piConversationId: string, agentSlug: string): string {
-  return `${piConversationId}_${agentSlug}`;
 }
 
 /**
@@ -85,10 +76,11 @@ export function resolvePiConversationIdForPath(
 }
 
 /**
- * Copy the runtime session for a new branch. Returns success; callers are
- * expected to mark the pre-created assistant placeholder as "failed" and
- * short-circuit the run dispatch on failure.
+ * End a turn whose branch wasn't copied for want of the person's approval, before its stream was
+ * opened: with the same frame as a run refused for it, so the browser offers the same approval.
  */
-export function cloneBranchSession(args: CloneSessionArgs): Promise<{ success: boolean; error?: string; targetExisted?: boolean }> {
-  return cloneSession(args);
+export function endRefusedTurn(res: Response, event: "done" | "error", data: Record<string, unknown>): void {
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  res.end();
 }

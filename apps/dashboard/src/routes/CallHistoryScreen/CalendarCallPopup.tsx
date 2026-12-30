@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 import { useSelector } from '@xstate/react';
 import { GoogleCalendarIcon, MicrosoftIcon } from './CalendarIcons';
-import { MeetBotControl } from '../../components/Chat/XyneCalendarSidebar/MeetBotControl';
 import { CallStatus, MeetingStatus } from '@xyne/shared';
 import {
   Call,
@@ -465,9 +464,6 @@ const CalendarCallPopup = ({
             </a>
           )}
         </div>
-
-        {/* Xyne Automatic, the Meet bot: send it in to take notes, or ask it to leave. */}
-        {isGoogleCalendar && meetLink && <MeetBotControl callId={call.id} isEnded={isEnded} />}
       </div>
     );
   }

@@ -103,6 +103,7 @@
  * Not rejected: the second valid form of an ECDSA signature (s replaced by
  * n - s). A token is a list, not an identifier; do not key anything on its bytes.
  */
+export * from "./branch-prefix.js";
 export * from "./push-branches.js";
 export * from "./repos.js";
 export * from "./template-rule.js";

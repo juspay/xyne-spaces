@@ -1,6 +1,7 @@
 // DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
 export {};
 /*
+import { escapeLike } from '@/utils/sameEmail';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import type { ConfluenceUser } from './confluenceClient';
@@ -404,13 +405,13 @@ export class ConfluenceUserResolver {
             return [
               {
                 email: {
-                  startsWith: localPart,
+                  startsWith: escapeLike(localPart),
                   mode: 'insensitive' as const,
                 },
               },
               {
                 email: {
-                  contains: normalizedLocalPart,
+                  contains: escapeLike(normalizedLocalPart),
                   mode: 'insensitive' as const,
                 },
               },

@@ -94,6 +94,8 @@ export interface ToolExecutionContext {
    * service assertion, plus the run's session token). Tools never see a key.
    */
   serviceAuth?: (method: string, url: string) => Record<string, string>;
+  /** Says that what this call returns is our own words, with nothing from outside in them. */
+  ownReply?: () => void;
   /** Whether this run may push from a sandbox, asked once per run; absent = it may not. */
   push?: RunPush;
   /** Asks the data plane, for this run, for a sandbox claim's signed git list; absent = no sandbox for a profile. */
@@ -124,6 +126,8 @@ export interface ToolExecutionContext {
   abortRun?: () => void;
   /** The runtime's Jev for web egress checks (xor-decide.ts judgeWebEgress); absent means patterns only. */
   judgeWebEgress?: WebEgressJudge;
+  /** The same for an address a browser tool opens, only through the run's data plane (xor-decide.ts judgeWebEgressInRun). */
+  judgeWebEgressInRun?: WebEgressJudge;
   /**
    * A proposed version of stored skill text `skill` (`t_…`), made at the data plane from the
    * model's change; set by the runtime inside a data-plane run (update-skill).

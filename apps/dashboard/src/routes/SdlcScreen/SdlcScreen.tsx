@@ -114,7 +114,6 @@ import {
   shouldOpenInNewWindow,
 } from '../../utils/electronApp';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
-import { registerSdlcBrowserOpener } from '../../components/AIScreen/Workspace/sdlcBrowserTarget';
 import { useSelectedAgent } from '../../hooks/useSelectedAgent';
 import KanbanBoardScreen from '../KanbanBoardScreen/KanbanBoardScreen';
 import { TicketNounContext, type TicketNoun } from '../../contexts/TicketNounContext';
@@ -165,7 +164,7 @@ import { fileKind } from './fileKind';
 import { FileTypeIcon } from './FileTypeIcon';
 import { getLastSdlcLocation, sdlcHubIdOf, setLastSdlcLocation } from './lastSdlcLocation';
 import { SdlcEmbeddedWebview } from './SdlcEmbeddedWebview';
-import { browserTabSearch, dropEmbedPlacements } from './sdlcEmbeddedPages';
+import { dropEmbedPlacements } from './sdlcEmbeddedPages';
 import { SdlcFolderPage, SCRATCH_TAB_ID, withFolderEntry, type FolderTab } from './SdlcFolderPage';
 import { setSdlcCommentContext } from './sdlcCommentStore';
 import { publishPendingPassage, registerSelectionSink } from '../../components/workspaceItems';
@@ -685,20 +684,6 @@ export default function SdlcScreen(): ReactElement {
     if (!workspaceId || !channelId || isDocumentWindow) return;
     setLastSdlcLocation(workspaceId, `${location.pathname}${location.search}${location.hash}`);
   }, [workspaceId, channelId, isDocumentWindow, location.pathname, location.search, location.hash]);
-
-  // Xyne AI asks for the hub's browser: the open folder's browsing tab.
-  const locationRef = useRef(location);
-  locationRef.current = location;
-  useEffect(
-    () =>
-      registerSdlcBrowserOpener(() => {
-        const here = locationRef.current;
-        const next = browserTabSearch(here.search);
-        if (next !== null) void navigate(`${here.pathname}${next}`);
-        return true;
-      }),
-    [navigate],
-  );
 
   const selectedDiscussionConversationId = routeSearchParams.get('conversation');
   const threadOnly = Boolean(

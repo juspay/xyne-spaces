@@ -33,6 +33,7 @@ import {
 } from "../lib/skill-import.js";
 import { asyncHandler, ok, badRequest, notFound, conflict, HttpError } from "../lib/http.js";
 import { TEXT_AGENT, activateText, ensureText, rejectText } from "../lib/data-plane.js";
+import { DeviceSignature } from "../lib/transit.js";
 import { TextInput, textSource } from "./texts.js";
 import type { SkillFileInput } from "../repositories/skillRepository.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
@@ -482,6 +483,8 @@ router.get("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.read 
     contentType: f.contentType,
     sizeBytes: f.sizeBytes,
     createdAt: f.createdAt,
+    // What the browser signs when an upload removes the file (deleteSignature).
+    textId: parseTextMarker(f.content)?.id,
   })));
 }));
 
@@ -512,7 +515,10 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
   }
   // ACL: the skill's own owner (personal OR global), OR an agent admin of the skill's org (the guard).
 
-  const body = req.body as { files?: Array<{ relativePath?: string; content?: unknown; contentType?: string }> };
+  const body = req.body as { files?: Array<{ relativePath?: string; content?: unknown; contentType?: string }>; deleteSignature?: unknown };
+  // The browser's signature over the texts of the files this upload removes.
+  const deleteSignature = DeviceSignature.optional().safeParse(body.deleteSignature);
+  if (!deleteSignature.success) throw badRequest("deleteSignature must be a device signature");
   const rawFiles = Array.isArray(body.files) ? body.files : [];
 
   // Validate before touching the DB so a bad payload doesn't half-replace. Each file's content is
@@ -540,7 +546,7 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
   }
 
   try {
-    await skillRepository.replaceFiles({ orgId: skill.orgId, userId: requesterId }, skill, sanitized);
+    await skillRepository.replaceFiles({ orgId: skill.orgId, userId: requesterId }, skill, sanitized, deleteSignature.data);
   } catch (err) {
     throw badRequest(errMsg(err));
   }

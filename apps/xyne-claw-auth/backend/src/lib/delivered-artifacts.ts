@@ -2,8 +2,7 @@ import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
 import { ingestDeliveredArtifact } from "./conversation-artifact-signals.js";
-import { designShareUrl } from "../routes/design-shares.js";
-import { refreshDesignShare } from "./design-share-refresh.js";
+import { designShareUrl, upsertDesignShare } from "../routes/design-shares.js";
 import { setArtifactVersionRef } from "./conversation-artifacts.js";
 import { isWorkspaceDiffMimeType, workspaceDiffRefId } from "./workspace-diff.js";
 
@@ -33,7 +32,7 @@ export interface DeliveredDesignShare {
 const NO_DESIGN_SHARE: DeliveredDesignShare = { designShareUrl: null, designShareId: null };
 
 export function deliveredDesignCommand(task: string | null | undefined): string | null {
-  return task?.trimStart().toLowerCase().match(/^\/(design|dashboard)(?:\s|$)/)?.[1] ?? null;
+  return task?.trimStart().toLowerCase().match(/^\/(design)(?:\s|$)/)?.[1] ?? null;
 }
 
 function findDeliveredHtml(attachments: DeliveredAttachment[]): DeliveredAttachment | undefined {
@@ -120,15 +119,14 @@ export async function recordDeliveredArtifacts(
 
   try {
     const title = html.originalFilename.replace(/\.html?$/i, "");
-    const share = await refreshDesignShare({
+    const share = await upsertDesignShare({
       ownerUserId: userId,
       orgId,
       conversationId,
       attachmentId: html.id,
       title,
     });
-    // No link when the owner closed the share; the new version is still recorded.
-    const link = share.sharePath ? designShareUrl(share.sharePath) : null;
+    const link = designShareUrl(share.sharePath);
     await ingestDeliveredArtifact(
       { conversationId, userId, orgId, messageId },
       {
@@ -139,7 +137,6 @@ export async function recordDeliveredArtifacts(
         url: link,
       },
     );
-    if (!link) return NO_DESIGN_SHARE;
     log.info(`[delivered-artifacts] design share ready shareId=${share.id} conv=${conversationId}`);
     return { designShareUrl: link, designShareId: share.id };
   } catch (err) {

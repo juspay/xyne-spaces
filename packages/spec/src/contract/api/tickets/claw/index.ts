@@ -90,6 +90,8 @@ const kanbanCountsAnswer = z.object({
       statuses: z.record(z.string(), z.number()),
     }),
   ),
+  /** Set when more tickets matched than a form-field count reads: the counts cover the first of them only. */
+  truncated: z.boolean().optional(),
 });
 
 /** One Flow step row of the Flow Run report, as the dashboard lays it out. */
@@ -188,6 +190,8 @@ export const ticketUpdateBody = z.object({
   tags: z.array(z.string({ error: 'tags must be an array of strings' }), { error: 'tags must be an array of strings' }).optional(),
   formFields: z.record(z.string(), z.unknown(), { error: 'formFields must be an object keyed by field name' }).nullable().optional(),
   dynamicFields: z.record(z.string(), z.unknown(), { error: 'formFields must be an object keyed by field name' }).nullable().optional(),
+  /** The text (STRING) custom fields as one JSON object, name to text; every other type is in formFields. */
+  textFields: unreadableString().optional(),
 });
 
 // ── Ticket reads (list, refs, one ticket) ──
@@ -519,7 +523,7 @@ export const claw = route('/claw', {
     path: '/:ticketId',
     params: z.object({ ticketId: z.string().min(1) }),
     body: ticketUpdateBody,
-    sourceToDerived: { description: {} },
+    sourceToDerived: { description: {}, textFields: {} },
     response: z.object({ success: z.literal(true), updated: z.array(z.string()) }),
   },
 });

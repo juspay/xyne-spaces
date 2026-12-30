@@ -11,6 +11,7 @@ import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
 import { mintOwnRunToken } from '@/claw/events';
+import { automationRunConversation } from '@/claw/ownRunConversation';
 import { mintClawRevoke } from '@/claw/deviceRevoke';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { spacesCanSign } from '@/claw/jwt';
@@ -23,11 +24,11 @@ import { randomUUID } from 'crypto';
 import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
-import { decrypt } from '@/services/encryptionService';
 import { Agent } from 'undici';
 import { z } from 'zod';
 import { approvedActionInstructions, type ClawApprovedAction } from '@/services/clawApprovedAction';
 import type { CmdkAnswerContext } from '@/services/cmdkAnswer/context';
+import type { AgentAttachment } from '@/automations/services/agent-attachment.service';
 import { externalBody, isEgressGatewayOn, sendExternal, type UnreadableText } from '@/services/encryption/egress';
 import { holdsUnreadable, unreadableTextValue } from '@/services/llm/unreadablePrompt';
 
@@ -111,7 +112,6 @@ export interface ClawRunRequest {
   }>;
   messageAttachmentIds?: string[];
   webSearchEnabled: boolean;
-  deepResearchEnabled: boolean;
   /** Single search + single answer pass instead of the full agentic tool
    *  loop — see xyne-claw-auth's run-stream.ts POST / instant branch. */
   instant?: boolean;
@@ -360,10 +360,36 @@ export interface S2SRunAgentRequest {
   ticketIds?: string[];
   webSearchEnabled?: boolean;
   context?: string;
+  attachments?: AgentAttachment[];
   workspaceId?: string;
   executionProfile?: 'sdlc';
   sdlcContext?: Record<string, unknown>;
   allowWriteInReadOnlyJob?: boolean;
+  /**
+   * Only these of the agent's own tools, skills, sub-agents and knowledge for this run (a workflow
+   * step's `allowedTools`, workflowsV2/agents/allowed-tools.ts). Absent: all of the agent's own.
+   */
+  allowedTools?: ClawRunToolLimit;
+}
+
+/** A run's tool limit, in claw's own ids (xyne-claw-shared run-tool-limit.ts). Empty lists allow none. */
+export interface ClawRunToolLimit {
+  subagents: string[];
+  direct: string[];
+  custom: string[];
+  callableAgents: string[];
+  skills: string[];
+  collections: string[];
+  allKnowledge: boolean;
+}
+
+/** What a run of one installed agent can be limited to (claw-auth GET /internal/agents/run-tools). */
+export interface ClawAgentRunTools {
+  /** null: an orchestrator with nothing selected, which gets everything and has no list to pick from. */
+  tools: { subagents: string[]; direct: string[]; custom: string[]; callableAgents: string[] } | null;
+  skills: Array<{ slug: string; name: string }>;
+  kbScope: 'USER' | 'COLLECTIONS';
+  collections: string[];
 }
 
 export interface S2SRunAgentResponse {
@@ -633,13 +659,6 @@ function buildAdditionalInstructions(req: ClawRunRequest): UnreadableText | unde
         `Use it when the user asks about recent events, current data, or any topic requiring up-to-date information beyond your training data.`
     );
   }
-  if (req.deepResearchEnabled) {
-    parts.push(
-      `The user has enabled deep research. You have access to the deep-research tool for comprehensive multi-step research. ` +
-        `Use it for complex research questions that require thorough investigation, multiple sources, and a detailed report. ` +
-        `This tool takes 1-10 minutes to complete and generates a comprehensive report.`
-    );
-  }
   if (req.dashboardContext) {
     parts.push(req.dashboardContext);
   }
@@ -766,7 +785,6 @@ export async function runClawAgentStream(
       attachments: normalizedAttachments,
     }),
     ...(request.webSearchEnabled && { webSearchEnabled: true }),
-    ...(request.deepResearchEnabled && { deepResearchEnabled: true }),
     ...(request.instant && { instant: true }),
     ...(request.researchContext && { researchContext: request.researchContext }),
     ...(request.thinkingLevel && { thinkingLevel: request.thinkingLevel }),
@@ -781,10 +799,8 @@ export async function runClawAgentStream(
     ...(request.openItems !== undefined && { openItems: request.openItems }),
     agentConfig: {
       webSearchEnabled: String(request.webSearchEnabled),
-      deepResearchEnabled: String(request.deepResearchEnabled),
       ...(request.answerScope && { answerScope: request.answerScope }),
       ...(request.answerContext && { answerContext: request.answerContext }),
-      ...(config.xyneAiExtended.url && { XYNE_AI_EXTENDED_URL: config.xyneAiExtended.url }),
       ...(request.conversationId && { SPACES_CONVERSATION_ID: request.conversationId }),
       ...(request.canvasId && { SPACES_CANVAS_ID: request.canvasId }),
     },
@@ -852,7 +868,9 @@ export async function runClawAgentStream(
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`xyne-claw returned ${response.status}: ${errorText}`);
+    // The screens read [429] as "wait and try again" (askAIErrorMapping.ts).
+    const status = response.status === 429 ? '[429]' : response.status;
+    throw new Error(`xyne-claw returned ${status}: ${errorText}`);
   }
 
   if (!response.body) {
@@ -1949,6 +1967,8 @@ export interface ClawDesignShareInput {
   attachmentId: string;
   conversationId: string;
   title?: string;
+  /** Left out: a live link keeps its end date, a new one gets claw-auth's default. */
+  expiresInDays?: 1 | 7 | 30 | 90;
 }
 
 export async function publishClawDesignShare(
@@ -1958,7 +1978,7 @@ export async function publishClawDesignShare(
   return clawProjectRequest(
     req,
     DESIGN_SHARES_PATH,
-    { method: 'POST', body: { ...input, expiresInDays: null } },
+    { method: 'POST', body: { ...input } },
     'Failed to publish design'
   );
 }
@@ -2278,12 +2298,14 @@ export async function agentRunNote(workspaceId: string, slug: string, place: Bot
  * lets it start (`clawRunAgent`, claw/events.ts mintOwnRunToken). Empty when the agent isn't added to
  * the workspace: Claw then refuses the run. Throws when it can't be looked up, tried twice.
  * A caller that has already found the agent gives its `appId`, which saves the lookup.
+ * `conversation` is the one the run starts in (claw/ownRunConversation.ts).
  */
 export async function ownRunNotes(
   workspaceId: string,
   slug: string,
   place: Omit<BotNotePlace, 'kind' | 'person'>,
-  appId?: string
+  appId?: string,
+  conversation?: string
 ): Promise<{ headers: Record<string, string>; body: { clawRunAgent?: string } }> {
   const find = () => (appId ? findAgentInstall(appId, workspaceId) : agentInstallBySlug(workspaceId, slug));
   const install = await find()
@@ -2299,7 +2321,7 @@ export async function ownRunNotes(
     logger.warn("[ClawAgentService] agent isn't added to the workspace: its own run goes without a note, and Claw refuses it", { slug, workspaceId });
     return { headers: {}, body: {} };
   }
-  const clawRunAgent = mintOwnRunToken(install);
+  const clawRunAgent = mintOwnRunToken(install, conversation);
   if (!clawRunAgent) logger.warn("[ClawAgentService] no signing key: the agent's own run goes without a note, and Claw refuses it", { slug, workspaceId });
   return { headers: botNoteHeader(install, { kind: 'automation', ...place }), body: clawRunAgent ? { clawRunAgent } : {} };
 }
@@ -2343,6 +2365,23 @@ async function fetchS2SClawAgents(workspaceId: string): Promise<S2SClawAgent[]> 
     );
   }
   return json.data.filter((a) => a.enabled);
+}
+
+/** What a run of `slug` can be limited to, or null when it is not added to the workspace. */
+export async function fetchClawAgentRunTools(workspaceId: string, slug: string): Promise<ClawAgentRunTools | null> {
+  const url = `${getClawBaseUrl()}/claw/api/v1/internal/agents/run-tools?${await workspaceQuery(workspaceId)}&${new URLSearchParams({ slug })}`;
+  const res = await clawFetch(url, {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json', ...clawServiceHeaders('GET', url) },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new ClawAgentsHttpError(res.status, `[ClawAgentService] fetchClawAgentRunTools: HTTP ${res.status} — ${await safeReadText(res)}`);
+  }
+  const json = (await res.json()) as { success: boolean; data?: ClawAgentRunTools };
+  if (!json.success || !json.data) throw new Error('[ClawAgentService] fetchClawAgentRunTools: bad response shape');
+  return json.data;
 }
 
 /** The skills a user can see: global ones and their own personal ones. */
@@ -2567,7 +2606,7 @@ async function dispatchClawAgent(
   const sessionId = req.sessionId ?? randomUUID();
   const [task, notes] = await Promise.all([
     runTextValue(req.task, workspaceId, 'task'),
-    ownRunNotes(workspaceId, req.agentSlug, { channel: req.channelId }, spacesAppId),
+    ownRunNotes(workspaceId, req.agentSlug, { channel: req.channelId }, spacesAppId, automationRunConversation(sessionId)),
   ]);
   const payload = {
     sessionId,
@@ -2584,10 +2623,12 @@ async function dispatchClawAgent(
     ...(req.conversationId ? { conversationId: req.conversationId } : {}),
     ...(req.channelId ? { channelId: req.channelId } : {}),
     ...(req.context ? { context: req.context } : {}),
+    ...(req.attachments?.length ? { attachments: req.attachments } : {}),
     workspaceId,
     ...(req.executionProfile ? { executionProfile: req.executionProfile } : {}),
     ...(req.sdlcContext ? { sdlcContext: req.sdlcContext } : {}),
     ...(req.allowWriteInReadOnlyJob ? { allowWriteInReadOnlyJob: true } : {}),
+    ...(req.allowedTools ? { allowedTools: req.allowedTools } : {}),
     ...notes.body,
   };
   if (isEgressGatewayOn() && typeof task !== 'string') {
@@ -2752,7 +2793,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
           webhookUrl: { contains: '/claw/api/v1/webhook/' },
         },
         // Signing secret is app-level now (apps.signingSecret); the per-install column is deprecated.
-        select: { webhookUrl: true, app: { select: { signingSecret: true } } },
+        select: { webhookUrl: true, app: { select: { signingSecret: true, workspaceId: true } } },
       })
     : null;
 
@@ -2763,7 +2804,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
         user: { workspaceId: req.workspaceId },
         webhookUrl: { endsWith: `/webhook/${req.agentSlug}` },
       },
-      select: { webhookUrl: true, app: { select: { signingSecret: true } } },
+      select: { webhookUrl: true, app: { select: { signingSecret: true, workspaceId: true } } },
     });
   }
 
@@ -2776,8 +2817,8 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
     });
     return { dispatched: false };
   }
-  const signingSecretEnc = installedApp.app?.signingSecret;
-  if (!signingSecretEnc) {
+  const app = installedApp.app;
+  if (!app?.signingSecret) {
     logger.warn('[ClawAgentService] runClawAgent: app has no signing secret', {
       agentSlug: req.agentSlug,
       channelId: req.channelId,
@@ -2804,7 +2845,7 @@ export async function runClawAgent(req: AppMentionAgentRequest): Promise<{ dispa
     },
     timestamp: new Date().toISOString(),
   };
-  await sendWebhookNotification(installedApp.webhookUrl, event, decrypt(signingSecretEnc));
+  await sendWebhookNotification(installedApp.webhookUrl, event, app);
   return { dispatched: true };
 }
 

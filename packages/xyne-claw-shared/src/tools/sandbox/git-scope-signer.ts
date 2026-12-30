@@ -82,9 +82,9 @@ export interface PushAnswer {
   reason?: string;
 }
 
-/** What the agent is told about a custom profile: the vault signs lists for the built-in ones only. */
+/** What the agent is told about a custom profile its org's admins haven't added (getsSandbox). */
 export const CUSTOM_PROFILE_NOTE =
-  "This agent uses a custom sandbox profile, and only built-in profiles get a sandbox. An admin has to set the agent to a built-in profile; tell the user this if the task needs a sandbox.";
+  "This agent uses a custom sandbox profile that isn't on its organization's list, so it gets no sandbox. An org admin has to add the profile on the Organization page, or set the agent to another one; tell the user this if the task needs a sandbox.";
 
 function readPushAnswer(body: unknown): PushAnswer | undefined {
   if (!isRecord(body) || typeof body["mayPush"] !== "boolean") return undefined;

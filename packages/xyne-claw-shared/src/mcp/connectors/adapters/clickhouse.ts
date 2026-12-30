@@ -18,8 +18,6 @@ export const clickhouseAdapter: StdioMcpAdapter = {
     { name: "port", label: "Port", type: "text", placeholder: "8443", optional: true },
     { name: "user", label: "Username", type: "text", placeholder: "default", optional: true },
     { name: "password", label: "Password", type: "password", placeholder: "", optional: true },
-    { name: "secure", label: "Use TLS (secure)", type: "text", placeholder: "true", optional: true },
-    { name: "verify", label: "Verify TLS cert", type: "text", placeholder: "true", optional: true },
   ],
   buildCommand(credentials) {
     // Strip any scheme/trailing slash a user may have pasted into the host
@@ -32,9 +30,8 @@ export const clickhouseAdapter: StdioMcpAdapter = {
     const user = String(credentials["user"] ?? "").trim();
     const password = String(credentials["password"] ?? "");
 
-    // SECURE/VERIFY default on (matches legacy behaviour) but are now
-    // credential-driven so plaintext-HTTP servers (e.g. port 8123) can opt out
-    // by setting secure="false". Only an explicit "false" disables them.
+    // Not in the form: TLS and its certificate check are on. A connection saved with "false" is
+    // started only for a host the deployment lists in MCP_ALLOWED_HTTP_HOSTS.
     const secure =
       String(credentials["secure"] ?? "true").trim().toLowerCase() === "false" ? "false" : "true";
     const verify =

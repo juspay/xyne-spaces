@@ -22,6 +22,10 @@
  *     percent-encodes each sealed piece.
  *   - in a header: the whole value sealed. Text with a sealed value in it is made one sealed
  *     value before the step runs (prepareSealedHttpRequests): a header cannot carry the marks.
+ *     A credential the step applied goes as the encryption service builds it, never joined here:
+ *     `Bearer <ciphertext>` as parts, `Basic base64(username:<ciphertext>)` as the username and
+ *     the sealed password. A credential's secret opens only for a request to one of its hosts
+ *     (encryption/sealedCredential.ts); to any other host the request is refused.
  *   - https, a public address, GET / POST / PUT / PATCH / DELETE.
  *   - the answer's status, body and headers come back, every string and header value as
  *     ciphertext. The gateway follows redirects itself (checking each hop as the first), so this
@@ -39,6 +43,7 @@ import {
   isEgressGatewayOn,
   type GatewayDelivery,
 } from '@/services/encryption/egress';
+import { ProviderRequestError } from '@/services/encryption/provider';
 import type { SealEventTarget } from '@/services/encryption/types';
 import {
   STORED_CIPHERTEXT_PATTERN,
@@ -115,6 +120,31 @@ const URL_CIPHERTEXT = /ENC(?::|%3A)v1(?:\||%7C)/i;
 const URL_MARKED = new RegExp(`${URL_OPEN}(.*?)${URL_CLOSE}`, 'gi');
 /** A stored value inside a header's other text, as a step writes a credential: `Bearer <ciphertext>`. */
 const HEADER_CIPHERTEXT = new RegExp(STORED_CIPHERTEXT_PATTERN, 'g');
+/** `Bearer <ciphertext>`: plain text, then one whole stored value, as a step writes a bearer or endpoint & key credential. */
+const PREFIXED_CIPHERTEXT = new RegExp(`^([^\\uE000\\uE001]*?)(${STORED_CIPHERTEXT_PATTERN})$`);
+
+/** `Authorization: Basic base64(username:<ciphertext>)`, as a step writes a basic credential: its username and sealed password. */
+function sealedBasic(name: string, value: string): { username: string; password: string } | null {
+  if (name.toLowerCase() !== 'authorization' || !/^basic /i.test(value)) return null;
+  let decoded: string;
+  try {
+    decoded = atob(value.slice('basic '.length).trim());
+  } catch {
+    return null;
+  }
+  const colon = decoded.indexOf(':');
+  const password = colon === -1 ? '' : decoded.slice(colon + 1);
+  return isStorageCiphertext(password) ? { username: decoded.slice(0, colon), password } : null;
+}
+
+/** `Authorization: <plain>` + one whole stored value, as parts the encryption service opens and joins. */
+function authorizationParts(name: string, value: string): string[] | null {
+  if (name.toLowerCase() !== 'authorization') return null;
+  const match = PREFIXED_CIPHERTEXT.exec(value);
+  if (!match || holdsCiphertext(match[1])) return null;
+  return match[1] === '' ? [match[2]] : [match[1], match[2]];
+}
+
 const sealedInUrl = (url: string): boolean => {
   const upper = url.toUpperCase();
   return URL_CIPHERTEXT.test(url) || upper.includes(URL_OPEN) || upper.includes(URL_CLOSE);
@@ -220,7 +250,9 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
   ): Promise<Response> {
     const headers = new Headers(init.headers);
     const body = init.body;
-    const sealedHeaders = [...headers.entries()].filter(([, value]) => sealedIn(value));
+    const sealedHeaders = [...headers.entries()].filter(
+      ([name, value]) => sealedIn(value) || sealedBasic(name, value) !== null
+    );
     // A form-encoded body percent-encodes a sealed value; it cannot be sent through the gateway.
     if (typeof body === 'string' && URL_CIPHERTEXT.test(body) && !sealedIn(body))
       throw new SealedRequestError(FORM_BODY_REFUSAL);
@@ -239,10 +271,23 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
     if (!url.startsWith('https://'))
       throw new SealedRequestError(`A request with encrypted content goes to https addresses only`);
     const workspaceId = workspaceOf(context);
-    // A header that holds a sealed value inside other text (`Bearer <ciphertext>`, a credential the
-    // step applied) is made one sealed value; the encryption service opens a whole value only.
+    // A credential the step applied goes as the encryption service builds it (never joined here,
+    // so its hosts are checked where it is opened).
+    const credentialHeaders = new Map<
+      string,
+      string[] | { basic: { username: string; password: string } }
+    >();
+    for (const [name, value] of sealedHeaders) {
+      const basic = sealedBasic(name, value);
+      const parts = basic ? null : authorizationParts(name, value);
+      if (basic) credentialHeaders.set(name, { basic });
+      else if (parts && parts.length > 1) credentialHeaders.set(name, parts);
+    }
+    // Any other header that holds a sealed value inside other text is made one sealed value; the
+    // encryption service opens a whole value only.
     const cut = sealedHeaders.filter(
-      ([, value]) => !isStorageCiphertext(value) && !holdsEmbeddedSealed(value)
+      ([name, value]) =>
+        !credentialHeaders.has(name) && !isStorageCiphertext(value) && !holdsEmbeddedSealed(value)
     );
     const joinedCut = await joinSealedTexts(
       cut.map(([, value]) =>
@@ -252,7 +297,8 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
     );
     cut.forEach(([name], index) => headers.set(name, joinedCut[index]));
     const cutHeader = [...headers.entries()].find(
-      ([, value]) => sealedIn(value) && !isStorageCiphertext(value)
+      ([name, value]) =>
+        !credentialHeaders.has(name) && sealedIn(value) && !isStorageCiphertext(value)
     )?.[0];
     if (cutHeader)
       throw new SealedRequestError(
@@ -269,10 +315,10 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
       typeof body === 'string' && method !== 'GET'
         ? await gatewayBody(body, workspaceId)
         : { body: '""', rawBody: true };
-    const targetHeaders: Record<string, string> = {};
+    const targetHeaders: NonNullable<RequestTarget['headers']> = {};
     headers.forEach((value, name) => {
       if (!GATEWAY_HEADERS.has(name.toLowerCase()) && !name.toLowerCase().startsWith('proxy-'))
-        targetHeaders[name] = value;
+        targetHeaders[name] = credentialHeaders.get(name) ?? value;
     });
     const target: RequestTarget = {
       type: 'request',
@@ -296,6 +342,15 @@ export class SpacesApiAdapter extends DefaultApiAdapter {
         signal: init.signal ?? AbortSignal.timeout(config.internal.transitProxyEgressTimeoutMs),
       });
     } catch (error) {
+      // A credential sent to a host it does not name: the encryption service refused to open it.
+      if (
+        error instanceof ProviderRequestError &&
+        (error.body as { code?: unknown } | undefined)?.code === 'ENC_CREDENTIAL_HOST'
+      ) {
+        throw new SealedRequestError(
+          `The credential is not allowed for ${new URL(url).hostname}. Someone who can manage the credential can add this host to it.`
+        );
+      }
       // The gateway's own errors are short reasons, never request text (deliverThroughGateway logs the refusal).
       if (!(error instanceof EgressGatewayRefusal)) throw error;
       throw new SealedRequestError(

@@ -48,7 +48,7 @@ async function newProcess() {
       ...sdk,
       KataClient: class extends sdk.KataClient {
         constructor(options: KataClientOptions) {
-          super({ ...options, k8sClient });
+          super({ ...options, k8sClient, minCreateSpacingMs: 0 });
         }
       },
     };
@@ -57,6 +57,7 @@ async function newProcess() {
   return import("./tools.js");
 }
 const chat = (meta: Record<string, string> = {}): ToolExecutionContext => ({
+  signSandboxCall: () => ({}),
   config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns" },
   meta: { userId: "user-1", conversationId: `conv-${conversation}`, agentSlug: "agent-1", sandboxRepo: "app", ...meta },
   sessionId: "run-1",

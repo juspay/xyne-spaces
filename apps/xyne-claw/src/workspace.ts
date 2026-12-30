@@ -1,7 +1,7 @@
 /**
- * Per-session workspace management.
- *
- * Ephemeral workspaces: isolated directory under {dataDir}/workspaces/{sessionId}.
+ * Workspaces: a run's working folder, {dataDir}/workspaces/{key}. The key is the conversation's
+ * session key, so that its next turn finds what this one saved, or the run's own id for a run
+ * without a conversation.
  *
  * NOTE: host-side repo cloning/worktrees were removed. Repositories are now
  * cloned and operated on entirely inside the sandbox (sbx). The previous
@@ -10,23 +10,28 @@
  * process that touches a caller-supplied repo URL.
  */
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { renameSync, statSync } from "node:fs";
+import { mkdir, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PATHS } from "./config.js";
 
 import { createLogger } from "./logger.js";
 const log = createLogger("workspace");
 
-// ---------------------------------------------------------------------------
-// Ephemeral workspaces (non-repo sessions)
-// ---------------------------------------------------------------------------
+/** An idle folder is kept this long: longer than a question or an approval can wait (24 h) and than any run. */
+const IDLE_MS = 48 * 3_600_000;
+
+/** How many runs on this pod use each workspace: a conversation's next run can start while the last one ends. */
+const users = new Map<string, number>();
 
 function workspacesRoot(): string {
   return path.join(PATHS.dataDir, "workspaces");
 }
 
-export function workspacePath(sessionId: string): string {
-  return path.join(workspacesRoot(), sessionId);
+export function workspacePath(key: string): string {
+  if (!key || /[/\\\0]|^\.\.?$/.test(key)) throw new Error("not a workspace's name");
+  return path.join(workspacesRoot(), key);
 }
 
 /**
@@ -58,9 +63,13 @@ export function isAllowedCwd(raw: string): boolean {
   return false;
 }
 
-export async function createWorkspace(sessionId: string): Promise<string> {
-  const dir = workspacePath(sessionId);
+/** The workspace for `key`, held until releaseWorkspace. */
+export async function createWorkspace(key: string): Promise<string> {
+  const dir = workspacePath(key);
+  users.set(key, (users.get(key) ?? 0) + 1);
   await mkdir(dir, { recursive: true });
+  // Its age counts from this start too: if this process stops before the release, the next one's sweep keeps it.
+  await utimes(dir, new Date(), new Date()).catch(() => {});
   log.info(`[workspace] Created ${dir}`);
   return dir;
 }
@@ -105,12 +114,58 @@ export async function writeWorkspaceBinaryFiles(baseDir: string, files: Workspac
   return written;
 }
 
-export async function deleteWorkspace(sessionId: string): Promise<void> {
-  const dir = workspacePath(sessionId);
+/** Delete a folder no run holds. Moved aside first, in the same step as the caller's check, so a run that starts now makes its own. */
+async function removeFolder(dir: string): Promise<void> {
+  const gone = path.join(path.dirname(dir), `.gone-${randomUUID()}`);
   try {
-    await rm(dir, { recursive: true, force: true });
-    log.info(`[workspace] Deleted ${dir}`);
+    renameSync(dir, gone);
   } catch (err) {
-    log.warn(`[workspace] Failed to delete ${dir}:`, err);
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
   }
+  await rm(gone, { recursive: true, force: true });
+}
+
+/**
+ * Give up a run's hold on its workspace. A run without a conversation (`oneOff`) takes it along; a
+ * conversation's stays for its next turn, until sweepWorkspaces finds it idle.
+ */
+export async function releaseWorkspace(key: string, { oneOff }: { oneOff: boolean }): Promise<void> {
+  try {
+    const dir = workspacePath(key);
+    // Its age counts from now. While still held, so that no sweep comes between.
+    if (!oneOff) await utimes(dir, new Date(), new Date()).catch(() => {});
+    const left = (users.get(key) ?? 1) - 1;
+    if (left > 0) users.set(key, left);
+    else users.delete(key);
+    if (oneOff && left <= 0) await removeFolder(dir);
+  } catch (err) {
+    log.warn(`[workspace] Failed to release the workspace of ${key}:`, err);
+  }
+}
+
+/** Delete a cleared conversation's workspace, unless a run here holds it (then the sweep does, once it is idle). */
+export async function deleteIdleWorkspace(key: string): Promise<void> {
+  if (users.has(key)) return;
+  await removeFolder(workspacePath(key)).catch((err: unknown) => log.warn(`[workspace] Failed to delete the workspace of ${key}:`, err));
+}
+
+/** Delete the folders in `root` that are older than `maxAgeMs` and that `held` doesn't name. */
+async function sweep(root: string, maxAgeMs: number, held: (name: string) => boolean): Promise<void> {
+  for (const name of await readdir(root).catch(() => [] as string[])) {
+    const dir = path.join(root, name);
+    try {
+      // `.gone-`: what a process that stopped left of a delete. Checked and moved aside with no await between.
+      const old = name.startsWith(".gone-") || Date.now() - statSync(dir).mtimeMs > maxAgeMs;
+      if (old && !held(name)) await removeFolder(dir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn(`[workspace] Failed to delete ${dir}:`, err);
+    }
+  }
+}
+
+/** Delete what no run has used for IDLE_MS: workspaces, unless a run here holds one, and skills folders whose run stopped before it deleted them. */
+export async function sweepRunFolders(): Promise<void> {
+  await sweep(workspacesRoot(), IDLE_MS, (key) => users.has(key));
+  await sweep(path.join(PATHS.dataDir, "session-skills"), IDLE_MS, () => false);
 }

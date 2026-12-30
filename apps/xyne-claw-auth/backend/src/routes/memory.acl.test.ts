@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import { bankIdForAgentOrg } from "xyne-claw-shared";
@@ -55,8 +56,11 @@ vi.mock("../middleware/agent-acl.js", () => ({
   isOrgAdmin: vi.fn(async () => false),
   getRequesterId: () => undefined,
 }));
-const { isTextOf } = vi.hoisted(() => ({ isTextOf: vi.fn(async (_actor: unknown, _id: string, _target: unknown) => true) }));
-vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isTextOf }));
+const { isTextOf, ensureText } = vi.hoisted(() => ({
+  isTextOf: vi.fn(async (_actor: unknown, _id: string, _target: unknown) => true),
+  ensureText: vi.fn(async () => undefined),
+}));
+vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), isTextOf, ensureText }));
 vi.mock("../lib/users-jit.js", () => ({ resolveClawUserIdForSpacesIdentity: vi.fn(async () => undefined) }));
 // Agent visibility is acl/policies/agent.ts's (its relation filters are beyond the testkit):
 // global agents are seen by the org, shares say who edits.
@@ -74,17 +78,21 @@ vi.mock("../acl/policies/agent.js", () => {
     ownRun: (p: { kind: string; agentSlug?: string }, slug: string) => p.kind === "run" && p.agentSlug === slug,
   };
 });
-vi.mock("../repositories/index.js", () => ({
+vi.mock("../repositories/index.js", async () => ({
+  agentRunRepository: (await vi.importActual<typeof import("../repositories/agentRunRepository.js")>("../repositories/agentRunRepository.js")).agentRunRepository,
   agentRepository: {
     findBySlug: vi.fn(async (slug: string, orgId: string) => (state.tables["Agent"] ?? []).find((a) => a["slug"] === slug && a["orgId"] === orgId) ?? null),
     update: vi.fn(async () => undefined),
   },
 }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../queue/agent-backfill-queue.js", () => ({
+  AGENT_BACKFILL_QUEUE_NAME: "agent-memory-backfill-sealed",
   getAgentBackfillQueue: () => ({
     getJob: async (id: string) => {
       const job = state.jobs.get(id);
-      return job ? { ...job, getState: async () => "completed", returnvalue: { batchesCreated: 1 } } : null;
+      const { sealJob } = await import("../queue/sealed-job.js");
+      return job ? { id, data: sealJob("agent-memory-backfill-sealed", id, job.data), getState: async () => "completed", returnvalue: { batchesCreated: 1 } } : null;
     },
   }),
   enqueueAgentBackfill: vi.fn(async (data: Record<string, string>) => {
@@ -132,6 +140,7 @@ const A = user("user-a");
 const B = user("user-b");
 const D = user("user-d"); // EDITOR share on helper
 const C = user("user-c", ORG2);
+const SHARED = randomUUID();
 const runOf = (userId: string, agentSlug: string, orgId = ORG1): Principal =>
   ({ kind: "run", userId, ids: [userId], orgId, sessionId: "sess-run", agentSlug });
 
@@ -167,7 +176,7 @@ async function call(
 }
 
 const review = (over: Record<string, unknown>) => ({
-  id: "rev-1", agentSlug: "helper", orgId: ORG1, userId: null, hindsightMemoryId: "m-shared", content: "fact",
+  id: "rev-1", agentSlug: "helper", orgId: ORG1, userId: null, hindsightMemoryId: SHARED, content: "fact",
   scope: "shared", subsystem: "deploys", sessionId: null, action: "create", curatorConfidence: null, status: "pending",
   ...over,
 });
@@ -189,9 +198,10 @@ beforeEach(() => {
       { id: "f-helper", orgId: ORG1, agentSlug: "helper", userId: "user-a", name: "notes.md", content: "helper notes", loadInPrompt: true, sortOrder: 0, updatedAt: new Date(0) },
     ],
     UserMemoryCandidate: [],
+    AgentRun: [],
   };
   state.memories = [
-    { id: "m-shared", content: "deploys go through Argo", tags: ["shared", "subsystem:deploys"] },
+    { id: SHARED, content: "deploys go through Argo", tags: ["shared", "subsystem:deploys"] },
     { id: "m-mine", content: "A's own note", tags: ["user:user-a"] },
     { id: "m-theirs", content: "B's private note", tags: ["user:user-b"] },
   ];
@@ -207,7 +217,7 @@ describe("memory bank routes: who may read", () => {
     ["GET", "/banks/helper/subsystem-graph"],
     ["GET", "/banks/helper/graph"],
     ["POST", "/banks/helper/recall", { query: "deploys" }],
-    ["GET", "/banks/helper/memories/m-shared/history"],
+    ["GET", `/banks/helper/memories/${SHARED}/history`],
     ["GET", "/banks/helper/status"],
   ];
 
@@ -229,21 +239,31 @@ describe("memory bank routes: who may read", () => {
 
   it("never lists or recalls another person's user-scoped memories from a shared bank", async () => {
     const listed = await call(A, "GET", "/banks/helper/memories");
-    expect(listed.body["data"].map((m: { id: string }) => m.id)).toEqual(["m-shared", "m-mine"]);
+    expect(listed.body["data"].map((m: { id: string }) => m.id)).toEqual([SHARED, "m-mine"]);
     const recalled = await call(A, "POST", "/banks/helper/recall", { query: "anything" });
-    expect(recalled.body["data"].memories.map((m: { id: string }) => m.id)).toEqual(["m-shared", "m-mine"]);
+    expect(recalled.body["data"].memories.map((m: { id: string }) => m.id)).toEqual([SHARED, "m-mine"]);
   });
 });
 
 describe("memory bank routes: who may change", () => {
   it("404s a memory delete from a member who can't edit, and from another org; nothing changes in org 1", async () => {
-    expect((await call(B, "DELETE", "/banks/helper/memories/m-shared")).status).toBe(404);
+    expect((await call(B, "DELETE", `/banks/helper/memories/${SHARED}`)).status).toBe(404);
     expect(provider.deleteMemory).not.toHaveBeenCalled();
     // C deletes in their own org's bank; org 1's review row stays.
-    expect((await call(C, "DELETE", "/banks/helper/memories/m-shared")).status).toBe(200);
-    expect(provider.deleteMemory).toHaveBeenCalledWith(BANK2, "m-shared");
+    expect((await call(C, "DELETE", `/banks/helper/memories/${SHARED}`)).status).toBe(200);
+    expect(provider.deleteMemory).toHaveBeenCalledWith(BANK2, SHARED);
     expect(state.tables["PendingMemoryReview"]!.find((r) => r["id"] === "rev-1")!["status"]).toBe("pending");
     expect(state.tables["PendingMemoryReview"]!.find((r) => r["id"] === "rev-2")!["status"]).toBe("rejected");
+  });
+
+  it("answers 400 for a memory id that isn't a UUID, and asks the bank nothing", async () => {
+    for (const id of ["..%2Fx", "a%2Fb", "a%3Fb", "m-1", `${SHARED}0`]) {
+      expect((await call(A, "DELETE", `/banks/helper/memories/${id}`)).status, id).toBe(400);
+      expect((await call(A, "GET", `/banks/helper/memories/${id}/history`)).status, id).toBe(400);
+    }
+    expect(provider.deleteMemory).not.toHaveBeenCalled();
+    expect(provider.getMemoryHistory).not.toHaveBeenCalled();
+    expect(provider.getMemory).not.toHaveBeenCalled();
   });
 
   it("clear-all and subsystem delete: owner yes, editor and member no, another org only its own bank", async () => {
@@ -338,8 +358,71 @@ describe("internal routes for a running agent", () => {
     expect(JSON.stringify(state.tables["AgentMemoryFile"])).toBe(before);
   });
 
+  /** Run "sess-run" of user-a, theirs or not, with their approval setting. */
+  const twinCase = (mode: string | undefined, row: Record<string, unknown> | null) => {
+    state.tables["User"]![0]!["digitalTwinMemoryApprovalMode"] = mode;
+    state.tables["AgentRun"] = row ? [{ id: "run-1", sessionId: "sess-run", userId: "user-a", orgId: ORG1, agentSlug: "digital-twin", triggerSource: "spaces", metadata: null, ...row }] : [];
+  };
+  const OWN = { metadata: { startedByPerson: true } };
+  /** What the twin may write itself: with automatic approval, in a run the person's own message started. */
+  const CELLS: Array<[string, string | undefined, Record<string, unknown> | null, boolean]> = [
+    ["auto, the person's own run", "auto", OWN, true],
+    ["auto, a mention by someone else", "auto", {}, false],
+    ["auto, a scheduled run", "auto", { triggerSource: "scheduled" }, false],
+    ["auto, an automation", "auto", { triggerSource: "automation" }, false],
+    ["auto, a chat run whose row doesn't say who started it", "auto", { triggerSource: "chat" }, false],
+    ["auto, an unknown starter value", "auto", { metadata: { startedByPerson: "yes" } }, false],
+    ["auto, a run kept for someone else", "auto", { ...OWN, userId: "user-b" }, false],
+    ["auto, no run row", "auto", null, false],
+    ["manual, the person's own run", "manual", OWN, false],
+    ["manual, any other run", "manual", {}, false],
+    ["no setting, the person's own run", undefined, OWN, false],
+    ["an unknown setting, the person's own run", "AUTO", OWN, false],
+  ];
+
+  describe("a memory file the twin writes itself", () => {
+    const twin = runOf("user-a", "digital-twin");
+    const REF = "⟦text:t_0123456789abcdef01234567⟧";
+    const post = (over: Record<string, unknown>) => call(twin, "POST", "/agent-file", { userId: "user-a", agentSlug: "digital-twin", name: "soul.md", ...over }, "internal");
+    const refused = { status: 403, body: { success: false, error: "This run doesn't change the person's memory files", code: "memory-file-not-allowed" } };
+
+    it.each(CELLS)("%s", async (_what, mode, row, direct) => {
+      twinCase(mode, row);
+      ensureText.mockClear();
+      isTextOf.mockClear();
+      const before = JSON.stringify(state.tables["AgentMemoryFile"]);
+      const prepared = await post({ prepare: true });
+      if (direct) {
+        expect(prepared.body["data"]).toEqual({ prepared: true });
+        expect(ensureText).toHaveBeenCalledTimes(1);
+        expect((await post({ ref: REF, chars: 3 })).status).toBe(200);
+        expect(state.tables["AgentMemoryFile"]![0]).toMatchObject({ name: "soul.md", content: REF, updatedBy: "agent" });
+        return;
+      }
+      expect(prepared).toMatchObject(refused);
+      expect(await post({ ref: REF, chars: 3 })).toMatchObject(refused);
+      expect(ensureText).not.toHaveBeenCalled();
+      expect(isTextOf).not.toHaveBeenCalled();
+      expect(JSON.stringify(state.tables["AgentMemoryFile"])).toBe(before);
+    });
+
+    it("takes the setting and the starter from what is stored, not from the request", async () => {
+      const claims = { memoryApprovalMode: "auto", digitalTwinMemoryApprovalMode: "auto", mode: "auto", startedByPerson: true, metadata: { startedByPerson: true }, triggerSource: "chat", eventType: "APP_MENTIONED" };
+      twinCase("manual", OWN);
+      expect(await post({ prepare: true, ...claims })).toMatchObject(refused);
+      twinCase("auto", {});
+      expect(await post({ ref: REF, chars: 3, ...claims })).toMatchObject(refused);
+    });
+
+    it("can still be read where it can't be written", async () => {
+      twinCase("manual", {});
+      expect((await call(twin, "GET", "/agent-file?userId=user-a&agentSlug=digital-twin&name=soul.md", {}, "internal")).body["data"]).toMatchObject({ file: { name: "soul.md" } });
+    });
+  });
+
   it("keeps a file's marker only when the data plane says it is that file's text", async () => {
     const run = runOf("user-a", "helper");
+    twinCase("auto", { ...OWN, agentSlug: "helper" });
     const before = JSON.stringify(state.tables["AgentMemoryFile"]);
     const save = () => call(run, "POST", "/agent-file", { userId: "user-a", agentSlug: "helper", name: "notes.md", ref: "⟦text:t_0123456789abcdef01234567⟧", chars: 3 }, "internal");
     isTextOf.mockResolvedValueOnce(false);
@@ -347,6 +430,46 @@ describe("internal routes for a running agent", () => {
     expect(JSON.stringify(state.tables["AgentMemoryFile"])).toBe(before);
     expect(isTextOf).toHaveBeenCalledWith({ orgId: ORG1, userId: "user-a" }, "t_0123456789abcdef01234567", expect.objectContaining({ kind: "memory-file", slot: "agent_memory_files/helper/user-a/notes.md" }));
     expect((await save()).status).toBe(200);
+  });
+
+  describe("a memory the twin writes itself", () => {
+    const twin = runOf("user-a", "digital-twin");
+    const memory = { agentSlug: "digital-twin", userId: "user-a", text: "The user likes tea.", subsystem: "preferences" };
+    const write = (over: Record<string, unknown> = {}, p: Principal = twin) => call(p, "POST", "/twin-memory", { ...memory, ...over }, "internal");
+
+    it.each(CELLS)("%s", async (_what, mode, row, direct) => {
+      twinCase(mode, row);
+      expect((await write()).body["data"]).toEqual({ waits: !direct });
+      expect(state.tables["UserMemoryCandidate"]).toEqual(direct ? [] : [
+        expect.objectContaining({ userId: "user-a", text: "The user likes tea.", subsystem: "preferences", status: "pending", source: "run:sess-run", sourceRefs: [] }),
+      ]);
+      expect(provider.retain).not.toHaveBeenCalled();
+    });
+
+    it("waits once however often it is written", async () => {
+      twinCase("auto", {});
+      await write();
+      await write();
+      expect(state.tables["UserMemoryCandidate"]).toHaveLength(1);
+    });
+
+    it("takes the setting, the run and its starter from what is stored, not from the request", async () => {
+      const claims = { memoryApprovalMode: "auto", digitalTwinMemoryApprovalMode: "auto", startedByPerson: true, waits: false, triggerSource: "chat", eventType: "APP_MENTIONED", sessionId: "sess-chat", metadata: { startedByPerson: true } };
+      twinCase("auto", {});
+      state.tables["AgentRun"]!.push({ id: "run-2", sessionId: "sess-chat", userId: "user-a", orgId: ORG1, agentSlug: "digital-twin", triggerSource: "chat", ...OWN });
+      expect((await write(claims)).body["data"]).toEqual({ waits: true });
+      twinCase("manual", OWN);
+      expect((await write(claims)).body["data"]).toEqual({ waits: true });
+    });
+
+    it("is refused for another person, another agent's run and an unknown subsystem", async () => {
+      twinCase("auto", OWN);
+      expect((await write({ userId: "user-b" })).status).toBe(404);
+      expect((await write({}, runOf("user-a", "helper"))).status).toBe(404);
+      expect((await write({ agentSlug: "helper" }, runOf("user-a", "helper"))).status).toBe(400);
+      expect((await write({ subsystem: "other" })).status).toBe(400);
+      expect(state.tables["UserMemoryCandidate"]).toEqual([]);
+    });
   });
 
   it("records recall hits as the run's own user, agent, session and org", async () => {

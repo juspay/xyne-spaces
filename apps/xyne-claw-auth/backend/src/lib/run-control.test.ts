@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   startRun: vi.fn(),
   prepareRun: vi.fn(),
-  persistRunStart: vi.fn(async () => undefined),
+  persistRunStart: vi.fn(async () => true),
+  failRunStart: vi.fn(async () => undefined),
+  persistUserMessage: vi.fn(async () => undefined),
   fetchClawRunWithRetry: vi.fn(),
   internalFetch: vi.fn(),
   cancelDataPlaneRun: vi.fn(async (_sessionId: string, _owners?: readonly string[]) => true),
@@ -21,18 +23,22 @@ vi.mock("../acl/identity.js", () => ({
   userPrincipal: async (userId: string) => ({ kind: "user", userId, ids: [userId], orgId: "org-1" }),
 }));
 vi.mock("../acl/policies/conversation.js", () => ({ claimAtCreation: m.claim, ownerOf: (p: { userId: string; ids: string[]; orgId: string; agentSlug?: string }) => ({ userId: p.userId, ids: p.ids, orgId: p.orgId, agentSlug: p.agentSlug }) }));
-vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart }));
-vi.mock("./claw-fetch.js", async (original) => ({ ...(await original<object>()), fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
+vi.mock("./start-run.js", () => ({ startRun: m.startRun, prepareRun: m.prepareRun, persistRunStart: m.persistRunStart, failRunStart: m.failRunStart, persistUserMessage: m.persistUserMessage }));
+vi.mock("./claw-fetch.js", () => ({ fetchClawRunWithRetry: m.fetchClawRunWithRetry }));
 vi.mock("./safe-fetch.js", () => ({ internalFetch: m.internalFetch }));
 vi.mock("./service-assertion.js", () => ({ serviceAuthHeaders: () => ({ "x-service-assertion": "a" }) }));
 vi.mock("./data-plane.js", () => ({ cancelDataPlaneRun: m.cancelDataPlaneRun }));
+vi.mock("./encryption-scope-token.js", () => ({
+  signedRequestScopeToken: (a: { id: string; orgId: string }, userId: string, conv: string) => `scope ${a.orgId}/${userId}/${a.id}/${conv}`,
+  encryptionTransferToken: (org: string, o: { userId: string; agentId: string }, from: string, to: string) => `transfer ${org}/${o.userId}/${o.agentId} ${from} ${to}`,
+}));
 vi.mock("./run-bridge.js", () => ({
   armHeadlessFinalizeCheck: m.armHeadlessFinalizeCheck,
   isScheduledOrAutomationEvent: (t?: string) => t === "scheduled",
   postBrokenSseTerminalCallback: m.postBrokenSseTerminalCallback,
 }));
 
-const { runFor, openRunStream, cancelRun, cloneSession } = await import("./run-control.js");
+const { runFor, openRunStream, cancelRun, clearSession, cloneSession } = await import("./run-control.js");
 
 const sse = (...frames: string[]) =>
   new ReadableStream<Uint8Array>({
@@ -58,6 +64,13 @@ describe("run-control", () => {
       wantsSse: false,
       authenticatedUserId: "u1",
     });
+  });
+
+  it("runFor says whose message started the run only when its caller does", async () => {
+    m.startRun.mockResolvedValue({ ok: true, sessionId: "s1" });
+    await runFor({ task: "hi" }, { userId: "u1", background: true, startedByPerson: true });
+    await runFor({ task: "hi", startedByPerson: true, eventType: "APP_MENTIONED" }, { userId: "u1", background: true });
+    expect(m.startRun.mock.calls.map(([input]) => input.startedByPerson)).toEqual([true, undefined]);
   });
 
   it("runFor runs as the named person, and refuses to switch persons inside a request", async () => {
@@ -144,6 +157,9 @@ describe("run-control", () => {
     if (!opened.ok) throw new Error("expected ok");
     expect(await drain(opened.stream)).toContain("event: done");
     expect(m.persistRunStart).toHaveBeenCalledOnce();
+    expect(m.persistRunStart.mock.invocationCallOrder[0]!).toBeLessThan(m.fetchClawRunWithRetry.mock.invocationCallOrder[0]!);
+    expect(m.persistUserMessage).toHaveBeenCalledOnce();
+    expect(m.failRunStart).not.toHaveBeenCalled();
     expect(m.armHeadlessFinalizeCheck).not.toHaveBeenCalled();
     expect(m.postBrokenSseTerminalCallback).not.toHaveBeenCalled();
   });
@@ -166,11 +182,12 @@ describe("run-control", () => {
     expect(m.postBrokenSseTerminalCallback).toHaveBeenCalledOnce();
   });
 
-  it("openRunStream reports the runtime's refusal without recording the run", async () => {
+  it("openRunStream closes the run's row when the runtime refuses or can't be reached", async () => {
     m.prepareRun.mockResolvedValue(prepared());
     m.fetchClawRunWithRetry.mockResolvedValue(new Response("busy", { status: 503 }));
     await expect(openRunStream({ task: "hi" })).resolves.toEqual({ ok: false, status: 503, error: "busy" });
-    expect(m.persistRunStart).not.toHaveBeenCalled();
+    expect(m.failRunStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: "s1" }), "busy");
+    expect(m.persistUserMessage).not.toHaveBeenCalled();
     expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
   });
 
@@ -178,21 +195,32 @@ describe("run-control", () => {
     m.prepareRun.mockResolvedValue(prepared());
     m.fetchClawRunWithRetry.mockRejectedValue(Object.assign(new Error("refused"), { code: "ECONNREFUSED" }));
     await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 502 });
+    expect(m.failRunStart).toHaveBeenCalledOnce();
     expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
   });
 
-  it("openRunStream ends a run whose caller cancelled while it was prepared, without sending it", async () => {
+  it("openRunStream ends a run whose caller cancelled while it was prepared, without a row or sending it", async () => {
     m.prepareRun.mockResolvedValue(prepared());
     await expect(openRunStream({ task: "hi" }, { signal: AbortSignal.abort() })).resolves.toMatchObject({ ok: false, status: 502 });
+    expect(m.persistRunStart).not.toHaveBeenCalled();
     expect(m.fetchClawRunWithRetry).not.toHaveBeenCalled();
     expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
   });
 
-  it("openRunStream leaves a run alone when the connection was lost after it was sent", async () => {
+  it("openRunStream starts nothing when the run's row can't be written", async () => {
+    m.prepareRun.mockResolvedValue(prepared());
+    m.persistRunStart.mockResolvedValueOnce(false);
+    await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 503 });
+    expect(m.fetchClawRunWithRetry).not.toHaveBeenCalled();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
+  });
+
+  it("openRunStream ends the run when the connection was lost after it was sent", async () => {
     m.prepareRun.mockResolvedValue(prepared());
     m.fetchClawRunWithRetry.mockRejectedValue(new Error("socket hang up"));
     await expect(openRunStream({ task: "hi" })).resolves.toMatchObject({ ok: false, status: 502 });
-    expect(m.cancelDataPlaneRun).not.toHaveBeenCalled();
+    expect(m.failRunStart).toHaveBeenCalledOnce();
+    expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");
   });
 
   it("cancelRun stops the data-plane run only for its owner", async () => {
@@ -208,20 +236,65 @@ describe("run-control", () => {
     expect(m.cancelDataPlaneRun).toHaveBeenLastCalledWith("s2", ["u9", "u9-alias"]);
   });
 
+  it("cancelRun succeeds when the runtime can't be reached and the data plane ended the run", async () => {
+    m.internalFetch.mockRejectedValue(new Error("refused"));
+    m.findFirst.mockResolvedValue({ sessionId: "s1" });
+    m.cancelDataPlaneRun.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(cancelRun("s1", "u1")).resolves.toEqual({ status: 200, body: { success: true, sessionId: "s1" } });
+    await expect(cancelRun("s1", "u1")).resolves.toMatchObject({ status: 502 });
+  });
+
   it("cancelRun without a user is refused before reaching the runtime", async () => {
     await expect(cancelRun("s1", " ")).resolves.toMatchObject({ status: 400 });
     expect(m.internalFetch).not.toHaveBeenCalled();
   });
 
-  it("cloneSession forks a sealed history only with the user's device asking, and hands the signature to the runtime", async () => {
-    const fork = { sourceConversationId: "a", targetConversationId: "b", branchMode: "full" as const, encryptionTransferToken: "t" };
-    expect(await cloneSession(fork)).toMatchObject({ success: false });
-    expect(m.internalFetch).not.toHaveBeenCalled();
+  const copy = { agent: { id: "a1", orgId: "o1", slug: "helper" }, userId: "u1", conversationId: "chat-1", deviceSignature: "d.p.s" };
+  const sent = () => JSON.parse(String(m.internalFetch.mock.calls.at(-1)![1].body));
 
-    m.internalFetch.mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
-    expect(await cloneSession({ ...fork, forkSignature: "d.p.s" })).toEqual({ success: true });
-    expect(JSON.parse(String(m.internalFetch.mock.calls[0]![1].body))).toEqual({
-      sourceConversationId: "a", targetConversationId: "b", branchMode: "full", encryptionTransferToken: "t", forkSignature: "d.p.s",
+  it("cloneSession asks for a chat's new branch with the turn's signature, also from a branch", async () => {
+    m.internalFetch.mockImplementation(async () => new Response(JSON.stringify({ success: true }), { status: 200 }));
+    expect(await cloneSession({ ...copy, source: "chat-1", target: "chat-1__branch__m2" })).toEqual({ success: true });
+    expect(sent()).toEqual({
+      sourceConversationId: "chat-1_helper", targetConversationId: "chat-1__branch__m2_helper", branchMode: "beforeLastUser",
+      signed: { scopeToken: "scope o1/u1/a1/chat-1", deviceSignature: "d.p.s" },
     });
+    await cloneSession({ ...copy, source: "chat-1__branch__m2", target: "chat-1__branch__m3" });
+    expect(sent()).toMatchObject({ sourceConversationId: "chat-1__branch__m2_helper", targetConversationId: "chat-1__branch__m3_helper" });
+  });
+
+  it("cloneSession asks for a fork with the transfer to its target and the rows' references", async () => {
+    m.internalFetch.mockResolvedValue(new Response(JSON.stringify({ success: true, targetExisted: true }), { status: 200 }));
+    expect(await cloneSession({ ...copy, source: "chat-1", target: "chat-2", fork: { refs: ["r_1"] } })).toEqual({ success: true, targetExisted: true });
+    expect(sent()).toEqual({
+      sourceConversationId: "chat-1_helper", targetConversationId: "chat-2_helper", branchMode: "full",
+      signed: { scopeToken: "scope o1/u1/a1/chat-1", deviceSignature: "d.p.s" },
+      encryptionTransferToken: "transfer o1/u1/a1 chat-1 chat-2", refs: ["r_1"],
+    });
+  });
+
+  it("waits for the bucket when a session is cleared or copied", async () => {
+    m.internalFetch.mockImplementation(async () => new Response(JSON.stringify({ success: true }), { status: 200 }));
+    await clearSession({ conversationId: "chat-1" });
+    await cloneSession({ ...copy, source: "chat-1", target: "chat-2", fork: {} });
+    expect(m.internalFetch.mock.calls.map(([url, , opts]) => [url, opts])).toEqual([
+      ["http://claw.local/clear-session", { timeoutMs: 120_000 }],
+      ["http://claw.local/clone-session", { timeoutMs: 120_000 }],
+    ]);
+  });
+
+  it("cloneSession names a copy the person's device didn't approve as a run is named, and no other failure", async () => {
+    const branch = { ...copy, source: "chat-1", target: "chat-1__branch__m2" };
+    expect(await cloneSession({ ...branch, deviceSignature: undefined })).toEqual({ success: false, error: "approval-required" });
+    expect(m.internalFetch).not.toHaveBeenCalled();
+    for (const [status, error, shown] of [
+      [403, "device-signature-required", "approval-required"],
+      [403, "signature-expired", "approval-required"],
+      [403, "agent-unknown", "agent-unknown"],
+      [502, "signature not checked", "signature not checked"],
+    ] as const) {
+      m.internalFetch.mockResolvedValueOnce(new Response(JSON.stringify({ success: false, error }), { status }));
+      expect(await cloneSession(branch)).toEqual({ success: false, error: shown });
+    }
   });
 });

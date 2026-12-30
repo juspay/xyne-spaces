@@ -14,10 +14,21 @@ import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { PPTX_DESIGNER_SYSTEM_PROMPT } from "./prompt.js";
 
 import { createLogger } from "../../logger.js";
-import { serviceFetch } from "../../mcp/outbound.js";
+import { publicFetch, serviceFetch } from "../../mcp/outbound.js";
+import { readCapped } from "../../mcp/safe-fetch.js";
 const log = createLogger("tools");
 
 // ─── HTTP helper ─────────────────────────────────────────────────────────────
+
+const ANSWER_TIMEOUT_MS = 10 * 60_000;
+const MAX_ANSWER_BYTES = 25 * 1024 * 1024;
+const MAX_SLIDES = 60;
+const MAX_OBJECTS_PER_SLIDE = 500;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGES_BYTES = 40 * 1024 * 1024;
+const MAX_LINKED_IMAGES = 100;
+/** For all the linked images of a deck together. */
+const IMAGES_TIMEOUT_MS = 60_000;
 
 /** POST JSON to the configured model gateway. */
 async function postJson(
@@ -25,8 +36,15 @@ async function postJson(
   body: string,
   headers: Record<string, string>,
 ): Promise<{ status: number; text: string }> {
-  const res = await serviceFetch(url, url, { method: "POST", headers, body });
-  return { status: res.status, text: await res.text() };
+  try {
+    const res = await serviceFetch(url, url, { method: "POST", headers, body, signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) });
+    return { status: res.status, text: (await readCapped(res, MAX_ANSWER_BYTES, url)).toString("utf8") };
+  } catch (err) {
+    const { name, code } = err as { name?: string; code?: string };
+    if (name === "TimeoutError") throw new Error(`the model took longer than ${ANSWER_TIMEOUT_MS / 60_000} minutes. Ask for fewer slides.`);
+    if (code === "response-too-large") throw new Error(`the model's answer is over ${MAX_ANSWER_BYTES / 1024 / 1024} MB. Ask for fewer slides or images.`);
+    throw err;
+  }
 }
 
 // ─── Sanitizers ──────────────────────────────────────────────────────────────
@@ -128,10 +146,84 @@ function sanitizeOptions(options: unknown, elementType: string): Record<string, 
   return opts;
 }
 
-function sanitizeBackground(bg: unknown): unknown {
+const IMAGE_DATA = /^(?:data:)?image\/(?:png|jpe?g|gif|webp|svg\+xml);base64,/i;
+
+/** Where an image object says its picture is: embedded data or an address. */
+const imageSources = (obj: Record<string, unknown>, options: Record<string, unknown>): unknown[] => [
+  options["data"], options["path"], obj["data"], obj["src"], obj["url"],
+];
+
+/** The images behind a deck's links, by link, as embedded data. */
+type LinkedImages = ReadonlyMap<string, string>;
+
+/** Image options with their data in them; undefined when no source is embedded or was fetched. */
+function embeddedImage(options: Record<string, unknown>, sources: unknown[], linked: LinkedImages): Record<string, unknown> | undefined {
+  const { path: _path, data: _data, ...rest } = options;
+  const texts = sources.filter((v): v is string => typeof v === "string");
+  const data = texts.find((v) => IMAGE_DATA.test(v)) ?? texts.map((v) => linked.get(v)).find((v) => v !== undefined);
+  return data === undefined ? undefined : { ...rest, data };
+}
+
+/** The image type the bytes start with; SVG is text, so that one is taken from the reply's header. */
+function imageType(bytes: Buffer, header: string | null): string | undefined {
+  const start = bytes.toString("latin1", 0, 12);
+  if (start.startsWith("\x89PNG")) return "png";
+  if (start.startsWith("\xff\xd8\xff")) return "jpeg";
+  if (start.startsWith("GIF8")) return "gif";
+  if (start.startsWith("RIFF") && start.endsWith("WEBP")) return "webp";
+  return header?.toLowerCase().startsWith("image/svg+xml") ? "svg+xml" : undefined;
+}
+
+const objectsOf = (slide: Record<string, unknown>): unknown[] =>
+  (slide["objects"] ?? slide["elements"] ?? slide["content"] ?? []) as unknown[];
+
+/** Fetch the public https images a deck links to. One that can't be had is left out of the answer. */
+async function fetchLinkedImages(slides: unknown[]): Promise<LinkedImages> {
+  const record = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+  const links = new Set<string>();
+  for (const slide of slides.map(record)) {
+    const objects = objectsOf(slide);
+    const images = (Array.isArray(objects) ? objects : []).map(record).filter((obj) => String(obj["type"]).toLowerCase() === "image");
+    const places = [imageSources({}, record(slide["background"])), ...images.map((obj) => imageSources(obj, record(obj["options"])))];
+    for (const sources of places) {
+      if (sources.some((v) => typeof v === "string" && IMAGE_DATA.test(v))) continue;
+      const link = sources.find((v) => typeof v === "string" && /^https:\/\//i.test(v));
+      if (link) links.add(link as string);
+    }
+  }
+  const found = new Map<string, string>();
+  const signal = AbortSignal.timeout(IMAGES_TIMEOUT_MS);
+  const waiting = [...links].slice(0, MAX_LINKED_IMAGES);
+  let left = MAX_IMAGES_BYTES;
+  const fetchNext = async (): Promise<void> => {
+    for (let link = waiting.shift(); link !== undefined; link = waiting.shift()) {
+      try {
+        const res = await publicFetch(link, { signal }, { publicOnly: true });
+        if (!res.ok) {
+          await res.body?.cancel();
+          throw new Error(`status ${res.status}`);
+        }
+        const bytes = await readCapped(res, Math.min(MAX_IMAGE_BYTES, left), link);
+        const type = imageType(bytes, res.headers.get("content-type"));
+        if (!type) throw new Error("not an image");
+        if (bytes.length > left) throw new Error("the deck's images are too large together");
+        left -= bytes.length;
+        found.set(link, `data:image/${type};base64,${bytes.toString("base64")}`);
+      } catch (err) {
+        const { name, code, message } = err as { name?: string; code?: string; message?: string };
+        log.warn(`[ppt] linked image left out: ${code ?? (name === "Error" ? message : name)}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, fetchNext));
+  return found;
+}
+
+function sanitizeBackground(bg: unknown, linked: LinkedImages): unknown {
   if (!bg) return bg;
   if (typeof bg === "string") return { color: bg.replace(/^#/, "") };
-  const out = { ...(bg as Record<string, unknown>) };
+  const { path: _path, data: _data, ...plain } = bg as Record<string, unknown>;
+  const out = embeddedImage(plain, imageSources({}, bg as Record<string, unknown>), linked) ?? plain;
   if (typeof out["color"] === "string") out["color"] = (out["color"] as string).replace(/^#/, "");
   return out;
 }
@@ -369,7 +461,8 @@ async function renderPptBuffer(pptConfig: {
   title?: string;
   layout?: string;
   slides: unknown[];
-}): Promise<{ buffer: Buffer; title: string; slideCount: number; skipped: number }> {
+}): Promise<{ buffer: Buffer; title: string; slideCount: number; skipped: number; imagesLeftOut: number }> {
+  if (pptConfig.slides.length > MAX_SLIDES) throw new Error(`the deck has ${pptConfig.slides.length} slides; at most ${MAX_SLIDES} can be rendered.`);
   // pptxgenjs v4 ships a dual CJS/ESM build. Under Node 22.12+ the ESM build
   // (pptxgen.es.js) can trip "Cannot require() ES Module … in a cycle" when
   // another dep loads it synchronously. Bypass by loading through createRequire,
@@ -379,7 +472,6 @@ async function renderPptBuffer(pptConfig: {
   // map doesn't expose subpaths.
   const { createRequire } = await import("node:module");
   const requireCjs = createRequire(import.meta.url);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-var-requires
   const PptxGenJS = requireCjs("pptxgenjs") as any;
   const pptx = new PptxGenJS();
   const title = pptConfig.title ?? "Presentation";
@@ -393,6 +485,8 @@ async function renderPptBuffer(pptConfig: {
 
   const slides = pptConfig.slides;
   let skipped = 0;
+  let imagesLeftOut = 0;
+  const linked = await fetchLinkedImages(slides);
 
   for (let si = 0; si < slides.length; si++) {
     const slideConfig = slides[si] as Record<string, unknown> | undefined;
@@ -402,9 +496,9 @@ async function renderPptBuffer(pptConfig: {
     try {
       slide = pptx.addSlide();
       if (slideConfig["background"]) {
-        (slide as unknown as { background: unknown }).background = sanitizeBackground(
-          slideConfig["background"],
-        );
+        const bg = slideConfig["background"] as Record<string, unknown>;
+        if (typeof bg === "object" && (bg["path"] || bg["data"]) && !embeddedImage({}, imageSources({}, bg), linked)) imagesLeftOut++;
+        (slide as unknown as { background: unknown }).background = sanitizeBackground(bg, linked);
       }
     } catch (slideErr) {
       log.warn(`[ppt] slide ${si + 1} init failed, skipping: ${slideErr}`);
@@ -412,10 +506,10 @@ async function renderPptBuffer(pptConfig: {
       continue;
     }
 
-    const items = (slideConfig["objects"] ??
-      slideConfig["elements"] ??
-      slideConfig["content"] ??
-      []) as unknown[];
+    const items = objectsOf(slideConfig);
+    if (items.length > MAX_OBJECTS_PER_SLIDE) {
+      throw new Error(`slide ${si + 1} has ${items.length} objects; at most ${MAX_OBJECTS_PER_SLIDE} can be rendered.`);
+    }
 
     for (let oi = 0; oi < items.length; oi++) {
       const obj = items[oi] as Record<string, unknown> | undefined;
@@ -434,7 +528,6 @@ async function renderPptBuffer(pptConfig: {
                   options: sanitizeOptions(r["options"] ?? {}, "text"),
                 }))
               : String(rawText ?? obj["value"] ?? "");
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addText(content, opts);
             break;
           }
@@ -447,16 +540,13 @@ async function renderPptBuffer(pptConfig: {
                 (type === "rect" || type === "rectangle" ? "RECTANGLE" : "RECTANGLE"),
             ).toUpperCase();
             const shapeVal = pptxShapes[rawKey] ?? pptxShapes["RECTANGLE"];
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addShape(shapeVal, opts);
             break;
           }
           case "image": {
-            const imgOpts: Record<string, unknown> = { ...opts };
-            if (!imgOpts["path"] && !imgOpts["data"] && obj["src"]) imgOpts["path"] = obj["src"];
-            if (!imgOpts["path"] && !imgOpts["data"] && obj["url"]) imgOpts["path"] = obj["url"];
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (slide as any).addImage(imgOpts);
+            const imgOpts = embeddedImage(opts, imageSources(obj, opts), linked);
+            if (imgOpts) (slide as any).addImage(imgOpts);
+            else imagesLeftOut++;
             break;
           }
           case "chart": {
@@ -474,7 +564,6 @@ async function renderPptBuffer(pptConfig: {
                 values: series["values"] ?? series["data"] ?? [],
               };
             });
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addChart(chartVal, chartData, opts);
             break;
           }
@@ -499,12 +588,10 @@ async function renderPptBuffer(pptConfig: {
                   )
                 : [],
             );
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addTable(normRows, opts);
             break;
           }
           case "notes":
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (slide as any).addNotes(String(obj["text"] ?? obj["notes"] ?? ""));
             break;
           default:
@@ -524,13 +611,14 @@ async function renderPptBuffer(pptConfig: {
   if (skipped > 0) log.warn(`[ppt] ${skipped} objects skipped due to errors`);
 
   const buffer = Buffer.from((await pptx.write({ outputType: "nodebuffer" })) as ArrayBuffer);
-  return { buffer, title, slideCount: slides.length, skipped };
+  return { buffer, title, slideCount: slides.length, skipped, imagesLeftOut };
 }
 
 function formatAttachmentResponse(
   buffer: Buffer,
   title: string,
   pptConfig: { title?: string; layout?: string; slides: unknown[] },
+  imagesLeftOut: number,
 ): string {
   const safeTitle = title.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "presentation";
   const fileName = `${safeTitle}.pptx`;
@@ -542,6 +630,7 @@ function formatAttachmentResponse(
     `[ATTACHMENT:${fileName}:${PPTX_MIME}]\n` +
     `${buffer.toString("base64")}\n\n` +
     `Rendered ${fileName} (${pptConfig.slides.length} slides). ` +
+    (imagesLeftOut > 0 ? `${imagesLeftOut} image(s) left out: an image must be embedded data or a public https link that opens without signing in (up to ${MAX_IMAGE_BYTES / 1024 / 1024} MB each, ${MAX_IMAGES_BYTES / 1024 / 1024} MB and ${MAX_LINKED_IMAGES} links in all). Files, http links and internal addresses can't be used. ` : "") +
     `Slide JSON is below — pass it to edit-ppt if the user requests changes.\n\n` +
     `${JSON_START}\n${slidesJson}\n${JSON_END}`
   );
@@ -556,7 +645,8 @@ export const createPptTool: ToolDefinition = {
     "Generate a PowerPoint (.pptx) presentation from a brief. The tool calls an LLM to design slide JSON, " +
     "renders it with pptxgenjs, and returns both the file attachment and the underlying slide JSON. " +
     "Pass the JSON back to edit-ppt if the user wants changes. " +
-    "Provide a rich brief (topic, purpose, audience, tone, key points) and the number of slides (3–20).",
+    "Provide a rich brief (topic, purpose, audience, tone, key points) and the number of slides (3–20). " +
+    "Images can be public https links, named in the brief.",
   source: "custom:create-ppt",
   configSchema: CREATE_PPT_CONFIG_SCHEMA,
   inputSchema: {
@@ -602,11 +692,11 @@ export const createPptTool: ToolDefinition = {
       if (!pptConfig.title) pptConfig.title = query.slice(0, 60);
       if (!pptConfig.layout) pptConfig.layout = "LAYOUT_16x9";
 
-      const { buffer, title } = await renderPptBuffer(pptConfig);
+      const { buffer, title, imagesLeftOut } = await renderPptBuffer(pptConfig);
       log.info(
         `[create-ppt] rendered (${(buffer.length / 1024).toFixed(0)}KB), slides=${pptConfig.slides.length}`,
       );
-      return formatAttachmentResponse(buffer, title, pptConfig);
+      return formatAttachmentResponse(buffer, title, pptConfig, imagesLeftOut);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
       log.error(`[create-ppt] error: ${msg}`);
@@ -699,11 +789,11 @@ export const editPptTool: ToolDefinition = {
       if (!pptConfig.title) pptConfig.title = prevObj.title ?? "Presentation";
       if (!pptConfig.layout) pptConfig.layout = prevObj.layout ?? "LAYOUT_16x9";
 
-      const { buffer, title } = await renderPptBuffer(pptConfig);
+      const { buffer, title, imagesLeftOut } = await renderPptBuffer(pptConfig);
       log.info(
         `[edit-ppt] rendered (${(buffer.length / 1024).toFixed(0)}KB), slides=${pptConfig.slides.length}`,
       );
-      return formatAttachmentResponse(buffer, title, pptConfig);
+      return formatAttachmentResponse(buffer, title, pptConfig, imagesLeftOut);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
       log.error(`[edit-ppt] error: ${msg}`);

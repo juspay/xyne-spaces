@@ -1,19 +1,5 @@
-import ExcelJS from "exceljs";
-
-const XLSX_CONTENT_TYPES = new Set([
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-excel.sheet.macroenabled.12",
-]);
-
-export function isXlsxFile(contentType: string, fileName: string): boolean {
-  const normalizedContentType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-  const normalizedFileName = fileName.toLowerCase();
-  return (
-    XLSX_CONTENT_TYPES.has(normalizedContentType) ||
-    normalizedFileName.endsWith(".xlsx") ||
-    normalizedFileName.endsWith(".xlsm")
-  );
-}
+import type ExcelJS from "exceljs";
+import { openWorkbook } from "../../../attachments/workbook.js";
 
 function stringifyCellValue(value: ExcelJS.CellValue): string {
   if (value === null || value === undefined) return "";
@@ -36,30 +22,42 @@ function stringifyCellValue(value: ExcelJS.CellValue): string {
   return String(value);
 }
 
+const MAX_CHARS = 100_000;
+
+function* rowsOf(sheet: ExcelJS.Worksheet): Iterable<ExcelJS.Row> {
+  for (let n = 1; n <= sheet.rowCount; n++) {
+    const row = sheet.findRow(n);
+    if (row) yield row;
+  }
+}
+
 export async function extractXlsxText(buffer: Buffer, fileName: string): Promise<string> {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  const opened = await openWorkbook(buffer);
+  const sheets = "streamed" in opened ? opened.streamed : opened.sheets.map((s) => ({ name: s.name, rows: rowsOf(s) }));
 
   const lines: string[] = [`## ${fileName}`, "", "_Extracted from Excel workbook._"];
-  workbook.worksheets.forEach((worksheet) => {
-    lines.push("", `### Sheet: ${worksheet.name}`);
+  let chars = 0;
+  for await (const { name, rows } of sheets) {
+    lines.push("", `### Sheet: ${name}`);
     let nonEmptyRows = 0;
-    worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+    for await (const row of rows) {
       const cells: string[] = [];
-      row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+      row.eachCell({ includeEmpty: false }, (cell) => {
         const value = stringifyCellValue(cell.value).trim();
-        if (!value) return;
-        const address = `${worksheet.getColumn(colNumber).letter}${rowNumber}`;
-        cells.push(`${address}: ${value.replace(/\r?\n/g, " ")}`);
+        if (value) cells.push(`${cell.address}: ${value.replace(/\r?\n/g, " ")}`);
       });
-      if (cells.length > 0) {
-        nonEmptyRows++;
-        lines.push(`Row ${rowNumber}: ${cells.join(" | ")}`);
-      }
-    });
+      if (cells.length === 0) continue;
+      nonEmptyRows++;
+      const line = `Row ${row.number}: ${cells.join(" | ")}`;
+      lines.push(line);
+      chars += line.length;
+      // The rest wouldn't be shown.
+      if (chars > MAX_CHARS) break;
+    }
     if (nonEmptyRows === 0) lines.push("_Empty sheet._");
-  });
+    if (chars > MAX_CHARS) break;
+  }
 
   const text = lines.join("\n");
-  return text.length > 100_000 ? `${text.slice(0, 100_000)}\n\n…(truncated to 100k characters)` : text;
+  return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n\n…(truncated to 100k characters)` : text;
 }

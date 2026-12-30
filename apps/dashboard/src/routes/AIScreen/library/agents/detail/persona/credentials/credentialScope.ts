@@ -10,6 +10,7 @@ import {
   type AgentCopilotDeviceCode,
   type AgentOauthFlow,
   type AgentProviderCredentialStatus,
+  type CredentialAgent,
   type SetAgentCredentialPayload,
 } from './agentCredentialsService';
 import {
@@ -46,16 +47,17 @@ export interface CredentialScope {
   verify: (provider: string) => Promise<CredentialHealth>;
 }
 
-export function agentCredentialScope(slug: string): CredentialScope {
+export function agentCredentialScope(agent: CredentialAgent): CredentialScope {
+  const { slug } = agent;
   return {
     kind: 'agent',
     id: slug,
     list: () => listAgentProviderCredentials(slug),
-    set: payload => setAgentProviderCredential(slug, payload),
+    set: payload => setAgentProviderCredential(agent, payload),
     remove: provider => deleteAgentProviderCredential(slug, provider),
-    startOauth: provider => startAgentOauth(slug, provider),
+    startOauth: provider => startAgentOauth(agent, provider),
     exchangeOauth: (provider, input) => exchangeAgentOauth(slug, provider, input),
-    startCopilot: () => startAgentCopilotLogin(slug),
+    startCopilot: () => startAgentCopilotLogin(agent),
     pollCopilot: () => pollAgentCopilotLogin(slug),
     verify: provider => verifyAgentProviderCredential(slug, provider),
   };

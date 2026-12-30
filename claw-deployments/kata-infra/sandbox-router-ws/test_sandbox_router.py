@@ -1,26 +1,22 @@
-"""Run: pip install -r requirements.txt pytest && pytest"""
+"""Run: pip install -r requirements.txt && pip install pytest && pytest"""
 
 import asyncio
-import contextlib
 import gzip
 import json
 import os
 import struct
-import socket
-import threading
+import subprocess
+import sys
 import time
 
 import httpx
 import jwt
 import pytest
-import uvicorn
-import websockets
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
 
 
 def pem(key):
@@ -78,15 +74,20 @@ def sent(monkeypatch):
 http = TestClient(router.app)
 
 
-def test_a_signed_call_reaches_its_sandbox_without_the_token(sent):
-    assert http.post("/execute?x=1", headers=headers(), content=b"hi").status_code == 200
+def test_a_signed_call_reaches_its_sandbox_with_the_token(sent):
+    signed = headers()
+    assert http.post("/execute?x=1", headers=signed, content=b"hi").status_code == 200
     assert str(sent[0].url) == "http://box-1.sandboxes.svc.cluster.local:8888/execute?x=1"
-    assert sent[0].content == b"hi"
-    assert "x-sandbox-token" not in sent[0].headers
+    assert sent[0].content == b"hi" and "transfer-encoding" not in sent[0].headers
+    assert sent[0].headers["x-sandbox-token"] == signed["X-Sandbox-Token"]
 
 
-def test_the_browser_port_takes_a_longer_token(sent):
-    assert http.get("/x", headers=headers(port=9223, life=12 * 3600)).status_code == 200
+def test_a_token_may_name_the_request(sent):
+    named = dict(htm="POST", htu="/list/a%2Fb")
+    assert http.post("/list/a%2Fb", headers=headers(**named)).status_code == 200
+    assert http.post("/list/a/b", headers=headers(**named)).status_code == 401
+    assert http.get("/list/a%2Fb", headers=headers(**named)).status_code == 401
+    assert len(sent) == 1
 
 
 def test_a_browser_tool_call_reaches_the_mcp_server(sent):
@@ -108,26 +109,20 @@ NOW = int(time.time())
     (401, headers(aud="xyne-claw-auth")),
     (401, headers(iss="xyne-claw-auth")),
     (401, headers(sandbox="box-2")),
-    (401, {**headers(), "X-Sandbox-Port": "9223"}),
+    (401, {**headers(), "X-Sandbox-Port": "8931"}),
     (401, {**headers(), "X-Sandbox-Namespace": "other"}),
     (401, headers(iat=NOW - 200, exp=NOW - 100)),
     (401, headers(life=3600)),
-    (401, headers(port=9223, life=13 * 3600)),
     (401, headers(port=8931, life=3600)),
     (403, headers(ns="other")),
     (403, headers(port=5432)),
+    (403, headers(port=9223)),
     (400, headers(sandbox="box-1.other.svc/")),
     (400, {}),
 ])
 def test_other_calls_are_refused(sent, status, h):
     assert http.get("/x", headers=h).status_code == status
     assert sent == []
-
-
-def test_a_websocket_is_checked_too():
-    with pytest.raises(WebSocketDisconnect):
-        with http.websocket_connect("/devtools", headers=headers(key=OTHER, port=9223)):
-            pass
 
 
 def test_health_needs_no_token():
@@ -139,6 +134,11 @@ def test_no_usable_key_stops_the_start(raw, monkeypatch):
     monkeypatch.setenv("KEYS", raw)
     with pytest.raises(ValueError):
         router._load_public_keys("KEYS")
+
+
+def test_the_router_needs_the_sandboxes_namespaces():
+    started = subprocess.run([sys.executable, "-c", "import sandbox_router"], env={**os.environ, "SANDBOX_NAMESPACES": " "}, capture_output=True, text=True)
+    assert started.returncode != 0 and "SANDBOX_NAMESPACES is not set" in started.stderr
 
 
 def test_the_router_needs_its_own_key():
@@ -180,10 +180,6 @@ def answering(monkeypatch, response):
     monkeypatch.setattr(router, "client", httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: response)))
 
 
-def streamed(body):
-    return httpx.Response(200, stream=httpx.ByteStream(body))
-
-
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
 def test_a_redirect_is_not_passed_on(monkeypatch, status):
     answering(monkeypatch, httpx.Response(status, headers={"location": "http://elsewhere/"}))
@@ -192,112 +188,62 @@ def test_a_redirect_is_not_passed_on(monkeypatch, status):
     assert "location" not in answer.headers
 
 
-@pytest.mark.parametrize("url", ["ws://127.0.0.1:9223/devtools/browser/a", "ws://localhost/devtools/browser/a", "wss://elsewhere:1/devtools/browser/a"])
-@pytest.mark.parametrize("path,wrap", [("/json/version", lambda e: e), ("/json/list", lambda e: [e])])
-def test_the_browser_address_is_always_the_router(monkeypatch, url, path, wrap):
-    answering(monkeypatch, streamed(json.dumps(wrap({"Browser": "Chrome", "webSocketDebuggerUrl": url})).encode()))
-    answer = http.get(path, headers=headers(port=9223))
-    assert answer.json() == wrap({"Browser": "Chrome", "webSocketDebuggerUrl": "ws://testserver/devtools/browser/a"})
-
-
-@pytest.mark.parametrize("body", [b"not json", b'"text"', b'{"webSocketDebuggerUrl": 5}', b"{}" + b" " * router.MAX_DISCOVERY_BYTES])
-def test_other_discovery_answers_are_refused(monkeypatch, body):
-    answering(monkeypatch, streamed(body))
-    assert http.get("/json/version", headers=headers(port=9223)).status_code == 502
-
-
 def test_the_reason_for_a_refusal_is_logged(sent, capsys):
     http.get("/x", headers=headers(kid="runtime-2"))
     assert "key id not in CLAW_RUNTIME_PUBLIC_KEYS" in capsys.readouterr().out
 
 
-@contextlib.asynccontextmanager
-async def routed(monkeypatch, sandbox, **serve):
-    """The real router in front of `sandbox`, a WebSocket handler on this machine."""
-    async with websockets.serve(sandbox, "127.0.0.1", 0, **serve) as upstream:
-        port = upstream.sockets[0].getsockname()[1]
-        real = router._Connect
+def test_no_path_or_text_of_a_call_is_logged(monkeypatch, sent, capsys):
+    http.get("/list/secret-name?q=secret-query", headers=headers())
+    for failure in (httpx.ConnectError, httpx.ReadError):
+        workspace(monkeypatch, failure("secret words"))
+        assert "secret" not in http.get("/list/secret-name", headers=headers()).text
+    out = capsys.readouterr()
+    assert "GET to sandbox 'box-1' on port 8888: 200" in out.out and "secret" not in out.out + out.err
 
-        def connect(target, **kwargs):
-            assert target.startswith("ws://box-1.sandboxes.svc.cluster.local:9223/")
-            return real(f"ws://127.0.0.1:{port}/" + target.split("/", 3)[3], **kwargs)
 
-        monkeypatch.setattr(router, "_Connect", connect)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            free = s.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(router.app, host="127.0.0.1", port=free, log_level="error"))
-        thread = threading.Thread(target=server.run, daemon=True)
-        thread.start()
-        while not server.started:
+def test_a_body_over_the_limit_is_refused(monkeypatch, sent):
+    monkeypatch.setattr(router, "MAX_BODY_BYTES", 10)
+    assert http.post("/write", headers=headers(), content=b"a" * 10).status_code == 200
+    assert http.post("/write", headers=headers(), content=b"a" * 11).status_code == 413
+    assert len(sent) == 1
+
+
+def test_a_sandbox_has_so_many_calls_at_once(monkeypatch, sent):
+    monkeypatch.setattr(router, "MAX_OPEN_CALLS", 1)
+    held = router._OpenCall("box-1", "sandboxes")
+    assert http.get("/x", headers=headers()).status_code == 429
+    assert http.post("/sealed/tool", headers=headers(), json={"call": sealed_call()}).status_code == 429
+    assert http.post("/sealed/file", headers=headers(), json={"call": sealed_call("stream", {"path": "a"})}).status_code == 429
+    assert http.get("/x", headers=headers(sandbox="box-2", sbx="box-2")).status_code == 200
+    held.__exit__()
+    # each way a call can end leaves room for the next
+    for answer in (lambda: httpx.ConnectError("gone"), lambda: httpx.ReadError("reset"), lambda: httpx.Response(302), lambda: a_file(3, b"abc"), lambda: a_file(9, b"abc"), lambda: unread(404, b"")):
+        for path, call in (("/x", None), ("/sealed/tool", sealed_call()), ("/sealed/file", sealed_call("stream", {"path": "a"}))):
+            workspace(monkeypatch, answer())
+            http.post(path, headers=headers(), json={"call": call})
+            assert router._OpenCall._open == {}
+
+
+def test_two_answers_of_a_sandbox_are_read_at_once(monkeypatch):
+    reading, most = 0, 0
+
+    class Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal reading, most
+            reading += 1
+            most = max(most, reading)
             await asyncio.sleep(0.02)
-        try:
-            yield websockets.connect(f"ws://127.0.0.1:{free}/devtools?a=1", extra_headers=headers(port=9223))
-        finally:
-            server.should_exit = True
-            await asyncio.to_thread(thread.join, 10)
-
-
-def test_a_signed_websocket_carries_frames_without_the_token(monkeypatch):
-    seen = {}
-
-    async def echo(ws):
-        seen.update(path=ws.path, headers=ws.request_headers)
-        async for frame in ws:
-            await ws.send(frame)
+            yield b"{}"
+            reading -= 1
 
     async def run():
-        async with routed(monkeypatch, echo) as connect, connect as client:
-            for frame in ("text", b"bytes"):
-                await client.send(frame)
-                assert await asyncio.wait_for(client.recv(), 5) == frame
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=Slow())))
+        calls = [router.SEALED_CALLS.open(sealed_call(), "box-1", "sandboxes") for _ in range(6)]
+        return await asyncio.gather(*(sealed_calls.run_tool(client, "http://sandbox.test/tool", {}, call) for call in calls))
 
-    asyncio.run(run())
-    assert seen["path"] == "/devtools?a=1"
-    assert "x-sandbox-token" not in seen["headers"]
-
-
-def test_either_side_closing_closes_the_other(monkeypatch):
-    async def run():
-        closed = asyncio.Event()
-
-        async def wait(ws):
-            await ws.wait_closed()
-            closed.set()
-
-        async with routed(monkeypatch, wait) as connect:
-            async with connect:
-                pass
-            await asyncio.wait_for(closed.wait(), 3)
-
-        async def leave(ws):
-            await ws.close()
-
-        monkeypatch.undo()
-        async with routed(monkeypatch, leave) as connect, connect as client:
-            await asyncio.wait_for(client.wait_closed(), 3)
-
-    asyncio.run(run())
-
-
-def test_a_websocket_redirect_is_not_followed(monkeypatch):
-    async def run():
-        reached = asyncio.Event()
-
-        async def elsewhere(ws):
-            reached.set()
-
-        async with websockets.serve(elsewhere, "127.0.0.1", 0) as other:
-            to = f"ws://127.0.0.1:{other.sockets[0].getsockname()[1]}/"
-
-            async def redirect(_path, _headers):
-                return 302, {"Location": to}, b""
-
-            async with routed(monkeypatch, elsewhere, process_request=redirect) as connect, connect as client:
-                await asyncio.wait_for(client.wait_closed(), 5)
-        assert not reached.is_set()
-
-    asyncio.run(run())
+    assert asyncio.run(run()) == [b"{}"] * 6
+    assert most == 2
 
 
 REPLY_KEY = os.urandom(32)
@@ -345,8 +291,8 @@ def test_a_sealed_call_runs_once_and_its_result_is_sealed(monkeypatch):
     assert r.status_code == 200 and "the output" not in r.text
     assert opened(call, r) == {"result": {"content": "the output \u2713", "any": [1]}}
     assert str(seen[0].url) == "http://box-1.sandboxes.svc.cluster.local:8888/tool"
-    assert json.loads(seen[0].content) == {"tool": "read", "args": {"path": "notes.txt"}}
-    assert "x-sandbox-token" not in seen[0].headers
+    assert json.loads(seen[0].content) == {"tool": "read", "args": {"path": "notes.txt"}, "timeoutSeconds": 60, "call": call}
+    assert "x-sandbox-token" in seen[0].headers
     assert http.post("/sealed/tool", headers=headers(), json={"call": call}).status_code == 403
     assert len(seen) == 1
 
@@ -384,7 +330,6 @@ def test_a_sealed_call_needs_the_runtimes_token_and_the_command_port(sent):
     (httpx.ReadTimeout("slow"), "timeout"),
     (httpx.ReadError("reset"), "sandbox-error"),
     (httpx.Response(500, text="words from the sandbox"), "sandbox-error"),
-    (unread(200, b"[]"), "sandbox-error"),
     (httpx.Response(404, text="Cannot POST /tool"), "sandbox-outdated"),
     (unread(200, json.dumps({"data": "A" * 12_500_000}).encode()), "output-too-large"),
     (unread(200, gzip.compress(b"{}"), **{"content-encoding": "gzip"}), "sandbox-error"),
@@ -482,8 +427,8 @@ def test_a_large_file_comes_as_sealed_records(monkeypatch, size, pieces):
     assert first[0] == 0 and json.loads(first[1]) == {"name": "report \u2713.zip", "mimeType": "application/zip", "size": size}
     assert [len(b) for _, b in rest] == pieces and [last for last, _ in rest] == [0] * (len(pieces) - 1) + [1]
     assert b"".join(b for _, b in rest) == data
-    assert str(seen[0].url).endswith(":8888/file") and json.loads(seen[0].content) == {"path": "/workspace/report.zip"}
-    assert "x-sandbox-token" not in seen[0].headers
+    assert str(seen[0].url).endswith(":8888/file") and json.loads(seen[0].content) == {"path": "/workspace/report.zip", "call": call}
+    assert "x-sandbox-token" in seen[0].headers
     assert fetch(call).status_code == 403
 
 
@@ -518,7 +463,8 @@ def test_a_refusal_that_never_ends_is_a_timeout():
 
     async def open_slow():
         client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(422, stream=Slow())))
-        return await sealed_calls.open_file(client, "http://sandbox.test/file", {}, {}, 0.2)
+        call = router.SEALED_CALLS.open(sealed_call("stream", {"path": "a"}), "box-1", "sandboxes")
+        return await sealed_calls.open_file(client, "http://sandbox.test/file", {}, call._replace(timeout=0.2))
 
     resp, first, _ = asyncio.run(open_slow())
     assert resp is None and first == {"error": "timeout"}

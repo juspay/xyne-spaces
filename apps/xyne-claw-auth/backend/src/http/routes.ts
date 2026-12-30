@@ -1,6 +1,7 @@
 import { type Express, type NextFunction, type Request, type Response } from "express";
 import { scheduledJobsRouter } from "../routes/scheduled-jobs.js";
 import { requestLogger } from "../middleware/requestLogger.js";
+import { BASE, installParsers } from "./parsers.js";
 import { asyncHandler, errorMiddleware } from "../lib/http.js";
 import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
@@ -13,11 +14,11 @@ import { usersRouter } from "../routes/users.js";
 import { spacesSyncRouter } from "../routes/spaces-sync.js";
 // import { gatewaysRouter } from "../routes/gateways.js"; // disabled below: not org-scoped
 import { webhookRouter } from "../routes/webhook.js";
-import { agentFlowActionRouter, flowActionRouter } from "../routes/flow-action.js";
+import { agentFlowActionRouter } from "../routes/flow-action.js";
 import { twinDraftInternalRouter } from "../routes/twin-draft-internal.js";
 import { attachmentsInternalRouter } from "../routes/attachments.js";
-import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js";
-import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js";
+// import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js"; // disabled below: no caller
+// import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js"; // disabled below: no caller
 import { mcpCredentialsInternalRouter } from "../routes/mcp-credentials-internal.js";
 import { modelCredentialsInternalRouter } from "../routes/model-credentials-internal.js";
 import { agentsInternalRouter } from "../routes/agents-internal.js";
@@ -49,22 +50,20 @@ import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-desig
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
 import { deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
-// Disabled: WhatsApp is off (see the mount below).
-// import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
 import { devicesRouter } from "../routes/devices.js";
 import { approvalRetryRouter } from "../routes/approval-retry.js";
 import { agentWarmRouter } from "../routes/agent-warm.js";
 import { artifactAppsInternalRouter, artifactAppsRouter } from "../routes/artifact-apps.js";
 import { designSystemsRouter } from "../routes/design-systems.js";
-import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
+// Disabled (Artifact apps)
+// import { artifactAppAgentsRouter } from "../routes/artifact-app-agents.js";
 // Disabled (Storage SDK)
 // import { artifactAppStorageRouter } from "../routes/artifact-app-storage.js";
 import { designSharesRouter, publicDesignSharesRouter } from "../routes/design-shares.js";
 import { conversationArtifactsRouter } from "../routes/conversation-artifacts.js";
 import { sessionLocksRouter } from "../routes/session-locks.js";
-import { surfaceInternalRouter } from "../routes/surface-internal.js";
-import { pagePanelRouter } from "../routes/page-panel.js";
+import { artifactStreamRouter } from "../routes/artifact-stream.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
 import { providersInternalRouter } from "../routes/providers-internal.js";
 import { agentCreateCheckRouter } from "../routes/agent-create-check.js";
@@ -86,20 +85,15 @@ import { agentIndexRouter } from "../routes/agent-index.js";
 import { toolIndexRouter } from "../routes/tool-index.js";
 import { digitalTwinRouter } from "../routes/digital-twin.js";
 import { twinReplyMetricsRouter } from "../routes/control-center-twin-metrics.js";
-// import { evalsRouter } from "../routes/evals/index.js"; // disabled below: not org-scoped
 import { searchEvalsRouter } from "../routes/search-evals/index.js";
 // import { entityExtractionRouter } from "../routes/entity-extraction.js"; // disabled below: not org-scoped
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 import { requireAgentRun, requireAuth, requireSpacesUser, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
-import { apiLimiter, oauthLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
+import { apiLimiter, oauthLimiter, sampleClientIp, isSignedWebhookCall, isUnlimitedSpacesCall, spacesCallLimiter } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
 import { keepRequestBotNote } from "../lib/bot-notes.js";
-
-const SIGNED_INGRESS_PREFIXES = ["/webhook"] as const;
-
-const BASE = "/claw/api/v1";
 
 function mountRequestContext(app: Express): void {
   // Per-request structured log context (requestId) + request start/end.
@@ -121,30 +115,36 @@ function mountRequestContext(app: Express): void {
     res.json({ status: "ok", service: "xyne-claw-auth", uptime: process.uptime() });
   });
 
-  app.use(BASE, limitApi);
+  // Everything above and the limit read headers only, so they run before the body is read.
+  app.use(BASE, (req, res, next) => void limitApi(req, res, next).catch(next));
+  installParsers(app);
   app.use(BASE, keepRequestBotNote);
 }
 
-/** The API rate limit, except for signed ingress and Spaces' unlimited calls. */
-function limitApi(req: Request, res: Response, next: NextFunction): void {
-  if (SIGNED_INGRESS_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`))) {
+/** The API rate limit, except for signed webhook calls; Spaces' unlimited calls have a high one of their own. An unsigned webhook call is refused here. */
+async function limitApi(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const webhook = req.path === "/webhook" || req.path.startsWith("/webhook/");
+  if (webhook && (await isSignedWebhookCall(req))) {
     next();
     return;
   }
   sampleClientIp(req);
   if (isUnlimitedSpacesCall(req)) {
-    next();
+    spacesCallLimiter(req, res, next);
     return;
   }
-  apiLimiter(req, res, next);
+  apiLimiter(req, res, () => {
+    if (webhook) res.status(401).json({ success: false, error: "Unauthorized" });
+    else next();
+  });
 }
 
 function mountCoreApi(app: Express): void {
   // Public bearer-link viewer. The secret arrives in x-design-share-token, not
   // the URL, so request/access logs never capture it. Every route verifies the
   // token hash and serves HTML under a CSP sandbox.
-  // The link alone is not enough: the viewer must be signed in to Spaces, and
-  // `review_room` shares additionally require org membership in-router.
+  // The link alone is not enough: the viewer must be signed in to Spaces, and a
+  // member of the share's org (checked in-router).
   app.use(`${BASE}/public/design-shares`, requireSpacesUser, publicDesignSharesRouter);
 
   // MCP connector CRUD. requireUserAuth verifies a real Claw session token and
@@ -152,7 +152,7 @@ function mountCoreApi(app: Express): void {
   // can't be forged. Was previously fully unauthenticated: anyone could POST a
   // stdio connector whose launch command the gateway then spawned (RCE).
   app.use(`${BASE}/servers`, requireUserAuth, serversRouter);
-  app.use(`${BASE}/surface`, requireUserAuth, pagePanelRouter);
+  app.use(`${BASE}/surface`, requireUserAuth, artifactStreamRouter);
   app.use(`${BASE}/users`, requireAuth, usersRouter);
   app.use(`${BASE}/users`, requireAuth, connectionsRouter);
   // NOT behind requireAuth: every sub-path self-authenticates inside the router with a
@@ -165,13 +165,6 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/agents`, requireAuth, agentsRouter);
   // Public Slack ingress; authenticates itself with the per-install HMAC secret.
   app.use(`${BASE}/surfaces/slack`, slackRouter);
-  // Messaging channels (WhatsApp, Telegram, …): admin API is user-authed inside
-  // the router; the per-account webhook ingress self-authenticates per plugin.
-  // Disabled: WhatsApp is off until approvals and number links are proven at the data plane.
-  // app.use(`${BASE}/surfaces/:channel`, messagingRouter);
-  // Off: Spaces thread mentions only (2026-11-12).
-  // Its triggers also need Spaces' automations routes (trigger types, create, submit, delete, webhook) for a user.
-  // app.use(`${BASE}/chain-workflows`, requireAuth, chainWorkflowsRouter);
   app.use(`${BASE}/spaces`, requireAuth, spacesRouter);
   app.use(`${BASE}/tools`, requireAuth, toolsRouter);
   app.use(`${BASE}/skills`, requireAuth, skillsRouter);
@@ -197,26 +190,28 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/agent-warm`, requireAuth, agentWarmRouter);
   app.use(`${BASE}/artifact-apps`, requireAuth, artifactAppsRouter);
   app.use(`${BASE}/design-systems`, requireAuth, designSystemsRouter);
-  app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
+  // Disabled (Artifact apps): the agent runs an app starts as its viewer.
+  // app.use(`${BASE}/artifact-app-agents`, requireAuth, artifactAppAgentsRouter);
   // Disabled (Storage SDK): POST /artifact-app-storage/query, /put and /delete
   // app.use(`${BASE}/artifact-app-storage`, requireAuth, artifactAppStorageRouter);
   app.use(`${BASE}/design-shares`, requireAuth, designSharesRouter);
   app.use(`${BASE}/conversation-artifacts`, requireAuth, conversationArtifactsRouter);
   app.use(`${BASE}/daily-brief`, requireAuth, dailyBriefRouter);
-  // Disabled: the Gmail inbox is off (its nudges went out over WhatsApp, which is off too).
+  // Disabled: the Gmail inbox is off (its nudges have no way out).
   // app.use(`${BASE}/proactive-inbox`, requireAuth, proactiveInboxRouter);
   // app.use(`${BASE}/public/gmail-push`, gmailPushRouter);
   app.use(`${BASE}/internal/agent-chat`, requireRuntime, agentChatInternalRouter); // progress/callback from xyne-claw
   app.use(`${BASE}/internal/twin-draft`, requireSpacesService, twinDraftInternalRouter);  // Spaces → approve/decline an in-thread Twin reply draft (Spaces service assertion)
   app.use(`${BASE}/internal/attachments`, requireAnyService, attachmentsInternalRouter); // Spaces → extract document text via claw's converters (Spaces service assertion)
-  app.use(`${BASE}/internal/workflow-sandbox`, requireSpacesService, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (Spaces service assertion)
+  // Disabled: Spaces' sandbox adapter is off (workflowsV2/runtime.ts).
+  // app.use(`${BASE}/internal/workflow-sandbox`, requireSpacesService, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (Spaces service assertion)
   app.use(`${BASE}/internal/agents`, requireSpacesService, agentsInternalRouter); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (Spaces service assertion)
   app.use(`${BASE}/internal/xyne-colleague`, requireSpacesService, internalXyneColleagueRouter); // Spaces → the Xyne Colleague worker's prompts at call start (Spaces service assertion)
   app.use(`${BASE}/internal/brain-card`, requireSpacesService, brainCardInternalRouter); // Spaces → post or update a person's brain card in their DM with the Brain agent (Spaces service assertion)
-  app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
+  // Disabled: Spaces' sdk.connectors is off (services/clawConnectorsService.ts).
+  // app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
   app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
-  app.use(`${BASE}/internal/surface`, requireAgentRun, surfaceInternalRouter);      // app-control calls from a run → its user's desktop window (the run's token)
   app.use(`${BASE}/internal/sessions`, requireRuntime, sessionLocksRouter);     // a run's lock on its own session (the run's token)
   // Spaces → org/workspace/user provisioning. The Spaces provisioning worker
   // authenticates with a Spaces service assertion and drives the
@@ -271,14 +266,9 @@ function mountRunAndWebhooks(app: Express): void {
   // Spaces and self-protects with its signed event token. Any new route added to
   // webhookRouter MUST carry its own auth middleware explicitly.
   app.use(`${BASE}/webhook`, webhookRouter);
-  // Flow UI action webhook. requireRuntime keeps it unreachable by external/browser
-  // callers, and the route re-verifies the forwarded Spaces signature (see flow-action.ts) so the
-  // body-supplied userId is bound to a payload Spaces signed.
   // Clicks on cards a Claw agent posted: Spaces calls this directly with a
   // signed, single-use event token (flow-action.ts verifyAgentFlowClick).
-  // Must stay above the service-gated /flow mount.
   app.use(`${BASE}/flow/app`, agentFlowActionRouter);
-  app.use(`${BASE}/flow`, requireRuntime, flowActionRouter);
   // Each job runs under a delegation its owner signs in the Claw UI (the data plane checks it).
   app.use(`${BASE}/scheduled-jobs`, requireAuth, scheduledJobsRouter);
   // Runtime only: the ask-question tool stores questions here (service assertion);
@@ -308,8 +298,6 @@ function mountWorkspace(app: Express): void {
   app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);
   app.use(`${BASE}/control-center`, requireAuth, twinReplyMetricsRouter);
   app.use(`${BASE}/research-agent`, requireAuth, researchAgentRouter);
-  // Disabled: not org-scoped (eval folders, conversations and judges have no org column, shared by every org). Re-enable per org or for platform operators.
-  // app.use(`${BASE}/evals`, requireAuth, requireOrgAdmin, evalsRouter);
   app.use(`${BASE}/search-evals`, requireAuth, requireSearchEvalAccess, searchEvalsRouter);
   // A run reads a whole channel with no per-user ACL guard — operator action only.
   // Disabled: not org-scoped (runs and entity types keyed by a request-named Spaces workspace, not an org, shared by every org). Re-enable per org or for platform operators.

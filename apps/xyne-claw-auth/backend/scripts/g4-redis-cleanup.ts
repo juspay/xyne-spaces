@@ -12,6 +12,8 @@
  * Usage:
  *   npx tsx --env-file=.env scripts/g4-redis-cleanup.ts --dry-run [--canary <text>]
  *   npx tsx --env-file=.env scripts/g4-redis-cleanup.ts
+ * In a pod: node --import tsx/esm scripts/g4-redis-cleanup.ts, with the same options, behind the boot
+ * script that gives the service its keys, if the deployment has one.
  * `--dry-run` counts what a run would change (exit 1 if anything) and, with `--canary`, scans
  * every key for the text and counts the keys that hold it by prefix, never printing a value.
  */
@@ -34,6 +36,8 @@ const redis = redisService.getConnection();
 const FAMILIES = [
   "claw:mq:*", "claw:agent-runq:queue:*", "claw:agent-runq:payloads:*", "session:*", "session-by-conv:*", "run-recovery:*", "run-recovery-session:*",
   "approval-retry:*", "capacity-retry-ctx:*", "pending-question:*", "plan-active-card:*", "plan-exec-meta:*", "plan-last-todos:*", "claw:channel:*",
+  // Now under "sealed:". The plain flags still in use here (a Stop, a start) last a day at most.
+  "brain-card:*", "brain-card-state:*", "claw:schedjob:card:*", "claw:design-share-msg:*", "claw:mcp-tool-names*",
 ];
 const DAY_SEC = 86_400;
 /** Fields of a job's data that hold a text (a marker once converted), and those that hold an error (a class). */

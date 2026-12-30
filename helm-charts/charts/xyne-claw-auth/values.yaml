@@ -279,9 +279,9 @@ migrations:
       image: '{{ .Values.migrations.skillsImage.registry | default .Values.image.registry }}/{{ .Values.migrations.skillsImage.repository }}:{{ .Values.migrations.skillsImage.tag | default .Values.image.tag | default .Chart.AppVersion }}'
       imagePullPolicy: IfNotPresent
       command:
-        - /bin/sh
-        - -c
-        - cp -R /repo/apps/xyne-claw/skills/. /skills/
+        - node
+        - -e
+        - "require('fs').cpSync('/repo/apps/xyne-claw/skills', '/skills', { recursive: true })"
       volumeMounts:
         - name: claw-skills
           mountPath: /skills

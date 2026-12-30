@@ -14,7 +14,7 @@ import {
 import type { McpServer, CredentialField, HealthResult } from "../../../../lib/types";
 
 interface Props {
-  agentSlug: string;
+  agent: { id: string; slug: string };
   userId: string;
   canEdit: boolean;
 }
@@ -71,7 +71,8 @@ interface InstanceHealth {
  * POST is paste-once (no read-back). Delete tears down a single instance;
  * other instances on the same server type are unaffected.
  */
-export function AgentMcpTabV3({ agentSlug, userId, canEdit }: Props) {
+export function AgentMcpTabV3({ agent, userId, canEdit }: Props) {
+  const agentSlug = agent.slug;
   const [servers, setServers] = useState<McpServer[]>([]);
   const [credentialFields, setCredentialFields] = useState<Record<string, CredentialField[]>>({});
   const [connections, setConnections] = useState<AgentMcpConnectionMeta[]>([]);
@@ -228,10 +229,12 @@ export function AgentMcpTabV3({ agentSlug, userId, canEdit }: Props) {
           return;
         }
       }
+      const server = servers.find((s) => s.type === editing.serverType);
+      if (!server) throw new Error("This connector isn't available any more. Reload the page.");
       await upsertAgentMcpConnection(
-        agentSlug,
+        agent,
         userId,
-        editing.serverType,
+        server,
         editingDraft,
         {
           slug,

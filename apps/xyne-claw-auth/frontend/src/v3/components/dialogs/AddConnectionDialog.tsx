@@ -825,7 +825,7 @@ export function AddConnectionDialog({
                       {selectedServer.name}
                     </p>
                     {selectedServer.description && (
-                      <p className="truncate text-[12px] text-xyne-fg-tertiary">
+                      <p className="text-[12px] text-xyne-fg-tertiary">
                         {selectedServer.description}
                       </p>
                     )}

@@ -15,7 +15,7 @@ import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 import { CUSTOM_PROFILE_NOTE, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
-import { builtInTemplate, isBuiltInProfile } from "./repo-config-source.js";
+import { builtInTemplate, getsSandbox, isBuiltInProfile } from "./repo-config-source.js";
 import { isNoCodeTemplate, NO_CODE_TEMPLATES } from "../../git-scope/template-rule.js";
 import {
   ensureSharedRepoReady,
@@ -23,6 +23,7 @@ import {
   pickSharedSandbox,
   sharedSandboxes,
   sharedSandboxResultMessage,
+  sharedSandboxSessionKey,
 } from "./shared-sandbox.js";
 import { serviceFetch } from "../../mcp/outbound.js";
 import { refIdOf } from "../../text-refs.js";
@@ -179,12 +180,9 @@ async function otherSandboxNote(session: Session, context: ToolExecutionContext)
 // eviction. Matches the SandboxTemplate's prebake budget (~8 min).
 const SESSION_FRESH_WINDOW_MS = 8 * 60 * 1000;
 
-// Session ids that are intentionally SHARED across users/conversations and so
-// must bypass the per-conversation ownership check. Currently only the single
-// read-only sbx-git session (see resolveSbxGit). Safe because such sessions are
-// read-only: the write/exec tools are stripped from the palette for the runs
-// that use them, so cross-tenant sharing can't mutate anything.
-const SHARED_SESSIONS = new Set<string>();
+// The read-only sbx-git sessions (see resolveSbxGit), each with the org it was made for. Every
+// conversation of that org may use it, so the per-conversation ownership check doesn't apply.
+const SHARED_SESSIONS = new Map<string, string>();
 
 // Session ids that are READ-ONLY (sbx-git). Any exec/write against them is
 // enforced here at execution time — not only by removing the tool from the
@@ -199,7 +197,7 @@ const READONLY_REJECT_RUN =
   "['show', '<ref>:<path>'] to read any branch) and `sandbox-read-file`. To run, write or build, use a per-project dev sandbox.";
 
 /** Reject any mutating op against a read-only (sbx-git) session. Returns an error string, or null if allowed. */
-function readOnlyGuard(session: Session, opts: { run?: boolean; write?: boolean; destroy?: boolean }): string | null {
+export function readOnlyGuard(session: Session, opts: { run?: boolean; write?: boolean; destroy?: boolean }): string | null {
   if (!READONLY_SESSIONS.has(session.id)) return null;
   if (opts.write) return "Error: cannot write files in the read-only sbx-git sandbox.";
   if (opts.destroy) return "Error: refusing to destroy the shared read-only sbx-git sandbox.";
@@ -223,7 +221,8 @@ async function readablePath(session: Session, path: string): Promise<string> {
   return real;
 }
 
-// Narrow set of destructive command patterns blocked on the sandbox shell path.
+// Narrow set of destructive command patterns blocked on the sandbox shell path. It only catches a
+// slip by the agent: what a push may touch is decided at the git gateway, what a command may reach by the VM.
 // Enforced at the execute() chokepoint below, so it fires on every sandbox-run
 // path regardless of which agent framework dispatched the call.
 const DESTRUCTIVE_SANDBOX_PATTERNS: { pattern: RegExp; label: string }[] = [
@@ -354,10 +353,12 @@ const LONGEST_RUN_MS = 3 * 60 * 60_000;
  * long from the start; a sandbox nobody uses goes after its idle timeout.
  */
 const CONVERSATION_SANDBOX_MS = LONGEST_RUN_MS + 30 * 60_000;
+/** The longest life of a conversation's sandbox, and the longest time unused a run can ask for (a repo profile's own idle time is its admin's choice). */
+const LONGEST_SANDBOX_MS = 24 * 60 * 60_000;
+const LONGEST_IDLE_MS = 3 * 60 * 60_000;
 
 const EXPERIMENT_IDLE_SLACK_MS = 20 * 60_000;
 const EXPERIMENT_IDLE_FLOOR_MS = 30 * 60_000;
-const EXPERIMENT_IDLE_CAP_MS = 3 * 60 * 60_000;
 
 export function experimentIdleTimeoutMs(ctx: ToolExecutionContext): number | undefined {
   const raw = ctx.meta?.["experimentDeadlineAt"];
@@ -365,7 +366,7 @@ export function experimentIdleTimeoutMs(ctx: ToolExecutionContext): number | und
   const deadlineMs = Date.parse(raw);
   if (!Number.isFinite(deadlineMs)) return undefined;
   const wantedMs = deadlineMs - Date.now() + EXPERIMENT_IDLE_SLACK_MS;
-  return Math.min(EXPERIMENT_IDLE_CAP_MS, Math.max(EXPERIMENT_IDLE_FLOOR_MS, wantedMs));
+  return Math.min(LONGEST_IDLE_MS, Math.max(EXPERIMENT_IDLE_FLOOR_MS, wantedMs));
 }
 
 function idleTimeoutForSessionCreation(
@@ -373,7 +374,7 @@ function idleTimeoutForSessionCreation(
   explicitIdleTimeoutMs: number | undefined,
   fallbackIdleTimeoutMs: number,
 ): number {
-  if (explicitIdleTimeoutMs !== undefined) return explicitIdleTimeoutMs;
+  if (explicitIdleTimeoutMs !== undefined) return Math.min(explicitIdleTimeoutMs, LONGEST_IDLE_MS);
   const experimentIdleMs = experimentIdleTimeoutMs(context);
   if (experimentIdleMs !== undefined) {
     sandboxLog.info(
@@ -491,7 +492,8 @@ function sessionProfile(session: Session): string | undefined {
 }
 
 /** What to do about a refused list, for the agent to pass on; "" when the refusal says enough. */
-function refusalHint(profileKey: string, builtIn: boolean, template: string, refusal: string): string {
+function refusalHint(profileKey: string, config: RepoSetupConfig, template: string, refusal: string): string {
+  const builtIn = isBuiltInProfile(config);
   const own = builtIn ? builtInTemplate(profileKey) : undefined;
   if (own && !isSameTemplateFamily(template, own)) {
     return `This organization's edit of the built-in profile "${profileKey}" uses template "${template}", but a built-in profile only gets a sandbox on its own, "${own}". An admin has to change the template back, or reset the profile.`;
@@ -499,7 +501,7 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
   if (refusal.includes("template-disk") && builtIn) {
     return `The built-in profile "${profileKey}" shares its template with another one whose repositories aren't on its list, so it gets no sandbox. An org's edit doesn't change that; use another profile.`;
   }
-  return builtIn ? "" : CUSTOM_PROFILE_NOTE;
+  return getsSandbox(config) ? "" : CUSTOM_PROFILE_NOTE;
 }
 
 /**
@@ -507,8 +509,8 @@ function refusalHint(profileKey: string, builtIn: boolean, template: string, ref
  * signs it; the runtime asks the data plane, for the current run. `config` is the profile as the
  * run loaded it. `scope` is what the list allows, set once it is signed.
  *
- * No repository is ever sent: the vault signs its own copy's, for its own copy's template, and
- * refuses a profile it has no copy of. A built-in the org edited is still a built-in
+ * No repository is ever sent: the vault signs the org's record of the profile, and refuses a
+ * profile that has none. A built-in the org edited is still a built-in
  * (isBuiltInProfile): nothing of the edit is sent. A shared read-only sandbox needs a built-in too.
  */
 function gitScopeOptions(context: ToolExecutionContext, profileKey: string, config: RepoSetupConfig, use: { sharedSandbox?: true } = {}) {
@@ -532,7 +534,7 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
           // list never ends before the sandbox does
           exp: Math.ceil(claim.endTime.getTime() / 1000),
         },
-        (refusal) => refusalHint(profileKey, isBuiltInProfile(config), claim.template, refusal),
+        (refusal) => refusalHint(profileKey, config, claim.template, refusal),
       );
       const read = readUnverifiedGitScope(token);
       const repos = read.ok ? read.payload.repos : [];
@@ -574,7 +576,7 @@ function claimOwner(context: Pick<SandboxRun, "meta">): string | undefined {
 function conversationSandbox(context: ToolExecutionContext, askedMs: number | undefined, scope?: SandboxScope): Pick<CreateSessionOptions, "timeoutMs" | "owner" | "labels"> {
   const owner = claimOwner(context);
   return {
-    timeoutMs: Math.max(askedMs ?? 0, CONVERSATION_SANDBOX_MS),
+    timeoutMs: Math.min(Math.max(askedMs ?? 0, CONVERSATION_SANDBOX_MS), LONGEST_SANDBOX_MS),
     ...(owner ? { owner, labels: (): Record<string, string> => (scope?.limited ? { [LIMITED_LABEL]: "true" } : {}) } : {}),
   };
 }
@@ -660,9 +662,9 @@ const goneNote = (session: Session): string =>
     : `The conversation's previous sandbox ${session.id} is gone. ${WORK_LOST}`;
 
 function isSessionOwnedByContext(session: Session, lookupKey: string | undefined, context: { meta?: Record<string, string> } | undefined): boolean {
-  // Shared read-only sessions (sbx-git) are accessible to any caller — they hold
-  // no per-tenant state and expose no mutating tools.
-  if (SHARED_SESSIONS.has(session.id)) return true;
+  // A shared read-only session (sbx-git) is for any conversation of its org.
+  const sharedWith = SHARED_SESSIONS.get(session.id);
+  if (sharedWith !== undefined) return sharedWith === context?.meta?.["orgId"]?.trim();
   const owner =
     (lookupKey ? SESSION_OWNER.get(lookupKey) : undefined) ??
     SESSION_OWNER.get(session.id);
@@ -844,7 +846,7 @@ export async function runReuseSteps(
 
 export const SANDBOX_READY_FILE = "$HOME/.sandbox-ready";
 
-function shSingleQuote(value: string): string {
+export function shSingleQuote(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
@@ -858,26 +860,29 @@ export function buildSetupOrchestratorScript(config: RepoSetupConfig): string {
   lines.push("  exit 0");
   lines.push("}");
 
-  lines.push("PREBAKE_DEADLINE=$(( $(date +%s) + 2700 ))");
-  lines.push("PREBAKE_START=$(date +%s)");
-  lines.push("FATAL_GRACE=90");
-  lines.push("CRASH_GRACE=480");
-  lines.push("PREBAKE_DONE=0");
-  lines.push(`while [ "$(date +%s)" -lt "$PREBAKE_DEADLINE" ]; do`);
-  lines.push("  if [ -f /tmp/prebake-done ]; then PREBAKE_DONE=1; break; fi");
-  lines.push("  WAITED=$(( $(date +%s) - PREBAKE_START ))");
-  lines.push(`  if [ "$WAITED" -gt "$FATAL_GRACE" ] && [ "$WAITED" -le "$CRASH_GRACE" ]; then`);
-  lines.push(`    FATAL=$(grep -iE 'Config validation error|must not be the published|is required' /tmp/prebake-backend-dev.log 2>/dev/null | tail -4)`);
-  lines.push(`    if [ -n "$FATAL" ]; then fail "$FATAL"; fi`);
-  lines.push("  fi");
-  lines.push(`  if [ "$WAITED" -gt "$CRASH_GRACE" ]; then`);
-  lines.push("    if ! nc -z 127.0.0.1 3001 >/dev/null 2>&1; then");
-  lines.push(`      CRASH=$(grep -iE 'Config validation error|is required|Error:|Cannot find|is not a function|EADDRINUSE' /tmp/prebake-backend-dev.log 2>/dev/null | tail -6)`);
-  lines.push(`      if [ -n "$CRASH" ]; then fail "$CRASH"; fi`);
-  lines.push("    fi");
-  lines.push("  fi");
-  lines.push("  sleep 5");
-  lines.push("done");
+  // A template without the repository on its disk prebakes nothing, so there is nothing to wait for.
+  if (!config.skipBakedCloneWait) {
+    lines.push("PREBAKE_DEADLINE=$(( $(date +%s) + 2700 ))");
+    lines.push("PREBAKE_START=$(date +%s)");
+    lines.push("FATAL_GRACE=90");
+    lines.push("CRASH_GRACE=480");
+    lines.push("PREBAKE_DONE=0");
+    lines.push(`while [ "$(date +%s)" -lt "$PREBAKE_DEADLINE" ]; do`);
+    lines.push("  if [ -f /tmp/prebake-done ]; then PREBAKE_DONE=1; break; fi");
+    lines.push("  WAITED=$(( $(date +%s) - PREBAKE_START ))");
+    lines.push(`  if [ "$WAITED" -gt "$FATAL_GRACE" ] && [ "$WAITED" -le "$CRASH_GRACE" ]; then`);
+    lines.push(`    FATAL=$(grep -iE 'Config validation error|must not be the published|is required' /tmp/prebake-backend-dev.log 2>/dev/null | tail -4)`);
+    lines.push(`    if [ -n "$FATAL" ]; then fail "$FATAL"; fi`);
+    lines.push("  fi");
+    lines.push(`  if [ "$WAITED" -gt "$CRASH_GRACE" ]; then`);
+    lines.push("    if ! nc -z 127.0.0.1 3001 >/dev/null 2>&1; then");
+    lines.push(`      CRASH=$(grep -iE 'Config validation error|is required|Error:|Cannot find|is not a function|EADDRINUSE' /tmp/prebake-backend-dev.log 2>/dev/null | tail -6)`);
+    lines.push(`      if [ -n "$CRASH" ]; then fail "$CRASH"; fi`);
+    lines.push("    fi");
+    lines.push("  fi");
+    lines.push("  sleep 5");
+    lines.push("done");
+  }
 
   let stepIndex = 0;
   for (const step of config.steps) {
@@ -1030,6 +1035,8 @@ export interface RepoSetupConfig {
   skipBakedCloneWait?: boolean;
   /** Set by claw-auth on a workspace's own profile; built-ins have none. */
   workspaceId?: string;
+  /** Set by claw-auth on a workspace's own profile the org's admins added at the data plane: it gets a sandbox. */
+  listed?: boolean;
 }
 
 export function buildRepoCloneCommand(
@@ -1084,14 +1091,18 @@ function makeClient(context: Pick<ToolExecutionContext, "config" | "signSandboxC
   const { config, signSandboxCall } = context;
   const routerUrl = config["KATA_ROUTER_URL"];
   if (!routerUrl) throw new Error("KATA_ROUTER_URL is required");
+  if (!signSandboxCall) throw new Error("signSandboxCall is required");
+  // Precedence: explicit override (e.g. a UI-pinned repo's template) >
+  // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
+  // come through the pin (templateOverride).
+  const template = templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template";
   return new KataClient({
     routerUrl,
     namespace: config["KATA_NAMESPACE"] || "xyne-apps",
-    // Precedence: explicit override (e.g. a UI-pinned repo's template) >
-    // agent-config KATA_TEMPLATE > the previous default. Browser/repo sandboxes
-    // come through the pin (templateOverride).
-    template: templateOverride || config["KATA_TEMPLATE"] || "kata-workspace-template",
-    ...(signSandboxCall ? { signCall: signSandboxCall } : {}),
+    template,
+    // a template without code clones no snapshot, so its sandboxes needn't be spaced
+    ...(isNoCodeTemplate(template) ? { minCreateSpacingMs: 0 } : {}),
+    signCall: signSandboxCall,
   });
 }
 
@@ -1209,11 +1220,11 @@ export const sandboxCreate: ToolDefinition = {
     properties: {
       timeoutMs: {
         type: "number",
-        description: "Session lifetime in milliseconds before auto-destruction (default and shortest: 12600000 = 3.5 hours; an unused sandbox goes sooner, see idleTimeoutMs)",
+        description: "Session lifetime in milliseconds before auto-destruction (default and shortest: 12600000 = 3.5 hours; longest: 86400000 = 24 hours; an unused sandbox goes sooner, see idleTimeoutMs)",
       },
       idleTimeoutMs: {
         type: "number",
-        description: "Idle timeout in milliseconds — session auto-destroys after this much inactivity (default: 600000 = 10 min)",
+        description: "Idle timeout in milliseconds — session auto-destroys after this much inactivity (default: 600000 = 10 min; longest: 10800000 = 3 hours)",
       },
       template: {
         type: "string",
@@ -2402,7 +2413,7 @@ export function unpushedWorkCommand(dirs: string[]): string {
 
 /**
  * What an agent has to know before it names a branch: git-gateway refuses a push to any other. `prefix` is
- * the run's branchPrefix (git-scope/push-branches.ts); without it the note points at the run's instructions.
+ * the run's branchPrefix (git-scope/branch-prefix.ts); without it the note points at the run's instructions.
  */
 export function pushBranchesNote(config: Pick<RepoSetupConfig, "pushBranches">, prefix?: string): string {
   const named = Object.entries(config.pushBranches ?? {}).map(([repo, branches]) => `in ${repo}: ${branches.join(", ")}`);
@@ -2430,7 +2441,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
     },
     sessionDurationMs: {
       type: "number",
-      description: "Session lifetime in milliseconds (default and shortest: 12600000 = 3.5 hours; an unused sandbox goes sooner)",
+      description: "Session lifetime in milliseconds (default and shortest: 12600000 = 3.5 hours; longest: 86400000 = 24 hours; an unused sandbox goes sooner)",
     },
   };
   if (config.auxRepos?.length) {
@@ -2517,26 +2528,33 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // (or its default). Idempotent: if the branch is already current,
       // git fetch + checkout -B is a no-op on the worktree. Failures are
       // logged but don't abort setup — the image's baked default branch
-      // is still usable.
+      // is still usable. A repo with nothing checked out yet gets the time
+      // of a clone, and the answer's note says when it isn't there after it.
       const checkoutAuxBranches = async (session: Session): Promise<string[]> => {
         const notes: string[] = [];
         if (!config.auxRepos?.length) return notes;
         for (const aux of config.auxRepos) {
           const branch = auxBranches[aux.name] ?? aux.defaultBranch;
+          let empty = false;
+          let problem = "";
           try {
             log.push(`Aux ${aux.name}: fetching ${branch}...`);
             const jobId = await session.commands.runDetached(
+              `git -C ${aux.workDir} rev-parse -q --verify HEAD >/dev/null 2>&1 || echo empty; ` +
               checkoutAgainCommand(aux.workDir, branch, branch, aux.defaultBranch),
             );
-            const deadline = Date.now() + 60_000;
+            const started = Date.now();
+            const waitMs = () => (empty ? config.cloneTimeoutMs ?? 5 * 60_000 : 60_000);
             let done = false;
-            while (Date.now() < deadline) {
+            while (Date.now() - started < waitMs()) {
               await new Promise((r) => setTimeout(r, 2_000));
               const status = await session.commands.pollJob(jobId);
+              empty = /^empty$/m.test(status.stdout ?? "");
               if (status.done) {
                 done = true;
                 if (status.exitCode !== null && status.exitCode !== 0) {
-                  log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
+                  if (empty) problem = `fetching ${branch} failed (exit ${status.exitCode})`;
+                  else log.push(`Aux ${aux.name}: WARN ${branch} checkout failed (exit ${status.exitCode}); leaving on baked default.`);
                 } else {
                   log.push(`Aux ${aux.name}: on ${branch}`);
                   const said = checkoutNotes(status.stdout, aux.workDir);
@@ -2546,9 +2564,16 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
                 break;
               }
             }
-            if (!done) log.push(`Aux ${aux.name}: checkout still running after 60s; continuing.`);
+            if (!done && empty) problem = `fetching ${branch} is still running after ${Math.round(waitMs() / 1000)}s`;
+            else if (!done) log.push(`Aux ${aux.name}: checkout still running after 60s; continuing.`);
           } catch (err) {
-            log.push(`Aux ${aux.name}: WARN error — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+            const said = redactSecrets(err instanceof Error ? err.message : String(err));
+            if (empty) problem = said;
+            else log.push(`Aux ${aux.name}: WARN error — ${said}`);
+          }
+          if (problem) {
+            log.push(`Aux ${aux.name}: WARN not in the sandbox: ${problem}.`);
+            notes.push(`Repository ${aux.name} is not in this sandbox: ${aux.workDir} has no files, because ${problem}. Call this tool again to retry, or work without it.`);
           }
         }
         return notes;
@@ -2937,7 +2962,8 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       // prebake clones these alongside the primary; here we just refresh
       // them to the agent's requested branch. No-op when config has no
       // auxRepos (xyne-spaces and any other single-repo template).
-      await checkoutAuxBranches(session);
+      const auxNotes = await checkoutAuxBranches(session);
+      if (auxNotes.length > 0) lost = { note: [lost.note, ...auxNotes].filter(Boolean).join(" ") };
 
       // Author every commit as the human who triggered this run, with
       // Xyne Spaces as committer. Runs across primary + aux workdirs.
@@ -3092,7 +3118,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
     },
   };
   // only one setup at a time per chat and profile
-  return withRepoSetupSingleFlight(tool, profileKey, isBuiltInProfile(config) && Boolean(config.repoUrl || config.auxRepos?.length));
+  return withRepoSetupSingleFlight(tool, profileKey, getsSandbox(config) && Boolean(config.repoUrl || config.auxRepos?.length));
 }
 
 // Read-only git for the shared sbx-git sandbox: read ANY branch by ref without
@@ -3177,9 +3203,9 @@ const SHARED_SANDBOX_CREATING = new Map<string, Promise<Session>>();
  * gets the one whose list has the repository it asked for; a repository on neither list is not
  * available in a shared sandbox and the run is told so.
  *
- * All runs share one session per shared sandbox, so there is no per-claim snapshot clone (the
+ * All runs of an org share one session per shared sandbox, so there is no per-claim snapshot clone (the
  * cause of the rate-limit storm). The session is marked SHARED so the per-conversation ownership
- * check lets any caller use it, and READ-ONLY so nothing can be written or run in it.
+ * check lets any run of the org use it, and READ-ONLY so nothing can be written or run in it.
  *
  * A shared sandbox starts empty: it has no key, and git-gateway serves it only once it is claimed.
  * So the clone is started HERE, right after the claim, and the run waits for the one repository
@@ -3188,7 +3214,7 @@ const SHARED_SANDBOX_CREATING = new Map<string, Promise<Session>>();
 async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContext, reason?: string): Promise<string> {
   const { SBX_GIT } = await import("./repo-configs.js");
 
-  // Every workspace shares these sandboxes, so a shared sandbox's list may only come from a profile
+  // Every org's shared sandboxes are claimed with the same lists, so a list may only come from a profile
   // with NO workspace owner (one that ships in code, or an admin's row), never from a workspace's
   // own profile that carries the same key. The profiles the runtime gets from claw-auth carry
   // workspaceId on a workspace's own profile and nothing on the others. Until such a profile exists
@@ -3197,7 +3223,9 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
   const picked = pickSharedSandbox(requestedRepo, configs);
   if (!picked.ok) return picked.error;
   const { sandbox, repo } = picked;
-  const key = sandbox.sessionKey;
+  const orgId = context.meta?.["orgId"]?.trim();
+  if (!orgId) return "Error: The shared read-only sandbox needs the run's organisation, and this run has none.";
+  const key = sharedSandboxSessionKey(sandbox.profileKey, orgId);
 
   // Operator-selected repo context (agent.config.sbxGitRepos → meta.sbxGitRepos,
   // JSON string array). Advisory scope surfaced to the agent in the result text.
@@ -3261,10 +3289,10 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
           // sandbox, whichever of its repos the caller asked about).
           gitScope: signed.gitScope,
         });
-        // No owner → shared across conversations; mark it so ownership checks pass.
+        // No owner → shared across the org's conversations; mark it so ownership checks pass.
         // remember its profile, so it is reused only for that profile
         rememberSession(key, session, sandbox.template, undefined, sandbox.profileKey, NO_LIST);
-        SHARED_SESSIONS.add(session.id);
+        SHARED_SESSIONS.set(session.id, orgId);
         READONLY_SESSIONS.add(session.id);
         await reportExperimentSandboxCreated(context, session, sandbox.template);
         return session;
@@ -3297,7 +3325,16 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
 function isSandboxProvisioningFailure(result: string): boolean {
   if (!result.startsWith("Error")) return false;
   if (/timed out waiting for sandbox .* to reach running/i.test(result)) return true;
+  if (/timed out waiting for sandboxclaim .* to bind/i.test(result)) return true;
+  if (/making sandboxclaim .* took too long/i.test(result)) return true;
+  // kata-sdk's queue of sandboxes to start is full
+  if (/too many sandboxes are starting/i.test(result)) return true;
   return isStaleSessionError(new Error(result));
+}
+
+/** A failed result's first line. */
+function provisioningFailure(result: string): string {
+  return result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
 }
 
 export const sandboxRepoSetup: ToolDefinition = {
@@ -3329,7 +3366,7 @@ export const sandboxRepoSetup: ToolDefinition = {
       },
       sessionDurationMs: {
         type: "number",
-        description: "Write-sandbox lifetime in ms (default and shortest: 12600000 = 3.5 hours; an unused one goes sooner).",
+        description: "Write-sandbox lifetime in ms (default and shortest: 12600000 = 3.5 hours; longest: 86400000 = 24 hours; an unused one goes sooner).",
       },
     },
     required: [],
@@ -3371,15 +3408,13 @@ export const sandboxRepoSetup: ToolDefinition = {
     const allowWriteInReadOnlyJob = context.meta?.["allowWriteInReadOnlyJob"] === "true";
     const profile = pinnedRepo ? repoConfigs[pinnedRepo] : undefined;
     if (profile && !profile.repoUrl && context.meta?.["forceReadOnlySandbox"] !== "true") {
-      try {
-        // the pinned repo name is the profile key the signed list is asked for
-        return await makeRepoSetupTool(profile, pinnedRepo!).execute(
-          sessionDurationMs ? { sessionDurationMs } : {},
-          context,
-        );
-      } catch (err) {
-        return sandboxErr(err);
-      }
+      // the pinned repo name is the profile key the signed list is asked for
+      const result = await makeRepoSetupTool(profile, pinnedRepo!)
+        .execute(sessionDurationMs ? { sessionDurationMs } : {}, context)
+        .catch(sandboxErr);
+      // no room for it now: the run is deferred, as for a repository's sandbox below
+      if (isSandboxProvisioningFailure(result) && isSandboxUnavailableDeferEnabled()) return formatSandboxUnavailable(provisioningFailure(result));
+      return result;
     }
     const forcedReadOnly =
       (isReadOnlyJob(context.meta?.["eventType"], context.meta?.["conversationId"]) && !allowWriteInReadOnlyJob) ||
@@ -3463,7 +3498,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     // write/run/build against it. Only genuine provisioning failures trigger this
     // — bad-branch / repo-not-found errors pass through unchanged.
     if (isSandboxProvisioningFailure(result)) {
-      const firstLine = result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
+      const firstLine = provisioningFailure(result);
       // Flag-gated (SANDBOX_UNAVAILABLE_DEFER, default ON; =false restores the
       // old behaviour): instead of silently
       // substituting a read-only session — which lets a write-needing agent

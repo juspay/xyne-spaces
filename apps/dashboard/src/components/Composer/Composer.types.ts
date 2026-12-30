@@ -152,9 +152,6 @@ export interface ComposerPlusControl {
   webSearchEnabled: boolean;
   webSearchAccessible: boolean;
   onWebSearchToggle?: () => void;
-  deepResearchEnabled: boolean;
-  deepResearchAccessible: boolean;
-  onDeepResearchToggle?: () => void;
   /** Extra rows a host needs (the desktop sandbox switch). */
   extra?: ReactNode;
 }

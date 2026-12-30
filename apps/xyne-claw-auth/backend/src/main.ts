@@ -9,23 +9,23 @@ process.env.SERVICE_NAME ||= "xyne-claw-auth";
 
 import express from "express";
 import { CONFIG, encryptionKeys } from "./config.js";
-import { installParsers } from "./http/parsers.js";
 import { mountRoutes } from "./http/routes.js";
 import { bootWorkers, shutdownWorkers } from "./boot/workers.js";
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from "./otel/telemetry.js";
 import { registerDailyBriefGauges } from "./otel/daily-brief-metrics.js";
 import { redisService } from "./redis.js";
 import { agentRunRepository, settleRunStatsWrites } from "./repositories/agentRunRepository.js";
-// Disabled: WhatsApp is off.
-// import { closeMessagingAccountManager } from "./surfaces/messaging/bootstrap.js";
 import { startEventLoopMonitor } from "./lib/event-loop-monitor.js";
 import { setCanvasChunkOpener } from "xyne-claw-shared/mcp/vespa-direct";
+import { setUpReader } from "xyne-claw-shared/reader";
 import { openCanvasChunks } from "./services/canvasContent.js";
 
 // Fail at boot, not on the first request, when ENCRYPTION_KEY is missing or malformed.
 encryptionKeys();
 // Canvas hits in Vespa search carry chunks sealed to each canvas's key; open them here (Spaces tools, evals).
 setCanvasChunkOpener((res, workspaceId) => openCanvasChunks(res, workspaceId));
+// Run files are read one at a time here; the runtime and the MCP service read two.
+setUpReader({ filesAtOnce: 1, fileWaitMs: 55_000 });
 
 const app = express();
 // How many reverse proxies sit in front of this process. Without it Express
@@ -34,7 +34,6 @@ const app = express();
 // bucket shared by the whole company. A count rather than `true`: trusting the
 // whole chain lets a client forge X-Forwarded-For and pick its own bucket.
 app.set("trust proxy", CONFIG.trustedProxyHops);
-installParsers(app);
 mountRoutes(app);
 
 initializeOpenTelemetry();
@@ -55,11 +54,6 @@ listen(CONFIG.port, () => {
 
 async function shutdown(signal: string): Promise<void> {
   log.info(`[xyne-claw-auth] ${signal}. Shutting down.`);
-  // First, ahead of anything that can hang: until the leases are released the
-  // next pod cannot take the WhatsApp sockets, and each number stays offline
-  // for the full lease TTL after this process dies.
-  // Disabled: WhatsApp is off.
-  // await closeMessagingAccountManager().catch(() => {});
   const flushed = await Promise.race([
     Promise.all([
       agentRunRepository.flushAllToolInvocations().catch(() => undefined),

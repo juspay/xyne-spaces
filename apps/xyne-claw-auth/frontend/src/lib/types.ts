@@ -218,7 +218,7 @@ export interface ScheduledJob {
   readonly nextRunAt: string | null;
   readonly lastRunAt: string | null;
   readonly label: string | null;
-  /** "whatsapp": set up from a WhatsApp chat, results are texted back to its owner. */
+  /** "whatsapp": set up from a chat Claw no longer answers in; its runs are refused. */
   readonly replyMode: "thread" | "channel" | "whatsapp";
   /** Override target channel for `replyMode = "channel"`. Null = use the
    *  originating `channelId`. Settable from the Scheduled Jobs UI. */

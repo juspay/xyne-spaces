@@ -84,6 +84,16 @@ export function setSafeInlineImageHeaders(
 }
 
 /**
+ * `attachment` with any file name: a header holds only Latin-1, so `filename*` carries the name (RFC 6266) and
+ * `filename`, for old clients, has `_` for every other character.
+ */
+export function attachmentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '\\$&');
+  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+/**
  * Sets Content-Type / Content-Disposition on an attachment download response.
  *
  * Known-safe types (images, pdf, plain text, audio/video) keep their inline

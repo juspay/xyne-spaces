@@ -1,7 +1,6 @@
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { findWorkspacesOwningWebhookSeriesData, triggerAutomationWebhookInWorkspace } from '@/bypassAcl/apiRouteServices';
-import { webhookLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
 
 /**
@@ -10,7 +9,7 @@ import { logger } from '@/utils/logger';
  */
 
 /** POST /automation-webhooks/:seriesId/:secret: starts a run of the series' active webhook automation (202). */
-export const automationWebhookTrigger = controller(api.automationWebhooks.trigger, { rateLimit: webhookLimiter }, async (input, reply) => {
+export const automationWebhookTrigger = controller(api.automationWebhooks.trigger, { rateLimit: 'webhook' }, async (input, reply) => {
   const { seriesId, secret } = input.params;
   try {
     // The URL carries only the series id, which is not tied to a tenant: find the workspace that owns

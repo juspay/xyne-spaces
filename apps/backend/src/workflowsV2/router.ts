@@ -12,6 +12,7 @@ import { framesForCaller } from '@/framework/answerEncryption';
 import { ShareableEntityType } from '@xyne/shared';
 import { appResourceAccessService } from '@/services/appResourceAccessService';
 import { persistence, workflowRuntime } from './runtime';
+import { guardAttachments } from './attachmentAccess';
 import { attrsOf } from './utils';
 import type { AuthenticatedUser } from '@/types/express';
 import type { XyneCtx } from './types';
@@ -305,11 +306,14 @@ const packageRoutes: readonly RouteDefinition<XyneCtx>[] = createWorkflowRouter<
 /**
  * One package route by its key (`METHOD path`, as the package declares it), for a typed route
  * that serves it (src/api/apps/workflows). Throws at startup when an SDK bump renamed or dropped it.
+ *
+ * Every route comes with the workflow file rules around it (attachmentAccess.ts): who may open,
+ * upload into, or name a file in a request.
  */
 export const packageRoute = (key: string): RouteDefinition<XyneCtx> => {
   const route = packageRoutes.find((candidate) => `${candidate.method} ${candidate.path}` === key);
   if (!route) throw new Error(`[workflows] @xyne/workflow-sdk has no route ${key}`);
-  return route;
+  return guardAttachments(route);
 };
 
 /**

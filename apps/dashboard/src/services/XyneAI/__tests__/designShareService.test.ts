@@ -1,6 +1,7 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  designShareEnds,
   designShareQueryKey,
   designShareUrl,
   designShareViews,
@@ -60,6 +61,11 @@ describe('designShareService', () => {
     expect(designShareViews(0)).toBe('0 views');
     expect(designShareViews(1)).toBe('1 view');
     expect(designShareViews(12)).toBe('12 views');
+  });
+
+  it('says when the link ends', () => {
+    expect(designShareEnds(null)).toBe('No end date');
+    expect(designShareEnds('2027-01-26T12:00:00.000Z')).toMatch(/^Ends ./);
   });
 
   it('explains a 404 on publish as an unsaved version', () => {

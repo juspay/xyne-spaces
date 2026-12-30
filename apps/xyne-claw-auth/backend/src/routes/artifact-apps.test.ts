@@ -158,7 +158,8 @@ function publish(versionId = "v1"): void {
   state.apps.set("app-1", { ...app, visibility: "WORKSPACE", publishedVersionId: versionId });
 }
 
-describe("GET /:id/payload", () => {
+// Disabled (Artifact apps): the route is not mounted.
+describe.skip("GET /:id/payload", () => {
   const call = (userId: string | null, query: Record<string, string> = {}) => {
     const res = mockRes();
     return handlerFor("get", "/:id/payload")(mockReq(userId, { id: "app-1" }, query), res).then(() => res);
@@ -267,7 +268,7 @@ describe("publish / unpublish", () => {
 describe("a run's routes", () => {
   it("are reads only: publishing goes through the approval card", () => {
     const layers = (artifactAppsInternalRouter as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> }).stack;
-    expect(layers.flatMap((l) => (l.route ? [[Object.keys(l.route.methods).join(), l.route.path]] : []))).toEqual([["get", "/:id"], ["get", "/:id/payload"]]);
+    expect(layers.flatMap((l) => (l.route ? [[Object.keys(l.route.methods).join(), l.route.path]] : []))).toEqual([["get", "/:id"]]);
   });
 });
 

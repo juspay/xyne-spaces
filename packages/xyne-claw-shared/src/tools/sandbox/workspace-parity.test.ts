@@ -8,11 +8,13 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { startFakeK8s, type FakeK8s } from "./__tests__/fakes.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
 import { sandboxCreate, sandboxEditFile, sandboxReadFile, sandboxRun, sandboxWriteFile } from "./tools.js";
+
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
 
 const root = mkdtempSync(path.join(tmpdir(), "parity-"));
 process.env["WORKSPACE_ROOT"] = root;
@@ -28,7 +30,7 @@ const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://sandbox.test");
     const body = chunks.length > 0 ? (JSON.parse(Buffer.concat(chunks).toString()) as Record<string, string>) : {};
     try {
-      if (url.pathname === "/read") return send({ content: readFileSync(url.searchParams.get("path")!).toString("base64"), encoding: "base64" });
+      if (url.pathname === "/read") return send({ content: readFileSync(body["path"]!).toString("base64"), encoding: "base64" });
       if (url.pathname === "/write") {
         writeFileSync(body["path"]!, Buffer.from(body["content"]!, body["encoding"] === "base64" ? "base64" : "utf8"));
         return send({ path: body["path"], written: true });
@@ -63,6 +65,7 @@ beforeAll(async () => {
   setRepoConfigLoader(async () => ({}));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   plain = {
+    signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
     meta: { userId: "user-1", conversationId: "conv-parity", agentSlug: "test-agent" },
   };

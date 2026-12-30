@@ -7,7 +7,7 @@
  */
 import { CONFIG } from "../config.js";
 import { serviceAuthHeaders, type ServiceName } from "./service-assertion.js";
-import { callbackFetch } from "./safe-fetch.js";
+import { callbackFetch, spacesServiceOrigin } from "./safe-fetch.js";
 import type { CallbackRun } from "./run-callbacks.js";
 
 function origin(url: string | undefined): string | undefined {
@@ -41,7 +41,8 @@ export function serviceForUrl(url: string): ServiceName | undefined {
   if (!o) return undefined;
   if (isOwnUrl(url)) throw new Error(`internal-service-auth: ${o} is claw-auth itself; call the function (lib/run-callbacks.ts)`);
   if (origin(CONFIG.xyneClawUrl) === o) return "xyne-claw";
-  if ([CONFIG.spacesInternalUrl, CONFIG.spacesBackendUrl].map(origin).includes(o)) return "xyne-spaces";
+  const target = spacesServiceOrigin(o);
+  if ([CONFIG.spacesInternalUrl, CONFIG.spacesBackendUrl].map(origin).some((base) => base && spacesServiceOrigin(base) === target)) return "xyne-spaces";
   return undefined;
 }
 

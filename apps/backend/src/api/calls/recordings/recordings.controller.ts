@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { CallStatus, CallType } from '@xyne/shared';
-import { api, derive, type RouteBody } from '@xyne/spec';
+import { api, derive, joinTextTemplate, type RouteBody, type UnreadableString } from '@xyne/spec';
 import { callController } from '@/controllers/callController';
 import { DatabaseClient, db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
@@ -8,6 +8,7 @@ import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
 import { buildParticipantMap, numberTranscriptSegments } from '@/services/callDocumentService';
 import { callShareService } from '@/services/callShareService';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { queueTranscriptFieldsUpdate, type TranscriptDocField } from '@/services/callVespaQueue';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { summaryTemplateService } from '@/services/summaryTemplateService';
@@ -452,8 +453,15 @@ async function editRecording(
   callId: string,
   input: RouteBody<typeof api.calls.recordings.update>,
   user: AuthenticatedUser,
+  titleFacts?: { textIsEmpty: boolean; textLength: number },
 ): Promise<{ success: true; message: string }> {
   const userId = user.id;
+  if (input.title !== undefined && (!titleFacts || titleFacts.textIsEmpty)) {
+    throw new ContractError(400, { success: false, error: 'Title is required' });
+  }
+  if ((titleFacts?.textLength ?? 0) > 255) {
+    throw new ContractError(400, { success: false, error: 'Title must be at most 255 characters' });
+  }
   try {
     const call = await repositories.calls.findByExternalId(callId);
     if (
@@ -499,7 +507,7 @@ async function editRecording(
         const callMessage = await repositories.messages.findHeadMessageByCallId(callId);
         if (callMessage) {
           await repositories.messages.update(callMessage.messageId, {
-            content: `Recording Saved: ${input.title}`,
+            content: await recordingSavedContent(input.title, user.workspaceId),
             metadata: {
               ...((callMessage.metadata as Record<string, unknown>) || {}),
               operation: 'call_ended',
@@ -522,9 +530,16 @@ async function editRecording(
   }
 }
 
+/** A headless recording's message text, `Recording Saved: <title>`: the title is an UnreadableString, so the line is composed. */
+async function recordingSavedContent(title: UnreadableString, workspaceId: string): Promise<UnreadableString> {
+  const result = await composeSafe({ template: joinTextTemplate, inputs: { parts: ['Recording Saved: ', { sealed: title }] } }, { workspaceId });
+  if (result.unchanged) throw new Error('recording saved message: compose returned unchanged without a current value');
+  return result.value;
+}
+
 /** POST /calls/recordings/:callId/update: edit a recording. */
 export const updateRecording = controller(
   api.calls.recordings.update,
   { invalidRequest: firstIssue },
-  ({ params, body, user }) => editRecording(params.callId, body, user!),
+  ({ params, body, derived, user }) => editRecording(params.callId, body, user!, derived?.fields.title),
 );

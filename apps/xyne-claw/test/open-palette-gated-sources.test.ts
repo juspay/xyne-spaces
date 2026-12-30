@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadCustomTools } from "../src/custom-tools.js";
-import { classifyToolRisk } from "xyne-claw-shared";
+import { readsSandboxOnly, sandboxToolsFor, withoutSelfStarting } from "../src/read-only-sandbox.js";
+import { classifyToolRisk, getAllCustomTools, openPaletteAdmits, SBX_GIT } from "xyne-claw-shared";
 
 /**
  * The open palette exists to "let an agent reach tools nobody granted it".
@@ -79,10 +81,68 @@ describe("undeclared custom tools do not claim to be read-only", () => {
     expect(classifyToolRisk("sandbox-destroy", tool.isWriteTool)).toBe("destructive");
   });
 
-  it("preserves an explicit read-only declaration", () => {
-    const tool = load("all").find((t) => t.name === "postman-sbx-run-collection") as
-      | { isWriteTool?: boolean }
-      | undefined;
-    if (tool) expect(tool.isWriteTool).toBe(false);
+  it("keeps a tool's own word that it only reads", () => {
+    const registered = getAllCustomTools().find((t) => t.slug === "sandbox-write-file")!;
+    registered.isWriteTool = false;
+    try {
+      const tool = load("all").find((t) => t.name === "sandbox-write-file") as { isWriteTool?: boolean };
+      expect(tool.isWriteTool).toBe(false);
+    } finally {
+      delete registered.isWriteTool;
+    }
+  });
+
+  it("classifies the collection runner as a write", () => {
+    const tool = load("all").find((t) => t.name === "postman-sbx-run-collection") as { isWriteTool?: boolean };
+    expect(tool.isWriteTool).toBeUndefined();
+    expect(openPaletteAdmits("read", "postman-sbx-run-collection", tool.isWriteTool)).toBe(false);
+  });
+});
+
+describe("read-only runs", () => {
+  it("leave out every tool that writes to a sandbox or runs code in it", () => {
+    const loaded = names(load("all"));
+    for (const name of [
+      "sandbox-run", "sandbox-run-detached", "sandbox-write-file", "sandbox-edit-file", "sandbox-copy-in",
+      "sandbox-create", "sandbox-destroy", "postman-sbx-run-collection", "create-video-explainer",
+    ]) {
+      expect(loaded.has(name), name).toBe(true);
+      expect(SBX_GIT.disabledTools, name).toContain(name);
+    }
+  });
+
+  const run = { restricted: false, forced: false, readOnlyJob: false };
+  it.each([
+    ["a plan, a brief or a proactive run", { ...run, restricted: true }, true],
+    ["an agent set to only read", { ...run, forced: true }, true],
+    ["a scheduled run", { ...run, readOnlyJob: true }, true],
+    ["a scheduled run pinned to a repository", { ...run, readOnlyJob: true, pinnedProfile: { repoUrl: "https://example.com/r" } }, true],
+    ["a scheduled run pinned to a profile without one", { ...run, readOnlyJob: true, pinnedProfile: {} }, false],
+    ["an ordinary run", run, false],
+  ])("%s", (_what, of, readOnly) => {
+    expect(readsSandboxOnly(of)).toBe(readOnly);
+    const left = names(sandboxToolsFor(readsSandboxOnly(of), load("all")));
+    for (const name of ["sandbox-write-file", "sandbox-run", "sandbox-run-detached"]) expect(left.has(name), name).toBe(!readOnly);
+    expect(left.has("sandbox-read-file")).toBe(true);
+  });
+
+  it.each([
+    ["a scheduled run", { scheduled: true, artifactApp: false }, ["schedule-task"]],
+    // Disabled (Artifact apps): create-app, publish-app and read-app-file are not registered.
+    ["an artifact app's run", { scheduled: false, artifactApp: true }, ["schedule-task"]],
+    ["any other run", { scheduled: false, artifactApp: false }, []],
+  ])("%s starts nothing of its own kind", (_what, startedBy, gone) => {
+    const all = load("all");
+    const left = names(withoutSelfStarting(startedBy, all));
+    expect([...names(all)].filter((name) => !left.has(name)).sort()).toEqual(gone);
+  });
+
+  // The palette is put together inside /run's handler, so check there that all of it starts from the one list.
+  it("take the list before the catalog, the subagents and a delegated agent get their tools", () => {
+    const src = readFileSync(new URL("../src/routes/run.ts", import.meta.url), "utf8");
+    expect(src).toContain("const restrictedMode = isPlanMode || isDailyBrief || isProactivity;");
+    expect(src).toContain("const customToolDefs = withoutSelfStarting(startedBy, sandboxToolsFor(readOnlySandbox, customToolsResult.tools));");
+    expect(src).toContain('withoutSelfStarting(startedBy, sandboxToolsFor(calleeMeta["forceReadOnlySandbox"] === "true", calleeCustom.tools))');
+    expect(src).not.toContain('"sandbox-run-detached"');
   });
 });

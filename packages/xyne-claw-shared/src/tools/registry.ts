@@ -16,10 +16,8 @@ import * as sandbox from "./sandbox/index.js";
 import * as sandboxPw from "./sandbox-pw/index.js";
 import * as createReport from "./create-report/index.js";
 import * as deskReport from "./desk-report/index.js";
-import * as genius from "./genius/index.js";
 import * as visualize from "./visualize/index.js";
 import * as webSearch from "./web-search/index.js";
-import * as deepResearch from "./deep-research/index.js";
 import * as generateImage from "./generate-image/index.js";
 import * as postmanSbx from "./postman-sbx/index.js";
 import * as todo from "./todo/index.js";
@@ -33,9 +31,7 @@ import * as reactArtifact from "./react-artifact/index.js";
 import * as recordSkill from "./record-skill/index.js";
 import * as agentTools from "./agent-tools/index.js";
 import * as openUrl from "./open-url/index.js";
-import * as workspaceBrowser from "./workspace-browser/index.js";
 import * as localSessions from "./local-sessions/tools.js";
-import * as appControl from "./app-control/tools.js";
 import * as workspacePlan from "./workspace-plan/index.js";
 import * as localSandbox from "./local-sandbox/index.js";
 import * as localContainer from "./local-container/index.js";
@@ -55,9 +51,7 @@ register(codeArtifacts.postCodeBlock);
 register(codeArtifacts.postDiff);
 register(codeArtifacts.postChart);
 register(openUrl.openUrl);
-for (const t of workspaceBrowser.WORKSPACE_BROWSER_TOOLS) register(t);
 for (const t of localSessions.LOCAL_SESSION_TOOLS) register(t);
-for (const t of appControl.APP_CONTROL_TOOLS) register(t);
 register(workspacePlan.updatePlan);
 for (const t of localSandbox.LOCAL_SANDBOX_TOOLS) register(t);
 for (const t of localContainer.LOCAL_CONTAINER_TOOLS) register(t);
@@ -154,9 +148,10 @@ register(researchAgent.reviewPullRequest);
 // other format these single-purpose tools never handled. The definitions stay
 // in the tree because agent-chat.ts still parses the SLIDE_JSON markers on
 // historical messages; only the registration is gone.
-register(reactArtifact.createReactArtifactTool);
-register(reactArtifact.readArtifactAppFileTool);
-register(reactArtifact.publishArtifactAppTool);
+// Disabled (Artifact apps): no agent builds, reads or publishes an app.
+// register(reactArtifact.createReactArtifactTool);
+// register(reactArtifact.readArtifactAppFileTool);
+// register(reactArtifact.publishArtifactAppTool);
 
 // Register create-html-report tool — renders a markdown report into a
 // standalone HTML file and attaches it, leaving a short summary inline in
@@ -164,17 +159,12 @@ register(reactArtifact.publishArtifactAppTool);
 register(createReport.createHtmlReportTool);
 register(deskReport.createDeskReportTool);
 
-// Register genius tools
-register(genius.geniusAnalyticsTool);
-register(genius.geniusInvestigationTool);
-
 // Register visualize tool — renders a chart from data the agent already has,
 // reusing the Analytics module's chart contracts + renderer registry.
 register(visualize.visualizeTool);
 
-// Register web-search and deep-research tools
+// Register web-search tool
 register(webSearch.webSearchTool);
-register(deepResearch.deepResearchTool);
 
 // Register generate-image tool
 register(generateImage.generateImageTool);

@@ -9,11 +9,11 @@ import { z } from 'zod';
 import { Bot, UnifiedBaseBot } from '@/bots/unified/index.js';
 import type { BotExecutionContext, InternalBotDefinition, BotEvent } from '@/bots/unified/types/index.js';
 
-type TicketBotInput = { message: string };
+type TicketBotInput = { message?: string };
 type TicketBotOutput = { response: string };
 
 const TicketBotInputSchema = z.object({
-  message: z.string(),
+  message: z.string().optional(),
 });
 
 const TicketBotOutputSchema: z.ZodType<TicketBotOutput> = z.object({

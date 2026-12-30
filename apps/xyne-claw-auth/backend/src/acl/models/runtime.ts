@@ -2,7 +2,7 @@ import type { ModelRules } from "../models.js";
 
 /** Card actions, runtime and service callbacks. */
 export const RUNTIME_MODELS = {
-  // A run's call into its person's desktop app (lib/surface-calls.ts); the device side acts as the device's owner.
+  // Unused since agents lost access to the desktop app's browser and window; the table is not yet dropped.
   SurfaceCall: { owner: "userId", org: "orgId" },
   // Sandbox profiles are an org's: a run reads its own org's (/internal/sandbox-repos). Spaces' profile
   // editor lists a workspace's org's profiles (/internal/sandbox-profiles reads); its changes run as

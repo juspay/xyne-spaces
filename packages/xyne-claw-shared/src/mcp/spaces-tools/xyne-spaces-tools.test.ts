@@ -22,7 +22,10 @@ vi.mock("../xyne-spaces-client.js", async (original) => ({
   ...mocks,
   SpacesApiError: (await original<typeof import("../xyne-spaces-client.js")>()).SpacesApiError,
 }));
-vi.mock("../spaces-api/messages.js", () => ({ getClawAttachment: mocks.getClawAttachment }));
+vi.mock("../spaces-api/messages.js", async (original) => ({
+  ...(await original<typeof import("../spaces-api/messages.js")>()),
+  getClawAttachment: mocks.getClawAttachment,
+}));
 const { setMcpServersHost } = await import("./host.js");
 setMcpServersHost({
   ingestAttachments: mocks.ingestAttachments,
@@ -62,142 +65,52 @@ describe("spaces-fetch-attachment", () => {
     global.fetch = vi.fn();
   });
 
-  it("converts a large PDF to markdown instead of returning base64 through MCP", async () => {
+  const fetchAttachment = async () => {
+    const result = await (await fetchAttachmentTool()).handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
+    return { result, text: result.content[0]?.text ?? "" };
+  };
+
+  it("downloads from the Claw route and extracts a readable file to markdown", async () => {
     mockMeta();
-    mocks.spacesFetch.mockResolvedValueOnce({
-      url: "https://storage.local/signed-report-url",
-      filename: "Lotuspay Webappsec final report.pdf",
-      mimeType: "application/pdf",
-      size: 11 * 1024 * 1024,
-      expiresInMinutes: 10,
-    });
-    mocks.ingestAttachments.mockResolvedValueOnce({
-      success: true,
-      files: [{
-        path: "Lotuspay Webappsec final report.pdf.md",
-        content: "# Extracted report\n\nFindings summary",
-      }],
-    });
-
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toContain("extracted it to markdown");
-    expect(text).toContain("Findings summary");
-    expect(text).not.toContain("[SPACES_ATTACHMENT:");
-    expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
-    expect(mocks.spacesFetch).toHaveBeenCalledWith("/api/attachments/att-1/signed-url");
-    expect(mocks.recordedHostOp).toHaveBeenCalledWith("attachments-ingest", expect.any(Function));
-    expect(mocks.ingestAttachments).toHaveBeenCalledWith([{
-      fileName: "Lotuspay Webappsec final report.pdf",
-      mimeType: "application/pdf",
-      url: "https://storage.local/signed-report-url",
-      size: 11 * 1024 * 1024,
-    }]);
-  });
-
-  it("falls back to /download when the signed-url route is unavailable, ingesting via base64 data", async () => {
-    // The prod bug: /signed-url is not deployed, so it 404s. The tool must not
-    // give up — it fetches the bytes via the authenticated /download route and
-    // hands claw base64 `data` instead of a `url`.
-    mockMeta();
-    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
-    mocks.spacesFetchBuffer.mockResolvedValueOnce({
-      buffer: Buffer.from("%PDF-1.7 fake bytes"),
-      contentType: "application/pdf",
-    });
+    const buffer = Buffer.from("%PDF-1.7 fake bytes");
+    mocks.spacesFetchBuffer.mockResolvedValueOnce({ buffer, contentType: "application/octet-stream" });
     mocks.ingestAttachments.mockResolvedValueOnce({ success: true, files: [{ path: "report.md", content: "Findings summary" }] });
 
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
+    const { result, text } = await fetchAttachment();
     expect(result.isError).toBeUndefined();
-    expect(text).toContain("via a direct download");
     expect(text).toContain("Findings summary");
-    expect(mocks.spacesFetchBuffer).toHaveBeenCalledWith("/api/attachments/att-1/download");
-    // claw receives base64 `data`, never a `url`, on the fallback path.
-    const ingested = mocks.ingestAttachments.mock.calls[0]![0][0];
-    expect(ingested.data).toBe(Buffer.from("%PDF-1.7 fake bytes").toString("base64"));
-    expect(ingested.url).toBeUndefined();
+    expect(text).not.toContain("[SPACES_ATTACHMENT:");
+    expect(mocks.spacesFetchBuffer.mock.calls[0]?.[0]).toBe("/api/attachments/claw/att-1/download");
+    expect(mocks.spacesFetch).not.toHaveBeenCalled();
+    expect(mocks.ingestAttachments).toHaveBeenCalledWith([
+      { fileName: "Lotuspay Webappsec final report.pdf", mimeType: "application/pdf", data: buffer.toString("base64"), size: buffer.length },
+    ]);
   });
 
-  it("returns unsupported-but-small file bytes inline via the /download fallback without a second fetch", async () => {
-    mockMeta({ originalFilename: "capture.bin", mimetype: "application/octet-stream", size: 1024 });
-    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
-    mocks.spacesFetchBuffer.mockResolvedValueOnce({
-      buffer: Buffer.from("raw-bytes"),
-      contentType: "application/octet-stream",
-    });
+  it("returns a small unsupported file inline, and refuses a large one", async () => {
+    mockMeta({ originalFilename: "capture.bin", mimetype: "application/octet-stream", size: 9 });
+    mocks.spacesFetchBuffer.mockResolvedValueOnce({ buffer: Buffer.from("raw-bytes"), contentType: "application/octet-stream" });
+    expect((await fetchAttachment()).text).toBe(`[SPACES_ATTACHMENT:capture.bin:application/octet-stream]\n${Buffer.from("raw-bytes").toString("base64")}`);
 
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toContain("[SPACES_ATTACHMENT:capture.bin:application/octet-stream]");
-    expect(text).toContain(Buffer.from("raw-bytes").toString("base64"));
-    // The bytes were already pulled for the fallback — do not fetch them again.
-    expect(mocks.spacesFetchBuffer).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns an honest not-found/no-access error when BOTH signed-url and /download fail", async () => {
-    // /download runs the real attachment ACL, so a failure here is genuine —
-    // the message must not claim a storage outage or suggest re-uploading.
-    mockMeta();
-    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
-    mocks.spacesFetchBuffer.mockRejectedValueOnce(new Error("Spaces API 403: Forbidden"));
-
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
+    mockMeta({ originalFilename: "capture.bin", mimetype: "application/octet-stream", size: 6 * 1024 * 1024 });
+    mocks.spacesFetchBuffer.mockResolvedValueOnce({ buffer: Buffer.alloc(6 * 1024 * 1024), contentType: "application/octet-stream" });
+    const { result, text } = await fetchAttachment();
     expect(result.isError).toBe(true);
-    expect(text).toContain("neither the signed-url nor the direct-download route returned it");
-    expect(text).toContain("does not have access");
-    expect(text).not.toMatch(/storage backend|re-upload/i);
-    expect(mocks.ingestAttachments).not.toHaveBeenCalled();
-  });
-
-  it("does not attempt the /download fallback for a file over the fallback size limit", async () => {
-    mockMeta({ originalFilename: "huge.pdf", mimetype: "application/pdf", size: 80 * 1024 * 1024 });
-    mocks.spacesFetch.mockRejectedValueOnce(new Error("Spaces API 404: Not Found"));
-
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBe(true);
-    expect(text).toContain("direct-download limit");
-    expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
-  });
-
-  it("returns an actionable oversize error for unsupported large files", async () => {
-    mockMeta({
-      originalFilename: "packet-capture.bin",
-      mimetype: "application/octet-stream",
-      size: 8 * 1024 * 1024,
-    });
-    mocks.spacesFetch.mockResolvedValueOnce({
-      url: "https://storage.local/signed-bin-url",
-      filename: "packet-capture.bin",
-      mimeType: "application/octet-stream",
-      size: 8 * 1024 * 1024,
-      expiresInMinutes: 10,
-    });
-
-    const tool = await fetchAttachmentTool();
-    const result = await tool.handler({ attachmentId: "att-1" }, { userId: "u1", authMode: "user" });
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBe(true);
-    expect(text).toContain("too large for the raw inline fallback");
     expect(text).toContain("Limit: 5.00 MB (5242880 bytes)");
-    expect(text).toContain("text/PDF/DOCX/XLSX/PPTX/HTML/ZIP");
-    expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
     expect(mocks.ingestAttachments).not.toHaveBeenCalled();
+  });
+
+  it("says why a download failed, and never starts one over the limit", async () => {
+    mockMeta();
+    mocks.spacesFetchBuffer.mockRejectedValueOnce(new Error("Spaces API 500: Failed to download attachment"));
+    const failed = await fetchAttachment();
+    expect(failed.result.isError).toBe(true);
+    expect(failed.text).toContain("Spaces API 500: Failed to download attachment");
+
+    mocks.spacesFetchBuffer.mockClear();
+    mockMeta({ size: 80 * 1024 * 1024 });
+    expect((await fetchAttachment()).text).toContain("download limit");
+    expect(mocks.spacesFetchBuffer).not.toHaveBeenCalled();
   });
 });
 
@@ -367,6 +280,27 @@ describe("write tool facts and the call clock", () => {
   });
 });
 
+describe("spaces-emails", () => {
+  it("leaves out the quoted mail and the tags", async () => {
+    const mail = async (body: string) => {
+      mocks.spacesFetch.mockImplementation(async (path: string) =>
+        path.startsWith("/api/email/claw/") ? { emails: [{ id: "m1", type: "DEFAULT", subject: "s", from: "a@x.io", to: ["b@x.io"], createdAt: "2026-12-01T00:00:00Z", body }] } : {});
+      const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-emails")!;
+      const text = (await tool.handler({ conversationId: "c1" }, { userId: "u1", authMode: "user" })).content[0]?.text ?? "";
+      return /Body: (.*)/.exec(text)?.[1];
+    };
+    expect(await mail(`<p>new <b>text</b></p><div class="gmail_quote">old</div>`)).toBe("new text");
+    expect(await mail(`new<div data-class=x class="gmail_quote">old</div>`)).toBe("new");
+    expect(await mail(`new<blockquote class='a gmail_attr'>old</blockquote>`)).toBe("new");
+    expect(await mail(`new<div class="other">kept</div>`)).toBe("new kept");
+    const start = performance.now();
+    await mail(`<div ${"class=".repeat(100_000)}`);
+    await mail("<div".repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(3000);
+    mocks.spacesFetch.mockReset();
+  }, 60_000);
+});
+
 describe("Claw Vespa tools", () => {
   const ctx = { userId: "u1", authMode: "user" as const };
   const run = async (name: string, args: Record<string, unknown>, answer: unknown) => {
@@ -442,13 +376,19 @@ describe("Claw Vespa tools", () => {
     mocks.spacesFetch.mockReset();
     mocks.spacesFetch.mockImplementation(async (path: string) =>
       path.includes("activity-profile")
-        ? { success: true, profile: { name: "ENC:v1|k|c2Vj", email: "ada@x.io", channelWeights: { "channel:c1": 0.5 }, userWeights: {}, channelTimestamps: { "channel:c1": 1_700_000_000_000 }, userTimestamps: {} } }
-        : {},
+        ? { success: true, profile: { name: "ENC:v1|k|c2Vj", email: "ada@x.io", channelWeights: { "channel:c1": 0.5, "channel:c2": 0.4 }, userWeights: { "user:u7": 1 }, channelTimestamps: { "channel:c1": 1_700_000_000_000 }, userTimestamps: {} } }
+        : path.includes("/channels/claw/info")
+          ? { channels: [{ id: "c1", name: "general", scopeType: "DEFAULT", type: "DEFAULT", visibility: "PUBLIC" }] }
+          : {},
     );
     const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-user-activity-context")!;
     const text = (await tool.handler({ userId: "u9" }, ctx)).content.map((c: { text?: string }) => c.text ?? "").join("\n");
     expect(text).toContain("<ada@x.io>");
+    expect(text).toContain("#general");
     expect(text).toContain("channelId: c1");
+    // what could not be looked up is left out
+    expect(text).not.toContain("c2");
+    expect(text).not.toContain("u7");
     expect(text).not.toContain("ENC:");
     mocks.spacesFetch.mockReset();
   });

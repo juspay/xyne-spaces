@@ -157,8 +157,7 @@ function formatRelativeCheckedAt(ts: number | undefined): string | null {
  * ───────────────────────────────────────────────────────────────────── */
 
 const DELEGATION_TOGGLES: ReadonlyArray<{ feature: ConnectionFeature; label: string; hint: string }> = [
-  // Disabled: WhatsApp and the Gmail inbox are off.
-  // { feature: "whatsapp", label: "Allow on WhatsApp", hint: "Writes you approve from WhatsApp can use this connection." },
+  // Disabled: the Gmail inbox is off.
   // { feature: "gmail-inbox", label: "Allow for the Gmail inbox", hint: "Claw can watch and read your inbox for proactive suggestions." },
   { feature: "app-connectors", label: "Allow in apps", hint: "Apps your agents build can call this connection." },
   {

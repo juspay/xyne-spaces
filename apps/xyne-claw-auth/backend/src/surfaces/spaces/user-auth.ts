@@ -54,7 +54,7 @@ export async function resolveAgentSpacesAuth(args: {
 }
 
 /** SpacesAuthContext for the in-process Spaces client from an agent token. */
-export function agentSpacesAuthContext(a: SpacesAgentAuth): SpacesAuthContext {
+function agentSpacesAuthContext(a: SpacesAgentAuth): SpacesAuthContext {
   return { agentToken: a.agentToken, workspaceId: a.workspaceId, baseUrl: CONFIG.spacesInternalUrl };
 }
 

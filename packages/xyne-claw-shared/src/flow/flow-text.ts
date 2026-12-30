@@ -1,3 +1,4 @@
+import { replaceTags } from "../text-clean.js";
 import type { FlowComponent } from "./builder.js";
 
 /**
@@ -79,14 +80,17 @@ export function extractTextFromFlowJson(content: string): string {
 export function extractCleanTextFromFlowJson(content: string): string {
   const raw = extractTextFromFlowJson(content);
   if (!raw) return "";
-  return raw
-    .replace(/<userid:[^>]+>/g, "")
-    .replace(/<channelid:[^>]+>/g, "#channel")
-    .replace(/<broadcast:channel>/gi, "@channel ")
-    .replace(/<broadcast:here>/gi, "@here ")
-    .replace(/<broadcast:([^>]+)>/gi, "@$1")
-    .replace(/<([^|>]+)\|([^>]+)>/g, "$2")
-    .replace(/<(https?:[^>]+)>/g, "$1")
+  let text = replaceTags(raw, /<userid:[^>]+>/g, "");
+  text = replaceTags(text, /<channelid:[^>]+>/g, "#channel");
+  text = replaceTags(text, /<broadcast:channel>/gi, "@channel ");
+  text = replaceTags(text, /<broadcast:here>/gi, "@here ");
+  text = replaceTags(text, /<broadcast:([^>]+)>/gi, "@$1");
+  // <url|label>: the label.
+  text = replaceTags(text, /<(?!\|)([^>]+)>/g, (tag, inner) => {
+    const bar = inner!.indexOf("|");
+    return bar > 0 && bar < inner!.length - 1 ? inner!.slice(bar + 1) : tag;
+  });
+  return replaceTags(text, /<(https?:[^>]+)>/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }

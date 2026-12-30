@@ -1,9 +1,11 @@
 import rateLimit, { ipKeyGenerator, type RateLimitRequestHandler } from "express-rate-limit";
-import type { Request, Response } from "express";
+import type { Request } from "express";
 import { createHash } from "node:crypto";
 import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "../lib/service-assertion.js";
 import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
+import { EVENT_HEADER, isSpacesEvent } from "../lib/spaces-delegation.js";
 import { createLogger } from "../logger.js";
+import { principalOf } from "../acl/principal.js";
 
 const log = createLogger("rate-limiters");
 
@@ -84,7 +86,7 @@ function hasValidServiceAssertion(req: Request, allow: readonly CallerService[])
 }
 
 /** The runtime is never limited; Spaces only on SPACES_UNLIMITED_PREFIXES. */
-function isInternalCaller(req: Request, _res: Response): boolean {
+function isInternalCaller(req: Request): boolean {
   return hasValidServiceAssertion(req, ["xyne-claw"]);
 }
 
@@ -106,16 +108,23 @@ export function isUnlimitedSpacesCall(req: Request): boolean {
   );
 }
 
+/** Whether a webhook call shows its sender: the runtime's or Spaces' service assertion, or an event Spaces signed. */
+export async function isSignedWebhookCall(req: Request): Promise<boolean> {
+  return hasValidServiceAssertion(req, ["xyne-claw", "xyne-spaces"]) || (await isSpacesEvent(req.headers[EVENT_HEADER]));
+}
+
 export function createRequesterLimiter(options: {
   windowMs: number;
   max: number;
   keyGenerator?: (req: Request) => string;
+  /** Whose calls aren't counted; by default the runtime's. */
+  skip?: (req: Request) => boolean;
 }): RateLimitRequestHandler {
   return rateLimit({
     windowMs: options.windowMs,
     max: options.max,
     keyGenerator: options.keyGenerator ?? requesterKey,
-    skip: isInternalCaller,
+    skip: options.skip ?? isInternalCaller,
     message: {
       success: false,
       error: "Too many requests. Please slow down and try again shortly.",
@@ -126,6 +135,46 @@ export function createRequesterLimiter(options: {
 }
 
 export const apiLimiter: RateLimitRequestHandler = createRequesterLimiter({ windowMs: 60 * 1000, max: 600 });
+
+/** Spaces' calls apiLimiter skips (isUnlimitedSpacesCall): one high limit for all of them. */
+export const spacesCallLimiter: RateLimitRequestHandler = rateLimit({
+  windowMs: 60 * 1000,
+  max: 6000,
+  keyGenerator: () => "xyne-spaces",
+  message: { success: false, error: "Too many calls from Spaces. Try again in a minute." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/** One person's agent searches. */
+export const agentSearchLimiter: RateLimitRequestHandler = createRequesterLimiter({ windowMs: 60 * 1000, max: 30 });
+
+/** One run's calls to a route of the runtime's; mounted after requireAgentRun, which sets the run's principal. */
+export const runCallLimiter: RateLimitRequestHandler = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  keyGenerator: (req) => {
+    const p = principalOf(req);
+    return p?.kind === "run" ? `run:${p.sessionId}` : clientIpKey(req);
+  },
+  message: { success: false, error: "This run made too many calls. Try again in a minute." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/**
+ * Starting a chat turn, per person and on every chat route together. Mount before the route's guard
+ * and after auth. A call a service makes for a person counts as theirs.
+ */
+export const runStartLimiter: RateLimitRequestHandler = createRequesterLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  keyGenerator: (req) => {
+    const p = principalOf(req);
+    return p && p.kind !== "service" ? `person:${p.orgId}:${p.userId}` : identityOrIpKey(req);
+  },
+  skip: () => false,
+});
 
 
 export const publicShareLimiter: RateLimitRequestHandler = createRequesterLimiter({

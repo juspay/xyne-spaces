@@ -156,7 +156,7 @@ const DigitalTwinSettingsTab = (): ReactElement => {
           title='Memory approval'
           description={
             auto
-              ? 'High-confidence memories are saved automatically. Lower-confidence ones still wait for your review.'
+              ? 'High-confidence memories are saved automatically. Lower-confidence ones, and ones that rest only on calls, canvases or other people’s messages, wait for your review.'
               : 'Every memory waits in your review queue until you approve it.'
           }
           divided={auto}

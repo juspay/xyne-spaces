@@ -32,7 +32,7 @@
  */
 
 import { readFile, unlink } from "node:fs/promises";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import { join } from "node:path";
 import type { Prisma } from "@prisma/client";
 import { bankIdForAgentOrg, buildRetainMission, getMemoryProvider, isDigitalTwinAgent } from "xyne-claw-shared";
@@ -362,7 +362,7 @@ async function runBatchCuration(
       logger.error("[memory-cron] Auto-curate failed for session", {
         batchId,
         sessionId: sid,
-        err: errMsg(err),
+        err: errKind(err),
       });
       failedSessions.push(sid);
     }
@@ -936,7 +936,7 @@ export async function persistSubsystemReviews(
           agentSlug: transcript.agentSlug,
           sessionId: transcript.sessionId,
           subsystem: c.subsystem,
-          err: errMsg(err),
+          err: errKind(err),
         });
       }
     }

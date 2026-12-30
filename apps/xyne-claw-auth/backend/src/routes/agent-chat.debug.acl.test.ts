@@ -75,6 +75,7 @@ beforeEach(() => {
   state.bundle = {
     success: true,
     data: {
+      debugDir: "/sessions/example/debug",
       runs: runs.map(([sessionId, userId]) => ({ fileName: `${sessionId}.json`, data: { sessionId, userId, task: `task ${sessionId}` } })),
       subagents: runs.map(([sessionId]) => ({ fileName: `sub-${sessionId}.json`, data: { parentSessionId: sessionId } })),
       debugSession: { sessionId: "s-other-private", userId: "a" },
@@ -87,6 +88,7 @@ describe("an editor of one agent, in a shared thread", () => {
   it("sees that agent's runs, and nothing of a private run or one whose row they may not read", async () => {
     const { status, body } = await debugAs("b");
     expect(status).toBe(200);
+    expect(body["data"]).not.toHaveProperty("debugDir");
     expect(body["data"].runs.map((r: any) => r.data.sessionId)).toEqual(["s-b", "s-shared"]);
     expect(body["data"].subagents.map((s: any) => s.data.parentSessionId)).toEqual(["s-b", "s-shared"]);
     expect(body["data"].debugSession).toBeNull();
@@ -94,5 +96,11 @@ describe("an editor of one agent, in a shared thread", () => {
     // Their own run's text stays; a teammate's is withheld.
     expect(body["data"].runs[0].data.task).toBe("task s-b");
     expect(JSON.stringify(body)).not.toContain("task s-shared");
+  });
+
+  it("gets the events the session itself holds, not the separate list", async () => {
+    (state.bundle["data"] as Record<string, unknown>)["debugSession"] = { sessionId: "s-b", userId: "b", events: [{ kind: "tool_execution_start", tool: "calendar" }] };
+    const { body } = await debugAs("b");
+    expect(body["data"].debugEvents).toEqual([{ kind: "tool_execution_start", tool: "calendar" }]);
   });
 });

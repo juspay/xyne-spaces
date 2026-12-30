@@ -96,10 +96,18 @@ test("generated sections: a thing's Timeline", () => {
   assert.ok(block.includes("## Timeline") && block.includes("[[2026-12-07-x|Moved brain search to Vespa]]"));
 });
 
-test("chunkSource keeps the heading path and line spans", () => {
+test("a long heading is not copied into the chunks under it", () => {
+  const chunks = chunkSource(`# ${"x".repeat(10_000)}\n${"## a\nw\n".repeat(1000)}`, "Title");
+  assert.equal(chunks.length, 1001);
+  assert.equal(chunks[1].text, "Title\n\n## a\nw");
+  assert.equal(chunkSource("## a\nw\n".repeat(2000), "Title").length, 2000);
+  assert.throws(() => chunkSource("## a\nw\n".repeat(2001), "Title"), /more than 2000 chunks/);
+});
+
+test("chunkSource keeps the title and line spans", () => {
   const chunks = chunkSource("# Weekly sync\n\n## Decisions\nUse Vespa.\n", "Weekly sync");
   assert.equal(chunks.length, 2);
-  assert.ok(chunks[1].text.startsWith("Weekly sync > Decisions"));
+  assert.ok(chunks[1].text.startsWith("Weekly sync\n\n## Decisions"));
   assert.match(chunks[1].span, /^L3-\d+$/);
 });
 

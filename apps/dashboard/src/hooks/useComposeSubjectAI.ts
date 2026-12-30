@@ -102,7 +102,6 @@ export function useComposeSubjectAI(
               channelIds: [],
               conversationId: '',
               webSearchEnabled: false,
-              deepResearchEnabled: false,
               researchContext: null,
               attachments: [],
               localUserMessageId: userMessageId,

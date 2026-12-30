@@ -20,6 +20,25 @@ interface EventProperties {
     | number[];
 }
 
+/** Attributes that can hold the name of a file, a person or a channel: PostHog gets none of them. */
+const PRIVATE_ATTRIBUTES = [
+  'data-track-metadata',
+  'data-track-label',
+  'data-item-label',
+  'data-rail-label',
+  'data-explorer-name',
+  'data-project-name',
+  'aria-label',
+  'aria-description',
+  'aria-valuetext',
+  'aria-placeholder',
+  'title',
+  'alt',
+  // What someone typed: a field's placeholder or value (an approver's email, a credential's host).
+  'placeholder',
+  'value',
+];
+
 /**
  * PostHogService
  *
@@ -69,8 +88,8 @@ class PostHogService {
         // the app already labels with data-track-name / capture-attribute — while
         // NOT firing on every random layout div. `css_selector_allowlist`
         // restricts autocapture to elements (or their ancestors) matching one of
-        // these selectors, so identity flows via tag/role/aria-label/data-* attrs
-        // (element attributes are not masked; only text is).
+        // these selectors, so identity flows via tag/role/data-* attrs
+        // (only text and PRIVATE_ATTRIBUTES are left out).
         autocapture: {
           css_selector_allowlist: [
             // Native interactive elements (the PostHog default set).
@@ -101,14 +120,26 @@ class PostHogService {
             // Rare inline handlers.
             '[onclick]',
           ],
+          element_attribute_ignorelist: PRIVATE_ATTRIBUTES,
         },
         // Chat/email/ticket bodies are sensitive. Autocapture ships the clicked
         // element's `$el_text` + elements chain by default, which would leak
         // message bodies, subjects, ticket titles and contact names. Mask all
         // text so only the click + our `data-ph-capture-attribute-*` metadata
-        // (track-id, trackProps) survive. Element attributes are intentionally
-        // NOT masked (`mask_all_element_attributes` off) so those attrs still flow.
+        // (track-id, trackProps) survive. Element attributes other than PRIVATE_ATTRIBUTES are
+        // intentionally NOT masked (`mask_all_element_attributes` off) so those attrs still flow.
         mask_all_text: true,
+        // Dead clicks don't use the ignore list above.
+        before_send: event => {
+          const elements = event?.properties['$elements'] as Record<string, unknown>[] | undefined;
+          if (!event || !elements) return event;
+          elements.forEach(element => {
+            PRIVATE_ATTRIBUTES.forEach(name => delete element[`attr__${name}`]);
+          });
+          // The same list again as text: PostHog makes it from the list when it is not sent.
+          delete event.properties['$elements_chain'];
+          return event;
+        },
         // Track navigation across SPA route changes. `defaults: '2025-05-24'`
         // resolves pageview capture to `'history_change'`; set it explicitly so a
         // future default change cannot silently drop navigation pageviews.
@@ -132,6 +163,7 @@ class PostHogService {
           // default. Opt specific safe elements back in with `.ph-no-mask`.
           maskAllInputs: true,
           maskTextSelector: '*',
+          maskAttributeFn: (name, value) => (PRIVATE_ATTRIBUTES.includes(name) ? '' : value),
         },
       });
       /* eslint-enable @typescript-eslint/naming-convention */

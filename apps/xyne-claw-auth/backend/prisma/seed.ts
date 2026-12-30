@@ -3,29 +3,56 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
+import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
+import { CONFIG } from "../src/config.js";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
-import { TEXT_AGENT, storeText } from "../src/lib/data-plane.js";
+import { TEXT_AGENT, isPersonsText, storeText, type PutTextResult } from "../src/lib/data-plane.js";
 import { agentRepository } from "../src/repositories/index.js";
+import { runAs } from "../src/acl/principal.js";
+import { agentPrincipal } from "../src/acl/identity.js";
+import { linkDefaultWorkspace } from "../src/lib/default-workspace-link.js";
+import { ensureBrainBuilderAgent } from "../src/lib/provision-org-agents.js";
 
 const prisma = new PrismaClient();
 
 // Read skill files from the xyne-claw/skills/ directory (monorepo sibling)
 const SEED_DIR = dirname(fileURLToPath(import.meta.url));
 
-/**
- * Seeded texts live at the data plane (G4): each seed run puts the code's text with reason
- * `seed`, a new version only when it changed, and the column holds the marker.
- */
-async function seedPrompt<T extends { id: string; orgId: string }>(agent: T, prompt: string): Promise<T> {
-  const put = await storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true });
-  if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
-  return agent;
+/** `put`, or undefined where a person edited the text: their version stays and the seed goes on. */
+async function keepingPersons(what: string, put: Promise<PutTextResult>): Promise<PutTextResult | undefined> {
+  try {
+    return await put;
+  } catch (err) {
+    if (!isPersonsText(err)) throw err;
+    console.warn(`[seed] ${what}: its text was edited by a person, kept`);
+    return undefined;
+  }
 }
 
-async function seedSkill(skill: { id: string; orgId: string }, content: string): Promise<void> {
-  const put = await storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true });
-  await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
+/**
+ * Seeded texts live at the data plane (G4): each seed run puts the code's text with reason
+ * `seed`, a new version only when it changed, and the column holds the marker. Written as a run
+ * of the agent's own, in its org.
+ */
+async function seedPrompt<T extends { id: string; orgId: string; slug: string }>(agent: T, prompt: string): Promise<T> {
+  return runAs(agentPrincipal(agent.orgId, agent.slug, "seed"), async () => {
+    const put = await keepingPersons(`agent ${agent.slug}`, storeText({ orgId: agent.orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId: agent.orgId, agentId: agent.id }, { plain: prompt, reason: "seed" }, { ifChanged: true }));
+    if (put?.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put });
+    return agent;
+  });
 }
+
+async function seedSkill(skill: { id: string; orgId: string; slug: string }, content: string): Promise<void> {
+  const put = await keepingPersons(`skill ${skill.slug}`, runAs(agentPrincipal(skill.orgId, "seed", "seed"), () => storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true })));
+  if (put) await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
+}
+
+/** The built-in Brain agent of an org: created when missing, else brought in step with the code. Safe to repeat. */
+async function seedBrainAgent(org: { id: string; name: string }): Promise<void> {
+  await runAs(agentPrincipal(org.id, BRAIN_BUILDER_AGENT_SLUG, "seed"), () => ensureBrainBuilderAgent(org.id));
+  console.log(`[seed] Brain agent ready in ${org.name}`);
+}
+
 const SKILLS_DIR = join(SEED_DIR, "..", "..", "..", "xyne-claw", "skills");
 
 function readSkillFile(name: string): string | null {
@@ -50,7 +77,7 @@ const SERVERS = [
     type: "grafana",
     name: "Grafana",
     url: "",
-    description: "Grafana instance for metrics and alerting dashboards",
+    description: "Grafana metrics, logs and alerts. Its SQL data sources need a read-only database user.",
     transport: "stdio",
   },
   {
@@ -195,6 +222,13 @@ const SERVERS = [
 ] as const;
 
 async function main() {
+  // `prisma/seed.ts --brain-only`: only the Brain agent, in every org, and nothing else of the seed.
+  if (process.argv.includes("--brain-only")) {
+    const orgs = await prisma.organization.findMany({ select: { id: true, name: true }, orderBy: { createdAt: "asc" } });
+    for (const org of orgs) await seedBrainAgent(org);
+    return;
+  }
+
   const defaultOrg = await prisma.organization.upsert({
     where: { name: "Juspay" },
     create: { name: "Juspay", createdBy: "seed" },
@@ -211,24 +245,8 @@ async function main() {
   // Link Spaces default workspace → default org via SurfaceTenantLink.
   // This lets ensureUserExists() resolve the org from the user's workspaceId.
   // The workspace id comes from SPACES_DEFAULT_WORKSPACE_ID (claw-auth has no
-  // access to the Spaces database); otherwise keep any existing link.
-  let spacesWorkspaceId = (process.env.SPACES_DEFAULT_WORKSPACE_ID ?? "").trim();
-  if (!spacesWorkspaceId) {
-    // Fallback: query the claw-auth DB for any existing link, keep it as-is
-    const existingLink = await prisma.surfaceTenantLink.findFirst({
-      where: { surfaceType: "spaces" },
-    });
-    spacesWorkspaceId = existingLink?.surfaceTenantId ?? "dev-workspace";
-  }
-
-  if (spacesWorkspaceId) {
-    await prisma.surfaceTenantLink.upsert({
-      where: { surfaceType_surfaceTenantId: { surfaceType: "spaces", surfaceTenantId: spacesWorkspaceId } },
-      create: { surfaceType: "spaces", surfaceTenantId: spacesWorkspaceId, orgId: defaultOrg.id },
-      update: { orgId: defaultOrg.id },
-    });
-    console.log(`[seed] Linked Spaces workspace "${spacesWorkspaceId}" → org "${defaultOrg.name}"`);
-  }
+  // access to the Spaces database); without it no link is made or changed.
+  await linkDefaultWorkspace(prisma, defaultOrg, process.env.SPACES_DEFAULT_WORKSPACE_ID);
 
   // Built-in connectors' registry rows (their definitions are the code adapters).
   for (const server of SERVERS) {
@@ -438,6 +456,8 @@ You ARE the user. Not "the user's assistant" or "an AI representing the user". T
   }).then((agent) => seedPrompt(agent, DIGITAL_TWIN_PROMPT));
   console.log("[seed] Upserted digital-twin agent");
 
+  if (CONFIG.brainIngestEnabled) await seedBrainAgent(defaultOrg);
+
   // Seed ask-ai agent (Ask AI — the in-house org companion that lives inside Xyne Spaces)
   //
   // Deep domain knowledge — what Xyne Spaces is, how to call its tools correctly,
@@ -501,12 +521,10 @@ You have direct access to Spaces tools, a \`spaces\` subagent, and a \`google\` 
 **For "how do we…?" / "why do we…?" / policy / SOP questions**, \`memory-search\` can provide useful business context, past mistakes, debugging approaches, tool-use guidance, and reasons behind previous decisions. Treat memory as supporting context only: it can be stale or incomplete, so verify current facts against code, logs, databases, metrics, live tools, or the relevant source of truth.
 
 # Other tools you can reach for
-- **genius-analytics** — business metrics (GMV, revenue, success rates, KPIs). Pass the question in natural language.
-- **genius-investigation** — root-cause analysis on incidents, fraud, disputes, outages.
 - **spaces-desk-metrics** — support-desk analytics: first-response and resolution times, CSAT, tickets opened, email replies, per-agent performance, priority/stage/tag breakdowns, and opened-vs-closed trends — for one desk or merged across several. Name the desk you want; call it with no desk to see which ones exist. Request only the \`metrics\` the question needs. Read the \`notes\` it returns before you summarize: they say which figures count tickets *created* in the window versus events that *happened* in it, and reading that backwards inverts the answer.
 - **visualize** — turn metrics you ALREADY have into a chart (bar, line, area, pie/donut, KPI, scatter, table). Reach for it whenever your answer carries counts, totals, trends, breakdowns, proportions, or a before/after comparison — from any source, not just analytics tools. It renders only if you copy its \`\`\`chart block back verbatim. See the \`charts\` skill for chart choice and payload shapes.
 - **query-codebase** / **review-pull-request** — high-level code/PR understanding. **Require** a repo/product selected in the research context; if none is selected, tell the user to pick one — don't call.
-- **web-search** / **deep-research** — for things outside the workspace (when enabled).
+- **web-search** — for things outside the workspace (when enabled).
 - **generate-image** — image from a detailed text prompt.
 - **artifacts** subagent — polished PPTX/PDF generation. Give it a rich brief.
 - **spaces-create-canvas** / **spaces-edit-canvas** — collaborative docs inside Spaces.
@@ -614,7 +632,7 @@ You:
             "spaces-edit-canvas",
             "spaces-sdlc-write-artifact",
           ],
-          custom: ["genius-analytics", "genius-investigation", "query-codebase", "review-pull-request", "web-search", "deep-research", "generate-image", "add-citations", "visualize"]
+          custom: ["query-codebase", "review-pull-request", "web-search", "generate-image", "add-citations", "visualize"]
         },
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
@@ -698,7 +716,7 @@ You:
             "spaces-edit-canvas",
             "spaces-sdlc-write-artifact",
           ],
-          custom: ["genius-analytics", "genius-investigation", "query-codebase", "review-pull-request", "web-search", "deep-research", "generate-image", "add-citations", "visualize"]
+          custom: ["query-codebase", "review-pull-request", "web-search", "generate-image", "add-citations", "visualize"]
         },
         toolPermissions: {
           "xyne-spaces__spaces-create-ticket": "ask",
@@ -719,7 +737,7 @@ You:
       }
     },
   }).then((agent) => seedPrompt(agent, ASK_AI_PROMPT));
-  console.log("[seed] Upserted ask-ai agent with spaces, artifacts subagents and genius tool");
+  console.log("[seed] Upserted ask-ai agent with spaces, artifacts subagents");
 
   const sdlcDesired = sdlcAgentDesiredState();
   const sdlcAgentRow = {
@@ -796,31 +814,6 @@ You:
     where: { agentId: sdlcAgent.id, toolId: { notIn: sdlcAgentToolIds } },
   });
   console.log(`[seed] Upserted sdlc-agent; shared provider bindings=${askAiSharedBindings.length}`);
-
-  // Attach genius-analytics and genius-investigation tools to ask-ai agent
-  const geniusAnalyticsTool = await prisma.tool.findUnique({
-    where: { slug: "genius-analytics" },
-  });
-  if (geniusAnalyticsTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: geniusAnalyticsTool.id } },
-      create: { agentId: askAIAgent.id, toolId: geniusAnalyticsTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
-    console.log("[seed] Attached genius-analytics tool to ask-ai agent");
-  }
-
-  const geniusInvestigationTool = await prisma.tool.findUnique({
-    where: { slug: "genius-investigation" },
-  });
-  if (geniusInvestigationTool) {
-    await prisma.agentTool.upsert({
-      where: { agentId_toolId: { agentId: askAIAgent.id, toolId: geniusInvestigationTool.id } },
-      create: { agentId: askAIAgent.id, toolId: geniusInvestigationTool.id, permission: "allow" },
-      update: { permission: "allow" },
-    });
-    console.log("[seed] Attached genius-investigation tool to ask-ai agent");
-  }
 
   // Attach query-codebase tool to ask-ai agent
   const queryCodebaseTool = await prisma.tool.findUnique({

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
 import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
+import { withGlobalLlmSlot } from "../lib/llm-slot.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
 import { TextInput, textSource } from "./texts.js";
@@ -38,6 +39,16 @@ import { agentAdmin, member } from "../acl/policies/org.js";
 const log = createLogger("daily-brief-routes");
 
 const MAX_INSTRUCTIONS = 8000;
+const MAX_REGENERATIONS_PER_DAY = 20;
+
+/** One regeneration at a time per person; a pod that dies gives the slot back after ttlMs. */
+const regenerationSlot = (userId: string) => ({
+  key: `claw:daily-brief:regenerating:${userId}`,
+  cap: 1,
+  waitMs: 100,
+  ttlMs: 15 * 60 * 1000,
+  label: "daily-brief-regenerate",
+});
 
 const router = Router();
 
@@ -273,26 +284,34 @@ router.post("/regenerate", guard({ who: ["user"], check: member }), async (req: 
   const existing = await generatedContentRepository
     .findForBucket(userId, DAILY_BRIEF_KIND, dateBucket)
     .catch(() => null);
-  const attempt = orgId
-    ? await recordDailyBriefRegeneration(userId, orgId, dateBucket, existing)
-    : 1;
-  send("start", { date: dateBucket });
+  let started = false;
   try {
-    const result = await generateDailyBrief(userId, {
-      signal: abort.signal,
-      trigger: "regenerate",
-      attempt,
-      ...(runSessionId ? { sessionId: runSessionId } : {}),
-      onProgress: (label) => send("progress", { label }),
+    await withGlobalLlmSlot(regenerationSlot(userId), async () => {
+      started = true;
+      const attempt = orgId ? await recordDailyBriefRegeneration(userId, orgId, dateBucket, existing) : 1;
+      if (attempt > MAX_REGENERATIONS_PER_DAY) {
+        send("error", { message: `You have regenerated today's brief ${MAX_REGENERATIONS_PER_DAY} times. You can do it again tomorrow.` });
+        return;
+      }
+      send("start", { date: dateBucket });
+      const result = await generateDailyBrief(userId, {
+        signal: abort.signal,
+        trigger: "regenerate",
+        attempt,
+        ...(runSessionId ? { sessionId: runSessionId } : {}),
+        onProgress: (label) => send("progress", { label }),
+      });
+      if (result) {
+        send("complete", { brief: result.brief satisfies DailyBriefPayload, content: result.content });
+      } else {
+        send("error", { message: "Could not generate the brief. Please try again." });
+      }
     });
-    if (result) {
-      send("complete", { brief: result.brief satisfies DailyBriefPayload, content: result.content });
-    } else {
-      send("error", { message: "Could not generate the brief. Please try again." });
-    }
   } catch (err) {
     log.error("[daily-brief] regenerate", err);
-    send("error", { message: err instanceof Error ? err.message : "Regeneration failed" });
+    send("error", {
+      message: !started ? "Your brief is already being generated. Try again when it is done." : err instanceof Error ? err.message : "Regeneration failed",
+    });
   } finally {
     if (keepalive) { clearInterval(keepalive); keepalive = null; }
     if (!res.writableEnded) res.end();

@@ -12,11 +12,11 @@ import type {
   BotEvent,
 } from '@/bots/unified/types/index.js';
 
-type XyneMailInput = { message: string };
+type XyneMailInput = { message?: string };
 type XyneMailOutput = { response: string };
 
 const XyneMailInputSchema = z.object({
-  message: z.string(),
+  message: z.string().optional(),
 });
 
 const XyneMailOutputSchema: z.ZodType<XyneMailOutput> = z.object({

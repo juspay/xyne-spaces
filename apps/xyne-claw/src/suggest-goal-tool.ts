@@ -15,6 +15,7 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 
+import { currentDataPlaneRun, sealArgsFor } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 const log = createLogger("suggest-goal-tool");
 
@@ -29,6 +30,8 @@ const MAX_RATIONALE_CHARS = 400;
 export function buildSuggestGoalTool(
   setSuggestion: (s: PendingGoalSuggestion) => void,
 ): ToolDefinition {
+  // Shown on the user's card, so sealed as reply text.
+  if (currentDataPlaneRun()) sealArgsFor("suggest-goal", { type: "object", properties: { condition: { type: "string" }, rationale: { type: "string" } } }, { reply: true });
   return {
     name: "suggest-goal",
     label: "Suggest /goal Loop",

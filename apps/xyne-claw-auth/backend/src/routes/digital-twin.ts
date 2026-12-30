@@ -32,7 +32,7 @@ import { getOrgId } from "../middleware/agent-acl.js";
 import { TextInput, textSource } from "./texts.js";
 import type { DigitalTwinPipelineEvent, Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
-import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
+import { DIGITAL_TWIN_BANK_ID, getMemoryProvider, userMemoryText } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { createLogger, createTraceId } from "../logger.js";
 import { requireUserAuth } from "../middleware/require-auth.js";
@@ -699,7 +699,7 @@ digitalTwinRouter.get("/graph", requireUserAuth, guard({ who: ["user"] }), guard
   const graph = await memory.getMemoryGraph(DIGITAL_TWIN_BANK_ID, { tags: [userTag], limit: 2000 });
   const nodeIds = new Set<string>();
   const nodes = graph.nodes
-    .filter((n) => !n.tags || n.tags.includes(userTag))
+    .filter((n) => n.tags?.includes(userTag))
     .map((n) => {
       nodeIds.add(n.id);
       return {
@@ -762,18 +762,13 @@ digitalTwinRouter.get("/clusters/:subsystem", requireUserAuth, guard({ who: ["us
 
 digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guard({ who: ["user"] }), guarded("[digital-twin] /clusters/:subsystem/approve failed", async (req, res, userId) => {
   const subsystem = String(req.params["subsystem"]);
-  const body = (req.body ?? {}) as { candidateIds?: string[] };
-
-  const where: Record<string, unknown> = {
-    userId,
-    subsystem,
-    status: "pending",
-  };
-  if (Array.isArray(body.candidateIds) && body.candidateIds.length > 0) {
-    where["id"] = { in: body.candidateIds };
+  const { candidateIds } = (req.body ?? {}) as { candidateIds?: unknown };
+  if (!Array.isArray(candidateIds) || candidateIds.length === 0 || !candidateIds.every((id) => typeof id === "string")) {
+    res.status(400).json({ success: false, error: "candidateIds (the proposals to approve) is required. Reload the page and try again." });
+    return;
   }
 
-  const candidates = await prisma.userMemoryCandidate.findMany({ where });
+  const candidates = await prisma.userMemoryCandidate.findMany({ where: { userId, subsystem, status: "pending", id: { in: candidateIds } } });
   if (candidates.length === 0) {
     res.json({ success: true, data: { approved: 0, retained: 0 } });
     return;
@@ -1152,7 +1147,7 @@ digitalTwinRouter.post("/upload-md", requireUserAuth, guard({ who: ["user"] }), 
         type: "canvas",
         ts,
         title: filename,
-        text: content.slice(0, 50_000),
+        ...userMemoryText([{ text: content.slice(0, 50_000), own: true }]),
       },
     ],
     source: `upload:${filename}`,

@@ -534,7 +534,7 @@ export class TranscriptService {
 
       // 4. Parse JSONL entries
       logger.info(`[${callId}] transcript_parsing_started`);
-      const entries = this.parseTranscriptEntries(transcriptContent);
+      const entries = this.parseTranscriptEntries(transcriptContent, callId);
       if (entries.length === 0) {
         logger.error(`[${callId}] transcript_parsing_failed`, { entries_count: 0 });
         throw new Error(`No valid transcript entries found for call: ${callId}`);
@@ -697,7 +697,20 @@ export class TranscriptService {
     return this.transcriptStorage.fileExists(this.sealedTranscriptPath(await sealedTranscriptSourceId(callId)));
   }
 
+  /** With transcript sealing on, a readable .jsonl is refused unless the call started before TRANSCRIPT_SEALING_SINCE. */
+  async readableTranscriptRefused(callId: string): Promise<boolean> {
+    if (!config.internal.transcriptSealingEnabled) return false;
+    const since = config.internal.transcriptSealingSince;
+    if (since) {
+      const call = await repositories.calls.findByExternalId(callId);
+      if (call && call.startedAt < since) return false;
+    }
+    logger.error('readable_transcript_refused', { callId: callId.replace(/[\r\n]/g, ' '), reason: 'transcript_sealing_enabled' });
+    return true;
+  }
+
   async retrieveTranscript(callId: string): Promise<string | null> {
+    if (await this.readableTranscriptRefused(callId)) return null;
     const storagePath = `transcriptions/${callId}.jsonl`;
     try {
       logger.info(`[${callId}] transcript_fetch_started`, { path: storagePath });
@@ -754,19 +767,17 @@ export class TranscriptService {
   /**
    * Parse JSONL content into transcript entries
    */
-  parseTranscriptEntries(jsonlContent: string): TranscriptEntry[] {
-    const lines = jsonlContent
-      .trim()
-      .split('\n')
-      .filter((l) => l.trim());
+  parseTranscriptEntries(jsonlContent: string, callId: string): TranscriptEntry[] {
     const entries: TranscriptEntry[] = [];
 
-    for (const line of lines) {
+    for (const [index, line] of jsonlContent.split('\n').entries()) {
+      if (!line.trim()) continue;
       try {
         const entry = JSON.parse(line) as TranscriptEntry;
         entries.push(entry);
-      } catch (error) {
-        logger.warn(`Skipping malformed JSONL line:`, error);
+      } catch {
+        // Not the error: its message quotes the transcript.
+        logger.warn(`[${callId}] transcript_line_malformed`, { line: index + 1 });
       }
     }
 
@@ -830,6 +841,8 @@ export class TranscriptService {
         return;
       }
 
+      if (await this.readableTranscriptRefused(callId)) return;
+
       const identifiedGcsPath = `transcriptions/${callId}_identified.jsonl`;
       const exists = await this.transcriptStorage.fileExists(identifiedGcsPath);
       if (!exists) {
@@ -838,7 +851,7 @@ export class TranscriptService {
       }
 
       const buffer = await this.transcriptStorage.getFileBuffer(identifiedGcsPath);
-      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'));
+      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'), callId);
       if (entries.length === 0) return;
 
       const formatted = this.formatTranscript(entries, callId);
@@ -925,7 +938,7 @@ export class TranscriptService {
       const rawContent = await this.retrieveTranscript(callId);
       if (!rawContent) return null;
 
-      const entries = this.parseTranscriptEntries(rawContent);
+      const entries = this.parseTranscriptEntries(rawContent, callId);
       if (entries.length === 0) return null;
 
       return this.formatTranscript(entries, callId);
@@ -989,6 +1002,7 @@ export class TranscriptService {
    * was not yet active when the call ran).
    */
   async getIdentifiedTranscriptContent(callId: string): Promise<string | null> {
+    if (await this.readableTranscriptRefused(callId)) return null;
     try {
       // Try pre-formatted file first (faster, no re-parsing)
       const formattedPath = `attachments/${callId}_identified_formatted.txt`;
@@ -1003,7 +1017,7 @@ export class TranscriptService {
       const exists = await this.transcriptStorage.fileExists(gcsPath);
       if (!exists) return null;
       const buffer = await this.transcriptStorage.getFileBuffer(gcsPath);
-      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'));
+      const entries = this.parseTranscriptEntries(buffer.toString('utf-8'), callId);
       if (entries.length === 0) return null;
       return this.formatTranscript(entries, callId);
     } catch (error) {
@@ -1927,10 +1941,13 @@ export class TranscriptService {
       }
 
       // A sealed transcript: compare the header's count with what was last processed.
-      const sealed = await this.loadSealedTranscript(callId).catch((error) => {
+      let sealed: SealedTranscript | null;
+      try {
+        sealed = await this.loadSealedTranscript(callId);
+      } catch (error) {
         logger.error(`[${callId}] transcript_reconcile_retrieve_failed`, { error, transcript: 'sealed' });
-        return null;
-      });
+        return;
+      }
       if (sealed) {
         const processed = sealedEntryCountProcessed(await repositories.calls.findByExternalId(callId));
         if (sealed.stats.entryCount <= processed) {
@@ -1964,7 +1981,7 @@ export class TranscriptService {
         logger.info(`[${callId}] transcript_reconcile_skipped`, { reason: 'no_gcs_transcript' });
         return;
       }
-      const currentCount = this.parseTranscriptEntries(content).length;
+      const currentCount = this.parseTranscriptEntries(content, callId).length;
 
       // What we last processed, read from the existing attachment's entryCount metadata.
       const existing = await repositories.messageAttachments.findTranscriptByCallId(callId);
@@ -2308,6 +2325,7 @@ export class TranscriptService {
         await this.processSealedTranscript(call, callMessage.conversationId, messageId, sealedTranscript);
         return;
       }
+      if (await this.readableTranscriptRefused(callId)) return;
 
       // First, process the transcript (existing functionality)
       // Wrap individually so a GCS/DB failure here produces a stage-labelled log rather
@@ -2346,7 +2364,7 @@ export class TranscriptService {
         return;
       }
 
-      const entries = this.parseTranscriptEntries(transcriptContent);
+      const entries = this.parseTranscriptEntries(transcriptContent, callId);
       if (entries.length === 0) {
         logger.warn(`[${callId}] ai_summary_skipped`, { reason: 'no_transcript_entries' });
         return;

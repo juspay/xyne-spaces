@@ -18,6 +18,7 @@ import { PAGE_ID_RE, parsePage, SLUG_RE } from "@xyne/brain-core";
 import type { Citation } from "../../types/citation.js";
 import { spacesFetch } from "../xyne-spaces-client.js";
 import { errMsg } from "../errors.js";
+import { quotedLine, withoutCitationMarks } from "../quoted-text.js";
 import type { ToolDef } from "./xyne-spaces-tools.js";
 
 type ToolResult = Awaited<ReturnType<ToolDef["handler"]>>;
@@ -397,16 +398,17 @@ export function renderPage(read: PageRead, full: boolean, titles: Titles = new M
   ].join("\n");
 }
 
-/** A source chunk without the "title > heading" header the indexer adds, capped. */
+/** A source chunk without the title header the indexer adds, capped. */
 function passage(chunkText: string): string {
-  const parts = chunkText.split("\n");
-  const body = (parts.length >= 2 && parts[1] === "" ? parts.slice(2).join("\n") : chunkText).trim() || chunkText;
+  const text = withoutCitationMarks(chunkText);
+  const parts = text.split("\n");
+  const body = (parts.length >= 2 && parts[1] === "" ? parts.slice(2).join("\n") : text).trim() || text;
   return body.length > PASSAGE_CHARS ? `${body.slice(0, PASSAGE_CHARS)}…` : body;
 }
 
 /**
  * A source's chunks as numbered lines. Each chunk is lines `L<a>-<b>` of the source after a
- * two-line header (the source title with the section path, then a blank line); a long run of lines
+ * two-line header (the source title, then a blank line); a long run of lines
  * may be several chunks with the same span (cut by length), joined before the lines are counted
  * from `a`. Only lines `from`..`to` are kept.
  */
@@ -523,9 +525,9 @@ export const spacesBrainSearch: ToolDef = {
         lines.push("Wiki pages:");
         for (const h of pages) {
           const cite = cites.token(h.kb, h.title);
-          if (openedIds.has(h.docId)) lines.push(`- ${h.docId} — ${h.title} (${label(h)})${cite}: opened below`);
+          if (openedIds.has(h.docId)) lines.push(`- ${h.docId} — ${quotedLine(h.title ?? "")} (${label(h)})${cite}: opened below`);
           else if (seenIds.has((h.docId ?? "").toLowerCase())) lines.push(`- ${h.docId} (already read)${cite}`);
-          else lines.push(`- ${h.docId} — ${h.title} (${label(h)})${cite}: ${h.oneLiner ?? ""}`);
+          else lines.push(`- ${h.docId} — ${quotedLine(h.title ?? "")} (${label(h)})${cite}: ${quotedLine(h.oneLiner ?? "")}`);
         }
         const next = (offset ?? 0) + pages.length;
         if (next < res.totalCount) lines.push(`(more pages: call again with offset=${next})`);
@@ -533,7 +535,7 @@ export const spacesBrainSearch: ToolDef = {
       const passages = sources.flatMap((s) => (s.chunks ?? []).map((c) => ({ s, c })));
       if (passages.length) {
         lines.push("", "Source passages (raw sources; read one in full with spaces-brain-read-source):");
-        for (const { s, c } of passages) lines.push(`- ${s.title ?? s.sourceId} [${s.sourceId} ${c.span}]${cites.token(s.kb, s.title)}:\n${passage(c.text)}`);
+        for (const { s, c } of passages) lines.push(`- ${quotedLine(s.title ?? s.sourceId ?? "")} [${s.sourceId} ${c.span}]${cites.token(s.kb, s.title)}:\n${passage(c.text)}`);
       }
       const titles = await titlesFor(opened.map((o) => o.page), scope);
       const texts = opened.map((o) => renderPage(o, false, titles, cites));

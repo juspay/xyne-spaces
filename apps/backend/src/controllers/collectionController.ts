@@ -6,9 +6,9 @@ import { CollectionRepository } from '../database/repositories/collectionReposit
 import { ContractError, controller, file as fileAnswer, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { internal } from '@/api/settings.helpers';
-import { brainUploadLimiter } from '@/middleware/rateLimiters';
 import { brainUpload, collectionUpload, versionUpload } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
+import { attachmentDisposition } from '@/utils/safeAttachmentDownload';
 import { z } from 'zod';
 import { uploadFilesSchema, DuplicateStrategy } from '../validators/fileUploadValidator';
 import { storageService } from '@/services/storage';
@@ -35,8 +35,10 @@ import {
 import { getDriveAccessToken, clearDriveCredentials } from '@/services/driveTokenService';
 import { randomUUID } from 'crypto';
 import {
+    claimDriveImport,
     enqueueDriveImport,
     processDriveImportJob,
+    releaseDriveImport,
     writeDriveImportProgress,
     readDriveImportProgress,
 } from '@/services/driveImport/driveImportWorker';
@@ -137,6 +139,10 @@ type UploadInput = {
     files?: Express.Multer.File[] | undefined;
 };
 
+
+/** A folder download's limits, the same as a zip upload's: above them it is refused (413) before streaming. */
+const MAX_FOLDER_DOWNLOAD_FILES = 10_000;
+const MAX_FOLDER_DOWNLOAD_BYTES = 500 * 1024 * 1024;
 export class CollectionController {
     private collectionRepository: CollectionRepository;
 
@@ -148,7 +154,7 @@ export class CollectionController {
 uploadFiles = controller(api.collections.upload, { upload: collectionUpload.array('files', 50) }, (input) => this.storeUploads(input, false));
 
     /** POST /collections/:collectionId/brain-upload: files into the caller's own Brain, as the browser encrypted them (middleware brainUpload). */
-    uploadToBrain = controller(api.collections.uploadToBrain, { upload: brainUpload, rateLimit: brainUploadLimiter }, (input) => this.storeUploads(input, true));
+    uploadToBrain = controller(api.collections.uploadToBrain, { upload: brainUpload, rateLimit: 'brainUpload' }, (input) => this.storeUploads(input, true));
 
     private async storeUploads(input: UploadInput, toBrain: boolean) {
         try {
@@ -405,14 +411,9 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             // blocks (or times out) this request. We list synchronously (fast, and it
             // surfaces access errors early), then hand off and let the client poll.
             const sessionId = randomUUID();
-            await writeDriveImportProgress(sessionId, {
-                collectionId,
-                userId: user.id,
-                total: workList.length,
-                processed: 0,
-                done: false,
-                files: workList.map(f => ({ name: f.name, status: 'pending' as const })),
-            });
+            if (!(await claimDriveImport(user.id, sessionId))) {
+                throw new ContractError(409, { error: 'A Google Drive import is already running. Wait for it to finish.' });
+            }
             const jobData = {
                 collectionId,
                 baseParentFolderId,
@@ -422,15 +423,28 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 sessionId,
                 duplicateStrategy: validated.duplicateStrategy,
             };
-            if (config.enableDriveImportWorker) {
-                // Dedicated worker (worker.ts) picks the job up and downloads off-process.
-                await enqueueDriveImport(jobData);
-            } else {
-                // Fallback: no worker running — download in this (API) process. Still
-                // fire-and-forget + Redis progress, so the client polls the same way.
-                void processDriveImportJob(jobData).catch(err =>
-                    logger.error('[DRIVE_IMPORT] In-process import failed', err),
-                );
+            try {
+                await writeDriveImportProgress(sessionId, {
+                    collectionId,
+                    userId: user.id,
+                    total: workList.length,
+                    processed: 0,
+                    done: false,
+                    files: workList.map(f => ({ name: f.name, status: 'pending' as const })),
+                });
+                if (config.enableDriveImportWorker) {
+                    // Dedicated worker (worker.ts) picks the job up and downloads off-process.
+                    await enqueueDriveImport(jobData);
+                } else {
+                    // Fallback: no worker running — download in this (API) process. Still
+                    // fire-and-forget + Redis progress, so the client polls the same way.
+                    void processDriveImportJob(jobData).catch(err =>
+                        logger.error('[DRIVE_IMPORT] In-process import failed', err),
+                    );
+                }
+            } catch (error) {
+                await releaseDriveImport(user.id, sessionId);
+                throw error;
             }
 
             reply.status(202);
@@ -502,11 +516,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
 
         if (collection.workspaceId !== workspaceId) return { role: null, collection: null };
 
-        const { role } = await resolveCollectionAccess(userId, {
-            ownerId: collection.ownerId,
-            isPrivate: collection.isPrivate,
-            permissions: collection.permissions as Parameters<typeof resolveCollectionAccess>[1]['permissions'],
-        });
+        const { role } = await resolveCollectionAccess(userId, collection);
         return { role, collection };
     }
 
@@ -658,19 +668,31 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                     continue;
                 }
 
+                // The size is counted while the entry unpacks, so one past the limit is never held whole.
                 const chunks: Buffer[] = [];
-                entry.on('data', (chunk: Buffer) => chunks.push(chunk));
-                await new Promise<void>((resolve, reject) => {
-                    entry.on('end', () => resolve());
+                const withinLimit = await new Promise<boolean>((resolve, reject) => {
+                    entry.on('data', (chunk: Buffer) => {
+                        totalExtractedSize += chunk.length;
+                        if (totalExtractedSize > MAX_TOTAL_SIZE_BYTES) {
+                            chunks.length = 0;
+                            // Stopping an entry midway makes the parser emit an error once nobody reads it.
+                            directory.on('error', () => undefined);
+                            (gcsStream as Readable).destroy();
+                            entry.destroy();
+                            resolve(false);
+                            return;
+                        }
+                        chunks.push(chunk);
+                    });
+                    entry.on('end', () => resolve(true));
                     entry.on('error', (err: Error) => reject(err));
                 });
-
-                const fileBuffer = Buffer.concat(chunks);
-                totalExtractedSize += fileBuffer.length;
-                if (totalExtractedSize > MAX_TOTAL_SIZE_BYTES) {
+                if (!withinLimit) {
                     errors.push({ fileName: zipOriginalName, error: 'Total extracted size exceeds 500MB limit' });
                     return;
                 }
+
+                const fileBuffer = Buffer.concat(chunks);
 
                 try {
                     const result = await this.processSingleFile(
@@ -758,7 +780,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
      * GET /collections/items/:itemId/download-folder: the folder as a zip, streamed as the
      * archive is built (the archiver stream is the answer; the framework pipes it to the client).
      */
-    downloadFolder = controller(api.collections.items.downloadFolder, async (input, reply) => {
+    downloadFolder = controller(api.collections.items.downloadFolder, { rateLimit: 'folderDownload' }, async (input, reply) => {
         try {
             const { itemId } = input.params;
             const user = input.user;
@@ -778,29 +800,49 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             }
 
             const files = await this.collectionRepository.findAllFilesInFolderRecursively(itemId.trim(), user.workspaceId);
+            // Refused before anything is streamed, so the caller gets a JSON error.
+            const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+            if (files.length > MAX_FOLDER_DOWNLOAD_FILES || totalBytes > MAX_FOLDER_DOWNLOAD_BYTES) {
+                throw new ContractError(413, { error: 'Folder is too large to download as a zip (max 10,000 files / 500 MB).' });
+            }
 
-            const escapedFilename = folder.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
             reply.header('Content-Type', 'application/zip');
-            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}.zip"`);
+            reply.header('Content-Disposition', attachmentDisposition(`${folder.name}.zip`));
 
-            const archive = archiver('zip', { zlib: { level: 9 } });
+            const archive = archiver('zip', { zlib: { level: 6 } });
             // Streaming has begun by the time the archiver can fail: the framework's pipe ends the response.
             archive.on('error', (err) => {
                 logger.error('Archiver error:', err);
             });
 
-            for (const file of files) {
-                try {
-                    const stream = await storageService.createReadStream(file.storageKey);
-                    archive.append(stream as unknown as Parameters<typeof archive.append>[0], { name: file.relativePath });
-                } catch (error) {
-                    logger.error(`Failed to add file ${file.name} to archive:`, error);
+            // Not awaited: each file's stream is opened only when the archive reaches it (not all at once), and
+            // finalize resolves once the archive has been read out, which the framework does only after this returns.
+            void (async () => {
+                for (const file of files) {
+                    // The client went away: the framework's pipeline destroyed the archive.
+                    if (archive.destroyed) return;
+                    try {
+                        const stream = await storageService.createReadStream(file.storageKey);
+                        const written = new Promise<void>((resolve) => {
+                            const done = () => {
+                                archive.off('entry', done);
+                                archive.off('error', done);
+                                archive.off('close', done);
+                                resolve();
+                            };
+                            archive.on('entry', done);
+                            archive.on('error', done);
+                            archive.on('close', done);
+                        });
+                        archive.append(stream as unknown as Parameters<typeof archive.append>[0], { name: file.relativePath });
+                        await written;
+                        if (archive.destroyed) (stream as { destroy?: () => void }).destroy?.();
+                    } catch (error) {
+                        logger.error(`Failed to add file ${file.name} to archive:`, error);
+                    }
                 }
-            }
-
-            // Not awaited: finalize resolves once the archive has been read out, which the
-            // framework does only after this returns the stream.
-            archive.finalize().then(
+                await archive.finalize();
+            })().then(
                 () => logger.info(`📦 [DOWNLOAD] Folder "${folder.name}" (${files.length} files) downloaded by user ${user.id}`),
                 (err: unknown) => logger.error('Error downloading folder:', err),
             );
@@ -842,9 +884,8 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
 
-            const escapedFilename = file.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
             reply.header('Content-Type', file.attachment?.mimetype || 'application/octet-stream');
-            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}"`);
+            reply.header('Content-Disposition', attachmentDisposition(file.name));
 
             const stream = await storageService.createReadStream(file.attachment!.url);
             stream.on('error', (err) => {
@@ -1122,9 +1163,8 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 throw new ContractError(500, { error: 'Version file data missing' });
             }
 
-            const escapedFilename = item.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
             reply.header('Content-Type', version.attachment!.mimetype);
-            reply.header('Content-Disposition', `attachment; filename="${escapedFilename}"`);
+            reply.header('Content-Disposition', attachmentDisposition(item.name));
 
             const stream = await storageService.createReadStream(version.attachment!.url);
             stream.on('error', (err) => {

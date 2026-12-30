@@ -132,10 +132,10 @@ interface DelegatedAgentsConfig {
   loading?: boolean;
   disabled?: boolean;
   currentUserId: string;
+  currentAgentOwnerId: string | null;
   onAddGrant: (calleeSlug: string, identityMode: DelegationIdentityMode, requestReason?: string) => Promise<void>;
   onDeleteGrant: (grant: AgentDelegationGrant) => Promise<void>;
   onAddConfigEntry: (calleeSlug: string) => Promise<void>;
-  onCreateGrantForConfig: (calleeSlug: string) => Promise<void>;
   onRemoveConfigEntry: (calleeSlug: string) => Promise<void>;
 }
 
@@ -466,12 +466,15 @@ export function ToolboxPicker({
       setDelegationBusy(null);
     }
   };
-  const agentNeedsReason = (agentOption: AgentLight) =>
-    // The caller-supplied id and Claw rows may each use either id form
-    // (canonical Claw id or raw Spaces id) — accept either as "mine".
-    !!delegatedAgents && !isCurrentUser(agentOption.ownerUserId) && agentOption.ownerUserId !== delegatedAgents.currentUserId;
+  // The caller-supplied id and Claw rows may each use either id form
+  // (canonical Claw id or raw Spaces id) — accept either as "mine".
+  const isMine = (ownerUserId: string | null | undefined) =>
+    !!ownerUserId && (isCurrentUser(ownerUserId) || ownerUserId === delegatedAgents?.currentUserId);
+  /** Only someone who owns both agents may leave the reason out. */
+  const agentNeedsReason = (agentOption: AgentLight | undefined) =>
+    !isMine(agentOption?.ownerUserId) || !isMine(delegatedAgents?.currentAgentOwnerId);
 
-  const requestDelegationReason = (agentsToAdd: AgentLight[]) => {
+  const requestDelegationReason = (agentsToAdd: { slug: string; name: string }[]) => {
     const firstAgent = agentsToAdd[0];
     if (!firstAgent) return;
     setDelegationReason("");
@@ -484,7 +487,7 @@ export function ToolboxPicker({
     });
   };
 
-  const addDelegatedAgents = (agentsToAdd: AgentLight[], requestReason?: string) => {
+  const addDelegatedAgents = (agentsToAdd: { slug: string }[], requestReason?: string) => {
     const firstAgent = agentsToAdd[0];
     if (!delegatedAgents || !firstAgent) return;
     void runDelegationAction(
@@ -761,9 +764,13 @@ export function ToolboxPicker({
           key={`config-missing-grant-${slug}`}
           text={`Delegation to ${agentBySlug.get(slug)?.name ?? slug} won't work: missing grant.`}
           actionLabel="Create grant"
-          busy={delegationBusy === `grant:${slug}`}
+          busy={delegationBusy === `add-agent:${slug}`}
           disabled={delegatedAgents.disabled || delegationBusy !== null}
-          onClick={() => void runDelegationAction(`grant:${slug}`, () => delegatedAgents.onCreateGrantForConfig(slug))}
+          onClick={() => {
+            const agentOption = agentBySlug.get(slug);
+            if (agentNeedsReason(agentOption)) requestDelegationReason([{ slug, name: agentOption?.name ?? slug }]);
+            else addDelegatedAgents([{ slug }]);
+          }}
         />
       ))}
     </div>
@@ -923,9 +930,7 @@ export function ToolboxPicker({
               disabled={delegationReason.trim().length < 3 || delegationBusy !== null}
               onClick={() => {
                 if (!pendingDelegationReason || !delegatedAgents) return;
-                const agentsToAdd = pendingDelegationReason.slugs
-                  .map((slug) => agentBySlug.get(slug))
-                  .filter((agent): agent is AgentLight => !!agent);
+                const agentsToAdd = pendingDelegationReason.slugs.map((slug) => ({ slug }));
                 const reason = delegationReason.trim();
                 setPendingDelegationReason(null);
                 setDelegationReason("");
@@ -945,7 +950,7 @@ export function ToolboxPicker({
           className="min-h-[120px] w-full resize-y rounded-lg border border-xyne-border bg-xyne-surface-sunken px-3 py-2 text-[13px] leading-relaxed text-xyne-fg-primary placeholder:text-xyne-fg-placeholder focus:border-xyne-border-focus focus:outline-none"
         />
         <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-xyne-fg-tertiary">
-          <span>Required when adding an agent owned by someone else.</span>
+          <span>Required unless you own both agents.</span>
           <span>{delegationReason.trim().length}/1000</span>
         </div>
       </Dialog>

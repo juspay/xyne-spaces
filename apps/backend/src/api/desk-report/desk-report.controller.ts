@@ -201,6 +201,25 @@ export const deskReportLatest = controller(api.deskReport.latest, { checks: { de
 
 type DeskReportView = { html: string; filename: string };
 
+/** What a report may load, in the panel and as a downloaded file: nothing from another site. */
+const REPORT_CONTENT_POLICY = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  // The report's own images only: a remote one would send its address to another site.
+  'img-src data:',
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+];
+
+/** The report with its policy inside: a downloaded file has no response headers. */
+function withContentPolicy(html: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${REPORT_CONTENT_POLICY.join('; ')}">`;
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (head) => `${head}${meta}`) : `${meta}${html}`;
+}
+
 /** The latest completed report's HTML, avatars inlined. Same gate as `latest`. */
 async function loadDeskReportView({ channelId, userId }: DeskMember): Promise<DeskReportView> {
   if (!(await canViewDeskInsights(channelId, userId, await deskOwnerUserId(channelId)))) {
@@ -250,19 +269,12 @@ function sendDeskReportView(res: Response, { html, filename }: DeskReportView, d
         // this sandbox are instead inlined as data: URIs server-side
         // (see inlineAvatarImages), so no directive needs relaxing.
         'sandbox allow-scripts',
-        "default-src 'none'",
-        "script-src 'unsafe-inline'",
-        "style-src 'unsafe-inline'",
-        'img-src data: https:',
-        "connect-src 'none'",
-        "frame-src 'none'",
-        "form-action 'none'",
-        "base-uri 'none'",
+        ...REPORT_CONTENT_POLICY,
         `frame-ancestors 'self' ${config.frontendUrl}`,
       ].join('; '),
     );
   }
-  res.status(200).send(html);
+  res.status(200).send(download ? withContentPolicy(html) : html);
 }
 
 /** GET /desk-report/:channelId/view: the latest completed report's HTML (`download=1`: as an attachment). */

@@ -19,6 +19,10 @@ const MAX_HTML_BYTES = 10 * 1024 * 1024;
 const TOKEN_HEADER = "x-design-share-token";
 const TOKEN_RE = /^[A-Za-z0-9_-]{40,80}$/;
 const ALLOWED_EXPIRY_DAYS = new Set([1, 7, 30, 90]);
+/** How long a new link opens when its owner picks nothing. */
+const DEFAULT_EXPIRY_DAYS = 30;
+
+const inDays = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
 export type ArtifactShareKind = "design" | "review_room";
 
@@ -29,7 +33,7 @@ function tokenHash(raw: string): string {
   return createHash("sha256").update(raw, "utf8").digest("hex");
 }
 
-export function makeToken(): {
+function makeToken(): {
   raw: string;
   hash: string;
   ciphertext: string;
@@ -41,11 +45,11 @@ export function makeToken(): {
   return { raw, hash: tokenHash(raw), ...encrypted };
 }
 
-export function decryptToken(share: { tokenCiphertext: string; tokenIv: string; tokenAuthTag: string }): string {
+function decryptToken(share: { tokenCiphertext: string; tokenIv: string; tokenAuthTag: string }): string {
   return decrypt(share.tokenCiphertext, share.tokenIv, share.tokenAuthTag, CONFIG.encryptionKey);
 }
 
-export function sharePath(rawToken: string): string {
+function sharePath(rawToken: string): string {
   // The bearer lives in the URL fragment, which browsers never send to the
   // frontend server or access logs. The public viewer forwards it to the API
   // in a header; API request URLs therefore remain secret-free too.
@@ -89,10 +93,11 @@ function ownerResponse(
   };
 }
 
-function parseExpiry(input: unknown): Date | null | "invalid" {
-  if (input === undefined || input === null) return null;
+/** The end date the owner picked; undefined when none was. Older Spaces versions always send null. */
+function parseExpiry(input: unknown): Date | undefined | "invalid" {
+  if (input === undefined || input === null) return undefined;
   if (typeof input !== "number" || !ALLOWED_EXPIRY_DAYS.has(input)) return "invalid";
-  return new Date(Date.now() + input * 24 * 60 * 60 * 1000);
+  return inDays(input);
 }
 
 /**
@@ -107,80 +112,40 @@ export async function upsertDesignShare(params: {
   conversationId: string;
   attachmentId: string;
   title: string;
-  expiresAt: Date | null;
+  /** Left out: a live link keeps its own, a new one ends after DEFAULT_EXPIRY_DAYS. */
+  expiresAt?: Date | undefined;
+  /** Left out: a live link keeps its own, a new one is a "design". */
   kind?: ArtifactShareKind | undefined;
-}): Promise<{ id: string; sharePath: string; linkChanged: boolean }> {
-  const { ownerUserId, orgId, conversationId, attachmentId, expiresAt } = params;
-  const kind: ArtifactShareKind = params.kind ?? "design";
+}): Promise<ReturnType<typeof ownerResponse> & { linkChanged: boolean }> {
+  const { ownerUserId, orgId, conversationId, attachmentId, expiresAt, kind } = params;
   const title = params.title.slice(0, 160) || (kind === "review_room" ? "Review room" : "Untitled design");
   const existing = await prisma.designArtifactShare.findUnique({
     where: { ownerUserId_conversationId: { ownerUserId, conversationId } },
   });
   const expired = !!existing?.expiresAt && existing.expiresAt.getTime() <= Date.now();
+  const live = existing && !existing.revokedAt && !expired ? existing : null;
 
-  if (existing && !existing.revokedAt && !expired) {
-    let rawToken: string;
+  let rawToken: string | null = null;
+  if (live) {
     try {
-      rawToken = decryptToken(existing);
-      const share = await prisma.designArtifactShare.update({
-        where: { id: existing.id },
-        data: { attachmentId, title, expiresAt, kind },
-      });
-      return { id: share.id, sharePath: sharePath(rawToken), linkChanged: false };
+      rawToken = decryptToken(live);
     } catch {
-      const token = makeToken();
-      const share = await prisma.designArtifactShare.update({
-        where: { id: existing.id },
-        data: {
-          tokenHash: token.hash,
-          tokenCiphertext: token.ciphertext,
-          tokenIv: token.iv,
-          tokenAuthTag: token.authTag,
-          attachmentId,
-          title,
-          kind,
-          expiresAt,
-          revokedAt: null,
-        },
-      });
-      return { id: share.id, sharePath: sharePath(token.raw), linkChanged: true };
+      // Key rotation/malformed legacy ciphertext: a new link rather than one the owner can't read.
     }
   }
-
-  const token = makeToken();
+  const token = rawToken === null ? makeToken() : null;
+  const data = {
+    attachmentId,
+    title,
+    ...(live
+      ? { ...(expiresAt ? { expiresAt } : {}), ...(kind ? { kind } : {}) }
+      : { expiresAt: expiresAt ?? inDays(DEFAULT_EXPIRY_DAYS), kind: kind ?? "design", revokedAt: null, viewCount: 0, lastViewedAt: null }),
+  };
+  const tokenData = token && { tokenHash: token.hash, tokenCiphertext: token.ciphertext, tokenIv: token.iv, tokenAuthTag: token.authTag };
   const share = existing
-    ? await prisma.designArtifactShare.update({
-        where: { id: existing.id },
-        data: {
-          tokenHash: token.hash,
-          tokenCiphertext: token.ciphertext,
-          tokenIv: token.iv,
-          tokenAuthTag: token.authTag,
-          attachmentId,
-          title,
-          kind,
-          expiresAt,
-          revokedAt: null,
-          viewCount: 0,
-          lastViewedAt: null,
-        },
-      })
-    : await prisma.designArtifactShare.create({
-        data: {
-          tokenHash: token.hash,
-          tokenCiphertext: token.ciphertext,
-          tokenIv: token.iv,
-          tokenAuthTag: token.authTag,
-          ownerUserId,
-          orgId,
-          conversationId,
-          attachmentId,
-          title,
-          kind,
-          expiresAt,
-        },
-      });
-  return { id: share.id, sharePath: sharePath(token.raw), linkChanged: true };
+    ? await prisma.designArtifactShare.update({ where: { id: existing.id }, data: { ...data, ...tokenData } })
+    : await prisma.designArtifactShare.create({ data: { ownerUserId, orgId, conversationId, ...data, ...tokenData! } });
+  return { ...ownerResponse(share, token?.raw ?? rawToken!), linkChanged: token !== null };
 }
 
 /** Publish or update the stable share link for one Design Studio conversation. */
@@ -209,13 +174,19 @@ designSharesRouter.post("/", guard({ who: ["user"], check: org.member }), async 
         chatMessage: { select: { conversationId: true, userId: true, orgId: true } },
       },
     });
+    // A link that a scheduled run once refreshed points to a file from that run's own conversation.
+    const shared = await prisma.designArtifactShare.findUnique({
+      where: { ownerUserId_conversationId: { ownerUserId, conversationId } },
+      select: { attachmentId: true, orgId: true },
+    });
+    const alreadyShared = shared?.attachmentId === attachmentId && shared.orgId === requestOrgId;
     const isHtml = attachment && (
       attachment.mimeType.toLowerCase().includes("html") ||
       attachment.originalFilename.toLowerCase().endsWith(".html")
     );
     if (
       !attachment || !isHtml || attachment.size > MAX_HTML_BYTES ||
-      !attachment.chatMessage || attachment.chatMessage.conversationId !== conversationId ||
+      !attachment.chatMessage || (attachment.chatMessage.conversationId !== conversationId && !alreadyShared) ||
       attachment.chatMessage.userId !== ownerUserId || attachment.chatMessage.orgId !== requestOrgId
     ) {
       res.status(404).json({ success: false, error: "Owned Design Studio HTML artifact not found" });
@@ -223,78 +194,12 @@ designSharesRouter.post("/", guard({ who: ["user"], check: org.member }), async 
     }
 
     const title = (requestedTitle || attachment.originalFilename.replace(/\.html?$/i, "") || "Untitled design").slice(0, 160);
-    const existing = await prisma.designArtifactShare.findUnique({
-      where: { ownerUserId_conversationId: { ownerUserId, conversationId } },
-    });
-    const expired = !!existing?.expiresAt && existing.expiresAt.getTime() <= Date.now();
-    let rawToken: string;
-    let share;
-
-    if (existing && !existing.revokedAt && !expired) {
-      try {
-        rawToken = decryptToken(existing);
-      } catch {
-        // Key rotation/malformed legacy ciphertext: rotate rather than leaving
-        // the owner with an unrecoverable live link.
-        const token = makeToken();
-        rawToken = token.raw;
-        share = await prisma.designArtifactShare.update({
-          where: { id: existing.id },
-          data: {
-            tokenHash: token.hash,
-            tokenCiphertext: token.ciphertext,
-            tokenIv: token.iv,
-            tokenAuthTag: token.authTag,
-            attachmentId,
-            title,
-            expiresAt,
-            revokedAt: null,
-          },
-        });
-      }
-      share ??= await prisma.designArtifactShare.update({
-        where: { id: existing.id },
-        data: { attachmentId, title, expiresAt },
-      });
-    } else {
-      const token = makeToken();
-      rawToken = token.raw;
-      share = existing
-        ? await prisma.designArtifactShare.update({
-            where: { id: existing.id },
-            data: {
-              tokenHash: token.hash,
-              tokenCiphertext: token.ciphertext,
-              tokenIv: token.iv,
-              tokenAuthTag: token.authTag,
-              attachmentId,
-              title,
-              expiresAt,
-              revokedAt: null,
-              viewCount: 0,
-              lastViewedAt: null,
-            },
-          })
-        : await prisma.designArtifactShare.create({
-            data: {
-              tokenHash: token.hash,
-              tokenCiphertext: token.ciphertext,
-              tokenIv: token.iv,
-              tokenAuthTag: token.authTag,
-              ownerUserId,
-              orgId: requestOrgId,
-              conversationId,
-              attachmentId,
-              title,
-              expiresAt,
-            },
-          });
-    }
+    const { linkChanged: _, ...share } = await upsertDesignShare({ ownerUserId, orgId: requestOrgId, conversationId, attachmentId, title, expiresAt });
 
     log.info(
       `published shareId=${share.id} ownerUserId=${ownerUserId} conversationId=${conversationId} attachmentId=${attachmentId}`,
     );
-    res.json({ success: true, data: ownerResponse(share, rawToken) });
+    res.json({ success: true, data: share });
   } catch (err) {
     log.error("publish failed", err);
     res.status(500).json({ success: false, error: "Failed to publish design" });
@@ -370,16 +275,14 @@ async function resolvePublicShare(req: Request) {
 
 type PublicShare = NonNullable<Awaited<ReturnType<typeof resolvePublicShare>>>;
 
-/** The share the token names, if this signed-in viewer may see it. */
+/** The share the token names, if this signed-in viewer is a member of its org today. */
 async function authorizePublicShare(req: Request): Promise<PublicShare | null> {
   const share = await resolvePublicShare(req);
   if (!share) return null;
-  if (share.kind !== "review_room") return share;
-
   // requireSpacesUser has verified the Spaces session, so x-user-id is set.
   const requesterId = getRequesterId(req);
   if (!requesterId || !(await isOrgMember(requesterId, share.orgId))) {
-    log.warn(`review room denied shareId=${share.id} userId=${requesterId} not an org member`);
+    log.warn(`denied shareId=${share.id} userId=${requesterId} not an org member`);
     return null;
   }
   return share;
@@ -437,18 +340,17 @@ publicDesignSharesRouter.get("/content", guard({ who: ["user"] }), publicShareLi
     res.setHeader(
       "Content-Security-Policy",
       "sandbox allow-scripts allow-forms allow-modals allow-popups; " +
-        "default-src 'none'; img-src data: blob: https:; media-src data: blob: https:; " +
-        "style-src 'unsafe-inline' https:; font-src data: https:; " +
-        "script-src 'unsafe-inline' 'unsafe-eval' https:; connect-src https:; frame-src https:",
+        // A design is one self-contained file: the same policy as its preview (frontend lib/previewHtml.ts).
+        "default-src 'none'; img-src data: blob:; media-src data: blob:; " +
+        "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; " +
+        "script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net/npm/mermaid@11/ https://cdn.jsdelivr.net/npm/mermaid@10/ https://cdn.jsdelivr.net/npm/mermaid/; base-uri 'none'; form-action 'none'",
     );
 
-    if (res.destroyed) return;
     const stream = gcsService.createReadStream(share.attachment.url);
-    res.on("close", () => stream.destroy());
     stream.on("error", (err) => {
       log.error("public content stream failed", err);
       if (!res.headersSent) res.status(500).end();
-      else res.destroy();
+      else res.end();
     });
     stream.pipe(res);
   } catch (err) {

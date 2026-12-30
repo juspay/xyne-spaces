@@ -7,6 +7,7 @@ import { prisma } from "../db.js";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import {
   SANDBOX_REPO_KEY_PATTERN,
+  builtInsFor,
   loadEffectiveRepoConfigs,
   parseRepoSetupConfigForSave,
   parseStoredRepoSetupConfig,
@@ -79,11 +80,11 @@ sandboxProfilesInternalRouter.get(
     const workspaceId = str(req.query["workspaceId"]);
     if (!workspaceId) throw badRequest("workspaceId is required");
     const userId = str(req.query["userId"]);
-    // a workspace with no (active) org shows the code's built-ins only
+    // a workspace with no (active) org shows only the built-ins every org has
     const orgId = userId ? (await spacesUserOrg(userId, workspaceId))?.orgId ?? null : await activeWorkspaceOrg(workspaceId, req);
     const rows = new Map((orgId ? await sandboxRepoConfigRepository.list(orgId) : []).map((row) => [row.key, row]));
     const profiles: SandboxProfileRow[] = [];
-    for (const [key, builtIn] of Object.entries(DEFAULT_REPO_CONFIGS)) {
+    for (const [key, builtIn] of Object.entries(await builtInsFor(orgId))) {
       // only a row with no workspace owner overrides a built-in; a workspace's own row under that key is ignored
       const stored = rows.get(key);
       const row = stored && !stored.workspaceId ? stored : undefined;
@@ -144,7 +145,8 @@ sandboxProfilesInternalRouter.get(
 /** The org's row for a workspace's own profile, or 404: a key from another workspace or org must look missing. */
 async function ownedRow(orgId: string, key: string, workspaceId: string) {
   const row = await sandboxRepoConfigRepository.find(orgId, key);
-  if (!isBuiltIn(key) && (!row || row.workspaceId !== workspaceId)) {
+  const has = isBuiltIn(key) ? Object.hasOwn(await builtInsFor(orgId), key) : row?.workspaceId === workspaceId;
+  if (!has) {
     throw notFound(`no sandbox profile "${key}"`, "sandbox_profile_not_found");
   }
   // A workspace's own row saved under this key before it became a built-in. It is ignored everywhere,
@@ -175,7 +177,7 @@ sandboxProfilesInternalRouter.put(
     }
     // An org's edit of a built-in is stored with no workspace owner, but it never puts a template on
     // record: what a disk holds is the code's, so the save is checked as a workspace's own (ownerless false).
-    const parsed = parseRepoSetupConfigForSave(body["config"], key, await templateDiskRecord(orgId, key), false);
+    const parsed = parseRepoSetupConfigForSave(body["config"], key, await templateDiskRecord(orgId, key), false, await builtInsFor(orgId));
     if (!parsed.ok) throw badRequest(`invalid config — ${parsed.error}`, "invalid_config");
     const config = parsed.config as unknown as Prisma.InputJsonValue;
 
@@ -183,10 +185,10 @@ sandboxProfilesInternalRouter.put(
       if (!SANDBOX_REPO_KEY_PATTERN.test(key)) {
         throw badRequest("key must be lowercase letters, digits, '.', '_' or '-' (max 64 chars)");
       }
-      // A key is unique across orgs: taken when any org has it, in this workspace or another.
+      // A key is unique in its org: taken when the org has it, in this workspace or another.
       const taken = conflict(`sandbox profile key "${key}" is already taken`, "sandbox_profile_exists");
       // a shared read-only sandbox's key is never a workspace's own profile, built-in yet or not
-      if (isBuiltIn(key) || isSharedSandboxProfileKey(key) || (await sandboxRepoConfigRepository.keyTakenInAnyOrg(key))) {
+      if (isBuiltIn(key) || isSharedSandboxProfileKey(key)) {
         throw taken;
       }
       const row = await sandboxRepoConfigRepository.create(orgId, key, config, workspaceId, actorUserId).catch((err) => {

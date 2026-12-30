@@ -1,9 +1,10 @@
 /**
  * Memory-write tool — lets the Digital Twin agent durably RECORD a new learning
- * about the user mid-conversation (not just read via memory-search). It retains
- * one fact straight into the user's personal twin bank, tagged like the curator's
- * output (user:<id> + subsystem:<label>) so recall + the respond/ignore gate find
- * it. Marked `origin:agent` so agent-authored memories are distinguishable from
+ * about the user mid-conversation (not just read via memory-search). claw-auth says
+ * whether this run retains the fact straight into their personal twin bank or keeps it
+ * for them to approve. A retained fact is tagged like the
+ * curator's output (user:<id> + subsystem:<label>) so recall + the respond/ignore
+ * gate find it. Marked `origin:agent` so agent-authored memories are distinguishable from
  * curator-distilled ones.
  *
  * Twin-only: personal memory is per-user; this tool is registered only for the
@@ -13,12 +14,28 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { bankIdForAgent, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem, USER_MEMORY_SUBSYSTEMS } from "xyne-claw-shared";
-import { HINDSIGHT } from "./config.js";
+import { HINDSIGHT, SERVER } from "./config.js";
 
 import { createLogger } from "./logger.js";
+import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("memory-write");
 
 const MAX_TEXT = 1500;
+
+/** Whether this run's memory waits for the user's approval: claw-auth decides, and then keeps it. */
+async function waitsForUser(memory: { agentSlug: string; userId: string; text: string; subsystem: string }): Promise<boolean> {
+  const url = `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/memory/twin-memory`;
+  const res = await internalFetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url) },
+    body: JSON.stringify(memory),
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) throw new Error(`claw-auth answered ${res.status}`);
+  const { data } = (await res.json()) as { data?: { waits?: unknown } };
+  return data?.waits !== false;
+}
 
 export function buildMemoryWriteTool(
   agentSlug: string,
@@ -29,8 +46,9 @@ export function buildMemoryWriteTool(
     name: "memory-write",
     label: "Save Agent Memory",
     description: [
-      "Record a NEW durable fact about the user into their personal memory, so",
-      "you (and the auto-reply gate) remember it in future conversations.",
+      "Record a NEW durable fact about the user for their personal memory, so",
+      "you (and the auto-reply gate) remember it in future conversations. It may",
+      "wait for the user's approval first; the answer says which.",
       "",
       "Use SPARINGLY and only for a genuine, generalizable learning — e.g. a stable",
       "preference, a working relationship, an expertise area, or a respond/ignore",
@@ -73,7 +91,7 @@ export function buildMemoryWriteTool(
       }
 
       const p = (params as Record<string, unknown> | undefined) ?? {};
-      const text = typeof p["text"] === "string" ? p["text"].trim() : "";
+      const text = typeof p["text"] === "string" ? p["text"].trim().slice(0, MAX_TEXT) : "";
       const subsystem = typeof p["subsystem"] === "string" ? p["subsystem"].trim() : "";
       if (!text) return fail("Error: text is required.");
       if (!isUserMemorySubsystem(subsystem)) {
@@ -81,10 +99,17 @@ export function buildMemoryWriteTool(
       }
 
       try {
+        if (await waitsForUser({ agentSlug, userId, text, subsystem })) {
+          log.info(`[memory-write] memory waits for approval userId=${userId} subsystem=${subsystem} sessionId=${sessionId}`);
+          return {
+            content: [{ type: "text" as const, text: "Not saved yet: this memory waits for the user's approval in their Digital Twin proposals. Don't write it again." }],
+            details: { subsystem, waits: true },
+          };
+        }
         const provider = getMemoryProvider();
         const bankId = bankIdForAgent(agentSlug);
         const out = await provider.retain(bankId, [{
-          content: text.slice(0, MAX_TEXT),
+          content: text,
           // Same tag shape as the curator's approved memories (memory.ts /
           // digital-twin.ts) so recall + the gate treat it identically; +origin.
           tags: [`user:${userId}`, `subsystem:${subsystem}`, "scope:user", "origin:agent"],

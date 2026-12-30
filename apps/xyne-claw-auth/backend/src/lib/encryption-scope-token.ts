@@ -81,6 +81,11 @@ export function runScopeOwner(
   return { orgId: agent.orgId, userId, agentId: agent.id, ...(conversationId ? { conversationId } : {}) };
 }
 
+/** A token that names only who asks the data plane, for which agent and conversation: something a person signed outside a run (a command, a session's copy). */
+export function signedRequestScopeToken(agent: { id: string; orgId: string }, userId: string, conversationId: string): string {
+  return mintEncryptionScopeToken({ sessionId: `signed-${randomUUID()}`, ...runScopeOwner(agent, userId, conversationId), ops: ["encrypt"], ttlSeconds: 60 });
+}
+
 /**
  * The token a run carries to the runtime: the run's own org, user, agent and conversation,
  * encrypt and decrypt, for as long as the run's session token. Undefined when

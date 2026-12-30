@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../../lib/internal-call.js", () => ({ serviceCallsConfigured: () => true, runtimeAuthHeaders: () => ({}) }));
-import type { NextFunction, Request, Response } from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { ORG_LEVEL_TENANT_ID } from "../store.js";
 
 vi.stubEnv("ENCRYPTION_KEY", "00".repeat(32));
@@ -18,14 +18,15 @@ const mocks = vi.hoisted(() => ({
   ),
   adminOrgs: new Set<string>(),
   platformAdmin: false,
+  signedIn: undefined as string | undefined,
   orgConnection: null as Record<string, unknown> | null,
   workspaceConnections: [] as Array<Record<string, unknown>>,
   surfaceAgent: null as Record<string, any> | null,
   install: null as Record<string, any> | null,
   surfaceAgentStatuses: [] as Array<Record<string, any>>,
-  challengeSecrets: [] as Array<{ signingSecret: string | null }>,
+  challengeSecret: null as { signingSecret: string | null } | null,
   workspaceFindManyArgs: null as Record<string, unknown> | null,
-  challengeFindManyArgs: [] as Array<Record<string, unknown>>,
+  challengeFindArgs: [] as Array<Record<string, unknown>>,
   userFindFirstArgs: null as Record<string, unknown> | null,
   connectedUpsert: vi.fn(async () => ({})),
   surfaceAgentUpsert: vi.fn(async () => ({ id: "surface-agent-1" })),
@@ -99,7 +100,7 @@ vi.mock("../../../lib/agent-provider-config.js", () => ({
 
 vi.mock("../../../lib/session-context.js", () => ({ setSession: mocks.setSession }));
 
-// Hermetic Redis: oauth-state stores pending install context here.
+// Hermetic Redis: lib/oauth-state.ts keeps pending installs here.
 vi.mock("../../../redis.js", () => {
   const store = new Map<string, string>();
   return {
@@ -129,11 +130,11 @@ vi.mock("undici", () => ({
 // The run start is in-process now (lib/run-control.ts). These tests stub fetch, so
 // route it through a fake /internal/run hop to keep asserting on the run body.
 vi.mock("../../../lib/run-control.js", () => ({
-  runFor: async (body: Record<string, unknown>, who: { userId?: string } = {}) => {
+  runFor: async (body: Record<string, unknown>, who: { userId?: string; startedByPerson?: boolean } = {}) => {
     const res = await globalThis.fetch("http://claw-auth.test/claw/api/v1/internal/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, ...(who.userId ? { userId: who.userId } : {}) }),
+      body: JSON.stringify({ ...body, ...(who.userId ? { userId: who.userId } : {}), who }),
     });
     const json = (await res.json().catch(() => null)) as { success?: boolean; sessionId?: string; error?: string } | null;
     return res.ok && json?.success && json.sessionId
@@ -189,6 +190,8 @@ vi.mock("../config-tokens.js", () => {
 vi.mock("../../../middleware/require-auth.js", async () => {
   const { enterAs } = await import("../../../acl/principal.js");
   return {
+    signedInUserId: async () => mocks.signedIn,
+    verifiedUser: () => undefined,
     requireUserAuth: async (req: Request, res: Response, next: NextFunction) => {
       const userId = req.headers["x-user-id"];
       if (typeof userId !== "string") {
@@ -200,6 +203,11 @@ vi.mock("../../../middleware/require-auth.js", async () => {
     },
   };
 });
+
+vi.mock("../../../lib/users-jit.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/users-jit.js")>()),
+  resolveCanonicalUserIdOrSelf: async (id: string) => id,
+}));
 
 vi.mock("../../../middleware/agent-acl.js", () => ({
   getRequesterId: (req: Request) => req.headers["x-user-id"] as string | undefined,
@@ -232,12 +240,12 @@ vi.mock("../../../db.js", () => ({
       upsert: mocks.surfaceAgentUpsert,
       update: mocks.surfaceAgentUpdate,
       findUnique: vi.fn(async () => mocks.surfaceAgent),
-      findFirst: vi.fn(async () => mocks.surfaceAgent),
-      findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
-        if ("agent" in where) return mocks.surfaceAgentStatuses;
-        mocks.challengeFindManyArgs.push(where);
-        return mocks.challengeSecrets;
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
+        if (!("signingSecret" in where)) return mocks.surfaceAgent;
+        mocks.challengeFindArgs.push(where);
+        return mocks.challengeSecret;
       }),
+      findMany: vi.fn(async () => mocks.surfaceAgentStatuses),
     },
     surfaceAgentInstall: {
       findUnique: vi.fn(async () => mocks.install),
@@ -261,7 +269,14 @@ vi.mock("../../../db.js", () => ({
 async function request(
   method: "GET" | "POST",
   url: string,
-  options: { body?: Record<string, unknown>; userId?: string; orgId?: string } = {},
+  options: {
+    body?: Record<string, unknown>;
+    userId?: string;
+    orgId?: string;
+    ip?: string;
+    /** Replaces the well-formed Slack timestamp and signature headers. */
+    slackHeaders?: Record<string, string>;
+  } = {},
 ): Promise<{ status: number; body: any; location?: string }> {
   const { slackRouter } = await import("./index.js");
   const parsed = new URL(url, "http://localhost");
@@ -271,11 +286,14 @@ async function request(
     let statusCode = 200;
     const req = {
       method,
+      ip: options.ip ?? "192.0.2.1",
       url: `${parsed.pathname}${parsed.search}`,
       originalUrl: `${parsed.pathname}${parsed.search}`,
       headers: {
-        "x-slack-request-timestamp": String(Math.floor(Date.now() / 1000)),
-        "x-slack-signature": "v0=fake",
+        ...(options.slackHeaders ?? {
+          "x-slack-request-timestamp": String(Math.floor(Date.now() / 1000)),
+          "x-slack-signature": `v0=${"0".repeat(64)}`,
+        }),
         ...(options.userId ? { "x-user-id": options.userId } : {}),
         ...(options.orgId ? { "x-org-id": options.orgId } : {}),
       },
@@ -284,6 +302,13 @@ async function request(
       rawBody,
     } as unknown as Request;
     const res = {
+      setHeader() {
+        return this;
+      },
+      send(payload: unknown) {
+        resolve({ status: statusCode, body: payload });
+        return this;
+      },
       status(code: number) {
         statusCode = code;
         return this;
@@ -308,6 +333,39 @@ async function request(
   });
 }
 
+/** The Slack routes and the shared finish step on a real server: a browser's way back from Slack. */
+async function withInstallServer(run: (browser: {
+  back: (query: string) => Promise<globalThis.Response>;
+  consent: (installUrl: string) => Promise<{ finish: string; cookie: string }>;
+  open: (finish: string, cookie?: string) => Promise<globalThis.Response>;
+}) => Promise<void>): Promise<void> {
+  const { slackRouter } = await import("./index.js");
+  const { oauthFinishRouter } = await import("../../../lib/oauth-state.js");
+  const app = express();
+  app.use("/claw/api/v1/surfaces/slack", slackRouter);
+  app.use("/claw/api/v1", oauthFinishRouter);
+  const listening = app.listen(0);
+  await new Promise((resolve) => listening.once("listening", resolve));
+  const base = `http://127.0.0.1:${(listening.address() as { port: number }).port}/claw/api/v1`;
+  const back = (query: string) => fetch(`${base}/surfaces/slack/oauth/callback?${query}`, { redirect: "manual" });
+  try {
+    await run({
+      back,
+      consent: async (installUrl) => {
+        const url = new URL(installUrl);
+        expect(url.searchParams.get("redirect_uri")).toMatch(/\/claw\/api\/v1\/surfaces\/slack\/oauth\/callback$/);
+        const page = await back(`code=oauth-code&state=${encodeURIComponent(url.searchParams.get("state")!)}`);
+        expect(page.status).toBe(200);
+        const href = /http-equiv="refresh" content="0;url=([^"]+)"/.exec(await page.text())![1]!;
+        return { finish: new URL(href, base).toString(), cookie: page.headers.get("set-cookie")!.split(";")[0]! };
+      },
+      open: (finish, cookie) => fetch(finish, { redirect: "manual", headers: cookie ? { cookie } : {} }),
+    });
+  } finally {
+    listening.close();
+  }
+}
+
 describe("Slack surfaces route", () => {
   beforeEach(() => {
     mocks.acceptedSecrets.clear();
@@ -316,6 +374,7 @@ describe("Slack surfaces route", () => {
     mocks.resolveInboundForTenant.mockClear();
     mocks.adminOrgs = new Set(["org-1"]);
     mocks.platformAdmin = false;
+    mocks.signedIn = undefined;
     mocks.orgConnection = null;
     mocks.workspaceConnections = [];
     mocks.surfaceAgent = null;
@@ -324,9 +383,9 @@ describe("Slack surfaces route", () => {
       botUserId: "U-BOT",
     };
     mocks.surfaceAgentStatuses = [];
-    mocks.challengeSecrets = [];
+    mocks.challengeSecret = null;
     mocks.workspaceFindManyArgs = null;
-    mocks.challengeFindManyArgs = [];
+    mocks.challengeFindArgs = [];
     mocks.userFindFirstArgs = null;
     mocks.connectedUpsert.mockClear();
     mocks.surfaceAgentUpsert.mockReset().mockResolvedValue({ id: "surface-agent-1" });
@@ -453,6 +512,7 @@ describe("Slack surfaces route", () => {
     });
     expect(response.status).toBe(200);
     expect(mocks.rotateStored).toHaveBeenCalledWith("org-slack");
+    expect(mocks.slack.manifestCreate.mock.calls[0]![0].manifest.settings.event_subscriptions.request_url).toMatch(/\/surfaces\/slack\/events\?agent=agent-1$/);
     expect(mocks.surfaceAgentUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: expect.objectContaining({
@@ -539,8 +599,10 @@ describe("Slack surfaces route", () => {
     >;
     const storedManifestHash = updateCalls[0]![0].data.manifestHash;
     const { createHash } = await import("node:crypto");
+    // The hash is of the template: the same manifest without the agent named in its events URL.
+    const template = JSON.stringify(updateArgs.manifest).replace(/\?agent=[^"]*/, "");
     expect(storedManifestHash).toBe(
-      createHash("sha256").update(JSON.stringify(updateArgs.manifest)).digest("hex"),
+      createHash("sha256").update(template).digest("hex"),
     );
     const install = new URL(response.body.data.installUrl);
     expect(install.searchParams.get("client_id")).toBe("client-per-agent");
@@ -798,7 +860,6 @@ describe("Slack surfaces route", () => {
       orgId: "org-1",
       body: { orgId: "org-1" },
     });
-    const state = new URL(created.body.data.installUrl).searchParams.get("state")!;
     mocks.surfaceAgent = {
       id: "surface-agent-1",
       agentId: "agent-1",
@@ -811,11 +872,18 @@ describe("Slack surfaces route", () => {
       config: {},
       agent: { orgId: "org-1", slug: "helper" },
     };
-    const callback = await request(
-      "GET",
-      `/oauth/callback?code=oauth-code&state=${encodeURIComponent(state)}`,
-    );
-    expect(callback.status).toBe(302);
+    await withInstallServer(async ({ consent, open }) => {
+      const { finish, cookie } = await consent(created.body.data.installUrl);
+      expect(mocks.slack.oauthAccess).not.toHaveBeenCalled();
+      mocks.signedIn = "admin-1";
+      const done = await open(finish, cookie);
+      expect(done.status).toBe(302);
+      const landing = new URL(done.headers.get("location")!);
+      expect(landing.pathname).toMatch(/\/v3\/organizations$/);
+      expect(landing.searchParams.get("slack_connected")).toBe("true");
+      expect((await open(finish, cookie)).status).toBe(410);
+    });
+    expect(mocks.installUpsert).toHaveBeenCalledTimes(1);
     expect(mocks.workspaceFindManyArgs).toMatchObject({
       surfaceId: "surface-slack",
       surfaceTenantId: "T123",
@@ -855,6 +923,89 @@ describe("Slack surfaces route", () => {
         externalAppId: "A-PER-AGENT",
         status: "installed",
       },
+    });
+  });
+
+  describe("finishing an install", () => {
+    let installUrl = "";
+
+    beforeEach(async () => {
+      mocks.surfaceAgent = {
+        id: "surface-agent-1",
+        externalAppId: "A-PER-AGENT",
+        clientId: "client-per-agent",
+        encryptedClientSecret: "encrypted:client-secret",
+        config: {},
+        agent: { orgId: "org-1", slug: "helper" },
+      };
+      mocks.slack.oauthAccess.mockResolvedValue({
+        ok: true,
+        app_id: "A-PER-AGENT",
+        access_token: `xoxb-${crypto.randomUUID()}`,
+        bot_user_id: "U-BOT",
+        team: { id: "T123", name: "Acme" },
+      });
+      const created = await request("POST", "/agents/helper/create-app", {
+        userId: "admin-1",
+        orgId: "org-1",
+        body: { orgId: "org-1" },
+      });
+      expect(created.body.data.reused).toBe(true);
+      installUrl = created.body.data.installUrl;
+    });
+
+    it("stores nothing for someone other than the admin who started it", async () => {
+      mocks.signedIn = "admin-2";
+      await withInstallServer(async ({ consent, open }) => {
+        const { finish, cookie } = await consent(installUrl);
+        expect((await open(finish, cookie)).status).toBe(403);
+      });
+      expect(mocks.slack.oauthAccess).not.toHaveBeenCalled();
+      expect(mocks.installUpsert).not.toHaveBeenCalled();
+    });
+
+    it("stores nothing in a browser that didn't come back from Slack", async () => {
+      mocks.signedIn = "admin-1";
+      await withInstallServer(async ({ consent, open }) => {
+        const { finish } = await consent(installUrl);
+        expect((await open(finish)).status).toBe(403);
+      });
+      expect(mocks.installUpsert).not.toHaveBeenCalled();
+    });
+
+    it("waits for a browser with no session to sign in, then installs", async () => {
+      await withInstallServer(async ({ consent, open }) => {
+        const { finish, cookie } = await consent(installUrl);
+        expect((await open(finish, cookie)).status).toBe(401);
+        expect(mocks.installUpsert).not.toHaveBeenCalled();
+        mocks.signedIn = "admin-1";
+        expect((await open(finish, cookie)).headers.get("location")).toContain("slack_connected=true");
+      });
+      expect(mocks.installUpsert).toHaveBeenCalledTimes(1);
+    });
+
+    it("stores nothing once the starter is no longer an org admin", async () => {
+      mocks.signedIn = "admin-1";
+      await withInstallServer(async ({ consent, open }) => {
+        const { finish, cookie } = await consent(installUrl);
+        mocks.adminOrgs.clear();
+        expect((await open(finish, cookie)).headers.get("location")).toContain("slack_error=requires_organization_admin");
+      });
+      expect(mocks.slack.oauthAccess).not.toHaveBeenCalled();
+      expect(mocks.installUpsert).not.toHaveBeenCalled();
+    });
+
+    it("reports a refusal on Slack's page, and a missing, unknown or used state", async () => {
+      const state = encodeURIComponent(new URL(installUrl).searchParams.get("state")!);
+      await withInstallServer(async ({ back }) => {
+        const denied = new URL((await back(`error=access_denied&state=${state}`)).headers.get("location")!);
+        expect(denied.pathname).toMatch(/\/v3\/organizations$/);
+        expect(denied.searchParams.get("slack_error")).toBe("access_denied");
+        for (const query of [`code=c&state=${state}`, "code=c", `code=c&state=${"A".repeat(43)}`]) {
+          expect((await back(query)).headers.get("location")).toContain("slack_error=invalid_state");
+        }
+      });
+      expect(mocks.slack.oauthAccess).not.toHaveBeenCalled();
     });
   });
 
@@ -958,6 +1109,7 @@ describe("Slack surfaces route", () => {
       triggerSource: "slack",
       provider: "claude",
       providerConfigs: { claude: { apiKey: "provider-key" } },
+      who: { startedByPerson: true },
     });
     expect(mocks.setSession).toHaveBeenCalledWith(
       "slack-session",
@@ -1181,30 +1333,38 @@ describe("Slack surfaces route", () => {
     expect(apology).toMatchObject({ channel: "C123", thread_ts: "401.01" });
   });
 
-  it("checks stored per-app secrets until one verifies a url_verification challenge", async () => {
-    mocks.challengeSecrets = [
-      { signingSecret: "encrypted:first-secret" },
-      { signingSecret: "encrypted:matching-secret" },
-    ];
+  it("checks a url_verification against the one app its URL or body names", async () => {
+    const body = { type: "url_verification", challenge: "challenge-token" };
+    mocks.challengeSecret = { signingSecret: "encrypted:matching-secret" };
     mocks.acceptedSecrets.add("matching-secret");
-    const response = await request("POST", "/events", {
-      body: { type: "url_verification", challenge: "challenge-token" },
-    });
-    expect(response).toEqual({ status: 200, body: { challenge: "challenge-token" } });
+    expect(await request("POST", "/events?agent=agent-1", { body })).toEqual({ status: 200, body: { challenge: "challenge-token" } });
+    expect((await request("POST", "/events", { body: { ...body, api_app_id: "A-MATCH" } })).status).toBe(200);
+    const rest = { surface: { key: "slack" }, signingSecret: { not: null } };
+    expect(mocks.challengeFindArgs).toEqual([{ agentId: "agent-1", ...rest }, { externalAppId: "A-MATCH", ...rest }]);
   });
 
-  it("checks api_app_id-matched secrets before the url_verification fallback scan", async () => {
-    mocks.challengeSecrets = [{ signingSecret: "encrypted:matching-secret" }];
+  it("answers 401 to a url_verification that names no app, reading no secret", async () => {
+    mocks.challengeSecret = { signingSecret: "encrypted:matching-secret" };
     mocks.acceptedSecrets.add("matching-secret");
-    const response = await request("POST", "/events", {
-      body: { type: "url_verification", api_app_id: "A-MATCH", challenge: "challenge-token" },
+    expect((await request("POST", "/events", { body: { type: "url_verification", challenge: "challenge-token" } })).status).toBe(401);
+    expect(mocks.challengeFindArgs).toHaveLength(0);
+  });
+
+  const now = (): string => String(Math.floor(Date.now() / 1000));
+  const signature = `v0=${"0".repeat(64)}`;
+  it.each([
+    ["no Slack headers", () => ({})],
+    ["an old timestamp", () => ({ "x-slack-request-timestamp": String(Number(now()) - 3600), "x-slack-signature": signature })],
+    ["a signature of another form", () => ({ "x-slack-request-timestamp": now(), "x-slack-signature": "v0=short" })],
+  ])("answers 401 to a url_verification with %s, reading no secret", async (_what, slackHeaders) => {
+    mocks.challengeSecret = { signingSecret: "encrypted:matching-secret" };
+    mocks.acceptedSecrets.add("matching-secret");
+    const response = await request("POST", "/events?agent=agent-1", {
+      body: { type: "url_verification", challenge: "challenge-token" },
+      slackHeaders: slackHeaders(),
     });
-    expect(response.status).toBe(200);
-    expect(mocks.challengeFindManyArgs[0]).toEqual({
-      signingSecret: { not: null },
-      config: { path: ["appId"], equals: "A-MATCH" },
-    });
-    expect(mocks.challengeFindManyArgs).toHaveLength(1);
+    expect(response.status).toBe(401);
+    expect(mocks.challengeFindArgs).toHaveLength(0);
   });
 });
 
@@ -1347,6 +1507,7 @@ describe("Slack slash commands", () => {
       conversationId: "slack-T123-C42-111_222",
       slackDelivery: expect.objectContaining({ connectedSurfaceId: "team-row", threadTs: "111.222" }),
       agentConfig: { tools: { subagents: ["spaces", "slack"] } },
+      who: { startedByPerson: true },
     });
     expect(runBody.providerConfigs).toBeDefined();
     const ctx = (mocks.setSession.mock.calls as unknown as Array<[string, Record<string, any>]>)[0]![1];

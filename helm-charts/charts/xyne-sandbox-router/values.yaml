@@ -43,7 +43,7 @@ service:
 
 env:
   PROXY_TIMEOUT_SECONDS: "300"
-  # Comma-separated namespaces the sandboxes run in. Empty: any the runtime signed for.
+  # Comma-separated namespaces the sandboxes run in. Set it: the router doesn't start without one.
   SANDBOX_NAMESPACES: ""
 
 # The runtime's public key, from the map claw-auth already holds; the router's own key, which

@@ -3,7 +3,6 @@ import { AppIncomingWebhookType } from '@xyne/shared';
 import type { IncomingWebhookAccess } from '@/apps/access';
 import { answerAppIncomingWebhook, type AppIncomingWebhookKind, checkIncomingWebhookSecretInWorkspace } from '@/bypassAcl/apiRouteServices';
 import { controller, stream, type AccessCheck } from '@/framework/api';
-import { webhookLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
 
 
@@ -15,13 +14,13 @@ import { logger } from '@/utils/logger';
  */
 
 /** The JSON webhooks: body parsed as app.ts parsed it (JSON / urlencoded, 10mb). */
-const jsonOptions = { rateLimit: webhookLimiter };
+const jsonOptions = { rateLimit: 'webhook' as const };
 
 /**
  * The text webhooks: the route's `express.text({ type: '*\/*', limit: '1mb' })`, as raw bytes
  * (Amazon SNS posts JSON as text/plain).
  */
-const textOptions = { rateLimit: webhookLimiter, rawBody: { limit: '1mb' } };
+const textOptions = { rateLimit: 'webhook' as const, rawBody: { limit: '1mb' } };
 
 /**
  * The URL's secret check (incomingWebhookSecret), run in the workspace the URL names: its

@@ -1,6 +1,7 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { CommandAccessibility, CommandType } from '../../../enums.js';
+import { entityLinkContextSchema } from '../../../types.js';
 
 const dateish = z.union([z.date(), z.string()]);
 /** An app's slash command. Also answered by /app-management/:appId/commands and /app-management/channel/:channelId/commands: keep the copies alike. */
@@ -48,6 +49,8 @@ export const channel = route('/channel', {
       text: z.string().nullable().optional(),
       messageText: z.string().optional(),
       messageId: z.string().optional(),
+      draftFileIds: z.array(z.string()).default([]),
+      discussionOwner: entityLinkContextSchema.pick({ sourceType: true, sourceId: true }).optional(),
     }),
     response: z.object({ message: z.enum(['Command dispatched', 'Shortcut dispatched']) }),
   },

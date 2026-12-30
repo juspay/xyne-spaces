@@ -33,15 +33,17 @@ import { CardClick, INTAKE_KEY_CHANGED, TASK_SEAL_REFUSED, TransitKey, type RunC
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
+import type { PasskeyProof } from "./passkey-proof.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { ENCRYPTION_SCOPE_TOKEN_HEADER, MAX_RUN_CREDENTIALS, runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { ProviderConfig } from "./agent-provider-config.js";
 import { runtimeKey } from "./providers.js";
 import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
-import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
+import { mintEncryptionScopeToken, signedRequestScopeToken } from "./encryption-scope-token.js";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import { keepBotNote } from "./bot-notes.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("data-plane");
 
@@ -52,7 +54,7 @@ const START_TIMEOUT_MS = 60_000;
 const FILE_TIMEOUT_MS = 120_000;
 /** As long as the run's session token. */
 const RUN_KEY_TTL_SECONDS = 6 * 60 * 60;
-const runKey = (sessionId: string) => `claw:data-plane-run:${sessionId}`;
+const runKey = (sessionId: string) => `sealed:claw:data-plane-run:${sessionId}`;
 
 const RefFacts = z.object({ chars: z.number(), tokens: z.number(), empty: z.boolean() });
 type RefFacts = z.infer<typeof RefFacts>;
@@ -142,6 +144,8 @@ const StoredRun = z.object({
   context: z.string().optional(),
   /** The marker of the chat's title, when the run was asked for one (sealedTitleOf). */
   title: z.string().optional(),
+  /** Its answer goes to the browser as markers (isTransitRun). */
+  transit: z.boolean().optional(),
 });
 type StoredRun = z.infer<typeof StoredRun>;
 
@@ -163,6 +167,35 @@ export function runStartText(input: { task: string; signedTask?: string | undefi
 } {
   const command = input.command ?? taskCommandName(input.task);
   return { task: input.signedTask ?? input.task, ...(command ? { command } : {}) };
+}
+
+/** The command a device signature names beside its message (task-command-names.ts messageCommand). The data plane checks the signature. */
+export function signedCommand(deviceSignature: string): string | undefined {
+  try {
+    const claims = JSON.parse(Buffer.from(deviceSignature.split(".")[1] ?? "", "base64url").toString("utf8")) as { command?: unknown };
+    return typeof claims.command === "string" ? claims.command : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A command sent in a Spaces message, and what proves it: the sender's device signature, with Spaces' word for the agent it went to. */
+export interface SignedCommand {
+  command: string;
+  deviceSignature: string;
+  message: string;
+  spacesAgent?: string | undefined;
+}
+
+/** What `/v1/commands/check` needs besides the command, for `userId`'s message to `agent` in `conversationId`. */
+export function commandProof(signed: SignedCommand, agent: { id: string; orgId: string }, userId: string, conversationId: string): { scopeToken: string; deviceSignature: string; message: string; spacesAgent?: string } {
+  return { scopeToken: signedRequestScopeToken(agent, userId, conversationId), deviceSignature: signed.deviceSignature, message: signed.message, ...(signed.spacesAgent ? { spacesAgent: signed.spacesAgent } : {}) };
+}
+
+/** Have the data plane check a control command (plane/commands.rs): a DataPlaneError 403 when the sender's device didn't sign it. */
+export async function checkCommand(signed: SignedCommand, agent: { id: string; orgId: string }, userId: string, conversationId: string): Promise<void> {
+  const { scopeToken, ...proof } = commandProof(signed, agent, userId, conversationId);
+  await call("/v1/commands/check", { ...proof, command: signed.command }, AnyObject, { [ENCRYPTION_SCOPE_TOKEN_HEADER]: scopeToken });
 }
 
 export class DataPlaneError extends Error {
@@ -235,7 +268,7 @@ async function call<S extends z.ZodType>(
   return parsed.data;
 }
 
-const approvedRunKey = (userId: string, conversationId: string) => `claw:approved-run:${userId}:${conversationId}`;
+const approvedRunKey = (userId: string, conversationId: string) => `sealed:claw:approved-run:${userId}:${conversationId}`;
 
 /** A run the user approved with their device: its id, and the browser key its reply went to. */
 const ApprovedRun = z.object({ runId: z.string(), transitKey: TransitKey.optional() });
@@ -248,26 +281,23 @@ export type ApprovedRun = z.infer<typeof ApprovedRun>;
  * had none). Undefined when there is none; kept 6 hours, the data plane's own bound.
  */
 export async function approvedRunIn(userId: string, conversationId: string): Promise<ApprovedRun | undefined> {
-  const raw = await redisService.getConnection().get(approvedRunKey(userId, conversationId)).catch(() => null);
-  return fromJson(ApprovedRun, raw);
+  const key = approvedRunKey(userId, conversationId);
+  return kept(ApprovedRun, key, await redisService.getConnection().get(key).catch(() => null));
 }
 
 async function storeRun(sessionId: string, run: StoredRun): Promise<void> {
-  await redisService.getConnection().setex(runKey(sessionId), RUN_KEY_TTL_SECONDS, JSON.stringify(run));
+  const key = runKey(sessionId);
+  await redisService.getConnection().setex(key, RUN_KEY_TTL_SECONDS, signNote(key, run));
 }
 
-/** `raw` (JSON kept in Redis) as `schema`; undefined when absent or not that shape. */
-export function fromJson<S extends z.ZodType>(schema: S, raw: string | null): z.output<S> | undefined {
-  if (!raw) return undefined;
-  try {
-    return schema.safeParse(JSON.parse(raw)).data;
-  } catch {
-    return undefined;
-  }
+/** The record kept at `key` (signNote) as `schema`; undefined when absent, not claw-auth's or not that shape. */
+export function kept<S extends z.ZodType>(schema: S, key: string, raw: string | null): z.output<S> | undefined {
+  return schema.safeParse(readNote<unknown>(key, raw)).data;
 }
 
 async function storedRun(sessionId: string): Promise<StoredRun | undefined> {
-  return fromJson(StoredRun, await redisService.getConnection().get(runKey(sessionId)));
+  const key = runKey(sessionId);
+  return kept(StoredRun, key, await redisService.getConnection().get(key));
 }
 
 /** The markers the session's run holds its task and context under, and its command. Undefined when the run isn't stored. */
@@ -277,7 +307,7 @@ export async function runInputMarkers(sessionId: string): Promise<{ task: string
   return { task: `${REF_MARKER_START}${run.task.ref}⟧`, ...(run.context ? { context: run.context } : {}), ...(run.task.command ? { command: run.task.command } : {}) };
 }
 
-const transitRunKey = (runId: string) => `claw-dp:transit:${runId}`;
+const transitRunKey = (runId: string) => `sealed:claw-dp:transit:${runId}`;
 
 /** A transit run's browser side, by run id: its user and the run key wrapped for their browser. */
 const TransitRunRecord = z.object({ userId: z.string(), streamKeys: z.array(z.unknown()) });
@@ -299,9 +329,14 @@ const StartReply = z.object({
   jobTicket: z.string().min(1).optional(),
 });
 
+async function transitRun(runId: string): Promise<z.infer<typeof TransitRunRecord> | undefined> {
+  const key = transitRunKey(runId);
+  return kept(TransitRunRecord, key, await redisService.getConnection().get(key));
+}
+
 /** A transit run's wrapped run key, for `userIds` (the requester's ids) only; null otherwise. */
 export async function streamKeysForRun(runId: string, userIds: readonly string[]): Promise<unknown[] | null> {
-  const record = fromJson(TransitRunRecord, await redisService.getConnection().get(transitRunKey(runId)));
+  const record = await transitRun(runId);
   return record && userIds.includes(record.userId) ? record.streamKeys : null;
 }
 
@@ -320,10 +355,9 @@ export async function sealedTitleOf(sessionId: string): Promise<string | undefin
   return made ? run.title : undefined;
 }
 
-/** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). */
+/** The session's run is a transit run: its answer and cards stay markers (lib/transit.ts). Throws when Redis can't say. */
 export async function isTransitRun(sessionId: string): Promise<boolean> {
-  const runId = (await storedRun(sessionId).catch(() => null))?.runId;
-  return Boolean(runId && (await redisService.getConnection().exists(transitRunKey(runId)).catch(() => 0)));
+  return (await storedRun(sessionId))?.transit === true;
 }
 
 /**
@@ -360,6 +394,21 @@ export async function deviceCall(op: string, user: { orgId: string; userId: stri
   // These two email the user before they answer.
   const timeoutMs = op === "register" || op === "register-resend" ? START_TIMEOUT_MS : TIMEOUT_MS;
   return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject, {}, timeoutMs);
+}
+
+const SandboxProfiles = z.object({ profiles: z.array(z.object({ profile: z.string(), template: z.string(), repos: z.array(z.string()) })) });
+
+/** Under the runtime's own wait for a run's profiles (apps/xyne-claw/src/sandbox-repo-configs.ts), which then still gets the others. */
+const PROFILES_TIMEOUT_MS = 3_000;
+
+/** The sandbox profiles that list repos the org's admins added (POST /devices/sandbox-repos-change). */
+export async function orgSandboxProfiles(orgId: string): Promise<z.infer<typeof SandboxProfiles>["profiles"]> {
+  return (await call("/v1/orgs/sandbox-profiles", { org: orgId }, SandboxProfiles, {}, PROFILES_TIMEOUT_MS)).profiles;
+}
+
+/** Take back the address approved for an org's connector (its type, as mcp-connector-approve names it). Fine when there is none. */
+export async function forgetConnectorAddress(org: string, server: string): Promise<void> {
+  await call("/v1/connectors/forget-address", { org, server }, z.object({ ok: z.literal(true) }));
 }
 
 const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
@@ -602,8 +651,10 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   const continuation = !!input.approval && "continues" in input.approval;
   const context = !continuation && input.context?.trim() ? input.context : undefined;
   const cardClick = !!input.approval && "card" in input.approval && !!input.approval.card;
+  // A message's run has the command its signature names (`/design`), if any.
+  const messageCommand = input.approval && "deviceSignature" in input.approval && input.approval.message && !cardClick ? signedCommand(input.approval.deviceSignature) : undefined;
   // A sealed task has no text here: its command is the one the browser sent beside it and signed.
-  const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText(input);
+  const start = input.sealedTask ? runStartText({ task: "", command: input.command }) : runStartText({ ...input, command: messageCommand ?? input.command });
   const spacesHistory = !continuation && input.spacesHistory ? await spacesHistoryFor(input.tokenScope.agentId, input.spacesHistory) : undefined;
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
@@ -611,6 +662,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     "/v1/runs/start",
     {
       ...(continuation || cardClick ? {} : input.sealedTask ? { sealedTask: input.sealedTask, ...(input.command ? { command: input.command } : {}) } : { task: start.task }),
+      ...(messageCommand ? { command: messageCommand } : {}),
       ...(input.makeTitle && !continuation && !cardClick ? { title: true } : {}),
       ...(context ? { context } : {}),
       ...(spacesHistory ? { spacesHistory } : {}),
@@ -632,15 +684,16 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     // The browser fetches the wrapped run key by run id (GET …/chat/stream-keys/:runId).
     if (!streamKeys?.length) throw new DataPlaneError(502, "data plane: no stream keys for a transit run");
     const record: z.infer<typeof TransitRunRecord> = { userId: transit.userId, streamKeys };
-    await redisService.getConnection().setex(transitRunKey(runId), RUN_KEY_TTL_SECONDS, JSON.stringify(record));
+    await redisService.getConnection().setex(transitRunKey(runId), RUN_KEY_TTL_SECONDS, signNote(transitRunKey(runId), record));
   }
   // A run the user approved with their device: later turns claw-auth starts on its own in this
   // conversation chain to it (`continues`, approvedRunIn).
   if (input.approval && "deviceSignature" in input.approval && input.tokenScope.conversationId) {
     const approved: ApprovedRun = { runId, ...(transit ? { transitKey: transit.key } : {}) };
+    const key = approvedRunKey(input.tokenScope.userId, input.tokenScope.conversationId);
     await redisService
       .getConnection()
-      .setex(approvedRunKey(input.tokenScope.userId, input.tokenScope.conversationId), RUN_KEY_TTL_SECONDS, JSON.stringify(approved))
+      .setex(key, RUN_KEY_TTL_SECONDS, signNote(key, approved))
       .catch((err: unknown) => log.warn(`approved run not kept run=${runId}: ${errMsg(err)}`));
   }
   const providerConfigs = handOutProviderConfigs(input.providerConfigs, input.tokenScope.creds);
@@ -655,6 +708,7 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     task: taskMeta,
     ...(sealedContext ? { context: sealedContext.marker } : {}),
     ...(title ? { title: title.marker } : {}),
+    ...(transit ? { transit: true } : {}),
   });
   return {
     runId,
@@ -771,10 +825,10 @@ export async function heldOwnerOfRun(run: { orgId: string; userId: string; agent
 
 /**
  * What a person signed a standing grant for (devices.rs `delegate-connection`). Disabled: the data
- * plane no longer accepts "whatsapp" or "gmail-inbox" (both features are off); kept in the type for
- * the switched-off code that still names them.
+ * plane no longer accepts "gmail-inbox" (the feature is off); kept in the type for
+ * the switched-off code that still names it.
  */
-export const CONNECTION_FEATURES = ["whatsapp", "gmail-inbox", "app-connectors", "automation-approve"] as const;
+export const CONNECTION_FEATURES = ["gmail-inbox", "app-connectors", "automation-approve"] as const;
 export type ConnectionFeature = (typeof CONNECTION_FEATURES)[number];
 
 /** The person's approval for one use of a connection. */
@@ -975,16 +1029,16 @@ export interface RunToolsEntry extends ConnectionTarget {
 
 const RunToolsList = z.union([
   z.object({ key: z.string(), tools: z.array(ToolDescriptorShape) }),
-  z.object({ key: z.string(), error: z.string() }),
+  z.object({ key: z.string(), error: z.string(), busy: z.boolean().optional() }),
 ]);
 
 /**
  * A run's tool listing for its stored connections (POST /v1/runs/tools). Each credential must
  * already be listed in the run's token (listRunCredential). Keyed by entry key; a server that
- * failed to list comes back as an error string.
+ * failed to list comes back as an error string, with `busy` when the MCP service had no place for it.
  */
-export async function runTools(sessionId: string, entries: RunToolsEntry[]): Promise<Map<string, DataPlaneToolDescriptor[] | { error: string }>> {
-  const out = new Map<string, DataPlaneToolDescriptor[] | { error: string }>();
+export async function runTools(sessionId: string, entries: RunToolsEntry[]): Promise<Map<string, DataPlaneToolDescriptor[] | { error: string; busy?: true }>> {
+  const out = new Map<string, DataPlaneToolDescriptor[] | { error: string; busy?: true }>();
   if (entries.length === 0) return out;
   const runId = await dataPlaneRunFor(sessionId);
   if (!runId) throw new DataPlaneError(409, "no data-plane run for this session");
@@ -993,7 +1047,7 @@ export async function runTools(sessionId: string, entries: RunToolsEntry[]): Pro
     entries: entries.map((e) => ({ key: e.key, credential: credentialClaim(e.credential), connector: e.connector, session: e.session })),
   };
   const { lists } = await call("/v1/runs/tools", body, z.object({ lists: z.array(RunToolsList) }), {}, MCP_TIMEOUT_MS);
-  for (const list of lists) out.set(list.key, "tools" in list ? list.tools : { error: list.error });
+  for (const list of lists) out.set(list.key, "tools" in list ? list.tools : { error: list.error, ...(list.busy ? { busy: true } : {}) });
   return out;
 }
 
@@ -1026,11 +1080,11 @@ export async function proxyConnection(input: {
 
 const Ciphertext = z.object({ ciphertext: z.string().min(1) });
 
-/** A connector's typed fields opened, tried (`check`) and sealed; a refusal (422) seals nothing. `box` unset: no fields. */
+/** A connector's typed fields opened, tried (`check`) and sealed; a refusal (422) seals nothing. */
 export async function obtainConnectorCredential(
   actor: ConnectionActor,
   credential: CredentialScope,
-  input: { serverType: string; httpTemplate: DispatchRequest["connector"]["httpTemplate"]; box: TypedKeyBox | undefined; required: string[]; check: { name: string; params: Record<string, unknown> } | undefined },
+  input: { serverType: string; httpTemplate: DispatchRequest["connector"]["httpTemplate"]; box: TypedKeyBox; required: string[]; check: { name: string; params: Record<string, unknown> } | undefined },
 ): Promise<string> {
   return (await call("/v1/mcp/credentials/obtain", { credential: credentialClaim(credential), ...input }, Ciphertext, scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS)).ciphertext;
 }
@@ -1038,8 +1092,8 @@ export async function obtainConnectorCredential(
 /** Longer than the data plane's own limits for a check (45 s for the tool, 45 s for a listing after it). */
 const CONNECT_TIMEOUT_MS = 120_000;
 
-/** Start a connector's OAuth sign-in: the consent URL, and the flow that finishes it. */
-export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string }): Promise<{ flow: string; url: string }> {
+/** Start a connector's OAuth sign-in, signed by the person's browser: the consent URL, and the flow that finishes it. */
+export async function startConnectorGrant(actor: ConnectionActor, credential: CredentialScope, input: { serverType: string; redirectUri: string; state: string; deviceSignature: string }): Promise<{ flow: string; url: string }> {
   return call("/v1/mcp/grant/start", { credential: credentialClaim(credential), ...input }, z.object({ flow: z.string().min(1), url: z.string().min(1) }), scoped(actor, [credential], ["encrypt"]), CONNECT_TIMEOUT_MS);
 }
 
@@ -1126,9 +1180,9 @@ export async function finishCredentialGrant(
   return call("/v1/credentials/grant/finish", { credential: credentialClaim(credential), kind, flow: input.flow, ...(input.code ? { code: input.code } : {}), deviceSignature: input.deviceSignature }, Reply, scoped(actor, [credential], ["encrypt"]));
 }
 
-/** A key copied to a shared row the acting person owns, on their signature (op "share"). */
-export async function copyCredential(actor: ConnectionActor, from: CredentialScope, to: CredentialScope, deviceSignature: string): Promise<SealedCredential> {
-  return call("/v1/credentials/copy", { from: credentialClaim(from), to: credentialClaim(to), deviceSignature }, Sealed, scoped(actor, [from, to], ["encrypt", "decrypt"]));
+/** A key copied to a shared row the acting person owns, on their passkey's approval (purpose "share"). */
+export async function copyCredential(actor: ConnectionActor, from: CredentialScope, to: CredentialScope, approval: PasskeyProof): Promise<SealedCredential> {
+  return call("/v1/credentials/copy", { from: credentialClaim(from), to: credentialClaim(to), approval }, Sealed, scoped(actor, [from, to], ["encrypt", "decrypt"]));
 }
 
 // ── Stored agent texts (the data plane's plane/texts.rs) ─────────────────────────────────────
@@ -1251,8 +1305,21 @@ export const TextBox = z.object({ keyId: z.string().min(1).max(64), epk: z.strin
 export type TextBox = z.infer<typeof TextBox>;
 export type TextEdit = { oldText: string; newText: string };
 
+/**
+ * An agent tool's call as the approving person's device signed it: the parameters, and the
+ * conversation, agent and subagent the signature names. The data plane checks it before the
+ * tool's prompt replaces one a person signed.
+ */
+export interface ToolApproval {
+  params: Record<string, unknown>;
+  deviceSignature: string;
+  conversation?: string | undefined;
+  agent?: string | undefined;
+  subagent?: string | undefined;
+}
+
 /** What a put carries: a browser's box, server plaintext with its reason, or anchored edits the approver signed. */
-export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason } | { edits: TextEdit[]; deviceSignature: string };
+export type TextSource = { box: TextBox; deviceSignature: string } | { plain: string; reason: TextReason; approval?: ToolApproval | undefined } | { edits: TextEdit[]; deviceSignature: string };
 
 export interface PutTextInput {
   target: TextTarget;
@@ -1340,10 +1407,21 @@ export async function copyText(
   return call("/v1/texts/copy", input, PutTextResult, textScope(actor, ["encrypt", "decrypt"]));
 }
 
-/** Every version of these texts, of those the actor may write (their rows are going). */
-export async function deleteTexts(actor: TextActor, ids: string[]): Promise<number> {
+/**
+ * The data plane kept a text that isn't the server's to replace: a person signed its active
+ * version, or another kind of write made it (`if-changed-not-allowed`).
+ */
+export function isPersonsText(err: unknown): boolean {
+  return err instanceof DataPlaneError && (err.reason === "text-needs-signature" || err.reason === "if-changed-not-allowed");
+}
+
+/**
+ * Every version of these texts, of those the actor may write (their rows are going). One a person
+ * signed goes only with `deviceSignature`, its editor's over exactly `ids` (op text-delete).
+ */
+export async function deleteTexts(actor: TextActor, ids: string[], deviceSignature?: string): Promise<number> {
   if (!ids.length) return 0;
-  const { deleted } = await call("/v1/texts/delete", { ids }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
+  const { deleted } = await call("/v1/texts/delete", { ids, deviceSignature }, z.object({ deleted: z.number() }), textScope(actor, ["encrypt"]));
   if (deleted < new Set(ids).size) log.warn(`[texts] ${deleted} of ${ids.length} deleted; the others are gone already or not ${actor.userId}'s to delete`);
   return deleted;
 }
@@ -1586,7 +1664,8 @@ export async function ensureText<K extends TextKind>(kind: K, row: TextRows[K]):
 /**
  * Put `source` as `kind`'s text of `row`: a legacy column is imported first (ensureText), so
  * the put is the next version of its history. The put's `marker` is what the column stores;
- * `versionMarker` pins the version (a prompt version row).
+ * `versionMarker` pins the version (a prompt version row). `ifChanged`: no new version when an
+ * existing text already says this.
  */
 export async function storeText<K extends TextKind>(
   actor: TextActor,
@@ -1596,7 +1675,7 @@ export async function storeText<K extends TextKind>(
   opts: { base?: number | undefined; ifChanged?: boolean } = {},
 ): Promise<PutTextResult> {
   const ref = await ensureText(kind, row);
-  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(opts.ifChanged ? { ifChanged: true } : {}) });
+  return putText(actor, { target: textTarget(kind, row), id: ref?.id, source, base: opts.base, ...(ref && opts.ifChanged ? { ifChanged: true } : {}) });
 }
 
 /**

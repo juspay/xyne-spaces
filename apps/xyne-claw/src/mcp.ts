@@ -531,8 +531,12 @@ export async function loadMcpToolsForUser(
             : await dataPlaneResultText(toolOutputDir, server.serverType, mcpTool.name, result);
           return {
             content: [{ type: "text" as const, text }],
-            // The result's citation tokens, readable in the history (see sealToolResult).
-            details: result.clfTokens && result.clfTokens.length > 0 ? { clfTokens: result.clfTokens } : {},
+            details: {
+              // The result's citation tokens, readable in the history (see sealToolResult).
+              ...(result.clfTokens && result.clfTokens.length > 0 ? { clfTokens: result.clfTokens } : {}),
+              // A queued write's text is claw-auth's own notice, not the connector's (sealToolEnd).
+              ...(result.pendingAction ? { ownText: true } : {}),
+            },
           };
         },
       };

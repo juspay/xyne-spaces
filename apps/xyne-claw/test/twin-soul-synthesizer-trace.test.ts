@@ -95,3 +95,13 @@ test("passes an individual fact longer than 1,500 characters without clipping", 
   expect(result.trace?.userPrompt).toContain(longFact);
   expect(result.trace?.contextLimited).toBe(false);
 });
+
+test("a refused call gives its status, not the gateway's text", async () => {
+  fetchMock.mockResolvedValue(new Response("bad request: The user replies briefly.", { status: 400 }));
+  const { synthesizeMemoryFile } = await import("../src/twin-soul-synthesizer.js");
+
+  const result = await synthesizeMemoryFile({ fileName: "soul.md", description: "Core persona", facts: ["A fact."], maxChars: 10_000 });
+
+  expect(result).toMatchObject({ content: null, error: "llm-http-400" });
+  expect(result.trace?.rawOutput).toBe("");
+});

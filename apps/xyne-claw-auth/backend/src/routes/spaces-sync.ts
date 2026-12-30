@@ -222,6 +222,13 @@ router.post("/user", guard({ who: ["service:xyne-spaces"] }), asyncHandler(async
     // default the create branch needs.
     const suppliedRole = optionalString(body, "role");
     const role = suppliedRole ? mapOrgRole(suppliedRole) : undefined;
+    // A sync keeps a member who left as they are, unless Spaces makes their inactive user active again.
+    const status = optionalString(body, "status");
+    const link = await tx.userSurfaceIdentity.findUnique({
+      where: { surfaceId_surfaceWorkspaceId_surfaceUserId: { surfaceId: "spaces", surfaceWorkspaceId: spacesWorkspaceId, surfaceUserId: spacesUserId } },
+      select: { status: true },
+    });
+    const reactivated = status === "ACTIVE" && link?.status === "INACTIVE";
     await tx.orgMember.upsert({
       where: { userId_orgId: { userId: canonicalUser.id, orgId: workspace.orgId } },
       create: {
@@ -229,8 +236,9 @@ router.post("/user", guard({ who: ["service:xyne-spaces"] }), asyncHandler(async
         orgId: workspace.orgId,
         role: role ?? OrgRole.MEMBER,
         invitedBy: optionalString(body, "createdBySpacesUserId") ?? "spaces-sync",
+        ...(mapSurfaceStatus(status) === "INACTIVE" ? { leftAt: new Date() } : {}),
       },
-      update: { ...(role ? { role } : {}), leftAt: null },
+      update: { ...(role ? { role } : {}), ...(reactivated ? { leftAt: null } : {}) },
     });
 
     await linkSpacesUserIdentity(tx, {
@@ -238,7 +246,7 @@ router.post("/user", guard({ who: ["service:xyne-spaces"] }), asyncHandler(async
       userId: canonicalUser.id,
       spacesUserId,
       spacesWorkspaceId,
-      status: optionalString(body, "status"),
+      status,
       ...(spacesOrgMemberId ? { memberId: spacesOrgMemberId } : {}),
     });
 

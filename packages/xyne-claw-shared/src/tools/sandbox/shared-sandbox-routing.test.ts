@@ -13,6 +13,8 @@ import type { ToolExecutionContext } from "../types.js";
 import type { RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, fakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
+vi.mock("@xyne/kata-sdk", async (importActual) => (await import("./__tests__/unspaced-sdk.js")).unspacedSdk(await importActual()));
+
 const ANNOTATION = "xyne.ai/git-scope";
 // made-up hosts and names
 const PRIV_URL = "ssh://git@ssh.git.example.test/pay/billing.git";
@@ -79,8 +81,9 @@ async function freshTools(configs: Record<string, RepoSetupConfig> = profiles())
 function chat(meta: Record<string, string> = {}): ToolExecutionContext {
   conversation += 1;
   return {
+    signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
-    meta: { userId: "user-1", conversationId: `routing-conv-${conversation}`, agentSlug: "test-agent", eventType: "automation", ...meta },
+    meta: { userId: "user-1", orgId: "org-a", conversationId: `routing-conv-${conversation}`, agentSlug: "test-agent", eventType: "automation", ...meta },
     sessionId: `routing-run-${conversation}`,
     ...signer.forRun(`routing-run-${conversation}`),
   };
@@ -138,6 +141,19 @@ describe("a read-only run is sent to the shared sandbox that holds its repositor
     expect(claims[0]!.spec.sandboxTemplateRef.name).toBe("sbx-git-public-template");
     expectList(claims[0]!, "sbx-git-public", PUBLIC_LIST);
     expect(router.jobs.slice(jobsBefore).map((j) => [j.sandbox, j.command])).toEqual([[sandboxOf(claims[0]!), "bash '/etc/sandbox/clone-repos.sh' 'docs'"]]);
+  }, 30_000);
+
+  it("each org has a shared sandbox of its own, and one org's run can't name another's", async () => {
+    const { sandboxRepoSetup, gitRead } = await freshTools();
+    const before = k8s.claimBodies.length;
+    const first = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat()));
+    const again = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat()));
+    const other = sessionIdIn(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat({ orgId: "org-b" })));
+    expect(again).toBe(first);
+    expect(other).not.toBe(first);
+    expect(claimsSince(before)).toHaveLength(2);
+    expect(await gitRead.execute({ repo: "billing", args: "log", sessionId: first }, chat({ orgId: "org-b" }))).toContain("not authorized");
+    expect(await sandboxRepoSetup.execute({ repoName: "proj-priv" }, chat({ orgId: "" }))).toMatch(/^Error: .*organisation/);
   }, 30_000);
 
   it("one chat that asks for a private and then a public repository gets two sandboxes, each with only its own list", async () => {

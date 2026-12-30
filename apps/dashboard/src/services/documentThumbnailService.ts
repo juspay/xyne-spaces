@@ -198,6 +198,7 @@ async function generateDocxThumbnail(file: File): Promise<Blob> {
       ignoreWidth: false,
       ignoreHeight: false,
       className: 'docx-preview',
+      renderAltChunks: false,
     });
 
     // Strip the page-wrapper styling so the thumbnail shows clean white content

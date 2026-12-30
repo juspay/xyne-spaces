@@ -210,7 +210,7 @@ export async function listScheduledJobs(opts: {
       return `- jobId: ${j.id} | ${label} | ${j.status ?? "unknown"} | ${when}${next}${task}`;
     });
     const note = sealed ? "Sealed names and tasks can't be read here: tell those jobs apart by their schedule, and ask the user which one they mean when that isn't enough (they see the names in Claw).\n" : "";
-    return `Scheduled jobs (${jobs.length}):\n${lines.join("\n")}\n${note}Use one of these exact jobIds with action='pause' | 'resume' | 'cancel' | 'update'.`;
+    return `Scheduled jobs (${jobs.length}):\n${lines.join("\n")}\n${note}Use one of these exact jobIds with action='pause' | 'cancel' | 'update'.`;
   } catch (err) {
     return `Error: Failed to list scheduled jobs: ${err instanceof Error ? err.message : String(err)}`;
   }
@@ -220,10 +220,10 @@ export const scheduledJobControl: ToolDefinition = {
   slug: "scheduled-job-control",
   name: "Control Scheduled Job",
   description:
-    "List, pause, resume, cancel, or update the current user's scheduled agent jobs. " +
+    "List, pause, cancel, or update the current user's scheduled agent jobs. " +
     "Use action='list' (no jobId needed) to see the user's schedules on this agent with their job IDs — call it first whenever you do not already have the exact jobId (e.g. the user says 'stop my sneakers alert' or the chat was reset with /new). " +
     "When this tool is called from a scheduled-job run, use jobId='current' to control the schedule that triggered this turn. " +
-    "Use action='pause' to temporarily stop future runs, action='resume' to restart a paused job, action='cancel' to permanently stop future runs, and action='update' to rename it (pass 'label'). The task can't be changed, as a person approved that exact text: cancel the job and schedule a new one. " +
+    "Use action='pause' to temporarily stop future runs, action='cancel' to permanently stop future runs, and action='update' to rename it (pass 'label'). You can't resume a paused job: its owner does that in the agent's schedules in Spaces. The task can't be changed, as a person approved that exact text: cancel the job and schedule a new one. " +
     "Only control jobs owned by the current user/agent; never guess job IDs — list first.",
   source: "custom:schedule",
   configSchema: SCHEDULE_CONFIG_SCHEMA,
@@ -232,7 +232,7 @@ export const scheduledJobControl: ToolDefinition = {
     properties: {
       action: {
         type: "string",
-        enum: ["list", "pause", "resume", "cancel", "update"],
+        enum: ["list", "pause", "cancel", "update"],
         description:
           "The action to apply. Use 'list' to find the user's jobs and their IDs. Use 'update' to change the job's label.",
       },
@@ -270,8 +270,8 @@ export const scheduledJobControl: ToolDefinition = {
       return "Error: Cannot control scheduled job — no agent slug available in execution context.";
 
     const action = params["action"] as string;
-    if (!["list", "pause", "resume", "cancel", "update"].includes(action)) {
-      return "Error: action must be one of list, pause, resume, cancel, or update.";
+    if (!["list", "pause", "cancel", "update"].includes(action)) {
+      return "Error: action must be one of list, pause, cancel, or update. A paused job is resumed by its owner in the agent's schedules in Spaces.";
     }
 
     if (action === "list") {
@@ -348,11 +348,7 @@ export const scheduledJobControl: ToolDefinition = {
       }
       const status =
         data.data?.status ??
-        (action === "resume"
-          ? "active"
-          : action === "pause"
-            ? "paused"
-            : "cancelled");
+        (action === "pause" ? "paused" : "cancelled");
       return `Scheduled job ${jobId} is now ${status}.`;
     } catch (err) {
       return `Error: Failed to ${action} scheduled job: ${err instanceof Error ? err.message : String(err)}`;

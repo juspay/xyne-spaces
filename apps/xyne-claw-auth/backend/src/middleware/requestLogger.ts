@@ -1,3 +1,4 @@
+import { requestPath } from "../lib/request-path.js";
 import type { Request, Response, NextFunction } from "express";
 import { randomUUID } from "node:crypto";
 import { logger, loggerContext, type LogContext } from "../logger.js";
@@ -42,12 +43,13 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
 
   loggerContext.run(context, () => {
     const startedAt = Date.now();
-    const level = isQuietPath(req.originalUrl || req.url) ? "debug" : "info";
+    const url = requestPath(req);
+    const level = isQuietPath(url) ? "debug" : "info";
     logger[level]("Request start", {
       component: "http",
       event: "request_start",
       method: req.method,
-      url: req.url,
+      url,
       ip: req.ip,
     });
 
@@ -56,7 +58,7 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
         component: "http",
         event: "request_end",
         method: req.method,
-        url: req.url,
+        url,
         statusCode: res.statusCode,
         durationMs: Date.now() - startedAt,
       });

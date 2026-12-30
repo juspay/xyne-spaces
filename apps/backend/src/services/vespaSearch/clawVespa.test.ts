@@ -2,6 +2,8 @@ import {
   ClawVespaError,
   SEARCH_AREAS,
   activityProfileOf,
+  profileChannelIds,
+  profileShownTo,
   answerShaper,
   buildActivityProfile,
   buildAreaSearch,
@@ -120,5 +122,22 @@ describe('answer guard', () => {
     expect(activityProfileOf(answer(fields), p)).toMatchObject({ name: DEK, channelWeights: { 'channel:c1': 0.5 }, userWeights: { 'user:u1': 2 }, userTimestamps: { 'user:u1': 7 }, channelTimestamps: {} });
     expect(activityProfileOf(answer({ ...fields, workspaceId: 'W2' }), p)).toBeNull();
     expect(activityProfileOf(answer(), p)).toBeNull();
+  });
+
+  it('shows a profile with the readable channels, and collaborators only to its own user', () => {
+    const p = { encrypted: true, dropSealed: false, workspaceId: 'W1' };
+    const profile = activityProfileOf(
+      answer({
+        channelWeights: { 'channel:c1': 1, 'channel:c2': 2 },
+        channelTimestamps: { 'channel:c2': 5, 'channel:c3': 6 },
+        userWeights: { 'user:u1': 2 },
+        userTimestamps: { 'user:u1': 7 },
+      }),
+      p,
+    )!;
+    expect(profileChannelIds(profile)).toEqual(['c1', 'c2', 'c3']);
+    const shown = { channelWeights: { 'channel:c1': 1 }, channelTimestamps: {} };
+    expect(profileShownTo(profile, new Set(['c1']), false)).toMatchObject({ ...shown, userWeights: {}, userTimestamps: {} });
+    expect(profileShownTo(profile, new Set(['c1']), true)).toMatchObject({ ...shown, userWeights: { 'user:u1': 2 }, userTimestamps: { 'user:u1': 7 } });
   });
 });

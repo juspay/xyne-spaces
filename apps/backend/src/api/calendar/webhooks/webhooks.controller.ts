@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { api } from '@xyne/spec';
 import { controller, file, stream, type Reply } from '@/framework/api';
 import { logger } from '@/utils/logger';
@@ -8,7 +9,6 @@ import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalend
 import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { redisService } from '@/services/redisService';
-import { webhookLimiter } from '@/middleware/rateLimiters';
 
 /**
  * Google Calendar's and Microsoft Graph's calendar push notifications (routes/calendarWebhooks.ts
@@ -33,7 +33,7 @@ const accepted = (reply: Reply) => text(reply, 202, 'text/html; charset=utf-8', 
 // ============================================================================
 
 /** POST /calendar/webhooks/microsoft-calendar */
-export const microsoftCalendarWebhook = controller(api.calendar.webhooks.microsoftCalendar, { rateLimit: webhookLimiter, bodyLimit: '100kb' }, async (input, reply) => {
+export const microsoftCalendarWebhook = controller(api.calendar.webhooks.microsoftCalendar, { rateLimit: 'webhook', bodyLimit: '100kb' }, async (input, reply) => {
   const validationToken = input.query.validationToken;
   if (validationToken) {
     logger.info(`${MICROSOFT_TAG} Webhook validation (POST)`);
@@ -106,12 +106,7 @@ interface MicrosoftNotification {
 
 async function processMicrosoftNotification(notification: MicrosoftNotification): Promise<void> {
   try {
-    if (notification.lifecycleEvent) {
-      await processMicrosoftLifecycleNotification(notification);
-      return;
-    }
-
-    const { subscriptionId, clientState } = notification;
+    const { subscriptionId, clientState, lifecycleEvent } = notification;
 
     if (!subscriptionId) {
       logger.error(`${MICROSOFT_TAG} Notification missing subscriptionId`);
@@ -127,18 +122,25 @@ async function processMicrosoftNotification(notification: MicrosoftNotification)
         )
       : null;
 
-    if (!subscription) {
-      logger.error(`${MICROSOFT_TAG} No subscription found`, { subscriptionId });
+    if (!workspaceId || !subscription) {
+      logger.error(`${MICROSOFT_TAG} No subscription found`, { subscriptionId, lifecycleEvent });
       return;
     }
 
     const creds = parseCalendarCredentials(subscription.credentials);
-    if (creds?.clientState && creds.clientState !== clientState) {
+    // Checked for every notification, lifecycle ones included; one without a stored value is refused.
+    if (!creds?.clientState || creds.clientState !== clientState) {
       logger.error(`${MICROSOFT_TAG} ClientState mismatch`, {
-        subscriptionId,
-        expected: creds.clientState.substring(0, 8) + '...',
-        received: clientState?.substring(0, 8) + '...',
+        subscriptionIdHash: createHash('sha256').update(subscriptionId).digest('hex').slice(0, 12),
+        lifecycleEvent,
+        hasStored: Boolean(creds?.clientState),
+        hasReceived: Boolean(clientState),
       });
+      return;
+    }
+
+    if (lifecycleEvent) {
+      await handleMicrosoftCalendarLifecycleEvent(workspaceId, subscriptionId, lifecycleEvent, subscription);
       return;
     }
 
@@ -155,37 +157,6 @@ async function processMicrosoftNotification(notification: MicrosoftNotification)
       error: error instanceof Error ? error.message : String(error),
     });
   }
-}
-
-async function processMicrosoftLifecycleNotification(
-  notification: MicrosoftNotification
-): Promise<void> {
-  const { subscriptionId, lifecycleEvent } = notification;
-
-  logger.info(`${MICROSOFT_TAG} Lifecycle notification`, {
-    subscriptionId,
-    lifecycleEvent,
-  });
-
-  if (!subscriptionId) return;
-
-  const workspaceId =
-    await MicrosoftCalendarSubscriptionService.findWorkspaceByMsSubscriptionId(subscriptionId);
-  const subscription = workspaceId
-    ? await MicrosoftCalendarSubscriptionService.findSubscriptionByMsSubscriptionId(
-        subscriptionId,
-        workspaceId,
-      )
-    : null;
-
-  if (!workspaceId || !subscription) {
-    logger.warn(`${MICROSOFT_TAG} Lifecycle notification for unknown subscription`, {
-      subscriptionId,
-    });
-    return;
-  }
-
-  await handleMicrosoftCalendarLifecycleEvent(workspaceId, subscriptionId, lifecycleEvent, subscription);
 }
 
 // ============================================================================
@@ -215,7 +186,7 @@ async function shouldEnqueueGoogleSyncImmediately(channelId: string): Promise<bo
  * POST /calendar/webhooks/google-calendar. Answered as a stream: its refusals are plain-text 4xx
  * and 500 answers, and it acknowledges with 200 `OK` before enqueueing the sync, as before.
  */
-export const googleCalendarWebhook = controller(api.calendar.webhooks.googleCalendar, { rateLimit: webhookLimiter, bodyLimit: '100kb' }, async (input) =>
+export const googleCalendarWebhook = controller(api.calendar.webhooks.googleCalendar, { rateLimit: 'webhook', bodyLimit: '100kb' }, async (input) =>
   stream(async (res) => {
       logger.info(`${GOOGLE_TAG} [DEBUG] Webhook HIT`, {
         ip: input.ip,

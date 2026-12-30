@@ -28,7 +28,7 @@ export interface SearchEvalRunProgress {
   queriesDone: number;
 }
 
-const q = makeJobQueue<SearchEvalRunJobData, SearchEvalRunProgress>("search-eval-run");
+const q = makeJobQueue<SearchEvalRunJobData, SearchEvalRunProgress>("search-eval-run-sealed");
 
 export const enqueueSearchEvalRun = q.enqueue;
 export const getSearchEvalRunStatus = q.getStatus;

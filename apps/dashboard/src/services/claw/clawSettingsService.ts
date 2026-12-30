@@ -1,9 +1,14 @@
 import { clawRequest } from './clawRequest';
+import { providerLink } from '../../../../../packages/xyne-claw-shared/browser/links';
 import {
+  clawConnect,
   clawConnectSignature,
   clawTypedKeyBox,
-  type ClawConnectSigning,
+  credentialPlace,
+  type ClawConnect,
+  type ClawConnectStart,
   type CredentialIntake,
+  type CredentialPlace,
 } from './clawDevice';
 import type {
   ClaudeModelInfo,
@@ -46,7 +51,7 @@ export async function upsertProviderCredential(
       `/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/intake${query}`,
       withUser(userId),
     );
-    key = await clawTypedKeyBox(intake.data, {
+    key = await clawTypedKeyBox(intake.data, credentialPlace.userKey(provider, payload.authType), {
       value: apiKey,
       ...(payload.baseUrl ? { baseUrl: payload.baseUrl } : {}),
     });
@@ -66,19 +71,17 @@ export async function upsertProviderCredential(
  * Account connections run in the data plane: the start reply names the flow and what to sign to
  * finish it. Kept here between start and finish (by flow; the Copilot device flow by user).
  */
-const pendingConnects = new Map<string, { flow: string; sign: ClawConnectSigning }>();
+const pendingConnects = new Map<string, ClawConnect>();
 
-function rememberConnect(key: string, reply: { flow?: string; sign?: ClawConnectSigning }): void {
-  if (reply.flow && reply.sign) pendingConnects.set(key, { flow: reply.flow, sign: reply.sign });
+function rememberConnect(key: string, reply: ClawConnectStart, place: CredentialPlace): void {
+  const connect = clawConnect(reply, place);
+  if (connect) pendingConnects.set(key, connect);
 }
 
 async function connectProof(key: string): Promise<{ flow: string; deviceSignature: string }> {
   const pending = pendingConnects.get(key);
   if (!pending) throw new Error('Sign-in expired — start again');
-  return {
-    flow: pending.flow,
-    deviceSignature: await clawConnectSignature(pending.sign, pending.flow),
-  };
+  return { flow: pending.flow, deviceSignature: await clawConnectSignature(pending) };
 }
 
 export async function deleteProviderCredential(userId: string, provider: string): Promise<void> {
@@ -94,13 +97,17 @@ export async function deleteProviderCredential(userId: string, provider: string)
 export async function initiateCopilotGitHubLogin(userId: string): Promise<GitHubDeviceCode> {
   const data = await clawRequest<{
     success: boolean;
-    data: GitHubDeviceCode & { flow?: string; sign?: ClawConnectSigning };
+    data: GitHubDeviceCode & ClawConnectStart;
   }>('/api/v1/settings/copilot/github-login', {
     method: 'POST',
     headers: { [USER_ID_HEADER]: userId },
   });
-  rememberConnect(`copilot:${userId}`, data.data);
-  return data.data;
+  rememberConnect(
+    `copilot:${userId}`,
+    data.data,
+    credentialPlace.userKey('copilot', 'oauth_token'),
+  );
+  return { ...data.data, verificationUri: providerLink('github', data.data.verificationUri) };
 }
 
 /** Each poll is signed by this device (silently once it is approved). */
@@ -157,13 +164,13 @@ export async function listClaudeModelsForUser(userId: string): Promise<ClaudeMod
 export async function startCodexOauth(userId: string): Promise<CodexOauthStart> {
   const data = await clawRequest<{
     success: boolean;
-    data: CodexOauthStart & { flow?: string; sign?: ClawConnectSigning };
+    data: CodexOauthStart & ClawConnectStart;
   }>('/api/v1/settings/codex/oauth/start', {
     method: 'POST',
     headers: { [USER_ID_HEADER]: userId },
   });
-  rememberConnect(data.data.state, data.data);
-  return data.data;
+  rememberConnect(data.data.state, data.data, credentialPlace.userKey('codex', 'oauth_token'));
+  return { ...data.data, url: providerLink('openai', data.data.url) };
 }
 
 export async function exchangeCodexOauth(
@@ -196,14 +203,14 @@ export interface ClaudeOauthFlow {
 export async function startClaudeOauth(userId: string): Promise<ClaudeOauthFlow> {
   const data = await clawRequest<{
     success: boolean;
-    data: ClaudeOauthFlow & { flow?: string; sign?: ClawConnectSigning };
+    data: ClaudeOauthFlow & ClawConnectStart;
   }>('/api/v1/settings/provider-credentials/claude/oauth/start', {
     method: 'POST',
     headers: { [USER_ID_HEADER]: userId },
     body: JSON.stringify({}),
   });
-  rememberConnect(data.data.state, data.data);
-  return data.data;
+  rememberConnect(data.data.state, data.data, credentialPlace.userKey('claude', 'oauth_token'));
+  return { ...data.data, url: providerLink('claude', data.data.url) };
 }
 
 /**

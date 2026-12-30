@@ -19,6 +19,7 @@ import { channels } from './channels/index.js';
 import { conversations } from './conversations/index.js';
 import { dailyBrief } from './daily-brief/index.js';
 import { health } from './health/index.js';
+import { connectApprovals } from './connect-approvals/index.js';
 import { lotusConfig } from './lotus-config/index.js';
 import { activity } from './activity/index.js';
 import { bots } from './bots/index.js';
@@ -88,8 +89,8 @@ import { internal } from './internal/index.js';
 import { webhooks } from './webhooks/index.js';
 import { livekit } from './livekit/index.js';
 import { automationWebhooks } from './automation-webhooks/index.js';
-import { joinRequests } from './join-requests/index.js';
-import { community } from './community/index.js';
+// import { joinRequests } from './join-requests/index.js';
+// import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
 import { formFieldValues } from './form-field-values/index.js';
 import { officeConversion } from './office-conversion/index.js';
@@ -118,6 +119,7 @@ export const api = route('', {
   conversations,
   dailyBrief,
   health,
+  connectApprovals,
   lotusConfig,
   activity,
   bots,
@@ -187,8 +189,8 @@ export const api = route('', {
   webhooks,
   livekit,
   automationWebhooks,
-  joinRequests,
-  community,
+  // joinRequests,
+  // community,
   ysweet,
   formFieldValues,
   officeConversion,
@@ -276,6 +278,7 @@ export const auth = defineAuth(api, {
     agentCancel: 'session',
   },
   dailyBrief: 'session',
+  connectApprovals: 'session',
   health: {
     details: 'session',
     health: 'public',
@@ -409,7 +412,6 @@ export const auth = defineAuth(api, {
       connectWorkspace: 'session',
       connectWorkspaceInit: 'session',
       seedSyncCursors: 'session',
-      migrateToSharedSub: 'session',
     },
     microsoft: {
       callback: 'public',
@@ -497,7 +499,7 @@ export const auth = defineAuth(api, {
     v2Mutate: 'public',
   },
   auth: {
-    createOrg: 'public',
+    // createOrg: 'public',
     createWorkspace: 'session',
     exchange: 'public',
     exchangeElectron: 'public',
@@ -636,17 +638,18 @@ export const auth = defineAuth(api, {
   automationWebhooks: {
     trigger: 'public',
   },
-  // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
-  joinRequests: {
-    list: 'session',
-    request: 'public',
-    review: 'session',
-  },
-  community: {
-    joinRequests: 'session',
-    join: 'public',
-    review: 'session',
-  },
+  // Disabled: invitation is the only way to join an organisation and a workspace.
+  // // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
+  // joinRequests: {
+    // list: 'session',
+    // request: 'public',
+    // review: 'session',
+  // },
+  // community: {
+    // joinRequests: 'session',
+    // join: 'public',
+    // review: 'session',
+  // },
   ysweet: {
     validate: 'ysweet-token',
   },
@@ -659,6 +662,8 @@ export const auth = defineAuth(api, {
   // @xyne/workflow-sdk's routes: the dashboard's session, except the providers' webhooks (no login;
   // the package checks each webhook's own signature over the raw body).
   workflowsV2: {
+    // Claw's tools: its user door, or a Claw agent's own token (the controllers' access check refuses any other app).
+    claw: 'app',
     workflows: 'session',
     executions: 'session',
     analytics: 'session',
@@ -666,6 +671,7 @@ export const auth = defineAuth(api, {
     credentials: 'session',
     maintenance: 'session',
     webhooks: { handshake: 'public', receive: 'public' },
+    sharing: 'session',
   },
   clawAgents: {
     appToken: 'claw-service',
@@ -676,6 +682,7 @@ export const auth = defineAuth(api, {
     webOrigin: 'session',
     clawUserBinding: 'claw-session',
     botNote: 'claw-session',
+    shareCollections: 'claw-session',
   },
   internal: {
     // Each controller's access check is the login: claw-auth's service assertion (clawService).
@@ -694,15 +701,15 @@ export const auth = defineAuth(api, {
     },
     // The controllers' access checks: claw-auth's service assertion (clawService), or the encryption
     // service's (encryptionService) for the transit key routes.
-    twinReplyDraft: 'public',
+    // twinReplyDraft: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     clawCanvasKey: 'public',
     conversationAccess: 'public',
-    autodraftCallback: 'public',
-    deskReportCallback: 'public',
-    deskCanvasCallback: 'public',
-    automationClawCallback: 'public',
-    workflowClawCallback: 'public',
-    callAiClawCallback: 'public',
+    // autodraftCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskReportCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskCanvasCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // automationClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // workflowClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // callAiClawCallback: 'public', DISABLED (go-live fa30d7-10): re-enable with its contract.
     brainBuildEnded: 'public',
     brainRetryGivenUp: 'public',
     clawUserProfile: 'public',

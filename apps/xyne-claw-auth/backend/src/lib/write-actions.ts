@@ -18,6 +18,7 @@
  */
 
 import { errMsg } from "./errors.js";
+import { WRITE_ACTION_EXPIRED, writeActionExpired, writeActionTerms } from "./write-action-terms.js";
 import { CONFIG } from "../config.js";
 import { AMBIENT_USER_CREDENTIAL_SERVER_TYPES } from "./credentials-loader.js";
 import type { ConnectionProof } from "./data-plane.js";
@@ -27,7 +28,7 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("write-actions");
 
-export interface SignedWriteAction {
+interface SignedWriteAction {
   serverType: string;
   tool: string;
   params: Record<string, unknown>;
@@ -87,6 +88,7 @@ export async function executeWriteAction(
   if (!verifyActionSignature(actionCore, signature)) {
     return { ok: false, content: "", error: "Signature verification failed — action may have been tampered with." };
   }
+  if (writeActionExpired(signature)) return { ok: false, content: "", error: WRITE_ACTION_EXPIRED };
 
   try {
     // 2a. Agent-authoring writes (agents, subagents, MCP servers) — no MCP
@@ -94,8 +96,10 @@ export async function executeWriteAction(
     {
       const { AGENT_TOOL_SLUGS, applyAgentToolAction } = await import("./agent-tools-apply.js");
       if (serverType === "agent-tools" && AGENT_TOOL_SLUGS.has(tool)) {
-        const outcome = await applyAgentToolAction(tool, params, userId);
-        if (!outcome.ok) return { ok: false, content: "", error: outcome.error };
+        const outcome = await applyAgentToolAction(tool, params, userId, approval.proof && "deviceSignature" in approval.proof
+          ? { ...approval.claims, deviceSignature: approval.proof.deviceSignature }
+          : undefined);
+        if (!outcome.ok) return { ok: false, content: "", error: outcome.error, ...(outcome.reason ? { reason: outcome.reason } : {}) };
         return { ok: true, content: outcome.note ? `${outcome.message}\n\n${outcome.note}` : outcome.message };
       }
     }
@@ -177,6 +181,7 @@ export async function executeWriteAction(
       agentSlug: agentContext.agentSlug,
       agentOrgId: agentContext.agentOrgId,
       subagentId: actionCore.subagentId,
+      connection: writeActionTerms(signature)?.connection,
       proof: approval.proof,
       claims: approval.claims,
     });

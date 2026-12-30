@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
+import { proactivityRunConversation } from '@/claw/ownRunConversation';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { ownRunNotes } from '@/services/clawAgentService';
 import type { AgentCard, DraftContext, Snapshot } from './types';
@@ -95,7 +96,13 @@ export async function requestDraft(request: DraftRequest): Promise<{ sessionId: 
     const draftPath = '/claw/api/v1/proactivity/draft';
     const [task, notes] = await Promise.all([
       buildTask(request),
-      ownRunNotes(request.workspaceId, request.agent.slug, { channel: request.channelId, thread: request.conversationId }),
+      ownRunNotes(
+        request.workspaceId,
+        request.agent.slug,
+        { channel: request.channelId, thread: request.conversationId },
+        undefined,
+        proactivityRunConversation(request.episodeId, request.agent.slug)
+      ),
     ]);
     const draftBody = {
       agentSlug: request.agent.slug,

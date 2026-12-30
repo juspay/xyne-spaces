@@ -32,6 +32,7 @@ import {
   htmlFromMessage,
   normalizeDesignNodeSelection,
   withDesignInspector,
+  DESIGN_EDIT_BEGAN_EVENT,
   DESIGN_EDIT_EVENT,
   DESIGN_INSPECTOR_EVENT,
   DESIGN_INSPECTOR_MODE_EVENT,
@@ -255,6 +256,23 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
     [editedHtml],
   );
 
+  // Select is for the version shown and the next message: another version or a send turns it off.
+  const sends = studio?.sends;
+  useEffect(() => setInspecting(false), [activeIndex, entries.length, sends]);
+
+  // The preview's picks and edits count only while the person has Select on. Turning it off
+  // finishes an open text edit, so the end of one that had begun still counts, for a moment.
+  const inspectingRef = useRef(inspecting);
+  inspectingRef.current = inspecting;
+  const editOpen = useRef(false);
+  useEffect(() => {
+    if (inspecting) return undefined;
+    const timer = window.setTimeout(() => {
+      editOpen.current = false;
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [inspecting]);
+
   useEffect(() => {
     const onMessage = (event: MessageEvent): void => {
       if (event.source !== iframeRef.current?.contentWindow) return;
@@ -279,7 +297,13 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
         setInspecting(false);
         return;
       }
+      if (data.type === DESIGN_EDIT_BEGAN_EVENT) {
+        editOpen.current = inspectingRef.current;
+        return;
+      }
       if (data.type === DESIGN_EDIT_EVENT) {
+        if (!inspectingRef.current && !editOpen.current) return;
+        editOpen.current = false;
         const edit = data.edit as Partial<DesignManualEdit> | null | undefined;
         if (
           edit &&
@@ -297,7 +321,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
         }
         return;
       }
-      if (data.type !== DESIGN_INSPECTOR_EVENT) return;
+      if (data.type !== DESIGN_INSPECTOR_EVENT || !inspectingRef.current) return;
       const candidate = normalizeDesignNodeSelection(data.selection);
       if (candidate) {
         setSelection(candidate);
@@ -318,8 +342,6 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
   const scrollRef = useRef(0);
   const selectionRef = useRef<DesignNodeSelection | null>(null);
   selectionRef.current = selection;
-  const inspectingRef = useRef(inspecting);
-  inspectingRef.current = inspecting;
   const onFrameLoad = useCallback((): void => {
     const frame = iframeRef.current?.contentWindow;
     if (!frame) return;

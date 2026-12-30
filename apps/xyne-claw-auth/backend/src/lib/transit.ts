@@ -5,8 +5,8 @@
  *   1. the browser asks: a frontend that can decrypt sends its transit public key in
  *      `x-claw-transit-key` (`<keyId>.<base64url P-256 point>`); the chat routes put it on the
  *      run as `transitKey`;
- *   2. the run's reply goes to that browser: never for Slack, a Spaces channel or thread,
- *      WhatsApp or email, which need plain text.
+ *   2. the run's reply goes to that browser: never for Slack, a Spaces channel or thread
+ *      or email, which need plain text.
  *
  * Then claw-auth passes the key at run start, keeps the data plane's wrapped run key for the
  * browser (GET /runs/:sessionId/stream-keys), relays encrypted deltas, and stores the answer
@@ -161,7 +161,8 @@ export function sealedTaskFromBody(
   if (!parsed.success) return { ok: false, error: "sealedTask must be { keyId, epk, sealed }: three non-empty strings, sealed at most 262144 characters" };
   const command = body["command"];
   if (command === undefined) return { ok: true, sealedTask: parsed.data };
-  if (typeof command !== "string" || chatCommand(command) !== command) return { ok: false, error: "command must be one chat command, such as /design" };
+  // A page loaded before /dashboard was removed still names it; the runtime runs it as an ordinary task.
+  if (typeof command !== "string" || (command !== "/dashboard" && chatCommand(command) !== command)) return { ok: false, error: "command must be one chat command, such as /design" };
   return { ok: true, sealedTask: parsed.data, command };
 }
 

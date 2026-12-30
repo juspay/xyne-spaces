@@ -100,7 +100,7 @@ export function MarkdownView({ url, title }: { url: string; title: string }): Re
 
   return (
     <div className='relative h-full min-h-0'>
-      <ReadmeViewer source={file} fileName={title} />
+      <ReadmeViewer source={file} fileName={title} notBrain />
     </div>
   );
 }

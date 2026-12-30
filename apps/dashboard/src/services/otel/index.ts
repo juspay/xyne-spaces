@@ -36,7 +36,6 @@ export {
   trackWebSearchQuery,
   trackCitationsGenerated,
   trackCitationClicked,
-  trackDeepResearchQuery,
   trackCanvasModeQuery,
   trackAttachmentsAdded,
 } from './xyneAIMetrics';

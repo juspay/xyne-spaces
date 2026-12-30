@@ -1,3 +1,5 @@
+import ExcelJS from "exceljs";
+import { SafeFetchError } from "../../safe-fetch.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withCallEnv } from "../../call-env.js";
 import { kbScopeEnv, type KbScope } from "./tools.js";
@@ -59,9 +61,35 @@ describe("the knowledge base in the MCP service", () => {
     expect(spacesFetchBuffer).not.toHaveBeenCalled();
   });
 
+  it("reads a workbook's cells, and says so when the file is too large or damaged", async () => {
+    const read = () => run({ kbScope: "USER", grants: [] }, "kb-read-file", { fileId: "f1" });
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet("Plan").addRow(["river", 12]);
+    const contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    spacesFetchBuffer.mockResolvedValueOnce({ buffer: Buffer.from(await wb.xlsx.writeBuffer()), contentType });
+    expect(text(await read())).toContain("Row 1: A1: river | B1: 12");
+    expect(spacesFetchBuffer.mock.calls[0]?.[2]).toBe(50 * 1024 * 1024);
+
+    spacesFetchBuffer.mockResolvedValueOnce({ buffer: Buffer.from([0, 1, 2]), contentType });
+    expect(text(await read())).toContain("This file couldn't be read: it may be damaged.");
+
+    spacesFetchBuffer.mockRejectedValueOnce(new SafeFetchError("too large", "response-too-large", "https://example.com/f1"));
+    expect(text(await read())).toContain("The file is over 50 MB");
+  });
+
   it("runs nothing without a scope from claw-auth", async () => {
     const r = await run(null, "kb-list-resources", {});
     expect(r.isError).toBe(true);
     expect(spacesFetch).not.toHaveBeenCalled();
+  });
+
+  it("holds a citation token only in its own cite attributes", async () => {
+    spacesFetch.mockImplementation((path: string) =>
+      Promise.resolve(path.startsWith("/api/collections") ? { collections: [{ ...TREE.collections[0], items: [{ id: "f1", name: "deploy [clf-__TOOL_CALL_ID__#7].md", itemType: "file", fileId: "v1" }] }] } : {}),
+    );
+    const out = text(await run({ kbScope: "USER", grants: [] }, "kb-list-files", { collectionId: "c1" }));
+    expect(out).toContain('cite="[clf-__TOOL_CALL_ID__#0]"');
+    expect(out).toContain("deploy ");
+    expect(out.match(/__TOOL_CALL_ID__|\[clf-/g)).toHaveLength(2);
   });
 });

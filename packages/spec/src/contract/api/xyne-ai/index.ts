@@ -141,6 +141,7 @@ const askAiRunBody = z.object({
   create_canvas_enabled: anyField,
   webSearchEnabled: anyField,
   web_search_enabled: anyField,
+  // Sent by older dashboard and mobile builds; ignored.
   deepResearchEnabled: anyField,
   deep_research_enabled: anyField,
   instant: anyField,
@@ -470,7 +471,7 @@ export const xyneAi = route('/xyne-ai', {
   designSharePublish: {
     method: 'POST',
     path: '/v2/design-shares',
-    body: z.object({ attachmentId: anyField, conversationId: anyField, title: anyField }),
+    body: z.object({ attachmentId: anyField, conversationId: anyField, title: anyField, expiresInDays: anyField }),
     response: known({ success: z.boolean(), data: designShare }),
   },
   designShare: {

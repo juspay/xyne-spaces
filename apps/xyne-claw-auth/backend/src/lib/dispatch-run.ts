@@ -14,14 +14,7 @@ export interface RunDispatchResult {
   queuePosition?: number;
 }
 
-export interface DispatchRunOptions {
-  onEnqueued?: (sessionId: string) => Promise<void>;
-}
-
-export async function dispatchRun(
-  payload: RunDispatchPayload,
-  options: DispatchRunOptions = {},
-): Promise<RunDispatchResult> {
+export async function dispatchRun(payload: RunDispatchPayload): Promise<RunDispatchResult> {
   const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : undefined;
   if (!sessionId) {
     log.error("[dispatch-run] refusing to enqueue a run whose payload carries no sessionId");
@@ -32,7 +25,6 @@ export async function dispatchRun(
   const waiting = await getRunExecutionQueue()
     .getWaitingCount()
     .catch(() => undefined);
-  if (options.onEnqueued) await options.onEnqueued(sessionId);
   return {
     success: true,
     sessionId,

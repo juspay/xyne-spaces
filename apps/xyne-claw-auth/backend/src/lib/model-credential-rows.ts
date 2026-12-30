@@ -7,7 +7,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
-import type { CredentialFacts, SealedCredential } from "./data-plane.js";
+import type { CredentialFacts } from "./data-plane.js";
 import type { CredentialScope } from "./provider-credential-scope.js";
 
 type Columns = { encryptedKey: string; iv: null; authTag: null; facts: CredentialFacts };
@@ -18,11 +18,8 @@ export interface ScopeClaim {
   path: string;
 }
 
-export const claimOf = (s: CredentialScope): ScopeClaim => ({ org: s.org, sub: s.user, ...(s.agent ? { agt: s.agent } : {}), path: s.path });
-
-
-/** How to write the row a scope names; null when there is no such row with its own key. */
-export async function rowWriter(scope: ScopeClaim): Promise<((data: Columns) => Promise<unknown>) | null> {
+/** How to write the row a scope names (false when it changed owner or became a binding meanwhile); null when there is no such row with its own key. */
+export async function rowWriter(scope: ScopeClaim): Promise<((data: Columns) => Promise<boolean>) | null> {
   const [creds, kind, name, ...rest] = scope.path.split("/");
   if (creds !== "creds" || !name || rest.length) return null;
   switch (kind) {
@@ -30,31 +27,23 @@ export async function rowWriter(scope: ScopeClaim): Promise<((data: Columns) => 
       if (scope.agt) return null;
       const row = await prisma.userProviderCredentials.findUnique({ where: { userId_provider: { userId: scope.sub, provider: name } }, include: { user: { select: { orgId: true } } } });
       if (!row || row.sharedCredentialId || row.user.orgId !== scope.org) return null;
-      return (data) => prisma.userProviderCredentials.update({ where: { userId_provider: { userId: scope.sub, provider: name } }, data });
+      return async (data) => (await prisma.userProviderCredentials.updateMany({ where: { userId: scope.sub, provider: name, sharedCredentialId: null }, data })).count === 1;
     }
     case "agent": {
       if (scope.sub !== "agent" || !scope.agt) return null;
       const row = await prisma.agentProviderCredentials.findUnique({ where: { agentId_provider: { agentId: scope.agt, provider: name } }, include: { agent: { select: { orgId: true } } } });
       if (!row || row.sharedCredentialId || row.agent.orgId !== scope.org) return null;
-      return (data) => prisma.agentProviderCredentials.update({ where: { agentId_provider: { agentId: scope.agt!, provider: name } }, data });
+      return async (data) => (await prisma.agentProviderCredentials.updateMany({ where: { agentId: scope.agt!, provider: name, sharedCredentialId: null }, data })).count === 1;
     }
     case "shared": {
       if (scope.agt) return null;
       const row = await prisma.sharedProviderCredential.findUnique({ where: { id: name } });
       if (!row || row.orgId !== scope.org || row.ownerUserId !== scope.sub) return null;
-      return (data) => prisma.sharedProviderCredential.update({ where: { id: name }, data });
+      return async (data) => (await prisma.sharedProviderCredential.updateMany({ where: { id: name, orgId: scope.org, ownerUserId: scope.sub }, data })).count === 1;
     }
     default:
       return null;
   }
-}
-
-/** Keep what the data plane sealed for `scope`; false when there is no such row. */
-export async function writeSealed(scope: CredentialScope, sealed: SealedCredential): Promise<boolean> {
-  const write = await rowWriter(claimOf(scope));
-  if (!write) return false;
-  await write({ encryptedKey: sealed.ciphertext, iv: null, authTag: null, facts: sealed.facts });
-  return true;
 }
 
 /** A row's key columns, to put back when a new key fails its check. */

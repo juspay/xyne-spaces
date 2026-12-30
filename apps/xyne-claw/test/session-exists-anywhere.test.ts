@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 const root = mkdtempSync(path.join(tmpdir(), "claw-session-exists-"));
 process.env["XYNE_CLAW_DATA_DIR"] = root;
+process.env["GCS_BUCKET_NAME"] = ""; // no object storage
 process.env["SESSION_ARCHIVE_RETRY_ATTEMPTS"] = "1";
 process.env["SESSION_ARCHIVE_RETRY_BACKOFF_MS"] = "0";
 

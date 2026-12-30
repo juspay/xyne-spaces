@@ -20,7 +20,7 @@ import type { UserTag } from '../Chat/XyneAISidebar/utils/XyneAITypes';
  * Full snapshot of the extra composer state on the /ai page — everything the
  * screenshot toolbar controls: the `/` context picker selections, collections
  * (book), a scoped file, the research (search) selection, and the web-search /
- * deep-research / create-canvas toggles.
+ * create-canvas toggles.
  *
  * Owned by AIComposer, passed up on submit and threaded into
  * useXyneAIStream.submitQuery via {@link toStreamOverrides}. It's also passed
@@ -53,7 +53,6 @@ export interface ComposerContext {
   folderScopes: { id: string; name: string }[];
   research: ResearchContext | null;
   webSearchEnabled: boolean;
-  deepResearchEnabled: boolean;
   createCanvasEnabled: boolean;
   voiceMode: boolean;
   voiceStudioMode: string | null;
@@ -92,7 +91,6 @@ export const EMPTY_COMPOSER_CONTEXT: ComposerContext = {
   folderScopes: [],
   research: null,
   webSearchEnabled: false,
-  deepResearchEnabled: false,
   createCanvasEnabled: false,
   voiceMode: false,
   voiceStudioMode: null,
@@ -147,7 +145,6 @@ export function hasComposerContext(ctx: ComposerContext): boolean {
     ctx.folderScopes.length > 0 ||
     ctx.research !== null ||
     ctx.webSearchEnabled ||
-    ctx.deepResearchEnabled ||
     ctx.createCanvasEnabled ||
     ctx.instant ||
     ctx.model !== null ||
@@ -199,7 +196,6 @@ export function toStreamOverrides(ctx: ComposerContext): StreamOverrides {
     // whatever attachedContext ends up being sent.
     displayAttachedContext: toBaseAttachedContext(ctx),
     webSearchEnabled: ctx.webSearchEnabled,
-    deepResearchEnabled: ctx.deepResearchEnabled,
     createCanvasEnabled: ctx.createCanvasEnabled,
     voiceMode: ctx.voiceMode,
     instant: ctx.instant,

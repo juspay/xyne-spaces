@@ -1,64 +1,28 @@
 /**
- * Redis-backed OAuth state: the memory between "we sent an admin to Slack's
- * consent screen" and "their browser came back to /oauth/callback". Each
- * pending install is one key carrying its context (org, user, registration);
- * entries are single-use (atomic read+delete) and expire after 10 minutes,
- * so install URLs are always minted fresh per click. Redis (not process
- * memory) because the callback may land on a different replica than the one
- * that minted the state.
+ * Slack install links. A link starts an ordinary connector sign-in (lib/oauth-state.ts): Slack sends
+ * the browser back to /oauth/callback, and the install finishes only in that browser, signed in to
+ * Spaces as the admin who started it (routes/oauth.ts). Links are single use and last 10 minutes, so
+ * a fresh one is made per click.
  */
-import { randomBytes } from "node:crypto";
-import { redisService } from "../../redis.js";
+import { CONFIG } from "../../config.js";
+import { startOAuth } from "../../lib/oauth-state.js";
+import { SLACK_OAUTH_TYPE } from "./const.js";
 import { SLACK_SCOPES, slackCallbackUri } from "./manifest.js";
-import { OAUTH_STATE_PREFIX, OAUTH_STATE_TTL_SECONDS } from "./const.js";
 
-
-export interface SlackOAuthState {
-  orgId: string;
-  userId: string;
-  /** The app registration being installed — every install is per-agent. */
-  surfaceAgentId: string;
-}
-
-export async function createOAuthState(input: SlackOAuthState): Promise<string> {
-  const state = randomBytes(32).toString("base64url");
-  const redis = redisService.getConnection();
-  await redis.set(`${OAUTH_STATE_PREFIX}${state}`, JSON.stringify(input), "EX", OAUTH_STATE_TTL_SECONDS);
-  return state;
-}
-
-/** Single-use consume: returns the pending context and deletes it atomically. */
-export async function takeOAuthState(value: unknown): Promise<SlackOAuthState | null> {
-  if (typeof value !== "string" || !value) return null;
-  const redis = redisService.getConnection();
-  const key = `${OAUTH_STATE_PREFIX}${value}`;
-  const transaction = await redis.multi().get(key).del(key).exec();
-  const [getReply] = transaction ?? [];
-  const [getError, storedJson] = getReply ?? [null, null];
-  if (getError || typeof storedJson !== "string") return null;
-  try {
-    return JSON.parse(storedJson) as SlackOAuthState;
-  } catch {
-    return null;
-  }
-}
-
-/** A fresh single-use install URL for a per-agent app registration. */
+/** A fresh single-use install URL for a per-agent app registration, for `userId` to finish. */
 export async function createAgentInstallUrl(input: {
-  orgId: string;
   userId: string;
   surfaceAgentId: string;
   clientId: string;
 }): Promise<string> {
-  const state = await createOAuthState({
-    orgId: input.orgId,
-    userId: input.userId,
-    surfaceAgentId: input.surfaceAgentId,
+  // The organization page shows the outcome (?slack_connected / ?slack_error).
+  const returnTo = new URL("v3/organizations", CONFIG.frontendUrl).toString();
+  return startOAuth(SLACK_OAUTH_TYPE, input.userId, { returnTo }, async (_userId, state) => {
+    const url = new URL("https://slack.com/oauth/v2/authorize");
+    url.searchParams.set("client_id", input.clientId);
+    url.searchParams.set("scope", SLACK_SCOPES.join(","));
+    url.searchParams.set("redirect_uri", slackCallbackUri());
+    url.searchParams.set("state", state);
+    return { flow: input.surfaceAgentId, url: url.toString() };
   });
-  const url = new URL("https://slack.com/oauth/v2/authorize");
-  url.searchParams.set("client_id", input.clientId);
-  url.searchParams.set("scope", SLACK_SCOPES.join(","));
-  url.searchParams.set("redirect_uri", slackCallbackUri());
-  url.searchParams.set("state", state);
-  return url.toString();
 }

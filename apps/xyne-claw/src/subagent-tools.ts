@@ -6,7 +6,9 @@
  * This file provides the execution factory (pi-coding-agent session spawning).
  */
 
-import { sealCardlessEnd, sealToolResults, takeToolCard } from "./data-plane.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { sealCardlessEnd, sealToolResults, takeToolCard, withOwnToolCalls } from "./data-plane.js";
+import { OUTSIDE_TEXT_RULE } from "./outside-text.js";
 import { Type } from "@sinclair/typebox";
 import {
   createAgentSession,
@@ -20,9 +22,9 @@ import { workspacePath } from "./workspace.js";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { AGENT, LITELLM } from "./config.js";
 import { runWithSubagentMcpId } from "./subagent-mcp-context.js";
-import { ensureSessionDebugDir, sessionDir } from "./session-store.js";
+import { ensureSessionDebugDir, lastClearOf, sessionDir } from "./session-store.js";
 import { currentRunSessionId } from "./run-context.js";
-import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
+import { currentTranscript, openSealedSession, type SealedTranscript } from "./sealed-session.js";
 import { SUBAGENT_DEFINITIONS, findSubagentDefinitionForServer, isPresentationToolSource, type SubagentDefinition } from "xyne-claw-shared";
 import { acquireFollowUpLock, isValidFollowUpHandle } from "./subagent-followup.js";
 import { matchesDirectPick } from "./tool-resolution.js";
@@ -191,11 +193,12 @@ function normalizeQuestion(q: string): string {
   return q.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function subagentCacheKey(subagentName: string, question: string): string {
+/** `session`: a run and the agents it calls share one cache, but an answer's follow-up handle is good only in its own session. */
+function subagentCacheKey(subagentName: string, question: string, session: string | undefined): string {
   const norm = normalizeQuestion(question);
   // Hash so the key stays bounded even for very long prompts. SHA-1 because
   // it's faster than SHA-256 and we don't need cryptographic strength.
-  const h = crypto.createHash("sha1").update(`${subagentName}::${norm}`).digest("hex");
+  const h = crypto.createHash("sha1").update(`${session ?? ""}::${subagentName}::${norm}`).digest("hex");
   return h;
 }
 
@@ -434,6 +437,9 @@ export interface SubagentProgressCtx {
    *  look up an existing kata session for this conversation and surface it to
    *  the cold-started child LLM via a system reminder. */
   parentMeta?: { userId?: string; conversationId?: string; agentSlug?: string };
+  /** The session of the run these tools belong to, where follow-up sessions are kept. Asked when a
+   *  subagent starts: a called agent's session has its name only once the call begins. */
+  sessionKey?: () => string | undefined;
   /** Propagated from the parent run's AbortController. When the user hits the
    *  Stop button on the chat UI, the parent's abortSignal fires; the subagent
    *  observes it inside its pi-session lifecycle (see executeSubagent) and
@@ -592,6 +598,8 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         : {}),
     }),
     async execute(_toolCallId: string, params: unknown) {
+      // This call is the parent's: what the subagent records for it goes there.
+      const asParent = AsyncLocalStorage.snapshot();
       const question = (params as Record<string, string>)[def.paramName] ?? "";
       // Optional follow-up handle: resume the SAME child session (full prior
       // context) instead of a fresh one. Only honoured when the def opts in,
@@ -655,7 +663,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       if (parentSid && !followUpId) {
         const subMap = subagentResultCache.get(parentSid) ?? new Map<string, CachedEntry>();
         if (!subagentResultCache.has(parentSid)) subagentResultCache.set(parentSid, subMap);
-        const key = subagentCacheKey(def.name, question);
+        const key = subagentCacheKey(def.name, question, progressCtx?.sessionKey?.());
         return shareSubagentRun(subMap, key, doExecute, () =>
           log.info(`[${def.name}] Cache hit (parent=${parentSid.slice(0,8)} key=${key.slice(0,8)}) — sharing in-flight/completed result`),
         );
@@ -665,7 +673,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       // The body below — extracted as a closure so the cache wrapper can call
       // it once and share the resulting promise. No behaviour change inside.
       function doExecute(): Promise<SubagentExecResult> {
-        return runWithSubagentMcpId(subagentDbId, doExecuteInner);
+        return withOwnToolCalls(() => runWithSubagentMcpId(subagentDbId, doExecuteInner));
       }
       async function doExecuteInner(): Promise<SubagentExecResult> {
 
@@ -1000,12 +1008,9 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         // proper pi resources (same path the parent takes in agent.ts),
         // not as inlined markdown in the system prompt. This makes skill
         // triggers + the skill-resource API available inside the child
-        // model loop. Scope by parent session + this tool call so
-        // concurrent subagent invocations don't stomp on each other.
-        childSkillScope = `${progressCtx?.parentSessionId ?? "subagent"}-${def.name}-${_toolCallId.slice(0, 8)}`;
-        const childSkillsDir = skills && skills.length > 0
-          ? await writeSessionSkills(childSkillScope, skills)
-          : null;
+        // model loop. A scope per call: concurrent subagents each have their own.
+        childSkillScope = `subagent-${crypto.randomUUID()}`;
+        const childSkillsDir = skills ? await writeSessionSkills(childSkillScope, skills) : null;
 
         // agentDir is required on v0.75 DefaultResourceLoaderOptions under
         // exactOptionalPropertyTypes. Pi defaults the SDK to ~/.pi/agent.
@@ -1019,6 +1024,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // keep-recent budget, so without this they re-compact almost immediately.
           extensionFactories: [compactionExtension],
           ...(childSkillsDir ? { additionalSkillPaths: [childSkillsDir] } : {}),
+          appendSystemPrompt: [OUTSIDE_TEXT_RULE],
         });
         await childResourceLoader.reload();
 
@@ -1026,26 +1032,26 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         const childWorkingDir = subagentWorkingDir(progressCtx);
 
         // ── Follow-up session persistence. When this subagent supports
-        // follow-ups AND we have a conversation to scope under, the child
+        // follow-ups AND the run has a session to keep it in, the child
         // session is PERSISTED in its own per-handle directory beneath the
-        // parent conversation's session dir. That directory is picked up by the
+        // run's own session dir. That directory is picked up by the
         // existing recursive session archiver (session-store walk), so a
         // resumed follow-up survives across turns/pods for free — no new GCS
-        // pipeline. Without a conversationId (nested/anon runs) or when the def
+        // pipeline. Without a session (one-off runs) or when the def
         // opts out, fall back to the original in-memory session (no resume).
-        const followUpConversationId = progressCtx?.parentMeta?.conversationId;
-        const followUpEnabled = !!(def.supportsFollowUp && followUpConversationId);
+        const ownerSession = progressCtx?.sessionKey?.();
+        const followUpEnabled = !!(def.supportsFollowUp && ownerSession);
         let followUpHandle: string | null = null;
         let followUpResumed = false;
         let childSessionManager: SessionManager;
         if (followUpEnabled) {
           followUpHandle = followUpId ?? crypto.randomUUID();
-          // Root strictly under THIS conversation's session dir + this def's
+          // Root strictly under THIS run's session dir + this def's
           // name. A handle minted by another conversation or subagent simply
           // won't exist here, so continueRecent starts a fresh session rather
           // than reading a foreign one — structural cross-tenant isolation.
           const childSessionRoot = join(
-            sessionDir(followUpConversationId!),
+            sessionDir(ownerSession!),
             "subagents",
             def.name,
             followUpHandle,
@@ -1055,11 +1061,12 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // Serialize any concurrent resume of the same handle before we open it.
           releaseFollowUpLock = await acquireFollowUpLock(childSessionRoot);
           // Same conversation scope as the parent run; never written in plaintext.
-          const sealed = await openSealedSession(childWorkingDir, childSessionRoot, !!followUpId, currentRunSessionId());
+          // Resumed only when its transcript is still there: it goes when the session is cleared.
+          followUpResumed = !!followUpId && !!(await currentTranscript(childSessionRoot));
+          const sealed = await openSealedSession(childWorkingDir, childSessionRoot, followUpResumed, currentRunSessionId(), lastClearOf(ownerSession!));
           childSessionManager = sealed.sessionManager;
           childTranscript = sealed.transcript;
-          followUpResumed = !!followUpId;
-          log.info(`[${def.name}] ${followUpId ? "Resuming" : "Created"} sealed follow-up session handle=${followUpHandle}`);
+          log.info(`[${def.name}] ${followUpResumed ? "Resuming" : "Created"} sealed follow-up session handle=${followUpHandle}`);
         } else {
           childSessionManager = SessionManager.inMemory();
         }
@@ -1214,7 +1221,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             // these and attach them to the wrapper ToolInvocation it emits.
             const childCitations = takeCitations(event.toolCallId);
             if (childCitations) {
-              recordCitations(_toolCallId, childCitations);
+              asParent(() => recordCitations(_toolCallId, childCitations));
             }
             // The child's own debug (sift counts, review samples); an MCP tool's is sealed.
             const held = takeDebug(event.toolCallId);
@@ -1626,7 +1633,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         if (stickyTimer) clearInterval(stickyTimer);
         stickyLabel = null;
         if (def.fast || def.delegationPreferred) {
-          recordDebug(_toolCallId, {
+          asParent(() => recordDebug(_toolCallId, {
             fastSubagent: {
               fast: Boolean(def.fast),
               model: childModelId,
@@ -1639,7 +1646,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
               xor: xorAgg,
               ...(reviewSamples.length ? { review: reviewSamples.slice(0, 6) } : {}),
             },
-          });
+          }));
         }
         // Dispose the child session even on the error path — the success path
         // already disposed it (dispose() is idempotent), but the catch path

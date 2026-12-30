@@ -18,7 +18,11 @@ export interface DesignShareInput {
   attachmentId: string;
   conversationId: string;
   title?: string;
+  expiresInDays?: DesignShareDays;
 }
+
+export const DESIGN_SHARE_DAYS = [1, 7, 30, 90] as const;
+export type DesignShareDays = (typeof DESIGN_SHARE_DAYS)[number];
 
 const BASE = '/xyne-ai/v2/design-shares';
 
@@ -45,6 +49,11 @@ export async function revokeDesignShare(shareId: string): Promise<void> {
 
 export function designShareUrl(sharePath: string, origin: string): string {
   return new URL(sharePath, origin).toString();
+}
+
+export function designShareEnds(expiresAt: string | null): string {
+  if (!expiresAt) return 'No end date';
+  return `Ends ${new Date(expiresAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
 }
 
 export function designShareViews(count: number): string {

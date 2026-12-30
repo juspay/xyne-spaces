@@ -127,7 +127,6 @@ export interface StreamRequest {
   attachmentIds?: string[] | undefined;
   canvasId?: string | null | undefined;
   webSearchEnabled: boolean;
-  deepResearchEnabled?: boolean;
   createCanvasEnabled?: boolean;
   /** Single search + single answer pass instead of the full agentic tool
    *  loop — see xyne-claw-auth's run-stream.ts POST / instant branch. */
@@ -409,7 +408,6 @@ class XyneAIStreamManager {
             conversationId: record.sessionId,
             sessionId: record.sessionId,
             webSearchEnabled: record.webSearchEnabled,
-            deepResearchEnabled: record.deepResearchEnabled ?? false,
             researchContext: null,
             ...(record.version && { version: record.version }),
             ...(record.attachments.length > 0 && {
@@ -1257,7 +1255,6 @@ class XyneAIStreamManager {
       request.query,
       request.channelIds,
       request.webSearchEnabled,
-      request.deepResearchEnabled ?? false,
       request.attachments,
       initialMessages,
       request.version,
@@ -1323,7 +1320,6 @@ class XyneAIStreamManager {
           conversationId: request.threadConversationId || '',
           sessionId: request.conversationId,
           webSearchEnabled: request.webSearchEnabled,
-          deepResearchEnabled: request.deepResearchEnabled ?? false,
           createCanvasEnabled: request.createCanvasEnabled ?? false,
           instant: request.instant ?? false,
           ...(request.tab && { tab: request.tab }),

@@ -86,7 +86,7 @@ beforeAll(async () => {
     if (req.url === "/v1/sandbox/file") return json(200, { inline: { ref: "r_file", marker: "⟦ref:r_file⟧", facts: { chars: body.length, tokens: 1, empty: false } }, chars: body.length });
     if (req.url === "/v1/runs/end") return json(200, { ok: true });
     if (req.url === "/v1/runs/release") return releaseReply();
-    if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 } } });
+    if (req.url === "/v1/decide") return json(200, { answers: { ...Object.fromEntries(Object.keys(JSON.parse(body).request?.questions ?? {}).map((q) => [q, { type: "noul", noul: 0.02 }])), multiStep: { type: "noul", noul: 0.91 }, pii: { type: "noul", noul: body.includes("salary") ? 0.97 : 0.02 } } });
     if (req.url === "/v1/refs/seal") {
       const items = (JSON.parse(body).items as Array<{ text: string }>).map((it, i) => {
         const ref = `r_${String(i).padStart(24, "e")}`;
@@ -104,9 +104,6 @@ beforeAll(async () => {
     if (req.url === "/v1/read") return json(200, { page: { ref: REF, marker: MARKER, facts: { chars: 20, tokens: 5, empty: false } }, totalLines: 30, nextOffset: 8, firstLine: 5, lastLine: 7, clipped: false });
     if (req.url === "/v1/grep") {
       return json(200, { output: { ref: "r_0000000000000000000000ab", marker: "⟦ref:r_0000000000000000000000ab⟧", facts: { chars: 40, tokens: 10, empty: false } }, matches: 3, truncated: false, clipped: false });
-    }
-    if (req.url === "/v1/measure" && JSON.parse(body).format) {
-      return json(200, { items: [{ chars: 900, tokens: 225, empty: false, format: { words: 160, sections: [20, 130, 10] } }] });
     }
     if (req.url === "/v1/measure" && JSON.parse(body).texts) {
       // The second text is one the run may not open.
@@ -192,6 +189,33 @@ function kubeconfigToNowhere(): string {
   }));
   return file;
 }
+
+describe("an address a browser tool opens", () => {
+  it.each(["open-url", "sandbox-pw-navigate"])("is judged at the data plane before %s opens it", async (slug) => {
+    // The direct xor key is for searches, not for this.
+    vi.stubEnv("XYNE_COLLEAGUE_CALL_XOR_API_KEY", "unused");
+    // The whole address is judged, to its end.
+    const url = `https://example.com/${slug}?from=${"1.".repeat(4_000)}&about=salary`;
+    try {
+      await dp.withDataPlaneRun("sess-browser", "tok", async () => {
+        const { loadCustomTools } = await import("../src/custom-tools.js");
+        const { tools } = loadCustomTools(
+          { sandboxRepo: "browser", tools: { custom: ["sandbox-pw-navigate"] } },
+          { userId: "u", conversationId: "conv-browser", agentSlug: "a" },
+          { sessionId: "sess-browser", sessionToken: "tok" },
+        );
+        const result = await tools.find((t) => t.name === slug)!.execute("call-1", { url }, undefined, undefined, {} as never);
+        expect(JSON.stringify(result)).toMatch(/Error: Blocked: .*PII/);
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const asked = seen.filter((s) => s.path === "/v1/decide");
+    expect(asked).toHaveLength(1);
+    expect(JSON.parse(asked[0]!.body)).toMatchObject({ credential: "r_classifier", request: { state: expect.stringContaining(url) } });
+    expect(seen.some((s) => s.path.includes("/surface/call"))).toBe(false);
+  });
+});
 
 describe("a sandbox's git list", () => {
   const request = { profileKey: "team", ns: "n", claim: "c", tpl: "t", exp: 1_900_000_000 };
@@ -455,23 +479,6 @@ describe("measure", () => {
   });
 });
 
-describe("the chat format of an answer claw holds as references", () => {
-  it("is counted at the data plane: claw gets numbers and names sections by number", async () => {
-    await dp.withDataPlaneRun("sess-fmt", "tok", async () => {
-      const limits = { maxWords: 100, maxSections: 2 };
-      const check = await dp.checkReplyFormatAnywhere(`  ${MARKER} `, limits);
-      expect(check).toEqual({ ok: false, problems: ["3 sections (max 2)", "section 2 has 130 words (max 100)"] });
-      const sent = JSON.parse(seen.filter((s) => s.path === "/v1/measure").at(-1)!.body);
-      expect(sent).toEqual({ refs: [REF], format: true });
-      // Text around markers is folded into one reference first.
-      await dp.checkReplyFormatAnywhere(`Intro ${MARKER}`, limits);
-      expect(JSON.parse(seen.filter((s) => s.path === "/v1/refs/seal").at(-1)!.body).items[0]).toEqual({ text: `Intro ${MARKER}`, expand: true });
-    });
-    // Plain text outside a run is checked locally, as before.
-    expect(await dp.checkReplyFormatAnywhere("short", { maxWords: 100, maxSections: 2 })).toEqual({ ok: true, problems: [] });
-  });
-});
-
 describe("classifiers under the data plane", () => {
   it("the plan gate asks the classifier with the task's marker and reads back a probability", async () => {
     const { decidePlanTracking, isShortFollowUp } = await import("../src/plan-gate.js");
@@ -512,6 +519,72 @@ describe("tool results", () => {
     const puts = seen.filter((x) => x.path === "/v1/refs/seal");
     expect(puts).toHaveLength(1);
     expect(JSON.parse(puts[0]!.body).items).toEqual([{ text: "secret stdout", expand: true }, { text: "more", expand: true }, { text: "echo secret", expand: true }]);
+  });
+});
+
+describe("a tool call that fails", () => {
+  it("reaches the history and its card as the same marker, with the class in the facts", async () => {
+    const [tool] = dp.sealToolResults([{ name: "lookup", execute: async (_id: string, _args: unknown) => { throw new Error("404 not found: Asha's salary file"); } }]);
+    await dp.withDataPlaneRun("sess-failed", "tok", async () => {
+      const err = (await tool!.execute("call-f", {}).then(() => undefined, (e: unknown) => e)) as Error;
+      const card = dp.takeToolCard("call-f")!;
+      expect(refOf(err.message)).toBeDefined();
+      expect(card.result.content).toEqual([{ type: "text", text: err.message }]);
+      expect(card.facts).toMatchObject({ notFound: true });
+    });
+  });
+});
+
+describe("text from outside in a tool result", () => {
+  const REF = "⟦ref:r_0000000000000000000000a1⟧";
+  const MARKED = (inside: string) => new RegExp(`^<outside-text id="([0-9a-f]{12})">\\n${inside}\\n</outside-text id="\\1">$`);
+  const SEALED = "⟦ref:r_e+\\d⟧";
+  type History = { content: Array<{ type: string; text: string }>; details?: Record<string, unknown> };
+  const run = async (tool: { name: string; mcpToolName?: string; source?: string }, content: unknown[], details: Record<string, unknown> = {}) =>
+    dp.withDataPlaneRun("sess-outside", "tok", async () => {
+      const [sealed] = dp.sealToolResults([{ ...tool, execute: async (_id: string, _args: unknown) => ({ content, details }) }]);
+      const history = (await sealed!.execute("call-o", {})) as unknown as History;
+      return { history, card: dp.takeToolCard("call-o")! };
+    });
+  const text = (t: string) => ({ type: "text", text: t });
+  const sealedTexts = () => seen.filter((x) => x.path === "/v1/refs/seal").flatMap((x) => (JSON.parse(x.body).items as Array<{ text: string }>).map((i) => i.text));
+
+  it("an MCP result is marked by its reference, unopened; the stored card and the citation tokens stay as they were", async () => {
+    const { history, card } = await run({ name: "jira__search", mcpToolName: "search" }, [text(REF)], { clfTokens: ["[clf-call-o#1]"] });
+    expect(history.content[0]!.text).toMatch(MARKED(REF));
+    expect(card.result.content).toEqual([text(REF)]);
+    expect(card.result.details).toEqual({ clfTokens: ["[clf-call-o#1]"] });
+    const { extractSessionClfTokens } = await import("xyne-claw-shared");
+    expect(extractSessionClfTokens([{ role: "toolResult", ...history }])).toEqual(["[clf-call-o#1]"]);
+    expect(sealedTexts()).toEqual([]);
+  });
+
+  it("a notice around a reference stays outside the marks, for an MCP result and a saved one", async () => {
+    const notice = `[full result saved as "x"]\n\n${REF}`;
+    for (const tool of [{ name: "jira__search", mcpToolName: "search" }, (await import("../src/saved-result-tools.js")).createSavedResultTools()[0]!]) {
+      seen = [];
+      const { history, card } = await run(tool, [text(notice)]);
+      const [plain, marked] = sealedTexts();
+      expect(plain).toBe(notice);
+      expect(marked).toMatch(/^\[full result saved as "x"\]\n\n<outside-text id="([0-9a-f]{12})">\n⟦ref:r_0+a1⟧\n<\/outside-text id="\1">$/);
+      expect(history.content[0]!.text).toMatch(/^⟦ref:r_e+1⟧$/);
+      expect((card.result.content[0] as { text: string }).text).toMatch(/^⟦ref:r_e+0⟧$/);
+    }
+  });
+
+  it("a shared tool's text is marked whole, and an image stays as it is", async () => {
+    const image = { type: "image", data: "AAAA", mimeType: "image/png" };
+    const { history, card } = await run({ name: "sandbox-run", source: "custom:sandbox" }, [text("README text"), image]);
+    expect(history.content[0]!.text).toMatch(MARKED(SEALED));
+    expect(history.content[1]).toEqual(image);
+    expect((card.result.content[0] as { text: string }).text).toMatch(new RegExp(`^${SEALED}$`));
+  });
+
+  it("our own words aren't: a status, a queued write's notice, a subagent's answer", async () => {
+    const status = await run({ name: "Spaces__spaces-fetch-attachment", mcpToolName: "spaces-fetch-attachment" }, [text("Saved to .context/a.pdf")]);
+    const queued = await run({ name: "jira__create", mcpToolName: "create" }, [text(REF)], { ownText: true });
+    const subagent = await run({ name: "spaces" }, [text(REF)]);
+    for (const { history } of [status, queued, subagent]) expect(history.content[0]!.text).toMatch(/^⟦ref:r_[0-9a-e]+⟧$/);
   });
 });
 
@@ -800,6 +873,39 @@ describe("a run whose pod drains", () => {
     if (cut) expect(result[0].result).toContain("restarted before I finished");
   }, 30_000);
 
+  it("the model reads a connector's result between marks and a queued write's notice without; the system prompt, with the rule, is the same on every call", async () => {
+    const { executeRunFromPayload } = await import("../src/run-execution.js");
+    const { OUTSIDE_TEXT_RULE } = await import("../src/outside-text.js");
+    const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: {} } });
+    mcpServers = [{ serverType: "jira", serverName: "jira", tools: [tool("search"), tool("send")] }];
+    toolReply = (body) =>
+      json(200, {
+        inline: { ref: REF, marker: MARKER, facts: { chars: 12, tokens: 3, empty: false } }, chars: 12, citationTokens: 0, clfTokens: [],
+        ...((body["call"] as { tool: string }).tool === "send" ? { pendingAction: { sealedJson: "⟦ref:r_0000000000000000000000c3⟧", tool: "send", signature: "s1" } } : {}),
+      });
+    ticketReply = () => json(200, { success: true, data: { runId: "run_1", claimTicket: "t1", platformCredentialRef: "r_platform", classifierCredentialRef: "r_classifier" } });
+    const prompts: Array<Array<{ role: string; content: unknown }>> = [];
+    llmReply = (body) => {
+      const messages = (body["request"] as { messages: Array<{ role: string; content: unknown }> }).messages;
+      prompts.push(messages);
+      return prompts.length === 1 ? callTool("jira__search") : prompts.length === 2 ? callTool("jira__send") : answer("done");
+    };
+    try {
+      await executeRunFromPayload({ sessionId: "sess-marks", sessionToken: "tok", userId: "u", task: "do it", agentConfig: { tools: { direct: ["jira__search", "jira__send"] } }, callbackUrl: `${process.env["XYNE_CLAW_AUTH_URL"]}/claw/api/v1/webhook/result` } as never);
+    } finally {
+      mcpServers = [];
+      ticketReply = undefined;
+    }
+    const system = prompts.slice(0, 3).map((messages) => JSON.stringify(messages[0]));
+    expect(system[0]).toContain(JSON.stringify(OUTSIDE_TEXT_RULE).slice(1, -1));
+    expect(new Set(system).size).toBe(1);
+    const results = prompts[2]!.filter((m) => m.role === "tool").map((m) => JSON.stringify(m.content));
+    expect(results).toHaveLength(2);
+    expect(results[0]).toMatch(new RegExp(`<outside-text id=[^>]+>\\\\n${MARKER}\\\\n</outside-text id=`));
+    expect(results[1]).toContain(MARKER);
+    expect(results[1]).not.toContain("outside-text");
+  }, 30_000);
+
   it("ends here when it had finished its answer", async () => {
     expect((await run("answer")).outcome).toMatchObject({ text: "all done" });
   }, 30_000);
@@ -857,6 +963,35 @@ describe("tool arguments", () => {
     expect(dp.freeTextPointers(schema).sort()).toEqual(["/a~1b", "/comments/*/body", "/either", "/query"]);
   });
 
+  it("our own tools that take the model's text register it, and leave readable what they act on here", async () => {
+    const { AgentDelegationGovernor, buildCallableAgentTools, buildOrchestratorCallableAgentTool } = await import("../src/agent-delegation.js");
+    const { buildSuggestGoalTool } = await import("../src/suggest-goal-tool.js");
+    const { buildSuggestConnectorsTool } = await import("../src/suggest-connectors.js");
+    const { buildSuggestProvidersTool } = await import("../src/suggest-providers.js");
+    const asked: string[] = [];
+    const callee = { slug: "infra-doctor", name: "Infra Doctor", description: "", systemPrompt: "" };
+    const runner = async ({ question }: { question: string }) => (asked.push(question), { text: "ok" });
+    await dp.withDataPlaneRun("sess-own-args", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const governor = new AgentDelegationGovernor();
+      const [ask] = buildCallableAgentTools([{ ...callee, paramName: "issue" }], governor, runner);
+      buildOrchestratorCallableAgentTool([callee], governor, async () => callee, runner);
+      buildSuggestGoalTool(() => {});
+      buildSuggestConnectorsTool({});
+      buildSuggestProvidersTool({});
+      expect(Object.fromEntries(run.sealArgs)).toEqual({
+        ask_infra_doctor: ["/issue"],
+        "call-agent": ["/task"],
+        "suggest-goal": ["/condition", "/rationale"],
+        "suggest-connectors": ["/title"],
+        "suggest-providers": ["/title"],
+      });
+      expect([...run.replyArgs]).toEqual(["suggest-goal", "suggest-connectors", "suggest-providers"]);
+      await ask!.execute("c1", { issue: MARKER });
+      expect(asked).toEqual([MARKER]);
+    });
+  });
+
   it("the shim sends the run's registered fields with each model call", async () => {
     llmReply = () => json(200, { id: "c1", object: "chat.completion", created: 1, model: "m", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: MARKER } }] });
     await dp.withDataPlaneRun("sess-15", "tok", async () => {
@@ -893,14 +1028,51 @@ describe("citation tokens", () => {
   it("the runtime's own citations are sealed as reply text, beside the result's seal; an MCP one's stays as it came", async () => {
     const { recordCitations, recordDebug } = await import("../src/citations.js");
     const cite = { kind: "ticket" as const, ticketId: "PROJ-2", label: "Ticket PROJ-2" };
-    recordCitations("call_c", [cite, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
-    recordDebug("call_c", { yql: "select" });
-    const card = await dp.withDataPlaneRun("sess-18", "tok", async () => (await dp.sealToolEnd(dp.currentDataPlaneRun()!, { name: "kb" }, "call_c", {}, { content: [{ type: "text", text: "found" }] })).card);
+    const card = await dp.withDataPlaneRun("sess-18", "tok", async () => {
+      recordCitations("call_c", [cite, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
+      recordDebug("call_c", { yql: "select" });
+      return (await dp.sealToolEnd(dp.currentDataPlaneRun()!, { name: "kb" }, "call_c", {}, { content: [{ type: "text", text: "found" }] })).card;
+    });
     expect(card.citations).toEqual([{ sealedJson: "⟦ref:r_eeeeeeeeeeeeeeeeeeeeeee0⟧" }, { sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
     const puts = seen.filter((x) => x.path === "/v1/refs/seal").map((x) => JSON.parse(x.body).items);
     expect(puts).toHaveLength(2);
     expect(puts).toContainEqual([{ text: JSON.stringify(cite), reply: true }]);
     expect(puts).toContainEqual([{ text: "found", expand: true }, { text: JSON.stringify({ yql: "select" }), expand: true }]);
+  });
+
+  it("a call's citations and debug stay in the run that recorded them", async () => {
+    const { heldFor, recordCitations, recordDebug, takeCitations, takeDebug } = await import("../src/citations.js");
+    const cite = { kind: "ticket" as const, ticketId: "PROJ-3", label: "Ticket PROJ-3" };
+    await dp.withDataPlaneRun("sess-21", "tok", async () => {
+      recordCitations("answer-tickets", [cite]);
+      recordDebug("answer-tickets", { yql: "select" });
+      await dp.withDataPlaneRun("sess-22", "tok", async () => {
+        expect(heldFor(dp.currentDataPlaneRun()!, "answer-tickets")).toEqual({});
+        expect(takeCitations("answer-tickets")).toBeUndefined();
+        expect(takeDebug("answer-tickets")).toBeUndefined();
+      });
+      expect(takeCitations("answer-tickets")).toMatchObject([cite]);
+      expect(takeDebug("answer-tickets")).toEqual({ yql: "select" });
+    });
+  });
+
+  it("a subagent's calls are kept apart from its siblings' and its parent's", async () => {
+    const { recordCitations, takeCitations } = await import("../src/citations.js");
+    const cite = (id: string) => ({ kind: "ticket" as const, ticketId: id, label: id });
+    const [tool] = dp.sealToolResults([{ name: "kb", execute: async (..._args: unknown[]): Promise<unknown> => ({ content: [{ type: "text", text: "found" }] }) }]);
+    await dp.withDataPlaneRun("sess-23", "tok", async () => {
+      recordCitations("functions.kb:0", [cite("parent")]);
+      const child = (name: string) => dp.withOwnToolCalls(async () => {
+        recordCitations("functions.kb:0", [cite(name)]);
+        await tool!.execute("functions.kb:0", { name });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { cited: takeCitations("functions.kb:0"), card: dp.takeToolCard("functions.kb:0") };
+      });
+      const [a, b] = await Promise.all([child("a"), child("b")]);
+      expect([a!.cited, b!.cited]).toMatchObject([[cite("a")], [cite("b")]]);
+      expect([a!.card, b!.card]).toEqual([expect.anything(), expect.anything()]);
+      expect(takeCitations("functions.kb:0")).toMatchObject([cite("parent")]);
+    });
   });
 
   it("a card-less end is filled in by the time the run's holds settle", async () => {

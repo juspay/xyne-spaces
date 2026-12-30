@@ -2,7 +2,7 @@
  * Shared helpers for materializing skills to the on-disk layout that
  * pi-coding-agent's `DefaultResourceLoader` expects.
  *
- * Layout written: `<dataDir>/session-skills/<sessionId>/<slug>/SKILL.md`.
+ * Layout written: `<dataDir>/session-skills/<scope>/<slug>/SKILL.md`.
  * One directory per skill, filename always uppercase `SKILL.md` — pi's loader
  * keys off that exact name (skills.js:116) and skips lowercase variants.
  *
@@ -13,14 +13,25 @@
  */
 
 import { dirname, join, resolve } from "node:path";
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm, utimes } from "node:fs/promises";
 import { PATHS } from "./config.js";
-import { documentBufferToMarkdown } from "./attachment-ingest.js";
+import { documentBufferToMarkdown } from "xyne-claw-shared/attachments";
 import { currentDataPlaneRun, skillFileBytes } from "./data-plane.js";
 import { parseTextMarker } from "./markers.js";
 
 import { createLogger } from "./logger.js";
 const log = createLogger("session-skills");
+
+/**
+ * A scope's skills dir: one directory directly under `<dataDir>/session-skills`, or null for a
+ * scope that names anything else. Absolute, since pi resolves `additionalSkillPaths` against the
+ * session's cwd.
+ */
+export function sessionSkillsDir(sessionScope: string): string | null {
+  const root = resolve(PATHS.dataDir, "session-skills");
+  const dir = resolve(root, sessionScope);
+  return /^[A-Za-z0-9._-]+$/.test(sessionScope) && dirname(dir) === root ? dir : null;
+}
 
 /**
  * Delete a session-skills scope dir. Skills are materialized per run and per
@@ -29,8 +40,8 @@ const log = createLogger("session-skills");
  * Best-effort; never throws.
  */
 export async function deleteSessionSkills(sessionScope: string): Promise<void> {
-  if (!sessionScope) return;
-  const skillsDir = resolve(join(PATHS.dataDir, "session-skills", sessionScope));
+  const skillsDir = sessionSkillsDir(sessionScope);
+  if (!skillsDir) return;
   await rm(skillsDir, { recursive: true, force: true }).catch(() => {});
 }
 
@@ -76,29 +87,17 @@ function isBinaryContentType(contentType: string | undefined | null, relativePat
 // as raw bytes for tool use — but the model can't read bytes, so a skill that
 // ships a handbook.pdf as KNOWLEDGE silently behaves as if it were empty. Fix:
 // at materialization we run the SAME converters the chat-attachment pipeline
-// uses (attachment-ingest.ts) and emit a `<name>.md` sibling next to the
+// uses (xyne-claw-shared/attachments) and emit a `<name>.md` sibling next to the
 // binary. Raw file stays for tools; the .md sibling makes the text readable.
 // Always on: conversion never throws (error-stub contract), is size-capped
-// and time-boxed below, so there is nothing a kill switch would save us from.
+// below, and runs in a process of its own with limits (xyne-claw-shared/reader).
 
 /** Skip conversion above this size — a hostile/huge document must not stall run startup. */
 const SKILL_MD_MAX_BYTES = 25 * 1024 * 1024;
-/** Per-file conversion budget; on timeout the raw binary is still materialized. */
-const SKILL_MD_TIMEOUT_MS = 20_000;
-
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolvePromise, reject) => {
-    const t = setTimeout(() => reject(new Error(`${label}: conversion timed out after ${ms}ms`)), ms);
-    p.then(
-      (v) => { clearTimeout(t); resolvePromise(v); },
-      (e) => { clearTimeout(t); reject(e); },
-    );
-  });
-}
 
 /**
  * Best-effort: write `<binaryPath>.md` with the document's extracted text.
- * Never throws — on failure/timeout/unsupported type the run proceeds with
+ * Never throws — on failure/unsupported type the run proceeds with
  * just the raw binary (exactly yesterday's behavior). `authorPaths` guards
  * precedence: if the skill already ships `<binaryPath>.md`, the author's
  * file wins and no auto-generated sibling is written.
@@ -118,11 +117,7 @@ async function writeMarkdownSibling(
   }
   const startedAt = Date.now();
   try {
-    const markdown = await withTimeout(
-      documentBufferToMarkdown(buf, safePath, contentType ?? ""),
-      SKILL_MD_TIMEOUT_MS,
-      safePath,
-    );
+    const markdown = await documentBufferToMarkdown(buf, safePath, contentType ?? "");
     if (markdown === null) return; // not a convertible document type
     await writeFile(join(skillSubdir, siblingRel), markdown, "utf8");
     log.info(`[skill] Converted ${safePath} → ${siblingRel} (${buf.length}B in ${Date.now() - startedAt}ms)`);
@@ -264,11 +259,9 @@ async function skillFileContent(content: string, safePath: string): Promise<stri
  * Returns the absolute skills directory (suitable for
  * `additionalSkillPaths`) or `null` when nothing was written.
  *
- * `sessionScope` is a free-form string used as the sub-directory. Pass the
- * parent's sessionId for the top-level agent; pass a child-unique scope
- * (e.g. `${parentSessionId}-${childToolCallId}`) for subagent invocations
- * so concurrent subagent calls under the same parent don't stomp on each
- * other's skill files.
+ * `sessionScope` names one directory: the run's sessionId for the top-level
+ * agent, a fresh name per call for a subagent, so concurrent calls don't
+ * share skill files.
  */
 export async function writeSessionSkills(
   sessionScope: string,
@@ -276,17 +269,14 @@ export async function writeSessionSkills(
 ): Promise<string | null> {
   if (!sessionScope || !skills?.length) return null;
 
-  // PATHS.dataDir can be relative — pi resolves `additionalSkillPaths`
-  // against the session cwd, not process.cwd(), so absolute is mandatory.
-  const root = resolve(join(PATHS.dataDir, "session-skills"));
-  const skillsDir = resolve(root, sessionScope);
-  // One directory directly under session-skills/: a scope with separators or `..` never
-  // writes elsewhere, and its skills never widen read_skill's roots.
-  if (dirname(skillsDir) !== root) {
+  const skillsDir = sessionSkillsDir(sessionScope);
+  if (!skillsDir) {
     log.warn(`[skill] refusing session skills for an unsafe scope`);
     return null;
   }
   await mkdir(skillsDir, { recursive: true });
+  // In use from now, also when a run that stopped left it: workspace.ts sweepRunFolders goes by its age.
+  await utimes(skillsDir, new Date(), new Date()).catch(() => {});
 
   for (const skill of skills) {
     const rawSlug = skill.slug || skill.name.replace(/\.md$/i, "");
@@ -325,7 +315,7 @@ export async function writeSessionSkills(
           await writeFile(filePath, buf);
           // PDF/DOCX/XLSX/PPTX knowledge docs: also emit the extracted-text
           // sibling so the model can read them (chat attachments already get
-          // this via the same converters in attachment-ingest.ts).
+          // this via the same converters).
           await writeMarkdownSibling(skillSubdir, safePath, buf, f.contentType, authorPaths);
         } else {
           await writeFile(filePath, content, "utf8");

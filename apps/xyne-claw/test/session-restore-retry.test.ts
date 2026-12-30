@@ -18,6 +18,7 @@ vi.mock("@xyne/storage", async (original) => ({
       if (s.failures-- > 0) throw new Error(s.error);
       return [];
     },
+    uploadFileV2: async () => void s.calls++,
   }),
 }));
 
@@ -46,6 +47,16 @@ describe("restoring a session", () => {
     expect(await open()).toBe("SessionRestoreFailedError");
     expect(s.calls).toBe(3);
     expect(await open()).toBe("fresh-start");
+  });
+
+  it("a session isn't called deleted, nor missing, while storage is paused", async () => {
+    const { deleteSession, sessionExistsAnywhere } = await import("../src/session-store.js");
+    failNext(3, METADATA_DOWN);
+    await open();
+    s.calls = 0;
+    await expect(deleteSession("conv-paused")).rejects.toThrow("could not be marked");
+    await expect(sessionExistsAnywhere("conv-paused")).rejects.toThrow("can't tell");
+    expect(s.calls).toBe(0);
   });
 
   it("ends a pause as soon as a listing under way comes back", async () => {

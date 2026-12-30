@@ -29,7 +29,6 @@ it('anchors a thread recording using both identifiers in the headless call reque
       isHeadless: true,
       callType: 'AUDIO',
       sttModel: 'google',
-      supportsEncryption: true,
       channelId: 'channel',
       conversationId: 'thread',
     },
@@ -41,7 +40,7 @@ it('keeps standalone recordings unlinked', async () => {
   await recordingService.startRecording();
   expect(apiPost).toHaveBeenCalledWith(
     '/calls/initiate',
-    { isHeadless: true, callType: 'AUDIO', sttModel: 'google', supportsEncryption: true },
+    { isHeadless: true, callType: 'AUDIO', sttModel: 'google' },
     { token: 'token' },
   );
 });

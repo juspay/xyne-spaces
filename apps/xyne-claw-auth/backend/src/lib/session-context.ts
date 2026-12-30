@@ -7,13 +7,14 @@
  * routes/webhook.ts (2026-07-22 refactor session 1, commit 1) — this state is
  * surface-agnostic and must not live inside any one surface's route file.
  */
+import type { RunToolLimit } from "xyne-claw-shared";
+import { readNote, signNote } from "./session-note.js";
 import { prisma } from "../db.js";
 import { redisService } from "../redis.js";
 import { getRecoveryContextForSession } from "../queue/run-recovery-worker.js";
 import type { ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import type { SlackDeliveryTarget } from "../surfaces/slack/delivery.js";
-import type { ChannelDeliveryTarget, MessagingChannelKey } from "../surfaces/messaging/plugin.js";
-import type { RootAttachmentRef } from "./workflow-handoff.js";
+import type { RecordingRef } from "../surfaces/spaces/recordings.js";
 import { twinScopedKey } from "./twin-scope.js";
 import type { BotRef } from "./spaces-bot.js";
 import { runInputMarkers } from "./data-plane.js";
@@ -21,6 +22,8 @@ import { isRefsOnly } from "xyne-claw-shared/text-refs";
 
 
 export interface SessionContext {
+  /** Built from the run's row (contextFromRow): never the conversation's latest, whoever saves it again. */
+  fromRow?: true;
   mentionedUserId: string;
   /**
    * The sender's device signature that approved this run (tagged from the Spaces dashboard),
@@ -33,6 +36,10 @@ export interface SessionContext {
   /** Spaces' signed word for which agent that message went to (lib/transit.ts RunSigned), or for a run
    *  the agent owns, its note (lib/agent-owned-run.ts); sent with it again. */
   spacesAgent?: string;
+  /** The message's /record-skill recordings, as references, for a run that starts again. */
+  recordingRefs?: RecordingRef[];
+  /** The run's tool limit (xyne-claw-shared run-tool-limit.ts), carried so a run that starts again keeps it. */
+  runToolLimit?: RunToolLimit;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run
@@ -63,25 +70,12 @@ export interface SessionContext {
    *  "react" action targets THIS message. */
   sourceMessageId?: string;
   task: string;
-  /**
-   * The ORIGINAL user request that kicked off this run/chain. For a first-touch
-   * run this equals `task`; across chain hops `task` becomes the interpolated
-   * hand-off prompt while `rootTask` stays the human's actual ask. The chain
-   * judge is fed this (not the stale interpolated task) so it can reason about
-   * whether the user's request is satisfied.
-   */
-  rootTask?: string;
-  rootAttachments?: RootAttachmentRef[];
   agentId?: string;
   agentOrgId?: string | null;
   agentSlug?: string | undefined;
   /** Display name shown in Spaces transient progress surfaces. */
   agentName?: string | undefined;
   responseMode: "conversation" | "approval";
-  /** Prepended to this run's delivered reply. Set when several runs answer the
-   *  same thread and the reader needs to tell them apart — /eval fans one
-   *  question out across providers, so each answer says which one produced it. */
-  replyPrefix?: string;
   /**
    * Suppress the thread reply for this run entirely.
    *
@@ -99,20 +93,12 @@ export interface SessionContext {
   spacesAppUserId: string;
   traceId?: string;
   provider?: string;
-  /** Current chain depth — incremented each time a chain fires. Used with maxDepth. */
-  chainDepth?: number;
-  /** Entry-point agent for this chain run. Used to resolve channel-level workflow binding. */
+  /** The agent the run began with: another one when it is that agent's failure agent. */
   rootAgentSlug?: string;
-  /** Resolved workflow ID for this chain run (if any). */
-  workflowId?: string;
   /**
    * True when this run is an /experiment or /understanding epoch (or its
    * checker). Experiment epochs run dozens of times back-to-back and their
-   * output is a proof artifact, not a user turn — so they must NOT trigger the
-   * channel's agent-chain workflow. Without this, every epoch hands off to the
-   * next agent in the chain, which for euler-doctor meant euler-reviewer
-   * refusing "I only handle PR reviews" once per epoch (40+ noise replies in a
-   * single run).
+   * output is a proof artifact, not a user turn.
    */
   isExperiment?: boolean;
   /**
@@ -149,12 +135,9 @@ export interface SessionContext {
   externalResultCallback?: ExternalResultCallbackConfig;
   /** Terminal result target for a run dispatched from a per-agent Slack app. */
   slackDelivery?: SlackDeliveryTarget;
-  /** Terminal result target for a run dispatched from a messaging channel
-   *  account (WhatsApp, Telegram, …) — see surfaces/messaging. */
-  channelDelivery?: ChannelDeliveryTarget;
   /** Surface that dispatched this run. Used by MCP tool filtering to apply
    *  surface-scoped default tools without mutating the stored agent config. */
-  triggerSource?: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity" | MessagingChannelKey;
+  triggerSource?: "spaces" | "scheduled" | "chat" | "api" | "automation" | "slack" | "proactivity";
   /**
    * When true, the result-forward branch resolves the agent's plain `@Name`
    * mentions into clickable/notifying Spaces mentions (name→userId via
@@ -196,9 +179,9 @@ export interface SessionContext {
 }
 
 const SESSION_TTL = 86400;
-const SESSION_PREFIX = "session:";
+const SESSION_PREFIX = "sealed:session:";
 // Conversation-keyed index — see setSession comment.
-const CONV_PREFIX = "session-by-conv:";
+const CONV_PREFIX = "sealed:session-by-conv:";
 // Duplicate-DELIVERY suppression window (seconds), NOT a run-lifetime lock:
 // absorbs webhook retries / double-fires of the same automation. Kept short
 // deliberately — the key leaks on non-interposed and dispatch-failure paths
@@ -224,7 +207,7 @@ export function automationRunDedupKey(conversationId: string, agentSlug: string)
 // dispatch, so the prior card's id would be lost. This dedicated key survives
 // sessionId churn across re-plans. Cleared once the plan is approved / trivially
 // auto-run (no proposal is left dangling).
-const PLAN_CARD_PREFIX = "plan-active-card:";
+const PLAN_CARD_PREFIX = "sealed:plan-active-card:";
 
 export interface ActivePlanCard {
   messageId: string;
@@ -247,7 +230,8 @@ export async function setActivePlanCard(
   card: ActivePlanCard,
 ): Promise<void> {
   const redis = redisService.getConnection();
-  await redis.set(planCardKey(conversationId, agentSlug), JSON.stringify(card), "EX", SESSION_TTL);
+  const key = planCardKey(conversationId, agentSlug);
+  await redis.set(key, signNote(key, card), "EX", SESSION_TTL);
 }
 
 export async function getActivePlanCard(
@@ -255,13 +239,8 @@ export async function getActivePlanCard(
   agentSlug: string,
 ): Promise<ActivePlanCard | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(planCardKey(conversationId, agentSlug));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as ActivePlanCard;
-  } catch {
-    return null;
-  }
+  const key = planCardKey(conversationId, agentSlug);
+  return readNote<ActivePlanCard>(key, await redis.get(key));
 }
 
 export async function clearActivePlanCard(conversationId: string, agentSlug: string): Promise<void> {
@@ -280,7 +259,7 @@ export async function clearActivePlanCard(conversationId: string, agentSlug: str
 //     steps in todo-write; the flow-JSON approval is correct, this makes the live
 //     render correct too, deterministically, on every todo-write).
 // Keyed per (conversation, agent); reset on each new proposal; TTL-cleaned.
-const PLAN_EXEC_META_PREFIX = "plan-exec-meta:";
+const PLAN_EXEC_META_PREFIX = "sealed:plan-exec-meta:";
 
 export interface PlanExecMeta {
   autoApproved: boolean;
@@ -335,7 +314,8 @@ export async function setPlanExecMeta(
   meta: PlanExecMeta,
 ): Promise<void> {
   const redis = redisService.getConnection();
-  await redis.set(planExecMetaKey(conversationId, agentSlug), JSON.stringify(meta), "EX", SESSION_TTL);
+  const key = planExecMetaKey(conversationId, agentSlug);
+  await redis.set(key, signNote(key, meta), "EX", SESSION_TTL);
 }
 
 export async function getPlanExecMeta(
@@ -343,13 +323,8 @@ export async function getPlanExecMeta(
   agentSlug: string,
 ): Promise<PlanExecMeta | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(planExecMetaKey(conversationId, agentSlug));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as PlanExecMeta;
-  } catch {
-    return null;
-  }
+  const key = planExecMetaKey(conversationId, agentSlug);
+  return readNote<PlanExecMeta>(key, await redis.get(key));
 }
 
 export async function clearPlanExecMeta(conversationId: string, agentSlug: string): Promise<void> {
@@ -358,26 +333,26 @@ export async function clearPlanExecMeta(conversationId: string, agentSlug: strin
 }
 
 /**
- * `ctx` with its `task`, `rootTask` and `context` as markers: a plain one becomes the run's own marker.
+ * `ctx` with its `task` and `context` as markers: a plain one becomes the run's own marker.
  * Throws when one is plain and the session has no stored run to take a marker from.
  */
-export async function withRunMarkers<T extends { task?: string | undefined; rootTask?: string | undefined; context?: string }>(sessionId: string, ctx: T): Promise<T> {
+export async function withRunMarkers<T extends { task?: string | undefined; context?: string }>(sessionId: string, ctx: T): Promise<T> {
   const plain = (t: string | undefined) => t !== undefined && !isRefsOnly(t);
-  if (![ctx.task, ctx.rootTask, ctx.context].some(plain)) return ctx;
+  if (![ctx.task, ctx.context].some(plain)) return ctx;
   const markers = await runInputMarkers(sessionId);
   if (!markers) throw new Error(`session ${sessionId} has plain text and no stored run to take its markers from`);
   const { task, context } = markers;
-  const marked = { ...ctx, ...(plain(ctx.task) ? { task } : {}), ...(plain(ctx.rootTask) ? { rootTask: task } : {}), ...(plain(ctx.context) && context ? { context } : {}) };
+  const marked = { ...ctx, ...(plain(ctx.task) ? { task } : {}), ...(plain(ctx.context) && context ? { context } : {}) };
   if (plain(marked.context)) delete marked.context;
   return marked;
 }
 
 /**
  * Persist the session context under TWO Redis keys:
- *   1. `session:<sessionId>` — the original per-run key. Hot path; expires
+ *   1. `sealed:session:<sessionId>` — the original per-run key. Hot path; expires
  *      naturally with the run.
- *   2. `session-by-conv:<conversationId>:<agentSlug>` — durable index that
- *      survives sessionId churn across /goal turns, chain hops, run-recovery
+ *   2. `sealed:session-by-conv:<conversationId>:<agentSlug>` — durable index that
+ *      survives sessionId churn across /goal turns, run-recovery
  *      refires, and scheduled-job re-triggers. Catches the case where a
  *      refire path (e.g. goalRelooper's `void fetch(...)`) doesn't register
  *      the freshly-minted sessionId back to claw-auth, leaving Turn 2's
@@ -395,19 +370,28 @@ export async function setSession(
   options: { skipConversationIndex?: boolean } = {},
 ): Promise<void> {
   const redis = redisService.getConnection();
+  const { fromRow } = ctx;
+  if (fromRow) {
+    // The run's own may have been saved since this was read: it stays, with what is new here (a card's id).
+    const own = await getSession(sessionId);
+    if (own && !own.fromRow) {
+      const { fromRow: _, ...built } = ctx;
+      ctx = { ...built, ...own };
+    }
+  }
   ctx = await withRunMarkers(sessionId, ctx);
-  const json = JSON.stringify(ctx);
-  await redis.set(`${SESSION_PREFIX}${sessionId}`, json, "EX", SESSION_TTL);
-  if (!options.skipConversationIndex && ctx.conversationId && ctx.agentSlug) {
-    await redis.set(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId), json, "EX", SESSION_TTL);
+  const key = `${SESSION_PREFIX}${sessionId}`;
+  await redis.set(key, signNote(key, ctx), "EX", SESSION_TTL);
+  if (!options.skipConversationIndex && !fromRow && ctx.conversationId && ctx.agentSlug) {
+    const index = convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId);
+    await redis.set(index, signNote(index, ctx), "EX", SESSION_TTL);
   }
 }
 
 export async function getSession(sessionId: string): Promise<SessionContext | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(`${SESSION_PREFIX}${sessionId}`);
-  if (!raw) return null;
-  return JSON.parse(raw) as SessionContext;
+  const key = `${SESSION_PREFIX}${sessionId}`;
+  return readNote<SessionContext>(key, await redis.get(key));
 }
 
 /**
@@ -421,9 +405,72 @@ export async function getSessionByConv(
   twinUserScopeId?: string,
 ): Promise<SessionContext | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(convKey(conversationId, agentSlug, twinUserScopeId));
-  if (!raw) return null;
-  return JSON.parse(raw) as SessionContext;
+  const key = convKey(conversationId, agentSlug, twinUserScopeId);
+  return readNote<SessionContext>(key, await redis.get(key));
+}
+
+/** Whose run `ctx` is: the person it runs for, not always the one who wrote. */
+export function contextOwner(ctx: SessionContext): string {
+  return ctx.targetUserId ?? (ctx.responseMode === "approval" ? ctx.mentionedUserId : ctx.senderId);
+}
+
+/**
+ * A run's context from its own row: its person, agent, conversation and channel. Null without a row or a
+ * conversation. A twin's is a draft for its person: whether it was
+ * mentioned or written to isn't in its row (answersAsBefore).
+ */
+export async function contextFromRow(sessionId: string): Promise<SessionContext | null> {
+  const run = await prisma.agentRun.findUnique({
+    where: { sessionId },
+    select: { userId: true, orgId: true, agentSlug: true, conversationId: true, channelId: true, workspaceId: true, task: true, metadata: true },
+  });
+  if (!run?.conversationId) return null;
+  // An API run's caller still gets the result.
+  const { externalResultCallback } = (run.metadata ?? {}) as Pick<SessionContext, "externalResultCallback">;
+  const agent = await prisma.agent.findUnique({
+    where: { orgId_slug: { orgId: run.orgId, slug: run.agentSlug } },
+    select: { id: true, spacesAppId: true, spacesAppUserId: true },
+  });
+  return {
+    fromRow: true,
+    // What a twin's slot and queue go by, too.
+    mentionedUserId: run.userId,
+    senderId: run.userId,
+    targetUserId: run.userId,
+    senderName: "",
+    channelId: run.channelId ?? "",
+    channelName: "",
+    conversationId: run.conversationId,
+    task: run.task,
+    agentSlug: run.agentSlug,
+    agentOrgId: run.orgId,
+    ...(agent ? { agentId: agent.id } : {}),
+    responseMode: run.agentSlug === "digital-twin" ? "approval" : "conversation",
+    bot: { clawAgentId: agent?.id ?? "", workspaceId: run.workspaceId },
+    spacesAppId: agent?.spacesAppId ?? "",
+    spacesAppUserId: agent?.spacesAppUserId ?? "",
+    ...(run.workspaceId ? { workspaceId: run.workspaceId } : {}),
+    ...(externalResultCallback ? { externalResultCallback } : {}),
+  };
+}
+
+/** `sessionId` goes on for the run of `before`: a twin that answered in the conversation does so again, and a run that plans first still shows its plan. */
+export async function answersAsBefore(sessionId: string, before: Pick<SessionContext, "agentSlug" | "responseMode" | "mode">): Promise<void> {
+  const { agentSlug, responseMode, mode } = before;
+  if (!mode && (agentSlug !== "digital-twin" || responseMode !== "conversation")) return;
+  const own = await contextFromRow(sessionId);
+  if (!own) return;
+  // The conversation's context has more (its plan card, the person's approval); only when it is the same person's.
+  const last = agentSlug && agentSlug !== "digital-twin" ? await getSessionByConv(own.conversationId, agentSlug) : null;
+  const base = last && contextOwner(last) === own.senderId ? last : own;
+  await keepContext(sessionId, { ...base, responseMode, ...(mode ? { mode } : {}) });
+}
+
+/** Keep `ctx` for a session that has none; the one to use, which is the run's own when that was saved meanwhile. */
+export async function keepContext(sessionId: string, ctx: SessionContext): Promise<SessionContext> {
+  const key = `${SESSION_PREFIX}${sessionId}`;
+  const kept = await redisService.getConnection().set(key, signNote(key, await withRunMarkers(sessionId, ctx)), "EX", SESSION_TTL, "NX");
+  return kept ? ctx : ((await getSession(sessionId)) ?? ctx);
 }
 
 /**
@@ -433,7 +480,9 @@ export async function getSessionByConv(
  *   2. the durable run-recovery row   — survives a claw-auth restart
  *   3. the (conversationId, agentSlug) index — survives a claw refire that
  *      minted a brand-new sessionId claw-auth never registered (goal turns,
- *      chain hops, run-recovery, scheduled re-triggers)
+ *      run-recovery, scheduled re-triggers). It is the conversation's
+ *      latest run's, so it counts only when that run is the same person's; another person's
+ *      run in the conversation gets one from its own row.
  * On a conv-index hit we backfill the sessionId index so subsequent callbacks
  * for the same run resolve via the fast path.
  */
@@ -447,7 +496,13 @@ export async function resolveSessionContext(
   if (!ctx && sessionId) ctx = await getRecoveryContextForSession(sessionId);
   if (!ctx && conversationId && agentSlug) {
     ctx = await getSessionByConv(conversationId, agentSlug, twinUserScopeId ?? undefined);
-    if (ctx && sessionId) await setSession(sessionId, ctx);
+    if (ctx && sessionId) {
+      const own = await contextFromRow(sessionId);
+      if (own?.senderId === contextOwner(ctx)) ctx = await keepContext(sessionId, ctx);
+      else {
+        ctx = own && (await keepContext(sessionId, own));
+      }
+    }
   }
   return ctx;
 }
@@ -466,17 +521,13 @@ export async function ensureSessionContextOrg(ctx: SessionContext | null, sessio
 export async function deleteSession(sessionId: string): Promise<void> {
   const redis = redisService.getConnection();
   // Read the row before deleting so we can also drop the conv index.
-  const raw = await redis.get(`${SESSION_PREFIX}${sessionId}`);
+  const ctx = await getSession(sessionId);
   await redis.del(`${SESSION_PREFIX}${sessionId}`);
-  if (raw) {
-    try {
-      const ctx = JSON.parse(raw) as SessionContext;
-      if (ctx.conversationId && ctx.agentSlug) {
-        // Use the SAME per-user key setSession wrote, so completing user A's
-        // twin run doesn't drop user B's conv index for the same thread.
-        await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));
-      }
-    } catch { /* malformed — nothing to clean up */ }
+  // One built from its row never was the conversation's.
+  if (ctx?.conversationId && ctx.agentSlug && !ctx.fromRow) {
+    // Use the SAME per-user key setSession wrote, so completing user A's
+    // twin run doesn't drop user B's conv index for the same thread.
+    await redis.del(convKey(ctx.conversationId, ctx.agentSlug, ctx.mentionedUserId));
   }
 }
 
@@ -491,7 +542,7 @@ export async function deleteSession(sessionId: string): Promise<void> {
 // This snapshot is the only record of what the card currently shows, so it is
 // what /webhook/result reconciles against at run end. Written on every render;
 // cleared once reconciled.
-const PLAN_LAST_TODOS_PREFIX = "plan-last-todos:";
+const PLAN_LAST_TODOS_PREFIX = "sealed:plan-last-todos:";
 
 /** Mirrors xyne-claw-shared's `Todo` structurally, without the dependency. */
 export interface PlanTodoSnapshot {
@@ -510,7 +561,8 @@ export async function setPlanLastTodos(
   todos: PlanTodoSnapshot[],
 ): Promise<void> {
   const redis = redisService.getConnection();
-  await redis.set(planLastTodosKey(conversationId, agentSlug), JSON.stringify(todos), "EX", SESSION_TTL);
+  const key = planLastTodosKey(conversationId, agentSlug);
+  await redis.set(key, signNote(key, todos), "EX", SESSION_TTL);
 }
 
 export async function getPlanLastTodos(
@@ -518,14 +570,8 @@ export async function getPlanLastTodos(
   agentSlug: string,
 ): Promise<PlanTodoSnapshot[] | null> {
   const redis = redisService.getConnection();
-  const raw = await redis.get(planLastTodosKey(conversationId, agentSlug));
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as PlanTodoSnapshot[]) : null;
-  } catch {
-    return null;
-  }
+  const key = planLastTodosKey(conversationId, agentSlug);
+  return readNote<PlanTodoSnapshot[]>(key, await redis.get(key));
 }
 
 export async function clearPlanLastTodos(conversationId: string, agentSlug: string): Promise<void> {

@@ -13,6 +13,7 @@
  * (a conversation's owner row), made only once every check passed and every claim of the request
  * can be (a claim lost to a race still answers 404), and with a value (the row it loaded), which the handler reads with `checked()`.
  */
+import { requestPath } from "../lib/request-path.js";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { principalOf, type Principal, type ServicePrincipalName } from "./principal.js";
 import { createLogger } from "../logger.js";
@@ -105,7 +106,7 @@ export function guard(spec: GuardSpec): RequestHandler {
   const middleware = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     // `why` is only logged: the caller isn't told which id was refused.
     const refuse = (status: 400 | 403 | 404, error: string, why?: string): void => {
-      if (why) log.info(`[acl] refused ${req.method} ${req.originalUrl ?? req.url}: ${why}`);
+      if (why) log.info(`[acl] refused ${req.method} ${requestPath(req)}: ${why}`);
       res.status(status).json({ success: false, error });
     };
     try {

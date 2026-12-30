@@ -118,6 +118,7 @@ class WebSocketService {
    */
   private static readonly TICKET_COUNTS_ROOM_PATTERN =
     /^ticket-counts:(project|board|user|group):[^:]+$/;
+  private static readonly LABEL_UNREAD_COUNTS_ROOM_PATTERN = /^label-unread-counts:channel:[^:]+$/;
 
   private io: SocketIOServer | null = null;
   // Every send to a client goes through the gate, which checks the socket is authenticated in
@@ -258,6 +259,7 @@ class WebSocketService {
             (socket as any).user = req.user;
             (socket as any).authToken = req.authToken;
             (socket as any).authSessionId = req.user.sid;
+            (socket as any).orgMemberId = req.user.memberId;
             // The token's workspace: socket handlers run with no request context, so every DB check
             // they make is scoped to it (see bypassAcl/websocketServices).
             (socket as any).workspaceId = req.user.workspaceId;
@@ -389,7 +391,9 @@ class WebSocketService {
     if (socket.authSessionId) {
       const authSessionId = socket.authSessionId;
       socket.join(this.authSessionRoom(authSessionId));
-      if (await authSessionService.isSessionRevoked(authSessionId)) {
+      // The handshake set these from the verified token.
+      const owner = { sub: userId, workspaceId: socket.workspaceId!, memberId: socket.orgMemberId! };
+      if (await authSessionService.isSessionRevoked(authSessionId, owner)) {
         logger.warn(`🔌 [CONNECT] Auth session ${authSessionId} was revoked during the handshake; disconnecting socket ${socket.id}`);
         socket.disconnect(true);
         // Nothing was set up yet; release the queued handlers, which see the socket is gone.
@@ -412,12 +416,14 @@ class WebSocketService {
 
     socket.join(`user:${userId}`);
 
-    // Observe-only: log (once per window) when a socket exceeds the candidate
-    // inbound-event budget, but never drop events. Enforcement is deferred.
+    // Inbound-event budget of one socket. Over it, the first event of a window writes one log line.
+    // With NEW_RATE_LIMIT_ENFORCE=true its events are then refused until the window ends, and the
+    // client is told once how long to wait: a refused subscribe is lost, so it reconnects after that.
+    // (An error passed to next() stays on the server; socket.io does not send it to the client.)
     let evtCount = 0;
     let evtWindowStart = Date.now();
     let evtWindowLogged = false;
-    const SOCKET_EVT_OBSERVE_THRESHOLD = 300;
+    const SOCKET_EVT_LIMIT = 300;
     const SOCKET_EVT_WINDOW_MS = 10_000;
     socket.use((_packet, next) => {
       const now = Date.now();
@@ -426,11 +432,20 @@ class WebSocketService {
         evtCount = 0;
         evtWindowLogged = false;
       }
-      if (++evtCount > SOCKET_EVT_OBSERVE_THRESHOLD && !evtWindowLogged) {
+      if (++evtCount <= SOCKET_EVT_LIMIT) return next();
+
+      const enforce = config.rateLimit.enforceNew;
+      if (!evtWindowLogged) {
         evtWindowLogged = true;
-        logger.warn(`[WS-EVT-OBSERVE] Socket ${socket.id} (user ${userId}) exceeded ${SOCKET_EVT_OBSERVE_THRESHOLD} events in ${SOCKET_EVT_WINDOW_MS}ms (not enforced)`);
+        const message = `[WS-EVT-OBSERVE] Socket ${socket.id} (user ${userId}) exceeded ${SOCKET_EVT_LIMIT} events in ${SOCKET_EVT_WINDOW_MS}ms (${enforce ? 'enforced' : 'not enforced'})`;
+        if (enforce) {
+          logger.error(message);
+          this.gate.sendRateLimited(socket, evtWindowStart + SOCKET_EVT_WINDOW_MS - now);
+        } else {
+          logger.warn(message);
+        }
       }
-      next();
+      next(enforce ? new Error('rate_limited') : undefined);
     });
 
     // Debug: Check connections after adding
@@ -618,7 +633,13 @@ class WebSocketService {
       if (!scope) return;
       // Fire and forget - non-blocking
       saveSocketActivityEventData(scope, authoredEvent).catch(error => {
-        logger.error('Error saving activity event from WebSocket:', authoredEvent, error);
+        logger.error('Error saving activity event from WebSocket:', {
+          userId: authoredEvent.user_id,
+          sessionId: authoredEvent.session_id,
+          eventCategory: authoredEvent.event_category,
+          eventName: authoredEvent.event_name,
+          error,
+        });
       });
     });
 
@@ -1289,7 +1310,7 @@ class WebSocketService {
     const entries: Record<string, AgentProgressEntry[]> = {};
     await Promise.all(
       conversationIds.map(async (id) => {
-        entries[id] = await readAgentProgress(id);
+        entries[id] = await readAgentProgress(socket.workspaceId!, id);
       }),
     );
     // The ids were authorized by canAccessConversation, which only passes the socket's own workspace.
@@ -2094,7 +2115,8 @@ class WebSocketService {
   }
 
   private handleTicketCountsUnsubscription(socket: AuthenticatedSocket, room: string): void {
-    if (!room) return;
+    // As on subscribe: only rooms of this kind, never an arbitrary room string.
+    if (!room || !WebSocketService.TICKET_COUNTS_ROOM_PATTERN.test(room)) return;
 
     socket.leave(room);
 
@@ -2209,7 +2231,7 @@ class WebSocketService {
     }
 
     // Only allow well-formed label-unread-counts rooms — never an arbitrary room string.
-    if (!/^label-unread-counts:channel:[^:]+$/.test(room)) {
+    if (!WebSocketService.LABEL_UNREAD_COUNTS_ROOM_PATTERN.test(room)) {
       logger.warn(`[LABEL-UNREAD-COUNTS] Rejected malformed room "${room}" from user ${socket.userId}`);
       return;
     }
@@ -2253,7 +2275,8 @@ class WebSocketService {
   }
 
   private handleLabelUnreadCountsUnsubscription(socket: AuthenticatedSocket, room: string): void {
-    if (!room) return;
+    // As on subscribe: only rooms of this kind, never an arbitrary room string.
+    if (!room || !WebSocketService.LABEL_UNREAD_COUNTS_ROOM_PATTERN.test(room)) return;
 
     socket.leave(room);
 

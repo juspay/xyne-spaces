@@ -10,7 +10,7 @@ export interface CallableAgentEntry {
   ownerName: string | null;
   /** Null until the agent is added; `missing` = in config with no grant behind it. */
   status: DelegationStatus | 'missing' | null;
-  /** The callee has another owner, so the request needs a reason and approval. */
+  /** The viewer doesn't own both agents, so the request needs a reason and approval. */
   needsApproval: boolean;
   /** Null for a slug the user can no longer see — the row still has to render. */
   agent: Agent | null;

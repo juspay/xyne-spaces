@@ -124,6 +124,15 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     });
   }, []);
 
+  const setComponentLoading = useCallback((componentId: string, loading: boolean) => {
+    setState(prev => {
+      const others = prev.loadingComponentIds.filter(id => id !== componentId);
+      const next = { ...prev, loadingComponentIds: loading ? [...others, componentId] : others };
+      stateRef.current = next;
+      return next;
+    });
+  }, []);
+
   const validateField = useCallback(
     (name: string, value: unknown): string | null => {
       if (!validatedFlow) return null;
@@ -377,9 +386,12 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         let response = await send(signatures);
 
         // Claw doesn't know the key this browser signed with (revoked, or approved for another
-        // account here), and started nothing: approve the browser again and send the click once more.
-        // Only the Brain card: other cards use up their one click before the run is refused.
-        if (cardRun && canResendRefusedRun(validatedFlow) && isRunApprovalRefusal(response)) {
+        // account here), and did nothing: approve the browser again and send the click once more.
+        // Only a write and the Brain card: other cards use up their one click before the refusal.
+        const unknownBrowser = writeCall
+          ? response.type === 'error' && response.code === 'device-unknown'
+          : cardRun && canResendRefusedRun(validatedFlow) && isRunApprovalRefusal(response);
+        if (unknownBrowser) {
           const refused = await approveClawDevice(signedInPasskeyUser());
           if (refused) return signingFailed(new ClawDeviceSigningError(refused));
           try {
@@ -502,6 +514,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       isSubmitting: state.submitting,
       compact,
       updateFieldValue,
+      setComponentLoading,
       validateField,
       validateAllFields,
       executeAction,
@@ -521,6 +534,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
       validateField,
       validateAllFields,
       updateFieldValue,
+      setComponentLoading,
       onAppAction,
     ],
   );
@@ -673,8 +687,13 @@ function withProofCopy(
   body: unknown,
 ): PresentedFlowActionError {
   const fields =
-    body && typeof body === 'object' ? (body as { message?: unknown; error?: unknown }) : {};
-  const text = clawProofErrorText(fields.message) ?? clawProofErrorText(fields.error);
+    body && typeof body === 'object'
+      ? (body as { code?: unknown; message?: unknown; error?: unknown })
+      : {};
+  const text =
+    clawProofErrorText(fields.message) ??
+    clawProofErrorText(fields.error) ??
+    (fields.code === 'device-unknown' ? clawProofErrorText(fields.code) : null);
   return text ? { ...presented, text, retryable: false } : presented;
 }
 

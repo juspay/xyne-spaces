@@ -2,7 +2,6 @@ import { api } from '@xyne/spec';
 import type { RouteDefinition } from '@xyne/workflow-sdk';
 import { controller } from '@/framework/api';
 import { answerWorkflowWebhookInWorkflowWorkspace } from '@/bypassAcl/apiRouteServices';
-import { webhookLimiter } from '@/middleware/rateLimiters';
 import { packageRoute } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
 import { invalidRequest } from './settings.controller';
@@ -10,7 +9,7 @@ import { invalidRequest } from './settings.controller';
 
 // ─── Workflow webhooks (/workflows-v2/webhooks/:workflowId). No login ─────────────────────────────
 // A workflow's webhook trigger (was workflowsV2/router.ts's public mount, `workflowsPublicRouter`
-// behind webhookLimiter). No session: the trigger's own verify authenticates the sender, over the
+// behind the webhook limit). No session: the trigger's own verify authenticates the sender, over the
 // body exactly as sent (the POST keeps the raw bytes; the package refuses a parsed body). The
 // answer is the trigger's own, written as the mount wrote it (sendRouteResponse): any status, its
 // headers, and a JSON, text or empty body; a failure before the trigger replies is `{ error }`.
@@ -33,7 +32,7 @@ if (routes[KEYS.handshake].access !== 'provider' || routes[KEYS.receive].access 
 }
 
 /** What the mount allowed per caller (5000 per 5 minutes), and its own 429 answer. */
-const common = { rateLimit: webhookLimiter, invalidRequest };
+const common = { rateLimit: 'webhook' as const, invalidRequest };
 
 /** GET /workflows-v2/webhooks/:workflowId: a provider's handshake, answered by the trigger. */
 export const workflowsWebhookHandshake = controller(contracts.handshake, common, async ({ params, query, body, headers }) =>

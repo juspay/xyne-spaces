@@ -10,8 +10,8 @@
  * Org resolution: the org that hosts the `ask-ai` agent (there is exactly one
  * in prod). Override with SDLC_ORG_ID when that assumption breaks.
  *
- * Run inside the claw-auth pod (DATABASE_URL comes from the pod env):
- *   npx tsx scripts/provision-sdlc-agent.ts
+ * It is not in the service's image. Run it from a checkout, with the target's settings in .env:
+ *   npx tsx --env-file=.env scripts/provision-sdlc-agent.ts
  */
 import { PrismaClient } from "@prisma/client";
 import { SDLC_AGENT_SLUG } from "xyne-claw-shared";

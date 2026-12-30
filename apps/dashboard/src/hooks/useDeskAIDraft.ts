@@ -467,7 +467,6 @@ export function useDeskAIDraft({
             conversationId: effectiveSessionId ?? '',
             ...(!isComposeMode && conversationId && { threadConversationId: conversationId }),
             webSearchEnabled: true,
-            deepResearchEnabled: false,
             researchContext: null,
             attachments: [],
             ...(!isComposeMode && !options?.disableTools && ticketId && { ticketIds: [ticketId] }),

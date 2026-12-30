@@ -16,15 +16,10 @@
  * whole run aborting.
  */
 import { extractText } from "unpdf";
-import { matchesAttachmentType, PDF_ATTACHMENT } from "../attachment-types.js";
 
 const MAX_PAGES = 100;
 const MAX_CHARS_PER_PAGE = 10_000;
 const MAX_TOTAL_CHARS = 200_000;
-
-export function isPdfAttachment(fileName: string, mimeType?: string | null): boolean {
-  return matchesAttachmentType(fileName, mimeType, PDF_ATTACHMENT.mimeTypes, PDF_ATTACHMENT.extensions);
-}
 
 function clampText(s: string, cap: number): { out: string; truncated: boolean } {
   // Collapse runs of internal whitespace — PDF.js often emits text with
@@ -35,6 +30,15 @@ function clampText(s: string, cap: number): { out: string; truncated: boolean } 
   return { out: normalized.slice(0, cap), truncated: true };
 }
 
+/** Each page's text. unpdf gets its own copy of the bytes: it may change them. */
+const extractPages = (buf: Buffer) => extractText(new Uint8Array(buf), { mergePages: false });
+
+/** The whole text, a line after each page saying which it was. Throws when it isn't a readable PDF. */
+export async function pdfText(buf: Buffer): Promise<{ text: string; pages: number }> {
+  const { totalPages, text } = await extractPages(buf);
+  return { text: text.map((page, i) => `${page.trim()}\n\n-- ${i + 1} of ${totalPages} --`).join("\n\n"), pages: totalPages };
+}
+
 /**
  * Extract text from a PDF buffer and return markdown with per-page sections.
  * Always resolves — encrypted/corrupt PDFs produce an error stub instead of
@@ -42,11 +46,7 @@ function clampText(s: string, cap: number): { out: string; truncated: boolean } 
  */
 export async function pdfBufferToMarkdown(buf: Buffer, fileName: string): Promise<string> {
   try {
-    // unpdf accepts the raw bytes directly via a Uint8Array. We pass a fresh
-    // Uint8Array view so the underlying ArrayBuffer isn't shared with anything
-    // unpdf might mutate.
-    const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength).slice();
-    const { totalPages, text } = await extractText(bytes, { mergePages: false });
+    const { totalPages, text } = await extractPages(buf);
 
     const lines: string[] = [];
     lines.push(`# ${fileName}`);

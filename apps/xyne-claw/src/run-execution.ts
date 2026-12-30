@@ -19,9 +19,10 @@ import { createLogger } from "./logger.js";
 import { withUsageScope } from "./llm-usage.js";
 import { pinRunSessionToken } from "./run-credentials.js";
 import { holdRunScopeToken } from "./run-encryption-scope.js";
-import { isSafeId } from "./safe-id.js";
-import { gcsDownloadResultMarker } from "./storage.js";
+import { isSafeId, isSafeObjectKey, isSessionOf } from "./safe-id.js";
+import { finishedResult, type MarkerRun } from "./result-marker.js";
 import { runMemoryBankId } from "./memory-search.js";
+import { isAllowedCwd } from "./workspace.js";
 
 const clog = createLogger("run-execution");
 
@@ -129,7 +130,6 @@ export interface InternalRunPayload {
   /** Names of the background tasks stopped at the last handover (run-queue-worker.ts). */
   stoppedTasks?: string[];
   optimizations?: unknown;
-  memoryBankId?: string;
   /** Digital Twin mention flow: who @mentioned the user, and the channel name.
    *  Fed into the twin_deliver mandate's who/where line in the SYSTEM prompt so
    *  the model knows who's asking and where — the thread history only carries a
@@ -191,12 +191,12 @@ export interface RunExecutionState {
 }
 
 /** What to answer for a run that never started here; undefined when another pod answers for it. */
-async function answerForNotStarted(err: RunNotStartedError, active: ActiveRunControl, markerKey: string): Promise<Record<string, unknown> | undefined> {
+async function answerForNotStarted(err: RunNotStartedError, active: ActiveRunControl, markerKey: string, run: MarkerRun): Promise<Record<string, unknown> | undefined> {
   if (active.userCancelled) return { status: "cancelled" };
   // Refused: another pod has the run, or it ended. Given up or draining: it is started again elsewhere.
   if (err.refused || active.abandoned || active.drainCancelled) return undefined;
   // An earlier delivery of the same job may have finished it.
-  if (await gcsDownloadResultMarker(markerKey).catch(() => null)) return undefined;
+  if (await finishedResult(markerKey, run).catch(() => null)) return undefined;
   // A new message is waiting for this turn to end (applyGracefulInterrupt).
   if (active.gracefulInterruptRequested) return { status: "completed", result: buildInterruptSummary("") };
   return { status: "failed", error: "The run could not be started. Please try again." };
@@ -250,7 +250,6 @@ export async function executeRunFromPayload(
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId: payloadMemoryBankId,
     orgId,
     senderName,
     channelName,
@@ -268,10 +267,17 @@ export async function executeRunFromPayload(
     return "failed";
   }
   // The same ids /run checks (routes/run.ts): they end up in file paths (workspace, session
-  // and skill dirs), and a queued run doesn't pass through /run.
-  const unsafe = [sessionId, conversationId, agentSlug].some((id) => id !== undefined && id !== null && !(typeof id === "string" && isSafeId(id)));
-  if (unsafe) {
-    clog.error(`[run-execution] refusing run: sessionId, conversationId or agentSlug has an unsafe format`);
+  // and skill dirs), and a queued run doesn't pass through /run. A queued run's idempotency key may
+  // also be a surface's own message id ("slash:<team>:<channel>:<ts>"), so it has a wider form here.
+  const unsafe = ([[isSafeId, sessionId, conversationId, agentSlug], [isSafeObjectKey, idempotencyKey]] as const).some(
+    ([isSafe, ...ids]) => ids.some((id) => id !== undefined && id !== null && !(typeof id === "string" && isSafe(id))),
+  );
+  if (unsafe || (piSessionConversationId !== undefined && !isSessionOf(conversationId, piSessionConversationId))) {
+    clog.error(`[run-execution] refusing run: one of its ids has an unsafe format`);
+    return "failed";
+  }
+  if (requestCwd !== undefined && !(typeof requestCwd === "string" && isAllowedCwd(requestCwd))) {
+    clog.error(`[run-execution] refusing run: its cwd is not under an allowed root`);
     return "failed";
   }
   // Queued runs reach here without /run; hold the encryption scope for them too.
@@ -280,7 +286,7 @@ export async function executeRunFromPayload(
     return "failed";
   }
   // The agent's bank in the run's org, as /run derives it (memory-search.ts).
-  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
+  const memoryBankId = runMemoryBankId(agentSlug, orgId);
   const effectiveMode = resolveTaskCommandMode(payload.dataPlane?.task?.command, mode);
   const experiment = normalizeExperimentContext(rawExperiment);
   const activeRun = ensureActiveRun(sessionId, payload);
@@ -341,6 +347,7 @@ export async function executeRunFromPayload(
       fastMode,
       resumedFromHandoff,
       memoryBankId,
+      orgId,
       senderName,
       channelName,
       effectiveMode,
@@ -358,7 +365,7 @@ export async function executeRunFromPayload(
     if (err instanceof RunNotStartedError) {
       const draining = activeRun.handoffRequested === true && !err.refused;
       if (hooks?.onDrainRequested && (err.held || draining) && !activeRun.userCancelled && !activeRun.abandoned) return "held";
-      const answer = await answerForNotStarted(err, activeRun, idempotencyKey ?? sessionId);
+      const answer = await answerForNotStarted(err, activeRun, idempotencyKey ?? sessionId, { userId, conversationId, agentSlug });
       if (answer && callbackUrl) {
         await sendCallback(callbackUrl, trimmedSessionToken, {
           sessionId,

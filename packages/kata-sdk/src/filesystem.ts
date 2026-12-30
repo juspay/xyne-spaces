@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import type { Session } from "./session.js";
-import type { FileEntry } from "./types.js";
+import { AnswerTooLargeError, drain, fileAnswerBytes, MAX_FILE_BYTES, MAX_LIST_BYTES, shortened, SMALL_ANSWER_BYTES } from "./answers.js";
+import { NoRouteError, type Session } from "./session.js";
+import type { ExecResult, FileEntry } from "./types.js";
 
 interface ListEntryResponse {
   name?: unknown;
@@ -43,8 +44,31 @@ function encodePath(targetPath: string): string {
   return encodeURIComponent(targetPath);
 }
 
+/** Why a shell command failed: what its last line says after the file it names. */
+function failure({ stdout, stderr }: ExecResult, otherwise: string): Error {
+  const said = (stderr.trim() || stdout.trim()).split(/[\r\n]/).at(-1)!.split(": ").at(-1)!;
+  return new Error(shortened(said) || otherwise);
+}
+
 export class FilesystemModule {
+  /** The sandbox's server is from before paths came in the body. */
+  private pathsInUrl = false;
+
   constructor(private readonly session: Session) {}
+
+  /** What `route` says of `path`. An older server gets it as `olderUrl`. */
+  private async ask<T>(route: string, path: string, olderUrl: string, maxBytes: number, timeoutMs?: number): Promise<T> {
+    const signal = timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(timeoutMs) };
+    if (!this.pathsInUrl) {
+      try {
+        return await this.session.requestJson<T>(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }), ...signal }, maxBytes);
+      } catch (err) {
+        if (!(err instanceof NoRouteError)) throw err;
+        this.pathsInUrl = true;
+      }
+    }
+    return this.session.requestJson<T>(olderUrl, { method: "GET", ...signal }, maxBytes);
+  }
 
   async write(path: string, content: string | Buffer): Promise<void> {
     const targetPath = requirePath(path);
@@ -52,11 +76,11 @@ export class FilesystemModule {
     const isBuffer = Buffer.isBuffer(content);
     const encoded = isBuffer ? content.toString("base64") : Buffer.from(content, "utf8").toString("base64");
 
-    await this.session.request("/write", {
+    await drain(await this.session.request("/write", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: absolutePath, content: encoded, encoding: "base64" }),
-    });
+    }, SMALL_ANSWER_BYTES));
   }
 
   /**
@@ -127,16 +151,17 @@ export class FilesystemModule {
       const appended = await this.session.commands.run(
         `cat ${quote(partPath)} >> ${quote(absolutePath)} && rm -f -- ${quote(partPath)}`,
         60_000,
+        SMALL_ANSWER_BYTES,
       );
       if (appended.exitCode !== 0) {
-        throw new Error(appended.stderr.trim() || appended.stdout.trim() || "Sandbox chunk append failed.");
+        throw failure(appended, "Sandbox chunk append failed.");
       }
       bytesWritten += chunk.length;
     };
 
-    const initialized = await this.session.commands.run(`: > ${quote(absolutePath)}`, 15_000);
+    const initialized = await this.session.commands.run(`: > ${quote(absolutePath)}`, 15_000, SMALL_ANSWER_BYTES);
     if (initialized.exitCode !== 0) {
-      throw new Error(initialized.stderr.trim() || initialized.stdout.trim() || "Sandbox file initialization failed.");
+      throw failure(initialized, "Sandbox file initialization failed.");
     }
     try {
       for await (const value of iterable) {
@@ -160,27 +185,34 @@ export class FilesystemModule {
       await this.session.commands.run(
         `rm -f -- ${quote(partPath)} ${quote(absolutePath)}`,
         15_000,
+        SMALL_ANSWER_BYTES,
       ).catch(() => undefined);
       throw error;
     }
   }
 
-  async read(path: string): Promise<Buffer> {
+  /** A whole file, of at most `maxBytes` and MAX_FILE_BYTES: a larger one fails as an AnswerTooLargeError. */
+  async read(path: string, maxBytes = MAX_FILE_BYTES, timeoutMs?: number): Promise<Buffer> {
+    if (!(maxBytes >= 0)) throw new Error("maxBytes must be a number of bytes.");
+    const limit = Math.min(maxBytes, MAX_FILE_BYTES);
+    const tooLarge = () => new AnswerTooLargeError("The file", limit, "Cut out the part you need with a command first (head, tail, split).");
     const targetPath = requirePath(path);
     const absolutePath = targetPath.startsWith("/") ? targetPath : `/${targetPath}`;
-    const response = await this.session.requestJson<{ content: string; encoding: string }>(
-      `/read?path=${encodeURIComponent(absolutePath)}`,
-      { method: "GET" },
-    );
-    return Buffer.from(response.content, "base64");
+    const { content } = await this.ask<{ content?: unknown }>(
+      "/read", absolutePath, `/read?path=${encodeURIComponent(absolutePath)}`, fileAnswerBytes(limit), timeoutMs,
+    ).catch((err: unknown) => {
+      throw err instanceof AnswerTooLargeError ? tooLarge() : err;
+    });
+    if (typeof content !== "string") throw new Error("Sandbox returned an invalid file.");
+    const bytes = Buffer.from(content, "base64");
+    if (bytes.byteLength > limit) throw tooLarge();
+    return bytes;
   }
 
   async list(path: string): Promise<FileEntry[]> {
     const targetPath = normalizePath(path);
     const suffix = targetPath === "." ? "" : `/${encodePath(targetPath)}`;
-    const response = await this.session.requestJson<unknown>(`/list${suffix}`, {
-      method: "GET",
-    });
+    const response = await this.ask<unknown>("/list", targetPath, `/list${suffix}`, MAX_LIST_BYTES);
 
     if (!Array.isArray(response)) {
       throw new Error("Sandbox returned an invalid file listing response.");
@@ -192,9 +224,7 @@ export class FilesystemModule {
   async exists(path: string): Promise<boolean> {
     const targetPath = normalizePath(path);
     const suffix = targetPath === "." ? "" : `/${encodePath(targetPath)}`;
-    const response = await this.session.requestJson<ExistsResponse>(`/exists${suffix}`, {
-      method: "GET",
-    });
+    const response = await this.ask<ExistsResponse>("/exists", targetPath, `/exists${suffix}`, SMALL_ANSWER_BYTES);
 
     return response.exists === true;
   }

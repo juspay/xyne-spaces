@@ -5,10 +5,12 @@
  */
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import type { Server } from "node:http";
+import { request, type Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { logger } from "xyne-claw-shared";
 import type { SharedState } from "./shared-state.js";
 
 // Spaces rounds are stubbed per test; everything else in the module is real.
@@ -295,8 +297,8 @@ describe("xyne-claw-mcp service", () => {
     const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
     const d = MCP_SERVICE_PATHS.dispatch;
     const base = dispatchBody("u10:echo", "d", { text: "hello" });
-    // Issued credentials win over stored ones; defaults fill only empty fields.
-    const body = JSON.stringify({ ...base, connector: { serverType: "echo", credentials: { opened: { token: "stored" }, inline: { token: "issued" }, defaults: { token: "fallback" } } } });
+    // Issued credentials win over stored ones.
+    const body = JSON.stringify({ ...base, connector: { serverType: "echo", credentials: { opened: { token: "stored" }, inline: { token: "issued" } } } });
     const { status, json } = await rawPostJson(d, body, signedBy(dp, ENC_PRIVATE_PEM, d, body));
     expect(status).toBe(200);
     const result = json["result"] as { content: string };
@@ -345,13 +347,33 @@ describe("xyne-claw-mcp service", () => {
     expect(json).toMatchObject({ ok: false, code: "tool-error", error: "Unknown tool: nope" });
   });
 
-  it("leaves the credential's value out of an error, in the reply and in the log", async () => {
+  it("answers a caller it doesn't know without waiting for the body", async () => {
+    const answer = await new Promise<{ status: number | undefined; connection: string | undefined }>((resolve, reject) => {
+      const post = request(`${baseUrl}${MCP_SERVICE_PATHS.dispatch}`, { method: "POST", headers: { "content-type": "application/json", "content-length": 1_000 } }, (res) => {
+        resolve({ status: res.statusCode, connection: res.headers.connection });
+        post.destroy();
+      });
+      post.on("error", reject);
+      post.write("{");
+    });
+    expect(answer).toEqual({ status: 401, connection: "close" });
+  });
+
+  it("takes a JSON object only", async () => {
+    const p = MCP_SERVICE_PATHS.dispatch;
+    for (const body of ["{", "[]", "null", '"text"']) {
+      expect(await rawPostJson(p, body, signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, p, body)), body).toMatchObject({ status: 400, json: { code: "bad-request" } });
+    }
+  });
+
+  it("leaves the credential's value out of an error, and what a server wrote out of the log", async () => {
     const written: string[] = [];
+    const { level } = logger;
     // Where the logger's console transport writes.
     const { _stdout, _stderr } = console as unknown as Record<"_stdout" | "_stderr", NodeJS.WriteStream>;
     const spies = [_stdout, _stderr].map((s) => vi.spyOn(s, "write").mockImplementation((chunk) => (written.push(String(chunk)), true)));
     try {
-      const token = "typed-token-1";
+      const token = randomUUID();
       const d = MCP_SERVICE_PATHS.dispatch;
       const run = async (connector: Record<string, unknown>, rest: Record<string, unknown>) => {
         const body = JSON.stringify({ ...dispatchBody("u40:echo", "h", {}), connector: { ...connector, credentials: { opened: { token } } }, ...rest });
@@ -363,13 +385,51 @@ describe("xyne-claw-mcp service", () => {
       const listed = await run({ serverType: "acme", httpTemplate }, { session: { key: "u40:acme", serverType: "acme", fingerprint: "" }, action: "list", tool: "" });
       expect(listed).toMatchObject({ code: "tool-error", error: expect.stringMatching(/\[hidden\].*invalid header value/s) });
       // What its process writes.
-      await run({ serverType: "echo-noisy" }, { session: { key: "u40:noisy", serverType: "echo-noisy", fingerprint: "" } });
+      const noisy = () => run({ serverType: "echo-noisy" }, { session: { key: "u40:noisy", serverType: "echo-noisy", fingerprint: "" } });
+      await noisy();
+      expect(written.join("")).toContain("list acme failed (TypeError");
+      expect(written.join("")).toContain("dispatch echo-noisy/echo failed");
+      expect(written.join("")).not.toMatch(/stderr|invalid header value/);
+      logger.level = "debug";
+      await noisy();
       await vi.waitFor(() => expect(written.join("")).toContain("stderr"));
-      expect(written.join("")).toContain("list acme failed");
       expect(written.join("")).not.toContain(token);
     } finally {
+      logger.level = level;
       for (const s of spies) s.mockRestore();
     }
+  });
+
+  it("answers a dispatch whose credentials are nested deep or have many fields, and goes on", async () => {
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const run = async (opened: string) => {
+      const body = JSON.stringify({ ...dispatchBody("u42:echo", "h", {}), connector: { serverType: "echo", credentials: { opened: "OPENED" } } }).replace('"OPENED"', opened);
+      return rawPostJson(d, body, signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, d, body));
+    };
+    expect(await run(`{"a":${'{"a":'.repeat(3_000)}1${"}".repeat(3_000)}}`)).toEqual({ status: 400, json: { ok: false, code: "bad-request", error: "the credentials can't be read" } });
+    expect((await run(JSON.stringify({ token: "[".repeat(5_000) + "]".repeat(5_000) }))).status).toBe(200);
+    expect((await run(JSON.stringify(Object.fromEntries(Array.from({ length: 1_000 }, (_, i) => [`f${i}`, `value-${i}`]))))).status).toBe(200);
+  });
+
+  it("ends the call of a caller that closed the connection", async () => {
+    const callTool = vi.spyOn(Client.prototype, "callTool");
+    const d = MCP_SERVICE_PATHS.dispatch;
+    const body = JSON.stringify(dispatchBody("u43:echo", "h", {}));
+    callTool.mockImplementationOnce((_args, _schema, options) => new Promise((_resolve, reject) => options!.signal!.addEventListener("abort", () => reject(new Error("aborted")))));
+    const left = new AbortController();
+    const headers = { "content-type": "application/json", ...signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, d, body) };
+    const gone = expect(fetch(`${baseUrl}${d}`, { method: "POST", headers, body, signal: left.signal })).rejects.toThrow();
+    await vi.waitFor(() => expect(callTool).toHaveBeenCalled());
+    const { signal } = callTool.mock.calls[0]![2]!;
+    expect(signal!.aborted).toBe(false);
+    left.abort();
+    await gone;
+    await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    // One that was answered is not ended afterwards.
+    expect((await rawPost(d, body, signedBy({ iss: "xyne-claw-data-plane", kid: "dp-1" }, ENC_PRIVATE_PEM, d, body)))).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(callTool.mock.lastCall![2]!.signal!.aborted).toBe(false);
+    callTool.mockRestore();
   });
 
   it("refuses a dispatch with an unopened credential, a launch of its own, an unknown connector or bad flags", async () => {
@@ -495,6 +555,19 @@ describe("in-process tools: the knowledge base and webfetch", () => {
 });
 
 describe("AssertionVerifier", () => {
+  it("takes an assertion for its own body, once, while it holds", async () => {
+    const verifier = new AssertionVerifier(new Map([["xyne-claw-data-plane", parsePublicKeys(JSON.stringify({ "dp-1": ENC_PUBLIC_PEM }))]]));
+    const now = Math.floor(Date.now() / 1000);
+    const body = Buffer.from("{}");
+    const checked = verifier.check(assertion({ htu: "/p", bh: bodyHash(body) }), { method: "POST", path: "/p" }, now);
+    if (typeof checked === "string") throw new Error(checked);
+    expect(await verifier.take(checked, Buffer.from("[]"), now)).toBe("body-mismatch");
+    // A body that took too long to arrive.
+    expect(await verifier.take(checked, body, now + 100)).toBe("expired");
+    expect(await verifier.take(checked, body, now)).toBeNull();
+    expect(await verifier.take(checked, body, now)).toBe("replay");
+  });
+
   it("refuses to run without caller keys", () => {
     expect(new AssertionVerifier(callerKeysFromEnv({})).configured).toBe(false);
     expect(new AssertionVerifier(callerKeysFromEnv({ CLAW_DATA_PLANE_PUBLIC_KEYS: "not json" })).configured).toBe(false);

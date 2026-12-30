@@ -18,7 +18,7 @@ vi.mock("../config.js", () => ({
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
 
-const { encryptionTransferToken, mintEncryptionScopeToken, runEncryptionScopeToken, runScopeOwner } = await import("./encryption-scope-token.js");
+const { encryptionTransferToken, mintEncryptionScopeToken, runEncryptionScopeToken, runScopeOwner, signedRequestScopeToken } = await import("./encryption-scope-token.js");
 
 function decode(token: string) {
   const [h, p, s] = token.split(".");
@@ -79,6 +79,15 @@ describe("runScopeOwner", () => {
     const { payload } = decode(runEncryptionScopeToken({ sessionId: "run-1", ...owner })!);
     expect(payload).toMatchObject({ org: owner.orgId, sub: owner.userId, agt: owner.agentId, conv: owner.conversationId });
     expect(runScopeOwner({ id: "agent-id", orgId: "org-a" }, "claw-user")).not.toHaveProperty("conversationId");
+  });
+});
+
+describe("signedRequestScopeToken", () => {
+  it("names the person, agent and conversation, for sealing only and a minute", () => {
+    const { payload } = decode(signedRequestScopeToken({ id: "a1", orgId: "org-a" }, "u1", "c1"));
+    expect(payload).toMatchObject({ org: "org-a", sub: "u1", agt: "a1", conv: "c1", ops: ["encrypt"] });
+    expect(payload["exp"] as number - (payload["iat"] as number)).toBe(60);
+    expect(payload).not.toHaveProperty("creds");
   });
 });
 

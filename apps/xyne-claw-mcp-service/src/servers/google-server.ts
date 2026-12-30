@@ -13,6 +13,8 @@
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
+import { placesFromService } from "xyne-claw-shared/mcp/file-places";
+import { setUpReader, withReaderCall } from "xyne-claw-shared/reader";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { ListToolsRequestSchema, CallToolRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { getAllCustomTools } from "xyne-claw-shared";
@@ -33,6 +35,9 @@ const server = new Server(
   { capabilities: { tools: {} } },
 );
 
+// Drive, Gmail and OneDrive files are read in a process each; the service holds their places.
+setUpReader({ takeFilePlace: placesFromService(server) });
+
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: tools.map((t) => ({
     name: t.slug,
@@ -41,7 +46,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
   })),
 }));
 
-server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+server.setRequestHandler(CallToolRequestSchema, async (request, { signal }): Promise<CallToolResult> => {
   const { name, arguments: args } = request.params;
   const tool = tools.find((t) => t.slug === name);
   if (!tool) {
@@ -55,12 +60,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
     // generic callTool() forwards them and the dashboard renders source chips.
     // Plain tools (writes, contacts, tasks) keep the string-only `execute` path.
     if (tool.executeCited) {
-      const { text, citations } = await tool.executeCited(args ?? {}, ctx);
+      const { text, citations } = await withReaderCall({ signal }, () => tool.executeCited!(args ?? {}, ctx));
       return citations && citations.length > 0
         ? { content: [{ type: "text", text }], _meta: { citations } }
         : { content: [{ type: "text", text }] };
     }
-    const text = await tool.execute(args ?? {}, ctx);
+    const text = await withReaderCall({ signal }, () => tool.execute(args ?? {}, ctx));
     return { content: [{ type: "text", text }] };
   } catch (e) {
     return { content: [{ type: "text", text: errMsg(e) }], isError: true };

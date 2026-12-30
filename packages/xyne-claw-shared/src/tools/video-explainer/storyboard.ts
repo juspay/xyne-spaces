@@ -29,8 +29,8 @@ export type BulletsScene = { kind: "bullets"; items: string[]; narration: string
 /**
  * A Manim animation scene. `source` is a full Manim (Community, Cairo
  * renderer) Python script; `scene` is the Scene subclass to render. Both run
- * inside the sealed studio sandbox — no repo, no network, no credentials —
- * so untrusted model-authored Python never touches a privileged box. `scene`
+ * in the conversation's own writable sandbox, with what that sandbox can reach:
+ * the script is code the agent runs, like a sandbox-run command. `scene`
  * is interpolated into the manim command line, so it is restricted to a valid
  * Python identifier; `source` is only ever written to a file, never shelled.
  */

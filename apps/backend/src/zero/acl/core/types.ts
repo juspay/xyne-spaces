@@ -7,6 +7,8 @@ export type QueryContext = {
   role: string;
   orgRole: string;
   memberId: string;
+  /** The auth session the caller is signed in with, when there is one. */
+  sid?: string | undefined;
 };
 
 export type TableName = keyof typeof schema.tables;

@@ -150,7 +150,7 @@ describe("memory candidate check", () => {
     { id: "1", subsystem: "people", text: "The user works closely with Priya on payments reconciliation" },
     { id: "2", subsystem: "style", text: "The user writes short replies with no greeting" },
   ];
-  const cand = (text: string, signalScore = 0.8) => ({ text, subsystem: "people" as const, signalScore, groundedOnIds: ["r1"] });
+  const cand = (text: string, signalScore = 0.8) => ({ text, subsystem: "people" as const, signalScore, groundedOnIds: ["r1"], ownWords: true });
 
   it("finds the most similar stored memories", () => {
     expect(similarity("a b c", "x y z")).toBe(0);
@@ -181,7 +181,7 @@ describe("memory candidate check", () => {
     );
     // meh: classifier 0.2 + curator 0.8 = 1.0 ranks below unchecked down: 0.75 + 0.75.
     expect(candidates.map((c) => c.text)).toEqual(["good", "down", "meh"]);
-    expect(candidates[0]).toMatchObject({ jevVerdict: "new", jevScore: 0.9 });
+    expect(candidates[0]).toMatchObject({ ownWords: true, jevVerdict: "new", jevScore: 0.9 });
     expect(summary).toMatchObject({ checked: 4, unavailable: 1 });
     expect(summary?.dropped.map((d) => d.text)).toEqual(["dup"]);
   });

@@ -104,6 +104,11 @@ export class WebSocketWorkspaceGate {
     socket.emit(event, { message });
   }
 
+  /** Tells a client its events are refused for `retryAfterMs`; no tenant data, any socket may get it. */
+  sendRateLimited(socket: GatedSocket, retryAfterMs: number): void {
+    socket.emit('rate_limited', { retryAfterMs });
+  }
+
   sendToEveryone(event: DeploymentWideEvent, data: unknown): void {
     this.getIo()?.emit(event, data);
   }

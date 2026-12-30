@@ -33,7 +33,7 @@ import { prepareEncryptedMutations, runEncryptedMutation, type MutationEncryptio
 import { runWithMutatorName } from './zeroMetrics';
 import type { DerivedFacts } from '@xyne/spec';
 import { config } from '@/config/env';
-import { checkRateLimit } from '@/services/zeroRateLimiter';
+import { capQueryLists, checkRateLimit } from '@/services/zeroRateLimiter';
 import { superpositionClient } from '@/services/superpositionClient';
 
 const mustGetBackendQuery = (name: string): AnyCustomQuery =>
@@ -166,6 +166,7 @@ export async function extractAuthDataFromJWT(encodedJWT?: string): Promise<AuthD
       memberId: decoded.memberId,
       role: user.role,
       orgRole: orgMember.role,
+      sid: decoded.sid,
     } as AuthData;
     
   } catch (error) {
@@ -293,6 +294,7 @@ export async function handleMutate(request: Request, enc?: MutationEncryptionCon
       role: authData.role,
       orgRole: authData.orgRole,
       memberId: authData.memberId,
+      sid: authData.sid,
     };
     const result = await handleMutateRequest({
       dbProvider,
@@ -539,7 +541,7 @@ export async function handleQueries(request: Request): Promise<any> {
           }
           const query = mustGetBackendQuery(queryName);
           const context: Context = { userID: authData.sub, workspaceId: authData.workspaceId, role: authData.role, orgRole: authData.orgRole, memberId: authData.memberId };
-          return scopeQueryToTenant(query.fn({ args, ctx: context }), context, queryName);
+          return scopeQueryToTenant(query.fn({ args: capQueryLists(args, queryName), ctx: context }), context, queryName);
         })(),
       schema,
       request,
@@ -633,7 +635,7 @@ function buildQueryInternals(
   try {
     // Scope the read to the caller's tenant before it is compiled to SQL, the same
     // as the primary query path.
-    const query = scopeQueryToTenant(queryDef.fn({ args: args ?? {}, ctx }), ctx, name);
+    const query = scopeQueryToTenant(queryDef.fn({ args: capQueryLists(args ?? {}, name), ctx }), ctx, name);
     // @ts-ignore - asQueryInternals works with any Query type at runtime
     return asQueryInternals(query);
   } catch (error) {
@@ -709,6 +711,11 @@ export async function handleQueriesFallback(request: Request): Promise<any> {
       queryRequests.map(async (req) => {
         try {
           logger.debug(`Executing fallback query: ${req.name}`);
+          if (await isQueryDisabled(req.name)) {
+            getZeroQueryOperations().add(1, { query: req.name, stage: 'disabled' });
+            logger.warn('zero_query_disabled', { query: req.name });
+            throw new Error(`Query '${req.name}' is disabled`);
+          }
           return { name: req.name, data: await runCatalogQuery(req.name, req.args, context, provider) };
         } catch (error) {
           logger.error(`Fallback query ${req.name} failed:`, error);
@@ -750,12 +757,13 @@ export async function runCatalogMutation(
   authData: AuthData,
   enc?: MutationEncryptionContext,
 ): Promise<void> {
-  const ctx: Context = {
+  const ctx: Context & { sid?: string | undefined } = {
     userID: authData.sub,
     workspaceId: authData.workspaceId,
     role: authData.role,
     orgRole: authData.orgRole,
     memberId: authData.memberId,
+    sid: authData.sid,
   };
 
   const asyncTasks: (() => Promise<void>)[] = [];

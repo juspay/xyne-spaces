@@ -6,12 +6,13 @@ export * from './twinReplyDraft';
 
 const db = (): ReturnType<typeof DatabaseClient.getInstance> => DatabaseClient.getInstance();
 
-function parseTwinMetadata(metadata: string | null | undefined): TwinReplyDraft | null {
-  if (!metadata) return null;
+function parseTwinMetadata(row: { id: string; metadata: string | null } | null): TwinReplyDraft | null {
+  if (!row?.metadata) return null;
   try {
-    return JSON.parse(metadata) as TwinReplyDraft;
-  } catch (error) {
-    logger.warn('[TwinReplyDraft] metadata parse failed, ignoring row', { error });
+    return JSON.parse(row.metadata) as TwinReplyDraft;
+  } catch {
+    // Not the error: its message quotes the draft.
+    logger.warn('[TwinReplyDraft] metadata parse failed, ignoring row', { draftId: row.id });
     return null;
   }
 }
@@ -29,7 +30,7 @@ export async function createTwinReplyDraft(draft: TwinReplyDraft): Promise<void>
         select: { id: true, metadata: true },
       });
       const staleIds = existing
-        .filter(row => parseTwinMetadata(row.metadata)?.sourceMessageId === draft.sourceMessageId)
+        .filter(row => parseTwinMetadata(row)?.sourceMessageId === draft.sourceMessageId)
         .map(row => row.id);
       if (staleIds.length > 0) {
         await prisma.draftMessage.deleteMany({ where: { id: { in: staleIds } } });
@@ -61,9 +62,9 @@ export async function getTwinReplyDraftById(
   try {
     const row = await db().draftMessage.findFirst({
       where: { id, userId: ownerUserId, origin: 'twin' },
-      select: { metadata: true },
+      select: { id: true, metadata: true },
     });
-    return parseTwinMetadata(row?.metadata);
+    return parseTwinMetadata(row);
   } catch (error) {
     logger.warn('[TwinReplyDraft] read failed, treating as no draft', { error });
     return null;

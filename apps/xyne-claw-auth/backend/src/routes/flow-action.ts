@@ -18,6 +18,8 @@
  * `context` (the tool result, the answers, the plan's steps) and a label for its own records.
  */
 
+import { contextOwner } from "../lib/session-context.js";
+import { WRITE_ACTION_EXPIRED, WRITE_ACTION_TTL_SEC, writeActionExpired, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
 import { randomUUID } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -147,24 +149,25 @@ async function consumeGoalAction(actionNonce: string): Promise<boolean> {
   return result === "OK";
 }
 
+const legacyWriteCardKey = (messageId: string, actionId: string): string => `flow-action:legacy-write:${messageId}:${actionId}`;
+
 async function consumeLegacyWriteCard(messageId: string, actionId: string): Promise<boolean> {
   if (!messageId || !actionId) return false;
-  const key = `flow-action:legacy-write:${messageId}:${actionId}`;
-  const result = await redisService.getConnection().set(key, "1", "EX", LEGACY_WRITE_CARD_TTL_SEC, "NX");
+  const result = await redisService.getConnection().set(legacyWriteCardKey(messageId, actionId), "1", "EX", LEGACY_WRITE_CARD_TTL_SEC, "NX");
   return result === "OK";
 }
 
 /** One approval of a write card at a time, and none after it ran: a second click must not send it
  *  again. Released when the write failed, so Retry works. */
-const WRITE_CARD_CLAIM_TTL_SEC = 30 * 24 * 60 * 60;
-const writeCardKey = (card: string): string => `flow-action:write:${card}`;
+const WRITE_CARD_CLAIM_TTL_SEC = WRITE_ACTION_TTL_SEC;
+const writeCardKey = writeClaimKey;
 
 async function claimWriteCard(card: string): Promise<boolean> {
   return (await redisService.getConnection().set(writeCardKey(card), "1", "EX", WRITE_CARD_CLAIM_TTL_SEC, "NX")) === "OK";
 }
 
-async function releaseWriteCard(card: string): Promise<void> {
-  await redisService.getConnection().del(writeCardKey(card)).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
+async function releaseWriteCard(...keys: string[]): Promise<void> {
+  await redisService.getConnection().del(...keys).catch((err: unknown) => log.warn(`[flow-action] write card not released: ${errMsg(err)}`));
 }
 
 /** A proposed plan card is single-use. This closes the replay window between
@@ -902,7 +905,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const tool = data["tool"] as string;
       const paramsStr = data["params"] as string;
       const writeUserId = data["userId"] as string;
-      const signature = data["signature"] as string;
+      // The HMAC, then the terms a queued write is signed with, if any (mcp.ts checks both).
+      const signature = /^[0-9a-f]{64}(?:\.[\w-]+)?$/i.exec(String(data["signature"]))?.[0] ?? "";
       const agentSlug = data["agentSlug"] as string | undefined;
       const spacesAppId = data["spacesAppId"] as string | undefined;
       // Present when a subagent's own credential decided the call. Covered by
@@ -1025,13 +1029,17 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
         return;
       }
+      if (actionId !== "decline-write" && writeActionExpired(signature)) {
+        res.status(409).json({ type: "error", message: WRITE_ACTION_EXPIRED } satisfies AppActionResponse);
+        return;
+      }
       if (legacyWriteCard && !(await consumeLegacyWriteCard(messageId, actionId))) {
         res.status(409).json({ type: "error", message: "This approval card was already used" } satisfies AppActionResponse);
         return;
       }
 
       // A card posted before cards had an id: the same action can be on two of them.
-      const writeCard = cardId ?? `${messageId}:${signature}`;
+      const writeCard = writeActionTerms(signature)?.id ?? cardId ?? `${messageId}:${signature}`;
       if (!(await claimWriteCard(writeCard))) {
         res.status(409).json({ type: "error", message: "This action was already approved or declined." } satisfies AppActionResponse);
         return;
@@ -1039,7 +1047,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // Every branch below answers an unfinished write with an error: the card can be used again.
       const answer = res.json.bind(res);
       res.json = (body: unknown) => {
-        if (!ran && (res.statusCode >= 400 || (body as AppActionResponse | undefined)?.type === "error")) void releaseWriteCard(writeCard);
+        if (!ran && (res.statusCode >= 400 || (body as AppActionResponse | undefined)?.type === "error")) {
+          void releaseWriteCard(writeCardKey(writeCard), ...(legacyWriteCard ? [legacyWriteCardKey(messageId, actionId)] : []));
+        }
         return answer(body);
       };
 
@@ -1136,10 +1146,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           {
             conversationId,
             ...(continueChannelId ? { channelId: continueChannelId } : {}),
-            agentSlug: agent.slug,
-            userId: writeUserId,
-            owner: { orgId: agent.orgId, agentId: agent.id, clawUserId: writeClawUserId },
-            forkSignature: deviceSignature,
+            agent: { id: agent.id, orgId: agent.orgId, slug: agent.slug },
+            userId: writeClawUserId,
+            deviceSignature,
           },
           { post: (body) => spacesBot("chat/postMessage", { body }, forkBot) },
         );
@@ -1154,7 +1163,15 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         const draftOnly = applyToDraft === true && (tool === "create-agent" || tool === "update-agent");
         const outcome = draftOnly
           ? { ok: true as const, message: "Agent setup updated" }
-          : await applyAgentToolAction(tool, params, writeClawUserId);
+          : await applyAgentToolAction(tool, params, writeClawUserId, deviceSignature
+              // What the browser's signature names (dashboard signedWriteAction).
+              ? { deviceSignature, conversation: conversationId, agent: agentSlug, subagent: subagentId }
+              : undefined);
+        if (!outcome.ok && outcome.reason) {
+          // As for a connector's write below: the browser signs again, so the card stays as it is.
+          res.status(403).json({ type: "error", code: outcome.reason, message: outcome.error } satisfies AppActionResponse);
+          return;
+        }
         if (!outcome.ok) {
           resp = { type: "close_screen", finalMessage: `${outcome.error}` };
           if (xyneAiCard) {
@@ -1299,7 +1316,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // MCP-based tools (Google and Microsoft included: their servers serve the tools)
       const { hasConnectorDefinition } = await import("../mcp/connector-definitions.js");
       const { isPrivateUserCredential } = await import("../lib/credentials-loader.js");
-      const { agentOrgIdForSpacesApp, DeviceSignatureRequiredError, NoConnectionError, runApprovedMcpWrite } = await import("../lib/mcp-connection-relay.js");
+      const { agentOrgIdForSpacesApp, ConnectionChangedError, DeviceSignatureRequiredError, NoConnectionError, runApprovedMcpWrite } = await import("../lib/mcp-connection-relay.js");
       const { DataPlaneError } = await import("../lib/data-plane.js");
       if (!(await hasConnectorDefinition(serverType, writeUser.orgId))) {
         log.error(`[flow-action] No adapter for ${serverType}`);
@@ -1333,6 +1350,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           agentSlug: runAgentSlug,
           agentOrgId: await agentOrgIdForSpacesApp(spacesAppId),
           subagentId,
+          connection: writeActionTerms(signature)?.connection,
           proof: !approvedByOwner && !agentCard
             ? { delegation: { feature: "automation-approve" } }
             : deviceSignature
@@ -1348,7 +1366,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       } catch (err) {
         if (err instanceof NoConnectionError) {
           log.warn(`[flow-action] No connection for user ${writeClawUserId} / ${serverType}`);
-          res.json(flowActionError("CONNECTION_REQUIRED", `You haven't connected ${serverType} yet, or the connection expired. Connect it and try again.`) satisfies AppActionResponse);
+          res.json(flowActionError("CONNECTION_REQUIRED", err instanceof ConnectionChangedError ? err.message : `You haven't connected ${serverType} yet, or the connection expired. Connect it and try again.`) satisfies AppActionResponse);
           return;
         }
         // No usable proof: the browser signs again (or approves this device), or the owner
@@ -1362,7 +1380,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           log.warn(`[flow-action] write ${tool} refused for lack of proof: ${proofReason} approver=${callerUserId}`);
           const message = proofReason === "delegation-missing"
             ? "The automation's owner hasn't allowed others to approve this connector's actions. Ask them to approve it, or to allow approvals by others."
-            : "Approve this action from a browser that can sign it.";
+            : proofReason === "delegation-not-allowed"
+              ? "Only the automation's owner can approve this action. Ask them to approve it."
+              : "Approve this action from a browser that can sign it.";
           res.status(403).json({ type: "error", code: proofReason, message } satisfies AppActionResponse);
           return;
         }
@@ -2145,27 +2165,32 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         traceId: eventId,
         rootAgentSlug: brainAgent.slug,
       };
-      // This is now the conversation's build run: when it ends, however it ends, Spaces is told
-      // (webhook.ts / run recovery → brainBuildRunEnded), so a batch it leaves unfinished stops at
-      // once, and a batch that finished while more waits starts the next one (lib/brain-card.ts).
-      await clearBrainStopRequest(brainConversationId);
-      await markBrainBuildStarting(runSessionId);
-      await rememberBrainBuildRun(brainConversationId, {
-        sessionId: runSessionId,
-        spacesUserId: click.binding.ownerUserId,
-        workspaceId: click.binding.workspaceId,
-        clawUserId: callerUserId,
-        batch: 1,
-        startedAt: Date.now(),
-        dispatchPayload,
-        sessionContext,
-      });
-      // The card shows the build under way (with Stop) at once, not only once the batch is claimed.
-      void redrawBrainCard(click.binding.workspaceId, click.binding.ownerUserId);
-      // Stored before the run starts: its first tool call is checked against it (a Brain agent run).
       const { setSession } = await import("./webhook.js");
-      await setSession(runSessionId, sessionContext);
-      const run = await runFor(dispatchPayload, { userId: callerUserId, ...(cardRun ? { browser: cardRun } : {}) });
+      const start = async () => {
+        // This is now the conversation's build run: when it ends, however it ends, Spaces is told
+        // (webhook.ts / run recovery → brainBuildRunEnded), so a batch it leaves unfinished stops at
+        // once, and a batch that finished while more waits starts the next one (lib/brain-card.ts).
+        await clearBrainStopRequest(brainConversationId);
+        await markBrainBuildStarting(runSessionId);
+        await rememberBrainBuildRun(brainConversationId, {
+          sessionId: runSessionId,
+          spacesUserId: click.binding.ownerUserId,
+          workspaceId: click.binding.workspaceId,
+          clawUserId: callerUserId,
+          batch: 1,
+          startedAt: Date.now(),
+          dispatchPayload,
+          sessionContext,
+        });
+        // The card shows the build under way (with Stop) at once, not only once the batch is claimed.
+        void redrawBrainCard(click.binding.workspaceId, click.binding.ownerUserId);
+        // Stored before the run starts: its first tool call is checked against it (a Brain agent run).
+        // Its text has a marker only once the run has started, so it is stored with that below.
+        await setSession(runSessionId, { ...sessionContext, task: "" });
+        return runFor(dispatchPayload, { userId: callerUserId, ...(cardRun ? { browser: cardRun } : {}) });
+      };
+      // Whatever stops the start, the slot and the build record are given back below.
+      const run = await start().catch((err: unknown) => ({ ok: false as const, error: errMsg(err), status: 0, sessionId: runSessionId }));
       if (!run.ok) {
         const { drainNextQueued } = await import("./webhook.js");
         await drainNextQueued(brainConversationId, brainAgent.slug, slotToken).catch(() => {});
@@ -2175,7 +2200,10 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
-      if (run.sessionId !== runSessionId) await setSession(run.sessionId, sessionContext);
+      // The run goes on without this: what was stored before it started is enough to deliver its end.
+      await setSession(run.sessionId, sessionContext).catch((err) =>
+        log.warn("[flow-action] brain-build: session not stored with its text", { error: errMsg(err) }),
+      );
       // The click's approved run, which every next batch continues (pinned: a chat approved later in this DM can't replace it).
       await keepBrainBuildApproval(brainConversationId, runSessionId, callerUserId).catch((err) =>
         log.warn("[flow-action] brain-build: approved run not kept", { error: errMsg(err) }),
@@ -3045,7 +3073,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
             // that SAME card in place (robust even if priorCtx was dropped/missing,
             // which would otherwise post a duplicate card).
             const planMessageIdField = messageId ? { planMessageId: messageId } : {};
-            if (priorCtx) {
+            // Someone else may have run the agent here since the plan was made, or written to it for them.
+            if (priorCtx && priorCtx.senderId === planUserId && contextOwner(priorCtx) === planUserId) {
               await setSession(run.sessionId, {
                 ...priorCtx,
                 task,
@@ -3057,7 +3086,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
               await setSession(run.sessionId, {
                 mentionedUserId: botUserId,
                 senderId: planUserId,
-                senderName: "",
+                targetUserId: planUserId,
+                senderName: approverName,
+                ...(rawCallerUserId ? { senderSpacesUserId: rawCallerUserId } : {}),
                 channelId: planChannelId ?? "",
                 channelName: planChannelId ?? "",
                 conversationId: planConversationId,

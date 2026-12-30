@@ -8,7 +8,7 @@
  * POST   /scheduled-jobs/:id/result — callback from xyne-claw after scheduled run
  */
 
-import { answerWithFiles, type RunAttachment } from "../lib/delivered-files.js";
+import { type RunAttachment } from "../lib/delivered-files.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
@@ -39,9 +39,8 @@ import {
   cancelCronJob,
   type ScheduledJobData,
 } from "../queue/scheduled-jobs-queue.js";
-import { handleRunCompletion } from "../queue/run-recovery-worker.js";
-import { isDashboardCommand, refreshScheduledDashboardShare } from "../services/dashboardShareRefreshService.js";
-import { designShareUrl } from "./design-shares.js";
+import { cancelRunRecovery, handleRunCompletion, isReplacedRun } from "../queue/run-recovery-worker.js";
+import { anyRunStopped } from "../lib/brain-run-stops.js";
 import { deliverToJobThread } from "../lib/scheduled-job-card.js";
 import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared";
 // cron-parser v4 is CJS (`module.exports = CronParser`). Node's native ESM
@@ -51,12 +50,10 @@ import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared
 // module object and pull the static method off it.
 import cronParser from "cron-parser";
 
-import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, conflict, forbidden, notFound, HttpError } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
-import { notifyUser } from "../surfaces/messaging/agent-tools.js";
-import { WHATSAPP_REPLY_MODE } from "../surfaces/messaging/const.js";
-import { channelOfConversationId } from "../surfaces/messaging/ids.js";
+import { isRetiredReplyMode } from "../lib/retired-delivery.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { revealAnswerKeepFiles } from "../lib/reveal-answer.js";
 import { sealCard } from "../lib/card-signing.js";
@@ -147,6 +144,9 @@ function validateCronExpression(
 
   return { ok: true, cron: trimmed };
 }
+
+/** Schedules one person may have at a time: active, paused or waiting for approval. */
+const MAX_JOBS_PER_PERSON = 100;
 
 // ── Texts ───────────────────────────────────────────────────────────
 
@@ -260,13 +260,6 @@ async function postScheduledFailureNotice(row: {
   status: string;
   label: string | null;
 }, error: string | null | undefined): Promise<void> {
-  if (row.replyMode === WHATSAPP_REPLY_MODE) {
-    const next = nextFireText(row);
-    const text = [`Your scheduled task didn't go through: ${friendlyRunError(error)}`, ...(next ? [`I'll try again ${next}.`] : [])].join(" ");
-    const sent = await notifyUser({ userId: row.userId, orgId: row.orgId, text });
-    if (!sent.ok) log.warn(`[scheduled-jobs/result] Job ${row.id}: WhatsApp failure notice not sent: ${sent.error}`);
-    return;
-  }
   const agent = await prisma.agent.findFirst({
     where: { slug: row.agentSlug, orgId: row.orgId },
   });
@@ -545,19 +538,21 @@ router.post("/", guard({
     normalizedCron = v.cron;
   }
 
+  // An agent's own run has no person to count for.
+  if (!isAgentRunUser(ownerUserId)) {
+    const held = await prisma.scheduledJob.count({ where: { userId: ownerUserId, status: { in: ["active", "paused", "pending_approval"] } } });
+    if (held >= MAX_JOBS_PER_PERSON) {
+      throw conflict(`You already have ${held} schedules. Cancel one you no longer need, then try again.`);
+    }
+  }
+
   const nextRunAt = type === "once" ? new Date(Date.now() + delayMs!) : null;
 
   // A channel-targeted result (`replyMode === "channel"`) is a broadcast into a
   // shared channel. It must never be armed silently — gate it behind an explicit
   // approval card. When there is no channel to post into, there is nothing to
   // broadcast, so the normal (thread/DM) path applies.
-  //
-  // A job set up from a WhatsApp chat reports back to that person on WhatsApp:
-  // the run's channelId is a phone chat, not a Spaces channel, so the Spaces
-  // delivery below could never reach it — and a broadcast makes no sense there.
-  const fromChat = channelOfConversationId(conversationId) !== null;
-  const effectiveReplyMode = fromChat ? WHATSAPP_REPLY_MODE : (replyMode ?? "thread");
-  const isChannelBroadcast = !fromChat && (replyMode === "channel") && !!channelId;
+  const isChannelBroadcast = (replyMode === "channel") && !!channelId;
   // A job an agent sets up waits for a person too.
   const needsApproval = isChannelBroadcast || p.kind === "run";
 
@@ -591,7 +586,7 @@ router.post("/", guard({
       nextRunAt,
       label: texts.label ?? null,
       workspaceId: workspaceId ?? null,
-      replyMode: effectiveReplyMode,
+      replyMode: replyMode ?? "thread",
       // Armed only after the card posted below is approved; until then it sits inert
       // (the worker skips non-active rows).
       ...(needsApproval ? { status: "pending_approval" } : {}),
@@ -610,7 +605,7 @@ router.post("/", guard({
   // Not enqueued: approving the card arms it (routes/flow-action.ts).
   if (needsApproval) {
     const ist = (at: Date): string => `${at.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`;
-    const thread = !fromChat && channelId && conversationId ? { channelId, conversationId } : null;
+    const thread = channelId && conversationId ? { channelId, conversationId } : null;
     try {
       await postScheduledJobApprovalCard({
         // The words as sent: the row holds their markers.
@@ -618,7 +613,7 @@ router.post("/", guard({
         thread,
         postsTo: isChannelBroadcast
           ? `a new message in <channelid:${channelId}>, visible to everyone in that channel`
-          : fromChat ? "a WhatsApp message to you" : thread ? "a reply in this thread" : "a direct message to you",
+          : thread ? "a reply in this thread" : "a direct message to you",
         scheduleSummary: nextRunAt
           ? `Once, ${ist(nextRunAt)}, or right away if approved after that`
           : `Recurring, \`${normalizedCron}\` (IST)${row.maxRuns ? `, ${row.maxRuns} times at most` : ""}`,
@@ -1006,11 +1001,15 @@ router.post(
 );
 
 // ── POST /:id/resume — resume a paused job (re-bind to BullMQ) ────────────
+// By the owner in person: a running agent can pause a job, not start it again.
 
 router.post(
   "/:id/resume",
   guard({ who: ["user", "run"], params: { id: job.own } }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    if (principalOf(req)?.kind === "run") {
+      throw new HttpError(403, "Only the job's owner can resume it, in the agent's schedules in Spaces");
+    }
     const row = await prisma.scheduledJob.findUnique({
       where: { id: req.params.id },
     });
@@ -1277,8 +1276,12 @@ export async function handleScheduledJobResult(run: Pick<SessionTokenPayload, "s
 }
 
 async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultPayload, payload: ScheduledJobResultPayload): Promise<void> {
-  let resultChatMessageId: string | null = null;
-  let resultCommand: string | undefined;
+  // A slow run that recovery replaced: the other one's result and cards are the job's. Before its rows
+  // are written: recovery delivers this run's saved result if the other one brings none.
+  if (payload.sessionId && (await isReplacedRun(payload.sessionId).catch(() => false))) {
+    log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
+    return;
+  }
   const errorClass = payload.error ? runErrorClass(payload.error) : null;
 
   // Finalize AgentRun + save assistant ChatMessage (fire-and-forget)
@@ -1296,9 +1299,8 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
 
     if (payload.result?.trim() || payload.attachments?.length) {
       const run = await agentRunRepository.findBySessionId(payload.sessionId).catch(() => null);
-      resultCommand = (run?.metadata as { command?: string } | null | undefined)?.command;
       if (run?.conversationId && run.agentSlug && run.userId) {
-        const message = await chatMessageRepository.create({
+        await chatMessageRepository.create({
           conversationId: run.conversationId,
           agentSlug: run.agentSlug,
           userId: run.userId,
@@ -1308,9 +1310,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
           orgId: run.orgId ?? null,
         }).catch((err) => {
           log.warn(`[scheduled-jobs/result] Job ${id}: failed to persist assistant message:`, err instanceof Error ? err.message : err);
-          return null;
         });
-        resultChatMessageId = message?.id ?? null;
       }
     }
   }
@@ -1360,32 +1360,6 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     return;
   }
 
-  let dashboardShareAnnouncement: string | null = null;
-  if (payload.status === "completed" && isDashboardCommand(resultCommand) && resultChatMessageId) {
-    try {
-      const refreshed = await refreshScheduledDashboardShare({
-        command: resultCommand,
-        chatMessageId: resultChatMessageId,
-        ownerUserId: row.userId,
-        orgId: row.orgId,
-        conversationId: row.conversationId,
-        attachments: payload.attachments,
-      });
-      if (refreshed.share) {
-        const share = refreshed.share;
-        if (share.linkChanged) {
-          const link = designShareUrl(share.sharePath);
-          dashboardShareAnnouncement = `**Live dashboard:** ${link}\nThe same link updates after each successful refresh.`;
-        }
-        log.info(`[scheduled-jobs/result] Job ${id}: refreshed dashboard share=${share.id} conversation=${row.conversationId}`);
-      } else {
-        log.warn(`[scheduled-jobs/result] Job ${id}: /dashboard share not refreshed reason=${refreshed.reason}`);
-      }
-    } catch (err) {
-      log.warn(`[scheduled-jobs/result] Job ${id}: dashboard share refresh failed:`, err instanceof Error ? err.message : err);
-    }
-  }
-
   if (payload.sessionId && payload.status === "completed") {
     const completion = await handleRunCompletion(payload.sessionId, "completed").catch((err) => {
       log.warn(`[scheduled-jobs/result] handleRunCompletion completed failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
@@ -1397,11 +1371,18 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
       log.info(`[scheduled-jobs/result] Job ${id}: ignoring the result of replaced run ${payload.sessionId}`);
       return;
     }
+  } else if (payload.sessionId && payload.status === "cancelled" && (await anyRunStopped([payload.sessionId]))) {
+    // Stopped by someone: it isn't started again, and there is no failure to tell of.
+    await cancelRunRecovery(payload.sessionId).catch((err) => log.warn(`[scheduled-jobs/result] recovery of ${payload.sessionId} not cancelled:`, err instanceof Error ? err.message : err));
+    log.info(`[scheduled-jobs/result] Job ${id}: run ${payload.sessionId} was stopped`);
+    return;
   } else if (payload.sessionId) {
     const recoveryFailure = await handleRunCompletion(payload.sessionId, "failed", payload.error ?? payload.status ?? "failed").catch((err) => {
       log.warn(`[scheduled-jobs/result] handleRunCompletion failed for ${payload.sessionId}:`, err instanceof Error ? err.message : err);
       return null;
     });
+    // A run that recovery replaced: the other one's result is the job's.
+    if (recoveryFailure?.stale && !recoveryFailure.exhausted) return;
     if (recoveryFailure?.retried) {
       log.info(`[scheduled-jobs/result] Job ${id}: failure queued recovery retry (${recoveryFailure.retriesUsed}/${recoveryFailure.maxRetries})`);
       return;
@@ -1421,6 +1402,11 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
   const finalizedStatus = payload.status === "completed" ? "completed" : "failed";
   log.info(`[metric] name=scheduled_run_outcome status=${finalizedStatus} agent=${row.agentSlug} job=${id}`);
 
+  if (isRetiredReplyMode(row.replyMode)) {
+    log.warn(`[scheduled-jobs/result] Job ${id}: result not sent, the chat it answers in is no longer supported`);
+    return;
+  }
+
   if (payload.status !== "completed") {
     // Genuine failure (recovery exhausted or not retryable) — tell the thread.
     await postScheduledFailureNotice(row, payload.error ?? payload.status).catch((err) => {
@@ -1434,23 +1420,6 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     log.info(`[scheduled-jobs/result] Job ${id}: completed with empty result — nothing to post`);
     return;
   }
-
-  if (row.replyMode === WHATSAPP_REPLY_MODE && (payload.result?.trim() || payload.attachments?.length)) {
-    const answer = await answerWithFiles({ result: payload.result?.trim() || "Here's what you asked for.", attachments: payload.attachments ?? [] });
-    const sent = await notifyUser({
-      userId: row.userId,
-      orgId: row.orgId,
-      text: answer.result,
-      ...(answer.attachments.length ? { attachments: answer.attachments } : {}),
-    });
-    if (sent.ok) {
-      log.info(`[scheduled-jobs/result] Job ${id}: delivered on WhatsApp${sent.viaTemplate ? " (template)" : ""}`);
-    } else {
-      log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp delivery failed: ${sent.error}`);
-    }
-  }
-  // Its approval cards go to the person's Spaces DM, below.
-  if (row.replyMode === WHATSAPP_REPLY_MODE && !hasCards) return;
 
   // Resolve agent's Spaces app token scoped to the job's org.
   const agent = await prisma.agent.findFirst({
@@ -1501,12 +1470,6 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
     }
   }
   resultText = cleanSpacesAnswer(expandSpacesMentions(resultText));
-  if (dashboardShareAnnouncement) {
-    resultText = resultText.trim()
-      ? `${resultText.trim()}\n\n${dashboardShareAnnouncement}`
-      : dashboardShareAnnouncement;
-  }
-
   try {
     // Spaces' app API requires `workspaceId` on postMessage and openDm. We
     // capture it at job-creation time (scheduled_jobs.workspaceId). Rows
@@ -1519,9 +1482,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
 
     // Where the result went: its approval cards follow it. Empty: the person's DM.
     let cardsIn = { channelId: "", conversationId: "" };
-    if (row.replyMode === WHATSAPP_REPLY_MODE) {
-      // Already delivered above.
-    } else if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
+    if (row.replyMode === "channel" && (row.targetChannelId || row.channelId)) {
       const postChannelId = row.targetChannelId ?? row.channelId!;
       const { conversationId } = await deliverToJobThread(
         {
@@ -1575,7 +1536,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
       log.info(`[scheduled-jobs/result] DM'd result to user ${row.userId}`);
     }
     if (hasCards) {
-      const { approvalCardsNote, postRunApprovalCards } = await import("./webhook.js");
+      const { postRunApprovalCards } = await import("./webhook.js");
       const sent = await postRunApprovalCards(
         payload.pendingActions,
         {
@@ -1590,10 +1551,7 @@ async function deliverScheduledJobResult(id: string, stored: ScheduledJobResultP
         bot,
       );
       const total = (payload.pendingActions as unknown[]).length;
-      if (row.replyMode === WHATSAPP_REPLY_MODE) {
-        const told = await notifyUser({ userId: row.userId, orgId: row.orgId, text: approvalCardsNote(sent, total) });
-        if (!told.ok) log.warn(`[scheduled-jobs/result] Job ${id}: WhatsApp approval note failed: ${told.error}`);
-      } else if (sent < total && cardsIn.channelId) {
+      if (sent < total && cardsIn.channelId) {
         await postAgentMessage(bot, {
           channelId: cardsIn.channelId,
           conversationId: cardsIn.conversationId,

@@ -1,8 +1,9 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { DelayedError, Worker, type Job } from "bullmq";
 import { toolErrorClass } from "xyne-claw-shared";
 import { executeRunFromPayload, type InternalRunPayload, type RunOutcome } from "./run-execution.js";
 import { abortRunForOwnershipLoss, getActiveRunCount, sendCallback } from "./routes/run.js";
-import { gcsDownloadResultMarker } from "./storage.js";
+import { finishedResult } from "./result-marker.js";
 import {
   claimOwnership,
   createOwnerToken,
@@ -21,7 +22,7 @@ import { createLogger } from "./logger.js";
 import { isDraining } from "./drain.js";
 import { redisConnectionOptions, type RedisConnectionOptions } from "./redis.js";
 import { metric } from "./metrics.js";
-import { isAllowedCallbackUrl } from "./config.js";
+import { isAllowedCallbackUrl, SERVER } from "./config.js";
 import {
   activeAutomationRuns,
   automationConcurrencyLimit,
@@ -29,6 +30,7 @@ import {
   isAutomationPayload,
   releaseAutomationSlot,
   tryAcquireAutomationSlot,
+  runQueueConcurrency,
 } from "./automation-cap.js";
 import {
   PRESSURE_CHECK_INTERVAL_MS,
@@ -37,8 +39,8 @@ import {
   overHighWater,
   underLowWater,
 } from "./pressure.js";
-import { clawAuthHeaders, runTokenFor } from "./run-credentials.js";
-import { callbackFetch } from "./safe-fetch.js";
+import { clawAuthHeaders, decodeSessionTokenPayload, runTokenFor } from "./run-credentials.js";
+import { callbackFetch, internalFetch } from "./safe-fetch.js";
 
 const clog = createLogger("run-queue-worker");
 
@@ -46,13 +48,7 @@ const PRESSURE_BACKOFF_BASE_MS = 2_000;
 const PRESSURE_BACKOFF_MAX_MS = 30_000;
 const PRESSURE_BACKOFF_MAX_EXPONENT = 4;
 const OWNER_DEFER_MS = 15_000;
-const DEFAULT_RUN_QUEUE_CONCURRENCY = 40;
 const SLOT_METRIC_INTERVAL_MS = 15_000;
-
-export function runQueueConcurrency(): number {
-  const parsed = Math.floor(Number(process.env["RUN_QUEUE_CONCURRENCY"]));
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_RUN_QUEUE_CONCURRENCY;
-}
 
 let drainPaused = false;
 
@@ -60,7 +56,46 @@ export function markRunQueueDrainPaused(): void {
   drainPaused = true;
 }
 
-function pressureBackoffMs(job: Job<InternalRunPayload>): number {
+/**
+ * A waiting run as the queue holds it: sealed by claw-auth, which opens it for the pod that takes it
+ * (openQueuedRun). `resume` is added when a pod puts a begun run back.
+ */
+export interface QueuedRun {
+  sealed: string;
+  resume?: { stoppedTasks: string[]; proof: string };
+}
+
+/** Proves that a pod which had the run wrote `resume`: the run's own token is only in the sealed part. */
+function resumeProof(sessionToken: string, stoppedTasks: string[]): string {
+  return createHmac("sha256", sessionToken).update(`claw:queued-run-resume/v1\n${JSON.stringify(stoppedTasks)}`).digest("base64url");
+}
+
+function resumedWith(sessionToken: string, resume: QueuedRun["resume"]): Pick<InternalRunPayload, "resumedFromHandoff" | "stoppedTasks"> {
+  if (!resume) return {};
+  const [given, want] = [Buffer.from(String(resume.proof)), Buffer.from(resumeProof(sessionToken, resume.stoppedTasks))];
+  if (given.length !== want.length || !timingSafeEqual(given, want)) return {};
+  return { resumedFromHandoff: true, stoppedTasks: resume.stoppedTasks };
+}
+
+/**
+ * The run behind `job`, opened by claw-auth; null when claw-auth doesn't know it, or its token isn't for
+ * this run and person (what /run checks of a run it is sent). Throws when claw-auth can't be asked now.
+ */
+async function openQueuedRun(job: Job<QueuedRun>): Promise<InternalRunPayload | null> {
+  const sessionId = job.id ?? "";
+  const url = `${SERVER.authServiceUrl.replace(/\/$/, "")}/claw/api/v1/sessions/${encodeURIComponent(sessionId)}/queued-run`;
+  const res = await internalFetch(url, { method: "POST", headers: clawAuthHeaders("POST", url), signal: AbortSignal.timeout(10_000) });
+  // A 404 without claw-auth's own answer comes from a pod that doesn't have the route (another release).
+  if (res.status === 404 && ((await res.json().catch(() => null)) as { success?: boolean } | null)?.success === false) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { run } = (await res.json()) as { run?: InternalRunPayload };
+  const sessionToken = run?.sessionToken?.trim();
+  const claims = sessionToken ? decodeSessionTokenPayload(sessionToken) : null;
+  if (!run || !sessionToken || !sessionId || run.sessionId !== sessionId || claims?.sid !== sessionId || claims.uid !== run.userId?.trim()) return null;
+  return { ...run, ...resumedWith(sessionToken, job.data.resume) };
+}
+
+function pressureBackoffMs(job: Job<QueuedRun>): number {
   const started = typeof job.attemptsStarted === "number" ? job.attemptsStarted : job.attemptsMade;
   const exponent = Math.min(PRESSURE_BACKOFF_MAX_EXPONENT, Math.max(0, started));
   const base = Math.min(PRESSURE_BACKOFF_MAX_MS, PRESSURE_BACKOFF_BASE_MS * 2 ** exponent);
@@ -94,14 +129,16 @@ export async function postProgressLabel(payload: InternalRunPayload, toolLabel: 
   }
 }
 
-async function notifyTerminalFailure(job: Job<InternalRunPayload> | undefined, err: Error): Promise<void> {
+async function notifyTerminalFailure(job: Job<QueuedRun> | undefined, err: Error): Promise<void> {
   if (!job) return;
-  const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = job.data;
-  if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
   const stalled = /stalled/i.test(err.message);
   const maxAttempts = job.opts?.attempts ?? 1;
   if (!stalled && job.attemptsMade < maxAttempts) return;
-  const marker = await gcsDownloadResultMarker(idempotencyKey ?? sessionId).catch(() => null);
+  const run = await openQueuedRun(job);
+  if (!run) return;
+  const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = run;
+  if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
+  const marker = await finishedResult(idempotencyKey ?? sessionId, run).catch(() => null);
   if (marker) return;
   metric.count("run_queue_terminal_notified", {
     agent: agentSlug ?? "unknown",
@@ -123,11 +160,11 @@ async function notifyTerminalFailure(job: Job<InternalRunPayload> | undefined, e
   });
 }
 
-async function notifyRunTimeout(job: Job<InternalRunPayload>, limitMs: number): Promise<void> {
-  const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = job.data;
+async function notifyRunTimeout(job: Job<QueuedRun>, run: InternalRunPayload, limitMs: number): Promise<void> {
+  const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = run;
   if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
   if ((await job.getState().catch(() => "unknown")) !== "active") return;
-  const marker = await gcsDownloadResultMarker(idempotencyKey ?? sessionId).catch(() => null);
+  const marker = await finishedResult(idempotencyKey ?? sessionId, run).catch(() => null);
   if (marker) return;
   await sendCallback(callbackUrl, sessionToken.trim(), {
     sessionId,
@@ -151,7 +188,8 @@ async function withRunTokens(data: InternalRunPayload, needSeconds: number): Pro
 }
 
 async function runClaimedJob(
-  job: Job<InternalRunPayload>,
+  job: Job<QueuedRun>,
+  run: InternalRunPayload,
   token: string | undefined,
   sessionId: string,
   agent: string,
@@ -167,7 +205,7 @@ async function runClaimedJob(
   metric.count("run_queue_claimed", { agent, session: sessionId, attempt: job.attemptsMade + 1 });
   const limitMs = maxRunMs();
   // Enough token for the whole run however long it was queued, plus its result's way back.
-  const payload = await withRunTokens(job.data, limitMs / 1000 + 600);
+  const payload = await withRunTokens(run, limitMs / 1000 + 600);
   await postProgressLabel(payload, "Working on it...").catch(() => {});
   // Checked right before the run registers (nothing awaited in between): from then on the drain hands it over.
   if (isDraining()) {
@@ -217,7 +255,7 @@ async function runClaimedJob(
     if (!fencedOut || timedOut) await releaseOwnership(sessionId, ownerToken).catch(() => false);
   }
   if (timedOut) {
-    await notifyRunTimeout(job, limitMs).catch((err: Error) => {
+    await notifyRunTimeout(job, run, limitMs).catch((err: Error) => {
       clog.warn(`[run-queue] timeout notify failed session=${sessionId}: ${err.message}`);
     });
     return;
@@ -227,7 +265,7 @@ async function runClaimedJob(
     await postProgressLabel(payload, "🕒 Re-queued — will resume shortly").catch(() => {});
     // The next pod tells the agent it was interrupted, instead of sending the task again.
     if (begun) {
-      await job.updateData({ ...job.data, resumedFromHandoff: true, stoppedTasks }).catch((err: Error) => {
+      await job.updateData({ sealed: job.data.sealed, resume: { stoppedTasks, proof: resumeProof(run.sessionToken!.trim(), stoppedTasks) } }).catch((err: Error) => {
         clog.warn(`[run-queue] resume not marked session=${sessionId}: ${err.message}`);
       });
     }
@@ -247,14 +285,39 @@ async function runClaimedJob(
   metric.count("run_queue_completed", { agent, session: sessionId, outcome });
 }
 
-export const RUN_EXECUTION_QUEUE_NAME = "run-execution";
+/** Its jobs are sealed (QueuedRun): a pod of the release before, which reads them plain, has its own queue. */
+export const RUN_EXECUTION_QUEUE_NAME = "run-execution-sealed";
 
 export function runQueueConnectionOptions(): (RedisConnectionOptions & { maxRetriesPerRequest: null }) | null {
   const connection = redisConnectionOptions();
   return connection ? { ...connection, maxRetriesPerRequest: null } : null;
 }
 
-export function startRunQueueWorker(): Worker<InternalRunPayload> | null {
+/** Runs the release before left in its own queue aren't started: their thread hears that they have to be sent again. */
+async function endOldQueuedRun(job: Job<InternalRunPayload>, token?: string): Promise<void> {
+  const run = job.data;
+  const { sessionId, sessionToken, callbackUrl, userId, conversationId, agentSlug, idempotencyKey } = run;
+  if (!sessionId?.trim() || !sessionToken?.trim() || !callbackUrl) return;
+  if (await finishedResult(idempotencyKey ?? sessionId, run).catch(() => null)) return;
+  if ((await inspectOwner(sessionId, createOwnerToken())).status === "alive-other") {
+    await job.moveToDelayed(Date.now() + OWNER_DEFER_MS, token);
+    throw new DelayedError();
+  }
+  clog.warn(`[run-queue] session=${sessionId} waited in the queue of the release before — telling its thread`);
+  const told = await sendCallback(callbackUrl, sessionToken.trim(), {
+    sessionId,
+    userId: userId ?? null,
+    conversationId: conversationId ?? null,
+    agentSlug: agentSlug ?? null,
+    status: "failed",
+    error: "run_interrupted: Claw was updated while this waited — please send it again",
+  });
+  if (told) return;
+  await job.moveToDelayed(Date.now() + PRESSURE_BACKOFF_MAX_MS, token);
+  throw new DelayedError();
+}
+
+export function startRunQueueWorker(): Worker<QueuedRun> | null {
   const connection = runQueueConnectionOptions();
   if (!connection) {
     clog.error("[run-queue] REDIS_HOST is not set — run queue worker not started");
@@ -263,20 +326,29 @@ export function startRunQueueWorker(): Worker<InternalRunPayload> | null {
 
   warmOwnershipClient();
   const concurrency = runQueueConcurrency();
-  const worker = new Worker<InternalRunPayload>(
+  const worker = new Worker<QueuedRun>(
     RUN_EXECUTION_QUEUE_NAME,
-    async (job: Job<InternalRunPayload>, token?: string) => {
-      const sessionId = job.data.sessionId ?? job.id ?? "unknown";
-      const agent = job.data.agentSlug ?? "unknown";
-      if (!job.data.sessionId?.trim() || !job.data.sessionToken?.trim()) {
+    async (job: Job<QueuedRun>, token?: string) => {
+      const sessionId = job.id ?? "unknown";
+      let run: InternalRunPayload | null;
+      try {
+        run = await openQueuedRun(job);
+      } catch (err) {
+        metric.count("run_queue_open_deferred", { session: sessionId });
+        clog.warn(`[run-queue] claw-auth can't open session=${sessionId} now — trying again later: ${err instanceof Error ? err.message : String(err)}`);
+        await job.moveToDelayed(Date.now() + pressureBackoffMs(job), token);
+        throw new DelayedError();
+      }
+      const agent = run?.agentSlug ?? "unknown";
+      if (!run) {
         metric.count("run_queue_invalid_payload", { agent, session: sessionId });
-        clog.error(`[run-queue] rejecting job without sessionId/sessionToken session=${sessionId} agent=${agent}`);
+        clog.error(`[run-queue] rejecting a job claw-auth doesn't open, or whose token isn't its own session=${sessionId}`);
         return;
       }
       if (isUnderPressure()) {
         metric.count("run_queue_pressure_rejected", { agent, session: sessionId });
         clog.warn(`[run-queue] under pressure — re-queueing session=${sessionId} ${describePressure()}`);
-        await postProgressLabel(job.data, "🕒 Re-queued — will resume shortly").catch(() => {});
+        await postProgressLabel(run, "🕒 Re-queued — will resume shortly").catch(() => {});
         await job.moveToDelayed(Date.now() + pressureBackoffMs(job), token);
         throw new DelayedError();
       }
@@ -298,17 +370,19 @@ export function startRunQueueWorker(): Worker<InternalRunPayload> | null {
         metric.count("run_queue_owner_dead_takeover", { agent, session: sessionId });
         clog.warn(`[run-queue] owner pod ${deadPod ?? "unknown"} has no alive key — taking over session=${sessionId}`);
       }
-      const automation = isAutomationPayload(job.data);
+      const automation = isAutomationPayload(run);
       if (automation) {
         if (!tryAcquireAutomationSlot()) {
           metric.count("run_queue_automation_deferred", { agent, session: sessionId, active: activeAutomationRuns() });
-          await job.moveToDelayed(Date.now() + automationDeferMs(), token);
+          const deferMs = automationDeferMs();
+          clog.info(`[run-queue] ${activeAutomationRuns()} automations running (cap ${automationConcurrencyLimit()}), trying session=${sessionId} again in ${deferMs}ms`);
+          await job.moveToDelayed(Date.now() + deferMs, token);
           throw new DelayedError();
         }
         metric.observe("run_queue_automation_wait_ms", Math.max(0, Date.now() - job.timestamp), { agent, active: activeAutomationRuns() });
       }
       try {
-        return await runClaimedJob(job, token, sessionId, agent, ownerToken, status === "dead-other" ? holder : null);
+        return await runClaimedJob(job, run, token, sessionId, agent, ownerToken, status === "dead-other" ? holder : null);
       } finally {
         if (automation) releaseAutomationSlot();
       }
@@ -321,6 +395,10 @@ export function startRunQueueWorker(): Worker<InternalRunPayload> | null {
     },
   );
 
+  new Worker<InternalRunPayload>("run-execution", endOldQueuedRun, { connection, maxStalledCount: 2 }).on("error", (err: Error) => {
+    clog.warn(`[run-queue] old queue: ${err.message}`);
+  });
+
   startRunControlSubscriber();
 
   worker.on("error", (err: Error) => {
@@ -328,8 +406,7 @@ export function startRunQueueWorker(): Worker<InternalRunPayload> | null {
   });
   worker.on("failed", (job, err) => {
     metric.count("run_queue_failed", {
-      agent: job?.data?.agentSlug ?? "unknown",
-      session: job?.data?.sessionId ?? job?.id ?? "unknown",
+      session: job?.id ?? "unknown",
       reason: err instanceof Error ? err.name : "unknown",
     });
     void notifyTerminalFailure(job, err).catch((notifyErr: Error) => {

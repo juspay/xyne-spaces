@@ -3,11 +3,12 @@ import {
   ACLAuditEventType,
   ACLAuditTargetType,
   SDLC_GITHUB_HOST,
-  sdlcTokenSchemaFor,
   type CreateSdlcPullRequestInput,
   type CreateSdlcVcsCredentialInput,
   type UpdateSdlcVcsCredentialInput,
 } from '@xyne/shared';
+import { hasText, type UnreadableString } from '@xyne/spec';
+import { matchTextSafe } from '@/services/encryption/unreadableBuilder';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { logger } from '@/utils/logger';
@@ -41,6 +42,8 @@ import { invalidateCredentialTx } from '@/bypassAcl/transactions/SdlcVcsService'
 import type { Db as DbClient, DbOrTx } from '@/database/db';
 
 const ACCESS_REFRESH_CHUNK = 5;
+/** Hosts come from the links users type, so the per-host adapters kept are capped. */
+const MAX_BITBUCKET_HOSTS = 100;
 
 export const PROVIDER_LABEL: Record<VcsProvider, string> = {
   GITHUB: 'GitHub',
@@ -61,16 +64,19 @@ interface RepositoryAccess {
   adapter: VcsProviderAdapter;
   repository: ParsedRepository;
   credential: StoredSdlcVcsCredential | null;
-  token: string | undefined;
+  token: UnreadableString | undefined;
 }
 
 function isUsable(credential: StoredSdlcVcsCredential | null): credential is StoredSdlcVcsCredential & {
-  token: string;
+  token: UnreadableString;
 } {
   return Boolean(
     credential?.status === 'CONNECTED' && credential.validationStatus === 'VALID' && credential.token
   );
 }
+
+/** What an adapter caches a credential's answers under: a new token is a new revision. */
+const cacheKeyOf = (credential: StoredSdlcVcsCredential) => `${credential.id}:${credential.revision}`;
 
 export class SdlcVcsService implements SdlcVcs {
   readonly credentialStore = new SdlcVcsCredentialStore();
@@ -119,7 +125,8 @@ export class SdlcVcsService implements SdlcVcs {
         repositories: await this.adapter(row.provider, row.host, workspaceId).searchRepositories(
           row.token,
           query,
-          limit
+          limit,
+          cacheKeyOf(row)
         ),
       }))
     );
@@ -186,7 +193,7 @@ export class SdlcVcsService implements SdlcVcs {
         linkedRepositoryCount:
           linked.find((item) => item.vcsCredentialId === row.id)?._count._all ?? 0,
         ...(isUsable(row)
-          ? await this.adapter(row.provider, row.host, actor.workspaceId).repositoryReach(row.token)
+          ? await this.adapter(row.provider, row.host, actor.workspaceId).repositoryReach(row.token, cacheKeyOf(row))
           : { repositoryOwner: null, repositoryCount: null }),
         validationStatus: row.validationStatus,
         validatedAt: row.validatedAt,
@@ -201,7 +208,9 @@ export class SdlcVcsService implements SdlcVcs {
 
   async createCredential(actor: SdlcActor, input: CreateSdlcVcsCredentialInput): Promise<unknown> {
     await this.requireWorkspaceAdmin(actor);
-    const host = input.provider === 'GITHUB' ? SDLC_GITHUB_HOST : input.host;
+    // The contract requires a host for Bitbucket.
+    const host = input.provider === 'GITHUB' ? SDLC_GITHUB_HOST : input.host!;
+    await this.requireTokenKind(input.provider, input.token, actor.workspaceId);
     let validation;
     try {
       validation = await this.adapter(input.provider, host, actor.workspaceId).validateCredential(input.token);
@@ -251,6 +260,14 @@ export class SdlcVcsService implements SdlcVcs {
     return this.listedCredential(actor, saved.id);
   }
 
+  /** The token is sealed: its kind is asked of the encryption service, the provider checks the rest. */
+  private async requireTokenKind(provider: VcsProvider, token: UnreadableString, workspaceId: string): Promise<void> {
+    if (!hasText(token)) throw new AppError('Enter a personal access token', 400);
+    if (provider !== 'GITHUB') return;
+    const found = await matchTextSafe(token, ['github_pat_'], { workspaceId, caseSensitive: true, mode: 'startsWith' });
+    if (found.length === 0) throw new AppError('Enter a GitHub fine-grained personal access token', 400);
+  }
+
   async updateCredential(
     actor: SdlcActor,
     credentialId: string,
@@ -260,13 +277,10 @@ export class SdlcVcsService implements SdlcVcs {
     const existing = await this.requireCredential(actor.workspaceId, credentialId);
     let validation: ValidatedCredential | undefined;
     if (input.token !== undefined) {
-      const token = sdlcTokenSchemaFor(existing.provider).safeParse(input.token);
-      if (!token.success) {
-        throw new AppError(token.error.issues[0]?.message ?? 'Invalid token', 400);
-      }
+      await this.requireTokenKind(existing.provider, input.token, actor.workspaceId);
       try {
         validation = await this.adapter(existing.provider, existing.host, actor.workspaceId).validateCredential(
-          token.data
+          input.token
         );
       } catch (error) {
         throw this.toAppError(error);
@@ -691,6 +705,9 @@ export class SdlcVcsService implements SdlcVcs {
       let adapter = this.bitbucket.get(host);
       if (!adapter) {
         adapter = new BitbucketServerVcsAdapter(host);
+        // The oldest goes; a host dropped only reads its server version and reach again.
+        const [oldest] = this.bitbucket.keys();
+        if (this.bitbucket.size >= MAX_BITBUCKET_HOSTS && oldest !== undefined) this.bitbucket.delete(oldest);
         this.bitbucket.set(host, adapter);
       }
       return workspaceId ? adapter.forWorkspace(workspaceId) : adapter;

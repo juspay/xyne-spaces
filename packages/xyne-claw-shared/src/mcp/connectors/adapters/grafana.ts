@@ -79,7 +79,6 @@ export const grafanaAdapter: StdioMcpAdapter = {
     "search_dashboards",
     "search_folders",
     "search_tempo_traces",
-    "run_panel_query",
     "grafana-query-logs",
     "grafana-list-metrics",
     "grafana-query-metrics",

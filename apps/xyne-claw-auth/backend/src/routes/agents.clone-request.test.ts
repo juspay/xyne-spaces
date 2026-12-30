@@ -26,11 +26,6 @@ const m = vi.hoisted(() => {
     order: [] as string[],
     store: vi.fn(async () => ({ marker: "⟦text:t_000000000000000000000001⟧" })),
     audit: vi.fn(async () => undefined),
-    updateGrant: vi.fn(async () => ({ count: 1 })),
-    upsertGrant: vi.fn(async (args: { create: { status: string } }) => ({ ...args.create, id: "g1" })),
-    callee: {} as Record<string, unknown>,
-    aliases: [] as string[],
-    requester: "",
   };
 });
 
@@ -38,7 +33,10 @@ vi.mock("../repositories/index.js", () => m.stub({
   agentRequestRepository: { findById: vi.fn(async () => m.request), claimPendingClone: m.claim },
   agentRepository: { findById: vi.fn(async () => m.agent) },
 }));
-vi.mock("../middleware/agent-acl.js", () => m.stub({ isAgentAdmin: vi.fn(async (userId: string) => m.admins.has(userId)), getRequesterId: () => m.requester }));
+vi.mock("../middleware/agent-acl.js", () => m.stub({
+  getRequesterId: (req: { headers: Record<string, string> }) => req.headers["x-user-id"],
+  isAgentAdmin: vi.fn(async (userId: string) => m.admins.has(userId)),
+}));
 for (const path of [
   "../acl/guard.js", "../acl/policies/agent-run.js", "../acl/policies/agent.js", "../acl/policies/org.js", "../acl/policies/spaces-target.js",
   "../agent-proactivity/card.js", "../agent-proactivity/config.js", "../awakening/lifecycle.js", "../config.js", "../crypto.js",
@@ -49,18 +47,22 @@ for (const path of [
   "../lib/new-agent-tool-defaults.js", "../lib/org-scoped-slugs.js", "../lib/provider-credential-scope.js", "../lib/provider-credential-verify.js",
   "../lib/safe-fetch.js", "../lib/service-assertion.js", "../lib/spaces-agent-client.js", "../lib/spaces-api.js", "../lib/spaces-bot.js",
   "../lib/spaces-db.js", "../lib/spaces-kb.js", "../lib/subagent-resolver.js", "../lib/users-jit.js", "../logger.js",
-  "../redis.js", "../services/agent-index/index.js",
+  "../middleware/pin-user-id-param.js", "../redis.js", "../services/agent-index/index.js",
   "../tool-sync.js", "../validation.js", "./texts.js", "./tools.js",
 ]) {
   vi.doMock(path, () => m.stub());
 }
 vi.doMock("../lib/data-plane.js", () => m.stub({ storeText: m.store }));
-vi.doMock("../db.js", () => ({ prisma: {
-  agent: { findUnique: async () => m.callee },
-  agentDelegationGrant: { updateMany: m.updateGrant, upsert: m.upsertGrant, findUnique: async () => null },
-} }));
-vi.doMock("../middleware/pin-user-id-param.js", () => m.stub({ getRequesterAliases: () => m.aliases }));
 vi.doMock("../lib/audit.js", () => m.stub({ writeAuditLog: m.audit }));
+
+const updateMany = vi.fn(async () => ({ count: 1 }));
+const upsert = vi.fn(async ({ create }: { create: Record<string, unknown> }) => create);
+vi.doMock("../db.js", () => ({
+  prisma: {
+    agent: { findUnique: async () => ({ id: "callee", ownerUserId: "user-a" }) },
+    agentDelegationGrant: { findUnique: async () => null, upsert, updateMany },
+  },
+}));
 
 const { agentsRouter, resolveCloneRequest } = await import("./agents.js");
 const { runAs } = await import("../acl/principal.js");
@@ -107,42 +109,36 @@ describe("resolveCloneRequest", () => {
   });
 });
 
-describe("POST /:slug/delegation-requests/:grantId/decision", () => {
-  type Layer = { route?: { path: string; stack: Array<{ handle: (req: unknown, res: unknown) => Promise<void> }> } };
-  const decide = async (userId: string, ids: string[], ownerUserId: string | null, approve: boolean) => {
-    m.updateGrant.mockClear();
-    m.aliases = ids;
-    m.requester = userId;
-    const layer = (agentsRouter as unknown as { stack: Layer[] }).stack.find((l) => l.route?.path === "/:slug/delegation-requests/:grantId/decision")!;
-    const res = { code: 200, status(c: number) { this.code = c; return this; }, json() { return this; } };
-    // The guards in front let the owner and agent admins through (middleware/agent-acl.ts).
-    await layer.route!.stack.at(-1)!.handle({ params: { grantId: "g1" }, body: { approve }, agentContext: { agent: { id: "ag-1", ownerUserId } } }, res);
-    return { code: res.code, written: m.updateGrant.mock.calls.length };
-  };
-
-  it("is approved by the agent's owner, under any of their ids", async () => {
-    expect(await decide("user-a", ["user-a", "spaces-alias-a"], "spaces-alias-a", true)).toEqual({ code: 200, written: 1 });
-  });
-
-  it("lets an admin who isn't the owner decline, and approve only for an agent with no owner", async () => {
-    expect(await decide("admin", ["admin"], "user-a", true)).toEqual({ code: 403, written: 0 });
-    expect(await decide("admin", ["admin"], "user-a", false)).toEqual({ code: 200, written: 1 });
-    expect(await decide("admin", ["admin"], null, true)).toEqual({ code: 200, written: 1 });
+describe("delegation grant approval", () => {
+  it.each([
+    ["user-a", ["user-a", "spaces-alias-a"], "spaces-alias-a", "approved"],
+    ["user-b", ["user-b"], "user-a", "pending"],
+    ["user-a", ["user-a"], "user-b", "pending"],
+  ] as const)("checks both agent owners for requester %s with ids %j", async (userId, ids, ownerUserId, status) => {
+    const route = agentsRouter.stack.find((layer) => layer.route?.path === "/:slug/delegation-grants" && layer.route.stack.some((handler) => handler.method === "post"));
+    const post = route!.route!.stack.at(-1)!.handle;
+    const req = { agentContext: { agent: { ...m.agent, ownerUserId } }, headers: { "x-user-id": userId }, body: { calleeSlug: "callee", requestReason: "Share work" } };
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
+    await runAs(person(userId, [...ids]), () => post(req as never, res as never, vi.fn()));
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ status }) }));
   });
 });
 
-describe("POST /:slug/delegation-grants", () => {
-  it("approves at once only when the owner of both agents asks", async () => {
-    type Layer = { route?: { path: string; methods: { post?: boolean }; stack: Array<{ handle: (req: unknown, res: unknown) => Promise<void> }> } };
-    const layer = (agentsRouter as unknown as { stack: Layer[] }).stack.find((l) => l.route?.path === "/:slug/delegation-grants" && l.route.methods.post)!;
-    m.callee = { id: "ag-2", slug: "other", name: "Other", ownerUserId: "user-a", enabled: true };
-    for (const [who, status] of [["user-a", "approved"], ["admin", "pending"]] as const) {
-      m.aliases = [who];
-      m.requester = who;
-      const res = { status() { return this; }, json() { return this; } };
-      const agent = { id: "ag-1", slug: "helper", name: "Helper", orgId: "org-1", ownerUserId: "user-a" };
-      await layer.route!.stack.at(-1)!.handle({ params: { slug: "helper" }, body: { calleeSlug: "other" }, agentContext: { agent } }, res);
-      expect(m.upsertGrant.mock.lastCall![0].create.status, who).toBe(status);
-    }
+describe("delegation request decision", () => {
+  it.each([
+    ["the owner, under any of their ids", ["user-a", "spaces-alias-a"], "spaces-alias-a", true, 200],
+    ["an admin who isn't the owner, approving", ["admin"], "user-a", true, 403],
+    ["an admin who isn't the owner, declining", ["admin"], "user-a", false, 200],
+    ["an admin, for an agent with no owner", ["admin"], null, true, 200],
+  ] as const)("%s", async (_who, ids, ownerUserId, approve, status) => {
+    updateMany.mockClear();
+    const route = agentsRouter.stack.find((layer) => layer.route?.path === "/:slug/delegation-requests/:grantId/decision");
+    const decide = route!.route!.stack.at(-1)!.handle;
+    const req = { agentContext: { agent: { ...m.agent, ownerUserId } }, headers: { "x-user-id": ids[0] }, params: { grantId: "g1" }, body: { approve } };
+    const res = { statusCode: 200, status(code: number) { this.statusCode = code; return this; }, json: vi.fn() };
+    await runAs(person(ids[0], [...ids]), () => decide(req as never, res as never, vi.fn()));
+    expect(res.statusCode).toBe(status);
+    expect(updateMany).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
   });
 });

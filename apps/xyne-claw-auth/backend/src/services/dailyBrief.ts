@@ -188,7 +188,7 @@ async function generateBriefAsUser(userId: string, opts: GenerateBriefOptions): 
 
   // The brief conversation has to read back as an ordinary chat session in
   // /v3/chat, which projects ONE path down the message tree: an assistant row is
-  // only on that path when its parentId points at the user row. persistRunStart
+  // only on that path when its parentId points at the user row. persistUserMessage
   // would create the user message for us but does not hand back its id, so make
   // it here (and tell the run to skip its own) to keep the two linked.
   let userMessageId: string | null = null;

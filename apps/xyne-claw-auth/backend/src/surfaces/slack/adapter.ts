@@ -28,15 +28,21 @@ function verifyTimestamp(timestampRaw: string | undefined): timestampRaw is stri
   return Math.abs(nowSeconds - timestamp) <= MAX_TIMESTAMP_SKEW_SECONDS;
 }
 
+/** The request's Slack timestamp and signature, when both are well formed and the time is in the window. */
+export function slackSignatureHeaders(headers: IncomingHttpHeaders): { timestamp: string; signature: string } | null {
+  const timestamp = header(headers, "x-slack-request-timestamp");
+  const signature = header(headers, "x-slack-signature");
+  if (!verifyTimestamp(timestamp) || !signature || !/^v0=[0-9a-f]{64}$/i.test(signature)) return null;
+  return { timestamp, signature };
+}
+
 function verifySignature(rawBody: Buffer | string, headers: IncomingHttpHeaders, secret: string): boolean {
-  const timestampRaw = header(headers, "x-slack-request-timestamp");
-  const receivedRaw = header(headers, "x-slack-signature");
-  if (!verifyTimestamp(timestampRaw)) return false;
-  if (!receivedRaw || !/^v0=[0-9a-f]{64}$/i.test(receivedRaw)) return false;
+  const signed = slackSignatureHeaders(headers);
+  if (!signed) return false;
 
   const body = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, "utf8");
-  const expected = createHmac("sha256", secret).update(`v0:${timestampRaw}:`).update(body).digest();
-  const received = Buffer.from(receivedRaw.slice(3), "hex");
+  const expected = createHmac("sha256", secret).update(`v0:${signed.timestamp}:`).update(body).digest();
+  const received = Buffer.from(signed.signature.slice(3), "hex");
 
   return received.length === expected.length && timingSafeEqual(received, expected);
 }

@@ -10,6 +10,8 @@ import {
 import type { McpServer, CredentialField } from "../../../lib/types";
 
 interface Props {
+  /** Undefined for a built-in subagent. */
+  subagentId: string | undefined;
   subagentName: string;
   userId: string;
   canEdit: boolean;
@@ -34,7 +36,7 @@ interface EditingKey {
   slug: string | null;
 }
 
-export function SubagentMcpTabV3({ subagentName, userId, canEdit, isBuiltIn }: Props) {
+export function SubagentMcpTabV3({ subagentId, subagentName, userId, canEdit, isBuiltIn }: Props) {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [credentialFields, setCredentialFields] = useState<Record<string, CredentialField[]>>({});
   const [connections, setConnections] = useState<SubagentMcpConnectionMeta[]>([]);
@@ -143,10 +145,12 @@ export function SubagentMcpTabV3({ subagentName, userId, canEdit, isBuiltIn }: P
           return;
         }
       }
+      const server = servers.find((s) => s.type === editing.serverType);
+      if (!server || !subagentId) throw new Error("This connector isn't available any more. Reload the page.");
       await upsertSubagentMcpConnection(
-        subagentName,
+        { id: subagentId, name: subagentName },
         userId,
-        editing.serverType,
+        server,
         editingDraft,
         {
           slug,

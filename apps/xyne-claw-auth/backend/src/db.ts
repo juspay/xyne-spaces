@@ -112,6 +112,11 @@ const contextItem: Rule = (v) =>
 /** A plan's texts are markers. Another binding's data (a pull request's) is written by id and stays as it is. */
 const planData: Rule = (v) => !isObject(v) || !Array.isArray(v["todos"]) || (v["todos"].every((t) => isObject(t) && refs(t["title"])) && refs(v["title"]) && refs(v["desc"]) && refs(v["document"]));
 
+/** A search-eval hit holds its ids, rank and score (repositories/searchEvalRepository.ts toTopResults). */
+const SEARCH_HIT_IDS = ["id", "xyneId", "messageId", "conversationId"];
+const searchHit: Rule = (v) =>
+  isObject(v) && Object.entries(v).every(([k, x]) => x === null || (SEARCH_HIT_IDS.includes(k) ? typeof x === "string" : (k === "rank" || k === "relevanceScore") && typeof x === "number"));
+
 export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
   AgentRun: { task: refs, result: refs, reasoning: refs, ratingComment: refs, toolInvocations: each(invocation) },
   ChatMessage: {
@@ -128,6 +133,7 @@ export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, R
   ArtifactAppAgentRun: { prompt: refs },
   AgentWidgetBinding: { data: planData },
   TwinResponseFeedback: { incomingTask: refs, draftMessage: refs, finalMessage: refs },
+  SearchEvalResult: { topResults: each(searchHit) },
   ArtifactComment: { body: refs, anchor: (v) => nothing(v) || (isObject(v) && refs(v["quote"])) },
 };
 

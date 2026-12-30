@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   ingested: [] as Array<{ ctx: Record<string, unknown>; artifact: Record<string, unknown> }>,
   shareFails: false,
-  share: null as Record<string, unknown> | null,
   warns: [] as unknown[],
 }));
 
@@ -21,10 +20,7 @@ vi.mock("./conversation-artifact-signals.js", () => ({
   }),
 }));
 
-vi.mock("../db.js", () => ({ prisma: { designArtifactShare: { findUnique: async () => state.share, updateMany: async () => ({ count: 0 }) } } }));
-
 vi.mock("../routes/design-shares.js", () => ({
-  decryptToken: () => "tok",
   upsertDesignShare: vi.fn(async () => {
     if (state.shareFails) throw new Error("share boom");
     return { id: "share-1", sharePath: "s/tok", linkChanged: false };
@@ -49,17 +45,6 @@ describe("recordDeliveredArtifacts", () => {
     state.ingested = [];
     state.warns = [];
     state.shareFails = false;
-    state.share = null;
-  });
-
-  it("records the new version without a link when the owner closed the share", async () => {
-    state.share = { id: "share-1", expiresAt: null, revokedAt: new Date() };
-    const result = await recordDeliveredArtifacts({ ...BASE, task: "/design a landing page", attachments: [HTML] });
-
-    expect(result).toEqual({ designShareUrl: null, designShareId: null });
-    expect(state.ingested.map((row) => row.artifact)).toEqual([
-      { kind: "DESIGN_HTML", refId: "share-1", title: "landing", latestVersionRef: "att-html", url: null },
-    ]);
   });
 
   it("publishes a design share and a DESIGN_HTML row for a /design html delivery", async () => {
@@ -130,7 +115,7 @@ describe("recordDeliveredArtifacts", () => {
 
   it("never throws when the share upsert fails", async () => {
     state.shareFails = true;
-    const result = await recordDeliveredArtifacts({ ...BASE, task: "/dashboard sales", attachments: [HTML] });
+    const result = await recordDeliveredArtifacts({ ...BASE, task: "/design sales", attachments: [HTML] });
 
     expect(result.designShareUrl).toBeNull();
     expect(state.warns.length).toBeGreaterThan(0);

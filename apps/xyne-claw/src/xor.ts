@@ -34,6 +34,8 @@ export interface XorRequest {
   cache?: boolean | undefined;
   /** A dedicated key: xor is called directly with it, never through the data plane. */
   apiKey?: string | undefined;
+  /** Whose places the call takes (LANES); by default the shared ones. */
+  lane?: keyof typeof LANES | undefined;
 }
 
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -207,24 +209,48 @@ export function isCachedAnswer(answers: Record<string, XorAnswer> | null): boole
   return Boolean(answers && (answers as Record<symbol, unknown>)[XOR_CACHED]);
 }
 
-const MAX_CONCURRENCY = Math.max(1, Number(process.env["XOR_MAX_CONCURRENCY"] ?? 16));
-let active = 0;
-const waiting: Array<() => void> = [];
+interface Lane {
+  max: number;
+  active: number;
+  waiting: Array<() => void>;
+}
+const lane = (places: string | undefined): Lane => ({ max: Math.max(1, Math.floor(Number(places)) || 16), active: 0, waiting: [] });
+/** The places for calls at the same time. The check on web addresses has its own, so others never hold it up. */
+const LANES = {
+  shared: lane(process.env["XOR_MAX_CONCURRENCY"]),
+  egress: lane(process.env["XOR_EGRESS_CONCURRENCY"]),
+};
 
-async function acquire(): Promise<() => void> {
-  if (active >= MAX_CONCURRENCY) {
+/** A place in `lane`, or throws once `signal` ends the wait. */
+async function acquire(lane: Lane, signal: AbortSignal): Promise<() => void> {
+  if (lane.active < lane.max) lane.active += 1;
+  else {
     metric.count("xor_queued", {});
-    await new Promise<void>((resolve) => waiting.push(resolve));
+    // The one that leaves hands its place on, so `active` stays.
+    await new Promise<void>((resolve, reject) => {
+      const go = (): void => {
+        signal.removeEventListener("abort", stop);
+        resolve();
+      };
+      const stop = (): void => {
+        lane.waiting.splice(lane.waiting.indexOf(go), 1);
+        reject(new Error("no free place"));
+      };
+      if (signal.aborted) return reject(new Error("no free place"));
+      lane.waiting.push(go);
+      signal.addEventListener("abort", stop, { once: true });
+    });
   }
-  active += 1;
   return () => {
-    active -= 1;
-    waiting.shift()?.();
+    const next = lane.waiting.shift();
+    if (next) next();
+    else lane.active -= 1;
   };
 }
 
 export function xorInFlight(): { active: number; waiting: number; max: number } {
-  return { active, waiting: waiting.length, max: MAX_CONCURRENCY };
+  const { active, waiting, max } = LANES.shared;
+  return { active, waiting: waiting.length, max };
 }
 
 async function postWithRetry(...args: Parameters<typeof post>): Promise<Record<string, XorAnswer>> {
@@ -251,6 +277,7 @@ export async function xor(req: XorRequest): Promise<Record<string, XorAnswer> | 
   const started = Date.now();
   const controller = new AbortController();
   const onAbort = (): void => controller.abort();
+  if (signal?.aborted) controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), cfg.timeoutMs);
   const record = (ms: number, answers: Record<string, XorAnswer> | null, error?: string): void =>
@@ -277,7 +304,7 @@ export async function xor(req: XorRequest): Promise<Record<string, XorAnswer> | 
   }
   let release: (() => void) | null = null;
   try {
-    release = await acquire();
+    release = await acquire(LANES[req.lane ?? "shared"], controller.signal);
     const answers = await postWithRetry(cfg, state, questions, controller.signal, images, req.model);
     if (key) cachePut(key, answers);
     const elapsed = Date.now() - started;

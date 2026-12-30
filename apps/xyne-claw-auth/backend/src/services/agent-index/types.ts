@@ -8,7 +8,7 @@
  */
 
 /** What an entry describes. Each kind is retained and replaced independently. */
-export const INDEX_KINDS = ["identity", "persona", "usage"] as const;
+export const INDEX_KINDS = ["identity", "usage"] as const;
 export type IndexKind = (typeof INDEX_KINDS)[number];
 
 /** One renderable document for one agent. */

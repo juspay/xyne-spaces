@@ -82,10 +82,11 @@ export const GRAFANA_CUSTOM_TOOLS: McpToolInfo[] = [
   {
     name: "grafana-query-database",
     description:
-      "Execute read-only SQL against any SQL datasource wired into this Grafana instance " +
+      "Query with SQL any SQL datasource wired into this Grafana instance " +
       "(PostgreSQL / MySQL / MSSQL / ClickHouse / etc.) via /api/ds/query. " +
       "Workflow: first call `list_datasources` to discover the UID + type, then pass them here. " +
-      "SELECT (or WITH ... SELECT) only — writes are rejected. For ClickHouse, use ISO timestamps " +
+      "One SELECT (or WITH ... SELECT) statement only, and none that calls a function that changes something: " +
+      "it runs with the rights of the datasource's own database user. For ClickHouse, use ISO timestamps " +
       "in the SQL itself (Grafana relative ranges aren't honored by all SQL plugins).",
     inputSchema: {
       type: "object",

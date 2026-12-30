@@ -24,6 +24,7 @@ import { pushInvocation, type ProgressDest } from "./agent.js";
 import { recordCitations, takeCitations } from "./citations.js";
 import { requireRun, sealToolEnd } from "./data-plane.js";
 import { createLogger } from "./logger.js";
+import { markOutside } from "./outside-text.js";
 
 const log = createLogger("answer-context");
 
@@ -224,7 +225,7 @@ async function finishAnswerContext(
     takeCitations(invocation.toolCallId);
   }
 
-  const sections = found.map((r) => `### ${r.heading}\n${r.body}`).join("\n\n");
+  const sections = found.map((r) => `### ${r.heading}\n${markOutside(r.body)}`).join("\n\n");
   const results = sections
     ? `## Search results for this question (scope: ${opts.scope})\n${sections}`
     : `## Search results for this question (scope: ${opts.scope})\nNothing relevant was found.`;

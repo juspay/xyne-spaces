@@ -2,15 +2,11 @@ import type { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { externalBody } from '@/services/encryption/egress';
 import { db } from '@/database/client';
-import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
+import { automationRunConversation } from '@/claw/ownRunConversation';
 import { serviceAuthHeaders } from '@/claw/serviceAuth';
 import { listS2SClawAgents, ownRunNotes } from '@/services/clawAgentService';
-import crypto from 'crypto';
-
-function signWebhookPayload(payload: string, signingSecret: string): string {
-  return crypto.createHmac('sha256', signingSecret).update(payload).digest('hex');
-}
+import { signForApp, type AppSecret } from '@/services/encryption/appSecret';
 
 export interface ClawAgent {
   id: string;
@@ -82,7 +78,7 @@ class ClawClient {
   }
 
   async runAgent(req: RunAgentRequest): Promise<RunAgentResponse> {
-    const signingSecret = await resolveAppSigningSecret(req.spacesAppId, req.agentSlug);
+    const app = await resolveAppSecret(req.spacesAppId, req.agentSlug);
 
     const url = `${config.xyneClaw.clawAuthCallbackUrlAutomation.replace(/\/$/, '')}/app/${encodeURIComponent(req.spacesAppId)}`;
     const payload = {
@@ -98,7 +94,7 @@ class ClawClient {
       ...(req.channelId ? { channelId: req.channelId } : {}),
     };
     const body = JSON.stringify(payload);
-    const signature = signWebhookPayload(body, signingSecret);
+    const signature = await signForApp(app, body);
     let res: Response;
     try {
       res = await fetch(url, {
@@ -133,7 +129,7 @@ class ClawClient {
   /** Start an automation step's agent run, signed as Spaces (RunAutomationAgentRequest). */
   async runAgentForAutomation(req: RunAutomationAgentRequest): Promise<RunAgentResponse> {
     const url = `${this.authUrl}/claw/api/v1/webhook/automation`;
-    const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId });
+    const notes = await ownRunNotes(req.workspaceId, req.agentSlug.trim(), { channel: req.channelId }, undefined, automationRunConversation(req.sessionId));
     let res: Response;
     try {
       res = await fetch(url, {
@@ -161,17 +157,17 @@ class ClawClient {
   }
 }
 
-async function resolveAppSigningSecret(spacesAppId: string, agentSlug: string): Promise<string> {
+async function resolveAppSecret(spacesAppId: string, agentSlug: string): Promise<AppSecret> {
   const app = await db.apps.findUnique({
     where: { id: spacesAppId },
-    select: { signingSecret: true },
+    select: { signingSecret: true, workspaceId: true },
   });
   if (!app?.signingSecret) {
     throw new Error(
       `[claw-client] runAgent: no app signing secret for agent "${agentSlug}" (spacesAppId=${spacesAppId})`,
     );
   }
-  return decrypt(app.signingSecret);
+  return app;
 }
 
 export const clawClient = new ClawClient();

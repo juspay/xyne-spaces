@@ -3,6 +3,7 @@ import { bitbucketBaseUrl, DEFAULT_BITBUCKET_BASE_URL } from "xyne-claw-shared/m
 import { prefixChunk } from "./grafana.js";
 import { pathSegment, repoFilePath } from "xyne-claw-shared/mcp/url-path";
 import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
+import { errorStart } from "./error-start.js";
 
 /** A Bitbucket request: only to the configured server. The call's own signal sets its timeout. */
 function bitbucketFetch(url: string, init: RequestInit): Promise<Response> {
@@ -160,7 +161,7 @@ export async function handleUploadPrScreenshot(
 
   if (!uploadRes.ok) {
     const errText = await uploadRes.text().catch(() => "");
-    throw new Error(`Bitbucket attachment upload failed (${uploadRes.status}): ${errText.slice(0, 300)}`);
+    throw new Error(`Bitbucket attachment upload failed (${uploadRes.status}): ${errorStart(errText, [authHeader.slice("Basic ".length), token])}`);
   }
 
   const attachments = (await uploadRes.json()) as { attachments?: Array<{ url?: string; link?: string }> };
@@ -361,7 +362,7 @@ export async function handleGetPrComments(
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      throw new Error(`Bitbucket activities API failed (${res.status}): ${errText.slice(0, 300)}`);
+      throw new Error(`Bitbucket activities API failed (${res.status}): ${errorStart(errText, [authHeader.slice("Basic ".length), token])}`);
     }
 
     const page = (await res.json()) as BbActivitiesPage;
@@ -469,7 +470,7 @@ export async function handleGetPrTemplate(
     }
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      throw new Error(`Bitbucket raw file API failed (${res.status}): ${errText.slice(0, 300)}`);
+      throw new Error(`Bitbucket raw file API failed (${res.status}): ${errorStart(errText, [authHeader.slice("Basic ".length), token])}`);
     }
 
     const content = await res.text();
@@ -592,7 +593,7 @@ export async function handleListPullRequests(
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      throw new Error(`Bitbucket pull-requests API failed (${res.status}): ${errText.slice(0, 300)}`);
+      throw new Error(`Bitbucket pull-requests API failed (${res.status}): ${errorStart(errText, [authHeader.slice("Basic ".length), token])}`);
     }
 
     const page = (await res.json()) as BbPrPage;

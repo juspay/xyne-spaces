@@ -11,11 +11,13 @@
  *   DELETE /:id                         a custom connector: its owner or an org admin
  *
  * A custom connector is created "pending" and runs for no one until an admin of its org approves
- * it; any edit puts it back to "pending". Built-in rows can't be created, edited or deleted here.
+ * it; any edit puts it back to "pending". An edit, a rejection and a delete first take the approved
+ * address back at the data plane, and change nothing when that fails. Built-in rows can't be
+ * created, edited or deleted here.
  */
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, errMsg, HttpError } from "../lib/http.js";
 import { prisma } from "../db.js";
 import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
@@ -26,12 +28,28 @@ import * as org from "../acl/policies/org.js";
 import * as connector from "../acl/policies/connector.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
-import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
+import { clearConnectorTools, isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { forgetConnectorAddress } from "../lib/data-plane.js";
+import { createLogger } from "../logger.js";
 import { connectorApprovalTarget } from "xyne-claw-shared/mcp/connector-address";
 
+const log = createLogger("servers");
 const router = Router();
+
+/** A definition is a few templates and a form; this leaves plenty of room. */
+const MAX_DEFINITION_BYTES = 64 * 1024;
+/** Connectors one person may have waiting for review. */
+const MAX_PENDING_PER_PERSON = 50;
+
+/** Before a custom connector's row changes: its approved address is taken back, or nothing changes. */
+async function takeBackAddress(orgId: string, type: string): Promise<void> {
+  await forgetConnectorAddress(orgId, type).catch((err: unknown) => {
+    log.warn(`[servers] address of ${type} in org=${orgId} not taken back: ${errMsg(err)}`);
+    throw new HttpError(503, "The connector's approval couldn't be taken back, so nothing was changed. Try again in a moment.");
+  });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -44,6 +62,32 @@ function isAbsoluteHttpUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+const MASKED_VALUE = "[redacted]";
+
+function catalogValue(value: unknown): string {
+  return typeof value === "string" && /\{\{\s*[\w.:-]+\s*\}\}/.test(value) ? value : MASKED_VALUE;
+}
+
+// Keep template braces, repeated parameters and URL encoding intact.
+function catalogUrl(url: string): string {
+  return url
+    .replace(/^(\s*(?:https?:)?\/\/)([^/?#]*)@/i, (_, prefix: string, info: string) =>
+      prefix + info.split(/:(?![^{}]*\}\})/).map(catalogValue).join(":") + "@")
+    .replace(/\?[^#]*/, (query) => query.replace(/=([^&]*)/g, (_, value: string) => "=" + catalogValue(value)));
+}
+
+function catalogTemplate(template: unknown) {
+  if (!isRecord(template)) return null;
+  const { url, headers, ...rest } = template;
+  return {
+    ...rest,
+    ...(typeof url === "string" ? { url: catalogUrl(url) } : {}),
+    ...(isRecord(headers) ? {
+      headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, catalogValue(value)])),
+    } : {}),
+  };
 }
 
 /**
@@ -66,13 +110,15 @@ function validateConnectorConfig(input: {
   return null;
 }
 
+const NOT_APPROVABLE = "The connector's URL must start with a fixed https host, and its URL and headers must be plain ASCII text";
+
 type ServerWithCustom = Prisma.McpServerGetPayload<{ include: { custom: true } }>;
 
 /**
  * A catalog row for the UI. A custom connector's definition and review state come from its
  * CustomConnector row; `connectorMeta` keeps the shape the UI reads (owner, publish status).
  */
-function catalogRow(server: ServerWithCustom) {
+function catalogRow(server: ServerWithCustom, canEdit: boolean) {
   const { custom, ...registry } = server;
   return {
     ...registry,
@@ -84,7 +130,8 @@ function catalogRow(server: ServerWithCustom) {
           // The definition's version, sent back when approving it (see /publish-requests/:id/approve).
           definitionUpdatedAt: custom.updatedAt.toISOString(),
           credentialForm: custom.credentialForm,
-          httpConfigTemplate: custom.httpConfigTemplate,
+          url: canEdit ? server.url : catalogUrl(server.url),
+          httpConfigTemplate: canEdit ? custom.httpConfigTemplate : catalogTemplate(custom.httpConfigTemplate),
           healthcheckSpec: custom.healthcheckSpec,
           writeToolPolicy: custom.writeToolPolicy,
           connectorMeta: {
@@ -129,14 +176,18 @@ router.get("/credential-fields", guard({ who: ["user"], check: org.member }), as
 router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const orgId = getOrgId(req) ?? null;
   const requesterId = getRequesterId(req);
-  const servers = await prisma.mcpServer.findMany({ include: { custom: true }, orderBy: { name: "asc" } });
+  const servers = await prisma.mcpServer.findMany({
+    where: { OR: [{ custom: null }, ...(orgId ? [{ custom: { orgId } }] : [])] },
+    include: { custom: true },
+    orderBy: { name: "asc" },
+  });
   // An approved custom connector is listed to its whole org; until then, to its author and the
   // org's admins only (they review it).
   const admin = !!requesterId && !!orgId && (await isOrgAdmin(requesterId, orgId));
   const listed = servers.filter(
     (s) => isVisibleInOrg(s, orgId) && !SPACES_SERVERS.has(s.type) && (!s.custom || s.custom.status === "approved" || admin || s.custom.ownerUserId === requesterId),
   );
-  ok(res, listed.map(catalogRow));
+  ok(res, listed.map((s) => catalogRow(s, admin || (!!requesterId && s.custom?.ownerUserId === requesterId))));
 }));
 
 router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
@@ -161,12 +212,17 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   if (isBuiltInConnector(serverType)) throw conflict(`"${serverType}" is a built-in connector; its definition is in code`);
   if (!url || typeof url !== "string" || url.trim().length === 0) throw badRequest("url is required");
 
+  if (url.includes(MASKED_VALUE) || JSON.stringify(httpConfigTemplate)?.includes(MASKED_VALUE)) {
+    throw badRequest("Reload the connector definition to edit masked values.");
+  }
   const validationError = validateConnectorConfig({
     transport: transport === "stdio" ? "stdio" : "http",
     launchConfigTemplate,
     httpConfigTemplate,
   });
   if (validationError) throw badRequest(validationError);
+  // What an admin could never approve isn't saved.
+  if (!(await connectorApprovalTarget(serverType, httpConfigTemplate))) throw badRequest(NOT_APPROVABLE);
 
   const registry = {
     name: name.trim(),
@@ -185,8 +241,16 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     ...(writeToolPolicy !== undefined ? { writeToolPolicy } : {}),
   };
 
+  if (Buffer.byteLength(JSON.stringify({ ...registry, ...sent })) > MAX_DEFINITION_BYTES) {
+    throw badRequest(`A connector's definition can be at most ${MAX_DEFINITION_BYTES / 1024} KB`);
+  }
+
   const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
   if (!existing) {
+    const pending = await prisma.mcpServer.count({ where: { custom: { ownerUserId: requesterId, status: "pending" } } });
+    if (pending >= MAX_PENDING_PER_PERSON) {
+      throw conflict(`You already have ${pending} connectors waiting for review. Ask an org admin to review them first.`);
+    }
     const server = await prisma.mcpServer
       .create({
         data: { ...registry, type: serverType, custom: { create: { ...sent, ...review, org: { connect: { id: orgId } }, ownerUserId: requesterId } } },
@@ -197,6 +261,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
         if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw conflict(`A connector "${serverType}" already exists`);
         throw err;
       });
+    await clearConnectorTools(serverType);
     await writeAuditLog({
       actorUserId: requesterId,
       eventType: "MCP_CONNECTOR_CREATED",
@@ -204,7 +269,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
       description: `Created custom MCP connector ${server.type} (${server.name}) in org ${orgId}`,
       metadata: { type: server.type, orgId, httpConfigTemplate: server.custom?.httpConfigTemplate ?? null, credentialForm: server.custom?.credentialForm ?? null },
     });
-    res.status(201).json({ success: true, data: catalogRow(server) });
+    res.status(201).json({ success: true, data: catalogRow(server, true) });
     return;
   }
 
@@ -213,6 +278,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   if (existing.custom.ownerUserId !== requesterId && !(await isOrgAdmin(requesterId, orgId))) {
     throw forbidden("Only the connector's author or an org admin can edit it");
   }
+  await takeBackAddress(orgId, existing.type);
   const server = await prisma.mcpServer.update({
     where: { id: existing.id },
     data: { ...registry, custom: { update: { ...sent, ...review } } },
@@ -230,7 +296,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
       after: { url: server.url, httpConfigTemplate: server.custom?.httpConfigTemplate ?? null, credentialForm: server.custom?.credentialForm ?? null },
     },
   });
-  res.status(201).json({ success: true, data: catalogRow(server) });
+  res.status(201).json({ success: true, data: catalogRow(server, true) });
 }));
 
 router.post("/:id/request-publish", guard({ who: ["user"], params: { id: connector.customOwn } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
@@ -248,7 +314,7 @@ router.post("/:id/request-publish", guard({ who: ["user"], params: { id: connect
     targetId: server.id,
     description: `Asked again for review of custom MCP connector ${server.type} in org ${orgId}`,
   });
-  ok(res, catalogRow(updated));
+  ok(res, catalogRow(updated, true));
 }));
 
 router.get("/publish-requests", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
@@ -259,7 +325,7 @@ router.get("/publish-requests", guard({ who: ["user"], check: org.admin }), asyn
     include: { custom: true },
     orderBy: { updatedAt: "desc" },
   });
-  ok(res, servers.map(catalogRow));
+  ok(res, servers.map((s) => catalogRow(s, true)));
 }));
 
 /** An admin of the connector's org reviews it (the requester's org; another org's is "not found"). */
@@ -292,9 +358,9 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
   if (typeof reviewedAt === "string" && new Date(reviewedAt).getTime() !== server.custom.updatedAt.getTime()) {
     throw conflict("The connector changed since you opened it; review it again");
   }
-  // The admin's passkey approves where it goes; the data plane keeps that address.
-  const target = connectorApprovalTarget(server.type, String(httpTemplate["url"] ?? ""));
-  if (!target) throw badRequest("The connector's URL must start with a fixed https host");
+  // The admin's passkey approves its URL and header templates; the data plane keeps their hash.
+  const target = await connectorApprovalTarget(server.type, httpTemplate);
+  if (!target) throw badRequest(NOT_APPROVABLE);
   await requireAdminPasskey(req, "mcp-connector-approve", target);
   const { count } = await prisma.customConnector.updateMany({
     where: { mcpServerId: server.id, status: "pending", updatedAt: server.custom.updatedAt },
@@ -309,12 +375,13 @@ router.post("/publish-requests/:id/approve", guard({ who: ["user"], params: { id
     description: `Approved custom MCP connector ${server.type} in org ${orgId}`,
     metadata: { type: server.type, orgId, httpConfigTemplate: server.custom.httpConfigTemplate },
   });
-  ok(res, catalogRow(updated));
+  ok(res, catalogRow(updated, true));
 }));
 
 router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id: connector.custom }, check: org.admin }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId, server } = await reviewable(req);
   const { note } = req.body as { note?: string };
+  await takeBackAddress(orgId, server.type);
   const updated = await prisma.mcpServer.update({
     where: { id: server.id },
     data: { custom: { update: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: typeof note === "string" ? note : null } } },
@@ -326,12 +393,13 @@ router.post("/publish-requests/:id/reject", guard({ who: ["user"], params: { id:
     targetId: server.id,
     description: `Rejected custom MCP connector ${server.type} in org ${orgId}`,
   });
-  ok(res, catalogRow(updated));
+  ok(res, catalogRow(updated, true));
 }));
 
 router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const { requesterId, orgId } = requesterInOrg(req);
   const server = await customInOrg(req.params.id, orgId);
+  await takeBackAddress(orgId, server.type);
   await prisma.mcpServer.delete({ where: { id: server.id } });
   // The definition as it was, so a deleted connector can be restored from the audit log.
   await writeAuditLog({

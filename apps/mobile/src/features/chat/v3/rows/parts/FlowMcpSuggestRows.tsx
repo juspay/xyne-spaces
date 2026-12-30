@@ -38,23 +38,17 @@ export const ConnectorLogo = ({
 export const ConnectorRow = ({
   connector,
   isConnected,
-  isBusy,
-  hasError,
   canConnect,
   borderColor,
   mutedColor,
-  onConnect,
-  onOpenDetail,
+  onOpen,
 }: {
   connector: McpSuggestConnector;
   isConnected: boolean;
-  isBusy: boolean;
-  hasError: boolean;
   canConnect: boolean;
   borderColor: string;
   mutedColor: string;
-  onConnect: () => void;
-  onOpenDetail: () => void;
+  onOpen: () => void;
 }): ReactElement => (
   <View
     style={{
@@ -71,7 +65,7 @@ export const ConnectorRow = ({
       onPressIn={event => event.stopPropagation()}
       onPress={event => {
         event.stopPropagation();
-        onOpenDetail();
+        onOpen();
       }}
       style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 8, minWidth: 0 }}
     >
@@ -85,9 +79,6 @@ export const ConnectorRow = ({
             {connector.description}
           </Text>
         ) : null}
-        {hasError ? (
-          <Text className='text-xs leading-5 text-destructive'>Could not connect. Try again.</Text>
-        ) : null}
       </View>
     </Pressable>
     {isConnected ? (
@@ -96,15 +87,14 @@ export const ConnectorRow = ({
       </Text>
     ) : (
       <Button
-        label={isBusy ? 'Connecting…' : 'Connect'}
+        label='Connect'
         variant='secondary'
         size='xs'
-        loading={isBusy}
-        disabled={!canConnect || isBusy}
+        disabled={!canConnect}
         onPressIn={event => event.stopPropagation()}
         onPress={event => {
           event.stopPropagation();
-          onConnect();
+          onOpen();
         }}
         accessibilityLabel={`Connect ${connector.name}`}
       />

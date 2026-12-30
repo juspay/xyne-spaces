@@ -180,7 +180,8 @@ async function sendTwinReplyDraft(
     ...(ctx.sourceMessageId ? { sourceMessageId: ctx.sourceMessageId } : {}),
     mentionedUserId: ctx.mentionedUserId,
     workspaceId: ctx.workspaceId ?? "",
-    ...(ctx.senderId ? { senderId: ctx.senderId } : {}),
+    // One built from the run's row doesn't know who asked.
+    ...(ctx.senderId && !ctx.fromRow ? { senderId: ctx.senderId } : {}),
     ...(ctx.senderName ? { senderName: ctx.senderName } : {}),
     ...(ctx.channelName ? { channelName: ctx.channelName } : {}),
     ...(ctx.task ? { incomingTask: ctx.task } : {}),

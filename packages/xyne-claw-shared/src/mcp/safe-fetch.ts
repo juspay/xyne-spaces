@@ -12,6 +12,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { BlockList, isIP, isIPv6 } from "node:net";
 import { Agent } from "undici";
+import { followChecked } from "./outbound.js";
 
 export type SafeFetchErrorCode =
   | "invalid-url" | "blocked-scheme" | "blocked-userinfo" | "blocked-address"
@@ -230,7 +231,7 @@ function normalizeHeaders(source: RequestInit["headers"]): Record<string, string
 function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => {
     const lower = name.toLowerCase();
-    return !SENSITIVE_HEADERS.has(lower) && !lower.startsWith("x-auth-") && !lower.includes("api-key");
+    return !SENSITIVE_HEADERS.has(lower) && !/^x-(auth|claw|xyne-claw|usage)-/.test(lower) && !lower.includes("api-key");
   }));
 }
 
@@ -264,6 +265,12 @@ function streamThenClose(response: Response, agent: { close(): Promise<unknown> 
 }
 
 async function bufferCapped(response: Response, maxBytes: number, url: string): Promise<Response> {
+  const { status, statusText, headers } = response;
+  return new Response(await readCapped(response, maxBytes, url), { status, statusText, headers });
+}
+
+/** The whole body, or SafeFetchError `response-too-large` as soon as it passes `maxBytes`. */
+export async function readCapped(response: Response, maxBytes: number, url: string): Promise<Buffer<ArrayBuffer>> {
   const chunks: Buffer[] = [];
   let total = 0;
   if (response.body) {
@@ -283,8 +290,7 @@ async function bufferCapped(response: Response, maxBytes: number, url: string): 
       await reader.cancel().catch(() => undefined);
     }
   }
-  const { status, statusText, headers } = response;
-  return new Response(Buffer.concat(chunks), { status, statusText, headers });
+  return Buffer.concat(chunks);
 }
 
 /**
@@ -292,7 +298,7 @@ async function bufferCapped(response: Response, maxBytes: number, url: string): 
  * re-checks every resolved address, then connects to the pinned address so the
  * name cannot be re-resolved to a private target between check and connect.
  * Redirects are followed manually and re-validated per hop; sensitive headers
- * are dropped on any origin change. `maxRedirects: 0` returns the redirect
+ * are dropped on any origin change. `maxRedirects: 0` (or `redirect: "manual"`) returns the redirect
  * response instead of following it.
  */
 export async function safeFetch(
@@ -300,7 +306,7 @@ export async function safeFetch(
   init: RequestInit = {},
   opts: SafeFetchOptions = {},
 ): Promise<Response> {
-  const maxRedirects = opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  const maxRedirects = init.redirect === "manual" ? 0 : (opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS);
   const maxBytes = opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   // The caller's own signal sets the deadline; opts.timeoutMs (or the default, when
   // there is no signal) adds one.
@@ -419,9 +425,9 @@ function hostListed(host: string, hosts: readonly string[]): boolean {
 /**
  * A `fetch` for streaming and long-lived connections. Bodies are not buffered and
  * there is no timeout (the caller owns both). Every connection the agent opens,
- * redirects included, resolves its host through a lookup that refuses blocked
+ * redirects included (followed here, at most five), resolves its host through a lookup that refuses blocked
  * addresses, so a name cannot pass the check and then connect somewhere private.
- * Literal-IP hosts never reach a lookup, so the URL itself is checked per request.
+ * Literal-IP hosts never reach a lookup, so the URL itself is checked for every hop.
  */
 export function createStreamingFetch(opts: StreamingFetchOptions = {}): typeof fetch {
   const hosts = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
@@ -442,13 +448,18 @@ export function createStreamingFetch(opts: StreamingFetchOptions = {}): typeof f
   };
   const agent = new Agent({ connect: { lookup }, ...(opts.quietMs ? { headersTimeout: opts.quietMs, bodyTimeout: opts.quietMs } : {}) });
 
-  return (input, init) => {
-    const raw = input instanceof Request ? input.url : String(input);
-    const parsed = new URL(raw);
-    const trusted = hostListed(parsed.hostname, hosts) || isAllowlistedPrivateOrigin(raw);
-    if (!trusted) parseSafeUrl(raw, {});
-    const requestInit: Record<string, unknown> = { ...init, dispatcher: agent };
-    return fetch(input, requestInit as RequestInit);
+  const send = async (url: string, init: RequestInit): Promise<Response> => {
+    const trusted = hostListed(new URL(url).hostname, hosts) || isAllowlistedPrivateOrigin(url);
+    if (!trusted) parseSafeUrl(url, {});
+    const requestInit: Record<string, unknown> = { ...init, redirect: "manual", dispatcher: agent };
+    return fetch(url, requestInit as RequestInit);
+  };
+
+  return async (input, init) => {
+    if (!(input instanceof Request)) return followChecked(String(input), init ?? {}, send);
+    const { method, headers, signal } = input;
+    const body = input.body ? { body: await input.arrayBuffer() } : {};
+    return followChecked(input.url, { method, headers, signal, ...body, ...init }, send);
   };
 }
 

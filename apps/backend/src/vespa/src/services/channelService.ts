@@ -64,16 +64,16 @@ export class ChannelService {
     this.vespa = vespaClient;
   }
 
-  getChannelParticipants = async (channelId: string, userId: string): Promise<string[]> => {
+  /** The caller checks that the user may see the channel: the query is limited to the workspace alone. */
+  getChannelParticipants = async (channelId: string, workspaceId: string): Promise<string[]> => {
     try {
       const yql = YqlBuilder.create({
-        userId,
-        requirePermissions: true,
+        requirePermissions: false,
         sources: [channelSchema],
       })
         .select('permissions')
         .from(channelSchema)
-        .where(contains('docId', channelId))
+        .where(and([contains('docId', channelId), contains('workspaceId', workspaceId)]))
         .build();
       const payload = {
         yql,
@@ -81,7 +81,7 @@ export class ChannelService {
         'ranking.profile': 'unranked',
       };
 
-      const response = await this.vespa.search<VespaSearchResponse>(payload);
+      const response = await this.vespa.search<VespaSearchResponse>(payload, { workspaceId });
       const fields = response.root?.children?.[0]?.fields as { permissions?: string[] } | undefined;
       return fields?.permissions ?? [];
     } catch (error) {

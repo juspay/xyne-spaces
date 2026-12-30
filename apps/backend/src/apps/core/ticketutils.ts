@@ -5,6 +5,7 @@ import { TicketRepository, emitTicketCreated } from '@/database/repositories/tic
 import { DatabaseClient } from '@/database/client';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import type { Prisma } from '@prisma/client';
+import type { UnreadableString } from '@xyne/spec';
 import {
   MessageType,
   TicketPriority,
@@ -51,7 +52,8 @@ const CreateTicketParamsSchema = z.object({
       fieldId: z.string().min(1, 'Field ID is required').trim(),
       fieldName: z.string().trim().optional(),
       fieldValue: z.string(),
-      value: z.custom<Prisma.InputJsonValue>(() => true),
+      value: z.custom<Prisma.InputJsonValue | UnreadableString>(() => true),
+      textHash: z.string().optional(),
     })),
   }).optional(),
 });

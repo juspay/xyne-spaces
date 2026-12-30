@@ -12,24 +12,34 @@ export interface SearchEvalQueryInput {
   goldId: string;
 }
 
-/** One of up to 20 fetched hits kept alongside a run result, for manual
- *  review/debugging — the first 10 are what's actually scored for hit/rank;
- *  10-20 exist purely so a "miss" row can show where the gold doc really
- *  landed instead of just "not in the top 10". `id` is the result's own
- *  Vespa docId — the same value goldId is scored against — `xyneId` is a
- *  ticket's human-facing number when the hit is a ticket. `messageId`/
- *  `conversationId` are kept for message-specific display. */
+/** One of up to 20 fetched hits kept alongside a run result: its ids, rank and
+ *  score. The first 10 are what's scored for hit/rank; 11-20 show where the gold
+ *  doc of a "miss" landed. `id` is the result's own Vespa docId — the value
+ *  goldId is scored against — and `xyneId` a ticket's human-facing number. */
 export interface SearchEvalTopResult {
-  id?: string | null;
-  xyneId?: string | null;
-  messageId?: string | null;
-  conversationId?: string | null;
-  relevanceScore?: number | null;
-  snippet?: string | null;
-  /** Full untouched result object (title, type, subtitle, metadata, the
-   *  complete searchContext) — everything the search API returned for this
-   *  hit, for switching between and inspecting each of the top-20 in full. */
-  raw?: Record<string, unknown> | null;
+  rank: number;
+  id: string | null;
+  xyneId: string | null;
+  messageId: string | null;
+  conversationId: string | null;
+  relevanceScore: number | null;
+}
+
+/** A run's hits in the shape above, on write and on read: any other field of a stored hit is left out. */
+export function toTopResults(value: unknown): SearchEvalTopResult[] {
+  if (!Array.isArray(value)) return [];
+  const id = (v: unknown) => (typeof v === "string" ? v : null);
+  return value.map((hit, idx) => {
+    const r = (hit ?? {}) as Record<string, unknown>;
+    return {
+      rank: idx + 1,
+      id: id(r["id"]),
+      xyneId: id(r["xyneId"]),
+      messageId: id(r["messageId"]),
+      conversationId: id(r["conversationId"]),
+      relevanceScore: typeof r["relevanceScore"] === "number" ? r["relevanceScore"] : null,
+    };
+  });
 }
 
 /** One captured Vespa query stage, kept for manual confirmation in the UI. */
@@ -235,13 +245,13 @@ export const searchEvalRepository = {
         queryId: input.queryId,
         hit: input.hit,
         rank: input.rank ?? null,
-        topResults: input.topResults as unknown as Prisma.InputJsonValue,
+        topResults: toTopResults(input.topResults) as unknown as Prisma.InputJsonValue,
         debug: (input.debug ?? []) as unknown as Prisma.InputJsonValue,
       },
       update: {
         hit: input.hit,
         rank: input.rank ?? null,
-        topResults: input.topResults as unknown as Prisma.InputJsonValue,
+        topResults: toTopResults(input.topResults) as unknown as Prisma.InputJsonValue,
         debug: (input.debug ?? []) as unknown as Prisma.InputJsonValue,
       },
     }),

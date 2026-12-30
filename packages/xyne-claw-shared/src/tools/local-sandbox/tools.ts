@@ -7,7 +7,7 @@ export const deliverFiles: ToolDefinition = {
   name: "Deliver Files",
   description:
     "LOCAL-HARNESS delivery: send finished files from the LOCAL working directory to the user " +
-    "(workspace-relative paths). They appear in the workspace panel, and /design and /dashboard also get a " +
+    "(workspace-relative paths). They appear in the workspace panel, and /design also gets a " +
     "live share link.\n\n" +
     "Pick the right delivery tool — all three send a file, from different places:\n" +
     "- `deliver-files` (this one) — files on the USER'S machine, desktop app only.\n" +
@@ -31,24 +31,4 @@ export const deliverFiles: ToolDefinition = {
   },
 };
 
-export const pageOpenFile: ToolDefinition = {
-  slug: "page-open-file",
-  name: "Page Open File",
-  description:
-    "Open an HTML file from your working directory in the workspace panel beside the chat so you can inspect it with " +
-    "page-read/page-snapshot. Pass a workspace-relative path.",
-  source: SOURCE,
-  harness: "local",
-  inputSchema: {
-    type: "object",
-    properties: {
-      path: { type: "string", description: "Workspace-relative path of the HTML file to open." },
-    },
-    required: ["path"],
-  },
-  async execute() {
-    return "Use sandbox-pw-navigate on server runs.";
-  },
-};
-
-export const LOCAL_SANDBOX_TOOLS: ToolDefinition[] = [deliverFiles, pageOpenFile];
+export const LOCAL_SANDBOX_TOOLS: ToolDefinition[] = [deliverFiles];

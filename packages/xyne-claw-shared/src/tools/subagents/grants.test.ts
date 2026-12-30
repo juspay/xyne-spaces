@@ -20,14 +20,14 @@ describe("findUnusedGrants", () => {
   const cfg: AgentToolsConfig = {
     subagents: ["spaces", "grafana"],
     direct: ["spaces-create-ticket"],
-    custom: ["web-search", "deep-research"],
+    custom: ["web-search", "generate-image"],
   };
 
   it("reports only grants that no observed tool exercised", () => {
     const unused = findUnusedGrants(cfg, ["spaces__spaces-search", "spaces-create-ticket", "web-search"]);
     expect(unused).toEqual([
       { kind: "subagents", grant: "grafana" },
-      { kind: "custom", grant: "deep-research" },
+      { kind: "custom", grant: "generate-image" },
     ]);
   });
 

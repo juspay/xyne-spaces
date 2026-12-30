@@ -42,6 +42,7 @@ export interface DesignVersion {
 export const DESIGN_INSPECTOR_EVENT = 'xyne-design-node-selected';
 export const DESIGN_INSPECTOR_MODE_EVENT = 'xyne-design-inspector-mode';
 export const DESIGN_EDIT_EVENT = 'xyne-design-text-edited';
+export const DESIGN_EDIT_BEGAN_EVENT = 'xyne-design-text-edit-began';
 export const DESIGN_SCROLL_EVENT = 'xyne-design-scroll';
 export const DESIGN_SCROLL_RESTORE_EVENT = 'xyne-design-scroll-restore';
 export const DESIGN_VERIFY_EVENT = 'xyne-design-verify-selection';
@@ -254,6 +255,7 @@ export function withDesignInspector(html: string): string {
     editingOriginalText = String(element.textContent || '');
     editingOutline = element.style.outline;
     editingOutlineOffset = element.style.outlineOffset;
+    window.parent.postMessage({ type: '${DESIGN_EDIT_BEGAN_EVENT}' }, '*');
     element.setAttribute('contenteditable', 'true');
     element.style.outline = '2px dashed #7657ff';
     element.style.outlineOffset = '2px';

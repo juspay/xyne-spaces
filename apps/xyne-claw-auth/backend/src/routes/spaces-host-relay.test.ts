@@ -80,7 +80,7 @@ describe("Spaces host relay, real host tokens", () => {
   it("an approved Flow card's call (a token with no run) runs as the token's person", async () => {
     const token = mintSpacesHostToken({ user: "spaces-a", ws: "ws-1", server: "xyne-spaces" });
     expect((await relay("/attachments/ingest", token, { attachments: [] })).status).toBe(200);
-    expect(m.ingest).toHaveBeenCalledWith({ attachments: [] });
+    expect(m.ingest).toHaveBeenCalledWith({ attachments: [], person: "spaces-a" });
     expect(m.stored).toEqual([]);
     expect(m.seen).toEqual([expect.objectContaining({ kind: "user", userId: "user-a" })]);
   });

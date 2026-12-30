@@ -58,6 +58,16 @@ describe("validateMcpProposal — never carries credentials", () => {
     expect(r.error).toContain("secret");
   });
 
+  it("rejects a url with a key in its path, query or fragment, and a key within other text", () => {
+    const key = `ghp_${"a1B2".repeat(9)}`;
+    for (const tail of [`?api_key=x1`, `?api-key=x1`, `?q=${key}`, `/${key}/mcp`, `#token=x1`, `#${key}`]) {
+      expect(validateMcpProposal({ ...good, url: good.url + tail }).error).toContain("url carries a credential");
+    }
+    expect(validateMcpProposal({ ...good, description: `use ${key} here` }).ok).toBe(false);
+    expect(validateMcpProposal({ ...good, headerNames: [key] }).ok).toBe(false);
+    expect(validateMcpProposal({ ...good, url: `${good.url}/sk-tools?region=eu&toolsets=a,b` }).ok).toBe(true);
+  });
+
   it("keeps header NAMES — the user fills the values", () => {
     const r = validateMcpProposal({ ...good, headerNames: ["X-Api-Key", "X-Tenant"] });
     expect(r.ok).toBe(true);
@@ -65,8 +75,9 @@ describe("validateMcpProposal — never carries credentials", () => {
   });
 
   it("does not mistake ordinary prose for a secret", () => {
-    const r = validateMcpProposal({ ...good, description: "Acme's ticketing and search tools" });
-    expect(r.ok).toBe(true);
+    for (const description of ["Acme's ticketing and search tools", "Sign in with your username and password to connect", "Uses Bearer authentication", "Password manager tools"]) {
+      expect(validateMcpProposal({ ...good, description }).ok).toBe(true);
+    }
   });
 });
 

@@ -1,3 +1,4 @@
+import { dropElement, stripTags } from "xyne-claw-shared/text-clean";
 import type { GmailMessage, GmailPart } from "./gmail-api.js";
 
 export interface Address {
@@ -137,12 +138,12 @@ function findPart(part: GmailPart | undefined, mime: string): GmailPart | null {
 
 export function stripHtml(html: string): string {
   return decodeEntities(
-    html
-      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/g, " "),
+    stripTags(
+      dropElement(dropElement(html, "script", " "), "style", " ")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n"),
+      " ",
+    ).replace(/&nbsp;/g, " "),
   )
     .replace(/[ \t]+/g, " ")
     .replace(/\n\s*\n+/g, "\n\n")

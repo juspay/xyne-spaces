@@ -1,11 +1,12 @@
 import { Router, type Request, type Response } from "express";
-import { errMsg } from "../lib/errors.js";
+import { errKind, errMsg } from "../lib/errors.js";
 import { randomUUID } from "node:crypto";
 import { CONFIG } from "../config.js";
 import type { FlowDefinition } from "xyne-claw-shared";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftCardForTurn } from "../lib/agent-draft-card.js";
 import { requireAuth, requireResultToken, resultRun } from "../middleware/require-auth.js";
+import { runStartLimiter } from "../middleware/rate-limiters.js";
 import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
@@ -65,11 +66,12 @@ import {
 import { pushDelta, pushToolPart, endDeltaCoalescer } from "../lib/live-delta-coalescer.js";
 import { finalTurnFields, widgetErrorContent, type AssistantPart } from "../lib/chat-run-record.js";
 import { redisService } from "../redis.js";
+import { eventReader, sealEvent } from "../lib/channel-events.js";
+import { whenStored } from "../lib/stored-turn.js";
 import {
   branchPiConversationId,
-  piSessionStoreKey,
+  endRefusedTurn,
   resolvePiConversationIdForPath,
-  cloneBranchSession,
   type ChatTreeMessage,
 } from "./lib/branching.js";
 import { buildCallbackBodyFromDone } from "./lib/sse-done-callback.js";
@@ -78,7 +80,8 @@ import { createLogger } from "../logger.js";
 import { runStreamCallback, type CallbackOutcome } from "../lib/run-callbacks.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { inRootContext } from "../lib/root-context.js";
-import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { cancelRun, cloneSession, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import { requestSpacesAuth } from "../lib/spaces-session.js";
 import { revealAnswerBody } from "../lib/reveal-answer.js";
@@ -178,7 +181,7 @@ function normalizeRunStatus(status: unknown): "completed" | "failed" | "cancelle
    Redis being down degrades to liveness loss only — the message is
    still persisted and shows on the next /messages fetch.
    ───────────────────────────────────────────────────────────────────── */
-const STREAM_EVENTS_CHANNEL = "run-stream:events";
+const STREAM_EVENTS_CHANNEL = "sealed:run-stream:events";
 const STREAM_PERSIST_KEY_PREFIX = "run-stream:msg-persisted:";
 
 interface PersistedAttachment {
@@ -221,13 +224,14 @@ function ensureStreamEventsSubscriber(): void {
 function openStreamEventsSubscriber(): void {
   _streamSubReady = true;
   const sub = redisService.getConnection().duplicate();
+  const readEvent = eventReader();
   sub.subscribe(STREAM_EVENTS_CHANNEL).catch((err) => {
     _streamSubReady = false;
     log.error("[run-stream] events subscribe failed (cross-pod SSE forwarding off):", err instanceof Error ? err.message : err);
   });
   sub.on("message", (_ch: string, raw: string) => {
-    let msg: StreamBusEvent;
-    try { msg = JSON.parse(raw) as StreamBusEvent; } catch { return; }
+    const msg = readEvent<StreamBusEvent>(STREAM_EVENTS_CHANNEL, raw);
+    if (!msg) return;
     if (msg.kind === "follow_ups") {
       // The answer's pendingStreams entry is gone by now; the held stream is
       // tracked separately. Never republish — every pod already got this.
@@ -272,7 +276,7 @@ function partIdOf(body: Record<string, unknown>): { partId?: string } {
 function publishStreamEvent(event: StreamBusEvent): void {
   ensureStreamEventsSubscriber();
   redisService.getConnection()
-    .publish(STREAM_EVENTS_CHANNEL, JSON.stringify(event))
+    .publish(STREAM_EVENTS_CHANNEL, sealEvent(STREAM_EVENTS_CHANNEL, event))
     .catch((err) => log.warn("[run-stream] events publish failed:", err instanceof Error ? err.message : err));
 }
 
@@ -513,7 +517,7 @@ export async function persistRunStreamResult(args: {
           ...(reactArtifact ? { metadata: { reactArtifact } } : {}),
         });
       } catch (attErr) {
-        log.error(`[run-stream] Failed to persist attachment ${att.fileName}:`, errMsg(attErr));
+        log.error(`[run-stream] Failed to persist attachment ${args.attachments.indexOf(att)} of message ${assistantMsg.id}:`, errKind(attErr));
       }
     }
   }
@@ -560,6 +564,7 @@ function turnConfig(sent: unknown): Record<string, unknown> {
 publicRouter.post(
   "/",
   requireAuth,
+  runStartLimiter,
   guard({
     who: ["user"],
     body: { userId: self, conversationId: conversation.write, designArtifactAttachmentId: attachment.own },
@@ -599,11 +604,10 @@ publicRouter.post(
       ticketIds,
       callIds,
       attachedContext,
-      attachments,
+      attachments: sentAttachments,
       contextFiles,
       researchContext,
       webSearchEnabled,
-      deepResearchEnabled,
       /** Per-message provider fast mode (Spaces composer ⚡ toggle). Overrides
        *  the agent's modelSettings.speed for THIS run only; absent = agent
        *  default. Invalid values are ignored rather than 400d — this route is
@@ -665,7 +669,12 @@ publicRouter.post(
       res.status(400).json({ success: false, error: "Invalid Design Studio artifact" });
       return;
     }
-
+    // A file comes with its bytes. Any other field a client sends is left out.
+    const attachments = Array.isArray(sentAttachments)
+      ? (sentAttachments as StreamAttachment[])
+          .filter((a) => typeof a?.data === "string")
+          .map((a) => ({ fileName: String(a.fileName ?? "attachment"), mimeType: String(a.mimeType ?? "application/octet-stream"), data: a.data }))
+      : undefined;
 
     const normalizedDesignSelection = (() => {
       if (studioMode !== "design" || !designSelection || typeof designSelection !== "object") return null;
@@ -970,7 +979,6 @@ publicRouter.post(
     let createdUserMessageId: string | undefined;
     let piConversationId: string = convId;
     let cloneSourcePiConversationId: string | null = null;
-    let cloneBranchMode: "lastUser" | "beforeLastUser" = "lastUser";
     let followUpHistoryLeafId: string | null = null;
     let userMsg: Awaited<ReturnType<typeof chatMessageRepository.create>> | undefined;
 
@@ -1025,7 +1033,6 @@ publicRouter.post(
         existingAssistantId ?? resolvedParentUserMessageId,
         convId,
       );
-      cloneBranchMode = "beforeLastUser";
       handoffLeafId = followUpHistoryLeafId;
       cloneOwnerSlug = existingMessageRows.find((m) => m.id === (existingAssistantId ?? resolvedParentUserMessageId))?.agentSlug ?? null;
     } else if (isEditUserMessageFlag && editedUserMessageIdStr) {
@@ -1042,7 +1049,6 @@ publicRouter.post(
         editedUserMessageIdStr,
         convId,
       );
-      cloneBranchMode = "beforeLastUser";
       followUpHistoryLeafId = requestedParent?.id ?? null;
       handoffLeafId = requestedParent?.id ?? null;
       cloneOwnerSlug = existingMessageRows.find((m) => m.id === editedUserMessageIdStr)?.agentSlug ?? null;
@@ -1178,24 +1184,25 @@ publicRouter.post(
       );
     } else if (cloneSourcePiConversationId && assistantMsg) {
       piConversationId = branchPiConversationId(convId, assistantMsg.id);
-      const cloneSourceSessionKey = piSessionStoreKey(cloneSourcePiConversationId, slug);
-      const cloneTargetSessionKey = piSessionStoreKey(piConversationId, slug);
-      log.info(
-        `[run-stream] branch clone start conv=${convId} agent=${slug} mode=${cloneBranchMode} source=${cloneSourceSessionKey} target=${cloneTargetSessionKey}`,
-      );
-      const cloneRes = await cloneBranchSession({
-        sourceConversationId: cloneSourceSessionKey,
-        targetConversationId: cloneTargetSessionKey,
-        branchMode: cloneBranchMode,
-      }).catch((err) => {
-        log.error("[run-stream] branch clone threw:", err instanceof Error ? err.message : err);
-        return { success: false, error: PLATFORM_TEXT.branchFailed } as const;
+      log.info(`[run-stream] branch clone start conv=${convId} agent=${slug} source=${cloneSourcePiConversationId} target=${piConversationId}`);
+      // The turn's own signature asks for the copy, as it does for its run.
+      const cloneRes = await cloneSession({
+        agent: { id: agentRow.id, orgId, slug },
+        userId: await resolveCanonicalUserIdOrSelf(userId),
+        conversationId: convId,
+        source: cloneSourcePiConversationId,
+        target: piConversationId,
+        deviceSignature: browserRunFromRequest(req).deviceSignature,
       });
       log.info(`[run-stream] branch clone result success=${cloneRes.success}`);
       if (!cloneRes.success) {
-        const errContent = cloneRes.error ?? PLATFORM_TEXT.branchFailed;
-        await chatMessageRepository.update(assistantMsg.id, { content: PLATFORM_TEXT.branchFailed, status: "failed" }).catch(() => {});
-        res.status(500).json({ success: false, error: errContent });
+        const refused = cloneRes.error === RUN_APPROVAL_REQUIRED;
+        const errContent = refused ? PLATFORM_TEXT.agentStartFailed : PLATFORM_TEXT.branchFailed;
+        await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" }).catch(() => {});
+        await failChatRun(runSessionId, cloneRes.error ?? errContent);
+        pendingRunSessionId = undefined;
+        if (refused) endRefusedTurn(res, "error", { error: errContent, errorCode: RUN_APPROVAL_REQUIRED });
+        else res.status(500).json({ success: false, error: cloneRes.error ?? errContent });
         return;
       }
     }
@@ -1232,7 +1239,7 @@ publicRouter.post(
           persistedUserAttachmentIds.push(row.id);
           harnessAttachments.push({ id: row.id, fileName: att.fileName, mimeType: att.mimeType });
         } catch (attErr) {
-          log.warn(`[run-stream] Failed to persist user attachment ${att.fileName}:`, errMsg(attErr));
+          log.warn(`[run-stream] Failed to persist user attachment ${incomingAttachments.indexOf(att)} conv=${convId}:`, errKind(attErr));
         }
       }
 
@@ -1333,8 +1340,8 @@ publicRouter.post(
             });
           } catch (fetchErr) {
             log.warn(
-              `[run-stream] Failed to rehydrate prior attachment ${row.originalFilename} (${row.id}):`,
-              errMsg(fetchErr),
+              `[run-stream] Failed to rehydrate prior attachment ${row.id}:`,
+              errKind(fetchErr),
             );
           }
         }
@@ -1435,6 +1442,13 @@ publicRouter.post(
         },
         allowDebug,
       });
+      if (assistantMsg) {
+        whenStored({ messageId: assistantMsg.id, sessionId: runSessionId }, () => pendingStreams.has(streamId), (turn) => {
+          pendingStreams.delete(streamId);
+          streamMeta.delete(streamId);
+          resolve(turn);
+        });
+      }
 
       setTimeout(() => {
         if (pendingStreams.has(streamId)) {
@@ -1628,7 +1642,6 @@ publicRouter.post(
       ...(resolvedProviderOrder ? { providerOrder: resolvedProviderOrder } : {}),
       researchContext,
       webSearchEnabled,
-      deepResearchEnabled,
       agentConfig: withAiScreenPresentationTools(
         enrichedAgentConfig,
         (agentRow.config as Record<string, unknown> | null)?.["tools"],
@@ -2058,7 +2071,7 @@ publicRouter.post(
     if (pendingRunSessionId) await failChatRun(pendingRunSessionId, err);
     if (pendingAssistantMsgId) {
       await chatMessageRepository
-        .update(pendingAssistantMsgId, {
+        .finishRunning(pendingAssistantMsgId, {
           content: PLATFORM_TEXT.stoppedUnexpectedly,
           status: "failed",
         })
@@ -2143,7 +2156,7 @@ publicRouter.post("/cancel", requireAuth, guard({ who: ["user"] }), async (req: 
  *
  * Pod-independent: the SSE stream may live on a different replica than the
  * one this POST landed on. We build the SSE event list and either send it
- * to the local stream or publish it onto the run-stream:events bus for the
+ * to the local stream or publish it onto STREAM_EVENTS_CHANNEL for the
  * owning pod to forward. agent_run progress updates run on this pod
  * regardless — they're keyed on sessionId.
  */
@@ -2158,7 +2171,7 @@ export async function handleRunStreamProgress(sid: string, streamId: string, bod
   // Only the stream of the run its token names (requireResultToken): its own pod's map says so
   // itself, another pod reads the run bound to it (lib/callback-binding.ts).
   const local = streamMeta.get(streamId);
-  const run = local?.sessionId === sid ? { ...local, sid } : await boundRun(streamId, sid).catch(() => null);
+  const run = local?.sessionId === sid ? { ...local, sid } : await boundRun(streamId).catch(() => null);
   if (run?.sid !== sid) return { status: run ? 403 : 503, body: { success: false, error: run ? "not this stream's run" : "try again" } };
   return { status: 200, body: { success: true }, after: () => sendRunStreamProgress(streamId, run, body) };
 }
@@ -2266,13 +2279,12 @@ async function sendRunStreamProgress(streamId: string, run: Omit<BoundRun, "sid"
  * Pod-independent: persistence + agent_run finalize run on whichever pod
  * receives this POST (claw's k8s Service load-balances across replicas).
  * If the browser's SSE stream lives on a different pod, the result event is
- * fanned out via the run-stream:events Redis channel so that pod can write
+ * fanned out via STREAM_EVENTS_CHANNEL so that pod can write
  * `event: done`. Redis SETNX on sessionId makes persistence idempotent
  * across claw's 3 callback retries.
  */
 internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
-  const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
-  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, res.locals["delivered"] as Record<string, unknown>, hint);
+  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, res.locals["delivered"] as Record<string, unknown>);
   res.status(out.status).json(out.body);
   await out.after?.();
 });
@@ -2280,16 +2292,16 @@ internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?
 /**
  * A run's result on its stream (/:streamId/callback): refused unless it is the stream's run, else
  * acked, then persisted and finalized as `stored`, and sent to the stream as `delivered`
- * (lib/reveal-answer.ts). `hint` is the placeholder the URL names.
+ * (lib/reveal-answer.ts).
  */
-export async function handleRunStreamCallback(sessionId: string, streamId: string, stored: Record<string, unknown>, delivered: Record<string, unknown>, hint?: string): Promise<CallbackOutcome> {
+export async function handleRunStreamCallback(sessionId: string, streamId: string, stored: Record<string, unknown>, delivered: Record<string, unknown>): Promise<CallbackOutcome> {
   // Only the stream of the run its token names (requireResultToken): the local
   // map on its own pod (SSE pod, SSE transport's in-process callback replay),
   // else the run bound to it (lib/callback-binding.ts). Checked before the ack:
   // Redis failing or a stream not bound yet is a 503, which claw retries.
   let meta = streamMeta.get(streamId);
   if (meta?.sessionId !== sessionId) {
-    const run = await boundRun(streamId, sessionId, hint).catch((err) => {
+    const run = await boundRun(streamId).catch((err) => {
       log.warn(`[run-stream] callback lookup failed for sessionId=${sessionId}:`, errMsg(err));
       return null;
     });
@@ -2694,10 +2706,10 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     // above, so a viewer's /messages refetch gets the final content) and tear
     // down the delta coalescer. A late partial write is already a status-guarded
     // no-op (persistRunStreamResult flipped status off "running").
+    if (sessionId) endDeltaCoalescer(sessionId);
     if (CONFIG.liveToolCallsEnabled && meta?.conversationId && meta.userId) {
       publishLiveEvent(meta.conversationId, { type: "done", conversationId: meta.conversationId, agentSlug: meta.agentSlug, userId: meta.userId, status, ...(followUpsPending ? { followUpsPending: true } : {}), ts: Date.now() });
     }
-    if (sessionId) endDeltaCoalescer(sessionId);
 
     // Resolve the SSE stream — locally if this pod owns it, otherwise fan
     // out via the cross-pod bus. The owning pod writes `event: done` and
@@ -2770,7 +2782,7 @@ internalRouter.post(
     const sid = resultRun(res).sid;
     const bound = streamMeta.get(req.params.streamId)?.sessionId === sid
       ? sid
-      : (await boundRun(req.params.streamId, sid).catch(() => null))?.sid;
+      : (await boundRun(req.params.streamId).catch(() => null))?.sid;
     if (bound !== sid) {
       res.status(404).json({ success: false, error: "Not found" });
       return;

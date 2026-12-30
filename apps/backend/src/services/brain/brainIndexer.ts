@@ -172,7 +172,7 @@ const put = (schema: string, ctx: BrainCtx, id: string, fields: Record<string, u
   writeBrainDocument(schema, vespaDocId(ctx.ownerId, id), { op: 'put', fields }, writeOptions(ctx.workspaceId));
 
 const remove = (schema: string, ctx: BrainCtx, id: string) =>
-  writeBrainDocument(schema, vespaDocId(ctx.ownerId, id), { op: 'delete' }, writeOptions(ctx.workspaceId));
+  writeBrainDocument(schema, vespaDocId(ctx.ownerId, id), { op: 'delete', ownerId: ctx.ownerId }, writeOptions(ctx.workspaceId));
 
 // ─── folders ──────────────────────────────────────────────────────────────
 
@@ -247,8 +247,9 @@ async function indexSource(ctx: BrainCtx, item: Item): Promise<void> {
     ingestedAt: item.createdAt.getTime(),
     occurredAt: occurredAtOf(item),
   });
-  // An upload waits for the person's next build. A call's source is written by the build run itself.
-  if (ctx.loc.folderPath.startsWith('sources/uploads')) {
+  // An upload, or a note Ask AI saved from a chat, waits for the person's next build. A call's source is
+  // written by the build run itself.
+  if (ctx.loc.folderPath.startsWith('sources/uploads') || ctx.loc.folderPath === 'sources/chats') {
     await addInboxItem({
       workspaceId: ctx.workspaceId,
       ownerUserId: ctx.ownerId,

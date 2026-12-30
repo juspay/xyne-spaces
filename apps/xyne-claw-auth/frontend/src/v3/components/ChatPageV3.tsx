@@ -1,7 +1,6 @@
 import { Fragment, forwardRef, useImperativeHandle, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { AgentMarkdown } from "../../components/AgentMarkdown";
 import {
   LightningIcon,
   PlusIcon,
@@ -58,6 +57,7 @@ import {
   approveChatAction,
   uploadChatAttachments,
   chatAttachmentDownloadUrl,
+  getDesignArtifactShare,
   publishDesignArtifact,
   revokeDesignArtifactShare,
   type AttachedContextRef,
@@ -77,6 +77,9 @@ import { DebugDrawer } from "../../components/DebugDrawer";
 import { MessageRatingButtons } from "../../components/MessageRatingButtons";
 import type { AgentLight } from "../../lib/types";
 import { useChatTitles } from "../../lib/useChatTitles";
+import { openFileInNewTab, openHtmlInNewTab } from "../../lib/previewHtml";
+import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
+import { visibleText } from "../../../../../../packages/xyne-claw-shared/src/flow/job-approval";
 import { Avatar, nameToHsl } from "./ui/Avatar";
 import { ReadonlyContextPills, iconForType } from "./ReadonlyContextPills";
 import { Dialog } from "./ui/Dialog";
@@ -159,9 +162,7 @@ function ChatAttachmentList({
 
   const openAttachment = async (attachment: ChatAttachmentMeta): Promise<void> => {
     try {
-      const url = URL.createObjectURL(await fetchChatAttachmentBlob(attachment, userId));
-      window.open(url, "_blank", "noopener,noreferrer");
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      await openFileInNewTab(await fetchChatAttachmentBlob(attachment, userId), attachment.originalFilename);
     } catch (err) {
       showSnackbar({
         variant: "error",
@@ -575,7 +576,7 @@ function stripMalformedCitations(text: string): string {
   return text.replace(CLAW_CITATION_MALFORMED_RE, "");
 }
 
-export interface CitationRef {
+interface CitationRef {
   toolCallId: string;
   chunkIndex: number;
   key: string;
@@ -591,14 +592,14 @@ export interface CitationChunk {
   title: string;
 }
 
-export interface CitationLookup {
+interface CitationLookup {
   invocation: ToolInvocation;
   messageId: string;
   chunk: CitationChunk;
   chunks: CitationChunk[];
 }
 
-export interface CitationSelection {
+interface CitationSelection {
   key: string;
   ref: CitationRef;
   citationNumber: number;
@@ -626,7 +627,7 @@ function citationNumberKey(toolCallId: string, chunkIndex: number): string {
   return `${normalizeCitationToolCallId(toolCallId)}#${chunkIndex}`;
 }
 
-export function buildCitationKeyAliases(toolCallId: string, chunkIndex: number): string[] {
+function buildCitationKeyAliases(toolCallId: string, chunkIndex: number): string[] {
   const raw = normalizeCitationToolCallId(toolCallId);
   const prefixed = toolCallId.startsWith("clf-") ? toolCallId : `clf-${toolCallId}`;
   return Array.from(new Set([
@@ -781,7 +782,7 @@ function extractInvocationResultText(result: string): string {
   return result;
 }
 
-export function parseInvocationCitationChunks(invocation: ToolInvocation): CitationChunk[] {
+function parseInvocationCitationChunks(invocation: ToolInvocation): CitationChunk[] {
   const lines = extractInvocationResultText(invocation.result ?? "").split(/\r?\n/);
   const chunks: CitationChunk[] = [];
   let current: CitationChunk | null = null;
@@ -823,26 +824,6 @@ export function parseInvocationCitationChunks(invocation: ToolInvocation): Citat
   return chunks;
 }
 
-/**
- * Flatten a message's CITED sources into a plain-text, numbered list — for the
- * evals CSV export. Numbering mirrors the inline chips exactly: only tokens
- * whose backing chunk is present are counted, in first-appearance order, so
- * `[n]` here matches the rendered `[n]` chip. Returns "" when nothing resolves.
- * Keeps every citation internal private — the CSV util never touches them.
- */
-export function citedChunksFor(answer: string, invocations: ToolInvocation[]): string {
-  const allChunks = invocations.flatMap((inv) => parseInvocationCitationChunks(inv));
-  if (allChunks.length === 0) return "";
-  const knownIds = new Set(allChunks.map((c) => normalizeCitationToolCallId(c.toolCallId)));
-  const numbers = buildCitationNumbers(answer, knownIds);
-  if (numbers.size === 0) return "";
-  const chunkByKey = new Map(allChunks.map((c) => [citationNumberKey(c.toolCallId, c.chunkIndex), c] as const));
-  return [...numbers.entries()]
-    .sort((a, b) => a[1] - b[1])
-    .map(([key, n]) => `[${n}] ${chunkByKey.get(key)?.text ?? ""}`.trim())
-    .join("\n");
-}
-
 function CitationChip({
   citation,
   citationNumber,
@@ -880,7 +861,7 @@ function CitationChip({
   );
 }
 
-export function CitationMarkdown({
+function CitationMarkdown({
   content,
   invocations,
   selectedCitationKey,
@@ -918,9 +899,7 @@ export function CitationMarkdown({
   );
 
   return (
-    <Markdown
-      remarkPlugins={[remarkGfm]}
-      urlTransform={(url) => url}
+    <AgentMarkdown
       components={{
         a: ({ href, children, ...props }) => {
           if (href?.startsWith("cite:")) {
@@ -945,7 +924,7 @@ export function CitationMarkdown({
       }}
     >
       {cleanedContent}
-    </Markdown>
+    </AgentMarkdown>
   );
 }
 
@@ -1405,14 +1384,17 @@ function PendingActionItem({
   const [state, setState] = useState<"idle" | "running" | "running-continue" | "approved" | "declined" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
 
-  const argsPreview = useMemo(() => {
+  // This browser couldn't open what the action would do, so there is nothing to approve.
+  const unread = !action.params || typeof action.params !== "object";
+  // Whole: what is approved is what is run.
+  const argsText = useMemo(() => {
+    if (unread) return "This browser can't show what the action would do, so it can't be approved here.";
     try {
-      const s = JSON.stringify(action.params ?? {}, null, 2);
-      return s.length > 300 ? `${s.slice(0, 300)}...` : s;
+      return visibleText(JSON.stringify(action.params, null, 2));
     } catch {
       return String(action.params);
     }
-  }, [action.params]);
+  }, [action.params, unread]);
 
   const handleApprove = async () => {
     setState("running");
@@ -1460,7 +1442,7 @@ function PendingActionItem({
         Approval needed: {humanizeToolName(action.tool)}
       </div>
       <pre className="mb-2 max-h-28 overflow-auto whitespace-pre-wrap break-all rounded bg-xyne-surface px-2 py-1 text-[10px] text-xyne-fg-tertiary">
-        {argsPreview}
+        {argsText}
       </pre>
       {error && (
         <div className="mb-2 text-[10px] text-red-600">{error}</div>
@@ -1468,7 +1450,7 @@ function PendingActionItem({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={state === "running" || state === "running-continue"}
+          disabled={unread || state === "running" || state === "running-continue"}
           onClick={() => { void handleApprove(); }}
           className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
         >
@@ -1476,7 +1458,7 @@ function PendingActionItem({
         </button>
         <button
           type="button"
-          disabled={state === "running" || state === "running-continue"}
+          disabled={unread || state === "running" || state === "running-continue"}
           onClick={() => { void handleApproveAndContinue(); }}
           className="rounded-md bg-xyne-brand px-2.5 py-1 text-[11px] font-medium text-xyne-fg-inverse transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
@@ -3760,6 +3742,7 @@ export interface AppliedManualEdits {
 const DESIGN_INSPECTOR_EVENT = "xyne-design-node-selected";
 const DESIGN_INSPECTOR_MODE_EVENT = "xyne-design-inspector-mode";
 const DESIGN_EDIT_EVENT = "xyne-design-text-edited";
+const DESIGN_EDIT_BEGAN_EVENT = "xyne-design-text-edit-began";
 
 function serializeDesignDocument(document: Document): string {
   const doctype = document.doctype;
@@ -3962,6 +3945,7 @@ function withDesignInspector(html: string): string {
     editingOriginalText = String(element.textContent || '');
     editingOutline = element.style.outline;
     editingOutlineOffset = element.style.outlineOffset;
+    window.parent.postMessage({ type: '${DESIGN_EDIT_BEGAN_EVENT}' }, '*');
     element.setAttribute('contenteditable', 'true');
     element.style.outline = '2px dashed #7657ff';
     element.style.outlineOffset = '2px';
@@ -4278,7 +4262,7 @@ function DesignPreviewPanel({
   onEditedHtmlChange: (html: string | null) => void;
   onOpenDesignSystem: () => void;
 }) {
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ html: string; version: number } | null>(null);
   const [rawHtml, setRawHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadVersion, setReloadVersion] = useState(0);
@@ -4308,7 +4292,7 @@ function DesignPreviewPanel({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       if (!source) {
-        setPreviewUrl(null);
+        setPreview(null);
         setRawHtml(null);
         setError(null);
         return;
@@ -4333,7 +4317,7 @@ function DesignPreviewPanel({
           setError(null);
         } catch (err) {
           if (cancelled || (err instanceof DOMException && err.name === "AbortError")) return;
-          setPreviewUrl(null);
+          setPreview(null);
           setRawHtml(null);
           setError(err instanceof Error ? err.message : "Unable to load this design");
         }
@@ -4350,12 +4334,10 @@ function DesignPreviewPanel({
 
   useEffect(() => {
     if (!editedHtml) {
-      setPreviewUrl(null);
+      setPreview(null);
       return;
     }
-    const objectUrl = URL.createObjectURL(new Blob([withDesignInspector(editedHtml)], { type: "text/html" }));
-    setPreviewUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
+    setPreview((current) => ({ html: withDesignInspector(editedHtml), version: (current?.version ?? 0) + 1 }));
   }, [editedHtml]);
 
   useEffect(() => {
@@ -4371,6 +4353,20 @@ function DesignPreviewPanel({
     if (staleStatusChanged) onManualEditsChange(appliedManualEdits.edits);
   }, [appliedManualEdits, manualEdits, onManualEditsChange]);
 
+  // Select is for the version shown: a send, or another version, turns it off.
+  useEffect(() => setInspecting(false), [sending, activeVersionIndex, versions.length]);
+
+  // The preview's picks and edits count only while the person has Select on. Turning it off finishes
+  // an open text edit, so the end of one that had begun still counts, for a moment.
+  const inspectingRef = useRef(inspecting);
+  inspectingRef.current = inspecting;
+  const editOpen = useRef(false);
+  useEffect(() => {
+    if (inspecting) return;
+    const timer = window.setTimeout(() => (editOpen.current = false), 1000);
+    return () => window.clearTimeout(timer);
+  }, [inspecting]);
+
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframeRef.current?.contentWindow) return;
@@ -4379,7 +4375,13 @@ function DesignPreviewPanel({
         setFullscreen(false);
         return;
       }
+      if (event.data?.type === DESIGN_EDIT_BEGAN_EVENT) {
+        editOpen.current = inspectingRef.current;
+        return;
+      }
       if (event.data?.type === DESIGN_EDIT_EVENT) {
+        if (!inspectingRef.current && !editOpen.current) return;
+        editOpen.current = false;
         const edit = event.data.edit as Partial<DesignManualEdit> | null | undefined;
         if (typeof edit?.selector === "string" && typeof edit.oldText === "string" && typeof edit.newText === "string") {
           onManualEditsChange((current) => [
@@ -4389,7 +4391,7 @@ function DesignPreviewPanel({
         }
         return;
       }
-      if (event.data?.type !== DESIGN_INSPECTOR_EVENT) return;
+      if (event.data?.type !== DESIGN_INSPECTOR_EVENT || !inspectingRef.current) return;
       const candidate = normalizeDesignNodeSelection(event.data.selection);
       if (candidate) onSelectionChange(candidate);
     };
@@ -4403,7 +4405,7 @@ function DesignPreviewPanel({
 
   useEffect(() => {
     syncInspectorMode();
-  }, [syncInspectorMode, previewUrl, reloadVersion]);
+  }, [syncInspectorMode, preview, reloadVersion]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -4500,26 +4502,7 @@ function DesignPreviewPanel({
 
   const openInNewTab = () => {
     if (!editedHtml) return;
-    // The generated artifact must never be the top-level blob document: blob
-    // documents inherit this app's origin. Keep the trusted top-level wrapper
-    // code-only and run the artifact in an opaque-origin sandbox instead.
-    const artifactUrl = URL.createObjectURL(new Blob([editedHtml], { type: "text/html" }));
-    const escapedArtifactUrl = artifactUrl
-      .replaceAll("&", "&amp;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
-    const wrapperHtml = `<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src blob:; style-src 'unsafe-inline'">
-<style>html,body,iframe{width:100%;height:100%;margin:0;border:0}body{overflow:hidden;background:#fff}</style></head>
-<body><iframe title="Design preview" sandbox="allow-scripts allow-forms allow-modals" referrerpolicy="no-referrer" src="${escapedArtifactUrl}"></iframe></body></html>`;
-    const wrapperUrl = URL.createObjectURL(new Blob([wrapperHtml], { type: "text/html" }));
-    window.open(wrapperUrl, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => {
-      URL.revokeObjectURL(wrapperUrl);
-      URL.revokeObjectURL(artifactUrl);
-    }, 60_000);
+    openHtmlInNewTab(editedHtml, "Design preview");
   };
 
   const copySource = async () => {
@@ -4557,28 +4540,30 @@ function DesignPreviewPanel({
     ? new URL(shareRecord.sharePath, window.location.origin).toString()
     : "";
 
+  const publishShare = async (input: Parameters<typeof publishDesignArtifact>[0]) => {
+    setShareBusy(true);
+    setShareError(null);
+    try {
+      setShareRecord(await publishDesignArtifact(input));
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : "Unable to publish this design");
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   const openShare = async () => {
     if (source?.kind !== "attachment" || !conversationId || manualEdits.length > 0) {
       await shareFile();
       return;
     }
     setShareOpen(true);
-    setShareBusy(true);
-    setShareError(null);
     setShareCopied(false);
-    try {
-      const record = await publishDesignArtifact({
-        attachmentId: source.attachment.id,
-        conversationId,
-        title: fileName.replace(/\.html?$/i, ""),
-        expiresInDays: null,
-      });
-      setShareRecord(record);
-    } catch (err) {
-      setShareError(err instanceof Error ? err.message : "Unable to publish this design");
-    } finally {
-      setShareBusy(false);
-    }
+    await publishShare({
+      attachmentId: source.attachment.id,
+      conversationId,
+      title: fileName.replace(/\.html?$/i, ""),
+    });
   };
 
   const copyShareLink = async () => {
@@ -4771,7 +4756,7 @@ function DesignPreviewPanel({
           <button
             type="button"
             data-id="design-inspector-toggle"
-            disabled={!previewUrl || viewSource}
+            disabled={!preview || viewSource}
             aria-pressed={inspecting}
             onClick={() => setInspecting((value) => !value)}
             className={inspecting
@@ -4895,23 +4880,19 @@ function DesignPreviewPanel({
               <code>{editedHtml}</code>
             </pre>
           </div>
-        ) : previewUrl ? (
+        ) : preview ? (
           presetWidth ? (
             <div
               data-id="design-device-frame"
               className="relative shrink-0"
               style={{ width: presetWidth * previewScale, height: scaledPreviewHeight }}
             >
-              <iframe
-                ref={iframeRef}
-                key={`${previewUrl}:${reloadVersion}`}
-                src={previewUrl}
+              <HtmlPreviewFrame
+                frameRef={iframeRef}
+                key={`${preview.version}:${reloadVersion}`}
+                html={preview.html}
                 onLoad={syncInspectorMode}
                 title="Design preview"
-                // Deliberately omit allow-same-origin: generated scripts execute
-                // in an opaque origin and cannot access Claw's cookies or DOM.
-                sandbox="allow-scripts allow-forms allow-modals"
-                referrerPolicy="no-referrer"
                 className="absolute left-1/2 top-0 rounded-[14px] border-[5px] border-black/20 bg-white shadow-[0_18px_55px_rgba(0,0,0,0.24)]"
                 style={{
                   width: presetWidth,
@@ -4928,16 +4909,12 @@ function DesignPreviewPanel({
               </span>
             </div>
           ) : (
-            <iframe
-              ref={iframeRef}
-              key={`${previewUrl}:${reloadVersion}`}
-              src={previewUrl}
+            <HtmlPreviewFrame
+              frameRef={iframeRef}
+              key={`${preview.version}:${reloadVersion}`}
+              html={preview.html}
               onLoad={syncInspectorMode}
               title="Design preview"
-              // Deliberately omit allow-same-origin: generated scripts execute
-              // in an opaque origin and cannot access Claw's cookies or DOM.
-              sandbox="allow-scripts allow-forms allow-modals"
-              referrerPolicy="no-referrer"
               className="h-full w-full rounded-lg border border-black/10 bg-white shadow-[0_18px_55px_rgba(0,0,0,0.16)]"
             />
           )
@@ -4974,7 +4951,7 @@ function DesignPreviewPanel({
         open={shareOpen}
         onOpenChange={setShareOpen}
         title="Share design"
-        description="Anyone with this unlisted link can view the published artifact."
+        description="Members of your organization can view the published artifact with this link, signed in."
         maxWidth={520}
         footer={shareRecord ? (
           <>
@@ -5016,7 +4993,7 @@ function DesignPreviewPanel({
             <div className="flex items-center gap-2 rounded-lg border border-xyne-border bg-xyne-surface-subtle p-2">
               <input
                 readOnly
-                aria-label="Public design link"
+                aria-label="Design link"
                 value={shareUrl}
                 onFocus={(event) => event.currentTarget.select()}
                 className="min-w-0 flex-1 bg-transparent px-1 font-mono text-[11px] text-xyne-fg-secondary outline-none"
@@ -5029,6 +5006,34 @@ function DesignPreviewPanel({
                 {shareCopied ? <CheckIcon size={13} /> : <CopySimpleIcon size={13} />}
                 {shareCopied ? "Copied" : "Copy"}
               </button>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-xyne-fg-muted">
+              <span>
+                {shareRecord.expiresAt
+                  ? `Ends ${new Date(shareRecord.expiresAt).toLocaleDateString(undefined, { dateStyle: "medium" })}`
+                  : "No end date"}
+              </span>
+              <select
+                value=""
+                disabled={shareBusy}
+                aria-label="Change end date"
+                onChange={(event) => {
+                  const expiresInDays = ([1, 7, 30, 90] as const).find((days) => days === Number(event.target.value));
+                  if (!expiresInDays) return;
+                  // The version published last, which may be newer than the one shown here.
+                  void getDesignArtifactShare(shareRecord.conversationId).catch(() => null).then((current) => {
+                    const { attachmentId, conversationId, title } = current ?? shareRecord;
+                    return publishShare({ attachmentId, conversationId, title, expiresInDays });
+                  });
+                }}
+                className="h-7 rounded-md border border-xyne-border bg-xyne-surface px-1.5 text-xyne-fg-primary disabled:opacity-40"
+              >
+                <option value="">Change</option>
+                <option value="1">In 1 day</option>
+                <option value="7">In 7 days</option>
+                <option value="30">In 30 days</option>
+                <option value="90">In 90 days</option>
+              </select>
             </div>
             <div className="flex items-center justify-between text-[11px] text-xyne-fg-muted">
               <span>Published version updates when you share this design again.</span>

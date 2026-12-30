@@ -103,12 +103,14 @@ server that exposes the sandbox's filesystem and shell.
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/` | Health check — returns `{ status: "ok" }` |
-| `POST` | `/execute` | Run a shell command in `/workspace`. Returns `{ stdout, stderr, exit_code }` |
+| `POST` | `/execute` | Run a shell command in `/workspace`, stopped after `timeoutMs`. Returns `{ stdout, stderr, exit_code }` |
 | `POST` | `/tool` | Make one tool call the sandbox router opened: `{ tool, args }` to the tool's result or `{ error }` (`agent-workspace/src/tools.ts`) |
-| `POST` | `/upload` | Upload a file into `/workspace` (multipart form) |
-| `GET` | `/download/:path` | Download a file from `/workspace` |
-| `GET` | `/list[/:path]` | List directory contents |
-| `GET` | `/exists[/:path]` | Check if a path exists |
+| `POST` | `/read` | The file at `{ path }`, in base64 |
+| `POST` | `/list` | List the directory `{ path }` |
+| `POST` | `/exists` | Check if `{ path }` exists |
+
+With `WORKSPACE_RUNTIME_PUBLIC_KEYS` and `WORKSPACE_DATA_PLANE_PUBLIC_KEYS` set on the template, the server takes only
+calls signed for this sandbox (`src/callers.ts`). Port 8931 passes such calls on to the Playwright MCP server.
 
 **Entrypoint (`entrypoint.sh`):**
 1. Switches `iptables` to legacy mode (required inside Kata VMs for Docker networking)

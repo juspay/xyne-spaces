@@ -52,13 +52,6 @@ describe("/design task command", () => {
     expect(result.injection.content).toContain("# Brand\nUse #123456");
   });
 
-  it("injects the same design system contract for /dashboard runs", () => {
-    const result = buildDesignSystemPromptInjection(taskCommandNamed("/dashboard"), {
-      designSystem: "# Operations brand",
-    });
-    expect(result.status).toBe("injected");
-  });
-
   it("skips the design system contract when absent or empty", () => {
     const command = taskCommandNamed("/design");
     expect(buildDesignSystemPromptInjection(command, {}).status).toBe("absent");
@@ -81,29 +74,12 @@ describe("/design task command", () => {
   });
 });
 
-describe("/dashboard task command", () => {
-  it("matches only the leading command token and runs immediately", () => {
-    expect(taskCommandNamed("/dashboard")?.command).toBe("/dashboard");
-    expect(taskCommandNamed("/dashboards")).toBeNull();
-    expect(resolveTaskCommandMode("/dashboard", "plan")).toBe("auto");
-  });
-
-  it("mounts the browser artifact workflow and real-data contract", () => {
-    const command = taskCommandNamed("/dashboard");
-    expect(command?.requiredTool).toBe("sandbox-deliver-files");
-    expect(command?.sandboxProfile).toBe("browser");
-    expect(command?.skillPaths).toEqual(["design-skills"]);
-    expect(command?.autoTools).toContain("sandbox-pw-screenshot");
-    expect(command?.autoTools).toContain("schedule-task");
-    expect(command?.instruction).toContain("Never invent");
-    expect(command?.instruction).toContain("Data as of");
-    expect(command?.instruction).toContain("Keep runtime credentials");
-    expect(command?.nudge).toContain("stop without delivering a fake dashboard");
-
-    const loaded = loadCustomTools({ tools: { custom: [] } }, { userId: "u1", conversationId: "c1", agentSlug: "a1", taskCommand: "/dashboard" }, { sessionId: "session-1", sessionToken: "session-token", forcedCustomSlugs: command?.autoTools });
-    const names = loaded.tools.map((tool) => tool.name);
-    expect(names).toContain("sandbox-deliver-files");
-    expect(names).toContain("schedule-task");
+describe("a name that isn't a task command", () => {
+  it("runs as an ordinary task, in the mode asked for", () => {
+    for (const name of ["/designs", "/dashboard"]) {
+      expect(taskCommandNamed(name)).toBeNull();
+      expect(resolveTaskCommandMode(name, "plan")).toBe("plan");
+    }
   });
 });
 
@@ -294,7 +270,7 @@ describe("/brand task command", () => {
     expect(command?.sandboxProfile).toBe("browser");
     expect(command?.requiredTool).toBe("sandbox-deliver-files");
     // brand-skills is /brand's own folder. The extraction skills must NOT sit
-    // in design-skills, which /design and /dashboard load wholesale — those
+    // in design-skills, which /design loads wholesale — those
     // runs would be told "measure, never improve" and "deliver brand.json".
     expect(command?.skillPaths).toEqual(["brand-skills", "design-skills"]);
     // Computed styles are read through evaluate; screenshots and navigation
@@ -323,12 +299,10 @@ describe("/brand task command", () => {
 });
 
 describe("skill isolation between /brand and /design", () => {
-  it("keeps the brand skills out of /design and /dashboard", () => {
-    // Both load design-skills wholesale, so a brand skill living there told a
+  it("keeps the brand skills out of /design", () => {
+    // It loads design-skills wholesale, so a brand skill living there told a
     // design run to "measure, never improve" and "deliver brand.json".
-    for (const name of ["/design", "/dashboard"]) {
-      expect(taskCommandNamed(name)?.skillPaths).toEqual(["design-skills"]);
-    }
+    expect(taskCommandNamed("/design")?.skillPaths).toEqual(["design-skills"]);
   });
 
   it("gives /brand its own folder first, then the shared design guidance", () => {

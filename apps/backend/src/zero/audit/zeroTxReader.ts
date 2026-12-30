@@ -20,9 +20,8 @@ import type {
  */
 
 type AnyBuilder = {
-  where: (column: string, operatorOrValue: string, value?: unknown) => {
-    one: () => unknown;
-  };
+  where: (column: string, operatorOrValue: string, value?: unknown) => AnyBuilder;
+  one: () => unknown;
 };
 
 const builderFor = (table: string): AnyBuilder | undefined =>
@@ -41,14 +40,30 @@ export async function readZeroAuditRow(
   return row ?? null;
 }
 
-export function createZeroAuditLookup(tx: Transaction<Schema>): AuditLookup {
+/** Names are looked up in the actor's workspace only; any other id keeps the id as its label. */
+export function createZeroAuditLookup(tx: Transaction<Schema>, actorUserId: string): AuditLookup {
+  let actorRow: Promise<AuditRow | null> | undefined;
+  const readActor = (): Promise<AuditRow | null> =>
+    (actorRow ??= readZeroAuditRow(tx, 'users', actorUserId));
+
   const rowsByIds = async (table: string, ids: string[]): Promise<AuditRow[]> => {
     if (ids.length === 0) return [];
     const builder = builderFor(table);
     if (!builder) return [];
+    const workspaceId = (await readActor())?.workspaceId;
+    if (typeof workspaceId !== 'string') return [];
     return (await tx.run(
-      builder.where('id', 'IN', ids) as never,
+      builder.where('id', 'IN', ids).where('workspaceId', workspaceId) as never,
     )) as AuditRow[];
+  };
+
+  const usersByIds = async (ids: string[]): Promise<AuditRow[]> => {
+    // The actor is warmed on every save: answered by the row already read.
+    if (ids.length === 1 && ids[0] === actorUserId) {
+      const actor = await readActor();
+      return actor ? [actor] : [];
+    }
+    return rowsByIds('users', ids);
   };
 
   return {
@@ -59,7 +74,7 @@ export function createZeroAuditLookup(tx: Transaction<Schema>): AuditLookup {
     boardsByIds: async ids =>
       (await rowsByIds('boards', ids)) as unknown as { id: string; name: string }[],
     usersByIds: async ids =>
-      (await rowsByIds('users', ids)) as unknown as {
+      (await usersByIds(ids)) as unknown as {
         id: string;
         displayName?: string | null;
         name?: string | null;
@@ -124,7 +139,7 @@ export async function createZeroAuditJobs(
   tx: Transaction<Schema>,
   actorUserId: string,
 ): Promise<AuditJobsAccumulator> {
-  const resolution = new AuditResolution(createZeroAuditLookup(tx));
+  const resolution = new AuditResolution(createZeroAuditLookup(tx, actorUserId));
   try {
     await resolution.warmUsers([actorUserId]);
   } catch {

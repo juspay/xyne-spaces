@@ -11,7 +11,6 @@ describe('buildStreamRequestBody', () => {
       conversation_id: '',
       session_id: 's1',
       web_search_enabled: false,
-      deep_research_enabled: false,
       create_canvas_enabled: false,
       instant: false,
       research_context: null,
@@ -44,17 +43,15 @@ describe('buildStreamRequestBody', () => {
     assert.equal('thinkingLevel' in body, false);
   });
 
-  it('sends the search modes and the regenerate branch under the web client keys', () => {
+  it('sends the web search mode and the regenerate branch under the web client keys', () => {
     const body = buildStreamRequestBody({
       query: 'hi',
       sessionId: '',
       webSearchEnabled: true,
-      deepResearchEnabled: true,
       parentMessageId: 'u1',
       isRegenerate: true,
     });
     assert.equal(body['web_search_enabled'], true);
-    assert.equal(body['deep_research_enabled'], true);
     assert.equal(body['parent_message_id'], 'u1');
     assert.equal(body['is_regenerate'], true);
   });

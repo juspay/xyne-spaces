@@ -1,4 +1,5 @@
-import { LIFETIME_SLACK_MS, type KataClient } from "./client.js";
+import { AnswerTooLargeError } from "./answers.js";
+import { durationMs, LIFETIME_SLACK_MS, type KataClient } from "./client.js";
 import type { Session } from "./session.js";
 
 /** A file written into the sandbox before the command runs. */
@@ -18,7 +19,7 @@ export interface RunOnceOptions {
   workDir?: string;
   /** Files new or modified under this directory during the run are returned. Unset: none. */
   outputDir?: string;
-  /** Output files larger than this are listed in `skippedOutputFiles` instead. Default 25 MiB. */
+  /** Output files larger than this are listed in `skippedOutputFiles` instead. Default 25 MiB, at most 100 MiB. */
   maxOutputFileBytes?: number;
   /** Stop reading output files once this many bytes have been collected. Default 40 MiB. */
   maxOutputTotalBytes?: number;
@@ -45,7 +46,7 @@ export interface RunOnceResult {
   /** Time the command ran, excluding sandbox start-up and file transfer. */
   durationMs: number;
   outputFiles: RunOnceOutputFile[];
-  /** Output files not returned because of the size limits. */
+  /** Output files not returned because of the limits on their size, number (1000) and time. At most 1000 are listed. */
   skippedOutputFiles: { path: string; size: number }[];
 }
 
@@ -56,7 +57,15 @@ const DEFAULT_MAX_OUTPUT_TOTAL_BYTES = 40 * 1024 * 1024;
 /** Past the command's own timeout: the `timeout -k` kill grace plus the final poll. */
 const KILL_GRACE_MS = 15_000;
 const JOB_POLL_MS = 500;
+/** What the last poll gets when the time for the command is nearly over. */
+const LAST_POLL_MS = 10_000;
 const HOUSEKEEPING_TIMEOUT_MS = 30_000;
+/** The names in an output folder: some 300,000 files. */
+const MAX_NAMES_BYTES = 32 * 1024 * 1024;
+/** Of the output files returned, and of those listed as skipped. */
+const MAX_OUTPUT_FILES = 1000;
+/** For reading them all: less than the sandbox lives after its command (LIFETIME_SLACK_MS). */
+const COLLECT_TIMEOUT_MS = 3 * 60_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -77,6 +86,7 @@ async function listFiles(session: Session, dir: string): Promise<ListedFile[]> {
   const { stdout } = await session.commands.run(
     `find ${shellQuote(dir)} -type f -printf '%T@\\t%s\\t%p\\n' 2>/dev/null || true`,
     HOUSEKEEPING_TIMEOUT_MS,
+    MAX_NAMES_BYTES,
   );
   return stdout.split("\n").flatMap((line) => {
     const [mtime, size, ...rest] = line.split("\t");
@@ -97,8 +107,11 @@ async function listFiles(session: Session, dir: string): Promise<ListedFile[]> {
  */
 export async function runOnce(client: KataClient, options: RunOnceOptions): Promise<RunOnceResult> {
   if (options.command.trim().length === 0) throw new Error("command must be a non-empty string.");
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+  const timeoutMs = durationMs("timeoutMs", options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const readyTimeoutMs = durationMs("readyTimeoutMs", options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
+  const maxFile = options.maxOutputFileBytes ?? DEFAULT_MAX_OUTPUT_FILE_BYTES;
+  const maxTotal = options.maxOutputTotalBytes ?? DEFAULT_MAX_OUTPUT_TOTAL_BYTES;
+  if (!(maxFile >= 0) || !(maxTotal >= 0)) throw new Error("The limits on output files must be numbers of bytes.");
 
   const session = await client.createSession({
     ...(options.template !== undefined && { template: options.template }),
@@ -128,7 +141,11 @@ export async function runOnce(client: KataClient, options: RunOnceOptions): Prom
     const deadline = startedAt + timeoutMs + KILL_GRACE_MS;
     let run: Pick<RunOnceResult, "stdout" | "stderr" | "exitCode" | "timedOut"> | undefined;
     while (!run && Date.now() < deadline) {
-      const job = await session.commands.pollJob(jobId);
+      const job = await session.commands.pollJob(jobId, Math.max(deadline - Date.now(), LAST_POLL_MS)).catch((err: unknown) => {
+        if ((err as { name?: string }).name === "TimeoutError") return undefined;
+        throw err;
+      });
+      if (!job) break;
       if (job.done) {
         const exitCode = job.exitCode ?? -1;
         // GNU timeout: 124 on TERM, 137 when -k had to SIGKILL.
@@ -143,18 +160,26 @@ export async function runOnce(client: KataClient, options: RunOnceOptions): Prom
     const outputFiles: RunOnceOutputFile[] = [];
     const skippedOutputFiles: { path: string; size: number }[] = [];
     if (options.outputDir && before) {
-      const maxFile = options.maxOutputFileBytes ?? DEFAULT_MAX_OUTPUT_FILE_BYTES;
-      const maxTotal = options.maxOutputTotalBytes ?? DEFAULT_MAX_OUTPUT_TOTAL_BYTES;
+      const collectUntil = Date.now() + COLLECT_TIMEOUT_MS;
       let total = 0;
       for (const f of await listFiles(session, options.outputDir)) {
         const prev = before.get(f.path);
         if (prev !== undefined && !(f.mtime > prev)) continue;
         if (f.size <= 0) continue;
-        if (f.size > maxFile || total + f.size > maxTotal) {
+        const leftMs = collectUntil - Date.now();
+        const fits = f.size <= maxFile && total + f.size <= maxTotal && outputFiles.length < MAX_OUTPUT_FILES && leftMs > 0;
+        // It may be larger than it was listed as, or take too long.
+        const content = fits
+          ? await session.files.read(f.path, Math.min(maxFile, maxTotal - total), leftMs).catch((err: unknown) => {
+            if (err instanceof AnswerTooLargeError || (err as { name?: string }).name === "TimeoutError") return undefined;
+            throw err;
+          })
+          : undefined;
+        if (!content) {
           skippedOutputFiles.push({ path: f.path, size: f.size });
+          if (skippedOutputFiles.length >= MAX_OUTPUT_FILES) break;
           continue;
         }
-        const content = await session.files.read(f.path);
         total += content.byteLength;
         outputFiles.push({ path: f.path, size: content.byteLength, content });
       }
@@ -162,7 +187,7 @@ export async function runOnce(client: KataClient, options: RunOnceOptions): Prom
 
     return { ...run, durationMs, outputFiles, skippedOutputFiles };
   } finally {
-    // Best effort: the claim's shutdownTime reclaims it if this fails.
+    // If this fails it is tried again in the background; the claim's shutdownTime is a backstop.
     await session.destroy().catch(() => {});
   }
 }

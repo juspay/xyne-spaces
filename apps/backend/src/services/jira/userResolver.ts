@@ -1,6 +1,7 @@
 // DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
 export {};
 /*
+import { sameEmail } from '@/utils/sameEmail';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import {
@@ -334,10 +335,7 @@ export class JiraUserResolver {
         const byInferredEmail = await db.user.findFirst({
           where: {
             workspaceId: this.workspaceId,
-            email: {
-              equals: email,
-              mode: 'insensitive',
-            },
+            email: sameEmail(email),
           },
         });
         if (byInferredEmail) {
@@ -355,10 +353,7 @@ export class JiraUserResolver {
         const existingByJiraEmail = await db.user.findFirst({
           where: {
             workspaceId: this.workspaceId,
-            email: {
-              equals: user.emailAddress,
-              mode: 'insensitive',
-            },
+            email: sameEmail(user.emailAddress),
           },
         });
         if (existingByJiraEmail) {

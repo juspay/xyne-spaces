@@ -338,11 +338,34 @@ describe("isUnlimitedSpacesCall", () => {
   // The cases above mirror the mount; this pins the real one in http/routes.ts.
   it("is wired into routes.ts ahead of apiLimiter", () => {
     const source = readFileSync(fileURLToPath(new URL("../http/routes.ts", import.meta.url)), "utf8");
-    expect(source).toContain("app.use(BASE, limitApi);");
+    expect(source).toContain("limitApi(req, res, next).catch(next)");
     const mount = source.slice(source.indexOf("function limitApi(req: Request, res: Response, next: NextFunction)"));
     const skip = mount.indexOf("if (isUnlimitedSpacesCall(req))");
-    const limiter = mount.indexOf("apiLimiter(req, res, next)");
+    const limiter = mount.indexOf("apiLimiter(req, res, ");
     expect(skip).toBeGreaterThan(0);
     expect(limiter).toBeGreaterThan(skip);
+  });
+});
+
+describe("runCallLimiter", () => {
+  it("counts each run on its own", async () => {
+    const { runCallLimiter } = await import("./rate-limiters.js");
+    const { runAs } = await import("../acl/principal.js");
+    const app = express();
+    app.use((req, _res, next) => {
+      runAs({ kind: "run", userId: "u", ids: ["u"], orgId: "o", sessionId: req.headers["x-run"] as string, agentSlug: "helper" }, next);
+    });
+    app.get("/ping", runCallLimiter, (_req, res) => void res.json({ ok: true }));
+    server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`;
+    const ask = async (run: string) => {
+      const res = await fetch(url, { headers: { "x-run": run } });
+      await res.text();
+      return res.status;
+    };
+    for (let i = 0; i < 300; i += 1) expect(await ask("run-1")).toBe(200);
+    expect(await ask("run-1")).toBe(429);
+    expect(await ask("run-2")).toBe(200);
   });
 });

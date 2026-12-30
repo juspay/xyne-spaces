@@ -80,7 +80,6 @@ export const DeleteButton = memo<DeleteButtonProps>(
           aria-busy={isDeleting}
           data-track-category='MESSAGE_ATTACHMENT'
           data-track-name='DeleteAttachment'
-          data-track-metadata={JSON.stringify({ fileName })}
         >
           {isDeleting ? (
             <Loader2

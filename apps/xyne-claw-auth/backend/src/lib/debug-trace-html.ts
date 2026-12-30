@@ -364,7 +364,7 @@ function row(cells: { offset: string; badge: string; kindClass: string; title: s
   );
 }
 
-export interface TraceParts {
+interface TraceParts {
   agentSlug: string;
   /** "N tool calls · N LLM turns · N compactions · N events" */
   headline: string;
@@ -501,63 +501,6 @@ function mergedMs(spans: Span[]): number {
   return total;
 }
 
-export interface TraceTiming {
-  wallMs: number;
-  llmWallMs: number;
-  toolWallMs: number;
-  /** Sum over invocations — the number agent.ts records as toolMs. */
-  toolSumMs: number;
-  compactionWallMs: number;
-  unaccountedMs: number;
-  toolCalls: number;
-  llmTurns: number;
-  /** Highest number of tool calls in flight at once. >1 means toolSumMs lies. */
-  peakToolConcurrency: number;
-}
-
-/** Timing derived from the trace itself, so the eval table can report wall
- *  clock instead of the fan-out-weighted sum stored on the run row. */
-export function traceTiming(run: DebugTraceRun): TraceTiming | null {
-  const startedAt = str(run.startedAt);
-  const startMs = startedAt ? Date.parse(startedAt) : NaN;
-  if (Number.isNaN(startMs)) return null;
-  const spans = collectSpans(events(run), startMs);
-  if (spans.length === 0) return null;
-
-  const tools = spans.filter((s) => s.kind === "tool");
-  const llm = spans.filter((s) => s.kind === "llm");
-  const compaction = spans.filter((s) => s.kind === "compaction");
-  const wallMs = Math.max(...spans.map((s) => s.startMs + s.durationMs), 0);
-
-  let peak = 0;
-  const edges = tools
-    .flatMap((s) => [
-      { at: s.startMs, delta: 1 },
-      { at: s.startMs + s.durationMs, delta: -1 },
-    ])
-    .sort((a, b) => a.at - b.at || a.delta - b.delta);
-  let open = 0;
-  for (const edge of edges) {
-    open += edge.delta;
-    if (open > peak) peak = open;
-  }
-
-  const toolWallMs = mergedMs(tools);
-  const llmWallMs = mergedMs(llm);
-  const compactionWallMs = mergedMs(compaction);
-  return {
-    wallMs,
-    llmWallMs,
-    toolWallMs,
-    toolSumMs: tools.reduce((n, s) => n + s.durationMs, 0),
-    compactionWallMs,
-    unaccountedMs: Math.max(0, wallMs - mergedMs(spans)),
-    toolCalls: tools.length,
-    llmTurns: llm.length,
-    peakToolConcurrency: peak,
-  };
-}
-
 function renderWaterfall(spans: Span[], totalMs: number): string {
   if (spans.length === 0 || totalMs <= 0) return "";
   const pct = (value: number): number => Math.max(0, Math.min(100, (value / totalMs) * 100));
@@ -660,7 +603,7 @@ function judgeHeaderRows(
   return out;
 }
 
-export function buildTraceParts(run: DebugTraceRun): TraceParts {
+function buildTraceParts(run: DebugTraceRun): TraceParts {
   const all = events(run);
   const startedAt = str(run.startedAt);
   const startMs = startedAt ? Date.parse(startedAt) : NaN;
@@ -1131,7 +1074,7 @@ const TRACE_FOOT =
   `<p class="foot">Tool arguments are reduced to a short summary and tool results are never included. ` +
   `Secrets are scrubbed. The final answer body is not part of this trace.</p>`;
 
-export const TRACE_STYLE = `.wf{display:flex;flex-direction:column;gap:3px;margin:10px 0 4px}
+const TRACE_STYLE = `.wf{display:flex;flex-direction:column;gap:3px;margin:10px 0 4px}
 .wf-row{display:grid;grid-template-columns:minmax(120px,190px) 1fr minmax(96px,auto);gap:10px;align-items:center;font-size:12px}
 .wf-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}
 .wf-err{color:#e2704a}

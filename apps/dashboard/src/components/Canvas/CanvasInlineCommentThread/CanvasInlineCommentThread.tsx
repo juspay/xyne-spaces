@@ -61,7 +61,6 @@ type CanvasComment = {
 
 interface CanvasInlineCommentThreadProps {
   canvasId: string;
-  canvasTitle?: string | undefined;
   channelId?: string | undefined;
   thread?: CanvasCommentHighlightThread | undefined;
   activeAnchor?: CanvasCommentAnchor | undefined;
@@ -189,7 +188,6 @@ const escapeSelectorValue = (value: string): string =>
 
 export function CanvasInlineCommentThread({
   canvasId,
-  canvasTitle,
   channelId,
   thread,
   activeAnchor,
@@ -360,7 +358,6 @@ export function CanvasInlineCommentThread({
           mentionId,
           blockId,
           commentThreadId,
-          canvasTitle,
           mentionContext: 'comment',
           slackUrl,
         })

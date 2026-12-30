@@ -169,6 +169,7 @@ export async function parsePptxSlides(buffer: Buffer): Promise<ParsedPptx> {
     const presentationRels = await readRels(zip, "ppt/_rels/presentation.xml.rels")
 
     const slides: ParsedSlide[] = []
+    const parsedPaths = new Set<string>()
     let index = 1
     for (const sldId of sldIds) {
         const relId: string | undefined = sldId?.["@_r:id"]
@@ -178,7 +179,11 @@ export async function parsePptxSlides(buffer: Buffer): Promise<ParsedPptx> {
             continue
         }
         const slideXmlPath = resolveRelTarget("ppt", target)
-        slides.push(await parseSlideXml(zip, slideXmlPath, index))
+        // A real deck names each slide once: named again, it would be inflated and parsed again each time.
+        if (!parsedPaths.has(slideXmlPath)) {
+            parsedPaths.add(slideXmlPath)
+            slides.push(await parseSlideXml(zip, slideXmlPath, index))
+        }
         index++
     }
 

@@ -13,8 +13,8 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { callEnv } from "./call-env.js";
-import type { SpacesAnswer, SpacesBodyEntry, SpacesCall, SpacesCallRecord, SpacesGetEntry, SpacesHostEntry, SpacesHostOp, SpacesNeeds, SpacesSealed, SpacesSealNeed } from "./protocol.js";
-import { bodyHash } from "./protocol.js";
+import type { SpacesAnswer, SpacesBodyEntry, SpacesCall, SpacesCallRecord, SpacesFileNeed, SpacesGetEntry, SpacesHostEntry, SpacesHostOp, SpacesNeeds, SpacesSealed, SpacesSealNeed } from "./protocol.js";
+import { bodyHash, SPACES_MAX_FILE_BYTES } from "./protocol.js";
 import { SPACES_LANE_HEADER } from "./spaces-transit-lane.js";
 import { errMsg } from "./errors.js";
 import { configuredFetch } from "./safe-fetch.js";
@@ -239,6 +239,9 @@ const ENC_TOKEN = /^ENC:v1\|tk-(\d{1,9})\|([A-Za-z0-9+/]+={0,2})$/;
 const CLAW_MANIFEST_PATH = "/internal/claw/user/client-manifest";
 /** The header a Claw user call carries its door in (Spaces framework/clawUser.ts). */
 const CLAW_DOOR_HEADER = "x-xyne-claw-envelope";
+/** Asks Spaces for a stored file as a container encrypted to the caller (packages/crypto file-container.ts), which starts with the value. */
+const FILE_ENCRYPTION_HEADER = "x-file-encryption";
+const FILE_CONTAINER_MAGIC = "XEF1";
 
 /**
  * A Spaces tool call's record (docs/claw-spaces-tools.md): the data plane runs the tool in rounds, and each round
@@ -258,6 +261,7 @@ interface CallRecordCtx {
   nextHost: number;
   open: Set<string>;
   seal: SpacesSealNeed[];
+  files: SpacesFileNeed[];
   door: boolean;
   /** Sticky: tools catch errors, so every later request of the round throws again. */
   stopped: boolean;
@@ -315,6 +319,7 @@ export async function runWithSpacesRecord<T>(spaces: SpacesCall, fn: () => Promi
     nextHost: 0,
     open: new Set(),
     seal: [],
+    files: [],
     door: false,
     stopped: false,
   };
@@ -326,7 +331,7 @@ export async function runWithSpacesRecord<T>(spaces: SpacesCall, fn: () => Promi
   }
   while (ctx.inFlight.size) await Promise.allSettled([...ctx.inFlight]);
   if (ctx.failed) throw ctx.failed;
-  if (ctx.stopped) return { needs: { open: [...ctx.open], seal: ctx.seal, door: ctx.door, record: ctx.added } };
+  if (ctx.stopped) return { needs: { open: [...ctx.open], seal: ctx.seal, door: ctx.door, ...(ctx.files.length ? { files: ctx.files } : {}), record: ctx.added } };
   if ("error" in outcome) throw outcome.error;
   return outcome;
 }
@@ -690,13 +695,26 @@ export async function spacesFetch(
   return answerFor(undefined, res, "Spaces API");
 }
 
+/** Stops the round for the data plane to open a downloaded container; refuses one that would not fit the next round. */
+function openFile(ctx: CallRecordCtx, id: string, contentType: string, container: Buffer): never {
+  const asked = [...Object.values(ctx.spaces.files ?? {}).map((f) => f.data), ...ctx.files.map((f) => f.container)];
+  const bytes = asked.reduce((n, b64) => n + Buffer.byteLength(b64, "base64"), container.length);
+  if (bytes > SPACES_MAX_FILE_BYTES) {
+    throw new Error(`The files this call reads are over ${SPACES_MAX_FILE_BYTES / 1024 / 1024} MB together, the most one call can open.`);
+  }
+  ctx.files.push({ id, contentType, container: container.toString("base64") });
+  return stop(ctx);
+}
+
 /**
  * Binary download variant of spacesFetch. Same auth handling, but returns
  * the raw response body as a Buffer + content-type for attachment downloads.
+ * Under a call record a stored file comes encrypted to the data plane, which opens it for the next round.
  */
 export async function spacesFetchBuffer(
   path: string,
   auth?: SpacesAuthContext,
+  maxBytes = MAX_DOWNLOAD_BYTES,
 ): Promise<{ buffer: Buffer; contentType: string }> {
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) throw new Error("Spaces base URL not configured");
@@ -707,14 +725,26 @@ export async function spacesFetchBuffer(
   const ctx = callRecord.getStore();
   if (ctx) check(ctx);
   const door = userDoor(resolved, url, resolved.headers);
-  // Its own door every round (never recorded, so the data plane keeps sealing it).
-  const sealed = door && ctx ? await sealedCall(ctx, { method: "GET", url: door.url, bodyText: "", door: { body: undefined, baseUrl } }, `download GET ${door.url}`) : undefined;
+  const id = `download GET ${door?.url ?? url}`;
+  const opened = ctx?.spaces.files?.[id];
+  if (opened) return { buffer: Buffer.from(opened.data, "base64"), contentType: opened.contentType };
+  // The person's calls (by door) and the agent's own are answered for the data plane, as in spacesFetch.
+  const forDataPlane = ctx !== undefined && resolved.agent && !resolved.app;
+  const headers: Record<string, string> = { ...(door?.headers ?? resolved.headers) };
+  if (forDataPlane) headers[FILE_ENCRYPTION_HEADER] = FILE_CONTAINER_MAGIC;
+  if (door && ctx) {
+    // Its own door every round (never recorded, so the data plane keeps sealing it).
+    const sealed = await sealedCall(ctx, { method: "GET", url: door.url, bodyText: "", door: { body: undefined, baseUrl } }, id);
+    headers[CLAW_DOOR_HEADER] = sealed.door;
+  } else if (forDataPlane) {
+    Object.assign(headers, spacesTransitLaneHeaders());
+  } else if (auth?.serviceSigner) {
+    Object.assign(headers, auth.serviceSigner("GET", new URL(url).pathname));
+  }
   const response = await configuredFetch(door?.url ?? url, {
-    headers: door
-      ? { ...door.headers, [CLAW_DOOR_HEADER]: sealed?.door ?? "" }
-      : auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
+    headers,
     signal: AbortSignal.timeout(30_000),
-  }, { origins: [baseUrl], maxResponseBytes: MAX_DOWNLOAD_BYTES });
+  }, { origins: [baseUrl], maxResponseBytes: maxBytes });
 
   if (!response.ok) {
     const text = (await response.text().catch(() => "")).slice(0, 300);
@@ -724,7 +754,9 @@ export async function spacesFetchBuffer(
     throw new SpacesApiError(response.status, `Spaces API ${response.status}: ${text}`);
   }
   const buffer = Buffer.from(await response.arrayBuffer());
-  return { buffer, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
+  const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+  if (forDataPlane && buffer.subarray(0, FILE_CONTAINER_MAGIC.length).toString("latin1") === FILE_CONTAINER_MAGIC) openFile(ctx, id, contentType, buffer);
+  return { buffer, contentType };
 }
 
 /**

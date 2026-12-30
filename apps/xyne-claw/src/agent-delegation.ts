@@ -17,9 +17,10 @@
  * expensive nested run. So the governance is inverted:
  *   - CONCURRENCY (default 1): at most one agent delegation runs at a time per
  *     parent run — if the model fires two in one turn they SERIALIZE behind a
- *     mutex. Orchestrator-tier runs override this to unlimited: fanning a
+ *     mutex. Orchestrator-tier runs get CONCURRENCY_ORCHESTRATOR: fanning a
  *     multi-part request out to N specialists costs the slowest one, not the
- *     sum. The per-run BUDGET and DEPTH CAP stay the real limits.
+ *     sum. Over it, and over CONCURRENCY_PER_POD for all runs of this pod
+ *     together, a delegation waits its turn.
  *   - DEPTH CAP (default 1): a callee cannot itself delegate to another agent.
  *     No A → B → C. (Subagents already forbid nesting; this is the A2A analog.)
  *   - COUNT BUDGET: a hard cap on total delegations per parent run.
@@ -47,12 +48,13 @@
  *     "pause → wait for result → resume" the feature asks for.
  *
  * This module has NO runtime dependency on the pi packages so it stays unit-
- * testable in isolation. `CallableAgentTool` is structurally compatible with
+ * testable in isolation (outside a run it just doesn't seal the task). `CallableAgentTool` is structurally compatible with
  * pi's `ToolDefinition` (name/label/description/parameters/execute), so the
  * factory output drops straight into the parent tool array.
  */
 
 import { track, type ChildTaskRegistry } from "./child-tasks.js";
+import { currentDataPlaneRun, sealArgsFor } from "./data-plane.js";
 import { isValidFollowUpHandle } from "./subagent-followup.js";
 
 // ── Structural tool shape (compatible with pi ToolDefinition) ──────────────
@@ -168,7 +170,7 @@ export interface DelegationToolOpts {
 export type DelegationEventKind =
   | "requested"     // parent asked to delegate
   | "blocked"       // refused by a guard (depth / budget / cycle)
-  | "queued"        // waiting on the concurrency mutex (concurrency: 1 only)
+  | "queued"        // waiting for a free slot (this run's or this pod's)
   | "started"       // callee loop began
   | "completed"     // callee loop returned
   | "failed";       // callee loop threw
@@ -193,8 +195,8 @@ export interface DelegationGovernorOptions {
   /** Hard cap on total delegations across the whole parent run. */
   maxDelegationsPerRun?: number;
   /** How many delegations may run at once. Defaults to A2A_DEFAULTS.CONCURRENCY
-   *  (1 = serialize). Orchestrator-tier runs pass Infinity so independent
-   *  parallel tool_use blocks actually run in parallel. */
+   *  (1 = serialize). Orchestrator-tier runs pass CONCURRENCY_ORCHESTRATOR so
+   *  independent parallel tool_use blocks actually run in parallel. */
   concurrency?: number;
   /** Depth of THIS governor (0 at the top-level run). */
   depth?: number;
@@ -213,7 +215,35 @@ export const A2A_DEFAULTS = {
   MAX_DELEGATIONS_PER_RUN: 3,
   MAX_DELEGATIONS_PER_RUN_ORCHESTRATOR: 20,
   CONCURRENCY: 1, // fixed: agents are heavy; one loop at a time.
+  CONCURRENCY_ORCHESTRATOR: 8,
+  CONCURRENCY_PER_POD: 40,
 } as const;
+
+/** At most `limit` calls at once; the others wait, first come first served. */
+class Slots {
+  private active = 0;
+  private readonly waiting: Array<() => void> = [];
+  constructor(readonly limit: number) {}
+
+  async run<T>(onQueued: () => void, fn: () => Promise<T>): Promise<T> {
+    if (this.active < this.limit) this.active += 1;
+    else {
+      onQueued();
+      // The call that ends hands its slot on.
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+    }
+    try {
+      return await fn();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.active -= 1;
+    }
+  }
+}
+
+/** The delegations of every run on this pod. A callee can't delegate (MAX_DEPTH), so a waiting one never waits on itself. */
+const podSlots = new Slots(A2A_DEFAULTS.CONCURRENCY_PER_POD);
 
 /**
  * Bounds for the per-agent, per-run delegation budget. The default
@@ -267,20 +297,15 @@ export class AgentDelegationGovernor {
   private readonly onEvent: DelegationEventSink | undefined;
   private readonly sharedCounter: { count: number };
 
-  /** Tail of the mutex chain, used only when `concurrency` is 1. Each exclusive
-   *  section awaits the previous one, so delegations serialize no matter how
-   *  many tool calls the model fires in one turn. When concurrency is
-   *  unlimited this stays untouched and `runExclusive` runs `fn` immediately. */
-  private queueTail: Promise<void> = Promise.resolve();
-  /** How many delegations may run at once. 1 = the historical mutex;
-   *  Infinity = the model's parallel tool_use blocks actually run in parallel
-   *  (what orchestrator-tier runs want — see A2A_DEFAULTS.CONCURRENCY). */
+  private readonly slots: Slots;
+  /** How many of this run's delegations may run at once (see A2A_DEFAULTS). */
   readonly concurrency: number;
 
   constructor(opts: DelegationGovernorOptions = {}) {
     this.maxDepth = opts.maxDepth ?? A2A_DEFAULTS.MAX_DEPTH;
     this.maxDelegationsPerRun = opts.maxDelegationsPerRun ?? A2A_DEFAULTS.MAX_DELEGATIONS_PER_RUN;
     this.concurrency = opts.concurrency ?? A2A_DEFAULTS.CONCURRENCY;
+    this.slots = new Slots(this.concurrency);
     this.depth = opts.depth ?? 0;
     this.ownerSlug = opts.ownerSlug ?? "root";
     this.visited = new Set(opts.visited ?? []);
@@ -338,27 +363,9 @@ export class AgentDelegationGovernor {
     this.sharedCounter.count += 1;
   }
 
-  /** Run `fn` under the configured concurrency. With `concurrency: 1` this is
-   *  the historical mutex — if another delegation is in flight, await it first
-   *  (signalling `queued`), then run. With unlimited concurrency there is
-   *  nothing to wait for, so parallel tool_use blocks genuinely run in
-   *  parallel; the per-run budget and depth cap remain the only limits. */
-  async runExclusive<T>(onQueued: () => void, fn: () => Promise<T>): Promise<T> {
-    if (this.concurrency !== 1) return fn();
-    const prior = this.queueTail;
-    let release!: () => void;
-    this.queueTail = new Promise<void>((r) => (release = r));
-    // If `prior` is not already settled, we are about to wait — signal queued.
-    let settled = false;
-    void prior.then(() => (settled = true));
-    await Promise.resolve();
-    if (!settled) onQueued();
-    try {
-      await prior;
-      return await fn();
-    } finally {
-      release();
-    }
+  /** Run `fn` when this run and this pod each have a free slot, signalling `queued` when it has to wait. */
+  runExclusive<T>(onQueued: () => void, fn: () => Promise<T>): Promise<T> {
+    return this.slots.run(onQueued, () => podSlots.run(onQueued, fn));
   }
 
   /** Governor to hand a callee running at depth+1. Shares the count budget and
@@ -416,6 +423,11 @@ const paramSchema = (spec: CallableAgentSpec, withBackground: boolean): unknown 
       : {}),
   },
 });
+
+/** The task the model writes for a callee arrives as a marker, which the callee's own model call fills. */
+function sealTask(tool: string, paramName: string): void {
+  if (currentDataPlaneRun()) sealArgsFor(tool, { type: "object", properties: { [paramName]: { type: "string" } } });
+}
 
 /** Reads the two control params shared by both delegation tool shapes. A
  *  malformed handle starts a fresh session rather than failing the call. */
@@ -483,6 +495,8 @@ async function runGovernedDelegation(args: {
         });
       },
       async () => {
+        // Stopped while it waited: don't start it.
+        if (callAbort.signal.aborted) throw new Error("the delegation was stopped before it started");
         governor.emit({
           ts: Date.now(), kind: "started", caller, callee: spec.slug, depth: governor.depth,
         });
@@ -582,8 +596,10 @@ export function buildCallableAgentTools(
 
   return specs.map((spec) => {
     const paramName = spec.paramName ?? "task";
+    const name = `ask_${spec.slug.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+    sealTask(name, paramName);
     return {
-      name: `ask_${spec.slug.replace(/[^a-zA-Z0-9_]/g, "_")}`,
+      name,
       label: spec.name,
       description: callableAgentDescription(spec),
       progressLabels: spec.progressLabels ?? [`Delegating to ${spec.name}…`],
@@ -617,6 +633,7 @@ export function buildOrchestratorCallableAgentTool(
 
   const bySlug = new Map(specs.map((spec) => [spec.slug, spec]));
   const available = specs.map((spec) => spec.slug).sort();
+  sealTask("call-agent", "task");
   return [{
     name: "call-agent",
     label: "Call Agent",

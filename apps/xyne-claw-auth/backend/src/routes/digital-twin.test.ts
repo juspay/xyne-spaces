@@ -227,6 +227,16 @@ describe("digital twin router", () => {
     });
   });
 
+  it("GET /graph returns only the nodes tagged with the user, and edges between them", async () => {
+    m.memory["getMemoryGraph"] = vi.fn(async () => ({
+      nodes: [{ id: "mine", tags: ["user:u1"] }, { id: "theirs", tags: ["user:u2"] }, { id: "untagged" }],
+      edges: [{ source: "mine", target: "untagged", linkType: "semantic" }, { source: "mine", target: "mine", linkType: "entity" }],
+    }));
+    const { done, json } = call("get", "/graph");
+    await done;
+    expect(json).toHaveBeenCalledWith({ success: true, data: { nodes: [{ id: "mine" }], edges: [{ source: "mine", target: "mine", linkType: "entity" }] } });
+  });
+
   it("PATCH /settings trims the suffix, writes by user id and echoes the persisted values", async () => {
     m.user.update.mockResolvedValue({
       digitalTwinResponseSuffix: "hi",
@@ -948,7 +958,7 @@ describe("digital twin router", () => {
         pipelineEventId: `p-${id}`,
         ...extra,
       });
-      const approve = (userId: string) => run("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body: {} }, userId);
+      const approve = (userId: string) => run("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body: { candidateIds: ["c1", "c2", "c3"] } }, userId);
 
       it("answers 0/0 when nothing is pending, without taking the lock", async () => {
         m.candidate.findMany.mockResolvedValue([]);
@@ -958,15 +968,18 @@ describe("digital twin router", () => {
         expect(ensureTwinBank).not.toHaveBeenCalled();
       });
 
-      it("filters by candidateIds when given", async () => {
+      it("takes only the proposals named, and needs them named", async () => {
         m.candidate.findMany.mockResolvedValue([]);
         await run("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body: { candidateIds: ["a", "b"] } }, "ca-ids");
         expect(m.candidate.findMany).toHaveBeenCalledWith({
           where: { userId: "ca-ids", subsystem: "work", status: "pending", id: { in: ["a", "b"] } },
         });
         m.candidate.findMany.mockClear();
-        await run("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body: { candidateIds: [] } }, "ca-ids");
-        expect(m.candidate.findMany).toHaveBeenCalledWith({ where: { userId: "ca-ids", subsystem: "work", status: "pending" } });
+        for (const body of [{}, { candidateIds: [] }]) {
+          const r = await run("post", "/clusters/:subsystem/approve", { params: { subsystem: "work" }, body }, "ca-ids");
+          expect(r.status).toHaveBeenCalledWith(400);
+        }
+        expect(m.candidate.findMany).not.toHaveBeenCalled();
       });
 
       it("retains each candidate in the background, dedupes and releases the lock", async () => {

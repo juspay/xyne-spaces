@@ -1,10 +1,11 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
 import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
-import { platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun } from "../data-plane.js";
+import { checkCommand, checkCopy, SignatureRefusedError, platformProviderConfig, holdDataPlaneRun, requireRun, sealReplyTexts, PLAN_TEXT_KEYS, QUESTION_TEXT_KEYS, withDataPlaneRun, withOwnToolCalls } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -37,7 +38,7 @@ import {
   type TokenUsage,
 } from "../agent.js";
 import { mergeLlmCallSeries, type LlmCallStat } from "../llm-turn-stats.js";
-import { parseReplyFormat,
+import {
   frameSseEvent,
   KEEPALIVE_FRAME,
   type ClawStreamEvent,
@@ -97,7 +98,6 @@ import {
 } from "../run-execution.js";
 import { reportUndeclaredBodyKeys, validate } from "./schema/common.js";
 import {
-  chainJudgeSchema,
   clearSessionSchema,
   cloneSessionSchema,
   generateOutputFormatSchema,
@@ -107,7 +107,6 @@ import {
   providerProbeSchema,
   runSessionParamsSchema,
   suggestToolsSchema,
-  type ChainJudgeBody,
   type ClearSessionBody,
   type CloneSessionBody,
   type GenerateOutputFormatBody,
@@ -148,7 +147,7 @@ import {
   withoutBuiltinSubagents,
 } from "../subagent-tools.js";
 import { createChildTaskRegistry } from "../child-tasks.js";
-import { childRunIdFor } from "../debug/index.js";
+import { childRunIdFor, distinctRunToken } from "../debug/index.js";
 import { buildChildTaskTools } from "../child-task-tools.js";
 import { reportDelegatedRunStart, reportDelegatedRunFinish } from "../delegated-run.js";
 import {
@@ -174,17 +173,21 @@ import {
   type CallableAgentSpec,
   type NestedAgentRunner,
 } from "../agent-delegation.js";
+import { readsSandboxOnly, sandboxToolsFor, withoutSelfStarting } from "../read-only-sandbox.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   parseToolsConfig,
   resolveAgentToolsConfig,
+  runToolLimitOf,
+  runToolLimitAllows,
+  limitToolsConfig,
   getRepoConfigs,
   getRepoConfigsFor,
   getSandboxSession,
   fetchOnlyNote,
   CUSTOM_PROFILE_NOTE,
   DEFAULT_REPO_CONFIGS,
-  isBuiltInProfile,
+  getsSandbox,
   isLimitedSandbox,
   probeSession,
   buildSandboxStoreKey,
@@ -200,7 +203,6 @@ import {
   branchPrefix,
 } from "xyne-claw-shared";
 import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../config.js";
-import { judgeChainContinuation, type ChainJudgeToolInvocation } from "../chain-judge.js";
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
@@ -223,14 +225,17 @@ import {
 } from "../suggest-goal-tool.js";
 import {
   createWorkspace,
-  deleteWorkspace,
+  releaseWorkspace,
+  deleteIdleWorkspace,
   isAllowedCwd,
   writeWorkspaceBinaryFiles,
 } from "../workspace.js";
 import { forkRefs } from "../encryption-client.js";
-import { toolOutputBaseDir, deleteSession, branchSession, sessionDir, sessionExistsAnywhere, sessionRefIds } from "../session-store.js";
-import { gcsUploadResultMarker, gcsDownloadResultMarker } from "../storage.js";
+import { toolOutputBaseDir, deleteSession, dropClearedCopy, branchSession, forkSession, hasOwnSession, sessionDir, sessionRefIds } from "../session-store.js";
+import { gcsUploadResultMarker } from "../storage.js";
+import { finishedResult, markerRun } from "../result-marker.js";
 import { takeLlmCitations } from "xyne-claw-shared";
+import { withReaderCall } from "xyne-claw-shared/reader";
 import { BRAIN_BUILD_AGENT_SLUG, isBrainBuildTool } from "xyne-claw-shared/mcp/spaces-tool-names";
 import { ingestAttachments } from "../attachment-ingest.js";
 import { metric } from "../metrics.js";
@@ -244,7 +249,7 @@ import {
   resolveTaskCommandMode,
 } from "../task-commands.js";
 import { createLogger } from "../logger.js";
-import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
+import { buildUiTesterTools, uiTesterSandboxToolsOf } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
@@ -438,11 +443,7 @@ export function getActiveRunCount(): number {
   return activeRuns.size;
 }
 
-export function getActiveSessionIds(): string[] {
-  return [...activeRuns.keys()];
-}
-
-/** Ownership fencing (run-queue path only): this pod lost the run-owner key to
+/** Ownership fencing: this pod lost the run-owner key to
  *  a stalled-job takeover, so its in-flight copy must stop producing output. */
 export function abortRunForOwnershipLoss(sessionId: string): boolean {
   const active = activeRuns.get(sessionId);
@@ -641,7 +642,6 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     fastMode,
     resumedFromHandoff,
     optimizations,
-    memoryBankId: payloadMemoryBankId,
     senderName,
     channelName,
     mode,
@@ -652,7 +652,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     orgId,
   } = req.body as ValidatedRunPayload;
   // Agent memory banks are per org; the queued path (run-execution.ts) derives it the same way.
-  const memoryBankId = runMemoryBankId(agentSlug, orgId, payloadMemoryBankId);
+  const memoryBankId = runMemoryBankId(agentSlug, orgId);
 
   const experiment = normalizeExperimentContext(rawExperiment);
   beginJudgeRun();
@@ -783,7 +783,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
     hasCallbackUrl: typeof callbackUrl === "string" && !!callbackUrl.trim(),
   };
   activeRuns.set(sessionId, activeRun);
-  const runOwnerToken = await advertiseRunOwner(sessionId);
+  const runOwnerToken = await advertiseRunOwner(sessionId, () => abortRunForOwnershipLoss(sessionId));
 
   if (detached === true) {
     clog.info(`[run] detached dispatch accepted (sessionId=${sessionId}, eventType=${eventType ?? ""})`);
@@ -835,6 +835,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       fastMode,
       resumedFromHandoff,
       memoryBankId,
+      orgId,
       senderName,
       channelName,
       effectiveMode,
@@ -965,6 +966,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         fastMode,
         resumedFromHandoff,
         memoryBankId,
+        orgId,
         senderName,
         channelName,
         effectiveMode,
@@ -985,6 +987,8 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       if (activeRun.gracefulInterruptSummaryTimer) clearTimeout(activeRun.gracefulInterruptSummaryTimer);
       activeRuns.delete(sessionId);
       releaseRunScopeToken(sessionId);
+      // Another runner holds the session now and reports its result: this copy says nothing about it.
+      const superseded = isFencedSession(sessionId);
       void withdrawRunOwner(sessionId, runOwnerToken);
       // Backstop: processTask has several silent-return paths (most notably
       // SessionLockedError — another pod owns this run and suppresses the
@@ -994,7 +998,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
       // frame on THIS connection — without it, the stream hangs and the
       // consumer raises "ended without a done frame". So if the emitter
       // hasn't written done by the time we get here, write one now.
-      if (!emitter.wroteDone()) {
+      if (!superseded && !emitter.wroteDone()) {
         const reason = processTaskError instanceof Error
           ? processTaskError.message
           : processTaskError !== undefined
@@ -1012,7 +1016,7 @@ router.post("/run", requireClawAuthService, refuseWhileDraining, reportUndeclare
         emitter.forceDone(sessionId, "failed", reason);
       }
       const terminal = emitter.terminalPayload();
-      if (terminal && emitter.deliveryFailed() && typeof callbackUrl === "string" && callbackUrl.trim()) {
+      if (!superseded && terminal && emitter.deliveryFailed() && typeof callbackUrl === "string" && callbackUrl.trim()) {
         clog.warn(`[run/sse] terminal frame was not delivered over SSE; posting fallback callback (sessionId=${sessionId})`);
         await sendCallback(callbackUrl, sessionToken.trim(), terminal.payload).catch((err) =>
           clog.error(`[run/sse] fallback callback failed (session=${sessionId}): ${err instanceof Error ? err.message : String(err)}`),
@@ -1180,13 +1184,35 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
   };
 }
 
+/** Answer a request whose device signature the data plane refused (403, its reason) or couldn't check (502). */
+function replyNotChecked(res: Response, route: string, err: unknown): void {
+  const refused = err instanceof SignatureRefusedError;
+  clog.warn(`[run] ${route}: ${err instanceof Error ? err.message : String(err)}`);
+  res.status(refused ? 403 : 502).json({ success: false, error: refused ? err.reason : "signature not checked" });
+}
+
 // `/clear` — delete a thread's persisted agent session so the next message
 // starts fresh (the agent forgets all prior context). Keyed the same way runs
 // resume: `buildSandboxStoreKey(userId, conversationId, agentSlug)` →
 // `<conversationId>_<agentSlug>`. S2S-only; claw-auth calls this when a user
-// types `/clear`. Idempotent — deleting a non-existent session is a no-op.
+// types `/clear`. Can be repeated; clearing a session that isn't here still
+// marks it cleared, so that no other pod's copy of it comes back.
+// Typed in Spaces, the session cleared is the one the data plane answers with, from the message's
+// device signature (`signed`); without one nothing is cleared.
 router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(clearSessionSchema, "clear-session"), validate({ body: clearSessionSchema }), async (req, res: Response) => {
-  const { userId, conversationId, agentSlug } = req.body as ClearSessionBody;
+  const { signed } = req.body as ClearSessionBody;
+  if (!signed) {
+    res.status(403).json({ success: false, error: "device-signature-required" });
+    return;
+  }
+  let session: { user: string; conversation: string; agent: string };
+  try {
+    session = await checkCommand("/clear", signed);
+  } catch (err) {
+    replyNotChecked(res, "/clear-session", err);
+    return;
+  }
+  const { user: userId, conversation: conversationId, agent: agentSlug } = session;
   const sessionKey = buildSandboxStoreKey(userId, conversationId, agentSlug) ?? conversationId;
   // NOT redundant with clearSessionSchema, and must not be removed: this guards
   // the DERIVED key, which is what reaches path.join and then a recursive rm in
@@ -1200,6 +1226,7 @@ router.post("/clear-session", requireClawAuthService, reportUndeclaredBodyKeys(c
   }
   try {
     await deleteSession(sessionKey);
+    await deleteIdleWorkspace(sessionKey);
     clog.info(`[run] /clear-session: deleted session ${sessionKey}`);
     res.json({ success: true });
   } catch (err) {
@@ -1348,50 +1375,79 @@ registerRunControlApplier((msg: RunControlMessage): boolean => {
   return true;
 });
 
-// POST /clone-session — branch a persistent session's sealed transcript to a new
-// conversationId (session-store.ts branchSession). Used by claw-auth to set up a
-// branched session BEFORE /run dispatches so the regenerate / edit-user turn
-// runs on a sibling subtree rather than appending to the original history.
-//
 /** The encryption fields of a run payload, which claw-auth adds. */
 const RunEncryption = z.object({
   encryptionScopeToken: z.string().min(1).optional(),
   dataPlane: z.object({ task: z.object({ command: z.string().optional() }).optional() }).optional(),
 }).catch({});
 
-// Body: { sourceConversationId, targetConversationId, branchMode?, encryptionTransferToken?, forkSignature? }
-//   branchMode = "lastUser"       → regenerate (default)
-//   branchMode = "beforeLastUser" → edit-user
-// Both ids go straight into sessionDir() → path.join(sessionsRoot(), id), and
-// from there into cp(sourceDir, targetDir, { recursive: true }) and
-// rename(). branchSession has no containment check of its own (unlike
-// sessionExistsAnywhere), so `safeId` in cloneSessionSchema — no dots, no
-// separators — is what keeps both paths inside the sessions root.
+/**
+ * Which session of `conversation` the store key `key` is, for that person and agent: "" its own,
+ * `__branch__<message id>` a chat branch's; undefined for any other key.
+ */
+function sessionNamed(key: string, user: string, conversation: string, agent: string): string | undefined {
+  const own = buildSandboxStoreKey(user, conversation, agent) ?? "";
+  if (key === own) return "";
+  const suffix = own.slice(conversation.length);
+  if (!key.startsWith(`${conversation}__branch__`) || !key.endsWith(suffix)) return undefined;
+  const branch = key.slice(conversation.length, key.length - suffix.length);
+  return /^__branch__[A-Za-z0-9-]+$/.test(branch) ? branch : undefined;
+}
+
+// POST /clone-session — copy a persistent session's sealed transcript to a new store key, for
+// claw-auth, BEFORE /run dispatches: a chat's new branch (regenerate / edit: branchMode
+// "beforeLastUser"), which runs beside the original history rather than after it, or a fork into
+// another conversation ("full").
+//
+// The data plane is asked first, with the person's device signature (`signed`), and both keys must
+// be the ones of the conversations and agent it answers with. No file is touched before.
 router.post("/clone-session", requireClawAuthService, reportUndeclaredBodyKeys(cloneSessionSchema, "clone-session"), validate({ body: cloneSessionSchema }), async (req, res: Response) => {
-  const { sourceConversationId, targetConversationId, branchMode: requestedBranchMode, encryptionTransferToken, forkSignature, refs: rowRefs } =
-    req.body as CloneSessionBody;
-  const branchMode = requestedBranchMode ?? "lastUser";
+  const { sourceConversationId, targetConversationId, branchMode, signed, encryptionTransferToken, refs: rowRefs } = req.body as CloneSessionBody;
+  const full = branchMode === "full";
+  if (!signed || (full && !encryptionTransferToken)) {
+    res.status(403).json({ success: false, error: "device-signature-required" });
+    return;
+  }
+  const fork = full && encryptionTransferToken ? { transferToken: encryptionTransferToken } : undefined;
+  let checked: Awaited<ReturnType<typeof checkCopy>>;
+  try {
+    checked = await checkCopy(signed, fork ?? { branch: targetConversationId });
+  } catch (err) {
+    replyNotChecked(res, "/clone-session", err);
+    return;
+  }
+  const { user, agent, from, to } = checked;
+  const target = sessionNamed(targetConversationId, user, to, agent);
+  if (sessionNamed(sourceConversationId, user, from, agent) === undefined || (fork ? target !== "" : !target)) {
+    clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: not the sessions signed for (${from} → ${to}, ${agent})`);
+    res.status(400).json({ success: false, error: "not the sessions signed for" });
+    return;
+  }
 
   try {
-    const targetExisted = branchMode === "full" && (await sessionExistsAnywhere(targetConversationId));
-    const success = await branchSession(sourceConversationId, targetConversationId, branchMode, encryptionTransferToken, forkSignature);
-    // A sealed fork also needs the references its history points at, and the saved results with
-    // their names: copied here, under the same proof as the transcript. Without them the copy is
-    // dropped: every model call in it would fail.
-    if (success && encryptionTransferToken && !targetExisted) {
-      try {
-        if (!forkSignature) throw new Error("no device signature for the fork");
-        const refs = [...new Set([...(await sessionRefIds(targetConversationId)), ...(rowRefs ?? [])])];
-        const copied = await forkRefs(encryptionTransferToken, forkSignature, refs);
-        if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
-      } catch (err) {
-        await deleteSession(targetConversationId).catch(() => {});
-        clog.warn(`[clone-session] ${sourceConversationId} → ${targetConversationId}: references not copied, clone dropped: ${err instanceof Error ? err.message : String(err)}`);
-        res.json({ success: false, error: "The history's references could not be copied; the clone was dropped" });
-        return;
-      }
+    if (await hasOwnSession(targetConversationId)) {
+      // A fork into a thread that has its own session keeps that one; a branch is always new.
+      if (fork) res.json({ success: true, targetExisted: true });
+      else res.status(409).json({ success: false, error: "The branch already exists" });
+      return;
     }
-    res.json({ success, targetExisted });
+    if (!fork) {
+      const branched = await branchSession(sourceConversationId, targetConversationId);
+      if (branched === "exists") res.status(409).json({ success: false, error: "The branch already exists" });
+      else res.json({ success: branched === "copied" });
+      return;
+    }
+    // A fork also needs the references its history points at, and the saved results with their
+    // names: copied under the same proof as the transcript. Without them there is no fork: every
+    // model call in it would fail.
+    const copyRefs = async (sessionName: string): Promise<void> => {
+      const refs = [...new Set([...(await sessionRefIds(sessionName)), ...(rowRefs ?? [])])];
+      const copied = await forkRefs(fork.transferToken, signed.deviceSignature, refs);
+      if (copied.missing > 0) clog.warn(`[clone-session] ${targetConversationId}: ${copied.missing} of ${refs.length} references not found for the source`);
+    };
+    const forked = await forkSession(sourceConversationId, targetConversationId, fork.transferToken, signed.deviceSignature, copyRefs);
+    if (forked === "failed") res.json({ success: false, error: "The session could not be copied" });
+    else res.json({ success: true, ...(forked === "exists" ? { targetExisted: true } : {}) });
   } catch (err) {
     clog.error(
       `[clone-session] ${sourceConversationId} → ${targetConversationId}: ${err instanceof Error ? err.stack ?? err.message : String(err)}`,
@@ -1465,7 +1521,10 @@ export async function processTask(...args: Parameters<typeof processBoundTask>):
   // Another pod goes on with it: it goes back to the queue, or another one took it over (not one stopped or out of time).
   const handedOver = () => isFencedSession(sessionId) || (active?.handedOver === true && !active.userCancelled && !active.abandoned);
   // The run's token for every call to claw-auth inside it (clawAuthHeaders), on every path.
-  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, () => processBoundTask(...args), active?.abortController.signal, handedOver));
+  const stop = active?.abortController.signal;
+  // The files it reads (skills, fetched attachments) are this person's, and end with the run.
+  const task = () => withReaderCall({ person: active?.userId, signal: stop }, () => processBoundTask(...args));
+  return withRunSessionToken(sessionToken, () => withDataPlaneRun(sessionId, sessionToken, task, stop, handedOver));
 }
 
 async function processBoundTask(
@@ -1542,6 +1601,7 @@ async function processBoundTask(
   fastMode?: boolean,
   resumedFromHandoff?: boolean,
   memoryBankId?: string,
+  orgId?: string,
   senderName?: string,
   channelName?: string,
   mode?: "plan" | "auto" | "daily_brief",
@@ -1556,11 +1616,11 @@ async function processBoundTask(
   // tools (see answer-context.ts).
   const answerFromContext = answerFromContextEnabled(agentConfig);
   let mcpCleanup: (() => Promise<void>) | undefined;
-  // Absolute paths of raw recordings staged into a CALLER-OWNED cwd. Ephemeral
-  // workspaces are deleted whole in the finally, but a persistent cwd survives
-  // the run — without explicit cleanup, up-to-1GB screen captures accumulate
-  // under <cwd>/.context/recordings/ forever.
-  const stagedRecordingAbsPaths: string[] = [];
+  // Where this run put its raw recordings (up to 1 GB each). A conversation's workspace and a
+  // caller's cwd outlive the run, so the finally deletes them.
+  let recordingsDir: string | undefined;
+  /** The workspace this run holds (workspace.ts), when it has one of its own. */
+  let workspace: { key: string; oneOff: boolean } | undefined;
   const tid = traceId ?? sessionId.slice(0, 8);
   const log = (msg: string) => clog.info(`[run] [${tid}] ${msg}`);
   const logErr = (msg: string, err?: unknown) =>
@@ -1584,13 +1644,8 @@ async function processBoundTask(
   // before dispatch; this covers any path that still reaches /run.)
   if (idempotencyKey) {
     try {
-      const markerBuf = await gcsDownloadResultMarker(idempotencyKey);
-      if (markerBuf) {
-        const marker = JSON.parse(markerBuf.toString("utf8")) as {
-          status?: string;
-          result?: string;
-          toolsUsed?: string[];
-        };
+      const marker = await finishedResult(idempotencyKey, { userId, conversationId, agentSlug });
+      if (marker) {
         log(
           `Idempotency hit for ${idempotencyKey}: run already completed — replaying result, skipping execution`,
         );
@@ -1750,17 +1805,14 @@ async function processBoundTask(
       !isPlanMode &&
       !isDailyBrief &&
       !isProactivity;
+    // The conversation's key for its session, its subagents' sessions and its workspace; none for a
+    // one-off run. When claw-auth has cloned the session to a branch, `piSessionConversationId` names
+    // that; the DB `conversationId` stays the same (a single logical chat).
+    const sessionKey =
+      buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ?? (piSessionConversationId || conversationId);
     const planGatePreviousReply =
-      planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
-        ? previousAgentReply(
-            sessionDir(
-              buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
-                piSessionConversationId ??
-                conversationId ??
-                "",
-            ),
-            sessionId,
-          )
+      sessionKey && planGateEligible && isShortFollowUp(requireRun().task?.facts.chars ?? Number.POSITIVE_INFINITY)
+        ? dropClearedCopy(sessionKey).catch(() => false).then((good) => (good ? previousAgentReply(sessionDir(sessionKey), sessionId) : undefined))
         : Promise.resolve(undefined);
     const planGateDecision = planGateEligible
       ? planGatePreviousReply.then((previous) => decidePlanTracking(task, agentConfig, {}, previous)).catch(() => null)
@@ -1777,14 +1829,11 @@ async function processBoundTask(
     // the agent would answer follow-ups with "I don't have any record of that in
     // this conversation" (2026-08-30).
     //
-    // Same identifier as the session store below, so cwd is stable exactly when
-    // the session is. Runs with no conversation (one-shots, automations) keep a
-    // per-run ephemeral workspace.
-    const workspaceStoreKey =
-      buildSandboxStoreKey(userId, piSessionConversationId ?? conversationId, agentSlug) ??
-      (piSessionConversationId ?? conversationId);
-    const workspaceDir =
-      requestCwd ?? (await createWorkspace(workspaceStoreKey ?? sessionId));
+    // Same identifier as the session store, so cwd is stable exactly when the
+    // session is. Runs with no conversation (one-shots, automations) keep a
+    // per-run workspace, deleted when they end.
+    if (!requestCwd) workspace = { key: sessionKey || sessionId, oneOff: !sessionKey };
+    const workspaceDir = workspace ? await createWorkspace(workspace.key) : requestCwd!;
     const toolPermissions =
       (agentConfig?.["toolPermissions"] as
         | Record<string, string>
@@ -1842,9 +1891,9 @@ async function processBoundTask(
     const dropped = derivedContextFiles.filter((f) => !f.path.endsWith(".video.md")).length;
     if (dropped > 0) log(`Attachments other than images and videos dropped: ${dropped} (claw-auth converts them)`);
 
-    // /record-skill only: retain the raw recording in the ephemeral run
-    // workspace until analyze-skill-recording copies it into this
-    // conversation's sandbox. The workspace is deleted by normal run cleanup.
+    // /record-skill only: keep the raw recording in the workspace, in a folder of
+    // this run, until analyze-skill-recording copies it into this conversation's
+    // sandbox. The finally deletes that folder.
     const recordingFiles: Array<{
       fileName: string;
       mimeType: string;
@@ -1853,14 +1902,14 @@ async function processBoundTask(
       attachmentId?: string;
     }> = (recordingRefs ?? []).map((recording) => ({ ...recording }));
     if (videoBuffersByName.length > 0) {
+      recordingsDir = join(workspaceDir, ".context", "recordings", sessionId);
       for (const video of videoBuffersByName) {
-        const requestedPath = `recordings/${video.fileName}`;
+        const requestedPath = `recordings/${sessionId}/${video.fileName}`;
         const [writtenPath] = await writeWorkspaceBinaryFiles(workspaceDir, [
           { path: requestedPath, data: video.buf },
         ]);
         if (writtenPath) {
           recordingFiles.push({ fileName: video.fileName, mimeType: video.mimeType, relPath: writtenPath });
-          if (requestCwd) stagedRecordingAbsPaths.push(join(workspaceDir, writtenPath));
         }
       }
       log(`Record-skill originals staged: ${recordingFiles.length}`);
@@ -1885,12 +1934,18 @@ async function processBoundTask(
 
     // Task commands are parsed before custom-tool loading so command-owned
     // tools can be force-mounted for this run without mutating Agent.config.
-    const forcedTaskCommandTools = new Set([...(taskCommand?.autoTools ?? [])]);
+    // A run with a tool limit gets only the command tools its list allows: a task
+    // that starts with a command must not add tools the workflow author left out.
+    const commandToolLimit = runToolLimitOf(agentConfig ?? {});
+    const forcedTaskCommandTools = new Set(
+      (taskCommand?.autoTools ?? []).filter((name) => runToolLimitAllows(commandToolLimit, "custom", name)),
+    );
 
     const meta: Record<string, string> = { userId };
     if (userName) meta["userName"] = userName;
     if (userEmail) meta["userEmail"] = userEmail;
     if (agentSlug) meta["agentSlug"] = agentSlug;
+    if (orgId) meta["orgId"] = orgId;
     if (channelId) meta["channelId"] = channelId;
     if (conversationId) meta["conversationId"] = conversationId;
     else meta["sandboxConversationId"] = sessionId;
@@ -1964,7 +2019,13 @@ async function processBoundTask(
     // an EMPTY selection here — only framework tools no selection gates
     // survive the filters below. Only an orchestrator with nothing selected
     // keeps a missing `tools` object, which every filter reads as unrestricted.
-    const runToolsSelection = resolveAgentToolsConfig(effectiveConfig, delegationMode ?? "standard");
+    // A run with a tool limit (xyne-claw-shared run-tool-limit.ts; claw-auth already narrowed its
+    // lists) enforces exactly the lists it came with, narrowed again: never "unrestricted", never
+    // an open palette, and nothing a surface default adds below.
+    const runToolLimit = runToolLimitOf(effectiveConfig);
+    const runToolsSelection = runToolLimit
+      ? limitToolsConfig(parseToolsConfig(effectiveConfig) ?? {}, runToolLimit)
+      : resolveAgentToolsConfig(effectiveConfig, delegationMode ?? "standard");
     if (runToolsSelection) effectiveConfig["tools"] = runToolsSelection;
     else delete effectiveConfig["tools"];
 
@@ -1979,7 +2040,7 @@ async function processBoundTask(
     const effectiveTools = effectiveConfig["tools"];
     // An agent whose config says `surfaceDefaults: false` gets exactly its own tools (the Brain agent:
     // its build must run only as its owner, and a `spaces` subagent would call Spaces as the agent).
-    const surfaceDefaults = effectiveConfig["surfaceDefaults"] !== false;
+    const surfaceDefaults = effectiveConfig["surfaceDefaults"] !== false && !runToolLimit;
     const isSpacesSurfaceEvent =
       eventType === "APP_MENTIONED" ||
       eventType === "DIRECT_MESSAGE" ||
@@ -2038,12 +2099,43 @@ async function processBoundTask(
       forcedCustomSlugs: [...forcedTaskCommandTools],
     });
     const {
-      tools: customToolDefs,
       getAttachments,
       getPendingQuestions,
       getPendingActions: getCustomPendingActions,
       getPendingResponses,
     } = customToolsResult;
+
+    const isScheduledRun =
+      eventType === "scheduled_job" ||
+      (conversationId?.startsWith("scheduled_") ?? false);
+    // Read-only routing (sbx-git): scheduled / automation / proactivity runs are diverted to
+    // the SHARED read-only sbx-git sandbox (see sandboxRepoSetup → resolveSbxGit),
+    // so they must not carry mutating sandbox tools. Strip them here as the
+    // tool-level half of read-only enforcement (the sbx-git pod also mounts
+    // repos read-only). A rare automation that genuinely needs to write/run can
+    // opt out with agentConfig.allowWriteInReadOnlyJob.
+    const isReadOnlyJob =
+      eventType === "automation" || eventType === "scheduled" || eventType === "proactivity" || isScheduledRun;
+    const allowWriteInReadOnlyJob = agentConfig?.["allowWriteInReadOnlyJob"] === true;
+    // forceReadOnlySandbox: per-agent opt-in to the read-only sbx-git path for ALL
+    // runs (reviewer agents). It wins over allowWriteInReadOnlyJob — explicit
+    // read-only intent — and applies even to interactive (non-job) runs.
+    const forceReadOnlySandbox = agentConfig?.["forceReadOnlySandbox"] === true;
+
+    // Apply the same selection before building the catalog and subagent palettes (including UI tester).
+    const restrictedMode = isPlanMode || isDailyBrief || isProactivity;
+    const readOnlyJob = isReadOnlyJob && !allowWriteInReadOnlyJob;
+    const pinnedProfile = readOnlyJob && !forceReadOnlySandbox && !restrictedMode && meta["sandboxRepo"]
+      ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
+      : undefined;
+    const readOnlySandbox = readsSandboxOnly({ restricted: restrictedMode, forced: forceReadOnlySandbox, readOnlyJob, pinnedProfile });
+    // The authoritative half of the app limits: claw-auth strips the slugs from tools.custom at
+    // dispatch, but an agent with no tools config gets every tool.
+    const startedBy = {
+      scheduled: isScheduledRun,
+      artifactApp: eventType === "artifact_app" || (conversationId?.startsWith("app_") ?? false),
+    };
+    const customToolDefs = withoutSelfStarting(startedBy, sandboxToolsFor(readOnlySandbox, customToolsResult.tools));
 
     // Extract skill triggers from agent config (needed by both subagent tools and runTask)
     const rawTriggers =
@@ -2102,9 +2194,10 @@ async function processBoundTask(
     // metrics, reports, code review) toward stale memory. Digital Twin remains
     // separate: it receives a personal-memory hint because its product contract
     // is to answer as the user.
+    // A limited run reads no memory: nothing one conversation left is offered to another.
     const memoryEnabled =
-      agentConfig?.["memoryEnabled"] === true ||
-      agentConfig?.["memoryEnabled"] === "true";
+      !runToolLimit &&
+      (agentConfig?.["memoryEnabled"] === true || agentConfig?.["memoryEnabled"] === "true");
     if (agentSlug && memoryEnabled && isTwinAgent) {
       const taxonomy = await listSubsystemTaxonomy(agentSlug, `user:${userId}`).catch(() => []);
       if (taxonomy.length > 0) activeInjections.push(buildTaxonomyInjection(taxonomy));
@@ -2244,18 +2337,16 @@ async function processBoundTask(
      *  loadable on demand and must never be always-active. */
     const paletteAdmittedNames = new Set<string>();
 
-    const uiTesterSandboxTools = customToolDefs.filter(
-      (t) => (t as { source?: string }).source === "custom:sandbox" && UI_TESTER_SANDBOX_TOOL_NAMES.has(t.name),
-    );
+    const uiTesterSandboxTools = uiTesterSandboxToolsOf(customToolDefs);
     const uiTesterTools =
       !fastModeEnabled &&
       ((toolsConfigEarly?.subagents ?? []).includes("ui-tester") ||
         (experiment ? (resolveLoop(experiment).subagents ?? []).includes("ui-tester") : false)) &&
-      uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      uiTesterSandboxTools.length > 0
         ? buildUiTesterTools(meta, { deliver: uiTesterSandboxTools.find((t) => t.name === "sandbox-deliver-files") })
         : [];
     const clonedUiTesterTools: Record<string, ToolDefinition[]> =
-      !fastModeEnabled && uiTesterSandboxTools.some((t) => t.name === "sandbox-run")
+      !fastModeEnabled && uiTesterSandboxTools.length > 0
         ? Object.fromEntries(
             (customSubagents ?? [])
               .filter((c) => (c.tools.custom ?? []).includes("ui-test-variations"))
@@ -2297,6 +2388,7 @@ async function processBoundTask(
               ...(agentSlug ? { agentSlug } : {}),
               ...(userId ? { userId } : {}),
             },
+            sessionKey: () => sessionKey,
             // Propagate the cancel signal so any in-flight subagent session
             // (sandbox, spaces, bitbucket, ...) disposes itself when the user
             // hits Stop, instead of running for its full duration and orphaning
@@ -2408,9 +2500,9 @@ async function processBoundTask(
       });
     };
 
-    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's.
+    // The callee's own token for its calls to claw-auth (clawAuthHeaders), not its caller's; its tool calls are its own too.
     const buildNestedRunner = (): NestedAgentRunner => (args) =>
-      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => runNested(args));
+      withRunSessionToken(args.spec.sessionToken ?? sessionToken, () => withOwnToolCalls(() => runNested(args)));
     const runNested: NestedAgentRunner = async ({ spec, question, childGovernor, toolCallId, followUpId, signal, onProgress }) => {
       const calleeSessionToken = currentRunSessionToken() ?? sessionToken;
       const label = spec.progressLabels?.[0] ?? `Delegating to ${spec.name}...`;
@@ -2420,9 +2512,11 @@ async function processBoundTask(
       // granted unless the callee itself is an orchestrator.
       const calleeToolsConfig = resolveAgentToolsConfig(calleeConfig, spec.delegationTier ?? "standard");
       const calleeMeta: Record<string, string> = { userId };
+      if (readOnlySandbox || calleeConfig["forceReadOnlySandbox"] === true) calleeMeta["forceReadOnlySandbox"] = "true";
       if (userName) calleeMeta["userName"] = userName;
       if (userEmail) calleeMeta["userEmail"] = userEmail;
       calleeMeta["agentSlug"] = spec.slug;
+      if (orgId) calleeMeta["orgId"] = orgId;
       calleeMeta["contextRoot"] = join(workspaceDir, ".context");
       if (channelId) calleeMeta["channelId"] = channelId;
       if (conversationId) calleeMeta["conversationId"] = conversationId;
@@ -2456,6 +2550,8 @@ async function processBoundTask(
           emitUiWidget: emitUiWidgetForCustom,
         });
         calleePendingActions.push(calleeCustom.getPendingActions);
+        // Creation and one-shot commands can start without a session.
+        const calleeCustomTools = withoutSelfStarting(startedBy, sandboxToolsFor(calleeMeta["forceReadOnlySandbox"] === "true", calleeCustom.tools));
         const calleeGroupsWithoutKb = calleeMcp.groups.filter((g) => g.serverType !== "knowledge-base");
         const calleeKbTools = calleeMcp.groups.find((g) => g.serverType === "knowledge-base")?.tools ?? [];
         const calleeGroups = calleeGroupsWithoutKb;
@@ -2469,9 +2565,11 @@ async function processBoundTask(
         const calleeNestedInvocations: ToolInvocation[] = [];
         const calleeNestedLlmCalls: LlmCallStat[] = [];
         const calleeDebugHandle: import("../subagent-tools.js").ParentDebugHandle = {};
+        /** Set by runCallee, once the call has its handle. */
+        let calleeSessionKey: string | undefined;
         const calleeSubagents = buildSubagentTools(
           calleeGroups,
-          calleeCustom.tools,
+          calleeCustomTools,
           undefined,
           undefined,
           {
@@ -2498,6 +2596,7 @@ async function processBoundTask(
               agentSlug: spec.slug,
               userId,
             },
+            sessionKey: () => calleeSessionKey,
             ...(signal ? { abortSignal: signal } : {}),
             parentDebug: calleeDebugHandle,
           },
@@ -2505,7 +2604,7 @@ async function processBoundTask(
           spec.customSubagents as import("../subagent-tools.js").CustomSubagentSpec[] | undefined,
           calleeDirectPickSuffixes,
         );
-        const calleeParentHoistedTools = calleeCustom.tools.filter((t) => {
+        const calleeParentHoistedTools = calleeCustomTools.filter((t) => {
           const src = (t as { source?: string }).source ?? "";
           return src === "custom:sandbox" && t.name !== "sandbox-destroy";
         });
@@ -2519,7 +2618,7 @@ async function processBoundTask(
         calleePalette = applyAgentToolFilter(calleePalette, calleeToolsConfig, {
           subagentTools: calleeSubagents.subagentTools,
           directTools: calleeSubagents.directTools,
-          customTools: calleeCustom.tools,
+          customTools: calleeCustomTools,
         });
         const beforeReadOnly = calleePalette.length;
         calleePalette = calleePalette.filter((tool) => !isWriteTool(tool, calleeGroups));
@@ -2540,7 +2639,7 @@ async function processBoundTask(
         const parentStoreKey =
           parentDebugHandle.storeKey ??
           (conversationId ? buildSandboxStoreKey(userId, conversationId, agentSlug) : undefined);
-        const calleeSessionId = `${sessionId}-a2a-${toolCallId}`;
+        const calleeSessionId = `${sessionId}-a2a-${distinctRunToken(toolCallId)}`;
         const calleeRunId = childRunIdFor(Date.now(), spec.slug, toolCallId);
         const calleeChildRun = parentStoreKey
           ? {
@@ -2574,6 +2673,7 @@ async function processBoundTask(
         const calleeStartedAt = Date.now();
         const runCallee = async (handle: string) => {
           const chatConversationId = `a2a_${handle}`;
+          calleeSessionKey = buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId;
           await reportDelegatedRunStart({
             sessionId: calleeSessionId,
             userId,
@@ -2595,7 +2695,7 @@ async function processBoundTask(
             provider: spec.provider,
             providerConfig,
             progressUrl: undefined,
-            conversationId: buildSandboxStoreKey(userId, chatConversationId, spec.slug) ?? chatConversationId,
+            conversationId: calleeSessionKey,
             sessionId: calleeSessionId,
             skills: spec.skills,
             abortSignal: signal,
@@ -2700,8 +2800,8 @@ async function processBoundTask(
       // Orchestrator-tier runs fan a multi-part request out to one specialist
       // per part; serializing them would make the wait the SUM of the callees
       // instead of the slowest, which is the whole point of routing. Standard
-      // callers keep the concurrency-1 mutex. Budget + depth cap still bound it.
-      ...(delegationMode === "orchestrator" ? { concurrency: Number.POSITIVE_INFINITY } : {}),
+      // callers keep the concurrency-1 mutex.
+      ...(delegationMode === "orchestrator" ? { concurrency: A2A_DEFAULTS.CONCURRENCY_ORCHESTRATOR } : {}),
       onEvent: (ev) => {
         log(`A2A ${ev.kind}: ${ev.caller} -> ${ev.callee}${ev.reason ? ` (${ev.reason})` : ""}`);
         if (ev.kind === "requested" || ev.kind === "queued" || ev.kind === "started") {
@@ -2923,9 +3023,7 @@ async function processBoundTask(
     // overrides the per-agent `tools.custom` gate above: any agent gets them on
     // a direct run without needing config, and no agent gets them on a
     // scheduled/automation run. Uses the tool objects from remainingCustomTools
-    // (already ctx-threaded by loadCustomTools). Mirrors the isScheduledRun /
-    // isReadOnlyJob logic computed later — inlined here because tool assembly
-    // runs before it.
+    // (already ctx-threaded by loadCustomTools).
     const planGate = await planGateDecision;
     const planToolsDefaultOn = planGateEligible && (planGate?.plan ?? true);
     if (!planTrackingEnabled) log("[plan] planTracking=false — todo tools and primer suppressed");
@@ -3074,8 +3172,6 @@ async function processBoundTask(
     // casual chat (rhetorical questions, no verifiable deliverable), so the
     // GLOBAL default skips Twin agents; an explicit per-agent `true` still
     // honors them. Always yields to structured output (it owns delivery).
-    const replyFormat = parseReplyFormat(agentConfig?.["replyFormat"]);
-    if (replyFormat) log(`replyFormat enabled — ≤${replyFormat.maxSections} sections of ≤${replyFormat.maxWords} words`);
     const verifyAllDefault =
       (process.env["RESPONSE_VERIFY_ALL"] ?? "off").toLowerCase() === "on";
     const verifyCfg = agentConfig?.["verifyResponses"] as boolean | undefined;
@@ -3114,7 +3210,6 @@ async function processBoundTask(
           evidenceRef,
           agentSlug,
           ...(verifyResponseCriteria ? { criteria: verifyResponseCriteria } : {}),
-          ...(replyFormat ? { replyFormat } : {}),
         }),
       );
       log(
@@ -3163,94 +3258,12 @@ async function processBoundTask(
       log("suggestGoal enabled — injected suggest-goal tool");
     }
 
-    // A scheduled run must NEVER see the schedule-task tool. Without this,
-    // agents whose task text implies recurrence ("hourly PR report") re-arm
-    // themselves every run — a chain of once-jobs that user deletion can't
-    // kill because the in-flight run respawns the next link (prod 2026-06-11:
-    // doctor-agent re-created its job 90s after a mass-delete). Agents also
-    // abused delayMs=0 "scheduled" jobs as a post-to-channel hack, spawning
-    // 1-3 extra jobs + full agent runs per report. Recurrence belongs to the
-    // ONE originating cron/once job; only interactive runs may create jobs.
-    const isScheduledRun =
-      eventType === "scheduled_job" ||
-      (conversationId?.startsWith("scheduled_") ?? false);
-    if (isScheduledRun) {
-      const before = allTools.length;
-      allTools = allTools.filter((t) => t.name !== "schedule-task");
-      if (allTools.length !== before) {
-        log("Scheduled run — schedule-task tool removed (self-scheduling ban)");
-      }
-    }
-
-    // An artifact app must NEVER be able to build another artifact app. Left
-    // alone, an app that asks its agent to "make me a dashboard for this" gets
-    // one, whose agent can be asked again — the same unbounded self-replication
-    // the schedule-task ban above exists to stop, with the same inability to
-    // kill it from the outside once a chain is in flight. Apps also lose
-    // schedule-task, so one cannot arm a cron that keeps invoking agents after
-    // the user has closed and forgotten it.
-    //
-    // This filter is the AUTHORITATIVE half of the guard. claw-auth also strips
-    // both slugs from tools.custom at dispatch, but that alone is not enough:
-    // an agent with no tools config gets every tool by default, so there would
-    // be nothing there to filter.
-    const isArtifactAppRun =
-      eventType === "artifact_app" || (conversationId?.startsWith("app_") ?? false);
-    if (isArtifactAppRun) {
-      const before = allTools.length;
-      // The app tools go with create-app: an app-invoked run acts as the viewer,
-      // so leaving them in would let an app read, rewrite or publish apps —
-      // including itself — on whoever opens it.
-      allTools = allTools.filter(
-        (t) =>
-          t.name !== "create-app" &&
-          t.name !== "read-app-file" &&
-          t.name !== "publish-app" &&
-          t.name !== "schedule-task",
-      );
-      if (allTools.length !== before) {
-        log(
-          "Artifact-app run — create-app + read-app-file + publish-app + schedule-task removed (self-replication ban)",
-        );
-      }
-    }
-
-    // Read-only routing (sbx-git): scheduled / automation / proactivity runs are diverted to
-    // the SHARED read-only sbx-git sandbox (see sandboxRepoSetup → resolveSbxGit),
-    // so they must not carry mutating sandbox tools. Strip them here as the
-    // tool-level half of read-only enforcement (the sbx-git pod also mounts
-    // repos read-only). A rare automation that genuinely needs to write/run can
-    // opt out with agentConfig.allowWriteInReadOnlyJob.
-    const isReadOnlyJob =
-      eventType === "automation" || eventType === "scheduled" || eventType === "proactivity" || isScheduledRun;
-    const allowWriteInReadOnlyJob = agentConfig?.["allowWriteInReadOnlyJob"] === true;
-    // forceReadOnlySandbox: per-agent opt-in to the read-only sbx-git path for ALL
-    // runs (reviewer agents). It wins over allowWriteInReadOnlyJob — explicit
-    // read-only intent — and applies even to interactive (non-job) runs.
-    const forceReadOnlySandbox = agentConfig?.["forceReadOnlySandbox"] === true;
-
     // Default off. Read once here so the palette filter and the search tool's
     // wording stay in sync.
     const openPaletteEnabled = openPaletteMode(agentConfig) !== "off";
-    if (forceReadOnlySandbox || (isReadOnlyJob && !allowWriteInReadOnlyJob)) {
-      // Keep in sync with SBX_GIT.disabledTools (xyne-claw-shared/.../repo-configs.ts).
-      const RO_DISABLED = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
-      const pinnedProfile = meta["sandboxRepo"]
-        ? (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[meta["sandboxRepo"]]
-        : undefined;
-      if (!forceReadOnlySandbox && pinnedProfile && !pinnedProfile.repoUrl) {
-        RO_DISABLED.delete("sandbox-create");
-        RO_DISABLED.delete("sandbox-destroy");
-        RO_DISABLED.delete("sandbox-run");
-        RO_DISABLED.delete("sandbox-run-detached");
-        RO_DISABLED.delete("sandbox-write-file");
-        RO_DISABLED.delete("write");
-      }
+    if (readOnlySandbox) {
       const before = allTools.length;
-      allTools = allTools.filter((t) => !RO_DISABLED.has(t.name));
+      allTools = sandboxToolsFor(readOnlySandbox, allTools);
       if (allTools.length !== before) {
         log(`Read-only ${eventType ?? "scheduled"} run — stripped ${before - allTools.length} mutating sandbox tool(s) (sbx-git read-only)`);
       }
@@ -3262,15 +3275,11 @@ async function processBoundTask(
     // approves. The terminal propose-plan tool (not a write tool) always
     // survives. Applies ONLY when isPlanMode — auto runs are untouched.
     if (isPlanMode) {
-      const RO_PLAN = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforePlan = allTools.length;
       allTools = allTools.filter(
         (t) =>
           t.name === PROPOSE_PLAN_TOOL_NAME ||
-          (!isWriteTool(t, allGroups) && !RO_PLAN.has(t.name)),
+          !isWriteTool(t, allGroups),
       );
       if (allTools.length !== beforePlan) {
         log(`Plan mode read-only — stripped ${beforePlan - allTools.length} write/mutating tool(s)`);
@@ -3285,15 +3294,11 @@ async function processBoundTask(
     // covers the interactive regenerate path, which is NOT a scheduled read-only
     // run and so wouldn't otherwise be stripped. Applies ONLY when isDailyBrief.
     if (isDailyBrief) {
-      const RO_BRIEF = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforeBrief = allTools.length;
       allTools = allTools.filter(
         (t) =>
           t.name === EMIT_BRIEF_TOOL_NAME ||
-          (!isWriteTool(t, allGroups) && !RO_BRIEF.has(t.name)),
+          !isWriteTool(t, allGroups),
       );
       if (allTools.length !== beforeBrief) {
         log(`Daily brief read-only — stripped ${beforeBrief - allTools.length} write/mutating tool(s) (read tools + subagents kept)`);
@@ -3301,12 +3306,8 @@ async function processBoundTask(
     }
 
     if (isProactivity) {
-      const RO_PROACTIVE = new Set([
-        "sandbox-run", "sandbox-run-detached", "sandbox-write-file",
-        "sandbox-create", "sandbox-destroy", "write",
-      ]);
       const beforeProactive = allTools.length;
-      allTools = allTools.filter((t) => !isWriteTool(t, allGroups) && !RO_PROACTIVE.has(t.name));
+      allTools = allTools.filter((t) => !isWriteTool(t, allGroups));
       if (allTools.length !== beforeProactive) {
         log(`Proactivity read-only — stripped ${beforeProactive - allTools.length} write/mutating tool(s)`);
       }
@@ -3692,7 +3693,7 @@ async function processBoundTask(
         ? // Same scope as the sandbox tools: built-ins plus this run's workspace.
           (await getRepoConfigsFor(meta[SDLC_META_KEYS.workspaceId] || meta["workspaceId"]))[pinnedRepoName]
         : undefined;
-      const customProfile = pinnedRepo && !isBuiltInProfile(pinnedRepo);
+      const customProfile = pinnedRepo && !getsSandbox(pinnedRepo);
       // Asked only when the pinned sandbox has a repository to push to.
       const push = pinnedRepo?.repoUrl && !customProfile ? await requireRun().push.get() : undefined;
       const noPush = customProfile ? CUSTOM_PROFILE_NOTE : push && !push.mayPush ? fetchOnlyNote(push) : undefined;
@@ -3862,14 +3863,6 @@ async function processBoundTask(
       log(`[answer-context] scope=${scope} sources=${sections.length} chars=${block.length} in ${Date.now() - retrieveStartedAt}ms`);
     }
 
-    // Key sessions by user + conversationId + agentSlug so each caller gets an isolated sandbox per thread.
-    // Branching: when claw-auth has cloned the source session to a sibling
-    // `piSessionConversationId`, use THAT as the storage key — the DB
-    // `conversationId` stays the same (single logical chat) but the PI
-    // session JSONL file lives at the branched dir.
-    const sessionConversationId = piSessionConversationId ?? conversationId;
-    const sessionKey =
-      buildSandboxStoreKey(userId, sessionConversationId, agentSlug) ?? sessionConversationId;
     const runtimeProvider = parentProviderConfig ? provider : undefined;
     const providerConfig = parentProviderConfig;
     // Convert image attachments to ImageContent format for the LLM, then
@@ -4141,12 +4134,11 @@ async function processBoundTask(
         // this ref so the tool can check drafts against gathered tool results.
         ...(verifyResponses ? { verifyResponsesRef: evidenceRef } : {}),
         citationReflection: answerFromContext ? false : citationReflection,
-        replyFormat,
         autoToolCitations,
         // Thread invocations (Spaces/Slack replies — channelId present) keep a
         // clean posted reply = the last 2 assistant turns; ask-ai and every other
         // surface keep ALL turns so the stored answer matches the streamed one.
-        finalAnswerMaxTurns: channelId ? (optEnabled("interim_messages") ? 1 : 2) : undefined,
+        finalAnswerMaxTurns: channelId ? 2 : undefined,
         ...(isRegenerate ? { isRegenerate: true } : {}),
         backgroundRegistry: childTaskRegistry,
         parentDebug: parentDebugHandle,
@@ -4434,9 +4426,6 @@ async function processBoundTask(
     callbackModel = completedModel;
 
     // Flatten: parent's top-level tools + nested MCP tools run inside subagents.
-    // Chain conditions evaluate against this combined list so users can match
-    // on specific inner tools (Bitbucket__create_pull_request) in addition to
-    // subagent wrappers (bitbucket).
     const combinedToolsUsed = [...result.toolsUsed, ...subagentInnerTools];
     if (nestedInvocations.length > 0) {
       result.toolInvocations.push(...nestedInvocations);
@@ -4622,6 +4611,7 @@ async function processBoundTask(
         JSON.stringify({
           idempotencyKey: idempotencyKey ?? sessionId,
           sessionId,
+          ...markerRun({ userId, conversationId, agentSlug }),
           status: "completed",
           completedAt: new Date().toISOString(),
           result: callbackResultText,
@@ -4709,7 +4699,7 @@ async function processBoundTask(
       result: callbackResultText,
       ...(emptyReason ? { emptyReason } : {}),
       ...(emptyReasonDetail ? { emptyReasonDetail } : {}),
-      // Raw JSON for machine consumers (chain-workflows/triggers). Present only
+      // Raw JSON for machine consumers. Present only
       // for type "json" structured output; the chat `result` above may be the
       // template-rendered markdown instead.
       ...(structuredOutputPayload !== undefined
@@ -5252,18 +5242,11 @@ async function processBoundTask(
     if (mcpCleanup) {
       await mcpCleanup().catch(() => {});
     }
-    if (!requestCwd) {
-      // Clean up ephemeral workspace. (Host-side git worktrees no longer
-      // exist — repo work happens in the sandbox.)
-      await deleteWorkspace(sessionId).catch(() => {});
-    } else if (stagedRecordingAbsPaths.length > 0) {
-      // Persistent cwd survives the run — remove the raw recordings we staged
-      // into it (the sandbox has its own copy once analysis ran).
-      const { unlink } = await import("node:fs/promises");
-      for (const p of stagedRecordingAbsPaths) {
-        await unlink(p).catch(() => {});
-      }
+    // The sandbox has its own copy once analysis ran.
+    if (recordingsDir) {
+      await rm(recordingsDir, { recursive: true, force: true }).catch(() => clog.warn(`[run] recordings of ${sessionId} not removed`));
     }
+    if (workspace) await releaseWorkspace(workspace.key, workspace);
     // Free the per-run plan/todo state (todo-write store) so it doesn't
     // accumulate across runs. No-op when the run never used todo-write.
     clearPlan(sessionId);
@@ -5416,31 +5399,6 @@ export async function sendCallback(
   }
   return false;
 }
-
-// ── Chain judge endpoint (called by xyne-claw-auth webhook) ──────────────
-
-router.post("/chain-judge", requireClawAuthService, reportUndeclaredBodyKeys(chainJudgeSchema, "chain-judge"), validate({ body: chainJudgeSchema }), async (req, res: Response) => {
-  const {
-    agentResult,
-    sourceAgent,
-    targetAgent,
-    taskTemplate,
-    judgeContext,
-    toolInvocations,
-  } = req.body as ChainJudgeBody;
-
-  const decision = await judgeChainContinuation(
-    agentResult,
-    sourceAgent,
-    targetAgent,
-    taskTemplate,
-    judgeContext,
-    // Same values, two dialects: zod renders optionals as `T | undefined`,
-    // which exactOptionalPropertyTypes refuses against ChainJudgeToolInvocation.
-    toolInvocations as ChainJudgeToolInvocation[] | undefined,
-  );
-  res.json({ success: true, data: decision });
-});
 
 // ── Provider availability penny-drop (called by claw-auth's retry poller) ──
 // A run that died on provider capacity can't be retried blindly — claw-auth

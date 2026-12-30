@@ -3,6 +3,11 @@ import { SpacesApiError } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { classifyToolError, extractErrorStatus, extractUpstreamMessage, flowActionError } from "./flow-action-error.js";
 
 describe("classifyToolError (XYNE-66467)", () => {
+  it("says a 401 is about the sign-in, not about edit access", () => {
+    const out = classifyToolError(new Error('Automation create error: Spaces API 401: {"error":"Unauthorized"}'), { tool: "spaces-automation-create" });
+    expect(out).toMatchObject({ code: "PERMISSION_DENIED", message: expect.stringContaining("didn't accept the sign-in") });
+  });
+
   it("maps the 13 Oct canvas incident (read-only user, Spaces 403) to PERMISSION_DENIED with readable copy", () => {
     // What callTool throws: plain Error from the MCP text + httpStatus lifted from _meta.
     const err = Object.assign(new Error('Edit canvas error: Spaces API 403: {"error":"Permission denied"}'), {

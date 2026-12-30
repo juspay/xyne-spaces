@@ -34,7 +34,8 @@ import {
 import type { ReactArtifactPayload, ReactArtifactViewProps } from './ReactArtifact.types';
 import { ArtifactCodeView } from './ArtifactCodeView';
 import { useArtifactDataBridge, type PreviewClientRef } from './useArtifactDataBridge';
-import { useArtifactAgentBridge } from './useArtifactAgentBridge';
+import { useArtifactAgentBridge, type ArtifactApprovalNeed } from './useArtifactAgentBridge';
+import { ArtifactApproval } from './ArtifactApproval';
 import { useArtifactDirectoryBridge } from './useArtifactDirectoryBridge';
 import { useArtifactRequestBridge } from './useArtifactRequestBridge';
 import { useArtifactContextBridge } from './useArtifactContextBridge';
@@ -165,6 +166,7 @@ const ArtifactSandpack = memo(
     isOverlayApp: boolean;
   }): ReactElement => {
     const previewRef = useRef<PreviewClientRef | null>(null);
+    const approvalRef = useRef<((need: ArtifactApprovalNeed | null) => void) | null>(null);
 
     // Lives inside the memoized child so there is exactly one bridge per
     // sandbox, paired with its own iframe — true for the inline card, the
@@ -184,6 +186,7 @@ const ArtifactSandpack = memo(
       ...(appId ? { appId } : {}),
       ...(attachmentId ? { attachmentId } : {}),
       previewRef,
+      approvalRef,
     });
 
     // Ids are opaque and two of the naming rules are not guessable, so the host
@@ -232,6 +235,8 @@ const ArtifactSandpack = memo(
             showSandpackErrorOverlay={false}
           />
         </SandpackLayout>
+        {/* An overlay takes no clicks, so it has no approval step: its app is told instead. */}
+        {surfaceMode !== 'overlay' && <ArtifactApproval approvalRef={approvalRef} />}
         {surfaceMode ? (
           <>
             {/* A widget still shows the mark while it boots; an overlay never covers the window. */}

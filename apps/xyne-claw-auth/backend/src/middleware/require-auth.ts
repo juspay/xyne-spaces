@@ -1,3 +1,4 @@
+import { requestPath } from "../lib/request-path.js";
 import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
@@ -84,7 +85,7 @@ async function enterBuilt(req: Request, res: Response, next: NextFunction, build
   try {
     principal = await build();
   } catch (err) {
-    log.warn(`[require-auth] building the principal failed ${req.method} ${req.originalUrl ?? req.url}:`, err instanceof Error ? err.message : err);
+    log.warn(`[require-auth] building the principal failed ${req.method} ${requestPath(req)}:`, err instanceof Error ? err.message : err);
     res.setHeader("Retry-After", "1");
     res.status(503).json({ success: false, error: "Authentication service unavailable", code: "AUTH_UPSTREAM_UNAVAILABLE" });
     return;
@@ -391,7 +392,7 @@ async function enterSession(
  * "no Claw account": the session is fine (not 401), and the dashboard words every 403 its own way.
  */
 function denyNotLinked(req: Request, res: Response, spacesUserId: string): void {
-  log.warn(`[require-auth] no Claw user for Spaces user ${spacesUserId}: ${req.method} ${req.originalUrl ?? req.url} refused`);
+  log.warn(`[require-auth] no Claw user for Spaces user ${spacesUserId}: ${req.method} ${requestPath(req)} refused`);
   res.status(409).json({
     success: false,
     error: "Your account isn't linked to Claw yet. Try again in a minute; if it keeps happening, contact your admin.",
@@ -429,6 +430,15 @@ async function verifiedDelegation(req: Request, raw: string): Promise<Delegation
   return outcome;
 }
 
+/** The person Spaces' delegation on this request names (and its workspace, when it names one); why not, when it has no valid one. */
+export async function delegatedPerson(req: Request): Promise<{ spacesUserId: string; workspaceId?: string } | "rejected" | "unavailable"> {
+  const raw = headerValue(req, DELEGATION_HEADER);
+  const delegation = raw ? await verifiedDelegation(req, raw) : "missing";
+  if (typeof delegation !== "string") return delegation;
+  log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
+  return delegation === "unavailable" ? "unavailable" : "rejected";
+}
+
 /**
  * Identity from a signed token, or undefined when the request carries none.
  *
@@ -445,7 +455,7 @@ async function resolveSignedIdentity(req: Request): Promise<"rejected" | "unavai
   if (delegationRaw) {
     const delegation = await verifiedDelegation(req, delegationRaw);
     if (typeof delegation === "string") {
-      log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
+      log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${requestPath(req)}`);
       return delegation === "unavailable" ? "unavailable" : "rejected";
     }
     clearUserPin(req);
@@ -565,13 +575,13 @@ async function enterAgentRun(req: Request, res: Response, next: NextFunction, ma
   }
   const run = verifySessionToken(headerValue(req, "x-session-token") ?? "");
   if (typeof run === "string") {
-    log.warn(`[require-agent-run] run token rejected (${run}) ${req.method} ${req.originalUrl ?? req.url}`);
+    log.warn(`[require-agent-run] run token rejected (${run}) ${req.method} ${requestPath(req)}`);
     res.status(401).json({ success: false, error: "Run token required" });
     return;
   }
   try {
     if (!mayHaveEnded && (await runEnded(run))) {
-      log.warn(`[require-agent-run] run token rejected (run-ended) ${req.method} ${req.originalUrl ?? req.url}`);
+      log.warn(`[require-agent-run] run token rejected (run-ended) ${req.method} ${requestPath(req)}`);
       res.status(401).json({ success: false, error: "Run token required" });
       return;
     }

@@ -6,12 +6,17 @@
  *   <binary> <subcommand> [--flag[=v]]*  an entry of INSTALLED_BINARIES with its allowed flags
  *   http <url>              https to a public host, or a host in MCP_ALLOWED_HTTP_HOSTS;
  *                           with MCP_HTTP_ONLY_LISTED=true, listed hosts only
- * and refuses env keys matching BLOCKED_ENV.
+ * and refuses env keys matching BLOCKED_ENV. The addresses given to an npx or uvx server or a binary
+ * are https, and its MongoDB connection string and ClickHouse settings ask for verified TLS, except for
+ * the hosts in MCP_ALLOWED_HTTP_HOSTS and the deployment's own BITBUCKET_BASE_URL. Our own servers check theirs.
+ * The address a person gives for Grafana, ClickHouse, Databricks or MongoDB is a public host, or one in
+ * MCP_ALLOWED_HTTP_HOSTS (stdioAddresses).
  */
-import { lookup } from "node:dns/promises";
+import { lookup, resolveSrv } from "node:dns/promises";
 import { isIP } from "node:net";
 import { isBlockedAddress } from "./outbound-url.js";
 import { EXTRA_BUILTIN_SERVERS } from "./extra-servers.js";
+import { DEFAULT_BITBUCKET_BASE_URL } from "xyne-claw-shared/mcp/connector-tools/bitbucket";
 import { BUILTIN_SERVER_CMD, type LaunchSpec } from "xyne-claw-shared/mcp/protocol";
 
 /** Server names for `xyne-mcp-server <name>` (apps/xyne-claw-mcp-service/src/servers/<name>.ts). */
@@ -165,8 +170,9 @@ function isInternalHost(host: string): boolean {
 }
 
 function hostAllowed(host: string, allowed: string[]): boolean {
-  const h = host.toLowerCase();
-  return allowed.some((a) => h === a || h.endsWith(`.${a}`));
+  const bare = (h: string) => h.replace(/^\[|\]$/g, ""); // An IPv6 address, with or without its brackets.
+  const h = bare(host.toLowerCase());
+  return allowed.some((a) => h === bare(a) || h.endsWith(`.${a}`));
 }
 
 /** True when the URL's host is in MCP_ALLOWED_HTTP_HOSTS (trusted, internal hosts included). */
@@ -191,6 +197,72 @@ function checkHttp(rawUrl: string, policy: LaunchPolicy): string | null {
   if (url.protocol !== "https:") return "http: only https URLs";
   if (isInternalHost(url.hostname)) return `http: internal host ${url.hostname} is not allowed`;
   return null;
+}
+
+const MONGODB = /^mongodb(\+srv)?:\/\/([^?]*)\??([^]*)$/i;
+const MONGODB_UNCHECKED_TLS = ["tlsinsecure", "tlsallowinvalidcertificates", "tlsallowinvalidhostnames"];
+/** Options that make the driver connect to more than the hosts in the string. */
+const MONGODB_ELSEWHERE = ["proxyhost", "srvservicename", "authmechanismproperties"];
+
+/** The hosts of a MongoDB connection string, split as the driver splits it: they start after the first @, wherever it is. */
+function mongoHosts(value: string): string[] {
+  const rest = value.replace(/^mongodb(\+srv)?:\/\//i, "");
+  return (rest.slice(rest.indexOf("@") + 1).split(/[/?@]/)[0] ?? "").split(",");
+}
+
+/** Why a MongoDB connection string may not be used: TLS is on by default only for mongodb+srv. */
+function checkMongoTls(value: string, policy: LaunchPolicy): string | null {
+  const parsed = MONGODB.exec(value);
+  if (!parsed || /[#\s\p{Cc}]/u.test(value)) return "address: a MongoDB connection string starts with mongodb:// or mongodb+srv:// and has no spaces, line breaks or #; write a space as %20";
+  const [, srv, address = "", query] = parsed;
+  if (address.split("@").length > 2) return "address: a MongoDB connection string has one @, before its hosts; write one in a user name or password as %40";
+  const options = [...new URLSearchParams(query)].map(([name, value]) => [name.toLowerCase(), value.toLowerCase()] as const);
+  const elsewhere = options.find(([name, value]) => MONGODB_ELSEWHERE.includes(name) || (name === "authmechanism" && /^mongodb-(oidc|aws)$/.test(value)));
+  if (elsewhere) return `address: a MongoDB connection string may not set ${elsewhere[0]}`;
+  if (mongoHosts(value).every((host) => hostAllowed(host.replace(/:\d+$/, ""), policy.httpHosts))) return null;
+  const tls = options.filter(([name]) => name === "tls" || name === "ssl");
+  if (!(srv || tls.length > 0) || tls.some(([, value]) => value !== "true")) return "address: a MongoDB connection string must ask for TLS (tls=true, or mongodb+srv://)";
+  const unchecked = options.find(([name, value]) => MONGODB_UNCHECKED_TLS.includes(name) && value !== "false");
+  return unchecked ? `address: a MongoDB connection string may not set ${unchecked[0]}` : null;
+}
+
+/** Why ClickHouse's settings may not be used: its server takes any value but "true" as off. */
+function checkClickHouseTls(env: Record<string, string>, policy: LaunchPolicy): string | null {
+  const host = env["CLICKHOUSE_HOST"] ?? "";
+  if (/^[\w.-]+$/.test(host) && hostAllowed(host, policy.httpHosts)) return null;
+  const off = ["CLICKHOUSE_SECURE", "CLICKHOUSE_VERIFY"].some((key) => env[key] !== undefined && String(env[key]).toLowerCase() !== "true");
+  return off ? "address: ClickHouse is reached only over TLS with its certificate checked. Connect it again to turn both on." : null;
+}
+
+/** Why an address among a stdio launch's env and arguments may not be used. */
+function checkStdioTls(values: string[], policy: LaunchPolicy): string | null {
+  for (const [i, value] of values.map((v) => v.trim()).entries()) {
+    const visible = value.replace(/\p{Cc}/gu, "");
+    if (visible !== value && /^https?:/i.test(visible)) return "address: no control characters or line breaks";
+    if (/^http:/i.test(value) && value !== DEFAULT_BITBUCKET_BASE_URL && !isListedHttpHost(value, policy)) return "address: only https URLs";
+    const refused = /^mongodb(\+srv)?:/i.test(value) || values[i - 1] === "--connectionString" ? checkMongoTls(value, policy) : null;
+    if (refused) return refused;
+  }
+  return null;
+}
+
+/** The addresses a person gave a stdio server to connect to, as URLs; a MongoDB one per host. Our own servers check theirs. */
+function stdioAddresses(spec: Extract<LaunchSpec, { transport: "stdio" }>): string[] {
+  if (spec.cmd === BUILTIN_SERVER_CMD) return [];
+  const given = ["GRAFANA_URL", "DATABRICKS_HOST", "CLICKHOUSE_HOST"].flatMap((key) => (spec.env[key] === undefined ? [] : [String(spec.env[key]).trim()]));
+  const mongo = spec.args.filter((_, i) => spec.args[i - 1] === "--connectionString").map((value) => value.trim());
+  return [
+    ...given.map((value) => (/^https?:\/\//i.test(value) ? value : `https://${value}`)),
+    ...mongo.flatMap((value) => mongoHosts(value).map((host) => `${/^mongodb\+srv:/i.test(value) ? "mongodb+srv" : "https"}://${host}`)),
+  ];
+}
+
+/** Why an address given to a stdio server may not be used: it isn't a plain host, or is an internal one. */
+function checkStdioAddress(raw: string, policy: LaunchPolicy): string | null {
+  const url = /[\s\\]/.test(raw) || !URL.canParse(raw) ? null : new URL(raw);
+  if (!url?.hostname || url.username || url.password) return "address: not a plain host or URL";
+  if (hostAllowed(url.hostname, policy.httpHosts) || !isInternalHost(url.hostname)) return null;
+  return `address: internal host ${url.hostname} is not allowed`;
 }
 
 const FILE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
@@ -219,6 +291,12 @@ export function checkLaunch(spec: LaunchSpec, policy: LaunchPolicy): string | nu
     if (!name || rest.length > 0) return `${BUILTIN_SERVER_CMD}: expected exactly one server name`;
     return BUILTIN_SERVERS.has(name) ? null : `${BUILTIN_SERVER_CMD}: unknown server ${name}`;
   }
+  const withoutTls = checkStdioTls([...Object.values(spec.env), ...spec.args].map(String), policy) ?? checkClickHouseTls(spec.env, policy);
+  if (withoutTls) return withoutTls;
+  for (const raw of stdioAddresses(spec)) {
+    const refused = checkStdioAddress(raw, policy);
+    if (refused) return refused;
+  }
   // Exact command names only, not paths.
   if (spec.cmd === "npx") return checkNpx(spec.args, policy);
   if (spec.cmd === "uvx") return checkUvx(spec.args);
@@ -229,35 +307,37 @@ export function checkLaunch(spec: LaunchSpec, policy: LaunchPolicy): string | nu
 
 /** URLs a launch connects to. */
 function launchUrls(spec: LaunchSpec): string[] {
-  return spec.transport === "http" ? [spec.url] : [];
+  return spec.transport === "http" ? [spec.url] : stdioAddresses(spec);
 }
 
 /**
  * Resolves the hosts a launch connects to and refuses internal addresses.
- * Hosts in MCP_ALLOWED_HTTP_HOSTS and IP literals are not resolved.
+ * Hosts in MCP_ALLOWED_HTTP_HOSTS and IP literals are not resolved. A mongodb+srv name stands for the
+ * hosts its SRV record names. One MongoDB host may be gone (the driver starts from the others), not all.
  */
 export async function checkLaunchAddresses(
   spec: LaunchSpec,
   policy: LaunchPolicy,
   resolve: (host: string) => Promise<string[]> = async (host) =>
     (await lookup(host, { all: true, verbatim: true })).map((a) => a.address),
+  srvHosts: (host: string) => Promise<string[]> = async (host) => (await resolveSrv(`_mongodb._tcp.${host}`)).map((r) => r.name),
 ): Promise<string | null> {
-  for (const raw of launchUrls(spec)) {
+  const label = spec.transport === "http" ? "http" : "address";
+  const urls = launchUrls(spec);
+  const gone: string[] = [];
+  for (const raw of urls) {
     let host: string;
     try {
       host = new URL(raw).hostname.replace(/^\[|\]$/g, "");
     } catch {
-      return "http: invalid URL";
+      return `${label}: invalid URL`;
     }
     if (hostAllowed(host, policy.httpHosts) || isIP(host)) continue;
-    let addresses: string[];
-    try {
-      addresses = await resolve(host);
-    } catch {
-      return `http: cannot resolve ${host}`;
-    }
+    const hosts = raw.startsWith("mongodb+srv:") ? await srvHosts(host).catch(() => []) : [host];
+    const addresses = (await Promise.allSettled(hosts.map(resolve))).flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+    if (addresses.length === 0) gone.push(host);
     const blocked = addresses.find((a) => isBlockedAddress(a));
-    if (blocked) return `http: ${host} resolves to internal address ${blocked}`;
+    if (blocked) return `${label}: ${host} resolves to internal address ${blocked}`;
   }
-  return null;
+  return gone.length > 0 && gone.length === urls.length ? `${label}: cannot resolve ${gone[0]}` : null;
 }

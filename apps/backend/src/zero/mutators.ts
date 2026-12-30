@@ -1,4 +1,5 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
+import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
 import { isBrainScope } from '@xyne/brain-core';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
@@ -68,7 +69,7 @@ import {
   SavedConfigContextType,
   SavedConfigVisibility,
   WorkspaceRole,
-  Status,
+  // Status,
   OrgRole,
   DelayedMessageStatus,
   DraftOrigin,
@@ -195,6 +196,7 @@ import { redisService } from '@/services/redisService';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallEncryptionState } from '@/database/repositories/callRepository';
+import type { DbCall } from '@/database/db';
 import { config } from '@/config/env';
 import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { bookmarkReminderService } from '@/services/bookmarkReminderService';
@@ -240,8 +242,8 @@ import {
 import { generateKeyBetween } from 'fractional-indexing';
 import { zql } from './queries';
 import { hasProjectAdminAccess } from './acl/core/admin-access';
-import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
-import { fileSchema, SubApp } from '@/vespa/src/types';
+import { syncCollectionAccessToVespa } from '@/services/collectionAccess';
+import { SubApp } from '@/vespa/src/types';
 import {
   assertFlowStepSkippable,
   onFlowPlanUpdated,
@@ -251,7 +253,7 @@ import {
 import { ensureFlowSkippedStage } from '@/services/flowStageTransitionRecovery';
 import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
-import { getEncryptionProvider } from '@/services/encryption';
+// import { getEncryptionProvider } from '@/services/encryption';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
 import { lockCanvasRow } from '@/bypassAcl/rowLockServices';
@@ -381,6 +383,8 @@ export type AuthData = {
   role: string;
   orgRole: string;
   memberId: string;
+  /** auth_sessions.id the token was minted under, when it has one. */
+  sid?: string | undefined;
 };
 
 export type ParticipantOperationType =
@@ -577,34 +581,41 @@ const COLLECTION_ROLE_RANK: Record<CollectionRole, number> = {
  * people may add, upload or rename folders (the rest of the layout is fixed).
  */
 async function isInBrainUploads(tx: AnyTransaction, folderId: string): Promise<boolean> {
-  // The folder's path under the Brain root, top first.
+  const names = await brainFolderNames(tx, folderId);
+  return names[0] === 'sources' && names[1] === 'uploads';
+}
+
+/** A Brain folder's path under the Brain root, top first ("sources", "uploads"). */
+async function brainFolderNames(tx: AnyTransaction, folderId: string): Promise<string[]> {
   const names: string[] = [];
   let folder = await tx.run(zql.collections.where('id', folderId).one());
   while (folder && folder.parentId) {
     names.unshift(folder.name);
     folder = await tx.run(zql.collections.where('id', folder.parentId).one());
   }
-  return names[0] === 'sources' && names[1] === 'uploads';
+  return names;
 }
 
 /**
- * Refuse deleting what isn't the person's own in a Brain: only files in `sources/uploads`, and folders they
- * made inside it, may go. The Brain itself, its fixed folders and the generated pages stay: deleting the
- * Brain would leave its pages searchable while a new, empty one is made. `folderId`: the folder the deleted
- * file or folder is in (none for a whole collection).
+ * Refuse deleting what isn't the person's own in a Brain: only files in `sources/uploads`, folders they
+ * made inside it, and the notes Ask AI saved from their chats (`sources/chats`) may go. The Brain itself, its
+ * fixed folders and the generated pages stay: deleting the Brain would leave its pages searchable while a
+ * new, empty one is made. `folderId`: the folder the deleted file or folder is in (none for a whole collection).
  */
 async function assertBrainDeleteAllowed(tx: AnyTransaction, scopeType: string | null | undefined, folderId: string | null | undefined): Promise<void> {
   if (!isBrainScope(scopeType)) return;
-  if (!folderId || !(await isInBrainUploads(tx, folderId))) {
-    throw new Error('Only your own uploads can be deleted from your Brain');
+  const names = folderId ? await brainFolderNames(tx, folderId) : [];
+  const own = names[0] === 'sources' && (names[1] === 'uploads' || (names[1] === 'chats' && names.length === 2));
+  if (!own) {
+    throw new Error('Only your uploads and the notes saved from your chats can be deleted from your Brain');
   }
 }
 
 /**
- * Queue a file worker job for a Brain file or folder. It names its app and workspace: the worker takes only
- * Knowledge Base jobs to the Brain's own documents and inbox (bypassAcl/workerServices.ts).
+ * Queue a file worker job for a Knowledge Base file, or a Brain's file or folder. It names its app and workspace: the
+ * worker takes only Knowledge Base jobs to the Brain's own documents and inbox (bypassAcl/workerServices.ts).
  */
-function queueBrainJob(
+function queueCollectionJob(
   asyncTasks: Array<() => Promise<void>>,
   job: { docId: string; jobType: 'feed' | 'delete'; userId: string; workspaceId: string | null | undefined },
 ): void {
@@ -619,22 +630,23 @@ function queueBrainJob(
         ...(job.workspaceId ? { workspaceId: job.workspaceId } : {}),
       });
     } catch (error) {
-      logger.error(`[MUTATOR-BRAIN] Failed to queue Vespa ${job.jobType} for ${job.docId}:`, error);
+      logger.error(`[MUTATOR-COLLECTION] Failed to queue Vespa ${job.jobType} for ${job.docId}:`, error);
     }
   });
 }
 
 /**
- * Delete a folder of a Brain with everything under it. Its files leave the Brain's search and inbox, and its
- * folders the list the agent sees (one worker job each).
+ * Delete a collection or a folder with everything under it, and take its files out of search (one worker job each).
+ * A Brain's folders also leave the list the agent sees.
  */
-async function deleteBrainFolder(
+async function deleteFolderTree(
   tx: AnyTransaction,
-  folder: { id: string; workspaceId?: string | null },
+  folder: { id: string; scopeType: string; workspaceId?: string | null },
   args: { userId: string; timestamp: number; asyncTasks: Array<() => Promise<void>> },
 ): Promise<void> {
   const { userId, timestamp, asyncTasks } = args;
   const { workspaceId } = folder;
+  const isBrain = isBrainScope(folder.scopeType);
   let level = [folder.id];
   while (level.length > 0) {
     const next: string[] = [];
@@ -644,10 +656,10 @@ async function deleteBrainFolder(
       await tx.mutate.collections.update({ id, deletedAt: timestamp });
       for (const item of items) {
         await tx.mutate.collection_items.update({ id: item.id, deletedAt: timestamp });
-        // One job covers every version of the file.
-        if (item.isLatest) queueBrainJob(asyncTasks, { docId: item.id, jobType: 'delete', userId, workspaceId });
+        // One job covers every version of the file. Search holds a Knowledge Base file under its fileId.
+        if (item.isLatest) queueCollectionJob(asyncTasks, { docId: isBrain ? item.id : item.fileId, jobType: 'delete', userId, workspaceId });
       }
-      queueBrainJob(asyncTasks, { docId: id, jobType: 'delete', userId, workspaceId });
+      if (isBrain) queueCollectionJob(asyncTasks, { docId: id, jobType: 'delete', userId, workspaceId });
       next.push(...inside.map((child) => child.id));
     }
     level = next;
@@ -714,16 +726,30 @@ async function assertGuestMentionsWithin(
   }
 }
 
+/** The mentioned users and the mentioned groups' members. Ids of another workspace are left out. */
 async function resolveMentionParticipantUserIds(
   tx: AnyTransaction,
+  workspaceId: string,
   mentionedUserIds: string[],
   mentionedGroupIds: string[],
 ): Promise<string[]> {
-  const resolvedUserIds = new Set(mentionedUserIds);
+  const resolvedUserIds = new Set<string>();
+
+  if (mentionedUserIds.length > 0) {
+    const users = await tx.run(
+      zql.users.where('workspaceId', workspaceId).where(({ cmp }) => cmp('id', 'IN', mentionedUserIds)),
+    );
+
+    for (const user of users) {
+      resolvedUserIds.add(user.id);
+    }
+  }
 
   if (mentionedGroupIds.length > 0) {
     const mappings = await tx.run(
-      zql.user_group_mappings.where(({ cmp }) => cmp('userGroupId', 'IN', mentionedGroupIds)),
+      zql.user_group_mappings
+        .where('workspaceId', workspaceId)
+        .where(({ cmp }) => cmp('userGroupId', 'IN', mentionedGroupIds)),
     );
 
     for (const mapping of mappings) {
@@ -1053,7 +1079,7 @@ async function createNonParticipantSystemMessages(
     // Fetch group members for all mentioned groups
     const groupMemberIds: string[] = [];
     for (const groupId of mentionedGroupIds) {
-      const mappings = await tx.run(zql.user_group_mappings.where('userGroupId', groupId));
+      const mappings = await tx.run(zql.user_group_mappings.where('workspaceId', workspaceId).where('userGroupId', groupId));
       const memberIds = mappings.map(m => m.userId);
       groupMemberIds.push(...memberIds);
       logger.info(`👥 [NON-PARTICIPANT] Group ${groupId} has ${memberIds.length} members`);
@@ -1073,7 +1099,7 @@ async function createNonParticipantSystemMessages(
 
       if (!participant) {
         // User is not a participant - get their name
-        const user = await tx.run(zql.users.where('id', userId).one());
+        const user = await tx.run(zql.users.where('id', userId).where('workspaceId', workspaceId).one());
         if (user) {
           nonParticipants.push({
             userId: user.id,
@@ -1273,6 +1299,23 @@ export function createMutators(
         .where('isCompleted', false)
         .one(),
     );
+  };
+
+  /**
+   * The metadata a client sent, without the reminder's `messagePreview` (`reminder.messagePreview`
+   * from mobile, `reminder.context.messagePreview` from the dashboard): a readable copy of the
+   * message (an UnreadableString) that older clients still send. The reminder reads the message
+   * itself when it fires.
+   */
+  const withoutMessagePreview = <T,>(metadata: T): T => {
+    const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+    if (!isRecord(metadata) || !isRecord(metadata.reminder)) return metadata;
+    const { messagePreview: _fromMobile, ...reminder } = metadata.reminder;
+    if (isRecord(reminder.context)) {
+      const { messagePreview: _fromDashboard, ...context } = reminder.context;
+      reminder.context = context;
+    }
+    return { ...metadata, reminder } as T;
   };
 
   const buildCompletedBookmarkMetadata = (
@@ -2326,7 +2369,7 @@ export function createMutators(
           );
           if (releaseBoard) {
             throw new Error(
-              `"${releaseBoard.name}" is a release board; it is linked through its SDLC hub's release config`,
+              "Release boards can't be linked here; they are linked through their SDLC hub's release config",
             );
           }
           const existing = await tx.run(zql.channel_board_mappings.where('channelId', channelId));
@@ -3127,6 +3170,7 @@ export function createMutators(
           logger.info('[MENTION]:', mentions.userIds.length, mentions.groupIds.length, messageId);
           const mentionParticipantUserIds = await resolveMentionParticipantUserIds(
             tx,
+            authData.workspaceId,
             mentions.userIds,
             mentions.groupIds,
           );
@@ -3273,6 +3317,10 @@ export function createMutators(
           const originalConversation = await tx.run(
             zql.conversations.where('conversationId', originalMessage.conversationId).one()
           );
+
+          if (!originalConversation) {
+            throw new Error('Original message not found');
+          }
 
           // Verify user is a participant of the origin channel (where the message is being forwarded from)
           if (originalConversation?.channelId) {
@@ -3982,6 +4030,7 @@ export function createMutators(
           const mentions = { userIds: facts.spanMentionUserIds, groupIds: facts.spanMentionGroupIds };
           const mentionParticipantUserIds = await resolveMentionParticipantUserIds(
             tx,
+            authData.workspaceId,
             mentions.userIds,
             mentions.groupIds,
           );
@@ -4165,6 +4214,7 @@ export function createMutators(
           if (newlyMentionedUsers.length > 0 || newlyMentionedGroups.length > 0) {
             const mentionParticipantUserIds = await resolveMentionParticipantUserIds(
               tx,
+              authData.workspaceId,
               newlyMentionedUsers,
               newlyMentionedGroups,
             );
@@ -5470,6 +5520,13 @@ export function createMutators(
         async ({ tx, args: { callId, participantId } }) => {
           const call = await tx.run(zql.calls.where('id', callId).one());
           if (!call) throw new Error('Call not found');
+          const participant = await tx.run(zql.call_participants.where('id', participantId).one());
+          if (participant?.callId !== call.id) throw new Error('Participant not found in this call');
+          // Without a key box the guest could not join: keep them waiting for someone who can share the key.
+          const hasKeyBox = Boolean((participant.metadata as CallParticipantMetadata | null)?.guestKeyBox);
+          if (participant.isExternal && !hasKeyBox && (await callEncryptionService.isServiceKeyedForJoin({ ...call, metadata: call.metadata as DbCall['metadata'] }, async () => null))) {
+            throw new Error('The call key has not been shared with this guest');
+          }
           await tx.mutate.call_participants.update({
             id: participantId,
             response: InvitationResponse.ACCEPTED,
@@ -10918,7 +10975,8 @@ export function createMutators(
     },
     bookmark: {
       add: defineContractMutator('bookmark.add',
-        async ({ tx, args: { entityId, entityType, metadata, timestamp, bookmarkId } }) => {
+        async ({ tx, args: { entityId, entityType, metadata: sent, timestamp, bookmarkId } }) => {
+          const metadata = withoutMessagePreview(sent);
           const existing = await getBookmarkIncludingDeleted(tx, entityId, entityType);
 
           if (existing) {
@@ -10993,7 +11051,8 @@ export function createMutators(
         },
       ),
       updateMetadata: defineContractMutator('bookmark.updateMetadata',
-        async ({ tx, args: { entityId, entityType, metadata, timestamp } }) => {
+        async ({ tx, args: { entityId, entityType, metadata: sent, timestamp } }) => {
+          const metadata = withoutMessagePreview(sent);
           const bookmark = await getActiveBookmark(tx, entityId, entityType);
 
           if (!bookmark) {
@@ -15239,63 +15298,67 @@ export function createMutators(
     },
     org: {
       create: defineContractMutator('org.create',
-        async ({
-          tx,
-          args: { orgId, orgName, orgDescription, workspaceId, workspaceOrgId, memberId, timestamp },
-        }) => {
-          // Organization creation is off unless ENABLE_ORG_CREATION=true.
-          if (!config.enableOrgCreation) throw new Error('Organization creation is disabled');
-          const admin = await tx.run(
-            zql.users
-              .where('id', authData.sub)
-              .where('workspaceId', workspaceId)
-              .where('role', WorkspaceRole.ADMIN)
-              .where('leftAt', 'IS', null)
-              .one(),
-          );
-          if (!admin) throw new Error('Admin access required');
-
-          const existing = await tx.run(
-            zql.organizations
-              .where('name', orgName)
-              .where('status', Status.ACTIVE)
-              .one(),
-          );
-          if (existing) throw new Error('Organization name already exists');
-
-          await getEncryptionProvider().initializeOrg(orgId);
-
-          await tx.mutate.organizations.insert({
-            orgId,
-            name: orgName,
-            description: orgDescription || '',
-            status: Status.ACTIVE,
-            createdBy: authData.sub,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          });
-
-          await tx.mutate.workspace_organizations.insert({
-            id: workspaceOrgId,
-            workspaceId,
-            orgId,
-            role: WorkspaceRole.ADMIN,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          });
-
-          await tx.mutate.org_members.insert({
-            memberId,
-            orgId,
-            email: admin.email,
-            role: OrgRole.OWNER,
-            joinedAt: timestamp,
-            userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
-          });
-
-          const ownerEmail = admin.email;
-          asyncTasks.push(() => syncOrgResourceAdminAccess(orgId, ownerEmail, authData.sub));
+        async () => {
+          throw new Error('Organization creation is disabled');
         },
+        // Disabled: invitation is the only way to join an organisation and a workspace.
+        // async ({
+          // tx,
+          // args: { orgId, orgName, orgDescription, workspaceId, workspaceOrgId, memberId, timestamp },
+        // }) => {
+          // // Organization creation is off unless ENABLE_ORG_CREATION=true.
+          // if (!config.enableOrgCreation) throw new Error('Organization creation is disabled');
+          // const admin = await tx.run(
+            // zql.users
+              // .where('id', authData.sub)
+              // .where('workspaceId', workspaceId)
+              // .where('role', WorkspaceRole.ADMIN)
+              // .where('leftAt', 'IS', null)
+              // .one(),
+          // );
+          // if (!admin) throw new Error('Admin access required');
+
+          // const existing = await tx.run(
+            // zql.organizations
+              // .where('name', orgName)
+              // .where('status', Status.ACTIVE)
+              // .one(),
+          // );
+          // if (existing) throw new Error('Organization name already exists');
+
+          // await getEncryptionProvider().initializeOrg(orgId);
+
+          // await tx.mutate.organizations.insert({
+            // orgId,
+            // name: orgName,
+            // description: orgDescription || '',
+            // status: Status.ACTIVE,
+            // createdBy: authData.sub,
+            // createdAt: timestamp,
+            // updatedAt: timestamp,
+          // });
+
+          // await tx.mutate.workspace_organizations.insert({
+            // id: workspaceOrgId,
+            // workspaceId,
+            // orgId,
+            // role: WorkspaceRole.ADMIN,
+            // createdAt: timestamp,
+            // updatedAt: timestamp,
+          // });
+
+          // await tx.mutate.org_members.insert({
+            // memberId,
+            // orgId,
+            // email: admin.email,
+            // role: OrgRole.OWNER,
+            // joinedAt: timestamp,
+            // userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
+          // });
+
+          // const ownerEmail = admin.email;
+          // asyncTasks.push(() => syncOrgResourceAdminAccess(orgId, ownerEmail, authData.sub));
+        // },
       ),
     },
     workspaceOrg: {
@@ -15404,33 +15467,24 @@ export function createMutators(
     },
     orgMember: {
       add: defineContractMutator('orgMember.add',
-        async ({ tx, args: { memberId, orgId, email, role, timestamp } }) => {
-          // Reactivate a previously soft-deleted membership if one exists
-          const existing = await tx.run(
-            zql.org_members.where('orgId', orgId).where('email', email).one(),
-          );
-          if (existing) {
-            if (existing.leftAt) {
-              await organizationDomainService.assertOrgMemberLimit(orgId, email);
-            }
-            await tx.mutate.org_members.update({
-              memberId: existing.memberId,
-              leftAt: null,
-              joinedAt: timestamp,
-            });
-          } else {
-            await organizationDomainService.assertOrgMemberLimit(orgId, email);
-            await tx.mutate.org_members.insert({
-              memberId,
-              orgId,
-              email,
-              role: role as OrgRole,
-              joinedAt: timestamp,
-              userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
-            });
+        // The only way into an organization. It creates a record; it never changes or revives one.
+        async ({ tx, args: { memberId, orgId, email: rawEmail, role, timestamp } }) => {
+          const email = rawEmail.trim().toLowerCase();
+          if (role === OrgRole.OWNER && authData.orgRole !== OrgRole.OWNER) {
+            throw new Error('Only an owner can add an owner');
           }
+          await organizationDomainService.assertCanAddOrgMember(email, orgId);
+          await organizationDomainService.assertOrgMemberLimit(orgId, email);
+          await tx.mutate.org_members.insert({
+            memberId,
+            orgId,
+            email,
+            role: role as OrgRole,
+            joinedAt: timestamp,
+            userId: 'deprecated-placeholder', // Deprecated field, kept for backward compatibility
+          });
 
-          // The added/reactivated member may already have workspace user rows (matched by email)
+          // The added member may already have workspace user rows (matched by email)
           asyncTasks.push(() => syncOrgResourceAdminAccess(orgId, email, authData.sub));
         },
       ),
@@ -15464,6 +15518,10 @@ export function createMutators(
             zql.users.where('orgMemberId', memberId).where('userType', UserType.USER),
           );
           asyncTasks.push(() => disconnectRemovedUsers(accounts.map(account => account.id)));
+          // Removal ends every login of this member.
+          asyncTasks.push(async () => {
+            await authSessionService.revokeAllForOrgMember(memberId, AuthSessionRevokeReason.ADMIN_REMOVED);
+          });
         },
       ),
     },
@@ -16123,7 +16181,7 @@ export function createMutators(
             ...(isPrivate !== undefined && { isPrivate }),
             updatedAt: timestamp,
           });
-          if (renamesOwnFolder) queueBrainJob(asyncTasks, { docId: id, jobType: 'feed', userId: authData.sub, workspaceId: collection.workspaceId });
+          if (renamesOwnFolder) queueCollectionJob(asyncTasks, { docId: id, jobType: 'feed', userId: authData.sub, workspaceId: collection.workspaceId });
           // Folders carry their own copy of isPrivate and Zero's ACL reads each row's own copy,
           // so a visibility change must reach every folder under this root or they keep syncing
           // to the whole workspace after the root goes private.
@@ -16132,6 +16190,8 @@ export function createMutators(
             for (const folder of folders) {
               await tx.mutate.collections.update({ id: folder.id, isPrivate, updatedAt: timestamp });
             }
+            // Each file's Vespa document carries the root's visibility, which search checks.
+            asyncTasks.push(() => syncCollectionAccessToVespa(id, 'MUTATOR-UPDATE-COLLECTION'));
           }
         },
       ),
@@ -16149,44 +16209,7 @@ export function createMutators(
               throw new Error('Collection deletion failed: only an owner can delete a collection');
             }
           }
-          if (isBrainScope(collection.scopeType)) {
-            await deleteBrainFolder(tx, collection, { userId: authData.sub, timestamp, asyncTasks });
-            return;
-          }
-
-          await tx.mutate.collections.update({
-            id,
-            deletedAt: timestamp,
-          });
-
-          // Cascade soft-delete to all items in the collection
-          const items = await tx.run(
-            zql.collection_items.where('collectionId', id).where('deletedAt', 'IS', null),
-          );
-
-          for (const item of items) {
-            await tx.mutate.collection_items.update({ id: item.id, deletedAt: timestamp });
-          }
-
-          // Queue Vespa delete jobs for all affected items
-          for (const item of items) {
-            const docItemId = item.id;
-            asyncTasks.push(async () => {
-              try {
-                await vespaQueue.addJob({
-                  schema: 'file',
-                  docId: docItemId,
-                  jobType: 'delete',
-                  userId: authData.sub,
-                });
-              } catch (error) {
-                logger.error(
-                  `[MUTATOR-DELETE-COLLECTION] Failed to queue Vespa delete for item ${docItemId}:`,
-                  error,
-                );
-              }
-            });
-          }
+          await deleteFolderTree(tx, collection, { userId: authData.sub, timestamp, asyncTasks });
         },
       ),
 
@@ -16247,31 +16270,7 @@ export function createMutators(
           const folder = await tx.run(zql.collections.where('id', id).one());
           if (folder) {
             await assertBrainDeleteAllowed(tx, folder.scopeType, folder.parentId);
-            if (isBrainScope(folder.scopeType)) {
-              await deleteBrainFolder(tx, folder, { userId: authData.sub, timestamp, asyncTasks });
-              return;
-            }
-            // Deleting a folder: soft-delete the sub-collection and all its files
-            await tx.mutate.collections.update({ id, deletedAt: timestamp });
-
-            const folderItems = await tx.run(
-              zql.collection_items.where('collectionId', id).where('deletedAt', 'IS', null),
-            );
-            for (const item of folderItems) {
-              await tx.mutate.collection_items.update({ id: item.id, deletedAt: timestamp });
-              asyncTasks.push(async () => {
-                try {
-                  await vespaQueue.addJob({
-                    schema: 'file',
-                    docId: item.id,
-                    jobType: 'delete',
-                    userId: authData.sub,
-                  });
-                } catch (error) {
-                  logger.error(`[MUTATOR-DELETE-ITEM] Failed to queue Vespa delete for item ${item.id}:`, error);
-                }
-              });
-            }
+            await deleteFolderTree(tx, folder, { userId: authData.sub, timestamp, asyncTasks });
           } else {
             // Deleting a file. Where it really is decides, not the collection the request names.
             const item = await tx.run(zql.collection_items.where('id', id).one());
@@ -16279,21 +16278,13 @@ export function createMutators(
             await assertBrainDeleteAllowed(tx, itemFolder?.scopeType, itemFolder?.id);
             await tx.mutate.collection_items.update({ id, deletedAt: timestamp });
             if (isBrainScope(itemFolder?.scopeType)) {
-              queueBrainJob(asyncTasks, { docId: id, jobType: 'delete', userId: authData.sub, workspaceId: itemFolder?.workspaceId });
+              queueCollectionJob(asyncTasks, { docId: id, jobType: 'delete', userId: authData.sub, workspaceId: itemFolder?.workspaceId });
               return;
             }
-            asyncTasks.push(async () => {
-              try {
-                await vespaQueue.addJob({
-                  schema: 'file',
-                  docId: id,
-                  jobType: 'delete',
-                  userId: authData.sub,
-                });
-              } catch (error) {
-                logger.error(`[MUTATOR-DELETE-ITEM] Failed to queue Vespa delete for item ${id}:`, error);
-              }
-            });
+            // Search holds the file under its fileId, which its versions share: an old version's delete leaves it there.
+            if (item?.isLatest) {
+              queueCollectionJob(asyncTasks, { docId: item.fileId, jobType: 'delete', userId: authData.sub, workspaceId: item.workspaceId });
+            }
           }
         },
       ),
@@ -16333,7 +16324,7 @@ export function createMutators(
           if (folder) {
             await tx.mutate.collections.update({ id, name, updatedAt: timestamp });
             // The agent finds folders by name and path.
-            if (isBrainScope(folder.scopeType)) queueBrainJob(asyncTasks, { docId: id, jobType: 'feed', userId: authData.sub, workspaceId: folder.workspaceId });
+            if (isBrainScope(folder.scopeType)) queueCollectionJob(asyncTasks, { docId: id, jobType: 'feed', userId: authData.sub, workspaceId: folder.workspaceId });
           } else {
             await tx.mutate.collection_items.update({ id, name, updatedAt: timestamp });
           }
@@ -16438,39 +16429,7 @@ export function createMutators(
             });
           }
 
-          // Sync updated permissions to Vespa for all files in the collection
-          asyncTasks.push(async () => {
-            try {
-              const allPerms = await db.collectionPermission.findMany({
-                where: { collectionId },
-                select: { userId: true },
-              });
-              const newPermissions = allPerms
-                .map(p => p.userId)
-                .filter((id): id is string => id !== null);
-
-              const files = await db.collectionItem.findMany({
-                where: { rootCollectionId: collectionId, isLatest: true, deletedAt: null },
-                select: { fileId: true },
-              });
-
-              await Promise.all(
-                files.map(file =>
-                  orchestratorWrites.update(
-                    [{ docId: file.fileId, fields: { permissions: newPermissions } }],
-                    fileSchema,
-                  ).catch(err => {
-                    logger.warn(`[MUTATOR-GRANT-PERMISSION] Vespa update failed for ${file.fileId}`, {
-                      error: err instanceof Error ? err.message : String(err),
-                    });
-                  }),
-                ),
-              );
-              logger.info(`[MUTATOR-GRANT-PERMISSION] Synced Vespa permissions for ${files.length} files in collection ${collectionId}`);
-            } catch (error) {
-              logger.error(`[MUTATOR-GRANT-PERMISSION] Failed to sync Vespa permissions for collection ${collectionId}:`, error);
-            }
-          });
+          asyncTasks.push(() => syncCollectionAccessToVespa(collectionId, 'MUTATOR-GRANT-PERMISSION'));
 
           if (userId) {
             asyncTasks.push(async () => {
@@ -16521,39 +16480,7 @@ export function createMutators(
 
           await tx.mutate.collection_permissions.delete({ id });
 
-          // Sync updated permissions to Vespa for all files in the collection
-          asyncTasks.push(async () => {
-            try {
-              const allPerms = await db.collectionPermission.findMany({
-                where: { collectionId },
-                select: { userId: true },
-              });
-              const newPermissions = allPerms
-                .map(p => p.userId)
-                .filter((id): id is string => id !== null);
-
-              const files = await db.collectionItem.findMany({
-                where: { rootCollectionId: collectionId, isLatest: true, deletedAt: null },
-                select: { fileId: true },
-              });
-
-              await Promise.all(
-                files.map(file =>
-                  orchestratorWrites.update(
-                    [{ docId: file.fileId, fields: { permissions: newPermissions } }],
-                    fileSchema,
-                  ).catch(err => {
-                    logger.warn(`[MUTATOR-REVOKE-PERMISSION] Vespa update failed for ${file.fileId}`, {
-                      error: err instanceof Error ? err.message : String(err),
-                    });
-                  }),
-                ),
-              );
-              logger.info(`[MUTATOR-REVOKE-PERMISSION] Synced Vespa permissions for ${files.length} files in collection ${collectionId}`);
-            } catch (error) {
-              logger.error(`[MUTATOR-REVOKE-PERMISSION] Failed to sync Vespa permissions for collection ${collectionId}:`, error);
-            }
-          });
+          asyncTasks.push(() => syncCollectionAccessToVespa(collectionId, 'MUTATOR-REVOKE-PERMISSION'));
         },
       ),
     },

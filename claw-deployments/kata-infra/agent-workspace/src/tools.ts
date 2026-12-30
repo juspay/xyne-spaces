@@ -10,31 +10,36 @@
  * A tool answers with its result, or { error } with what the model is told.
  */
 
-import { exec, spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, realpath, stat, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { promisify } from "node:util";
 import { hasRange, sliceLines } from "./read-range.js";
 import { outsideSecrets, redactSecrets } from "./redact.js";
 
-const execAsync = promisify(exec);
-
 export const WORKSPACE_ROOT = process.env["WORKSPACE_ROOT"] ?? "/workspace";
-export const MAX_COMMAND_BUFFER = 100 * 1024 * 1024;
+/** Of each of a command's stdout and stderr: past it, the command is stopped. */
+const MAX_COMMAND_BUFFER = 100 * 1024 * 1024;
+/** For a command whose caller names no time: longer than the router waits for any. */
+export const DEFAULT_COMMAND_MS = 10 * 60_000;
+/** What a stopped command gets to end by itself, so git, say, takes its lock away. */
+const STOP_GRACE_MS = 5_000;
 /** Of each of stdout and stderr. The whole answer, sealed, must fit the data plane's 16 MiB body. */
 const MAX_STREAM_CHARS = 1_000_000;
 /** Of a file read or delivered whole, for the same reason. A larger one is delivered as a stream (POST /file). */
 const MAX_FILE_BYTES = 7 * 1024 * 1024;
 /** Of a file delivered as a stream (the data plane's MAX_FILE_BYTES, run_files.rs), or read in part. */
-const MAX_STREAMED_BYTES = 100 * 1024 * 1024;
+export const MAX_STREAMED_BYTES = 100 * 1024 * 1024;
 /** Of the text a read gives, and of it as JSON: the router's MAX_ANSWER_BYTES, less the rest. */
 const MAX_TEXT_CHARS = 5 * 1024 * 1024;
 const MAX_TEXT_BYTES = 12_000_000;
 /** Of each stream of a background job kept: past it, the older half is dropped. */
 const MAX_JOB_CHARS = 20_000_000;
+/** Of those started by plain calls, and of those by sealed ones: jobs running, and ended ones kept to be polled. */
+const MAX_RUNNING_JOBS = 100;
+const MAX_ENDED_JOBS = 50;
 
 type Args = Record<string, unknown>;
 type Result = Record<string, unknown>;
@@ -48,14 +53,26 @@ export interface Job {
   truncated: boolean;
 }
 
-/** Background jobs by id: a sealed call's and a plain one's. */
+/** Background jobs by id: those a plain call started, and those only a sealed call sees. */
 export const jobs = new Map<string, Job>();
+const sealedJobs = new Map<string, Job>();
 
-export function startJob(command: string): string {
+export function startJob(command: string, jobs: Map<string, Job>): string {
+  if ([...jobs.values()].filter((job) => !job.done).length >= MAX_RUNNING_JOBS) throw new Error(`${MAX_RUNNING_JOBS} background jobs are running, the most there can be. End one first.`);
   const jobId = randomBytes(8).toString("hex");
   const job: Job = { done: false, stdout: "", stderr: "", exitCode: null, truncated: false };
-  jobs.set(jobId, job);
   const child = spawn("/bin/bash", ["-c", command], { cwd: WORKSPACE_ROOT, stdio: ["ignore", "pipe", "pipe"] });
+  jobs.set(jobId, job);
+  const end = (exitCode: number) => {
+    if (job.done) return;
+    job.exitCode = exitCode;
+    job.done = true;
+    // Moved to the end of the map: the ended jobs in it are in the order they ended.
+    jobs.delete(jobId);
+    jobs.set(jobId, job);
+    const ended = [...jobs].filter(([, { done }]) => done);
+    for (const [id] of ended.slice(0, -MAX_ENDED_JOBS)) jobs.delete(id);
+  };
   for (const name of ["stdout", "stderr"] as const) {
     child[name].setEncoding("utf8").on("data", (chunk: string) => {
       const all = job[name] + chunk;
@@ -70,14 +87,62 @@ export function startJob(command: string): string {
   }
   child.on("error", (err) => {
     job.stderr += err.message;
-    job.exitCode = 1;
-    job.done = true;
+    end(1);
   });
-  child.on("close", (code) => {
-    job.exitCode = code ?? 1;
-    job.done = true;
-  });
+  child.on("close", (code) => end(code ?? 1));
   return jobId;
+}
+
+/** A signal for the command and what it started. */
+function signal(child: ChildProcess, name: NodeJS.Signals): void {
+  try {
+    process.kill(-child.pid!, name);
+  } catch {
+    // they have ended
+  }
+}
+
+/**
+ * Run `command`. After `timeoutMs` it is stopped with everything it started. What a command that
+ * ended left in the background goes on.
+ */
+export function runCommand(command: string, timeoutMs: number): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  return new Promise((resolve, reject) => {
+    // Its own process group (detached), so that all of it can be stopped.
+    const child = spawn("/bin/bash", ["-c", command], { cwd: WORKSPACE_ROOT, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    const output = { stdout: "", stderr: "" };
+    let given = false;
+    const give = (exitCode: number) => {
+      given = true;
+      clearTimeout(timer);
+      resolve({ ...output, exitCode });
+    };
+    const stop = () => {
+      const { exitCode } = child;
+      if (exitCode === null && child.signalCode === null) {
+        signal(child, "SIGTERM");
+        setTimeout(() => signal(child, "SIGKILL"), STOP_GRACE_MS).unref();
+      }
+      give(exitCode ?? 1);
+    };
+    const timer = setTimeout(stop, Math.min(timeoutMs, 2 ** 31 - 1));
+    for (const name of ["stdout", "stderr"] as const) {
+      // Read to the end even when the answer was given: what still writes must not fail.
+      child[name].setEncoding("utf8").on("data", (chunk: string) => {
+        if (given) return;
+        output[name] = (output[name] + chunk).slice(0, MAX_COMMAND_BUFFER);
+        if (output[name].length === MAX_COMMAND_BUFFER) stop();
+      });
+    }
+    child.stdin.on("error", () => undefined);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      if (!given) give(code ?? 1);
+    });
+  });
 }
 
 const text = (args: Args, name: string): string => {
@@ -114,23 +179,17 @@ function streams<T extends { stdout: string; stderr: string; truncated?: boolean
   return { ...result, stdout: cut(stdout), stderr: cut(stderr), truncated };
 }
 
-async function run(args: Args): Promise<Result> {
-  try {
-    const { stdout, stderr } = await execAsync(text(args, "command"), { cwd: WORKSPACE_ROOT, encoding: "utf8", shell: "/bin/bash", maxBuffer: MAX_COMMAND_BUFFER });
-    return streams({ stdout, stderr, exitCode: 0 });
-  } catch (err) {
-    const { stdout, stderr, code } = err as { stdout?: unknown; stderr?: unknown; code?: unknown };
-    if (typeof stdout !== "string" || typeof stderr !== "string") throw err;
-    return streams({ stdout, stderr, exitCode: typeof code === "number" ? code : 1 });
-  }
+async function run(args: Args, timeoutMs = DEFAULT_COMMAND_MS): Promise<Result> {
+  return streams(await runCommand(text(args, "command"), timeoutMs));
 }
 
 async function start(args: Args): Promise<Result> {
-  return { jobId: startJob(text(args, "command")) };
+  return { jobId: startJob(text(args, "command"), sealedJobs) };
 }
 
 async function job(args: Args): Promise<Result> {
-  const found = jobs.get(text(args, "jobId"));
+  const jobId = text(args, "jobId");
+  const found = sealedJobs.get(jobId) ?? jobs.get(jobId);
   return found ? { ...streams(found, true) } : { error: "Job not found." };
 }
 
@@ -152,7 +211,7 @@ async function openWithin(file: string, limit: number): Promise<{ handle: FileHa
 }
 
 /** The bytes of `file`, at most `limit` even when it grows as it is read. */
-async function bytesOf(file: string, limit: number): Promise<Buffer> {
+export async function bytesOf(file: string, limit: number): Promise<Buffer> {
   const { handle } = await openWithin(file, limit);
   try {
     const chunks: Buffer[] = [];
@@ -234,13 +293,13 @@ const told = (err: unknown, otherwise: string): { error: string } => ({ error: e
 
 const fileOf = (file: string, bytes: Buffer): Result => ({ name: path.basename(file), mimeType: mimeTypeOf(file), data: bytes.toString("base64") });
 
-const TOOLS: Record<string, (args: Args) => Promise<Result>> = { run, start, job, read, write, edit, deliver };
+const TOOLS: Record<string, (args: Args, timeoutMs?: number) => Promise<Result>> = { run, start, job, read, write, edit, deliver };
 
-/** Run `tool`; undefined when there is none by that name. */
-export async function runTool(tool: unknown, args: unknown): Promise<Result | undefined> {
+/** Run `tool`, a command for at most `timeoutMs`; undefined when there is none by that name. */
+export async function runTool(tool: unknown, args: unknown, timeoutMs?: number): Promise<Result | undefined> {
   if (typeof tool !== "string" || !Object.hasOwn(TOOLS, tool) || !args || typeof args !== "object") return undefined;
   try {
-    return await TOOLS[tool]!(args as Args);
+    return await TOOLS[tool]!(args as Args, timeoutMs);
   } catch (err) {
     return told(err, "The tool failed.");
   }

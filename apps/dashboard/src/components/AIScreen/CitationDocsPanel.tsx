@@ -74,7 +74,7 @@ function useCitationFile(
     setError(null);
     setFile(null);
     void fetchFile(
-      `/collections/items/${doc.fileId}/download`,
+      `/collections/items/${encodeURIComponent(doc.fileId)}/download`,
       doc.title,
       doc.mimeType ?? fallbackMimeType,
     )
@@ -110,7 +110,9 @@ function CitationPdfView({ doc }: { doc: CitationKbFileDoc }): ReactElement {
     }
     let cancelled = false;
     void apiInstance
-      .get(`/collections/items/${doc.fileId}/chunk`, { params: { index: doc.chunkIndex } })
+      .get(`/collections/items/${encodeURIComponent(doc.fileId)}/chunk`, {
+        params: { index: doc.chunkIndex },
+      })
       .then(res => {
         if (cancelled) return;
         const chunkText = (res.data as { chunkText?: string | null })?.chunkText;

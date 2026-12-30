@@ -1,8 +1,10 @@
-import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
+import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
+import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
-import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { cancelRun, cloneSession, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
+import { RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftSpecFromPendingActions } from "../lib/agent-draft-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
@@ -10,6 +12,7 @@ import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
 import { labelModel, modelDisplayName } from "../lib/model-catalog.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
+import { runStartLimiter } from "../middleware/rate-limiters.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
@@ -32,7 +35,7 @@ import {
   widgetErrorContent,
   type AssistantPart,
 } from "../lib/chat-run-record.js";
-import { isDirectChatConversation } from "../lib/conversation-kind.js";
+import { conversationKind, isDirectChatConversation } from "../lib/conversation-kind.js";
 import { NOTE_TEXT_MAX_CHARS, NOTE_TURNS_MAX, noteParentId, noteTurnsOf, replyRunning } from "../lib/chat-notes.js";
 import {
   agentFacets,
@@ -72,7 +75,7 @@ import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
 import { KNOWN_PROVIDERS, buildProviderConfig, type ProviderConfig, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
-import { textShouldBeSealed, turnRunsOnDevice } from "../lib/turn-text.js";
+import { taskIntakeFor, textShouldBeSealed, turnRunsOnDevice } from "../lib/turn-text.js";
 import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 
 import { planServerContinuation } from "../lib/local-harness-continuation.js";
@@ -107,6 +110,8 @@ import { requestSpacesAuth } from "../lib/spaces-session.js";
 import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { cancelRunSession } from "../lib/experiment.js";
 import { redisService } from "../redis.js";
+import { eventReader, sealEvent } from "../lib/channel-events.js";
+import { finishTurn, watchTurns, whenStored } from "../lib/stored-turn.js";
 import { subscribeLive, publishLiveEvent, type LiveEvent } from "../lib/live-conversation-bus.js";
 import { pushDelta, pushToolPart, endDeltaCoalescer, liveUserIdForSession } from "../lib/live-delta-coalescer.js";
 import { resolveSdlcRepositoryForUser } from "../lib/sdlc-repository-context.js";
@@ -301,15 +306,14 @@ const pendingStreams = new Map<string, PendingStream>();
 // uses; the original inline definitions have been removed.
 import {
   branchPiConversationId,
-  piSessionStoreKey,
+  endRefusedTurn,
   resolvePiConversationIdForPath,
-  cloneBranchSession,
 } from "./lib/branching.js";
 import { revealAnswerBody } from "../lib/reveal-answer.js";
 import { z } from "zod";
 import { browserRunFromRequest, DeviceSignature, isSealedText, PLAIN_TASK_REQUIRED, PLATFORM_TEXT, REFRESH_REQUIRED, sealedTaskFromBody, TransitKey, type BrowserRun } from "../lib/transit.js";
-import { citationTokensOf, credentialIntakeKey, DataPlaneError, heldOwnerOfRun, openForBrowser, sealHeld, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
-import { encryptionTransferToken, runEncryptionScopeToken, runScopeOwner } from "../lib/encryption-scope-token.js";
+import { citationTokensOf, DataPlaneError, heldOwnerOfRun, openForBrowser, sealHeld, streamKeysForRun, transitCitationTokens } from "../lib/data-plane.js";
+import { runEncryptionScopeToken } from "../lib/encryption-scope-token.js";
 import { inRootContext } from "../lib/root-context.js";
 
 interface PersistedAttachment {
@@ -359,7 +363,7 @@ interface PersistedAttachment {
    Redis being down degrades to liveness loss only — the message is
    still persisted and shows on the next /messages fetch.
    ───────────────────────────────────────────────────────────────────── */
-const CHAT_EVENTS_CHANNEL = "agent-chat:events";
+const CHAT_EVENTS_CHANNEL = "sealed:agent-chat:events";
 
 type ChatBusEvent =
   | { kind: "progress"; callbackId: string; events: Array<{ event: string; data: unknown }> }
@@ -390,13 +394,14 @@ function ensureChatEventsSubscriber(): void {
 function openChatEventsSubscriber(): void {
   _chatSubscriberReady = true;
   const sub = redisService.getConnection().duplicate();
+  const readEvent = eventReader();
   sub.subscribe(CHAT_EVENTS_CHANNEL).catch((err) => {
     _chatSubscriberReady = false;
     log.error("[agent-chat] events subscribe failed (cross-pod SSE forwarding off):", err instanceof Error ? err.message : err);
   });
   sub.on("message", (_ch: string, raw: string) => {
-    let msg: ChatBusEvent;
-    try { msg = JSON.parse(raw) as ChatBusEvent; } catch { return; }
+    const msg = readEvent<ChatBusEvent>(CHAT_EVENTS_CHANNEL, raw);
+    if (!msg) return;
     const stream = pendingStreams.get(msg.callbackId);
     if (!stream) return; // stream lives on another pod (or already resolved)
     if (msg.kind === "progress") {
@@ -429,7 +434,7 @@ function openChatEventsSubscriber(): void {
 function publishChatEvent(event: ChatBusEvent): void {
   ensureChatEventsSubscriber();
   redisService.getConnection()
-    .publish(CHAT_EVENTS_CHANNEL, JSON.stringify(event))
+    .publish(CHAT_EVENTS_CHANNEL, sealEvent(CHAT_EVENTS_CHANNEL, event))
     .catch((err) => log.warn("[agent-chat] events publish failed:", err instanceof Error ? err.message : err));
 }
 
@@ -477,13 +482,16 @@ async function persistAssistantResult(args: {
    *  time so its id can drive PI session branching and AgentRun linkage. */
   assistantMessageId?: string;
   runProvider?: string;
+  /** Writes waiting for approval, as the run stored them. */
+  pendingActions?: Array<Record<string, unknown>> | undefined;
   /** The turn's ordered parts and/or whole reasoning (lib/chat-run-record finalTurnFields). */
   turn?: { parts: AssistantPart[] | null; reasoning?: string };
   /** Verified workspace of the request — forwarded to artifact session-scoping. */
   workspaceId?: string | undefined;
 }): Promise<{ messageId: string; persistedAttachments: PersistedAttachment[] } | null> {
-  const runProviderField = {
+  const turnFields = {
     ...(args.runProvider ? { runProvider: args.runProvider } : {}),
+    ...(args.pendingActions?.length ? { pendingActions: args.pendingActions } : {}),
     ...(args.turn ? { parts: args.turn.parts, ...(args.turn.reasoning ? { reasoning: args.turn.reasoning } : {}) } : {}),
   };
   if (args.sessionId) {
@@ -497,7 +505,7 @@ async function persistAssistantResult(args: {
     ? await chatMessageRepository.update(args.assistantMessageId, {
         content: args.content,
         status: args.status,
-        ...runProviderField,
+        ...turnFields,
       }).catch(() => null)
     : await chatMessageRepository.create({
         conversationId: args.conversationId,
@@ -507,7 +515,7 @@ async function persistAssistantResult(args: {
         content: args.content,
         status: args.status,
         orgId: args.orgId,
-        ...runProviderField,
+        ...turnFields,
       });
   // If the placeholder was already swept (rare race) or update threw, fall
   // back to creating a fresh row so the assistant text isn't lost.
@@ -519,7 +527,7 @@ async function persistAssistantResult(args: {
     content: args.content,
     status: args.status,
     orgId: args.orgId,
-    ...runProviderField,
+    ...turnFields,
   });
 
   // Persist any tool-generated attachments (e.g. create-ppt .pptx) into GCS
@@ -789,6 +797,9 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
+    // Markup is shown without the app's origin, as in /download.
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (/html|svg|xml/i.test(att.mimeType)) res.setHeader("Content-Security-Policy", "sandbox");
     const total = att.size;
     const range = req.headers["range"];
 
@@ -1040,8 +1051,8 @@ router.get("/:slug/litellm-models", guard({ who: ["user"], params: { slug: agent
 
 // POST /agents/:slug/chat — send a message, stream progress via SSE, return result
 
-function evalRunSwitches(req: Request, optimizations: unknown): { optimizations?: string } {
-  // Only a verified service (e.g. the eval harness) may switch optimizations.
+function serviceRunSwitches(req: Request, optimizations: unknown): { optimizations?: string } {
+  // Only a verified service may switch optimizations.
   if (!callerService(req)) return {};
   return typeof optimizations === "string" && /^[a-z0-9_,+\-]{1,400}$/i.test(optimizations) ? { optimizations } : {};
 }
@@ -1049,6 +1060,7 @@ function evalRunSwitches(req: Request, optimizations: unknown): { optimizations?
 // The conversation must be the caller's to write (claimed on first write); a design artifact must be their upload.
 router.post(
   "/:slug/chat",
+  runStartLimiter,
   guard({
     who: ["user"],
     params: { slug: agentAcl.invoke },
@@ -1234,7 +1246,7 @@ router.post(
       return;
     }
 
-    // Eval runs pin the generation LLM per request. Validate up-front (clean
+    // A run may pin its LLM per request. Validate up-front (clean
     // 400) — once the SSE stream opens we can only fail mid-stream.
     const OVERRIDABLE = new Set(["spaces", "copilot", "claude", "codex", "litellm"]);
     const harnessPinned = providerOverride?.provider === "local-harness";
@@ -1317,7 +1329,6 @@ router.post(
     let createdUserMessageId: string | undefined;
     let piConversationId: string = conversationId;
     let cloneSourcePiConversationId: string | null = null;
-    let cloneBranchMode: "lastUser" | "beforeLastUser" = "lastUser";
     let hydratedAttachments: Array<{ fileName: string; mimeType: string; data: string }> = [];
     let uploadedAttachmentMeta: Array<{ id: string; fileName: string; mimeType: string }> = [];
     let designArtifactAttachment: { fileName: string; mimeType: string; data: string } | null = null;
@@ -1367,15 +1378,9 @@ router.post(
       cloneOwnerSlug = (existingAssistantId
         ? existingMessages.find((m) => m.id === existingAssistantId)?.agentSlug
         : undefined) ?? userMsgRow.agentSlug;
-      // Clone the session ending BEFORE the user message we're replaying.
-      // PI's runTask always appends `task` as a fresh user entry; if we
-      // included the original user msg in the clone (the old "lastUser"
-      // mode), the LLM would see TWO consecutive identical user messages
-      // and respond as if the user repeated themselves. Symptom: the input
-      // panel shows the regen prompt duplicated. The branch lives at a
-      // distinct piConversationId, so the original user msg is preserved
-      // on its own branch — we just don't carry it into the new one.
-      cloneBranchMode = "beforeLastUser";
+      // The clone ends BEFORE the user message we're replaying: PI's runTask
+      // always appends `task` as a fresh user entry. The original user msg is
+      // preserved on its own branch — we just don't carry it into the new one.
     } else if (isEditUserMessage && editedUserMessageId) {
       const requestedParent = parentAssistantMessageId
         ? existingMessages.find((m) => m.id === parentAssistantMessageId && m.role === "assistant")
@@ -1390,7 +1395,6 @@ router.post(
         editedUserMessageId,
         conversationId,
       );
-      cloneBranchMode = "beforeLastUser";
       handoffLeafId = requestedParent?.id ?? null;
       cloneOwnerSlug = editedUserMsg.agentSlug;
 
@@ -1501,25 +1505,34 @@ router.post(
       );
     } else if (cloneSourcePiConversationId) {
       piConversationId = branchPiConversationId(conversationId, assistantMsg.id);
-      const cloneSourceSessionKey = piSessionStoreKey(cloneSourcePiConversationId, slug);
-      const cloneTargetSessionKey = piSessionStoreKey(piConversationId, slug);
-      log.info(
-        `[agent-chat] branch clone start conv=${conversationId} agent=${slug} mode=${cloneBranchMode} source=${cloneSourceSessionKey} target=${cloneTargetSessionKey}`,
-      );
-      const cloneRes = await cloneBranchSession({
-        sourceConversationId: cloneSourceSessionKey,
-        targetConversationId: cloneTargetSessionKey,
-        branchMode: cloneBranchMode,
-      }).catch((err) => {
-        log.error("[agent-chat] branch clone threw:", err instanceof Error ? err.message : err);
-        return { success: false, error: PLATFORM_TEXT.branchFailed } as const;
+      log.info(`[agent-chat] branch clone start conv=${conversationId} agent=${slug} source=${cloneSourcePiConversationId} target=${piConversationId}`);
+      // The turn's own signature asks for the copy, as it does for its run.
+      const cloneRes = await cloneSession({
+        agent: { id: agent.id, orgId: agent.orgId, slug },
+        userId: await resolveCanonicalUserIdOrSelf(userId),
+        conversationId,
+        source: cloneSourcePiConversationId,
+        target: piConversationId,
+        deviceSignature: browserRunFromRequest(req).deviceSignature,
       });
       log.info(`[agent-chat] branch clone result success=${cloneRes.success}`);
       if (!cloneRes.success) {
-        const errContent = cloneRes.error ?? PLATFORM_TEXT.branchFailed;
-        await chatMessageRepository.update(assistantMsg.id, { content: PLATFORM_TEXT.branchFailed, status: "failed" });
-        await failChatRun(runSessionId, errContent);
-        res.status(500).json({ success: false, error: errContent });
+        const refused = cloneRes.error === RUN_APPROVAL_REQUIRED;
+        const errContent = refused ? PLATFORM_TEXT.agentStartFailed : PLATFORM_TEXT.branchFailed;
+        await chatMessageRepository.update(assistantMsg.id, { content: errContent, status: "failed" });
+        await failChatRun(runSessionId, cloneRes.error ?? errContent);
+        pendingRunSessionId = undefined;
+        if (refused) {
+          endRefusedTurn(res, "done", {
+            id: assistantMsg.id,
+            userMessageId: createdUserMessageId,
+            role: "assistant",
+            content: errContent,
+            status: "failed",
+            errorCode: RUN_APPROVAL_REQUIRED,
+            parentId: assistantParentId,
+          });
+        } else res.status(500).json({ success: false, error: cloneRes.error ?? errContent });
         return;
       }
     }
@@ -1599,6 +1612,10 @@ router.post(
         allowDebug,
         ...(createdUserMessageId ? { userMessageId: createdUserMessageId } : {}),
         ...(assistantParentId ? { assistantParentId } : {}),
+      });
+      whenStored({ messageId: assistantMsg.id, sessionId: runSessionId }, () => pendingStreams.has(callbackId), (turn) => {
+        pendingStreams.delete(callbackId);
+        resolve({ ...turn, persisted: true });
       });
 
       // Safety-net timeout for the SSE wait. Real runs usually finish in < 2 min,
@@ -1700,10 +1717,10 @@ router.post(
       ? agentProviderOrder
       : (resolvedParentProvider ? [resolvedParentProvider] : []);
 
-    // Apply the eval provider/model pin. "spaces" rides claw's per-agent
+    // Apply the provider/model pin. "spaces" rides claw's per-agent
     // modelSettings override (agent-model-settings.ts); personal providers pin
     // their config's model. providerOrder is cleared so a quota fallback can't
-    // silently swap providers mid-eval.
+    // silently swap providers mid-run.
     let runAgentConfig = agent?.config as Record<string, unknown> | undefined;
     if (sdlcResolution.repository) {
       runAgentConfig = {
@@ -1845,7 +1862,7 @@ router.post(
       fastMode: fastModeEnabled,
       // /compact shrinks the session before answering, not just summarises it.
       ...(studioMode !== "design" && aiScreenCommand.compactBeforeRun ? { compactBeforeRun: true } : {}),
-      ...evalRunSwitches(req, requestedOptimizations),
+      ...serviceRunSwitches(req, requestedOptimizations),
     };
 
     const forwardedTask = sealedTask ? commandText : typeof forwardBody["task"] === "string" ? forwardBody["task"] as string : "";
@@ -2080,7 +2097,7 @@ router.post(
     });
 
     // Wait for result
-    const result = await resultPromise;
+    const waited = await resultPromise;
 
     // Durability now lives in the /callback handler (pod-independent persist
     // with a cross-pod idempotency guard). This path only writes a row for
@@ -2088,10 +2105,8 @@ router.post(
     // timeout and dispatch failures — where `persisted` is unset. With
     // branching, the assistant row is pre-created, so we UPDATE rather than
     // create in the fallback to keep the assistant id stable.
+    const result: typeof waited = waited.persisted ? waited : await finishTurn({ messageId: assistantMsg.id, sessionId: runSessionId }, waited);
     const persistedAttachments: PersistedAttachment[] = result.persistedAttachments ?? [];
-    if (!result.persisted) {
-      await chatMessageRepository.update(assistantMsg.id, { content: result.content, status: result.status });
-    }
 
     // Send final result and close. pendingActions flow through so the chat UI
     // can render Approve/Decline buttons per write-tool that needs sign-off.
@@ -2255,8 +2270,6 @@ export interface AgentChatCallbackAt {
   slug: string;
   convId: string;
   callbackId?: string | undefined;
-  /** The placeholder the URL names (`assistantMessageId`). */
-  hint?: string | undefined;
   /** The Spaces workspace the request names (extractSpacesWorkspaceId). */
   workspaceId?: string | undefined;
 }
@@ -2266,7 +2279,6 @@ function chatCallbackAt(req: Request<{ slug: string; convId: string }>): AgentCh
     slug: req.params.slug,
     convId: req.params.convId,
     callbackId: req.query["callbackId"] as string | undefined,
-    hint: typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined,
     workspaceId: extractSpacesWorkspaceId(req),
   };
 }
@@ -2276,9 +2288,9 @@ function chatCallbackAt(req: Request<{ slug: string; convId: string }>): AgentCh
  * conversation; else the refusal its route answers: 403, or 503 when Redis can't say.
  */
 async function ownStream(sid: string, at: AgentChatCallbackAt): Promise<BoundRun | CallbackOutcome> {
-  const { callbackId, hint } = at;
-  const bound = callbackId ? await boundRun(callbackId, sid, hint).catch(() => null) : undefined;
-  // Redis failing, or a run whose row isn't written yet: retried.
+  const { callbackId } = at;
+  const bound = callbackId ? await boundRun(callbackId).catch(() => null) : undefined;
+  // Redis failing, or no record of the stream: retried.
   if (bound === null) return { status: 503, body: { success: false, error: "try again" } };
   if (bound?.sid !== sid || bound.conversationId !== at.convId) {
     log.warn(`[agent-chat] session ${sid} is not the run of stream ${callbackId ?? "?"} in conversation ${at.convId}; refused`);
@@ -2485,7 +2497,7 @@ export async function handleAgentChatCallback(sid: string, at: AgentChatCallback
 
 /**
  * The turn's answer: its result, else a copilot agent's answers (submit-response, an empty
- * result) joined, so chat consumers (incl. eval replays) see the real answer.
+ * result) joined, so chat consumers see the real answer.
  */
 function turnAnswer(body: Record<string, unknown>): string | undefined {
   const { result, pendingResponses } = body as { result?: string; pendingResponses?: Array<{ responseId?: string; message?: string }> };
@@ -2584,7 +2596,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
   let persisted: { messageId: string; persistedAttachments: PersistedAttachment[] } | null = null;
   if (userId && callbackOrgId) {
     try {
-      const agent = await agentRepository.findBySlugVisibleTo(slug, callbackOrgId, userId);
+      const agent = await conversationAgent(slug, callbackOrgId, userId, convId);
       if (!agent) {
         log.warn(`[agent-chat/result] agent org-scoped miss slug=${slug} orgId=${callbackOrgId ?? "none"} userId=${userId ?? "none"} sessionId=${convId}`);
         throw new Error("Agent not found"); // caught below: the SSE pod falls back
@@ -2601,6 +2613,7 @@ async function deliverAgentChatCallback(at: AgentChatCallbackAt, bound: BoundRun
         ...(sessionId ? { sessionId } : {}),
         ...(chatMessageId ? { assistantMessageId: chatMessageId } : {}),
         ...(provider ? { runProvider: provider } : {}),
+        ...(Array.isArray(stored["pendingActions"]) ? { pendingActions: stored["pendingActions"] as Array<Record<string, unknown>> } : {}),
         turn,
       });
       persistedFlag = true; // non-null = written now; null = guard loss = a retry already wrote it
@@ -2907,10 +2920,7 @@ router.get("/:slug/task-intake", guard({ who: ["user"], params: { slug: agentAcl
       res.json({ success: true, data: { plainOnly: true } });
       return;
     }
-    // The user as start-run resolves them, so the box opens for the run's token.
-    const owner = runScopeOwner({ id: agent.id, orgId: agent.orgId }, await resolveCanonicalUserIdOrSelf(userId));
-    const { keyId, publicKey } = await credentialIntakeKey();
-    res.json({ success: true, data: { keyId, publicKey, org: owner.orgId, user: owner.userId, agent: owner.agentId } });
+    res.json({ success: true, data: await taskIntakeFor(agent, userId) });
   } catch (err) {
     log.warn(`[agent-chat/task-intake] ${req.params.slug}: ${errMsg(err)}`);
     const unavailable = err instanceof DataPlaneError && err.status === 503;
@@ -2930,6 +2940,16 @@ const OpenBody = z.object({
 });
 
 /**
+ * The agent of `userId`'s own conversation. An app's run may be with any agent of the org for an
+ * agent admin (routes/artifact-app-agents.ts listReachableAgents): the same rule holds after it.
+ */
+async function conversationAgent(slug: string, orgId: string | undefined, userId: string, convId: string) {
+  const agent = await agentRepository.findBySlugVisibleTo(slug, orgId, userId);
+  if (agent || conversationKind(convId) !== "app" || !(await isAgentAdmin(userId, orgId))) return agent;
+  return agentRepository.findBySlug(slug, orgId);
+}
+
+/**
  * References of the requester's conversation with `slug`, opened at the data plane and sealed to `key`,
  * with the user's device signature over them. Null for a conversation they have no messages in,
  * unless the agent owns it (its editors may open it: the route's guard checked the edit right).
@@ -2945,7 +2965,7 @@ async function openConversation(
   const person = personInOrg(req);
   const agentOwned = !mine && !!person && (await conversation.agentOwned(person.orgId, slug, baseConversationId(convId) ?? convId));
   // Once per request: a list's chats share the agent and the user.
-  const agent = mine || agentOwned ? await memoized(`openAgent:${slug}`, () => agentRepository.findBySlugVisibleTo(slug, getOrgId(req), userId)) : null;
+  const agent = mine || agentOwned ? await memoized(`openAgent:${conversationKind(convId)}:${slug}`, () => conversationAgent(slug, getOrgId(req), userId, convId)) : null;
   if (!agent?.orgId) return null;
   // The owner the conversation's runs sealed under (lib/start-run.ts resolves the user the same way).
   const clawUserId = await memoized(`openUser:${userId}`, () => resolveCanonicalUserIdOrSelf(userId));
@@ -3081,28 +3101,24 @@ router.post(
     const sourcePiConversationId = resolvePiConversationIdForPath(tree, leafId, convId);
 
     // The source's runs sealed under (org, user, agent, this conversation); the fork's runs
-    // seal under the new conversation. The transfer token lets the clone re-seal the session
-    // and copy the references its history points at. Same user: the requester's own messages.
+    // seal under the new conversation, so the clone re-seals the session and copies the
+    // references its history points at. Same user: the requester's own messages.
     // The agent the guard loaded (agent.seen: all of the caller's ids, or an agent admin's).
     const forkAgent = checked<Agent>(req, "slug");
-    const forkUserId = await resolveCanonicalUserIdOrSelf(userId);
-    const transferToken = forkAgent.orgId
-      ? encryptionTransferToken(forkAgent.orgId, { userId: forkUserId, agentId: forkAgent.id }, convId, targetConversationId)
-      : undefined;
-    // A sealed history is copied only with the user's device asking for it.
-    if (transferToken && typeof deviceSignature !== "string") {
+    const cloned = await cloneSession({
+      agent: { id: forkAgent.id, orgId: forkAgent.orgId, slug },
+      userId: await resolveCanonicalUserIdOrSelf(userId),
+      conversationId: convId,
+      source: sourcePiConversationId,
+      target: targetConversationId,
+      // The copied rows' own markers (answers, reasoning, parts): the plane copies exactly the refs listed.
+      fork: { refs: collectRefMarkers(sourceMessages.map((m) => [m.content, m.reasoning, m.parts])) },
+      deviceSignature: typeof deviceSignature === "string" ? deviceSignature : undefined,
+    });
+    if (cloned.error === RUN_APPROVAL_REQUIRED) {
       res.status(403).json({ success: false, error: "Forking needs this browser's device signature", code: "device-signature-required" });
       return;
     }
-    const cloned = await cloneBranchSession({
-      sourceConversationId: piSessionStoreKey(sourcePiConversationId, slug),
-      targetConversationId: piSessionStoreKey(targetConversationId, slug),
-      branchMode: "full",
-      encryptionTransferToken: transferToken,
-      forkSignature: deviceSignature,
-      // The copied rows' own markers (answers, reasoning, parts): the plane copies exactly the refs listed.
-      refs: collectRefMarkers(sourceMessages.map((m) => [m.content, m.reasoning, m.parts])),
-    });
     if (!cloned.success) {
       log.warn(`[agent-chat/fork] session clone failed ${convId} → ${targetConversationId}: ${cloned.error ?? "unknown"}`);
       res.status(502).json({ success: false, error: cloned.error ?? "Failed to clone session" });
@@ -3419,6 +3435,13 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
   const liveUserAliases = getRequesterAliases(req);
   const allow = (evtUserId: string) => liveUserAliases.includes(evtUserId);
 
+  // A turn whose `done` this pod missed: the viewer is told once it is stored.
+  const turns = watchTurns({ conversationId: convId, agentSlug: slug, userIds: liveUserAliases }, (agentSlug, status) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`event: done\ndata: ${JSON.stringify({ type: "done", conversationId: convId, agentSlug, userId, status, ts: Date.now() })}\n\n`);
+  });
+  res.on("close", turns.stop);
+
   // 1) Snapshot from Postgres so a mid-run joiner sees tool calls already made.
   try {
     const messages = conversationScope
@@ -3483,6 +3506,8 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
     // mid-run joiner gets the answer from the next live `delta` on. Its `partial`
     // below still goes, empty: clients read it as "a turn is running".
     const runningMsg = visible.find((m) => m.role === "assistant" && m.status === "running");
+    for (const m of visible) if (m.role === "assistant" && m.status === "running") turns.running(m.agentSlug);
+    for (const r of agentRuns) if (r.status === "running" && !r.completedAt && (conversationScope || r.agentSlug === slug)) turns.running(r.agentSlug);
 
     // The caller's OWN in-flight run, so a reattached tab can Stop it
     // (XYNE-66347). Prefer the run linked to the streaming placeholder, else
@@ -3519,10 +3544,13 @@ router.get("/:slug/chat/:convId/live", guard(READ_CHAT), async (req: Request<{ s
     log.warn("[agent-chat] live snapshot failed:", errMsg(err));
   }
 
+  if (res.destroyed) return; // left during the snapshot
+
   // 2) Subscribe to live deltas (cross-pod via Redis). Buffer-free: write as they arrive.
   const unsub = subscribeLive(convId, (evt: LiveEvent) => {
     if (!conversationScope && evt.agentSlug && evt.agentSlug !== slug) return; // scope to this agent
     if (!allow(evt.userId)) return;
+    turns.heard(evt);
     try {
       res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
     } catch {
@@ -3658,7 +3686,7 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
       data?: {
         conversationId?: string;
         debugDir?: string | null;
-        debugSession?: { userId?: string; sessionId?: string } | null;
+        debugSession?: { userId?: string; sessionId?: string; events?: unknown } | null;
         debugEvents?: unknown[] | null;
         runs?: Array<{ fileName: string; data: { userId?: string; sessionId?: string; [k: string]: unknown } }>;
         subagents?: Array<{ fileName: string; data: { parentSessionId?: string } }>;
@@ -3715,7 +3743,6 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
         success: true,
         data: {
           conversationId: req.params.convId,
-          debugDir: null,
           debugSession: null,
           debugEvents: [],
           runs: active.map((r) => ({
@@ -3753,6 +3780,7 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
       return;
     } else {
       body = (await upstream.json()) as typeof body;
+      if (body?.data) delete body.data.debugDir;
     }
 
     // Per-user ACL on debug content. Each run snapshot carries the userId whose
@@ -3769,7 +3797,8 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
       body.data = {
         ...d,
         debugSession: ownSession,
-        debugEvents: ownSession ? d.debugEvents ?? [] : [],
+        // The session's own events: `d.debugEvents` doesn't say whose run it is from.
+        debugEvents: Array.isArray(ownSession?.events) ? ownSession.events : [],
         runs: ownRuns,
         subagents: (d.subagents ?? []).filter((s) => ownSessionIds.has(s.data?.parentSessionId ?? "")),
         ...paginationAfterAcl((d.runs ?? []).length, ownRuns.length, d.totalRuns, d.truncated),
@@ -3813,6 +3842,7 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
 
       const d = body.data;
       const hideDebugSession = !!d.debugSession && hidden(d.debugSession.sessionId, d.debugSession.userId);
+      const sessionEvents: unknown[] = Array.isArray(d.debugSession?.events) ? d.debugSession.events : [];
       const debugSessionOwned = readable(d.debugSession?.sessionId, d.debugSession?.userId);
       const visibleRuns = (d.runs ?? [])
         .filter((r) => !hidden(r.data?.sessionId, r.data?.userId))
@@ -3830,9 +3860,9 @@ router.get("/:slug/chat/:convId/debug", guard(READ_CHAT), async (req: Request<{ 
             : (metadataOnlyDeep(d.debugSession) as typeof d.debugSession),
         debugEvents: hideDebugSession
           ? []
-          : !d.debugSession || debugSessionOwned
-            ? d.debugEvents ?? null
-            : (metadataOnlyDeep(d.debugEvents ?? []) as unknown[]),
+          : debugSessionOwned
+            ? sessionEvents
+            : (metadataOnlyDeep(sessionEvents) as unknown[]),
         runs: visibleRuns,
         subagents: (d.subagents ?? [])
           .filter((s) => !hidden(s.data?.parentSessionId))
@@ -3976,14 +4006,14 @@ router.delete("/:slug/chat/:convId", guard(READ_CHAT), async (req: Request<{ slu
     // it, so deleting it from any agent's list removes every agent's turns.
     // For a chat that never switched this deletes exactly the same rows.
     const allAgents = isDirectChatConversation(req.params.convId);
-    const agents = allAgents ? await conversationAgents(userAliases, req.params.convId) : [req.params.slug];
+    const answered = await conversationAgents(userAliases, req.params.convId);
+    const agents = allAgents ? answered : answered.filter((slug) => slug === req.params.slug);
+    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again: noted first, so none is forgotten.
+    const keys = await noteKeyDeletions(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
     const count = allAgents
       ? await chatMessageRepository.deleteConversationAllAgents(userAliases, req.params.convId)
       : await chatMessageRepository.deleteConversation(userAliases, req.params.slug, req.params.convId);
-    // Its keys go too (lib/vault-shred.ts), so the sealed history never opens again.
-    if (count > 0) {
-      void shredConversation(await resolveCanonicalUserIdOrSelf(userAliases[0]!), getOrgId(req), req.params.convId, agents);
-    }
+    void Promise.all(keys.map(deleteNotedKey));
     res.json({ success: true, data: { deleted: count } });
   } catch (err) {
     log.error("[agent-chat] delete conversation error:", err);
@@ -4421,8 +4451,9 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
 
     // A second click must not run it again: one approval at a time, and none once it ran.
     const redis = redisService.getConnection();
-    const claimKey = `agent-chat:approve:${callerUserId}:${approvedConversationId ?? ""}:${action.signature}`;
-    const claimed = (await redis.set(claimKey, "1", "EX", 24 * 60 * 60, "NX")) === "OK";
+    const writeId = writeActionTerms(action.signature)?.id;
+    const claimKey = writeId ? writeClaimKey(writeId) : `agent-chat:approve:${callerUserId}:${approvedConversationId ?? ""}:${action.signature}`;
+    const claimed = (await redis.set(claimKey, "1", "EX", writeId ? WRITE_ACTION_TTL_SEC : 24 * 60 * 60, "NX")) === "OK";
     // After it ran the claim stays: the stored answer may not have been saved.
     const release = () => redis.del(claimKey).catch((err: unknown) => log.warn(`[agent-chat] approval not released: ${errMsg(err)}`));
     const answered = claimed && approvedConversationId && conversationOwned

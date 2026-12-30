@@ -5,7 +5,13 @@ import { Button } from '../../components/ui/Button';
 import { Checkbox } from '../../components/ui/Checkbox/Checkbox';
 import { apiInstance } from '../../services/clients/apiClient';
 import { logger, Event } from '../../utils/logger';
-import { storePendingSdkSso } from '../../utils/pendingSdkSso';
+import {
+  storePendingClawKey,
+  storePendingSdkSso,
+  takePendingClawKey,
+} from '../../utils/pendingSdkSso';
+import { isClawDeviceKey } from '../../services/claw/clawDevice';
+import { SdkClawApproval } from './SdkClawApproval';
 
 interface AuthRequestInfo {
   status: string;
@@ -51,6 +57,12 @@ export default function SdkSsoAuthorizeScreen(): ReactElement {
   const [codeConfirmed, setCodeConfirmed] = useState(false);
 
   const userCode = searchParams.get('user_code');
+  // The client's Claw device key, when it asked for Claw: in the link's fragment, which reaches no
+  // server, or kept from before a login redirect. Read once.
+  const [linkClawKey] = useState(() =>
+    new URLSearchParams(window.location.hash.slice(1)).get('claw'),
+  );
+  const [clawKey, setClawKey] = useState<string | null>(null);
 
   // Handle authentication redirect
   useEffect(() => {
@@ -65,13 +77,17 @@ export default function SdkSsoAuthorizeScreen(): ReactElement {
     if (!isAuthenticated) {
       // Store user_code in localStorage before OAuth redirect (OAuth loses URL params)
       storePendingSdkSso(userCode);
+      if (linkClawKey) storePendingClawKey(userCode, linkClawKey);
       void navigate('/auth', { replace: true });
       return;
     }
 
+    const key = linkClawKey ?? takePendingClawKey(userCode);
+    setClawKey(key && isClawDeviceKey(key) ? key : null);
+
     // User is authenticated, fetch the auth request info
     void fetchAuthInfo(userCode);
-  }, [authLoading, isAuthenticated, userCode, navigate]);
+  }, [authLoading, isAuthenticated, userCode, navigate, linkClawKey]);
 
   const fetchAuthInfo = async (code: string): Promise<void> => {
     try {
@@ -262,8 +278,14 @@ export default function SdkSsoAuthorizeScreen(): ReactElement {
             </div>
             <h1 className='text-2xl font-semibold'>Authorization Successful</h1>
             <p className='text-muted-foreground'>
-              The SDK has been authorized. You can close this window and return to your terminal.
+              The SDK has been authorized.{' '}
+              {clawKey
+                ? 'Return to your terminal, or also allow Claw below.'
+                : 'You can close this window and return to your terminal.'}
             </p>
+            {clawKey && (
+              <SdkClawApproval deviceKey={clawKey} account={user?.email || user?.name || 'you'} />
+            )}
           </div>
         );
 

@@ -161,7 +161,7 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
         })}
       </div>
 
-      {mode === "whitelist" && (
+      {mode === "whitelist" && canEdit && (
         <div className="flex flex-col gap-3">
           {/* Selected members */}
           {whitelist.length === 0 ? (
@@ -182,16 +182,14 @@ export function PrivacyTab({ agent, userId, canEdit, onAgentUpdated }: Props) {
                     <span className="max-w-[160px] truncate text-xyne-fg-primary">
                       {u?.name ?? `User ${id.slice(0, 8)}…`}
                     </span>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => removeUser(id)}
-                        className="rounded-full p-0.5 text-xyne-fg-muted hover:bg-xyne-error-bg hover:text-xyne-error-fg"
-                        aria-label="Remove"
-                      >
-                        <XIcon size={11} />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeUser(id)}
+                      className="rounded-full p-0.5 text-xyne-fg-muted hover:bg-xyne-error-bg hover:text-xyne-error-fg"
+                      aria-label="Remove"
+                    >
+                      <XIcon size={11} />
+                    </button>
                   </span>
                 );
               })}

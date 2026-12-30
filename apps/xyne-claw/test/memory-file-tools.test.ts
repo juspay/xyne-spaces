@@ -52,6 +52,27 @@ describe("write-memory-file", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  const refusal = (code: string) => new Response(JSON.stringify({ success: false, error: "no", code }), { status: 403 });
+
+  it("leaves the file as it is where this run doesn't change files, and points to memory-write", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => refusal("memory-file-not-allowed")));
+    const said = (await run({ name: "people.md", content: REF })).content[0]!.text;
+    expect(said).toMatch(/^The file was not changed/);
+    expect(said).toContain("memory-write");
+    expect(m.writeMemoryText).not.toHaveBeenCalled();
+  });
+
+  it("says the same when claw-auth refuses to keep the written text", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => (JSON.parse(String(init.body)).prepare ? ok({ prepared: true }) : refusal("memory-file-not-allowed"))));
+    m.writeMemoryText.mockResolvedValue({ marker: TEXT, facts: { chars: 1 } });
+    expect((await run({ name: "people.md", content: REF })).content[0]!.text).toMatch(/^The file was not changed/);
+  });
+
+  it("knows that refusal by its code only", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => refusal("other")));
+    expect((await run({ name: "people.md", content: REF })).content[0]!.text).toBe("Could not save memory (403).");
+  });
+
   it("outside a data plane run nothing is written", async () => {
     m.run = undefined;
     const fetchMock = vi.fn();

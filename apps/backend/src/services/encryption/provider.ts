@@ -26,6 +26,7 @@ import type {
   ProvisionEntityInput,
   ProvisionEntityResult,
   LivekitAnswer,
+  AppSecretAnswer,
   SealEventInput,
   SealFileChunksInput,
   StorageObjectKey,
@@ -56,6 +57,19 @@ import type {
 
 function unsupported(operation: string): never {
   throw new Error(`Encryption provider does not support "${operation}"`);
+}
+
+/** A request to the encryption service that it answered with an error: the status and its JSON body. */
+export class ProviderRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    /** The encryption service's JSON error body, when it sent one. */
+    readonly body?: unknown,
+  ) {
+    super(message);
+    this.name = 'ProviderRequestError';
+  }
 }
 
 const provider: EncryptionProvider = {
@@ -151,6 +165,10 @@ const provider: EncryptionProvider = {
     return unsupported('splitWorkflowForm');
   },
 
+  async sealWorkflowCredential(_input: { entityId: string; hosts: readonly string[]; values?: readonly string[]; secrets?: readonly string[] }): Promise<{ hosts: string[]; values: string[]; secrets: string[] }> {
+    return unsupported('sealWorkflowCredential');
+  },
+
   async transformResponse<T>(body: T, _caller: TransitCaller, _workspaceId: string | undefined): Promise<TransitEncryptResult<T>> {
     if (!config.enc.enableDbEncryption) return { body };
     return unsupported('transformResponse');
@@ -210,6 +228,9 @@ const provider: EncryptionProvider = {
   async answerLivekit(_input: SealEventInput): Promise<LivekitAnswer> {
     return unsupported('answerLivekit');
   },
+  async answerAppSecret(_input: SealEventInput): Promise<AppSecretAnswer> {
+    return unsupported('answerAppSecret');
+  },
   async sealFileChunks(_input: SealFileChunksInput): Promise<FileChunksResult> {
     return unsupported('sealFileChunks');
   },
@@ -250,7 +271,7 @@ const provider: EncryptionProvider = {
 
   async getTransitClientManifest(
     _params: { tag: string } & TransitCaller,
-  ): Promise<{ clientManifest: string } | null> {
+  ): Promise<{ clientManifest: string; signature?: string } | null> {
     if (!config.enc.enableDbEncryption) return null;
     return unsupported('getTransitClientManifest');
   },

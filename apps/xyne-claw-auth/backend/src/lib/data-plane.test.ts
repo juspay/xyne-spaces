@@ -26,8 +26,8 @@ vi.mock("./session-tokens.js", async (orig) => ({
   ...(await orig<typeof import("./session-tokens.js")>()),
   mintSessionToken: (c: { sessionId: string; userId: string }) => `tok-${c.sessionId}-${c.userId}`,
 }));
-vi.mock("../config.js", () => ({
-  CONFIG: { clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key", webhookHistoryWordLimit: 1500 },
+vi.mock("../config.js", async () => ({
+  CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key", webhookHistoryWordLimit: 1500 },
 }));
 // The run's agent's bot in a workspace (lib/spaces-bot.ts), or null where it isn't added.
 const botAuth = vi.hoisted(() => vi.fn(async (agentId: string, ws?: string | null) =>
@@ -40,7 +40,10 @@ vi.mock("./encryption-scope-token.js", () => ({
   MAX_RUN_CREDENTIALS: 64,
   runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
   mintEncryptionScopeToken: mint,
+  signedRequestScopeToken: () => "scope-signed",
 }));
+
+const { readNote, signNote } = await import("./session-note.js");
 
 // A tiny in-memory claw-auth database for ensureText: equality wheres (and Json `equals`).
 const rows: Record<string, Array<Record<string, unknown>>> = {};
@@ -70,7 +73,7 @@ const fakeDb = new Proxy({} as Record<string, unknown>, { get: (_t, k: string) =
 vi.mock("../db.js", () => ({ prisma: fakeDb, asSealedImport: (fn: () => unknown) => fn() }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers } = await import("./data-plane.js");
+const { textTarget, putText, copyText, deleteTexts, isTextOf, ensureText, addRunCredentials, listRunCredential, prepareDataPlaneRun, sealedTaskRefusal, sealedTitleOf, claimTicketFor, cancelDataPlaneRun, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, spacesBotCall, runStartText, approvedRunIn, sealHeld, runInputMarkers, forgetConnectorAddress } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -126,7 +129,7 @@ function fakePlane(status = 200) {
         });
       }
       if (path === "/v1/runs/title") return json({ made: titleMade });
-      if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials") return json({ ok: true });
+      if (path === "/v1/runs/cancel" || path === "/v1/runs/credentials" || path === "/v1/connectors/forget-address") return json({ ok: true });
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
       if (path.startsWith("/v1/texts/")) return json(onTexts(path, body));
       if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
@@ -156,6 +159,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("prepareDataPlaneRun", () => {
+  it("starts a message's run with the command its signature names", async () => {
+    fakePlane();
+    const signature = (claims: object) => `dev.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+    const start = (claims: object, extra = {}) =>
+      prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", tokenScope: scope(), task: "Reply to message m", context: undefined, providerConfigs: undefined, approval: { deviceSignature: signature(claims), message: "m", ...extra } });
+    const run = await start({ command: "/design" });
+    expect(calls.at(-1)!.body).toMatchObject({ message: "m", command: "/design" });
+    expect(run.taskMeta.command).toBe("/design");
+    await start({});
+    expect(calls.at(-1)!.body).not.toHaveProperty("command");
+  });
+
   it("starts the run under the scope token, seals task and context, and hands out credential handles", async () => {
     fakePlane();
     const [claude, codex, copilot, unlisted] = [cred("creds/user/claude"), cred("creds/user/codex"), cred("creds/user/copilot"), cred("creds/user/openrouter")];
@@ -177,7 +192,7 @@ describe("prepareDataPlaneRun", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ path: "/v1/runs/start", headers: { "x-claw-scope-token": "scope-jwt" }, body: { task: "fix the login bug", context: "ticket text" } });
-    expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!)).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta, context: run.context?.marker });
+    expect(readNote<any>("sealed:claw:data-plane-run:sess-1", store.get("sealed:claw:data-plane-run:sess-1"))).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta, context: run.context?.marker });
     await expect(runInputMarkers("sess-1")).resolves.toEqual({ task: run.task.marker, context: run.context?.marker });
     await expect(runInputMarkers("none")).resolves.toBeUndefined();
     expect(run.taskMeta.command).toBeUndefined();
@@ -203,7 +218,7 @@ describe("prepareDataPlaneRun", () => {
     expect(run.context).toBeUndefined();
     expect(calls[0]!.body).not.toHaveProperty("context");
     expect(run.providerConfigs).toBeUndefined();
-    expect(JSON.parse(store.get("claw:data-plane-run:s")!).token.automation).toBe(true);
+    expect(readNote<any>("sealed:claw:data-plane-run:s", store.get("sealed:claw:data-plane-run:s")).token.automation).toBe(true);
   });
 
   it("refuses a run without a scope token, and surfaces data-plane failures", async () => {
@@ -257,6 +272,21 @@ describe("claimTicketFor", () => {
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
     expect(await claimTicketFor("sess-1")).toMatchObject({ runId: "run_1", claimTicket: "ticket-2", expiresAt: 2, platformCredentialRef: "platform", task: { facts: { chars: 1 } } });
     await expect(claimTicketFor("unknown")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("forgetConnectorAddress", () => {
+  it("names the org and the connector, as claw-auth alone", async () => {
+    calls = [];
+    fakePlane();
+    await forgetConnectorAddress("org-1", "acme-crm");
+    expect(calls).toEqual([{
+      path: "/v1/connectors/forget-address",
+      headers: { "content-type": "application/json", "x-service-assertion": "xyne-claw-data-plane POST /v1/connectors/forget-address" },
+      body: { org: "org-1", server: "acme-crm" },
+    }]);
+    fakePlane(503);
+    await expect(forgetConnectorAddress("org-1", "acme-crm")).rejects.toMatchObject({ status: 503 });
   });
 });
 
@@ -319,6 +349,7 @@ describe("a stopped reply's words", () => {
     await prepareDataPlaneRun({ sessionId: "sess-1", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
     await markReplyStreaming("run_1");
     await endReplyStream("run_1", [{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
+    expect(JSON.stringify([...store.values()])).not.toContain("Half of a sen");
     expect(await takeUnfinished("sess-1")).toEqual([{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
     expect(await takeUnfinished("sess-1")).toEqual([{ kind: "text", partId: "2:0", text: "Half of a sen" }]);
   });
@@ -341,6 +372,9 @@ describe("transit runs", () => {
     expect(calls.find((c) => c.path === "/v1/runs/start")!.body).toEqual({ task: "x", transitKeys: [key], deviceSignature: "dev_1.p.s" });
     expect(await streamKeysForRun("run_1", ["u1", "spaces-u1"])).toEqual([{ keyId: "laptop", epk: "e", box: "b" }]);
     expect(await streamKeysForRun("run_1", ["someone-else"])).toBeNull();
+    expect(JSON.stringify([...store.values()])).not.toContain("laptop");
+    // Said by the run's own record: it stays one when the browser's is gone.
+    store.delete("sealed:claw-dp:transit:run_1");
     expect(await isTransitRun("sess-t")).toBe(true);
   });
 
@@ -428,13 +462,13 @@ describe("run approvals", () => {
 
   it("a scheduled job's run takes the command from the task the data plane filled", async () => {
     fakePlane();
-    filledCommand = "/dashboard";
+    filledCommand = "/design";
     try {
       const run = await prepareDataPlaneRun({
         sessionId: "s8", scopeToken: "t", tokenScope: convScope(), task: "⟦text:t_000000000000000000000001⟧",
         context: undefined, providerConfigs: undefined, approval: { delegation: { job: "job-1" } },
       });
-      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/dashboard" });
+      expect(run.taskMeta).toEqual({ ref: run.task.ref, facts: { chars: expect.any(Number), tokens: 1, empty: false }, command: "/design" });
     } finally {
       filledCommand = undefined;
     }
@@ -474,7 +508,7 @@ describe("run approvals", () => {
 
   it("a /goal turn continues the approved run with no task, context or files, and is never itself the run to continue", async () => {
     fakePlane();
-    store.set("claw:approved-run:u1:chat-1", JSON.stringify({ runId: "run_origin" }));
+    store.set("sealed:claw:approved-run:u1:chat-1", signNote("sealed:claw:approved-run:u1:chat-1", { runId: "run_origin" }));
     const run = await prepareDataPlaneRun({
       sessionId: "s3", scopeToken: "t", tokenScope: convScope(), task: "/goal turn 2", context: "notes",
       files: [{ name: "a.txt", text: "attached" }],
@@ -591,7 +625,7 @@ describe("addRunCredentials", () => {
     expect(configs).toEqual({ codex: { apiKey: credentialHandle(calleeKey), model: "gpt" } });
     const swap = calls.filter((c) => c.path === "/v1/runs/credentials");
     expect(swap).toEqual([expect.objectContaining({ headers: expect.objectContaining({ "x-claw-scope-token": "token-with-2-creds" }), body: { runId: "run_1" } })]);
-    expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!).token.creds).toEqual([own, calleeKey]);
+    expect(readNote<any>("sealed:claw:data-plane-run:sess-1", store.get("sealed:claw:data-plane-run:sess-1")).token.creds).toEqual([own, calleeKey]);
 
     await addRunCredentials("sess-1", { codex: { apiKey: "codex-bearer", model: "gpt", credential: calleeKey } });
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(1);
@@ -607,12 +641,32 @@ describe("listRunCredential", () => {
     const github = { org: "org-a", user: "user-1", path: "creds/mcp/user/srv-github" };
     const grafana = { org: "org-a", user: "user-1", path: "creds/mcp/user/srv-grafana" };
     await Promise.all([listRunCredential("sess-2", github), listRunCredential("sess-2", grafana)]);
-    expect(JSON.parse(store.get("claw:data-plane-run:sess-2")!).token.creds).toEqual(expect.arrayContaining([own, github, grafana]));
+    expect(readNote<any>("sealed:claw:data-plane-run:sess-2", store.get("sealed:claw:data-plane-run:sess-2")).token.creds).toEqual(expect.arrayContaining([own, github, grafana]));
     const swaps = calls.filter((c) => c.path === "/v1/runs/credentials").length;
     await listRunCredential("sess-2", github);
     expect(calls.filter((c) => c.path === "/v1/runs/credentials")).toHaveLength(swaps);
     expect(store.has("claw:data-plane-run-lock:sess-2")).toBe(false);
     await expect(listRunCredential("no-run", github)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("runTools", () => {
+  it("says which server was busy, and only when the data plane does", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({ sessionId: "sess-3", scopeToken: "t", tokenScope: scope([cred("creds/user/claude")]), task: "x", context: undefined, providerConfigs: undefined });
+    const lists = [{ key: "github", error: "later", busy: true }, { key: "jenkins", error: "refused" }];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, lists }), { status: 200 })));
+    const { runTools } = await import("./data-plane.js");
+    const entries = lists.map(({ key }) => ({
+      key,
+      credential: { org: "org-a", user: "user-1", path: `creds/mcp/user/srv-${key}` },
+      connector: { serverType: key },
+      session: { key: `u1:${key}`, serverType: key, fingerprint: "" },
+    }));
+    expect(Object.fromEntries(await runTools("sess-3", entries as never))).toEqual({
+      github: { error: "later", busy: true },
+      jenkins: { error: "refused" },
+    });
   });
 });
 
@@ -636,9 +690,10 @@ describe("connectors through the data plane", () => {
     const actor = { orgId: "org-a", userId: "u1" };
     const credential = { org: "org-a", user: "u1", path: "creds/mcp/user/srv" };
     const claim = { org: "org-a", sub: "u1", path: "creds/mcp/user/srv" };
+    const box = { keyId: "k", epk: "e", sealed: "s", deviceSignature: "sig" };
 
-    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box: undefined, required: [], check: undefined })).toBe("ct");
-    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s" })).toEqual({ flow: "f", url: "https://provider.test" });
+    expect(await plane.obtainConnectorCredential(actor, credential, { serverType: "asana", httpTemplate: undefined, box, required: [], check: undefined })).toBe("ct");
+    expect(await plane.startConnectorGrant(actor, credential, { serverType: "google", redirectUri: "https://claw/cb", state: "s", deviceSignature: "proof" })).toEqual({ flow: "f", url: "https://provider.test" });
     expect(await plane.finishConnectorGrant(actor, credential, { serverType: "google", flow: "f", code: "c" })).toBe("ct");
     expect(await plane.closeMcpSessions({ scopedKeys: ["u1:slack"] })).toBe(2);
     // An agent's own run has no user row: its agent's org stands in.
@@ -647,8 +702,8 @@ describe("connectors through the data plane", () => {
     await expect(mcpExecutor().listTools("agent", dispatch, "org-a")).rejects.toThrow(/bad \/v1\/mcp\/issued reply/);
 
     expect(sent).toEqual([
-      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", required: [] } },
-      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s" } },
+      { path: "/v1/mcp/credentials/obtain", token: "scope-u1-1-creds", body: { credential: claim, serverType: "asana", box, required: [] } },
+      { path: "/v1/mcp/grant/start", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", redirectUri: "https://claw/cb", state: "s", deviceSignature: "proof" } },
       { path: "/v1/mcp/grant/finish", token: "scope-u1-1-creds", body: { credential: claim, serverType: "google", flow: "f", code: "c" } },
       { path: "/v1/mcp/sessions/close", token: undefined, body: { scopedKeys: ["u1:slack"] } },
       { path: "/v1/mcp/issued", token: "scope-agent-0-creds", body: { dispatch: { tool: "send", action: "list" } } },

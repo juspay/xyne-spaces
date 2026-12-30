@@ -40,14 +40,16 @@ describe('chat v3 parity with mobile-dev since 2026-09-17', (): void => {
     assert.match(card, /useRecyclingState/);
   });
 
-  it('connects MCP suggestions instead of rendering a static card', (): void => {
+  it('opens the connector in Xyne Spaces from an MCP suggestion', (): void => {
     const card = read('../rows/parts/FlowMcpSuggestCard.tsx');
     const rows = read('../rows/parts/FlowMcpSuggestRows.tsx');
-    assert.match(card, /openLibraryUrl\(`\/ai\/library\/mcp/);
-    assert.match(card, /startMcpOAuth/);
-    assert.match(card, /createMcpConnection/);
+    const v2Card = read('../../v2/components/conversation-composer/flow-mcp-suggest-message.tsx');
+    for (const source of [card, v2Card]) {
+      assert.match(source, /openLibraryUrl\(`\/ai\/library\/mcp/);
+      assert.match(source, /workspaceDashboardPath\(path, '\/claw\/v3\/mcp'\)/);
+    }
     assert.match(rows, /Connect \$\{connector\.name\}/);
-    assert.equal(/useMcpSuggestConnect|features\/chat\/v2/.test(card + rows), false);
+    assert.equal(/features\/chat\/v2/.test(card + rows), false);
   });
 
   it('remounts date pills by label and records separator layout', (): void => {

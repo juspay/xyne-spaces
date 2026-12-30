@@ -24,7 +24,9 @@ import { RotateLeft } from '@xyne/icons';
 import { AppIcon } from '../../AppIcon/AppIcon';
 import { IconPicker } from '../../AppIcon/IconPicker';
 import { ArtifactAppSettings } from './ArtifactAppSettings';
-import { ReactArtifactView } from './ReactArtifactView';
+// Disabled (Artifact apps)
+// import { ReactArtifactView } from './ReactArtifactView';
+import { ReactArtifactView } from './ReactArtifactDisabled';
 import type { ReactArtifactRef } from './ReactArtifact.types';
 import type { AppCreationMode } from './useAppCreationMode';
 import {

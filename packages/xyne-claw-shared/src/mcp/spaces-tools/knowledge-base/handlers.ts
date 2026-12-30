@@ -22,10 +22,13 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Citation } from "../../../types/citation.js";
 import { createLogger } from "../../../logger.js";
 import { callEnv } from "../../call-env.js";
+import { quotedLine, withoutCitationMarks } from "../../quoted-text.js";
 import { spacesFetch, spacesFetchBuffer } from "../../xyne-spaces-client.js";
 import { fetchAgentKbTree, indexKbTree, type KbCollectionNode } from "./tree.js";
 import { KB_TOOL_NAMES, type KbScope, type KbToolName } from "./tools.js";
-import { extractXlsxText, isXlsxFile } from "./xlsx.js";
+import { isXlsxAttachment } from "../../../attachment-types.js";
+import { readFile } from "../../../reader/index.js";
+import { MAX_DOWNLOAD_BYTES, withinDownloadLimit } from "../../../tools/file-limits.js";
 
 const log = createLogger("kb-handlers");
 
@@ -954,8 +957,8 @@ export async function handleKbReadFile(args: {
 
 
   try {
-    const { buffer, contentType } = await spacesFetchBuffer(
-      `/api/collections/claw/items/${encodeURIComponent(args.fileId)}/download`,
+    const { buffer, contentType } = await withinDownloadLimit(
+      spacesFetchBuffer(`/api/collections/claw/items/${encodeURIComponent(args.fileId)}/download`, undefined, MAX_DOWNLOAD_BYTES),
     );
 
     // Best-effort text extraction: if the response is plain text / markdown /
@@ -973,25 +976,25 @@ export async function handleKbReadFile(args: {
     // chunkIndex on the citation.
     const citation = fileCitation(ctx, args.fileId, fileMeta.name, fileMeta.collectionId, 0);
     const citeToken = `[clf-__TOOL_CALL_ID__#0]`;
+    const name = quotedLine(fileMeta.name);
+    const header = `## ${name} ${citeToken}\n\n_collection: ${quotedLine(fileMeta.collectionName)}_\n\n---\n\n`;
 
     if (isLikelyBinary) {
-      if (isXlsxFile(contentType, fileMeta.name)) {
-        const body = await extractXlsxText(buffer, fileMeta.name);
-        const header = `## ${fileMeta.name} ${citeToken}\n\n_collection: ${fileMeta.collectionName}_\n\n---\n\n`;
-        return { content: header + body, citations: [citation] };
+      if (isXlsxAttachment(fileMeta.name, contentType.split(";")[0]?.trim())) {
+        const body = await readFile("kb-xlsx", fileMeta.name, buffer);
+        return { content: header + withoutCitationMarks(body), citations: [citation] };
       }
 
       return {
         content:
-          `File \`${fileMeta.name}\` ${citeToken} is a binary type (PDF / image / office doc). ` +
+          `File \`${name}\` ${citeToken} is a binary type (PDF / image / office doc). ` +
           `Plain text extraction isn't available in v1 — open the file in spaces for a preview.`,
         citations: [citation],
       };
     }
 
-    const header = `## ${fileMeta.name} ${citeToken}\n\n_collection: ${fileMeta.collectionName}_\n\n---\n\n`;
     const body = text.length > 100_000 ? text.slice(0, 100_000) + "\n\n…(truncated to 100k characters)" : text;
-    return { content: header + body, citations: [citation] };
+    return { content: header + withoutCitationMarks(body), citations: [citation] };
   } catch (err) {
     log.warn("[kb-read-file] download failed");
     return { content: `Failed to read file \`${args.fileId}\`: ${err instanceof Error ? err.message : "unknown error"}`, isError: true };
@@ -1021,8 +1024,9 @@ function formatPages(pageNumbers: number[] | undefined): string {
   return sorted.join(",");
 }
 
+/** Values and text of a result's elements: only our `cite` attributes hold a citation token. */
 function escapeXmlAttr(s: string): string {
-  return s
+  return withoutCitationMarks(s)
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
@@ -1030,7 +1034,7 @@ function escapeXmlAttr(s: string): string {
 }
 
 function escapeXmlText(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return withoutCitationMarks(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 export async function handleKbGetChunks(args: {

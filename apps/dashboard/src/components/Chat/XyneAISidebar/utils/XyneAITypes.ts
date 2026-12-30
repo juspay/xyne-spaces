@@ -65,7 +65,6 @@ export interface LastInputContext {
   canvasId?: string;
   selectionContexts?: SelectionContextInput[];
   webSearchEnabled: boolean;
-  deepResearchEnabled: boolean;
   createCanvasEnabled: boolean;
   researchContext?: ResearchContext | null;
 }
@@ -258,7 +257,6 @@ export interface DebugEventRecord {
 
 export interface DebugArtifactBundle {
   conversationId: string;
-  debugDir?: string;
   debugSession: Record<string, unknown> | null;
   debugEvents: Record<string, unknown>[] | null;
   runs: Array<{ fileName: string; data: Record<string, unknown> }>;

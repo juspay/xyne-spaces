@@ -19,7 +19,7 @@ import { asPerson } from "../lib/act-as.js";
 import { heldOwnerOfRun, sealHeld } from "../lib/data-plane.js";
 import { currentPrincipal, isPersonInOrg } from "../acl/principal.js";
 import type { TwinResponseFeedback } from "@prisma/client";
-import { twinDeliveryParts, type UserMemoryRecord, type TwinDelivery } from "xyne-claw-shared";
+import { twinDeliveryParts, userMemoryText, type UserMemoryRecord, type UserMemoryTextPart, type TwinDelivery } from "xyne-claw-shared";
 
 const log = createLogger("twin-response-feedback");
 
@@ -155,7 +155,8 @@ export async function recordTwinApprovalOutcome(
 
 /** Render one feedback row into a curator record. The text spells out the
  *  outcome so the curator can distil "what got accepted vs edited vs declined vs
- *  ignored" without any prompt change. Exported for unit tests. */
+ *  ignored" without any prompt change. Only the text the user posted counts as
+ *  their own line. Exported for unit tests. */
 export function renderTwinFeedbackRecord(
   row: Pick<
     TwinResponseFeedback,
@@ -168,13 +169,24 @@ export function renderTwinFeedbackRecord(
   const reactNote = reacted && row.deliveryEmoji ? ` (with a ${row.deliveryEmoji} reaction)` : "";
 
   const head = `Someone messaged the user${where}: "${incoming}"`;
-  let body: string;
+  const posted = final || draft;
+  let body: UserMemoryTextPart[];
   switch (row.status) {
     case "accepted":
-      body = `The Digital Twin proposed a reply${reactNote}, and the user APPROVED it and posted it AS-IS:\n"${final || draft}"\nThe twin's draft matched how this user actually responds — reinforce this style and judgment.`;
+      body = [
+        { text: `The Digital Twin proposed a reply${reactNote}, and the user APPROVED it and posted it AS-IS:` },
+        { text: `"${posted}"`, own: !!posted },
+        { text: "The twin's draft matched how this user actually responds — reinforce this style and judgment." },
+      ];
       break;
     case "accepted_edited":
-      body = `The Digital Twin proposed${reactNote}:\n"${draft}"\nThe user EDITED it before posting, to:\n"${final}"\nLearn from what the user changed — that delta is how their real voice differs from the draft.`;
+      body = [
+        { text: `The Digital Twin proposed${reactNote}:\n"${draft}"\nThe user EDITED it before posting` },
+        // Spaces no longer sends the edited text: only that the draft was changed.
+        ...(final
+          ? [{ text: ", to:" }, { text: `"${final}"`, own: true }, { text: "Learn from what the user changed — that delta is how their real voice differs from the draft." }]
+          : [{ text: ". What they changed it to is not recorded: the draft was close, but not how this user would say it." }]),
+      ];
       break;
     case "declined":
       // Phrased hard against a TRIAGE reading. The earlier wording ("avoid this
@@ -183,7 +195,7 @@ export function renderTwinFeedbackRecord(
       // decline taught the twin to stop drafting for that sender — and a run of
       // declines silently trained it into permanent silence. A decline is
       // feedback on the WORDS, not on whether the message deserved a reply.
-      body = `The Digital Twin drafted this reply${reactNote} on the user's behalf:\n"${draft}"\nThe user DECLINED the draft — the wording did not sound like them. This is feedback about the twin's VOICE, not about whether this message deserved a reply: the user was asked to approve a draft, and rejected THE DRAFT. Infer what about the phrasing, tone, length or register was wrong, so the next draft for a message like this sounds more like the user. Do NOT conclude that the user avoids this sender, channel, or topic, and do NOT emit a respond-vs-ignore (triage) pattern from this record — a rejected draft is not evidence of silence.`;
+      body = [{ text: `The Digital Twin drafted this reply${reactNote} on the user's behalf:\n"${draft}"\nThe user DECLINED the draft — the wording did not sound like them. This is feedback about the twin's VOICE, not about whether this message deserved a reply: the user was asked to approve a draft, and rejected THE DRAFT. Infer what about the phrasing, tone, length or register was wrong, so the next draft for a message like this sounds more like the user. Do NOT conclude that the user avoids this sender, channel, or topic, and do NOT emit a respond-vs-ignore (triage) pattern from this record — a rejected draft is not evidence of silence.` }];
       break;
     case "ignored":
     default:
@@ -192,7 +204,7 @@ export function renderTwinFeedbackRecord(
       // that: it is auto-assigned after a 12h grace, so it mostly means the user
       // did not open the draft in time. It is the highest-volume outcome,
       // which made it the biggest single source of trigger suppression.
-      body = `The Digital Twin drafted this reply${reactNote} on the user's behalf:\n"${draft}"\nThe user did not act on the approval prompt within the grace window, so it expired undecided. This is a WEAK signal about the draft and NOT a decision by the user: an unopened approval says nothing about whether they wanted to reply. Prefer emitting nothing from this record. Never read it as the user staying silent on this sender, channel or topic, and never emit a respond-vs-ignore (triage) pattern from it.`;
+      body = [{ text: `The Digital Twin drafted this reply${reactNote} on the user's behalf:\n"${draft}"\nThe user did not act on the approval prompt within the grace window, so it expired undecided. This is a WEAK signal about the draft and NOT a decision by the user: an unopened approval says nothing about whether they wanted to reply. Prefer emitting nothing from this record. Never read it as the user staying silent on this sender, channel or topic, and never emit a respond-vs-ignore (triage) pattern from it.` }];
       break;
   }
   return {
@@ -201,7 +213,7 @@ export function renderTwinFeedbackRecord(
     ts: (row.decidedAt ?? new Date()).toISOString(),
     ...(row.channelId ? { channelId: row.channelId } : {}),
     ...(row.channelName ? { channelName: row.channelName } : {}),
-    text: `${head}\n\n${body}`,
+    ...userMemoryText([{ text: `${head}\n` }, ...body]),
   };
 }
 

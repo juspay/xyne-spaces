@@ -228,13 +228,8 @@ class WorkerService {
       // const { recordingCleanupQueue } = await import('@/queues/recordingCleanupQueue');
       // await recordingCleanupQueue.initialize();
 
-      // Opted-in people's Google Meet transcripts (every minute): from Xyne Automatic, the
-      // Meet bot, when it is configured (MEET_BOT_URL); else from Meet's own transcripts.
-      if (appConfig.meetBot.enabled) {
-        logger.info('Initializing Meet bot queue...');
-        const { meetBotQueue } = await import('@/queues/meetBotQueue');
-        await meetBotQueue.initialize();
-      } else if (appConfig.meetTranscripts.enabled) {
+      // Opted-in people's Google Meet transcripts (every minute), from Meet's own transcripts.
+      if (appConfig.meetTranscripts.enabled) {
         logger.info('Initializing Meet transcript queue...');
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
         await meetTranscriptQueue.initialize();
@@ -569,10 +564,7 @@ class WorkerService {
         await xStreamSupervisor.stop();
       }
 
-      if (appConfig.meetBot.enabled) {
-        const { meetBotQueue } = await import('@/queues/meetBotQueue');
-        await meetBotQueue.close();
-      } else if (appConfig.meetTranscripts.enabled) {
+      if (appConfig.meetTranscripts.enabled) {
         const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
         await meetTranscriptQueue.close();
       }

@@ -1,6 +1,6 @@
 import { detectStall, firstTokenLimitMs } from "./stall-check.js";
 import { hasMarker } from "./markers.js";
-import { checkReplyFormatAnywhere, currentDataPlaneRun, extractToolCall, learnRefFacts, matchCounts, PROGRESS_HEADER, REPLY_STEP_HEADER, putTexts, requireRun, sealCardlessEnd, sealToolResults, takeToolCard, watchModelProgress } from "./data-plane.js";
+import { currentDataPlaneRun, extractToolCall, learnRefFacts, matchCounts, PROGRESS_HEADER, REPLY_STEP_HEADER, putTexts, requireRun, sealCardlessEnd, sealToolResults, takeToolCard, watchModelProgress } from "./data-plane.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -12,13 +12,14 @@ import {
   type SessionEntry,
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { createLogger } from "./logger.js";
 import { buildTwinSystemPrompt, TWIN_DELIVER_NUDGE } from "./twin-prompts.js";
 import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_EXTRACT_FIELDS, TWIN_DELIVER_TOOL_NAME, twinDeliveryFromArgs, type TwinDeliverRef } from "./twin-deliver.js";
 import { checkTwinDelivery } from "./twin-delivery-check.js";
 import { installMidTurnCompaction, forceCompaction } from "./mid-turn-compaction.js";
 import { promoteIfOversized } from "./tool-output.js";
+import { OUTSIDE_TEXT_RULE } from "./outside-text.js";
 import { openSealedSession, type SealedTranscript } from "./sealed-session.js";
 import { begunBefore, lastLlmCall, markRunBegun, resumeNote, stopChildTasks, type RunMark } from "./handover.js";
 import { createReadSkillTool, READ_SKILL } from "./read-skill-tool.js";
@@ -28,7 +29,7 @@ import { isFencedSession } from "./run-ownership.js";
 import { compactionExtension, fitTask, setCompactionSubmitTool } from "./compaction-extension.js";
 import { takeCitations, takeDebug } from "./citations.js";
 import { applyAutoCitations } from "./auto-citations.js";
-import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits } from "xyne-claw-shared";
+import { extractSessionClfTokens } from "xyne-claw-shared";
 import type {
   ClawAttachmentPayload,
   ClawStreamMeta,
@@ -47,6 +48,7 @@ import {
   flushSessionNow,
   markSessionActive,
   markSessionIdle,
+  lastClearOf,
 } from "./session-store.js";
 import { acquireSessionLock, refreshSessionLock, releaseSessionLock, startSessionLockHeartbeat, SessionLockedError } from "./session-lock.js";
 import { judgeRunSummary, recordJudgeOutcome, setJudgeDebugSink } from "./judge-trace.js";
@@ -86,8 +88,7 @@ import {
   type StreamRateSample,
 } from "./debug/index.js";
 import { isSafeId } from "./safe-id.js";
-import { createCommandGuard } from "./command-guard.js";
-import { writeSessionSkills, deleteSessionSkills } from "./session-skills.js";
+import { writeSessionSkills, deleteSessionSkills, sessionSkillsDir } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
 import { LlmTurnRecorder, type LlmCallStat } from "./llm-turn-stats.js";
@@ -1411,34 +1412,6 @@ export function pushInvocation(progressUrl: ProgressDest, sessionId: string, inv
   });
 }
 
-const INTERIM_MESSAGE_MAX_CHARS = 1_500;
-
-/**
- * Whether an assistant turn ended by calling tools — i.e. the run continues.
- * pi reports this as "toolUse" (pi-ai StopReason); "tool_use" is the Anthropic
- * wire spelling this code was written against, which pi never emits, so a
- * check for that alone is silently never true. The interim-message check was
- * exactly that: no interim line ever left a run until this.
- */
-export function endedInToolCalls(stopReason: string | undefined): boolean {
-  return stopReason === "toolUse" || stopReason === "tool_use";
-}
-
-export function pushInterimMessage(progressUrl: ProgressDest, sessionId: string, text: string): void {
-  if (!progressUrl || typeof progressUrl !== "string") return;
-  callbackFetch(progressUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...clawAuthHeaders("POST", progressUrl),
-    },
-    body: JSON.stringify({ sessionId, kind: "interim", text: text.slice(0, INTERIM_MESSAGE_MAX_CHARS) }),
-    signal: AbortSignal.timeout(5_000),
-  }).catch((err) => {
-    log.warn(`[agent] Interim message push failed session=${sessionId} err=${err instanceof Error ? err.message : String(err)}`);
-  });
-}
-
 // Stream a single attachment (e.g. a PPTX produced by create-ppt) to the progress endpoint
 // the moment it's captured — so the UI can render it mid-session instead of waiting for finalize.
 export function pushAttachment(
@@ -1712,7 +1685,6 @@ export interface RunTaskOptions {
    *  yet the final prose cites none, runTask nudges the model once to rewrite
    *  the answer with inline citations. See the post-loop block. */
   citationReflection?: boolean | undefined;
-  replyFormat?: ResultSectionLimits | undefined;
   /** Opt-in generic auto-citations (agentConfig.autoToolCitations). When true,
    *  EVERY tool result that doesn't already self-cite is chunked and prefixed
    *  with inline [clf-<toolCallId>#n] tokens (plus one generic citation per
@@ -1897,7 +1869,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     planContinuation,
     agentHandoff,
     citationReflection,
-    replyFormat,
     autoToolCitations,
     isRegenerate,
     backgroundRegistry,
@@ -1973,7 +1944,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   let sessionManager: SessionManager;
   if (conversationId) {
     try {
-      const sealed = await openSealedSession(workingDir, await ensureSessionDir(conversationId), isResume === true, sessionId);
+      const sealed = await openSealedSession(workingDir, await ensureSessionDir(conversationId), isResume === true, sessionId, lastClearOf(conversationId));
       sessionManager = sealed.sessionManager;
       sealedTranscript = sealed.transcript;
       log.info(
@@ -1993,7 +1964,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   }
 
   // NOTE: regenerate is now handled entirely by claw-auth's /clone-session
-  // call with mode="beforeLastUser" BEFORE this run dispatches. The cloned
+  // call BEFORE this run dispatches. The cloned
   // JSONL ends just before the user message being replayed, so PI's normal
   // appendUserMessage(task) on the next turn lands the replayed user entry
   // in the right place — no second append, no re-anchoring needed.
@@ -2105,6 +2076,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     extensionFactories: extensions,
     ...(additionalSkillPaths.length > 0 ? { additionalSkillPaths } : {}),
     ...(personaSystemPrompt ? { systemPrompt: personaSystemPrompt } : {}),
+    appendSystemPrompt: [OUTSIDE_TEXT_RULE],
   });
   await resourceLoader.reload();
 
@@ -2152,7 +2124,8 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // pi's skill block (file paths); read_skill lists the skills instead.
   // Skills only from where claw put them: the bundled and caller-given dirs, and this
   // session's materialized skills (a resumed turn doesn't re-send them).
-  const skillRoots = [...additionalSkillPaths, ...(sessionId ? [join(PATHS.dataDir, "session-skills", sessionId)] : [])];
+  const ownSkillsDir = sessionId ? sessionSkillsDir(sessionId) : null;
+  const skillRoots = [...additionalSkillPaths, ...(ownSkillsDir ? [ownSkillsDir] : [])];
   const scopedFileTools = [await createReadSkillTool(resourceLoader.getSkills().skills, skillRoots), ...createSavedResultTools()];
   //
   // "bash" is EXCLUDED from the allowlist (and we never register a scoped bash)
@@ -2346,10 +2319,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   if (twinDeliverRef || questionPosted) {
     installStopAfterDelivery(session.agent, () => twinDeliverRef?.value !== undefined || questionPosted?.() === true);
   }
-  // Pi v0.75 dropped the `setBeforeToolCall(fn)` method in favour of a
-  // directly-assignable property of the same name on the Agent. Semantics
-  // unchanged — the hook still runs before each tool call.
-  session.agent.beforeToolCall = createCommandGuard();
   const toolBudget = installToolBudget(session.agent, {
     sessionId: sessionId ?? conversationId ?? "unknown",
   });
@@ -3171,10 +3140,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         if (stopReason !== "tool_use" && stopReason !== "aborted" && stopReason !== "error") {
           recordHandoffBoundary(latency.llmTurns);
         }
-        if (endedInToolCalls(stopReason) && optEnabled("interim_messages")) {
-          const interim = piAssistantText(msg as PiMsg);
-          if (interim && sessionId) pushInterimMessage(progressUrl, sessionId, interim);
-        }
         // Emit the turn's thinking as its OWN timeline event, before
         // assistant_turn_end, so the debugger shows the reasoning block exactly
         // where it happened — before this turn's tool calls, and between LLM
@@ -3709,23 +3674,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       if (nq._agentEventQueue) {
         await withAbort(nq._agentEventQueue);
       }
-    }
-  }
-
-  if (replyFormat && !structuredOutputRef && !verifyResponsesRef && !abortSignal?.aborted) {
-    const before = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
-    if (!before.ok) {
-      log.info(`[agent] replyFormat: answer does not fit (${before.problems.join("; ")}) — nudging rewrite`);
-      pushDebugEvent("reply_format", { phase: "nudge", problems: before.problems });
-      turnParts.supersedeTrailingText();
-      await promptWithAbort(() => session.prompt(`<system>${replyFormatNudge(before.problems, replyFormat)}</system>`));
-      const nq = session as unknown as { _agentEventQueue?: Promise<void> };
-      if (nq._agentEventQueue) {
-        await withAbort(nq._agentEventQueue);
-      }
-      const after = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
-      log.info(`[agent] replyFormat: rewrite ${after.ok ? "fits" : `still over (${after.problems.join("; ")}) — delivery will split it`}`);
-      pushDebugEvent("reply_format", { phase: "result", ok: after.ok, problems: after.problems });
     }
   }
 

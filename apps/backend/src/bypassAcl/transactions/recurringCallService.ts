@@ -193,16 +193,12 @@ export async function createInstancesForDateRange(self: RecurringCallService, se
       // Only notify for the first upcoming instance (starts after now)
       const isFirstUpcoming = startsAt > now && (i === 0 || occurrences[i - 1]! <= now);
 
-      try {
-        // Only schedule Bull jobs for the FIRST instance (i === 0)
-        // Subsequent instances will have their jobs created when the previous instance ends
-        const scheduleJobs = i === 0;
-        const callId = await self.createInstance(series, startsAt, endsAt, isFirstUpcoming, tx, scheduleJobs, callUpdatesChannel);
-        callIds.push(callId);
-      } catch (err) {
-        logger.error(`Failed to create instance for ${startsAt.toISOString()} in series ${series.id}:`, err);
-        // Continue creating other instances
-      }
+      // Only schedule Bull jobs for the FIRST instance (i === 0)
+      // Subsequent instances will have their jobs created when the previous instance ends
+      const scheduleJobs = i === 0;
+      // An error ends the loop: the transaction is already aborted, so every later insert would fail too.
+      const callId = await self.createInstance(series, startsAt, endsAt, isFirstUpcoming, tx, scheduleJobs, callUpdatesChannel);
+      callIds.push(callId);
     }
 
     logger.info(`Created ${callIds.length} instances for series ${series.id} between ${fromDate.toISOString()} and ${toDate.toISOString()} (Bull jobs scheduled for first instance only)`);

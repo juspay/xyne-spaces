@@ -60,10 +60,27 @@ export function sandboxed(
   };
 }
 
+/**
+ * The same for a reader process (xyne-claw-shared reader/), without the network or any environment.
+ * bwrap writes the reader's pid to fd 3, so its memory can be watched.
+ */
+export function sandboxedReader(command: string, args: string[]): { command: string; args: string[] } {
+  const run = sandboxed(command, args, { env: {} });
+  return { command: run.command, args: ["--unshare-net", "--clearenv", "--as-pid-1", "--info-fd", "3", ...run.args] };
+}
+
 /** A per-user writable place (a HOME or a cache), never the image's own paths (/app, /opt/mcp …). */
 function isOwnDir(d: string | undefined): d is string {
   return !!d && /^\/(home|root|tmp|var\/tmp|var\/cache)(\/|$)/.test(d) && !d.split("/").includes("..");
 }
+
+/** Runs a sandboxed `node -e 0`: undefined when it ends well, else bwrap's own error. */
+function failureOf(run: { command: string; args: string[] }, env: Record<string, string>): string | undefined {
+  const out = spawnSync(run.command, run.args, { env, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "ignore", "pipe", "pipe"] });
+  return out.status === 0 ? undefined : (out.error?.message ?? (out.stderr.trim() || `exit ${String(out.status)}`));
+}
+
+const NOTHING = ["-e", "0"];
 
 /**
  * Start one sandboxed `node -e 0` as a server would start; throws with bwrap's own error when it
@@ -71,10 +88,14 @@ function isOwnDir(d: string | undefined): d is string {
  * instead of failing every session.
  */
 export function checkChildSandbox(env: Record<string, string>): void {
-  const run = sandboxed(process.execPath, ["-e", "0"], { env });
-  const out = spawnSync(run.command, run.args, { env, encoding: "utf8", timeout: 10_000 });
-  if (out.status !== 0) {
-    const why = out.error?.message ?? (out.stderr.trim() || `exit ${String(out.status)}`);
-    throw new Error(`MCP servers need a sandbox and none can start: ${why}`);
-  }
+  const why = failureOf(sandboxed(process.execPath, NOTHING, { env }), env);
+  if (why) throw new Error(`MCP servers need a sandbox and none can start: ${why}`);
+}
+
+/**
+ * The same for a reader, which has no network: why none can start, if so. The connectors don't
+ * need it, so the service goes on without reading files and pages.
+ */
+export function readerSandboxFailure(): string | undefined {
+  return failureOf(sandboxedReader(process.execPath, NOTHING), {});
 }

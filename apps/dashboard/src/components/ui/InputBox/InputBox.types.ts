@@ -42,6 +42,7 @@ export interface InputBoxProps {
   onCommandSelect?: (
     command: import('../Selectors/Selectors.types').CommandItem,
     text?: string,
+    draftFileIds?: string[],
   ) => void | Promise<void>;
   isLoadingCommands?: boolean;
   onTyping?: () => void;

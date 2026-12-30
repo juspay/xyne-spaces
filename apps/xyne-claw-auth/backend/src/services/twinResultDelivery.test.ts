@@ -380,6 +380,13 @@ describe("handleTwinApprovalResult", () => {
   });
 
   describe("in-thread reply draft", () => {
+    it("names no sender when the context came from the run's row, which doesn't know who asked", async () => {
+      fetchMock.mockResolvedValue(okResponse());
+      await handleTwinApprovalResult(makeCtx({ fromRow: true, senderId: "owner-1" }), { twinDelivery: { action: "reply", message: "on it" } }, "sess-1");
+      const [, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+      expect(JSON.parse(init.body)).not.toHaveProperty("senderId");
+    });
+
     it("posts the draft to Spaces S2S, records the pending row and deletes the session", async () => {
       fetchMock.mockResolvedValue(okResponse());
 

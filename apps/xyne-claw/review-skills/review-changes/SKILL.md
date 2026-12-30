@@ -112,7 +112,7 @@ The page must hold, in this order:
 
 Build it as a real page, not a wall of text: dark background, readable measure, severity colour only on the severity chip, a sticky table of contents when there are more than five findings. No frameworks.
 
-Diagrams go in `<pre class="mermaid">` blocks with mermaid loaded from a CDN and initialised with a dark theme. Escape `<`, `>` and `&` inside every code block and hunk, or the page breaks.
+Diagrams go in `<pre class="mermaid">` blocks with mermaid loaded from `https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js` (a preview loads it from nowhere else) and initialised with a dark theme. Escape `<`, `>` and `&` inside every code block and hunk, or the page breaks.
 
 Every diagram must be openable at full size, because a sequence diagram inside a side panel is unreadable. After mermaid renders, make each diagram clickable: clicking opens it in a fixed overlay covering the whole viewport, with the SVG scaled to fit and the page behind it dimmed. Escape, a close button, or a click on the backdrop closes it. Inside the overlay, the scroll wheel zooms and dragging pans. Show a small expand affordance on the diagram so it is discoverable.
 

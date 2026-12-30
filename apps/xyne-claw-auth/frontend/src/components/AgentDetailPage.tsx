@@ -4,7 +4,6 @@ import { ArrowLeft, Trash2, ChevronDown, ChevronRight, Link2, Save, X, Plus, Set
 import { listAgents, getAgentDetail, updateAgent, listScheduledJobs, deleteScheduledJob, updateScheduledJob, listScheduledJobRuns, getUserChainConfig, setUserChainConfig, listAgentShares, addAgentShare, removeAgentShare, listSandboxRepos, type SandboxRepoOption } from "../lib/api";
 import { isCurrentUser } from "../lib/identity";
 import { PromptVersionHistory } from "./PromptVersionHistory";
-import { ChainWorkflowEditor } from "./ChainWorkflowEditor";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { MemoryTab } from "../v2/components/MemoryTab";
 import { AgentMcpTabV3 } from "../v3/components/agent-detail/tabs/AgentMcpTabV3";
@@ -358,14 +357,8 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
       {/* Chain Configuration tab */}
       {activeTab === "chain" && agent && (
         <div className="space-y-8">
-          <ChainWorkflowEditor
-            agent={agent}
-            allAgents={allAgents.filter((a) => a.slug !== agent.slug)}
-          />
-
           <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">
-            <h3 className="mb-2 text-sm font-semibold text-zinc-300">Legacy per-user chain config</h3>
-            <p className="mb-4 text-xs text-zinc-500">Kept temporarily for compatibility; channel-level workflow above is the new path.</p>
+            <h3 className="mb-2 text-sm font-semibold text-zinc-300">Per-user chain config</h3>
             <ChainEditor
               agent={agent}
               userId={userId}
@@ -400,7 +393,7 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
           V3 tab's xyne-* tokens to dark regardless of the global theme. */}
       {activeTab === "mcp" && canEdit && agent && (
         <div className="dark">
-          <AgentMcpTabV3 agentSlug={agent.slug} userId={userId} canEdit={canEdit} />
+          <AgentMcpTabV3 agent={agent} userId={userId} canEdit={canEdit} />
         </div>
       )}
 
@@ -572,7 +565,7 @@ function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
     setBusy(true);
     try {
       const { setAgentProviderCredential } = await import("../lib/api");
-      await setAgentProviderCredential(agent.slug, {
+      await setAgentProviderCredential(agent, {
         provider: form.provider,
         ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
         ...(form.model.trim() ? { model: form.model.trim() } : {}),
@@ -781,7 +774,7 @@ function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
                         setCodexErr(null);
                         try {
                           const { startAgentCodexOauth } = await import("../lib/api");
-                          const flow = await startAgentCodexOauth(agent.slug);
+                          const flow = await startAgentCodexOauth(agent);
                           setCodexFlow({ url: flow.url, state: flow.state });
                           window.open(flow.url, "_blank", "noopener,noreferrer");
                         } catch (e) {

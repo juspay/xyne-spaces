@@ -8,6 +8,7 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { grepFiles, readFileLines, requireRun } from "./data-plane.js";
+import { SAVED_RESULT_SOURCE } from "./outside-text.js";
 
 export const SAVED_RESULT_READ = "saved_result_read";
 export const SAVED_RESULT_GREP = "saved_result_grep";
@@ -19,6 +20,7 @@ const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], de
 
 const readTool: ToolDefinition = {
   name: SAVED_RESULT_READ,
+  source: SAVED_RESULT_SOURCE,
   label: "Read saved result",
   description:
     "Read lines of a saved tool result by its name (from a 'full result saved as …' notice). " +
@@ -42,6 +44,7 @@ const readTool: ToolDefinition = {
 
 const grepTool: ToolDefinition = {
   name: SAVED_RESULT_GREP,
+  source: SAVED_RESULT_SOURCE,
   label: "Search saved results",
   description:
     "Search saved tool results for a pattern (a regular expression unless literal). " +

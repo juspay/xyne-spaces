@@ -1,7 +1,5 @@
 import { Worker } from "node:worker_threads";
-import path from "node:path";
 import { createRequire } from "node:module";
-import { PATHS } from "./config.js";
 import { metric } from "./metrics.js";
 import { createLogger } from "./logger.js";
 import { redisConnectionOptions } from "./redis.js";
@@ -24,44 +22,10 @@ export interface WatchdogConfig {
   enabled: boolean;
   stallMs: number;
   profileMs: number;
-  dir: string;
 }
 
 const DEFAULT_STALL_MS = 10_000;
 const DEFAULT_PROFILE_MS = 8_000;
-
-export const MAX_CAPTURES = 10;
-
-export function captureBaseName(at: Date): string {
-  return `${at.toISOString().replace(/[:.]/g, "-")}-stall`;
-}
-
-const CAPTURE_FILE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-stall\.(cpuprofile|report\.json|meta\.json)$/;
-
-export function isCaptureFileName(name: string): boolean {
-  return CAPTURE_FILE_RE.test(name);
-}
-
-export function captureEpisodeOf(name: string): string | null {
-  if (!isCaptureFileName(name)) return null;
-  const cut = name.indexOf("-stall.");
-  return name.slice(0, cut + "-stall".length);
-}
-
-export function pruneCaptureFiles(names: string[], max = MAX_CAPTURES): string[] {
-  const byEpisode = new Map<string, string[]>();
-  for (const name of names) {
-    const episode = captureEpisodeOf(name);
-    if (!episode) continue;
-    const bucket = byEpisode.get(episode);
-    if (bucket) bucket.push(name);
-    else byEpisode.set(episode, [name]);
-  }
-  const episodes = [...byEpisode.keys()].sort().reverse();
-  const doomed: string[] = [];
-  for (const episode of episodes.slice(max)) doomed.push(...(byEpisode.get(episode) ?? []));
-  return doomed.sort();
-}
 
 export type WatchdogPhase = "armed" | "capturing" | "cooldown";
 
@@ -109,22 +73,14 @@ export function readWatchdogConfig(env: NodeJS.ProcessEnv = process.env): Watchd
     enabled: env["LOOP_WATCHDOG_ENABLED"] !== "0",
     stallMs: num(env["LOOP_WATCHDOG_STALL_MS"], DEFAULT_STALL_MS),
     profileMs: num(env["LOOP_WATCHDOG_PROFILE_MS"], DEFAULT_PROFILE_MS),
-    dir: env["LOOP_WATCHDOG_DIR"] || path.join(PATHS.dataDir, "sessions", "loop-watchdog"),
   };
-}
-
-export function watchdogDir(): string {
-  return readWatchdogConfig().dir;
 }
 
 const WORKER_SOURCE = String.raw`
 const { workerData, parentPort } = require("node:worker_threads");
 const inspector = require("node:inspector");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
 
-const { sab, stallMs, profileMs, dir, rearmAgeMs, maxCaptures, idleRatio, redis } = workerData;
+const { sab, stallMs, profileMs, rearmAgeMs, idleRatio, redis } = workerData;
 const clock = new BigInt64Array(sab);
 setInterval(() => {}, 1000);
 
@@ -208,120 +164,46 @@ startRedisDuties();
 let phase = "armed";
 let stallStartedAt = 0;
 
-function baseName(at) {
-  return at.toISOString().replace(/[:.]/g, "-") + "-stall";
-}
-
-function prune() {
-  try {
-    const names = fs.readdirSync(dir);
-    const byEpisode = new Map();
-    for (const name of names) {
-      const cut = name.indexOf("-stall.");
-      if (cut < 0) continue;
-      const episode = name.slice(0, cut + 6);
-      if (!byEpisode.has(episode)) byEpisode.set(episode, []);
-      byEpisode.get(episode).push(name);
-    }
-    const episodes = [...byEpisode.keys()].sort().reverse();
-    for (const episode of episodes.slice(maxCaptures)) {
-      for (const name of byEpisode.get(episode)) {
-        try { fs.unlinkSync(path.join(dir, name)); } catch {}
-      }
-    }
-  } catch {}
-}
-
-function writeMeta(base, detectedAt, ageMs, extra) {
-  try {
-    const mem = process.memoryUsage();
-    fs.writeFileSync(
-      path.join(dir, base + ".meta.json"),
-      JSON.stringify(
-        Object.assign(
-          {
-            detectedAt: detectedAt.toISOString(),
-            stallMs: stallMs,
-            heartbeatAgeMs: ageMs,
-            pid: process.pid,
-            rss: mem.rss,
-            heapUsed: mem.heapUsed,
-            hostname: os.hostname(),
-            podId: process.env.POD_ID || null,
-          },
-          extra || {},
-        ),
-        null,
-        2,
-      ),
-    );
-  } catch {}
-}
-
+// Where the main thread was, by the profile's samples: function, file and line only.
 function summarize(profile) {
-  const byId = new Map();
-  for (const n of profile.nodes) byId.set(n.id, n);
   let total = 0;
   let idle = 0;
-  const hot = [];
+  const hits = new Map();
   for (const n of profile.nodes) {
-    const hits = n.hitCount || 0;
-    if (!hits) continue;
-    total += hits;
+    if (!n.hitCount) continue;
+    total += n.hitCount;
     const fn = n.callFrame.functionName || "(anonymous)";
-    if (fn === "(idle)" || fn === "(program)") idle += hits;
-    hot.push({ fn: fn, url: n.callFrame.url, line: n.callFrame.lineNumber, hits: hits });
+    if (fn === "(idle)" || fn === "(program)") idle += n.hitCount;
+    const url = n.callFrame.url;
+    // Where the function starts. The column too: tsx puts a module's code on one line.
+    const at = ":" + (n.callFrame.lineNumber + 1) + ":" + (n.callFrame.columnNumber + 1);
+    const file = /^(?:file:|node:|\/)/.test(url) ? url.split("/").slice(-2).join("/") + at : url ? "eval" : "";
+    const frame = (fn + (file ? " " + file : "")).replace(/\s+/g, " ").slice(0, 160);
+    hits.set(frame, (hits.get(frame) || 0) + n.hitCount);
   }
-  hot.sort((a, b) => b.hits - a.hits);
-  return {
-    totalSamples: total,
-    idleSamples: idle,
-    blockedIn: total === 0 ? "unknown" : idle / total >= idleRatio ? "native-or-syscall" : "javascript",
-    topFrames: hot.slice(0, 10),
-  };
+  const top = [...hits].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const blockedIn = total === 0 ? "unknown" : idle / total >= idleRatio ? "native-or-syscall" : "javascript";
+  return "blockedIn=" + blockedIn + " top=[" + top.map(([frame, n]) => frame + " " + Math.round((100 * n) / total) + "%").join("; ") + "]";
 }
 
-function writeReport(base) {
-  try {
-    process.report.writeReport(path.join(dir, base + ".report.json"));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function finish(base, detectedAt, ageMs, extra) {
-  writeMeta(base, detectedAt, ageMs, extra);
-  prune();
+function finish(ageMs, summary) {
   phase = "cooldown";
   try {
-    console.error("[loop-watchdog] stall detected ageMs=" + ageMs + " captured=" + path.join(dir, base));
+    console.error("[loop-watchdog] stall detected ageMs=" + ageMs + " " + summary);
   } catch {}
 }
 
+// A short CPU profile of the main thread, kept in memory: only its summary is logged.
 function capture(ageMs) {
   phase = "capturing";
-  const detectedAt = new Date();
-  const base = baseName(detectedAt);
-  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-
-  const reportOk = writeReport(base);
-
   let session;
+  const bail = (stage, err) => {
+    try { session.disconnect(); } catch {}
+    finish(ageMs, "blockedIn=unknown profile failed at " + stage + ": " + String(err && err.message));
+  };
   try {
     session = new inspector.Session();
     session.connectToMainThread();
-  } catch (err) {
-    finish(base, detectedAt, ageMs, { profile: "unavailable", profileError: String(err && err.message), reportOk: reportOk, reportThread: "worker" });
-    return;
-  }
-
-  const bail = (stage, err) => {
-    try { session.disconnect(); } catch {}
-    finish(base, detectedAt, ageMs, { profile: "failed", profileStage: stage, profileError: String(err && err.message), reportOk: reportOk });
-  };
-
-  try {
     session.post("Profiler.enable", (e1) => {
       if (e1) return bail("enable", e1);
       session.post("Profiler.start", (e2) => {
@@ -329,21 +211,14 @@ function capture(ageMs) {
         setTimeout(() => {
           session.post("Profiler.stop", (e3, res) => {
             if (e3 || !res || !res.profile) return bail("stop", e3 || new Error("empty profile"));
-            let wrote = false;
-            try {
-              fs.writeFileSync(path.join(dir, base + ".cpuprofile"), JSON.stringify(res.profile));
-              wrote = true;
-            } catch {}
-            let summary = null;
-            try { summary = summarize(res.profile); } catch {}
             try { session.disconnect(); } catch {}
-            finish(base, detectedAt, ageMs, Object.assign({ profile: wrote ? "ok" : "write-failed", profileMs: profileMs, reportOk: reportOk, reportThread: "worker" }, summary || {}));
+            finish(ageMs, summarize(res.profile));
           });
         }, profileMs);
       });
     });
   } catch (err) {
-    bail("post", err);
+    bail("connect", err);
   }
 }
 
@@ -459,9 +334,7 @@ export function startLoopWatchdog(): void {
         sab,
         stallMs: cfg.stallMs,
         profileMs: cfg.profileMs,
-        dir: cfg.dir,
         rearmAgeMs: REARM_AGE_MS,
-        maxCaptures: MAX_CAPTURES,
         idleRatio: NATIVE_BLOCK_IDLE_RATIO,
         redis: redisWorkerConfig(),
       },
@@ -489,7 +362,7 @@ export function startLoopWatchdog(): void {
     spawned.unref();
 
     log.info(
-      `[loop-watchdog] armed stallMs=${cfg.stallMs} profileMs=${cfg.profileMs} dir=${cfg.dir}`,
+      `[loop-watchdog] armed stallMs=${cfg.stallMs} profileMs=${cfg.profileMs}`,
     );
   } catch (err) {
     log.warn("[loop-watchdog] failed to start:", err);

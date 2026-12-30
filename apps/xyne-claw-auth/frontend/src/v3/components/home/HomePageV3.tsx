@@ -109,13 +109,6 @@ export function HomePageV3({ userId }: HomePageV3Props) {
                   {windowLabel}
                   <span className="mx-[6px] text-xyne-fg-tertiary">·</span>
                   {data.uniqueSessionsToday} session{data.uniqueSessionsToday !== 1 ? "s" : ""}
-                  {data.activeWorkflows > 0 && (
-                    <>
-                      <span className="mx-[6px] text-xyne-fg-tertiary">·</span>
-                      {data.activeWorkflows} workflow
-                      {data.activeWorkflows !== 1 ? "s" : ""} active
-                    </>
-                  )}
                 </p>
               )}
             </div>

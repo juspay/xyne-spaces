@@ -1,7 +1,7 @@
 /**
  * Service-to-service authentication without a shared key.
  *
- * Each service (Spaces, claw-auth, the xyne-claw runtime, y-sweet) holds only its own
+ * Each service (Spaces, claw-auth, the xyne-claw runtime, y-sweet, mTLS) holds only its own
  * ES256 private key and signs a short assertion per request; receivers hold the
  * senders' public keys, one set per sender, so one service's key can never
  * sign as another. Each assertion:
@@ -30,7 +30,9 @@ import {
   clawRuntimePublicKey,
   clawServicePublicKey,
   encryptionServicePublicKey,
+  mtlsServicePublicKey,
   signEncryptionJwt,
+  signMtlsJwt,
   signSpacesJwt,
   signYSweetJwt,
   spacesPublicKey,
@@ -39,7 +41,7 @@ import {
   ysweetPublicKey,
 } from './jwt';
 
-export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw' | 'xyne-ysweet' | 'xyne-encryption';
+export type ServiceName = 'xyne-spaces' | 'xyne-claw-auth' | 'xyne-claw' | 'xyne-ysweet' | 'xyne-encryption' | 'xyne-mtls-auth';
 export const SERVICE_ASSERTION_HEADER = 'x-service-assertion';
 export const SERVICE_ASSERTION_TYP = 'xyne-service+jwt';
 const SELF: ServiceName = SPACES_ISSUER as ServiceName;
@@ -55,6 +57,7 @@ const ISSUER_KEYS: Partial<Record<ServiceName, (kid: string) => KeyObject | unde
   'xyne-spaces': spacesPublicKey,
   'xyne-ysweet': ysweetPublicKey,
   'xyne-encryption': encryptionServicePublicKey,
+  'xyne-mtls-auth': mtlsServicePublicKey,
 };
 
 declare global {
@@ -71,6 +74,8 @@ function requestPath(req: Request): string {
   return (req.originalUrl || req.url || '').split('?')[0] ?? '';
 }
 
+const queryHash = (query: string): string => createHash('sha256').update(query).digest('hex');
+
 function unverifiedIssuer(raw: string): string | undefined {
   try {
     const payload = JSON.parse(Buffer.from(raw.split('.')[1] ?? '', 'base64url').toString('utf8')) as { iss?: unknown };
@@ -85,14 +90,15 @@ type AssertionResult = { ok: true; iss: ServiceName; kid: string; jti: string } 
 /**
  * Checks a request's service assertion: one of `allow` signed it, for this method and path, once.
  * `singleUse: false` makes no Redis claim, for a read-only route that is called often. `body`: the
- * request body's exact bytes, which the assertion's `bh` must then name.
+ * request body's exact bytes, which the assertion's `bh` must then name. `query`: the request's raw query
+ * string, which the assertion's `qh` must name when the caller signed one (not every caller does).
  */
 export async function verifyServiceAssertion(
   header: string | string[] | undefined,
   method: string,
   path: string,
   allow: ServiceName[],
-  { singleUse = true, body }: { singleUse?: boolean; body?: Uint8Array } = {}
+  { singleUse = true, body, query }: { singleUse?: boolean; body?: Uint8Array; query?: string } = {}
 ): Promise<AssertionResult> {
   const raw = (Array.isArray(header) ? header[0] : header) ?? '';
   // The issuer picks which key set to verify with; it is then checked as a signed claim.
@@ -114,7 +120,8 @@ export async function verifyServiceAssertion(
   }
   const { header: h, payload } = result;
   const jti = typeof payload.jti === 'string' ? payload.jti : '';
-  if (!jti || payload.htm !== method || payload.htu !== path || (body !== undefined && payload.bh !== bodyHash(body))) {
+  const otherQuery = query !== undefined && payload.qh !== undefined && payload.qh !== queryHash(query);
+  if (!jti || payload.htm !== method || payload.htu !== path || otherQuery || (body !== undefined && payload.bh !== bodyHash(body))) {
     logger.warn('[ServiceAuth] assertion not bound to this request', { iss, method, path });
     return { ok: false, status: 401 };
   }
@@ -138,7 +145,9 @@ export async function verifyServiceAssertion(
 /** Only the listed services may call this route. Sets req.clawService. */
 export function authenticateService(...allow: ServiceName[]) {
   return async function authenticateServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const result = await verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], req.method, requestPath(req), allow);
+    const result = await verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], req.method, requestPath(req), allow, {
+      query: (req.originalUrl || req.url || '').split('?').slice(1).join('?'),
+    });
     if (!result.ok) {
       res.status(result.status).json({ error: result.status === 503 ? 'Service unavailable' : 'Unauthorized' });
       return;
@@ -151,14 +160,16 @@ export function authenticateService(...allow: ServiceName[]) {
 /** claw-auth only (agent app tokens, registration, directory). */
 export const authenticateClawService = authenticateService('xyne-claw-auth');
 
-/** The key Spaces signs with for `aud`: y-sweet and the encryption service each have their own. */
+/** The key Spaces signs with for `aud`: y-sweet, the encryption service and the mTLS service each have their own. */
 const SIGNER_FOR: Partial<Record<ServiceName, (payload: JwtPayload, typ: string) => string | undefined>> = {
   'xyne-ysweet': signYSweetJwt,
   'xyne-encryption': signEncryptionJwt,
+  'xyne-mtls-auth': signMtlsJwt,
 };
 const SIGNING_KEY_NAME: Partial<Record<ServiceName, string>> = {
   'xyne-ysweet': 'Y_SWEET_BACKEND_PRIVATE_KEY',
   'xyne-encryption': 'ENCRYPTION_SIGNING_PRIVATE_KEY / ENCRYPTION_SIGNING_KEY_ID',
+  'xyne-mtls-auth': 'MTLS_SPACES_PRIVATE_KEY',
 };
 
 /**
@@ -181,7 +192,7 @@ export function signServiceAssertion(aud: ServiceName, method: string, path: str
       jti: randomUUID(),
       htm: method.toUpperCase(),
       htu: at === -1 ? path : path.slice(0, at),
-      ...(query ? { qh: createHash('sha256').update(query).digest('hex') } : {}),
+      ...(query ? { qh: queryHash(query) } : {}),
       ...(body !== undefined ? { bh: bodyHash(body) } : {}),
     },
     SERVICE_ASSERTION_TYP

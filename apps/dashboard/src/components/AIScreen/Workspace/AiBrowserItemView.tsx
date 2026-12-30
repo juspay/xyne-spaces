@@ -13,7 +13,6 @@ import {
 } from '../../workspaceItems';
 import { artifactKindIcon, linkHost, providerLabel } from './artifactKinds';
 import { safeHttpUrl } from './safeHttpUrl';
-import { registerWorkspacePage, showWorkspaceTab } from './workspaceBrowserTools';
 import { SignInImportBar, looksLikeSignIn } from './SignInImportBar';
 import { UnmountWhenCovered } from '../../../hooks/usePageCoverage';
 
@@ -66,14 +65,6 @@ function AiBrowserItem({ item, shown = true }: AiBrowserItemViewProps): ReactEle
   const [openThread, setOpenThread] = useState<InlineCommentTarget | null>(null);
 
   const onView = useCallback((next: ElectronWebviewElement | null) => setView(next), []);
-
-  // Every open tab's page is within the agent's reach, kept alive out of sight; the
-  // one shown is where a page tool without a tab acts.
-  useEffect(() => {
-    if (!view) return undefined;
-    return registerWorkspacePage(item.id, { view, url: item.url ?? '' });
-  }, [view, item.id, item.url]);
-  useEffect(() => (shown ? showWorkspaceTab(item.id) : undefined), [shown, item.id]);
 
   const onPlaying = useCallback(
     (playing: boolean) => {

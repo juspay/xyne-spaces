@@ -9,6 +9,9 @@ const state = vi.hoisted(() => ({
   created: [] as Array<Record<string, unknown>>,
   updates: [] as Array<{ id: string; data: Record<string, unknown> }>,
   tracked: [] as Array<Record<string, unknown>>,
+  closed: [] as string[],
+  dispatched: 0,
+  rowFails: false,
   lockHeld: 0,
   foreignConversations: [] as string[],
 }));
@@ -18,8 +21,15 @@ vi.mock("../config.js", () => ({
 }));
 
 vi.mock("./run-control.js", () => ({
-  runFor: vi.fn(async (body: Record<string, unknown>) => {
+  runFor: vi.fn(async (body: Record<string, unknown>, who: { onTask: (marker: string) => Promise<void> }) => {
     state.fetchBodies.push(body);
+    // As start-run: the caller's row is written once there is a marker, or the run isn't dispatched.
+    try {
+      await who.onTask("⟦ref:r_000000000000000000000000⟧");
+    } catch {
+      return { ok: false, status: 500, error: "Could not start the run" };
+    }
+    state.dispatched += 1;
     const res = state.runResponse;
     return res.ok && res.body.success && res.body.sessionId
       ? { ok: true, sessionId: res.body.sessionId, task: "⟦ref:r_000000000000000000000000⟧" }
@@ -48,8 +58,10 @@ vi.mock("../repositories/index.js", () => ({
   },
   agentRunRepository: {
     start: vi.fn(async (data: Record<string, unknown>) => {
+      if (state.rowFails) throw new Error("db down");
       state.tracked.push(data);
     }),
+    failIfRunning: vi.fn(async (sessionId: string) => state.closed.push(sessionId)),
   },
 }));
 
@@ -88,6 +100,9 @@ beforeEach(() => {
   state.created = [];
   state.updates = [];
   state.tracked = [];
+  state.closed = [];
+  state.dispatched = 0;
+  state.rowFails = false;
   state.lockHeld = 0;
   state.foreignConversations = [];
   state.runResponse = { ok: true, body: { success: true, sessionId: "sess-1" } };
@@ -182,7 +197,7 @@ describe("dispatchXyneAiContinuationRun", () => {
       status: "running",
       parentId: "card-row-1",
     });
-    expect(state.tracked[0]).toMatchObject({ sessionId: "sess-1", conversationId: "chat-1", task: "⟦ref:r_000000000000000000000000⟧" });
+    expect(state.tracked[0]).toMatchObject({ sessionId: state.fetchBodies[0]!["sessionId"], triggerSource: "chat", conversationId: "chat-1", task: "⟦ref:r_000000000000000000000000⟧" });
   });
 
   it("binds the stream to the run, with its placeholder, before dispatching it", async () => {
@@ -211,6 +226,13 @@ describe("dispatchXyneAiContinuationRun", () => {
         data: { status: "failed", content: "This run failed. Please try again." },
       },
     ]);
-    expect(state.tracked).toHaveLength(0);
+    expect(state.closed).toEqual([state.fetchBodies[0]!["sessionId"]]);
+  });
+
+  it("doesn't dispatch a run whose row can't be written, and marks the turn failed", async () => {
+    state.rowFails = true;
+    expect(await dispatch({ ...BASE, prompt: "continue", idempotencyKey: "k" })).toEqual({ started: false, error: "The agent could not be started again." });
+    expect(state.dispatched).toBe(0);
+    expect(state.updates).toMatchObject([{ id: "assistant-row-1", data: { status: "failed" } }]);
   });
 });

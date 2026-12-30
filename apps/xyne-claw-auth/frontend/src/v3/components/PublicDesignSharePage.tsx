@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowClockwiseIcon, DownloadSimpleIcon, LockKeyIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import {
   ApiError,
-  getLoginUrl,
   getPublicDesignArtifact,
   getPublicDesignArtifactHtml,
   type PublicDesignArtifact,
 } from "../../lib/api";
+import { useAuth } from "../../hooks/useAuth";
+import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 
 function tokenFromFragment(): string {
   try {
@@ -17,15 +18,19 @@ function tokenFromFragment(): string {
 }
 
 export function PublicDesignSharePage() {
+  // Settled once a login that comes back here is finished; until then the share would ask for one again.
+  const auth = useAuth();
   const token = useMemo(tokenFromFragment, []);
   const [metadata, setMetadata] = useState<PublicDesignArtifact | null>(null);
-  const [htmlBlob, setHtmlBlob] = useState<Blob | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [html, setHtml] = useState<string | null>(null);
+  // Counts the loads: the preview frame takes one file, so each load gets a new frame.
+  const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
+    if (auth.status === "loading") return;
     let cancelled = false;
     setError(null);
     setAuthRequired(false);
@@ -34,11 +39,12 @@ export function PublicDesignSharePage() {
       return;
     }
     getPublicDesignArtifact(token)
-      .then(async (nextMetadata) => [nextMetadata, await getPublicDesignArtifactHtml(token)] as const)
-      .then(([nextMetadata, blob]) => {
+      .then(async (nextMetadata) => [nextMetadata, await (await getPublicDesignArtifactHtml(token)).text()] as const)
+      .then(([nextMetadata, nextHtml]) => {
         if (cancelled) return;
         setMetadata(nextMetadata);
-        setHtmlBlob(blob);
+        setHtml(nextHtml);
+        setVersion((value) => value + 1);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -49,27 +55,11 @@ export function PublicDesignSharePage() {
         setError(err instanceof Error ? err.message : "This shared design is unavailable.");
       });
     return () => { cancelled = true; };
-  }, [token, reload]);
-
-  useEffect(() => {
-    if (!htmlBlob) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(htmlBlob);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [htmlBlob]);
-
-  const signIn = () => {
-    const loginUrl = getLoginUrl();
-    const separator = loginUrl.includes("?") ? "&" : "?";
-    window.location.href = `${loginUrl}${separator}redirect_to=${encodeURIComponent(window.location.href)}`;
-  };
+  }, [token, reload, auth.status]);
 
   const download = () => {
-    if (!htmlBlob) return;
-    const url = URL.createObjectURL(htmlBlob);
+    if (html === null) return;
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = `${(metadata?.title ?? "xyne-design").replace(/[^a-zA-Z0-9._-]+/g, "-")}.html`;
@@ -101,7 +91,7 @@ export function PublicDesignSharePage() {
           </button>
           <button
             type="button"
-            disabled={!htmlBlob}
+            disabled={!html}
             onClick={download}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-xyne-fg-primary px-3 text-[11px] font-medium text-xyne-fg-inverse disabled:opacity-40"
           >
@@ -111,14 +101,11 @@ export function PublicDesignSharePage() {
       </header>
 
       <section className="relative min-h-0 flex-1 p-3 sm:p-5">
-        {previewUrl ? (
-          <iframe
-            src={previewUrl}
+        {html !== null ? (
+          <HtmlPreviewFrame
+            key={version}
+            html={html}
             title={metadata?.title ?? "Shared Xyne design"}
-            // The blob inherits this viewer's origin, so the iframe sandbox is
-            // the load-bearing isolation boundary. Never add allow-same-origin.
-            sandbox="allow-scripts allow-forms allow-modals"
-            referrerPolicy="no-referrer"
             className="h-full w-full rounded-xl border border-black/10 bg-white shadow-[0_18px_60px_rgba(0,0,0,.16)]"
           />
         ) : authRequired ? (
@@ -127,16 +114,17 @@ export function PublicDesignSharePage() {
               <LockKeyIcon size={30} className="mx-auto text-xyne-fg-secondary" />
               <h1 className="mt-3 text-[16px] font-semibold">Sign in to open this design</h1>
               <p className="mt-1 text-[13px] leading-relaxed text-xyne-fg-muted">
-                Shared designs open only for signed-in Xyne users. Sign in and you&apos;ll be brought straight
-                back to this link.
+                Shared designs open only for members of the organization they were shared in. Sign in and
+                you&apos;ll be brought straight back to this link.
               </p>
               <button
                 type="button"
-                onClick={signIn}
+                onClick={auth.login}
                 className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-xyne-fg-primary px-4 text-[12px] font-medium text-xyne-fg-inverse"
               >
                 Sign in and continue
               </button>
+              {auth.loginError && <p role="alert" className="mt-3 text-[13px] text-xyne-error">{auth.loginError}</p>}
             </div>
           </div>
         ) : error ? (
@@ -145,6 +133,9 @@ export function PublicDesignSharePage() {
               <WarningCircleIcon size={30} className="mx-auto text-xyne-error" />
               <h1 className="mt-3 text-[16px] font-semibold">Design unavailable</h1>
               <p className="mt-1 text-[13px] leading-relaxed text-xyne-fg-muted">{error}</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-xyne-fg-muted">
+                Links open only in a workspace of the organization they were shared in.
+              </p>
             </div>
           </div>
         ) : (
