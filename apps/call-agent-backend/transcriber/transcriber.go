@@ -4,15 +4,21 @@
 // transcript, and all that passes through here is encrypted.
 package transcriber
 
-import "cloud.google.com/go/storage"
+import (
+	"context"
+
+	"cloud.google.com/go/storage"
+)
 
 // Config is where a Transcriber finds the services it asks, and its bucket.
 type Config struct {
-	BackendURL, BackendKey string
-	MediaURL, MediaToken   string
-	GatewayURL             string
-	EncryptionURL          string
-	Bucket                 *storage.BucketHandle
+	BackendURL           string
+	MediaURL, MediaToken string
+	GatewayURL           string
+	EncryptionURL        string
+	// SigningKey (PKCS#8 PEM, P-256) signs every request to the backend.
+	SigningKey string
+	Bucket     *storage.BucketHandle
 	// STTStreaming transcribes speech as it goes (the gateway's /stt/stream); off, each speech
 	// goes whole once it ends (/deliver).
 	STTStreaming bool
@@ -24,11 +30,20 @@ type Transcriber struct {
 	streaming bool
 }
 
-func New(c Config) *Transcriber {
+func New(c Config) (*Transcriber, error) {
+	sign, err := newSigner(c.SigningKey)
+	if err != nil {
+		return nil, err
+	}
 	return &Transcriber{bucket: c.Bucket, streaming: c.STTStreaming, services: newServices(
-		service{url: c.BackendURL + "/internal/transcription-agent", header: "x-api-key", secret: c.BackendKey},
+		service{url: c.BackendURL + "/internal/transcription-agent", signer: sign},
 		service{url: c.MediaURL, header: "Authorization", secret: "Bearer " + c.MediaToken},
 		service{url: c.GatewayURL},
 		service{url: c.EncryptionURL + "/internal/encryption/transcription"},
-	)}
+	)}, nil
+}
+
+// WorkerToken is a fresh LiveKit token to register as a worker with.
+func (t *Transcriber) WorkerToken(ctx context.Context) (string, error) {
+	return t.services.workerToken(ctx)
 }

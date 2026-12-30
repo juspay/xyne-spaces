@@ -41,9 +41,8 @@ import { rateLimitStep, type RateLimitName } from '@/middleware/rateLimiters';
 import { authenticateSdk } from '@/middleware/sdkAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
-import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
-import { authenticateClawService, authenticateService } from '@/claw/serviceAuth';
+import { authenticateClawService, authenticateService, authenticateServiceBody } from '@/claw/serviceAuth';
 import { typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
@@ -183,8 +182,8 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   `{ ok: false, error }`), as Slack SDKs expect.
  * - `s2s`: another Xyne service, `x-s2s-key` against INTERNAL_S2S_KEY (validateS2SKey: the
  *   key the Claw callbacks use). Sets no user; a route that acts as one resolves it itself.
- * - `transcription-agent`: the Python transcription agent, `x-api-key` against
- *   TRANSCRIPTION_AGENT_API_KEY (verifyTranscriptionAgent).
+ * - `transcription-agent`: the call agent, its signed one-shot service assertion, as
+ *   `claw-service`, which also covers the body.
  * - `mtls-service`: the mTLS certificate service, its signed one-shot service assertion, as
  *   `claw-service`.
  * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
@@ -232,7 +231,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   app: [authenticateApp as RequestHandler],
   'slack-app': [slackAuthenticateApp as RequestHandler],
   's2s': [validateS2SKey as RequestHandler],
-  'transcription-agent': [verifyTranscriptionAgent as RequestHandler],
+  'transcription-agent': [authenticateServiceBody('xyne-call-agent', (req) => rawBodies.get(req)) as RequestHandler],
   'mtls-service': [authenticateService('xyne-mtls-auth') as RequestHandler],
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
@@ -1278,7 +1277,8 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
     ...(behindTransitProxy(contract.path, auth) ? [requireTransitProxyIngress] : []),
     ...(impl.rawBody
       ? rawBodyParser(impl.rawBody.limit ?? '10mb')
-      : impl.keepRawBody || auth === 'claw-user'
+      : impl.keepRawBody || auth === 'claw-user' || auth === 'transcription-agent'
+        // The call agent signs the body's bytes as sent.
         // A Claw user call's door digest covers the JSON body's bytes as sent. It is read, and sent to the encryption
         // service, before the call's login: a route that takes little sets its bodyLimit.
         ? keepRawBodyParser(impl.keepRawBody ?? { jsonLimit: impl.bodyLimit ?? '10mb', urlencodedLimit: impl.bodyLimit ?? '10mb' })

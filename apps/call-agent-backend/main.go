@@ -21,9 +21,9 @@ import (
 
 type config struct {
 	livekitURL, agentName string
-	// The backend, which gives the token to register with.
-	backendURL, backendKey string
-	maxCalls               int
+	// Gives the token to register with, a new one for each connection.
+	token    func(context.Context) (string, error)
+	maxCalls int
 }
 
 func main() {
@@ -44,23 +44,26 @@ func main() {
 		slog.Error("storage_client_failed", "error", err)
 		os.Exit(1)
 	}
-	agent := transcriber.New(transcriber.Config{
+	agent, err := transcriber.New(transcriber.Config{
 		BackendURL:    needURL("BACKEND_URL"),
-		BackendKey:    need("TRANSCRIPTION_AGENT_API_KEY"),
 		MediaURL:      needURL("MEDIA_SERVICE_URL"),
 		MediaToken:    need("MEDIA_SERVICE_TOKEN"),
 		GatewayURL:    needURL("GATEWAY_URL"),
 		EncryptionURL: needURL("ENCRYPTION_SERVICE_URL"),
+		SigningKey:    need("CALL_AGENT_PRIVATE_KEY"),
 		Bucket:        gcs.Bucket(need("TRANSCRIPTION_BUCKET_NAME")),
 		// On unless set to false: the switch back to whole utterances while streaming is new.
 		STTStreaming: os.Getenv("STT_STREAMING") != "false",
 	})
+	if err != nil {
+		slog.Error("signing_key_failed", "error", err)
+		os.Exit(1)
+	}
 	w := &worker{
 		cfg: config{
 			livekitURL: need("LIVEKIT_URL"),
 			agentName:  need("AGENT_NAME"),
-			backendURL: needURL("BACKEND_URL"),
-			backendKey: need("TRANSCRIPTION_AGENT_API_KEY"),
+			token:      agent.WorkerToken,
 			maxCalls:   200,
 		},
 		runCall: agent.Run,

@@ -65,6 +65,23 @@ Make them (`spaces-mtls` and `mtls`) with the commands above:
 These replace the shared `INTERNAL_SERVICE_SECRET`, which neither side reads any more: set the keys on
 both sides, then deploy the backend and xyne-mtls-auth together.
 
+### Call agent
+
+The call agent signs its requests to the Spaces backend with its own key. Its kid is derived from the public
+key:
+
+```bash
+openssl pkey -pubin -in call-agent.pub -outform DER | tail -c 65 | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '='
+```
+
+| Service | Its own private key | Public keys it holds |
+|---|---|---|
+| call agent | `CALL_AGENT_PRIVATE_KEY` = `call-agent.key` (KMS-encrypted in prod) | |
+| Spaces backend | | `CALL_AGENT_PUBLIC_KEYS` = `{"<kid>": call-agent.pub}` |
+
+These replace the shared `TRANSCRIPTION_AGENT_API_KEY`, which neither side reads any more: set the keys on
+both sides, then deploy the backend and the call agent together.
+
 The kid values (`spaces-1`, `claw-1`, `runtime-1`, `spaces-ysweet-1`, `ysweet-1`, `spaces-mtls-1`, `mtls-1`) must match between the private key's
 `*_KEY_ID` and the key name in the receivers' public-key maps.
 

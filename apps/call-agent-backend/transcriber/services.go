@@ -27,7 +27,10 @@ type services struct {
 	backend, media, gateway, encryption service
 }
 
-type service struct{ url, header, secret, session string }
+type service struct {
+	url, header, secret, session string
+	signer                       *signer // signs each request, when set
+}
 
 func newServices(backend, media, gateway, encryption service) *services {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -95,6 +98,19 @@ type transcriptAnswer struct {
 	Object     []byte          `json:"object"`
 	Stats      json.RawMessage `json:"stats"`
 	WrappedKey string          `json:"wrappedKey"` // kept on the object, never sent to the backend
+}
+
+// workerToken asks the backend for a LiveKit token that lets this agent register as a worker, and
+// nothing else: this service holds no LiveKit key. It lasts minutes, so each connection gets its own.
+func (s *services) workerToken(ctx context.Context) (string, error) {
+	var out struct{ Token string }
+	if err := s.once(ctx, s.backend, "/worker-token", 15*time.Second, struct{}{}, &out); err != nil {
+		return "", err
+	}
+	if out.Token == "" {
+		return "", errors.New("/worker-token: the backend sent none")
+	}
+	return out.Token, nil
 }
 
 // session opens the call for this job. A dispatch stays bound to the first public key that claims
@@ -245,6 +261,14 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 	}
 	if to.session != "" {
 		req.Header.Set("x-agent-session", to.session)
+	}
+	if to.signer != nil {
+		// Signed per attempt: each assertion is used once.
+		assertion, err := to.signer.sign(http.MethodPost, req.URL.EscapedPath(), body, time.Now())
+		if err != nil {
+			return err
+		}
+		req.Header.Set(assertionHeader, assertion)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
