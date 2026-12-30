@@ -79,6 +79,7 @@ import { clearProfilePictureCache } from '../hooks/useProfilePictureUri';
 import { deleteCacheDirectory } from '../utils/mtlsDiskCache';
 import { clearWebsiteData } from '../utils/mtlsWebView';
 import { clearRecordingMediaCache } from '../services/recordingMediaCache';
+import { clearDeskPaintCaches } from '../services/deskPaintCaches';
 import { discardNewDmDrafts } from '../components/input-composer/utils/drafts';
 import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
@@ -565,6 +566,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             clearStartupMetricsQueue();
             clearDismissedTwinDrafts();
             clearTranscriptCache();
+            clearDeskPaintCaches();
           },
         },
         {
@@ -1024,6 +1026,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     clearTranscriptCache();
     // Played and downloaded recordings belong to the workspace being left, as at sign-out.
     void clearRecordingMediaCache();
+    clearDeskPaintCaches();
   };
 
   const latestTokenRef = useRef(token);
