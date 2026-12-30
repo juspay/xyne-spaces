@@ -3226,6 +3226,12 @@ export async function llmEndpoints(userId: string): Promise<{ pending: string[];
   return { pending: saved.data.pending, approved: listed.endpoints.map((e) => e.origin) };
 }
 
+/** The AI providers this deployment allows, for an admin; empty when it allows every one. */
+export async function allowedLlmProviders(userId: string): Promise<string[]> {
+  const policy = await request<{ success: boolean; data: { providers: string[] } }>(`${AUTH_API_URL}/api/v1/admin/llm-endpoints/policy`, { headers: { "x-user-id": userId } });
+  return policy.data.providers;
+}
+
 /** Approve or remove a custom LLM endpoint with the admin's passkey, at the data plane, which decides. */
 export async function changeLlmEndpoint(userId: string, orgId: string, origin: string, approve: boolean): Promise<void> {
   await devices.changeLlmEndpoint(currentPasskeyAccount(userId), orgId, approve ? "add" : "remove", origin);
