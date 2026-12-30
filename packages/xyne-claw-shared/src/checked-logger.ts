@@ -9,7 +9,8 @@ import { createLogger, type Logger } from "./logger.js";
  *   log.child({ runId, error }).warn`upload failed after ${ms} ms`
  *
  * A plain call takes only a text without values. The types can't tell an outside value that was cast to
- * a few fixed words from such a text.
+ * a few fixed words from such a text, nor refuse this logger where an interface has `info(text: string)`
+ * as a method. A field of the log context (withLogContext) goes before a line's field of the same name.
  */
 
 type IsAny<T> = 0 extends 1 & T ? true : false;

@@ -83,7 +83,7 @@ const port = numberSetting("CLAW_MCP_PORT", 3010, 0);
 checkChildSandbox(childBaseEnv());
 // So does each file and web page read here, without the network: where that can't start, they are refused.
 const noReader = readerSandboxFailure();
-if (noReader) log.error`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${logMatch(noReader, /No permissions to create new namespace|Can't mount proc|ENOENT|EACCES|ETIMEDOUT|exit \w+/)}`;
+if (noReader) log.error`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${logMatch(noReader, /No permissions to create new namespace|Creating new namespace failed|setting up uid map|mount proc|RTM_NEWADDR|ENOENT|EACCES|ETIMEDOUT|exit (?:\d+|null)/)}`;
 setUpReader({ sandbox: sandboxedReader, unavailable: noReader !== undefined });
 
 const server = createMcpServiceApp(verifier, undefined, undefined, shared).listen(port, () => {

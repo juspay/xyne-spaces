@@ -64,12 +64,12 @@ export function parseClose(raw: string): { from: string; message: CloseMessage }
 }
 
 /** An error for the log: of Redis's own replies the code they start with (WRONGPASS, NOAUTH). */
-export const redisError = (err: unknown): unknown => (err instanceof Error && err.name === "ReplyError" ? logMatch(err.message, /^[A-Z]{4,16}(?= )/) : err);
+export const redisError = (err: unknown): unknown => (err instanceof Error && err.name === "ReplyError" ? logMatch(err.message, /^(?:ERR max number of clients|[A-Z]{3,16}(?= ))/) : err);
 
 /** What the login with an access token logs: it hands over whole sentences, an error's text in the second. */
 const iamLog = {
   info: () => log.info("[redis] auth: IAM access token (Valkey)"),
-  error: (text: string) => log.error`[redis] failed to fetch IAM access token: ${new Error(text)}`,
+  error: (text: string) => log.error`[redis] failed to fetch IAM access token: ${new Error(text)} ${logMatch(text, /no access token\b(?: after| or)?|invalid_grant/)}`,
 };
 
 /** The connection settings, as the other claw services name them; null without REDIS_HOST. */

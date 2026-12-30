@@ -216,7 +216,7 @@ function errorKind(err: unknown): string[] {
 }
 
 /** Why checkLaunch or checkLaunchAddresses refused a launch, without the launch's own values. */
-const REFUSAL = /invalid URL|only https?|internal (?:host|address)|cannot resolve|bad name|too large|connection string|not (?:be set|a plain host|installed|allowed)|expected|missing|control characters/;
+const REFUSAL = /invalid URL|only https?|internal (?:host|address)|cannot resolve|bad name|too large|not (?:be set|a plain host|installed|allowed)|(?<=: )(?:expected|missing)(?= )|unknown server|only over TLS|has one(?= @)|must ask for TLS|may not set|starts with mongodb|control characters/;
 
 /** Our own routes by name; another path is a caller's text. */
 const pathForLog = (path: string) => (Object.values<string>(MCP_SERVICE_PATHS).includes(path) ? logId(path) : path);

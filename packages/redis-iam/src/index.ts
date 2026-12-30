@@ -47,8 +47,9 @@ export interface RedisConnectionOptions {
 }
 
 export interface RedisAuthLogger {
-  info(message: string): void;
-  error(message: string): void;
+  // As properties: a logger that takes only fixed texts then doesn't fit.
+  info: (message: string) => void;
+  error: (message: string) => void;
 }
 
 /**
