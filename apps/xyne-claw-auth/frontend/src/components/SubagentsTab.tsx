@@ -34,10 +34,10 @@ export function SubagentsTab({ userId, isAgentAdmin }: SubagentsTabProps) {
   const remove = async (name: string) => {
     if (!confirm(`Disable subagent "${name}"?`)) return;
     try {
-      await deleteSubagent(name);
+      await deleteSubagent(name, userId);
       await reload();
     } catch (err) {
-      console.error("[subagents-tab] delete error:", err);
+      alert(err instanceof Error ? err.message : "Could not disable the subagent");
     }
   };
 

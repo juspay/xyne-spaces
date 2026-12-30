@@ -43,6 +43,13 @@ export const storeClawSlackConfigToken = async (
 
 const isAdminRole = (role: OrgRole): boolean => role !== 'MEMBER';
 
+/** The passkey is asked for exactly the people the page shows, not for whom claw-auth names. */
+const changedSinceShown = (): Error =>
+  new Error('Someone’s account changed since you opened this page. Reload it and try again.');
+
+const memberLabel = ({ name, email }: OrgMemberRow): string =>
+  name ? `${name} (${email})` : email;
+
 const memberPath = (orgId: string, userId: string): string =>
   `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`;
 
@@ -60,7 +67,8 @@ export const addClawOrganizationMember = async (
   const init = { method: 'POST', body: JSON.stringify({ userIdOrEmail: person.id, role }) };
   if (isAdminRole(role)) {
     const added = await clawApiRequest<{ userId: string }>(`${path}?check=1`, { ...init, userId });
-    await changeClawOrgAdmin(orgId, 'add', added.userId);
+    if (added.userId !== person.id) throw changedSinceShown();
+    await changeClawOrgAdmin(orgId, 'add', person);
   }
   await clawAdminRequest(
     userId,
@@ -91,7 +99,8 @@ export const addClawOrganizationMembers = async (
       ...init,
       userId,
     });
-    await addClawOrgAdmins(orgId, userIds, words);
+    if (userIds.join('\n') !== ids.join('\n')) throw changedSinceShown();
+    await addClawOrgAdmins(orgId, ids, words);
   }
   const { results } = await clawAdminRequest<{ results: ListResult[] }>(
     userId,
@@ -121,14 +130,16 @@ export const updateClawOrganizationMemberRole = async (
   const init = { method: 'PATCH', body: JSON.stringify({ role }) };
   if (isAdminRole(role) !== isAdminRole(member.role)) {
     await clawApiRequest<unknown>(`${path}?check=1`, { ...init, userId });
-    await changeClawOrgAdmin(orgId, isAdminRole(role) ? 'add' : 'remove', member.userId);
+    await changeClawOrgAdmin(orgId, isAdminRole(role) ? 'add' : 'remove', {
+      id: member.userId,
+      name: memberLabel(member),
+    });
   }
-  const name = member.name || member.email;
   const change = {
     role: 'org-admin',
     action: 'org-member-role',
     target: `${member.userId} ${role}`,
-    words: `change ${name}’s role to ${role.toLowerCase()}`,
+    words: `change ${memberLabel(member)}’s role to ${role.toLowerCase()}`,
   } as const;
   if (role !== 'OWNER' || member.role !== 'MEMBER') {
     await clawAdminRequest(userId, change, path, init);
@@ -145,7 +156,7 @@ export const updateClawOrganizationMemberRole = async (
     const why = isPasskeyCancelled(err)
       ? 'Choose Owner again to finish.'
       : clawErrorText(err, 'Try again.');
-    throw new Error(`${name} is now an admin, but not an owner yet. ${why}`);
+    throw new Error(`${member.name || member.email} is now an admin, but not an owner yet. ${why}`);
   }
 };
 
@@ -157,7 +168,7 @@ export const removeClawOrganizationMember = async (
   const path = memberPath(orgId, member.userId);
   if (isAdminRole(member.role)) {
     await clawApiRequest<unknown>(`${path}?check=1`, { method: 'DELETE', userId });
-    await changeClawOrgAdmin(orgId, 'remove', member.userId);
+    await changeClawOrgAdmin(orgId, 'remove', { id: member.userId, name: memberLabel(member) });
   }
   await clawAdminRequest(
     userId,
@@ -165,7 +176,7 @@ export const removeClawOrganizationMember = async (
       role: 'org-admin',
       action: 'org-member-remove',
       target: member.userId,
-      words: `remove ${member.name || member.email} from the organization`,
+      words: `remove ${memberLabel(member)} from the organization`,
     },
     path,
     { method: 'DELETE' },

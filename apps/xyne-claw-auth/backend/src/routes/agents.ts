@@ -1953,6 +1953,12 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
       return;
     }
 
+    // A proposed text is activated by its own route, with the reviewer's device signature.
+    if (request.requestType === "skill_update") {
+      res.status(400).json({ success: false, error: "Review this change on the Claw admin page in Spaces." });
+      return;
+    }
+
     // Execute the action based on target type
     if (request.targetType === "skill" && request.skillId) {
       const skill = await skillRepository.findById(request.skillId);
@@ -2274,6 +2280,8 @@ export async function resolveCloneRequest(
   reviewerId: string,
   decision: "approve" | "reject",
   note: RequestNote = null,
+  /** Throws unless the admin's passkey approved `target`; without it (a card in Spaces) only the owner approves. */
+  requirePasskey?: (target: string) => Promise<void>,
 ): Promise<
   | { ok: true; status: "approved" | "rejected"; alreadyResolved?: boolean; clone?: unknown }
   | { ok: false; code: 400 | 403 | 404; error: string }
@@ -2315,6 +2323,12 @@ export async function resolveCloneRequest(
       description: `Rejected clone of "${agent.name}"`,
     });
     return { ok: true, status: "rejected" };
+  }
+
+  // An agent admin giving someone a copy of another person's agent.
+  if (!owner) {
+    if (!requirePasskey) return { ok: false, code: 403, error: "Approve this copy in Claw, on the agent's page." };
+    await requirePasskey(`${agent.slug} ${request.requesterId}`);
   }
 
   // approve → atomically claim the request FIRST, so two concurrent approvals
@@ -2369,10 +2383,12 @@ router.post("/clone-requests/:requestId/approve", guard({ who: ["user"], params:
   try {
     const reviewerId = getRequesterId(req);
     if (!reviewerId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
-    const result = await resolveCloneRequest(req.params.requestId, reviewerId, "approve");
+    const result = await resolveCloneRequest(req.params.requestId, reviewerId, "approve", null, (target) =>
+      requireAdminPasskey(req, "clone-approve", target, "agent-admin"));
     if (!result.ok) { res.status(result.code).json({ success: false, error: result.error }); return; }
     res.json({ success: true, data: result.clone ?? null, alreadyResolved: result.alreadyResolved ?? false });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] approve clone request error:", err);
     res.status(500).json({ success: false, error: describeCloneError(err) });
   }
@@ -2653,6 +2669,9 @@ router.post(
     if (agent.orgId && target.orgId !== agent.orgId) {
       throw forbidden("Cannot transfer an agent to a user in a different organization");
     }
+
+    // An agent admin giving away another person's agent, or taking it.
+    if (!isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "agent-transfer", `${agent.slug} ${newOwnerUserId}`, "agent-admin");
 
     const previousOwnerId = agent.ownerUserId;
 
@@ -4062,11 +4081,7 @@ router.post(
       }
 
       let sharedId = raw.sharedCredentialId;
-      if (sharedId) {
-        // Shared before, so nothing is copied; an admin adding others' agents confirms which.
-        const others = admin && (await sharesWithOthers(principalOf(req), agent.orgId, targetAgentIds));
-        if (others) await requireAdminPasskey(req, "shared-key-share", shareTarget(`${agent.slug} ${provider}`, targetAgentIds));
-      } else {
+      if (!sharedId) {
         if (!raw.encryptedKey) {
           res.status(400).json({ success: false, error: `Agent's ${provider} credential has no key material — reconnect it first` });
           return;
@@ -4107,6 +4122,11 @@ router.post(
           description: `Promoted ${provider} credential from agent ${agent.slug} to shared "${name?.trim() || `${provider} (shared from ${agent.slug})`}"`,
         });
       }
+
+      // The key's owner approved the copy above. An admin using another person's key, or adding other
+      // people's agents, confirms these agents too; the page then sends this again, with the key shared.
+      const others = !isSelf(principalOf(req), agent.ownerUserId) || (admin && (await sharesWithOthers(principalOf(req), agent.orgId, targetAgentIds)));
+      if (others) await requireAdminPasskey(req, "shared-key-share", shareTarget(`${agent.slug} ${provider}`, targetAgentIds), admin ? "org-admin" : "agent-admin");
 
       // Scope check depends on the SHARED credential (it may be a reused
       // one), not the source agent's org.

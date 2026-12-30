@@ -56,12 +56,16 @@ async function mayChangeMember(requesterId: string, orgId: string, targetUserId:
   return (await isOrgAdmin(requesterId, orgId)) || (stepsDown && requesterId === targetUserId);
 }
 
-async function requireListAgrees(orgId: string, requesterId: string, targetUserIds: string | string[], admin: boolean): Promise<void> {
+/** The data plane's admin list as it is now. When it can't answer, refuse rather than read "not on the list". */
+async function adminList(orgId: string, requesterId: string): Promise<ReadonlySet<string>> {
   forgetOrgAdmins(orgId);
-  // Strict: when the data plane can't answer, refuse rather than read "not on the list".
-  const list = await orgAdmins(orgId, requesterId, { strict: true }).catch(() => {
+  return orgAdmins(orgId, requesterId, { strict: true }).catch(() => {
     throw new HttpError(503, "Couldn't check the admin list; try again");
   });
+}
+
+async function requireListAgrees(orgId: string, requesterId: string, targetUserIds: string | string[], admin: boolean): Promise<void> {
+  const list = await adminList(orgId, requesterId);
   if ([targetUserIds].flat().some((id) => list.has(id) !== admin)) {
     throw conflict(admin ? "Approve them as an admin with your passkey first." : "Remove them as an admin with your passkey first.");
   }
@@ -204,8 +208,8 @@ router.get("/:id", guard({ who: ["user"], params: { id: org.ownOrg } }), asyncHa
   });
 }));
 
-/** The person an admin adds, if they may be added: known, in this org and not a member yet. */
-async function personToAdd(orgId: string, raw: string): Promise<{ id: string; email: string }> {
+/** The person an admin adds, if they may be added: known, in this org and not a member yet; for a plain member (`admins`), not on the admin list. */
+async function personToAdd(orgId: string, raw: string, admins?: ReadonlySet<string>): Promise<{ id: string; email: string }> {
   // `raw` may be a canonical Claw id, a Spaces workspace-scoped alias, or an
   // email — resolve through all three ladders before giving up.
   let targetUser = await findUserByAnyId(raw);
@@ -222,6 +226,7 @@ async function personToAdd(orgId: string, raw: string): Promise<{ id: string; em
   if (current && current.leftAt === null) {
     throw conflict("Already a member. Change their role instead.");
   }
+  if (admins?.has(targetUser.id)) throw conflict("Already approved as an admin. Add them as an admin.");
   return targetUser;
 }
 
@@ -232,8 +237,6 @@ async function addMember(orgId: string, requesterId: string, targetUserId: strin
     create: { orgId, userId: targetUserId, role: requestedRole, invitedBy: requesterId },
     update: { role: requestedRole, leftAt: null },
   });
-  // Keep the denormalized pointer on User in sync (single-org phase 1).
-  await prisma.user.update({ where: { id: targetUserId }, data: { orgId } });
 
   await writeAuditLog({
     orgId,
@@ -273,7 +276,7 @@ router.post("/:id/members", guard({ who: ["user"], params: { id: org.ownOrg }, c
   // promoted afterwards via PATCH, which is OWNER-gated). Fails safe.
   const requestedRole: OrgRole = body.role === "ADMIN" ? "ADMIN" : "MEMBER";
 
-  const targetUser = await personToAdd(orgId, raw);
+  const targetUser = await personToAdd(orgId, raw, requestedRole === "MEMBER" ? await adminList(orgId, requesterId) : undefined);
   if (isDryRun(req)) {
     ok(res, { allowed: true, userId: targetUser.id });
     return;
@@ -301,9 +304,10 @@ router.post("/:id/members/list", guard({ who: ["user"], params: { id: org.ownOrg
   const role: OrgRole = (req.body as { role?: string }).role === "ADMIN" ? "ADMIN" : "MEMBER";
   const found: Array<{ id: string; userId: string }> = [];
   const refused: string[] = [];
+  const admins = role === "MEMBER" ? await adminList(orgId, requesterId) : undefined;
   for (const id of people) {
     try {
-      const { id: userId } = await personToAdd(orgId, id);
+      const { id: userId } = await personToAdd(orgId, id, admins);
       if (found.some((f) => f.userId === userId)) throw conflict("On the list twice.");
       found.push({ id, userId });
     } catch (err) {

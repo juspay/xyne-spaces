@@ -178,11 +178,27 @@ export function onAdminPasskey(notice: typeof passkeyNotice): () => void {
 /** Why the passkey didn't approve an admin's change, in words; the reason is the code. */
 function notApproved(err: unknown): ApiError {
   const reason = err instanceof HttpError ? err.reason : "";
+  if (err instanceof HttpError && err.status >= 500) return new ApiError(503, "Couldn't reach Claw. Try again.");
   return new ApiError(403, ADMIN_ACTION_FAILURES[reason] ?? "Your passkey couldn't be used. Try again.", reason);
 }
 
 /** An admin's prompt is open: a second click must not open another. */
 let passkeyAsked = false;
+
+/** One passkey prompt of an admin, with `words` shown while it is open. */
+async function askAdmin<T>(words: string, prompt: () => Promise<T>): Promise<T> {
+  if (passkeyAsked) throw new ApiError(409, "Finish the passkey prompt that is open first.");
+  passkeyAsked = true;
+  const done = passkeyNotice(words);
+  try {
+    return await prompt();
+  } catch (err) {
+    throw notApproved(err);
+  } finally {
+    passkeyAsked = false;
+    done();
+  }
+}
 
 /**
  * An admin's change. claw-auth checks it first and says when it needs the passkey; then the admin
@@ -195,22 +211,13 @@ async function adminRequest<T>(userId: string, change: AdminAction, url: string,
   } catch (err) {
     if (!(err instanceof ApiError && err.code === "admin-passkey-required")) throw err;
   }
-  if (passkeyAsked) throw new ApiError(409, "Finish the passkey prompt that is open first.");
-  passkeyAsked = true;
-  const done = passkeyNotice(change.words);
-  let approval: string;
-  try {
+  const approval = await askAdmin(change.words, async () => {
     const account = currentPasskeyAccount(userId);
     forgetClawOrg(); // a workspace switch changes it
-    approval = change.role === "agent-admin"
-      ? await devices.agentAdminPasskey(account, (await clawOrg(`${AUTH_API_URL}/api/v1`)) ?? "", change.action, change.target)
-      : await devices.adminPasskey(account, change.action, change.target);
-  } catch (err) {
-    throw notApproved(err);
-  } finally {
-    passkeyAsked = false;
-    done();
-  }
+    return change.role === "agent-admin"
+      ? devices.agentAdminPasskey(account, (await clawOrg(`${AUTH_API_URL}/api/v1`)) ?? "", change.action, change.target)
+      : devices.adminPasskey(account, change.action, change.target);
+  });
   return request<T>(url, { ...init, headers: { ...headers, "x-claw-admin-passkey": approval } });
 }
 
@@ -319,7 +326,7 @@ export async function createServer(
   // Saving over another person's connector is an admin's change.
   const data = await adminRequest<{ success: boolean; data: unknown }>(
     userId,
-    { role: "org-admin", action: "mcp-connector-edit", target: payload.type, words: `change the connector ${payload.name}` },
+    { role: "org-admin", action: "mcp-connector-edit", target: payload.type, words: `change the connector ${payload.name} (${payload.type})` },
     `${AUTH_API_URL}/api/v1/servers`,
     { method: "POST", body: JSON.stringify(payload) },
   );
@@ -356,7 +363,7 @@ export async function rejectServerPublish(serverId: string, userId: string, note
 export async function deleteServer(userId: string, server: { id: string; type: string; name: string }): Promise<void> {
   await adminRequest(
     userId,
-    { role: "org-admin", action: "mcp-connector-delete", target: server.type, words: `delete the connector ${server.name}` },
+    { role: "org-admin", action: "mcp-connector-delete", target: server.type, words: `delete the connector ${server.name} (${server.type})` },
     `${AUTH_API_URL}/api/v1/servers/${server.id}`,
     { method: "DELETE" },
   );
@@ -1069,9 +1076,9 @@ export async function shareAgentProviderCredential(
   userId: string,
   agent: AgentRef,
   provider: string,
-  payload: { name?: string; agentIds: string[] },
+  payload: ShareWith,
 ): Promise<{ sharedCredentialId: string; results: Array<{ agentId: string; slug?: string; ok: boolean; error?: string }> }> {
-  return approvedShare(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/${encodeURIComponent(provider)}/share`, userId, { role: "org-admin", name: `${agent.slug} ${provider}` }, credentialPlace.agentKey(agent.id, provider), payload);
+  return approvedShare(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(agent.slug)}/provider-credentials/${encodeURIComponent(provider)}/share`, userId, { role: (await checkIsOrgAdmin(userId)) ? "org-admin" : "agent-admin", name: `${agent.slug} ${provider}`, words: `the ${provider} key of the agent ${agent.slug}` }, credentialPlace.agentKey(agent.id, provider), payload);
 }
 
 export async function listAgentProviderCredentials(
@@ -1878,6 +1885,8 @@ export async function checkOrgMember(userId: string, orgId: string, userIdOrEmai
     headers: { "x-user-id": userId },
     body: JSON.stringify({ userIdOrEmail, role }),
   });
+  // The passkey is asked for the id claw-auth names: it must be who was entered.
+  if (!userIdOrEmail.includes("@") && res.data.userId !== userIdOrEmail) throw new ApiError(409, "This id belongs to another account. Enter their email instead.");
   return res.data.userId;
 }
 
@@ -1896,12 +1905,13 @@ export async function addOrgMember(
 }
 
 /**
- * Make `targetUserId` an admin of `orgId`, or stop them being one, on the data plane's list: the
+ * Make `target` an admin of `orgId`, or stop them being one, on the data plane's list: the
  * only list that makes someone an admin. Needs the user's passkey (Touch ID) and that they are an
  * admin there. Done before claw-auth's own role change, which follows it.
  */
-export async function setOrgAdmin(userId: string, orgId: string, targetUserId: string, admin: boolean): Promise<void> {
-  await devices.changeOrgAdmin(currentPasskeyAccount(userId), orgId, admin ? "add" : "remove", targetUserId).catch((err: unknown) => { throw notApproved(err); });
+export async function setOrgAdmin(userId: string, orgId: string, target: OrgPerson, admin: boolean): Promise<void> {
+  const words = admin ? `make ${target.email} an admin of the organization` : `stop ${target.email} being an admin of the organization`;
+  await askAdmin(words, () => devices.changeOrgAdmin(currentPasskeyAccount(userId), orgId, admin ? "add" : "remove", target.userId));
 }
 
 /**
@@ -2257,10 +2267,14 @@ export async function listOutgoingCloneRequests(userId: string): Promise<CloneRe
   return data.data;
 }
 
-export async function approveCloneRequest(requestId: string, userId: string): Promise<Agent | null> {
-  const data = await request<{ success: boolean; data: Agent | null }>(
-    `${AUTH_API_URL}/api/v1/agents/clone-requests/${requestId}/approve`,
-    { method: "POST", headers: { "x-user-id": userId } },
+/** An agent admin approving a copy of another person's agent confirms it with their passkey; its owner isn't asked. */
+export async function approveCloneRequest(asked: CloneRequestItem, userId: string): Promise<Agent | null> {
+  const slug = asked.agentSlug ?? "";
+  const data = await adminRequest<{ success: boolean; data: Agent | null }>(
+    userId,
+    { role: "agent-admin", action: "clone-approve", target: `${slug} ${asked.requesterId}`, words: `give ${asked.requesterEmail ?? asked.requesterName ?? asked.requesterId} their own copy of the agent ${slug}` },
+    `${AUTH_API_URL}/api/v1/agents/clone-requests/${asked.id}/approve`,
+    { method: "POST" },
   );
   return data.data;
 }
@@ -2368,7 +2382,8 @@ export async function removeAgentShare(slug: string, requesterId: string, target
 
 /**
  * Transfer agent ownership to another user. Immediate — there is no acceptance
- * step — and owner/admin-only, same-org only (enforced server side).
+ * step — and owner/admin-only, same-org only (enforced server side). An agent
+ * admin moving another person's agent confirms it with their passkey.
  *
  * The agent row itself is kept, so the Spaces app identity, every channel
  * install and all existing schedules survive the transfer. By default the
@@ -2379,16 +2394,14 @@ export async function removeAgentShare(slug: string, requesterId: string, target
 export async function transferAgentOwnership(
   slug: string,
   requesterId: string,
-  newOwnerUserId: string,
+  newOwner: OrgPerson,
   keepPreviousOwnerAsEditor = true,
 ): Promise<{ ownerUserId: string; previousOwnerUserId: string | null }> {
-  const data = await request<{ success: boolean; data: { ownerUserId: string; previousOwnerUserId: string | null } }>(
+  const data = await adminRequest<{ success: boolean; data: { ownerUserId: string; previousOwnerUserId: string | null } }>(
+    requesterId,
+    { role: "agent-admin", action: "agent-transfer", target: `${slug} ${newOwner.userId}`, words: `make ${newOwner.email} the owner of the agent ${slug}` },
     `${AUTH_API_URL}/api/v1/agents/${slug}/transfer-ownership`,
-    {
-      method: "POST",
-      headers: { "x-user-id": requesterId, "Content-Type": "application/json" },
-      body: JSON.stringify({ newOwnerUserId, keepPreviousOwnerAsEditor }),
-    },
+    { method: "POST", body: JSON.stringify({ newOwnerUserId: newOwner.userId, keepPreviousOwnerAsEditor }) },
   );
   return data.data;
 }
@@ -3224,24 +3237,32 @@ async function connectProof(key: string, userId = ""): Promise<{ flow: string; d
   return { flow: pending.flow, deviceSignature };
 }
 
+/** The agents to share a key with, as the page lists them. */
+export type ShareWith = { name?: string; agents: AgentRef[] };
+
 /**
  * A two-step share of the key at `from`: the first call makes the shared row, the second copies the
- * key there on the person's passkey. A key shared before only gets more agents, in the first call,
- * which asks an admin's passkey when some are other people's.
+ * key there on the person's passkey. A key shared before only gets more agents, in the first call.
+ * Adding other people's agents, or using another person's key, asks an admin's passkey as well.
  */
-async function approvedShare<T extends object>(url: string, userId: string, key: { role: AdminAction["role"]; name: string }, from: CredentialPlace, payload: { name?: string; agentIds: string[] }): Promise<T> {
-  const headers = { "x-user-id": userId };
+async function approvedShare<T extends object>(url: string, userId: string, key: { role: AdminAction["role"]; name: string; words: string }, from: CredentialPlace, { name, agents }: ShareWith): Promise<T> {
+  const payload = { name, agentIds: agents.map((a) => a.id) };
   const change: AdminAction = {
     role: key.role,
     action: "shared-key-share",
     target: `${key.name} ${await listTarget(payload.agentIds)}`,
-    words: `share this key with ${payload.agentIds.length === 1 ? "the agent" : `the ${payload.agentIds.length} agents`} you chose`,
+    words: `share ${key.words} with ${agents.length === 1 ? "the agent" : `${agents.length} agents:`} ${agents.map((a) => a.slug).join(", ")}`,
   };
   const { data: step } = await adminRequest<{ success: boolean; data: T | ShareStep }>(userId, change, url, { method: "POST", body: JSON.stringify(payload) });
   if (!("needsApproval" in step)) return step;
   const approval = await devices.approveShare(currentPasskeyAccount(userId), from, step).catch(passkeyInWords);
-  const second = await request<{ success: boolean; data: T }>(url, { method: "POST", headers, body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) });
-  return second.data;
+  try {
+    const second = await adminRequest<{ success: boolean; data: T }>(userId, change, url, { method: "POST", body: JSON.stringify({ ...payload, sharedId: step.sharedId, approval }) });
+    return second.data;
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "passkey-cancelled") throw new Error("The key is ready to share, but these agents don't use it yet. Share it with them again to finish.");
+    throw err;
+  }
 }
 
 /** A chat stream's `text` / `reasoning` event: its delta (`ENC:s1` on a transit run). */
@@ -4248,9 +4269,9 @@ export async function upsertProviderCredential(
 export async function shareMyProviderCredential(
   userId: string,
   provider: string,
-  payload: { name?: string; agentIds: string[] },
+  payload: ShareWith,
 ): Promise<{ sharedCredentialId: string; results: Array<{ agentId: string; ok: boolean; error?: string }> }> {
-  return approvedShare(`${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/share`, userId, { role: "agent-admin", name: `own ${provider}` }, credentialPlace.userKey(provider), payload);
+  return approvedShare(`${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/share`, userId, { role: "agent-admin", name: `own ${provider}`, words: `your own ${provider} key` }, credentialPlace.userKey(provider), payload);
 }
 
 export async function listLitellmModelsForUser(userId: string): Promise<Array<{ id: string; name: string }>> {
@@ -4941,8 +4962,13 @@ export async function updateSubagent(name: string, payload: SubagentInputBody): 
   return openStoredTexts(data.data, SUBAGENT_JSON);
 }
 
-export async function deleteSubagent(name: string): Promise<void> {
-  await request<{ success: boolean }>(
+/** An agent admin's change to another person's subagent asks for their passkey. */
+const subagentOff = (name: string, words: string): AdminAction => ({ role: "agent-admin", action: "subagent-delete", target: name, words: `${words} the subagent ${name}` });
+
+export async function deleteSubagent(name: string, userId: string): Promise<void> {
+  await adminRequest(
+    userId,
+    subagentOff(name, "delete"),
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}`,
     { method: "DELETE" },
   );
@@ -4960,8 +4986,10 @@ export async function enableSubagent(name: string): Promise<SubagentDef> {
 // the `enabled` flag rather than removing the row). Same endpoint as
 // `deleteSubagent` — exported under a distinct name so callers signal
 // intent ("user toggled off in the UI" vs "user clicked the trash icon").
-export async function disableSubagent(name: string): Promise<void> {
-  await request<{ success: boolean }>(
+export async function disableSubagent(name: string, userId: string): Promise<void> {
+  await adminRequest(
+    userId,
+    subagentOff(name, "turn off"),
     `${AUTH_API_URL}/api/v1/subagents/${encodeURIComponent(name)}`,
     { method: "DELETE" },
   );
@@ -7886,8 +7914,10 @@ export async function publishLoopCommand(id: string, published: boolean): Promis
   return data.data;
 }
 
-export async function deleteLoopCommand(id: string): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(id)}`, { method: "DELETE" });
+/** An agent admin deleting another person's asks for their passkey. */
+export async function deleteLoopCommand(row: { id: string; name: string }, userId: string): Promise<void> {
+  const change: AdminAction = { role: "agent-admin", action: "loop-command-delete", target: row.name, words: `delete the loop command /${row.name}` };
+  await adminRequest(userId, change, `${AUTH_API_URL}/api/v1/loop-commands/${encodeURIComponent(row.id)}`, { method: "DELETE" });
 }
 
 export interface LoopCostRow {

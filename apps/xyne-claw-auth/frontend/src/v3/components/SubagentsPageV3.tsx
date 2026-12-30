@@ -87,7 +87,7 @@ export function SubagentsPageV3({ userId }: SubagentsPageV3Props) {
       if (value) {
         await enableSubagent(subagent.name);
       } else {
-        await disableSubagent(subagent.name);
+        await disableSubagent(subagent.name, userId);
       }
       showSnackbar({
         variant: "success",
@@ -96,10 +96,11 @@ export function SubagentsPageV3({ userId }: SubagentsPageV3Props) {
           : `${subagent.name} disabled`,
       });
       reload();
-    } catch {
+    } catch (err) {
       showSnackbar({
         variant: "error",
         title: "Failed to update subagent",
+        description: err instanceof Error ? err.message : undefined,
       });
     } finally {
       setTogglingId(null);
@@ -109,17 +110,18 @@ export function SubagentsPageV3({ userId }: SubagentsPageV3Props) {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await deleteSubagent(deleteTarget.name);
+      await deleteSubagent(deleteTarget.name, userId);
       setDeleteTarget(null);
       showSnackbar({
         variant: "success",
         title: `${deleteTarget.name} deleted`,
       });
       reload();
-    } catch {
+    } catch (err) {
       showSnackbar({
         variant: "error",
         title: "Failed to delete subagent",
+        description: err instanceof Error ? err.message : undefined,
       });
     }
   };

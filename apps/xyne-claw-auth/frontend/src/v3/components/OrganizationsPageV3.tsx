@@ -110,7 +110,7 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     try {
       // An admin goes on the data plane's admin list first (passkey), once claw-auth said it would add them.
       if (newRole === "ADMIN") {
-        await setOrgAdmin(userId, org.id, await checkOrgMember(userId, org.id, raw, newRole), true);
+        await setOrgAdmin(userId, org.id, { userId: await checkOrgMember(userId, org.id, raw, newRole), email: raw }, true);
       }
       await addOrgMember(userId, org.id, raw, newRole);
       setNewMember("");
@@ -131,7 +131,7 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
       // claw-auth said it would allow the change.
       if (isAdminRole(role) !== isAdminRole(m.role)) {
         await updateOrgMemberRole(userId, org.id, m, role, true);
-        await setOrgAdmin(userId, org.id, m.userId, isAdminRole(role));
+        await setOrgAdmin(userId, org.id, m, isAdminRole(role));
       }
       // An owner is made an admin first; being an owner is approved on its own.
       if (role === "OWNER" && m.role === "MEMBER") {
@@ -180,7 +180,7 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     try {
       if (isAdminRole(target.role)) {
         await removeOrgMember(userId, org.id, target, true);
-        await setOrgAdmin(userId, org.id, target.userId, false);
+        await setOrgAdmin(userId, org.id, target, false);
       }
       await removeOrgMember(userId, org.id, target);
       show({ variant: "success", title: `Removed ${target.email}` });

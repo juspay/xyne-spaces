@@ -404,7 +404,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
     try {
       const { results } = await shareAgentProviderCredential(userId, agent, shareProvider, {
         name: shareName.trim() || undefined,
-        agentIds: [...shareSelected],
+        agents: (shareAgents ?? []).filter((a) => shareSelected.has(a.id)),
       });
       const ok = results.filter((r) => r.ok);
       const failed = results.filter((r) => !r.ok);

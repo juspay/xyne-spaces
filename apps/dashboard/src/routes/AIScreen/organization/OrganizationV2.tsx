@@ -128,7 +128,10 @@ const OrganizationV2 = (): ReactElement => {
   /** Adds them; answers who is left, to try again. */
   const submitMembers = async (targets: ClawUser[], role: AddableOrgRole): Promise<ClawUser[]> => {
     if (!canManage || targets.length === 0) return targets;
-    const named = targets.map(({ id, name, email }) => ({ id, name: name || email }));
+    const named = targets.map(({ id, name, email }) => ({
+      id,
+      name: name ? `${name} (${email})` : email,
+    }));
     try {
       const failed = await addMembers.mutateAsync({ people: named, role });
       const nameOf = new Map(named.map(person => [person.id, person.name]));

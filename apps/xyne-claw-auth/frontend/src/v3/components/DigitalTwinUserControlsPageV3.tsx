@@ -184,7 +184,8 @@ export function DigitalTwinUserControlsPageV3({ userId }: { userId: string }) {
     const results = users.length === 1 ? [{ id: only.id, ok: true }] : await adminChangeDigitalTwins(userId, kind, users, window);
     const failed = results.filter((r) => !r.ok);
     const done = users.length === 1 ? only.name : `${results.length - failed.length} of ${users.length} people`;
-    setSelected(new Set(failed.map((r) => r.id)));
+    const changed = new Set(results.filter((r) => r.ok).map((r) => r.id));
+    setSelected((prev) => new Set([...prev].filter((id) => !changed.has(id))));
     showSnackbar({
       variant: failed.length === 0 ? "success" : failed.length === results.length ? "error" : "warning",
       title: kind === "backfill" ? `Backfill started for ${done}` : `Digital Twin ${kind}d for ${done}${window ? " and backfill started" : ""}`,

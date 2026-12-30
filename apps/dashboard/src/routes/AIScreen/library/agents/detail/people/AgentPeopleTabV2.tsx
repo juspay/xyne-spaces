@@ -188,7 +188,7 @@ export function AgentPeopleTabV2({
     if (!user?.id || !transferTarget || transferring) return;
     setTransferring(true);
     try {
-      await transferClawAgentOwnership(agent.slug, user.id, transferTarget.userId);
+      await transferClawAgentOwnership(agent.slug, user.id, transferTarget);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: clawAgentDetailKey(agent.slug) }),
         queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] }),
@@ -554,7 +554,12 @@ export function AgentPeopleTabV2({
                     <>
                       <button
                         type='button'
-                        onClick={() => cloneRequests.approve.mutate(request)}
+                        onClick={() =>
+                          cloneRequests.approve.mutate(request, {
+                            onError: err =>
+                              toast.error(clawErrorText(err, 'Could not approve this copy')),
+                          })
+                        }
                         disabled={resolving}
                         aria-label='Approve request'
                         title='Approve request'

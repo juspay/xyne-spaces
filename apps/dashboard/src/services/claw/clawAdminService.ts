@@ -364,13 +364,6 @@ export async function demoteAgent(userId: string, slug: string): Promise<void> {
   );
 }
 
-export async function deleteAgent(userId: string, slug: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}`, {
-    userId,
-    method: 'DELETE',
-  });
-}
-
 /**
  * Add the agent to the current Spaces workspace and approve its permissions.
  * The caller must be a Spaces workspace admin and own or administer the agent.

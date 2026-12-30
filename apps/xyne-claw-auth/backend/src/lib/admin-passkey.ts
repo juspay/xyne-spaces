@@ -64,6 +64,7 @@ export async function requireAdminPasskey(req: Request, action: string, target: 
     await deviceCall("admin-confirm", { orgId: user.orgId ?? "-", userId: user.userId }, { ...proof, action, target, ...(role === "agent-admin" ? { role } : {}) });
   } catch (err) {
     if (err instanceof DataPlaneError && err.status < 500) throw new HttpError(403, err.reason ?? "admin-passkey-invalid");
+    if (err instanceof DataPlaneError) throw new HttpError(503, "Couldn't reach Claw. Try again.");
     throw err;
   }
 }

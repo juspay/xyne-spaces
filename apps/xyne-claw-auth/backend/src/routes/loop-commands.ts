@@ -12,7 +12,8 @@ import { TextInput, textSource } from "./texts.js";
 import { EXPERIMENT_PROVIDERS } from "../lib/experiment.js";
 import { loadLoopCommandStats } from "../lib/loop-command-stats.js";
 import { guard } from "../acl/guard.js";
-import { principalOf } from "../acl/principal.js";
+import { isSelf, principalOf } from "../acl/principal.js";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { member } from "../acl/policies/org.js";
 import { edit, read } from "../acl/policies/loop-command.js";
 
@@ -247,6 +248,7 @@ router.post("/:id/publish", guard({ who: ["user"], params: { id: edit } }), asyn
 
 router.delete("/:id", guard({ who: ["user"], params: { id: edit } }), asyncHandler(async (req: Request, res: Response) => {
   const { row } = await editable(req);
+  if (!isSelf(principalOf(req), row.createdByUserId)) await requireAdminPasskey(req, "loop-command-delete", row.name, "agent-admin");
   await prisma.loopCommandDefinition.delete({ where: { id: row.id } });
   ok(res);
 }));

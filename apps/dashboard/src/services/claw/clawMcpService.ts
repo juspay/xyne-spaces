@@ -426,7 +426,7 @@ export function updateMcpDefinition(
       role: 'org-admin',
       action: 'mcp-connector-edit',
       target: server.type,
-      words: `change the connector ${server.name}`,
+      words: `change the connector ${server.name} (${server.type})`,
     },
     '/servers',
     {
@@ -526,7 +526,7 @@ export async function deleteMcpServer(
       role: 'org-admin',
       action: 'mcp-connector-delete',
       target: server.type,
-      words: `delete the connector ${server.name}`,
+      words: `delete the connector ${server.name} (${server.type})`,
     },
     `/servers/${encodeURIComponent(server.id)}`,
     { method: 'DELETE' },

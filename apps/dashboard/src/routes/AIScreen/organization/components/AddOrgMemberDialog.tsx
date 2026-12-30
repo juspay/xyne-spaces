@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button/index';
 import Input from '@/components/ui/Input';
 import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
@@ -173,10 +173,30 @@ export function AddOrgMemberDialog({
       )}
 
       {selected.length > 0 && (
-        <p className='text-xs leading-4 text-muted-foreground'>
-          {selected.length} selected, to be added as {role === 'ADMIN' ? 'admins' : 'members'}:{' '}
-          {selected.map(entry => entry.name || entry.email).join(', ')}
-        </p>
+        <div className='flex w-full flex-wrap items-center gap-1 text-xs leading-4 text-muted-foreground'>
+          <span>
+            {selected.length} selected, to be added as {role === 'ADMIN' ? 'admins' : 'members'}:
+          </span>
+          {selected.map(entry => (
+            <span
+              key={entry.id}
+              className='flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-foreground'
+              title={entry.email}
+            >
+              {entry.name || entry.email}
+              <button
+                type='button'
+                onClick={() => toggle(entry, false)}
+                disabled={saving}
+                aria-label={`Remove ${entry.name || entry.email}`}
+                data-track-category='Claw Organization'
+                data-track-name='Organization: unselect person'
+              >
+                <X className='size-3' aria-hidden />
+              </button>
+            </span>
+          ))}
+        </div>
       )}
       {selected.length > MAX_APPROVED_LIST && (
         <p className='text-xs leading-4 text-destructive'>
