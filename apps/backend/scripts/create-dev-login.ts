@@ -20,7 +20,7 @@
 
 import { PrismaClient, Prisma } from '@prisma/client';
 import { AuthProvider, UserStatus, WorkspaceRole, OrgRole } from '@xyne/shared';
-import { hashPassword } from '../src/utils/passwordUtils';
+import { hashPassword } from '../src/auth/core/sessions/passwordUtils';
 
 const prisma = new PrismaClient();
 

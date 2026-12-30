@@ -26,7 +26,7 @@
 import { z } from 'zod';
 import { UserStatus } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { sdkSsoService } from '@/services/sdkSsoService';
+import { sdkSsoService } from '@/auth/core/sessions/sdkSsoService';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';

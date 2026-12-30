@@ -4,7 +4,7 @@
  */
 import type { SandboxProfileConfig } from '@xyne/shared';
 import { config } from '@/config/env';
-import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
 import { workspaceQuery } from '@/claw/workspaceFacts';
 import { AppError } from '@/middleware/errorHandler';
 

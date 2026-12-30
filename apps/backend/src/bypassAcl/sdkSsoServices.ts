@@ -2,7 +2,7 @@ import { db as prisma } from '@/database/client';
 import { asSystem } from './base';
 
 /**
- * The SDK's Xyne SSO device flow (services/sdkSsoService.ts) on its public routes, `/poll`,
+ * The SDK's Xyne SSO device flow (auth/core/sessions/sdkSsoService.ts) on its public routes, `/poll`,
  * `/refresh` and `/logout`: no request user exists yet, so there is no tenant context. Each lookup
  * is keyed off what the flow has already verified (an approved device code's user, a refresh
  * token's session) and runs as system, as `/auth/refresh-session` does (authServices.ts

@@ -5,7 +5,7 @@ import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
 import { proactivityRunConversation } from '@/claw/ownRunConversation';
-import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
 import { ownRunNotes } from '@/services/clawAgentService';
 import type { AgentCard, DraftContext, Snapshot } from './types';
 

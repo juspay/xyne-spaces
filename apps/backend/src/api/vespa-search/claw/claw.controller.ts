@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { api, hasText } from '@xyne/spec';
 import { clawReader } from '@/api/clawReader';
-import { CLAW_USER_PREFIX } from '@/framework/clawUser';
+import { CLAW_USER_PREFIX } from '@/auth/core/logins/clawUser';
 import {
   BrainWriteError,
   checkBrainPages,

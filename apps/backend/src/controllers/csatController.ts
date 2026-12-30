@@ -1,9 +1,9 @@
 import { api } from '@xyne/spec';
 import { CSAT_MAX_SCORE } from '@/services/csatFields';
-import { csatTokenService } from '@/services/csatTokenService';
+import { csatTokenService } from '@/auth/core/tokens/csatTokenService';
 import { logger } from '@/utils/logger';
 import { ContractError, controller, html } from '@/framework/api';
-import { apiSupportCsatKey } from '@/middleware/apiSupportCsatAuth';
+import { apiSupportCsatKey } from '@/auth/core/s2s/apiSupportCsatAuth';
 import { getCsatResponseStateData, recordCsatRatingInTicketWorkspaceData } from '@/bypassAcl/appCoreServices';
 
 function escapeHtml(value: string): string {

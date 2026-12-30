@@ -9,7 +9,7 @@ import { userStatusService } from './userStatusService';
 import { WebSocketWorkspaceGate, type WorkspaceSessionLogins } from './websocketWorkspaceGate';
 // import { ConversationRepository } from '../database/repositories/conversationRepository';
 import { logger } from '@/utils/logger';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware } from '../auth/core/logins/auth';
 import { notificationService } from '@/notification-service';
 import { type NotificationData } from './notificationService';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';

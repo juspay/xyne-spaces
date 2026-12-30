@@ -20,7 +20,7 @@ import {
   type DevicePlatform,
   type IssuedAuthSession,
 } from './authSessionService';
-import { issueAccessCookies, type AccessCookieOverrides, type AccessTokenSubject, type MintedAccessToken } from './accessTokenService';
+import { issueAccessCookies, type AccessCookieOverrides, type AccessTokenSubject, type MintedAccessToken } from '../auth/core/sessions/accessTokenService';
 import { userActivityTrackingService } from './userActivityTrackingService';
 import { logger } from '../utils/logger';
 

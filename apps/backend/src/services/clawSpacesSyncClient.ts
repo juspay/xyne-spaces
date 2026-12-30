@@ -1,7 +1,7 @@
 import { config } from '@/config/env';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
-import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
 
 export interface ClawSyncOrgPayload {
   spacesOrgId: string;

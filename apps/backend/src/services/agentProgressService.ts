@@ -1,8 +1,8 @@
 import { MessageType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { redisService } from './redisService';
-import { clawDelegationHeaders } from '@/services/clawDelegationToken';
-import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { clawDelegationHeaders } from '@/auth/core/tokens/clawDelegationToken';
+import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
 
 /**
  * Clear every in-flight agent-progress signal for a conversation and broadcast

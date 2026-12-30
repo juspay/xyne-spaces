@@ -5,7 +5,7 @@ import { db } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
-import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
+import { BACKFILL_ADMIN_RESOURCE } from '@/auth/core/s2s/backfillAdminAuth';
 import { callConnectionService } from '@/services/telephony/callConnectionService';
 import { CALL_PROVIDER_IDS } from '@/services/telephony/callProviderIds';
 import type { AuthenticatedUser } from '@/types/express';

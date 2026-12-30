@@ -9,10 +9,11 @@ import jwt from 'jsonwebtoken';
 import { openForEgress, openForEncryptionService, type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { decrypt } from '@/services/encryptionService';
-import { signAppRequest } from '@/apps/core/webhookRequestSigner';
+import { signAppRequest } from '@/auth/core/tokens/webhookRequestSigner';
 import { isEgressGatewayOn } from './egress';
 import { getEncryptionProvider } from './provider';
 import type { AppSecretOperation } from './types';
+import { verifyHs256 } from '@/auth/core/verify';
 
 /** An app row's secret, and the workspace whose key it is under (the app's own). */
 export type AppSecret = { signingSecret: UnreadableString; workspaceId: string };
@@ -76,7 +77,7 @@ export async function verifyAppToken(app: AppSecret, token: string): Promise<unk
   if (isEgressGatewayOn()) return (await ask(app, { operation: 'verify-token', token })).payload ?? null;
   const secret = localSecret(app);
   try {
-    return jwt.verify(token, secret, { algorithms: ['HS256'] });
+    return verifyHs256(token, secret);
   } catch {
     return null;
   }

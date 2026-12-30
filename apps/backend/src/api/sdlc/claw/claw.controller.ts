@@ -10,7 +10,7 @@ import { sdlcWikiPageStore } from '@/sdlc/wiki/SdlcWikiPageStore';
 import type { AuthenticatedUser } from '@/types/express';
 
 // ─── SDLC hubs for Claw (/sdlc/claw/...) ───────────────────────────────────────────
-// The dashboard's SDLC screen (session login), and Claw calling as the user (framework/clawUser.ts).
+// The dashboard's SDLC screen (session login), and Claw calling as the user (auth/core/logins/clawUser.ts).
 // Both act as the user the login names.
 // Refusals answer errorHandler's { success: false, error, timestamp }: an AppError thrown here
 // reaches it, and a bad body is answered in the same shape.

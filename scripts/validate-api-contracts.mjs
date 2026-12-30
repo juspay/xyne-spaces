@@ -21,7 +21,7 @@
 // Literal paths start with `/`; any other path (a template, a constant) is listed by its source text.
 // and fails when it finds any: write it as a typed route instead.
 //
-// It also checks BROWSER_TOKEN_COOKIE_PATHS (services/accessTokenService.ts), the only paths a
+// It also checks BROWSER_TOKEN_COOKIE_PATHS (auth/core/sessions/accessTokenService.ts), the only paths a
 // browser sends the session JWT cookie on: a router mounted outside them fails, as users would be
 // signed out there, and so does a path in the list that reaches claw-auth (/claw/api).
 //
@@ -171,7 +171,7 @@ function routesOf(path) {
 
 const CLAW_AUTH_PATH = '/claw/api';
 const cookiePaths = /BROWSER_TOKEN_COOKIE_PATHS = \[([^\]]*)\]/
-  .exec(readFileSync(join(SRC, 'services/accessTokenService.ts'), 'utf8'))?.[1]
+  .exec(readFileSync(join(SRC, 'auth/core/sessions/accessTokenService.ts'), 'utf8'))?.[1]
   .match(/[^'",\s]+/g);
 /** Whether a cookie set on `cookiePath` is sent to `path`. */
 const covers = (cookiePath, path) => path === cookiePath || path.startsWith(cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`);
@@ -213,7 +213,7 @@ const cookieProblems = cookiePaths
     ]
   : ['BROWSER_TOKEN_COOKIE_PATHS is not an array of literals'];
 if (cookieProblems.length > 0) {
-  console.error('❌ Login cookie paths (BROWSER_TOKEN_COOKIE_PATHS in apps/backend/src/services/accessTokenService.ts):');
+  console.error('❌ Login cookie paths (BROWSER_TOKEN_COOKIE_PATHS in apps/backend/src/auth/core/sessions/accessTokenService.ts):');
   for (const problem of cookieProblems) console.error(`    ${problem}`);
   process.exit(1);
 }

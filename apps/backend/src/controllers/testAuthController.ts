@@ -5,7 +5,7 @@ import { config } from '@/config/env';
 import { UserService } from '@/services/userService';
 import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
 import { deviceKeyRequiredAnswer } from '@/services/loginCompletionService';
-import { clearAccessCookies, readWorkspaceJwt } from '@/services/accessTokenService';
+import { clearAccessCookies, readWorkspaceJwt } from '@/auth/core/sessions/accessTokenService';
 import {
   completeTestLoginData,
   createSecondaryTestWorkspaceAsUserData,

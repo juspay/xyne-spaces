@@ -39,7 +39,7 @@
 
 # LiveKit token minting, host controls and webhook authorization
 /apps/backend/src/services/liveKitService.ts @juspay/xyne-call-guardians
-/apps/backend/src/services/externalCallTokenService.ts @juspay/xyne-call-guardians
+/apps/backend/src/auth/core/tokens/externalCallTokenService.ts @juspay/xyne-call-guardians
 /apps/backend/src/services/callHostControlService.ts @juspay/xyne-call-guardians
 /apps/backend/src/services/callHostControlUtils.ts @juspay/xyne-call-guardians
 /apps/backend/src/services/callShareService.ts @juspay/xyne-call-guardians

@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { CallStatus } from '@xyne/shared';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
-import { readWorkspaceJwt } from '@/services/accessTokenService';
+import { readWorkspaceJwt } from '@/auth/core/sessions/accessTokenService';
 import { config } from '@/config/env';
 
 const JOINABLE_CALL_STATUSES = new Set<CallStatus>([

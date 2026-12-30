@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { AuthProvider } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { signPendingAuthToken } from '@/utils/pendingAuthToken';
+import { signPendingAuthToken } from '@/auth/core/tokens/pendingAuthToken';
 import { authSessionService, AuthSessionRevokeReason } from '../services/authSessionService';
 import { deviceKeyRequiredAnswer } from '../services/loginCompletionService';
 import { UserService } from '../services/userService';
@@ -12,7 +12,7 @@ import {
   isClientPasswordHash,
   verifyEmailPassword,
   DUMMY_PASSWORD_HASH,
-} from '../utils/passwordUtils';
+} from '../auth/core/sessions/passwordUtils';
 import { DatabaseClient } from '@/database/client';
 import { completeEmailLoginInWorkspaceData, findLoginPendingInvitationData, findLoginMemberWorkspacesData } from '@/bypassAcl/appCoreServices';
 import { findOrgMemberForLogin, getLoginPasswordHash, setLoginPasswordHash } from '@/bypassAcl/authServices';
@@ -29,7 +29,7 @@ import { setPasswordHash, getPasswordHash } from '@/services/orgMemberCredential
 import '../types/express';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
 import { logger } from '@/utils/logger';
-import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
+import { PENDING_AUTH_COOKIE } from '@/auth/core/sessions/accessTokenService';
 import { ContractError, controller } from '@/framework/api';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;

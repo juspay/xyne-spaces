@@ -5,24 +5,24 @@
  * downloading attachments, and listing agents in a channel.
  */
 import { config } from '@/config/env';
-import { clawUserTokenHeader } from '@/services/clawUserToken';
+import { clawUserTokenHeader } from '@/auth/core/tokens/clawUserToken';
 import { logger } from '@/utils/logger';
 import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { findAgentInstall } from '@/claw/agentApps';
-import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/claw/botNote';
+import { botNoteHeader, type BotNoteInstall, type BotNotePlace } from '@/auth/core/tokens/botNote';
 import { mintOwnRunToken } from '@/claw/events';
 import { automationRunConversation } from '@/claw/ownRunConversation';
-import { mintClawRevoke } from '@/claw/deviceRevoke';
-import { serviceAuthHeaders } from '@/claw/serviceAuth';
-import { spacesCanSign } from '@/claw/jwt';
+import { mintClawRevoke } from '@/auth/core/tokens/clawDeviceRevoke';
+import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
+import { spacesCanSign } from '@/auth/core/s2s/es256';
 import { isWorkspaceUnmapped, workspaceFacts, workspaceQuery } from '@/claw/workspaceFacts';
-import { clawSessionHeaderFor } from '@/services/accessTokenService';
-import { clawDelegationHeaders } from '@/services/clawDelegationToken';
+import { clawSessionHeaderFor } from '@/auth/core/sessions/accessTokenService';
+import { clawDelegationHeaders } from '@/auth/core/tokens/clawDelegationToken';
 import { db } from '@/database/client';
 import type { Response } from 'express';
 import { randomUUID } from 'crypto';
 import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
-import { attachXyneAiFlowToken } from '@/apps/core/flowToken';
+import { attachXyneAiFlowToken } from '@/auth/core/tokens/flowToken';
 import { BaseAppEvent, AppEventType } from '@/apps/types';
 import { Agent } from 'undici';
 import { z } from 'zod';
@@ -499,7 +499,7 @@ function inferMimeType(filename: string | undefined, existingMimeType: string): 
 
 /**
  * The signed-in user's Claw session token for a claw-auth call made on their request
- * (services/accessTokenService.ts clawSessionHeaderFor). claw-auth never gets their cookie.
+ * (auth/core/sessions/accessTokenService.ts clawSessionHeaderFor). claw-auth never gets their cookie.
  */
 function extractCookieHeader(req: { headers?: { cookie?: string } }): Record<string, string> {
   return clawSessionHeaderFor(req.headers);
@@ -2282,7 +2282,7 @@ async function agentInstallBySlug(workspaceId: string, slug: string): Promise<Bo
 }
 
 /**
- * The bot note header (claw/botNote.ts) for a run Spaces asks the agent `slug` of `workspaceId` for;
+ * The bot note header (auth/core/tokens/botNote.ts) for a run Spaces asks the agent `slug` of `workspaceId` for;
  * `{}` when the agent isn't added there or can't be looked up in time. The run starts either way.
  */
 export async function agentRunNote(workspaceId: string, slug: string, place: BotNotePlace): Promise<Record<string, string>> {

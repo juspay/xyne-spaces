@@ -76,8 +76,8 @@ import {
   encodeThreadListCursor,
   type ThreadListCursor,
 } from '@/utils/threadListCursor';
-import { clawDelegationHeaders } from '@/services/clawDelegationToken';
-import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { clawDelegationHeaders } from '@/auth/core/tokens/clawDelegationToken';
+import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
 import type { DbMessage, DbMessageAttachment } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';
 

@@ -27,7 +27,7 @@ import {
   extCallCookieName,
   extCallCookieOptions,
   clearExtCallCookie,
-} from '@/services/externalCallTokenService';
+} from '@/auth/core/tokens/externalCallTokenService';
 import {
   livekitService,
   allowedSourcesForHostControls,

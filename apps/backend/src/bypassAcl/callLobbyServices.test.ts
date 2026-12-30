@@ -18,7 +18,7 @@ jest.mock('@/database/repositories', () => ({ repositories: { calls: mockCalls }
 jest.mock('@/framework/api', () => ({ ContractError: MockContractError }));
 jest.mock('@/services/callEncryptionService', () => ({ callEncryptionService: mockEncryption }));
 jest.mock('@/services/callInviteRoutingService', () => ({ callInviteRoutingService: {} }));
-jest.mock('@/services/externalCallTokenService', () => ({
+jest.mock('@/auth/core/tokens/externalCallTokenService', () => ({
   externalCallTokenService: { sign: () => 'cookie', generateToken: () => 'cookie' },
   extCallCookieName: () => 'name',
   extCallCookieOptions: () => ({}),

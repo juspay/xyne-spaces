@@ -4,7 +4,7 @@ import { externalBody } from '@/services/encryption/egress';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { automationRunConversation } from '@/claw/ownRunConversation';
-import { serviceAuthHeaders } from '@/claw/serviceAuth';
+import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
 import { listS2SClawAgents, ownRunNotes } from '@/services/clawAgentService';
 import { signForApp, type AppSecret } from '@/services/encryption/appSecret';
 

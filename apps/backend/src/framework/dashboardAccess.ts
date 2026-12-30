@@ -9,7 +9,7 @@ import { ContractError, type AccessCheck } from './api';
 /**
  * Typed access checks for dashboard (`session`) routes: the same decisions and answers as the
  * middlewares they replace (`authorize` in middleware/authorize.ts, `requireAdminOrOwner` in
- * middleware/auth.ts), as checks that run after the request is validated.
+ * auth/core/logins/auth.ts), as checks that run after the request is validated.
  */
 
 const prisma = DatabaseClient.getInstance();

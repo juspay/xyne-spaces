@@ -25,9 +25,9 @@ jest.mock('@/bypassAcl/workspace/claw', () => ({ findAgentBotInstall: async (ins
 jest.mock('./agentApps', () => ({ findAgentInstall: async (appId: string, workspaceId: string) => ({ appId, installedAppId: 'iid1', botUserId: 'bot1', workspaceId }) }));
 jest.mock('./workspaceFacts', () => ({ workspaceQuery: async (workspaceId: string) => `workspaceId=${workspaceId}`, isWorkspaceUnmapped: async () => false }));
 jest.mock('@/apps/core/eventSubscriptionUtils', () => ({}));
-jest.mock('@/apps/core/flowToken', () => ({}));
-jest.mock('@/services/accessTokenService', () => ({}));
-jest.mock('@/services/clawUserToken', () => ({}));
+jest.mock('@/auth/core/tokens/flowToken', () => ({}));
+jest.mock('@/auth/core/sessions/accessTokenService', () => ({}));
+jest.mock('@/auth/core/tokens/clawUserToken', () => ({}));
 jest.mock('@/services/encryptionService', () => ({}));
 jest.mock('@/services/redisService', () => ({}));
 jest.mock('@/services/llm/unreadablePrompt', () => ({ holdsUnreadable: () => false, unreadableTextValue: async (parts: string[]) => parts.join('') }));
@@ -46,8 +46,8 @@ import { UnreadableString } from '@xyne/spec';
 import { clawClient } from '@/automations/services/claw-client';
 import { runS2SClawAgent } from '@/services/clawAgentService';
 import { requestDraft } from '@/services/proactivity/dispatch';
-import { signEs256, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
-import { personBotNote, readBotNote } from './botNote';
+import { signEs256, signSpacesJwt, spacesPublicKey, verifyEs256 } from '../auth/core/s2s/es256';
+import { personBotNote, readBotNote } from '../auth/core/tokens/botNote';
 import { agentEventUrl, agentFlowActionUrl, bodyHash, dispatchAgentEvent, mintEventToken, mintOwnRunToken, postAgentFlowAction } from './events';
 
 const agent = { appId: 'app1', installedAppId: 'iid1', botUserId: 'bot1', workspaceId: 'ws1' };

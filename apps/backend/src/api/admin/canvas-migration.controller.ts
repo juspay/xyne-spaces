@@ -2,7 +2,7 @@ import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
-import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
+import { BACKFILL_ADMIN_RESOURCE } from '@/auth/core/s2s/backfillAdminAuth';
 import { logger } from '@/utils/logger';
 import { runM1, setM1Stopped, statusM1 } from '@/services/canvasMigration/m1';
 import { backfillM2, statusM2, verifyM2 } from '@/services/canvasMigration/m2';

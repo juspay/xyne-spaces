@@ -22,9 +22,8 @@ import { CollectionRole, UserStatus, UserType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { CLAW_SHARE_ID } from '@/database/acl/util/collection-access-helper';
 import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
-import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
-
-export const CLAW_APP_TYP = 'claw-app+jwt';
+import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from '../auth/core/s2s/es256';
+import { CLAW_APP_TYP } from '@/auth/core/credentials';
 
 export class ClawAgentError extends Error {
   constructor(
@@ -41,16 +40,6 @@ export interface AgentInstall {
   installedAppId: string;
   botUserId: string;
   workspaceId: string;
-}
-
-/** True when `token`'s header says it is an agent app token (not yet verified). */
-export function isAgentAppToken(token: string): boolean {
-  try {
-    const header = JSON.parse(Buffer.from(token.split('.')[0] ?? '', 'base64url').toString('utf8')) as { typ?: unknown };
-    return header.typ === CLAW_APP_TYP;
-  } catch {
-    return false;
-  }
 }
 
 /**

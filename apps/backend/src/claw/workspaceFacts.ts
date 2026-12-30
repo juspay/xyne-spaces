@@ -3,7 +3,7 @@
  * org's name and the workspace's status, read from Spaces' own database (never from a browser).
  * claw-auth registers or confirms the workspace's Claw org from them, creating it for an org it
  * hasn't seen (xyne-claw-auth lib/spaces-mapping.ts). Sent in a query, they are signed with it
- * (claw/serviceAuth.ts `qh`).
+ * (auth/core/s2s/serviceAssertion.ts `qh`).
  */
 
 import { db } from '@/database/client';

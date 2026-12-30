@@ -43,7 +43,7 @@ product.
 ## Authentication
 
 The SDK acts with the user's own Spaces session from Xyne SSO; there is no
-SDK-specific token. `authenticateSdk` (`middleware/sdkAuth.ts`) takes it two ways:
+SDK-specific token. `authenticateSdk` (`auth/core/logins/sdkAuth.ts`) takes it two ways:
 
 - **`Authorization: Bearer <session JWT>`**, which only `/api/sdk` accepts
   (`authMiddleware.authenticateWithBearer`). A browser cannot send a `Cookie`
@@ -62,7 +62,7 @@ Either way every check of `authMiddleware.authenticate` runs: the JWT, a revoked
 session, a user removed from the workspace or org, the email-domain policy. An
 app guest token (aud `xyne-spaces-token`) as Bearer is refused for now, before it
 is verified: 403 `forbidden`, reason `guest_token_not_accepted`
-(`middleware/sdkAuth.ts`, `GUEST_TOKENS_ACCEPTED`). A guest has no session to
+(`auth/core/logins/sdkAuth.ts`, `GUEST_TOKENS_ACCEPTED`). A guest has no session to
 register a transit key for, so it can neither read nor write encrypted fields.
 Cross-origin browsers are served only from the CORS allow-list
 (`CORS_ORIGIN`, plus `FRONTEND_URL`).

@@ -1,5 +1,5 @@
 /**
- * The Claw session token (Spaces claw/sessionToken.ts): what names a signed-in user to claw-auth.
+ * The Claw session token (Spaces auth/core/tokens/clawSessionToken.ts): what names a signed-in user to claw-auth.
  * A browser sends it in the cookie `xyne_claw_<workspace>_token`, the Spaces backend in
  * `x-xyne-claw-session`. claw-auth does not judge it: it hands it back to Spaces with its own
  * service assertion, and GET /api/auth/me answers who it names.

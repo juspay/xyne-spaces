@@ -11,9 +11,9 @@
  * is logged, never thrown into the inbox change.
  */
 import { config } from '@/config/env';
-import { BOT_NOTE_HEADER, personBotNote } from '@/claw/botNote';
-import { serviceAuthHeaders } from '@/claw/serviceAuth';
-import { spacesCanSign } from '@/claw/jwt';
+import { BOT_NOTE_HEADER, personBotNote } from '@/auth/core/tokens/botNote';
+import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
+import { spacesCanSign } from '@/auth/core/s2s/es256';
 import { logger } from '@/utils/logger';
 import { brainCardStatus } from './brainCardStatus';
 import { onInboxChanged } from './brainInbox';

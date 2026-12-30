@@ -14,7 +14,7 @@ import { canvasKeyOrgId, keyNewCanvas, readCanvasRowForWrite } from '@/utils/can
 import type { CanvasMigratingMarker } from '@xyne/crypto/canvasBlob';
 import { deleteCreatedCanvas, isCanvasRevConflict, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
-import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
+import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/auth/core/sessions/accessTokenService';
 import { DatabaseClient } from '@/database/client';
 import { validateYSweetAccess, validateYSweetAccessForNamedUser } from '@/bypassAcl/apiRouteServices';
 

@@ -2,7 +2,7 @@ import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
-import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
+import { BACKFILL_ADMIN_RESOURCE } from '@/auth/core/s2s/backfillAdminAuth';
 import { GoogleService } from '@/services/googleService';
 import { logger } from '@/utils/logger';
 

@@ -1,7 +1,7 @@
-import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion } from '@/claw/serviceAuth';
+import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion } from '@/auth/core/s2s/serviceAssertion';
 import { ContractError, type CheckInput } from '@/framework/api';
 
-/** claw-auth's signed service assertion (claw/serviceAuth.ts): the Claw routes take no shared key. */
+/** claw-auth's signed service assertion (auth/core/s2s/serviceAssertion.ts): the Claw routes take no shared key. */
 export async function clawService(input: CheckInput<unknown>): Promise<void> {
   await checkClaw(input);
 }

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { GuestEntity, UserStatus } from '@xyne/shared';
 import { findOrgMembers } from '@/bypassAcl/appGuestServices';
 import { db } from '@/database/client';
-import { mintGuestToken } from './guestToken';
+import { mintGuestToken } from '../../auth/core/tokens/guestToken';
 import type { DbUser } from '@/database/db';
 
 /**
