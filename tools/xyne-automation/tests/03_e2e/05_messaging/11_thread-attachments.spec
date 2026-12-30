@@ -40,7 +40,7 @@
 * verifying "text=sample-notes.txt" is visible on stored user "admin-1" channel "channel-threads" message "message-attachments" in "[data-testid='thread-panel'] [data-component='ThreadList']"
 * verifying "text=sample-archive.zip" is visible on stored user "admin-1" channel "channel-threads" message "message-attachments" in "[data-testid='thread-panel'] [data-component='ThreadList']"
 
-## A CSV attached to a thread reply shows as an inline table
+## A CSV attached to a thread reply shows as a file chip
 * Using browser
 * Ensuring user "admin-1" is logged in
 * Posting thread root "message-thread-root" with text "Thread root for a CSV reply" in channel "channel-threads" for user "admin-1"
@@ -50,7 +50,7 @@
 * Attaching fixture file "sample-data.csv" to the open thread reply
 * clicking on "[data-testid='thread-panel'] [data-testid='send-message-button']"
 * Verifying stored message "message-csv" in channel "channel-threads" for user "admin-1" is visible in open thread
-* verifying "[data-testid='inline-csv-preview']:has-text('Platform')" is visible on stored user "admin-1" channel "channel-threads" message "message-csv" in "[data-testid='thread-panel'] [data-component='ThreadList']"
+* verifying "text=sample-data.csv" is visible on stored user "admin-1" channel "channel-threads" message "message-csv" in "[data-testid='thread-panel'] [data-component='ThreadList']"
 
 ## A blocked file type is rejected from a thread reply
 * Using browser

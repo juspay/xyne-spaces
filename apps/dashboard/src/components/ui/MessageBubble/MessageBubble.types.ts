@@ -82,6 +82,7 @@ export interface MessageBubbleProps {
    * whether a call card is on screen there, so a bare call link's text can give way to it.
    */
   callLinkCardShown?: boolean;
+  canvasCardShown?: boolean;
   searchItemView?: boolean;
   afterTextContent?: React.ReactNode;
   /** Rendered on the sender/timestamp line, after the timestamp. */

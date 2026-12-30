@@ -1,5 +1,9 @@
 import { clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+import { extendTailwindMerge } from 'tailwind-merge';
+
+const twMerge = extendTailwindMerge({
+  extend: { theme: { container: ['ai-content', 'chat-card'] } },
+});
 
 /**
  * Utility function to merge Tailwind classes

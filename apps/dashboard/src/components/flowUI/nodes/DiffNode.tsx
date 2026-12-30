@@ -1,12 +1,16 @@
 import React, { useContext, useMemo, useState } from 'react';
 import { parsePatchFiles } from '@pierre/diffs';
 import { PatchDiff } from '@pierre/diffs/react';
-import { GitCompare, MaximizeFourArrow } from '@xyne/icons';
+import { CopyCopied, CopyDefault, GitCompare } from '@xyne/icons';
 import type { DiffProps, FlowComponent } from '@xyne/shared';
+import { useCopyButton } from '../../../hooks/useCopyButton';
 import { useFlow } from '../FlowContext';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
-import { useDiffsTheme } from './useDiffsTheme';
+import { CARD_ICON_BUTTON, CardFoldToggle, CardHeader, CardShell } from './cardPrimitives';
+import { cn } from '../../../utils/classNames';
+import { DIFFS_TYPOGRAPHY, SOFT_DIFF_TINTS, useDiffsTheme } from './useDiffsTheme';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
+import { expandIntoPanel } from './panelExpand';
 
 function diffStat(patch: string): { added: number; removed: number } {
   let added = 0;
@@ -65,6 +69,35 @@ const RawPatch: React.FC<{ patch: string }> = ({ patch }) => (
   </pre>
 );
 
+const PatchView: React.FC<{ patch: string; renderable: boolean }> = ({ patch, renderable }) => {
+  const themeOptions = useDiffsTheme();
+  if (!renderable) return <RawPatch patch={patch} />;
+  return (
+    <ArtifactRenderBoundary fallbackText={patch}>
+      <PatchDiff
+        patch={patch}
+        options={{
+          ...themeOptions,
+          disableFileHeader: true,
+          diffStyle: 'unified',
+          diffIndicators: 'classic',
+          overflow: 'scroll',
+        }}
+        disableWorkerPool
+      />
+    </ArtifactRenderBoundary>
+  );
+};
+
+const COLLAPSED_LINES = 10;
+
+function hunkLineCount(patch: string): number {
+  const lines = patch.split('\n');
+  const first = lines.findIndex(line => line.startsWith('@@'));
+  if (first === -1) return lines.length;
+  return lines.slice(first).filter(line => !line.startsWith('@@') && line !== '').length;
+}
+
 const DiffStat: React.FC<{ added: number; removed: number }> = ({ added, removed }) => (
   <span className='shrink-0 font-mono text-xs tabular-nums'>
     <span className='text-(--diff-stat-add-fg)'>+{added}</span>{' '}
@@ -77,64 +110,104 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
 }) => {
   const props = node.props as DiffProps | undefined;
   const [expanded, setExpanded] = useState(false);
-  const themeOptions = useDiffsTheme();
-  const { conversationId } = useFlow();
+  const { copied, copy } = useCopyButton();
+  const flow = useFlow();
+  const { conversationId } = flow;
   // A copy of this card lives inside its own widget-preview thread panel; hide the
   // Maximize there so it can't open a nested preview.
   const insidePreview = useContext(InsideWidgetPreviewContext);
   const stat = useMemo(() => diffStat(props?.patch ?? ''), [props?.patch]);
   const renderable = useMemo(() => isRenderablePatch(props?.patch ?? ''), [props?.patch]);
+  const lineCount = useMemo(() => hunkLineCount(props?.patch ?? ''), [props?.patch]);
+  const [showAll, setShowAll] = useState(false);
 
   if (!props?.patch || !props.path) return null;
   const { path, patch } = props;
+  const foldable = lineCount > COLLAPSED_LINES;
 
-  const diffOptions = {
-    ...themeOptions,
-    disableFileHeader: true,
-    diffStyle: 'unified' as const,
-    overflow: 'scroll' as const,
-  };
-
-  const patchView = renderable ? (
-    <ArtifactRenderBoundary fallbackText={patch}>
-      <PatchDiff patch={patch} options={diffOptions} disableWorkerPool />
-    </ArtifactRenderBoundary>
-  ) : (
-    <RawPatch patch={patch} />
+  const patchView = <PatchView patch={patch} renderable={renderable} />;
+  const previewBody = (
+    <>
+      <div className='flex min-w-0 items-center justify-between gap-2'>
+        <span className='truncate font-mono text-sm text-foreground' title={path}>
+          {path}
+        </span>
+        <DiffStat added={stat.added} removed={stat.removed} />
+      </div>
+      <div
+        className={cn(
+          'overflow-auto rounded-xl border border-border',
+          DIFFS_TYPOGRAPHY,
+          SOFT_DIFF_TINTS,
+        )}
+      >
+        <PatchView patch={patch} renderable={renderable} />
+      </div>
+    </>
   );
+  const expand = (): void =>
+    expandIntoPanel(
+      flow,
+      {
+        nodeId: node.id,
+        kind: 'diff',
+        title: path.split('/').pop() || path,
+        render: () => previewBody,
+      },
+      () => setExpanded(true),
+    );
 
   return (
-    <section
-      className='flow-artifact-wide flex w-full flex-col overflow-hidden rounded-xl border border-border bg-muted/40'
-      style={node.style}
-    >
-      <div className='flex items-center justify-between gap-2 px-4 py-3'>
-        <div className='flex min-w-0 items-center gap-2'>
-          <GitCompare size={16} aria-label='Diff' className='shrink-0 text-muted-foreground' />
-          <span className='truncate font-mono text-xs text-foreground' title={path}>
+    <CardShell style={node.style}>
+      <CardHeader
+        className='px-4 py-2.5'
+        icon={<GitCompare size={16} aria-label='Diff' />}
+        title={
+          <span className='font-mono text-xs font-normal' title={path}>
             {path}
           </span>
-        </div>
-        <div className='flex shrink-0 items-center gap-2'>
-          <DiffStat added={stat.added} removed={stat.removed} />
-          {!insidePreview && (
-            <button
-              type='button'
-              onClick={() => setExpanded(true)}
-              aria-label='Expand diff'
-              className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-              data-track-category='DIFF_ARTIFACT'
-              data-track-name='EXPAND_DIFF'
-            >
-              <MaximizeFourArrow size={16} className='shrink-0' />
-            </button>
-          )}
-        </div>
-      </div>
+        }
+        meta={<DiffStat added={stat.added} removed={stat.removed} />}
+        actions={
+          <button
+            type='button'
+            onClick={() => copy(patch)}
+            aria-label={copied ? 'Copied' : 'Copy diff'}
+            className={CARD_ICON_BUTTON}
+            data-track-category='DIFF_ARTIFACT'
+            data-track-name='COPY_DIFF'
+          >
+            {copied ? (
+              <CopyCopied size={16} className='shrink-0' />
+            ) : (
+              <CopyDefault size={16} className='shrink-0' />
+            )}
+          </button>
+        }
+        onExpand={insidePreview ? undefined : expand}
+        expandAriaLabel='Expand diff'
+        trackCategory='DIFF_ARTIFACT'
+        trackName='EXPAND_DIFF'
+      />
 
-      <div className='max-h-[420px] overflow-auto border-t border-border text-xs [--diffs-gap-inline:16px]'>
+      <div
+        className={cn(
+          'border-t border-border',
+          DIFFS_TYPOGRAPHY,
+          SOFT_DIFF_TINTS,
+          foldable && !showAll ? 'max-h-[216px] overflow-hidden' : 'max-h-[560px] overflow-auto',
+        )}
+      >
         {patchView}
       </div>
+      {foldable && (
+        <CardFoldToggle
+          expanded={showAll}
+          onToggle={() => setShowAll(open => !open)}
+          collapsedLabel={`Show all ${lineCount} lines`}
+          trackCategory='DIFF_ARTIFACT'
+        />
+      )}
 
       <WidgetPreview
         open={expanded}
@@ -146,16 +219,8 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
         conversationId={conversationId ?? undefined}
         tracking={{ category: 'DIFF_ARTIFACT', closeName: 'CLOSE_DIFF_PREVIEW' }}
       >
-        <div className='flex min-w-0 items-center justify-between gap-2'>
-          <span className='truncate font-mono text-sm text-foreground' title={path}>
-            {path}
-          </span>
-          <DiffStat added={stat.added} removed={stat.removed} />
-        </div>
-        <div className='overflow-auto rounded-xl border border-border text-xs [--diffs-gap-inline:16px]'>
-          {patchView}
-        </div>
+        {previewBody}
       </WidgetPreview>
-    </section>
+    </CardShell>
   );
 };

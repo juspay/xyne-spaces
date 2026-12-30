@@ -50,10 +50,10 @@ export function ThreadCitationChip({
   const chipClass =
     'claw-citation-chip ' +
     'inline-flex items-center gap-1 align-middle ' +
-    'px-1.5 h-5 max-w-[180px] mx-[2px] rounded-xl ' +
-    'text-[10px] font-medium leading-none ' +
-    'bg-muted border border-border/50 ' +
-    'hover:bg-accent hover:border-border ' +
+    'px-1.5 h-5 max-w-[180px] mx-[2px] rounded-md ' +
+    'text-xs leading-none text-foreground ' +
+    'bg-foreground/5 ' +
+    'hover:bg-foreground/8 ' +
     'transition-colors';
 
   const chipInner = (

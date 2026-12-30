@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { queries } from '../../../zero/queries';
 import { ChatBubble } from '../ChatBubble/ChatBubble';
+import { MessageRenderBoundary } from '../MessageRenderBoundary/MessageRenderBoundary';
 import { DatePill } from '../DatePill';
 import { type ChatListItemWithSeparator } from '../../../utils/chatUtils';
 import { shouldShowAvatar } from '../ChatList/ChatListUtils';
@@ -216,9 +217,11 @@ const ChatListItemComponent = ({
       data-index={dataIndex}
       id={`conv-${conversation.conversationId}`}
       data-hash-id={`conv-${conversation.conversationId}`}
-      className={`${showAvatar ? 'pt-4' : 'pt-1'} pb-1`}
+      className={showAvatar ? '[&>[data-message-id]]:pt-1' : undefined}
     >
-      {bubble}
+      <MessageRenderBoundary key={message.messageId} messageId={message.messageId}>
+        {bubble}
+      </MessageRenderBoundary>
       <PendingSendStatus messageId={pendingMessageId} />
     </div>
   );

@@ -47,10 +47,11 @@ export const TextareaNode: React.FC<TextareaNodeProps> = ({ node }) => {
       <Textarea
         value={value}
         placeholder={props.placeholder}
+        rows={props.rows}
         disabled={state.submitting}
         onChange={handleChange}
         onBlur={handleBlur}
-        className={cn(error && isTouched && 'border-destructive')}
+        className={cn('field-sizing-content max-h-80', error && isTouched && 'border-destructive')}
       />
       {error && isTouched && <p className='text-xs text-destructive'>{error}</p>}
     </div>

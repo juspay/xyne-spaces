@@ -142,6 +142,7 @@ import {
 import type { ChannelPublishedTab } from './schema.js';
 import { DEFAULT_ROLE_NAME_TO_ENUM } from '../utils/roleFrameworkUtils.js';
 import { SUMMARY_PROMPT_MAX_LENGTH } from '../templates/callSummary.js';
+import { CONVERSATION_TITLE_MAX_LENGTH } from './agentThreads.js';
 import { z } from 'zod';
 import { SDLC_HUB_KNOWLEDGE_FOLDER, sdlcTrackStatusSchema } from '../sdlc.js';
 import type { CallParticipantMetadata } from '../types/call.js';
@@ -2255,6 +2256,31 @@ export const mutators = defineMutators({
         await tx.mutate.conversations.update({
           conversationId,
           pinned: !conversation.pinned,
+        });
+      },
+    ),
+    updateTitle: defineMutator(
+      z.object({
+        conversationId: z.string(),
+        title: z
+          .string()
+          .max(CONVERSATION_TITLE_MAX_LENGTH, `Thread title must be ${CONVERSATION_TITLE_MAX_LENGTH} characters or less`)
+          .nullable(),
+      }),
+      async ({ tx, args: { conversationId, title } }) => {
+        const conversation = await tx.run(
+          zql.conversations.where('conversationId', conversationId).one(),
+        );
+        if (!conversation) {
+          throw new Error("Conversation doesn't exist");
+        }
+        if (conversation.ticketId) {
+          throw new Error('Ticket threads keep their ticket title');
+        }
+
+        await tx.mutate.conversations.update({
+          conversationId,
+          title: title?.trim() ? title.trim() : null,
         });
       },
     ),
@@ -10467,6 +10493,7 @@ export const mutators = defineMutators({
             threadReplyNotificationsEnabled: true,
             channelWideMentionsEnabled: true,
             showThreadTags: false,
+            showChannelAgentThreads: false,
             ...fields,
             createdAt: timestamp,
             updatedAt: timestamp,
@@ -10504,6 +10531,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: false,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10540,6 +10568,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: false,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10576,6 +10605,44 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags,
+            showChannelAgentThreads: false,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          });
+        }
+      },
+    ),
+    setShowChannelAgentThreads: defineMutator(
+      z.object({
+        id: z.string(),
+        showChannelAgentThreads: z.boolean(),
+        timestamp: z.number(),
+      }),
+      async ({ tx, ctx, args: { id, showChannelAgentThreads, timestamp } }) => {
+        const existing = await tx.run(
+          zql.user_preferences.where('userId', ctx.userID).one(),
+        );
+        if (existing) {
+          await tx.mutate.user_preferences.update({
+            id: existing.id,
+            showChannelAgentThreads,
+            updatedAt: timestamp,
+          });
+        } else {
+          await tx.mutate.user_preferences.insert({
+            workspaceId: ctx.workspaceId,
+            id,
+            userId: ctx.userID,
+            channelSortOrder: ChannelSortOrder.RECENCY,
+            enterSendsMessage: true,
+            allowThreadBroadcastMentions: false,
+            globalDesktopNotificationLevel: NotificationLevel.MENTIONS_ONLY,
+            globalMobileNotificationLevel: NotificationLevel.MENTIONS_ONLY,
+            threadReplyNotificationsEnabled: true,
+            channelWideMentionsEnabled: true,
+            notificationKeywords: '[]',
+            showThreadTags: false,
+            showChannelAgentThreads,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10612,6 +10679,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: false,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10665,6 +10733,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: channelWideMentionsEnabled ?? true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: false,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10702,6 +10771,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords,
             showThreadTags: false,
+            showChannelAgentThreads: false,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10739,6 +10809,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: false,
             recordingDefaultSummaryTemplateId,
             createdAt: timestamp,
             updatedAt: timestamp,

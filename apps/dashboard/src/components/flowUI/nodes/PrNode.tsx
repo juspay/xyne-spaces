@@ -1,7 +1,8 @@
 import React, { useContext, useMemo, useState } from 'react';
-import { GitBranch } from '@xyne/icons';
+import { ExternalLink, GitBranch } from '@xyne/icons';
 import type { FlowComponent, PrProps, PrStatus, PrProvider } from '@xyne/shared';
 import { useFlow } from '../FlowContext';
+import { CARD_ICON_BUTTON, CardHeader, CardShell } from './cardPrimitives';
 import { WidgetPreview, InsideWidgetPreviewContext } from './WidgetPreview';
 import { cn } from '../../../utils/classNames';
 import { MarkdownMessageRenderer } from '../../ui/MessageBubble/MarkdownMessageRenderer';
@@ -139,25 +140,46 @@ export const PrNode: React.FC<PrNodeProps> = ({ node }) => {
 
   return (
     <CardShell style={node.style}>
-      <div className='flex flex-col gap-3 p-4'>
-        <StatusBadge status={props.status} />
-        <TitleBlock ticketId={props.ticketId} title={props.title} desc={props.desc} />
-      </div>
-
-      <div className='flex items-center gap-2 border-t border-border bg-foreground/3 px-4 py-3'>
-        {!insidePreview && (
-          <button
-            type='button'
-            onClick={() => setDetailsOpen(true)}
-            className='rounded-lg border border-border bg-background px-2 py-1.5 text-sm font-medium leading-[1.2] text-foreground'
-            data-track-category='PR_ARTIFACT'
-            data-track-name='OPEN_DETAILS_PREVIEW'
-          >
-            View Details
-          </button>
-        )}
-        {prUrl && <FooterLink href={prUrl}>{providerOpenLabel(props.provider)}</FooterLink>}
-      </div>
+      <CardHeader
+        className='px-4 py-2.5'
+        icon={<GitBranch size={16} style={{ color: STATUS_META[props.status].fgVar }} />}
+        title={
+          <>
+            {props.ticketId && (
+              <span className='font-normal text-muted-foreground'>{props.ticketId} </span>
+            )}
+            {props.title}
+          </>
+        }
+        meta={<StatusPill status={props.status} />}
+        actions={
+          prUrl ? (
+            <a
+              href={prUrl}
+              target='_blank'
+              rel='noopener noreferrer'
+              aria-label={providerOpenLabel(props.provider)}
+              className={cn(
+                CARD_ICON_BUTTON,
+                'text-muted-foreground! no-underline! hover:text-foreground!',
+              )}
+              data-track-category='PR_ARTIFACT'
+              data-track-name='CLICK_OPEN_PR'
+            >
+              <ExternalLink size={16} className='shrink-0' />
+            </a>
+          ) : undefined
+        }
+        onExpand={insidePreview ? undefined : (): void => setDetailsOpen(true)}
+        expandAriaLabel='View pull request details'
+        trackCategory='PR_ARTIFACT'
+        trackName='OPEN_DETAILS_PREVIEW'
+      />
+      {props.desc && (
+        <p className='-mt-1 mb-3 line-clamp-1 px-4 text-xs leading-4 text-muted-foreground'>
+          {props.desc}
+        </p>
+      )}
 
       {!insidePreview && (
         <WidgetPreview
@@ -184,18 +206,6 @@ export const PrNode: React.FC<PrNodeProps> = ({ node }) => {
   );
 };
 
-const CardShell: React.FC<{
-  children: React.ReactNode;
-  style?: React.CSSProperties | undefined;
-}> = ({ children, style }) => (
-  <div
-    className='flex w-full max-w-[450px] flex-col overflow-hidden rounded-xl border border-border bg-muted/40'
-    style={style}
-  >
-    {children}
-  </div>
-);
-
 const StatusBadge: React.FC<{ status: PrStatus }> = ({ status }) => {
   const { label, bgVar, fgVar } = STATUS_META[status];
   return (
@@ -209,38 +219,17 @@ const StatusBadge: React.FC<{ status: PrStatus }> = ({ status }) => {
   );
 };
 
-const TitleBlock: React.FC<{
-  ticketId?: string | undefined;
-  title: string;
-  desc?: string | undefined;
-}> = ({ ticketId, title, desc }) => (
-  <div className='flex flex-col gap-1.5'>
-    <p className='text-[15px] font-semibold leading-[1.3] text-foreground'>
-      {ticketId && <span className='text-muted-foreground'>{ticketId} </span>}
-      {title}
-    </p>
-    {desc && <p className='line-clamp-2 text-sm leading-[1.4] text-muted-foreground'>{desc}</p>}
-  </div>
-);
-
-// Card-footer "Open in <Provider>" link. This lives INSIDE the `.jp-message-html`
-// container, so `text-foreground! no-underline!` are needed to beat the global
-// `.jp-message-html a` rule (blue + underline) that otherwise wins by specificity.
-const FooterLink: React.FC<{
-  href: string;
-  children: React.ReactNode;
-}> = ({ href, children }) => (
-  <a
-    href={href}
-    target='_blank'
-    rel='noopener noreferrer'
-    className='rounded-lg px-2 py-1.5 text-sm font-medium leading-[1.2] text-foreground! no-underline! hover:text-foreground!'
-    data-track-category='PR_ARTIFACT'
-    data-track-name='CLICK_OPEN_PR'
-  >
-    {children}
-  </a>
-);
+const StatusPill: React.FC<{ status: PrStatus }> = ({ status }) => {
+  const { label, bgVar, fgVar } = STATUS_META[status];
+  return (
+    <span
+      className='rounded px-1.5 py-px text-xs font-medium leading-[18px]'
+      style={{ backgroundColor: bgVar, color: fgVar }}
+    >
+      {label.replace(/^PR /, '')}
+    </span>
+  );
+};
 
 // ── Preview footer ──────────────────────────────────────────────────────────
 // The PR / ticket link-buttons shown in the WidgetPreview left-panel footer,

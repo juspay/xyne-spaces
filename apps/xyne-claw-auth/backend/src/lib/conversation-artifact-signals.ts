@@ -128,3 +128,30 @@ export async function recordUploadedArtifacts(args: {
     }
   }
 }
+
+export async function recordThreadUploads(args: {
+  conversationId: string | null | undefined;
+  userId: string | null | undefined;
+  orgId: string | null | undefined;
+  uploads: ReadonlyArray<{ attachmentId?: string | null; fileName?: string | null }> | undefined;
+}): Promise<number> {
+  const conversationId = args.conversationId?.trim();
+  if (!conversationId || !args.userId || !args.uploads?.length) return 0;
+  let recorded = 0;
+  for (const upload of args.uploads) {
+    const attachmentId = upload.attachmentId?.trim();
+    if (!attachmentId) continue;
+    const saved = await safeRecord("thread upload", {
+      conversationId,
+      createdByUserId: args.userId,
+      orgId: args.orgId ?? null,
+      kind: "UPLOAD",
+      refService: "SPACES",
+      refId: attachmentId,
+      title: upload.fileName?.trim() || "Attachment",
+      latestVersionRef: attachmentId,
+    });
+    if (saved) recorded += 1;
+  }
+  return recorded;
+}

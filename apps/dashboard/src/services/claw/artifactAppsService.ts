@@ -67,6 +67,7 @@ export interface ArtifactAppDetail {
    *  against this and not against the highest version number. Null for apps
    *  saved before head tracking. */
   headVersionId: string | null;
+  pendingVersionId?: string | null;
   /** Xyne icon id chosen by the agent on the first build, or by the owner
    *  since. Null renders the fallback mark. */
   icon: string | null;

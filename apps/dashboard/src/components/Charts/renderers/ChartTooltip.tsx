@@ -14,6 +14,7 @@ interface ChartTooltipProps {
   label?: string | number;
   labelFormatter?: (label: string | number) => string;
   hideLabel?: boolean;
+  hideName?: boolean;
   unit?: string | undefined;
   unitPosition?: UnitPosition | undefined;
   /** Overrides the compact KPI formatting for numeric values. */
@@ -46,6 +47,7 @@ export function ChartTooltip({
   label,
   labelFormatter,
   hideLabel,
+  hideName,
   unit,
   unitPosition,
   valueFormatter,
@@ -70,7 +72,7 @@ export function ChartTooltip({
           if (key === '__breach') return null;
           const isBand = key.startsWith('__band');
           const rawName = p.name !== undefined && p.name !== '' ? String(p.name) : '';
-          const name = isBand ? 'Range' : rawName.startsWith('__') ? '' : rawName;
+          const name = isBand ? 'Range' : hideName || rawName.startsWith('__') ? '' : rawName;
           return (
             <div
               key={String(p.dataKey ?? p.name ?? i)}

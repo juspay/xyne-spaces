@@ -13,6 +13,18 @@ const state = vi.hoisted(() => ({
   // Spaces-side ACL: `${conversationId}|${spacesUserId}` pairs that may access.
   spacesAccess: new Set<string>(),
   accessChecks: [] as Array<{ conversationId: string; userId: string }>,
+  panelCommands: [] as Array<Record<string, unknown>>,
+  preference: null as string | null,
+  workspaceId: "ws-1" as string | null,
+}));
+
+vi.mock("../lib/panel-focus.js", () => ({
+  readPanelCommands: vi.fn(async () => state.panelCommands),
+  readThreadPreference: vi.fn(async () => state.preference),
+}));
+vi.mock("../lib/spaces-db.js", () => ({
+  getWorkspaceIdForUser: vi.fn(async () => state.workspaceId),
+  requestWorkspaceHint: () => undefined,
 }));
 
 vi.mock("../lib/users-jit.js", () => ({ orgIdForSpacesUser: vi.fn(async () => undefined) }));
@@ -125,7 +137,105 @@ describe("conversation artifact route authorization", () => {
     // Spaces admits both writers to the thread (a thread follows conversation.read).
     state.spacesAccess = new Set(["cconv10000000000000000000|user-a", "cconv10000000000000000000|user-b"]);
     state.accessChecks = [];
+    state.panelCommands = [];
+    state.preference = null;
+    state.workspaceId = "ws-1";
     vi.clearAllMocks();
+  });
+
+  it("lists Claw files and uploads with their type, size and whether a thumbnail exists", async () => {
+    const claw = { kind: "FILE", refService: "CLAW" };
+    state.tables["ConversationArtifact"] = [
+      artifact({ ...claw, id: "art-pdf", refId: "att-pdf", title: "report.pdf" }),
+      artifact({ ...claw, id: "art-zip", refId: "att-zip", title: "bundle.zip" }),
+      artifact({ ...claw, id: "art-gone", refId: "att-gone", title: "missing.png" }),
+      artifact({ ...claw, id: "art-upload", kind: "UPLOAD", refId: "att-upload", title: "photo.png" }),
+      artifact({ id: "art-spaces", kind: "UPLOAD", refService: "SPACES", refId: "att-upload", title: "photo.png" }),
+    ];
+    state.tables["ChatAttachment"] = [
+      { id: "att-pdf", metadata: null, mimeType: "application/pdf", size: 2048, thumbnailUrl: "chat-attachments/a/report.pdf_thumb.jpg" },
+      { id: "att-zip", metadata: null, mimeType: "application/zip", size: 99, thumbnailUrl: null },
+      { id: "att-upload", metadata: null, mimeType: "image/png", size: 500, thumbnailUrl: "chat-attachments/a/photo.png_thumb.jpg" },
+    ];
+    const listed = await requestJson("GET", "/?conversationId=cconv10000000000000000000");
+    const byId = Object.fromEntries(listed.body["artifacts"].map((a: Record<string, unknown>) => [a["id"], a]));
+    expect(byId["art-pdf"]).toMatchObject({ mimeType: "application/pdf", size: 2048, hasThumbnail: true });
+    expect(byId["art-zip"]).toMatchObject({ mimeType: "application/zip", size: 99, hasThumbnail: false });
+    expect(byId["art-gone"]).not.toHaveProperty("hasThumbnail");
+    expect(byId["art-upload"]).toMatchObject({ mimeType: "image/png", size: 500, hasThumbnail: true });
+    expect(byId["art-spaces"]).not.toHaveProperty("mimeType");
+    expect(JSON.stringify(listed.body)).not.toContain("_thumb.jpg");
+  });
+
+  it("names a build's app only to people the app lets in, and keeps the file either way", async () => {
+    const builds = ["private", "shared", "archived", "elsewhere"];
+    state.tables["ConversationArtifact"] = builds.map((name) =>
+      artifact({ id: `art-${name}`, kind: "FILE", refService: "CLAW", refId: `att-${name}`, title: `${name}.tsx` }),
+    );
+    state.tables["ChatAttachment"] = builds.map((name) => ({
+      id: `att-${name}`,
+      metadata: { reactArtifact: { appId: `app-${name}`, versionId: `ver-${name}`, title: name } },
+      mimeType: "application/json",
+      size: 10,
+      thumbnailUrl: null,
+    }));
+    const app = { orgId: ORG, ownerUserId: "user-a", workspaceId: "ws-1", visibility: "WORKSPACE", isArchived: false };
+    state.tables["ArtifactApp"] = [
+      { ...app, id: "app-private", visibility: "PRIVATE" },
+      { ...app, id: "app-shared" },
+      { ...app, id: "app-archived", isArchived: true },
+      { ...app, id: "app-elsewhere", workspaceId: "ws-2" },
+    ];
+    const appsFor = async (userId: string): Promise<Record<string, unknown>> => {
+      const listed = await requestJson("GET", "/?conversationId=cconv10000000000000000000", { userId });
+      expect(listed.body["artifacts"]).toHaveLength(builds.length);
+      return Object.fromEntries(
+        listed.body["artifacts"].map((a: Record<string, any>) => [a["id"], a["app"]?.appId ?? null]),
+      );
+    };
+    expect(await appsFor("user-a")).toEqual({
+      "art-private": "app-private",
+      "art-shared": "app-shared",
+      "art-archived": null,
+      "art-elsewhere": "app-elsewhere",
+    });
+    expect(await appsFor("user-b")).toEqual({
+      "art-private": null,
+      "art-shared": "app-shared",
+      "art-archived": null,
+      "art-elsewhere": null,
+    });
+    state.workspaceId = null;
+    expect(Object.values(await appsFor("user-b")).every((appId) => appId === null)).toBe(true);
+  });
+
+  it("sends the thread's panel commands and preference to a member who can read it", async () => {
+    state.panelCommands = [{ home: true }, { closeTab: "Plan" }];
+    state.preference = "open";
+    const listed = await requestJson("GET", "/?conversationId=cconv10000000000000000000", { userId: "user-b" });
+    expect(listed.body["commands"]).toEqual([{ home: true }, { closeTab: "Plan" }]);
+    expect(listed.body["preference"]).toBe("open");
+  });
+
+  it("keeps the thread's panel commands and preference from a user Spaces denies", async () => {
+    state.panelCommands = [{ home: true }, { closeTab: "Plan" }];
+    state.preference = "open";
+    const listed = await requestJson("GET", "/?conversationId=cconv10000000000000000000", { userId: "user-e" });
+    expect(listed.status).toBe(200);
+    expect(listed.body["artifacts"]).toEqual([]);
+    expect(listed.body).not.toHaveProperty("commands");
+    expect(listed.body).not.toHaveProperty("preference");
+  });
+
+  it("keeps a removed member who once posted to their own items", async () => {
+    state.spacesAccess.delete("cconv10000000000000000000|user-b");
+    state.tables["ConversationArtifact"]!.push(artifact({ id: "art-own", refId: "pv-3", createdByUserId: "user-b" }));
+    state.panelCommands = [{ home: true }];
+    const listed = await requestJson("GET", "/?conversationId=cconv10000000000000000000", { userId: "user-b" });
+    expect(listed.body["artifacts"].map((a: { id: string }) => a.id)).toEqual(["art-own"]);
+    expect(listed.body).not.toHaveProperty("commands");
+    expect((await requestJson("GET", "/art-1", { userId: "user-b" })).status).toBe(404);
+    expect((await requestJson("GET", "/art-own", { userId: "user-b" })).status).toBe(200);
   });
 
   it("lets a participant GET an artifact they did not create", async () => {

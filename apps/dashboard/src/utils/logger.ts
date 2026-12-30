@@ -264,6 +264,7 @@ export const Event = {
   ZERO_RUN_CALLED: 'zero_run_called',
   THREAD_CONTEXT_BUTTON_CLICKED: 'thread_context_button_clicked',
   THREAD_CONTEXT_SUBMITTED: 'thread_context_submitted',
+  THREAD_TITLE_UPDATE_FAILED: 'thread_title_update_failed',
   KANBAN_ENTITY_LOADED: 'kanban_entity_loaded',
 } as const;
 

@@ -8,17 +8,13 @@ import { ArtifactAppSettings } from '../AIScreen/ReactArtifact/ArtifactAppSettin
 import { ReactArtifactView } from '../AIScreen/ReactArtifact/LazyReactArtifactView';
 import type { ReactArtifactRef } from '../AIScreen/ReactArtifact';
 import { updateAppSnapshot } from '../../hooks/barItems';
-import {
-  getArtifactApp,
-  publishArtifactApp,
-  unpublishArtifactApp,
-  updateArtifactAppIcon,
-} from '../../services/claw/artifactAppsService';
+import { getArtifactApp, updateArtifactAppIcon } from '../../services/claw/artifactAppsService';
 import { clawErrorText } from '../../services/claw/clawRequest';
 import { copyTextToClipboard } from '../../utils/clipboardUtils';
 import { appFolderName, appInitCommand, appPushCommand } from './appInitCommand';
 import { canOpenOn, describeSurfaces, libraryAppPath } from './appSurfaces';
 import { useNavigate } from '../../hooks/useWorkspaceNavigate';
+import { ArtifactAppPublishButton } from './ArtifactAppPublishButton';
 import type { XyneAppContext, XyneContextChannel } from '../AIScreen/ReactArtifact';
 
 /**
@@ -134,17 +130,6 @@ export const ArtifactAppHost = ({
     void queryClient.invalidateQueries({ queryKey: ['artifact-apps'] });
   }, [queryClient, appId]);
 
-  const publish = useMutation({
-    mutationFn: () => publishArtifactApp(app?.id ?? '', shown?.id ?? ''),
-    onSuccess: invalidate,
-    onError: (e: unknown) => setError(clawErrorText(e, 'Could not publish this app.')),
-  });
-  const unpublish = useMutation({
-    mutationFn: () => unpublishArtifactApp(app?.id ?? ''),
-    onSuccess: invalidate,
-    onError: (e: unknown) => setError(clawErrorText(e, 'Could not unpublish this app.')),
-  });
-
   // The bars draw apps from a localStorage snapshot rather than this query, so
   // a new mark has to be written there too or the rail keeps the old icon
   // until the next full load. Same pairing as the chat pane's own edit.
@@ -201,7 +186,6 @@ export const ArtifactAppHost = ({
   }
 
   const isPublished = app.visibility === 'WORKSPACE';
-  const busy = publish.isPending || unpublish.isPending;
 
   const header = (
     <div className='flex items-center gap-3 border-b border-border px-4 py-2'>
@@ -218,21 +202,7 @@ export const ArtifactAppHost = ({
         {isPublished ? 'Workspace' : 'Private'}
       </span>
 
-      {app.isOwner && shown && (
-        <Button
-          variant={isPublished ? 'secondary' : 'default'}
-          disabled={busy}
-          onClick={() => {
-            setError(null);
-            if (isPublished) unpublish.mutate();
-            else publish.mutate();
-          }}
-          data-track-category='AskAI'
-          data-track-name={isPublished ? 'ArtifactAppUnpublish' : 'ArtifactAppPublish'}
-        >
-          {isPublished ? 'Unpublish' : 'Publish to workspace'}
-        </Button>
-      )}
+      {shown && <ArtifactAppPublishButton app={app} versionId={shown.id} onError={setError} />}
     </div>
   );
 

@@ -99,6 +99,7 @@ export interface ReactArtifactViewProps {
    * The tab appears only when a caller passes one.
    */
   settingsSlot?: ReactNode;
+  headerActions?: ReactNode;
   /** Shows a save affordance. Omitted when already saved or behind the flag. */
   onSave?: (artifact: ReactArtifactRef) => void;
   /** Drives the save button's appearance without the view owning the request. */

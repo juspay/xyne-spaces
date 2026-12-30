@@ -44,6 +44,16 @@ export function artifactKindIcon(kind: ConversationArtifactKind, className: stri
   }
 }
 
+const SOURCE_ARTIFACT_KINDS: ReadonlySet<ConversationArtifactKind> = new Set([
+  'PAGE',
+  'LINK',
+  'UPLOAD',
+]);
+
+export function artifactWorkspaceTab(kind: ConversationArtifactKind): 'artifacts' | 'sources' {
+  return SOURCE_ARTIFACT_KINDS.has(kind) ? 'sources' : 'artifacts';
+}
+
 export function artifactKindLabel(kind: ConversationArtifactKind): string {
   switch (kind) {
     case 'CANVAS':

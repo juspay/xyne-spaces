@@ -29,7 +29,7 @@ const log = createLogger("artifact-app-session");
 const ARTIFACT_MIME = "application/json";
 const MAX_TITLE = 120;
 
-import { isChatConversation } from "./conversation-kind.js";
+import { isChatConversation, isSpacesThreadId } from "./conversation-kind.js";
 
 export { isChatConversation };
 
@@ -46,6 +46,7 @@ export interface SessionAppResult {
   versionNumber: number;
   /** True on the generation that created the app, false when it versioned one. */
   created: boolean;
+  pending: boolean;
 }
 
 /** Which app a build is for, as `create-app` stamped it on the manifest. */
@@ -150,7 +151,15 @@ export async function attachArtifactToApp(input: {
       return null;
     }
 
-    return await appendSessionVersion({ app: existing, userId, icon, canonical, manifest, contentHash });
+    return await appendSessionVersion({
+      app: existing,
+      userId,
+      icon,
+      canonical,
+      manifest,
+      contentHash,
+      moveHead: !isSpacesThreadId(conversationId),
+    });
   } catch (err) {
     log.error(`failed to attach artifact to an app (conversation ${conversationId}): ${String(err)}`);
     return null;
@@ -213,11 +222,11 @@ async function createSessionApp(input: {
   });
 
   log.info(`app created ${app.id}`);
-  return { appId: app.id, versionId: version.id, versionNumber: 1, created: true };
+  return { appId: app.id, versionId: version.id, versionNumber: 1, created: true, pending: false };
 }
 
 async function appendSessionVersion(input: {
-  app: { id: string; workspaceId: string; icon: string | null };
+  app: { id: string; workspaceId: string; icon: string | null; headVersionId: string | null };
   userId: string;
   /** The agent's pick for THIS build. Adopted only if the app has no icon yet —
    *  an icon the user chose (or an earlier build set) is never replaced. */
@@ -225,6 +234,7 @@ async function appendSessionVersion(input: {
   canonical: Buffer;
   manifest: unknown;
   contentHash: string;
+  moveHead: boolean;
 }): Promise<SessionAppResult> {
   const { app } = input;
 
@@ -235,15 +245,19 @@ async function appendSessionVersion(input: {
     where: { appId_contentHash: { appId: app.id, contentHash: input.contentHash } },
   });
   if (duplicate) {
+    const pending = !input.moveHead && duplicate.id !== app.headVersionId;
     await prisma.artifactApp.update({
       where: { id: app.id },
-      data: { headVersionId: duplicate.id },
+      data: input.moveHead
+        ? { headVersionId: duplicate.id, pendingVersionId: null }
+        : { pendingVersionId: pending ? duplicate.id : null },
     });
     return {
       appId: app.id,
       versionId: duplicate.id,
       versionNumber: duplicate.versionNumber,
       created: false,
+      pending,
     };
   }
 
@@ -272,15 +286,22 @@ async function appendSessionVersion(input: {
     },
   });
 
+  if (!input.moveHead) {
+    await prisma.artifactApp.update({ where: { id: app.id }, data: { pendingVersionId: version.id } });
+    log.info(`app ${app.id} v${versionNumber} saved, waiting for its owner to accept it`);
+    return { appId: app.id, versionId: version.id, versionNumber, created: false, pending: true };
+  }
+
   await prisma.artifactApp.update({
     where: { id: app.id },
     data: {
       headVersionId: version.id,
+      pendingVersionId: null,
       updatedAt: new Date(),
       ...(!app.icon && input.icon ? { icon: input.icon } : {}),
     },
   });
 
   log.info(`app ${app.id} advanced to v${versionNumber}`);
-  return { appId: app.id, versionId: version.id, versionNumber, created: false };
+  return { appId: app.id, versionId: version.id, versionNumber, created: false, pending: false };
 }

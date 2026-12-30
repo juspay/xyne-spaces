@@ -44,6 +44,7 @@ import VideoViewer from '../../FileViewer/VideoViewer';
 import { QueryResultType } from '@rocicorp/zero';
 import { queries } from '../../../zero/queries';
 import { useAuthContext } from '../../../providers/AuthProvider';
+import useMeasure from '../../../hooks/useMeasure';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useWindowWidth } from '../../../hooks/useWindowWidth';
 import { toast } from 'sonner';
@@ -53,6 +54,8 @@ import { DownloadButton } from './DownloadButton';
 import { DeleteButton } from './DeleteButton';
 import { InlineCsvFile } from './InlineCsvFile';
 import { isCsvFile } from './csvPreview';
+import { getImageTileSize } from './imageTileSize';
+import { getVideoRatio } from './videoRowLayout';
 
 import { CopyCopied, CopyDefault } from '@xyne/icons';
 import { useClipboard } from '../../../hooks/useClipboard';
@@ -73,6 +76,7 @@ interface MessageAttachmentProps {
   fullSize?: boolean;
   /** When true (multiple image attachments in the same message), enforce uniform 256px height */
   isInMultiImageGroup?: boolean;
+  inVideoRow?: boolean;
   // Thread context props
   conversationId?: string;
   channelId?: string;
@@ -81,6 +85,7 @@ interface MessageAttachmentProps {
   extraActions?: React.ReactNode;
   // Parent message data for thread panel preview
   parentMessage?: AttachmentRef['parentMessage'];
+  sharedByAgent?: boolean;
 }
 
 //to check the who can delete and delete the attachment
@@ -153,6 +158,31 @@ const Preview: React.FC<{
   }, [imageBlob, onImageBlobChange]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<boolean>(false);
+  const { isMobile } = usePlatform();
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const usesImageTile = isImage && !isMobile && !isInGrid && !fullSize && !compact;
+  const imageTile = useMemo(
+    () =>
+      usesImageTile
+        ? getImageTileSize(
+            width ?? naturalSize?.width,
+            height ?? naturalSize?.height,
+            Boolean(isInMultiImageGroup),
+          )
+        : null,
+    [usesImageTile, width, height, naturalSize, isInMultiImageGroup],
+  );
+  const imageTileStyle: React.CSSProperties | undefined = imageTile
+    ? imageTile.crop
+      ? { width: imageTile.width, height: imageTile.height }
+      : {
+          width: imageTile.width,
+          maxWidth: '100%',
+          height: 'auto',
+          aspectRatio: `${imageTile.width} / ${imageTile.height}`,
+        }
+    : undefined;
+  const missingImageTile = usesImageTile ? getImageTileSize(width, height, true) : null;
 
   // Calculate dimensions from stored width/height or fallback to calculated
   const fixedHeight = isInGrid ? 350 : compact ? 64 : 256;
@@ -250,8 +280,6 @@ const Preview: React.FC<{
     calculatedWidth,
   ]);
 
-  const { isMobile } = usePlatform();
-
   if (isLoading) {
     return (
       <div
@@ -262,16 +290,18 @@ const Preview: React.FC<{
         style={
           isInGrid || fullSize
             ? undefined
-            : imageWidth
-              ? {
-                  height: actualDisplayHeight,
-                  width: `${imageWidth}px`,
-                  minWidth: `${imageWidth}px`,
-                }
-              : {
-                  width: '100%',
-                  minWidth: '256px',
-                }
+            : imageTileStyle
+              ? imageTileStyle
+              : imageWidth
+                ? {
+                    height: actualDisplayHeight,
+                    width: `${imageWidth}px`,
+                    minWidth: `${imageWidth}px`,
+                  }
+                : {
+                    width: '100%',
+                    minWidth: '256px',
+                  }
         }
       />
     );
@@ -303,9 +333,12 @@ const Preview: React.FC<{
         <div
           className={cn(
             'h-full w-full bg-muted flex flex-col items-center justify-center gap-2 p-4',
-            !isMobile && 'min-w-64 min-h-[256px]',
+            !isMobile && !missingImageTile && 'min-w-64 min-h-[256px]',
             fullSize && 'min-h-[256px]',
           )}
+          {...(missingImageTile && {
+            style: { width: missingImageTile.width, height: missingImageTile.height },
+          })}
         >
           {isVideo ? (
             <>
@@ -392,6 +425,26 @@ const Preview: React.FC<{
             />
           </div>
         </div>
+      );
+    }
+
+    if (isImage && usesImageTile) {
+      return (
+        <img
+          src={imageBlobUrl}
+          alt={fileName}
+          className='block'
+          loading='lazy'
+          style={imageTileStyle && { ...imageTileStyle, objectFit: 'cover' }}
+          onLoad={event => {
+            if (width && height) return;
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setNaturalSize({ width: naturalWidth, height: naturalHeight });
+            }
+          }}
+          onError={() => setError(true)}
+        />
       );
     }
 
@@ -909,6 +962,7 @@ const InlineVideoPlayer: React.FC<{
   height?: number | undefined;
   width?: number | undefined;
   isInGrid?: boolean | undefined;
+  inVideoRow?: boolean | undefined;
   conversationId?: string;
   channelId?: string;
   replyCount?: number;
@@ -926,6 +980,7 @@ const InlineVideoPlayer: React.FC<{
   thumbnailUrl,
   fileSize,
   isInGrid,
+  inVideoRow,
   conversationId,
   channelId,
   replyCount,
@@ -941,6 +996,8 @@ const InlineVideoPlayer: React.FC<{
   const { isMobile } = usePlatform();
   const [loading, setLoading] = useState(true);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const rowBoxRef = useRef<HTMLDivElement | null>(null);
+  const rowBox = useMeasure({ ref: rowBoxRef, observeResize: Boolean(inVideoRow) });
   // Track whether THIS specific video was open in the modal.
   // Used to ensure we only resume playback when THIS video's modal closes,
   // not when any other video's modal fires SET_VIDEO_TIME events.
@@ -1069,6 +1126,11 @@ const InlineVideoPlayer: React.FC<{
     return { width: finalWidth, height: finalHeight };
   }, [width, height, isMobile, isInGrid]);
 
+  const playerSize =
+    inVideoRow && rowBox.width > 0 && rowBox.height > 0
+      ? { width: Math.round(rowBox.width), height: Math.round(rowBox.height) }
+      : dimensions;
+
   // Create inline menu content (3-dot menu for thumbnail state)
   const inlineMenuContent = (
     <Menu.Root>
@@ -1166,15 +1228,18 @@ const InlineVideoPlayer: React.FC<{
   return (
     <>
       <div
+        ref={rowBoxRef}
         className={isInGrid ? 'w-full h-full' : undefined}
         style={
           isInGrid
             ? { contain: 'layout' }
-            : { contain: 'layout', width: dimensions.width, height: dimensions.height }
+            : inVideoRow
+              ? { contain: 'layout', width: '100%', aspectRatio: getVideoRatio({ width, height }) }
+              : { contain: 'layout', width: dimensions.width, height: dimensions.height }
         }
       >
         <div
-          className={`relative bg-black rounded-lg overflow-hidden border border-border shadow-xs w-full h-full ${isInGrid ? '' : 'max-w-md'}`}
+          className={`relative bg-black rounded-lg overflow-hidden border border-border shadow-xs w-full h-full ${isInGrid || inVideoRow ? '' : 'max-w-md'}`}
         >
           {/* Show thumbnail on mobile or until user clicks to play on desktop */}
           {loading ? (
@@ -1263,8 +1328,8 @@ const InlineVideoPlayer: React.FC<{
                 attachmentId={attachmentId}
                 source={null}
                 fileName={fileName}
-                width={dimensions.width}
-                height={dimensions.height}
+                width={playerSize.width}
+                height={playerSize.height}
                 onExpand={() => openModal()}
                 menuContent={inlineMenuContent}
                 ref={videoRef}
@@ -1289,12 +1354,14 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
   isInGrid,
   fullSize,
   isInMultiImageGroup,
+  inVideoRow,
   conversationId,
   channelId,
   replyCount,
   allThreadAttachments,
   extraActions,
   parentMessage,
+  sharedByAgent = false,
 }) => {
   const { isMobile } = usePlatform();
   const isOpen = useSelector(
@@ -1330,6 +1397,7 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
   const isImage =
     isImageFile(attachment.mimetype) ||
     isHeicAttachment(attachment.mimetype, attachment.originalFilename);
+  const isDesktopImageTile = isImage && !compact && !isInGrid && !fullSize && !isMobile;
 
   const handleCardClick = (): void => {
     const fallback: AttachmentRef = {
@@ -1357,6 +1425,11 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
     attachmentViewerActor.send({
       type: isOpen ? 'UPDATE' : 'OPEN',
       ...payload,
+      attachments: sharedByAgent
+        ? payload.attachments.map(ref =>
+            ref.attachmentId === attachment.id ? { ...ref, sharedByAgent } : ref,
+          )
+        : payload.attachments,
     });
   };
 
@@ -1434,6 +1507,7 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
         width={attachment.width ?? undefined}
         duration={metadata?.duration}
         isInGrid={isInGrid}
+        inVideoRow={inVideoRow}
         {...(conversationId && { conversationId })}
         {...(channelId && { channelId })}
         {...(replyCount !== undefined && { replyCount })}
@@ -1449,7 +1523,8 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
     <>
       <div
         className={cn(
-          'message-attachment group/attachment relative flex flex-col bg-card border border-border rounded-lg overflow-hidden hover:shadow-md transition duration-200 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:ring-offset-2',
+          'message-attachment group/attachment relative flex flex-col rounded-lg overflow-hidden hover:shadow-md transition duration-200 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:ring-offset-2',
+          isDesktopImageTile ? 'w-fit' : 'bg-card border border-border',
           compact
             ? 'w-16 h-16 '
             : isInGrid
@@ -1457,9 +1532,7 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
               : isMobile
                 ? 'h-full '
                 : isImage
-                  ? isInMultiImageGroup
-                    ? 'w-fit h-64'
-                    : 'w-fit'
+                  ? undefined
                   : 'w-fit h-64',
         )}
         onClick={handleCardClick}
@@ -1510,7 +1583,12 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
         </div>
 
         {/* Hover overlay for better UX feedback */}
-        <div className='absolute inset-0 bg-black/0 group-hover/attachment:bg-black/5 transition duration-200 pointer-events-none' />
+        <div
+          className={cn(
+            'absolute inset-0 bg-black/0 group-hover/attachment:bg-black/5 transition duration-200 pointer-events-none',
+            isDesktopImageTile && 'rounded-lg ring-1 ring-inset ring-foreground/15',
+          )}
+        />
       </div>
     </>
   );

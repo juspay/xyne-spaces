@@ -1,97 +1,84 @@
 import { useSyncExternalStore } from 'react';
 import { isElectronApp } from './electronApp';
-
-export type ArtifactOpenMode = 'dialog' | 'side-panel';
-
-const ARTIFACT_OPEN_MODE_KEY = 'xyne:artifact-open-mode';
+import { isScriptUrl } from './safeUrl';
 
 const listeners = new Set<() => void>();
-let panelHostCount = 0;
 
 const notify = (): void => {
   listeners.forEach(listener => listener());
 };
 
-const readStoredMode = (): ArtifactOpenMode => {
-  try {
-    return localStorage.getItem(ARTIFACT_OPEN_MODE_KEY) === 'side-panel' ? 'side-panel' : 'dialog';
-  } catch {
-    return 'dialog';
-  }
+const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"]';
+
+export const modalIsOpen = (): boolean =>
+  document.body.style.pointerEvents === 'none' || document.querySelector(MODAL_SELECTOR) !== null;
+
+const OVERLAY_SELECTOR =
+  '[role="dialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
+
+export const isFocusInOverlay = (): boolean =>
+  document.activeElement instanceof HTMLElement &&
+  !!document.activeElement.closest(OVERLAY_SELECTOR);
+
+type ArtifactLinkOpener = (url: string, source: string | null) => boolean;
+
+const artifactLinkOpeners: ArtifactLinkOpener[] = [];
+
+const LINK_SOURCE_ATTRIBUTE = 'data-link-source';
+const LINK_SOURCE_TTL_MS = 2000;
+
+let lastLinkSource: { source: string | null; at: number } | null = null;
+
+const rememberLinkSource = (event: Event): void => {
+  const target = event.target as Element | null;
+  const marked =
+    typeof target?.closest === 'function' ? target.closest(`[${LINK_SOURCE_ATTRIBUTE}]`) : null;
+  lastLinkSource = { source: marked?.getAttribute(LINK_SOURCE_ATTRIBUTE) || null, at: Date.now() };
 };
 
-export const artifactOpenModeIsRelevant = (): boolean => isElectronApp();
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('pointerdown', rememberLinkSource, true);
+  document.addEventListener('keydown', rememberLinkSource, true);
+}
 
-export const getArtifactOpenMode = (): ArtifactOpenMode =>
-  artifactOpenModeIsRelevant() ? readStoredMode() : 'dialog';
+export const recentLinkSource = (): string | null =>
+  lastLinkSource && Date.now() - lastLinkSource.at <= LINK_SOURCE_TTL_MS
+    ? lastLinkSource.source
+    : null;
 
-export const setArtifactOpenMode = (mode: ArtifactOpenMode): void => {
-  try {
-    localStorage.setItem(ARTIFACT_OPEN_MODE_KEY, mode);
-  } catch {
-    return;
-  }
-  notify();
-};
+const getArtifactPanelHostAvailable = (): boolean =>
+  isElectronApp() && artifactLinkOpeners.length > 0;
 
-export const registerArtifactPanelHost = (): (() => void) => {
-  panelHostCount += 1;
+export const registerArtifactLinkOpener = (opener: ArtifactLinkOpener): (() => void) => {
+  artifactLinkOpeners.push(opener);
   notify();
   return (): void => {
-    panelHostCount -= 1;
+    const index = artifactLinkOpeners.lastIndexOf(opener);
+    if (index === -1) return;
+    artifactLinkOpeners.splice(index, 1);
     notify();
   };
 };
 
-const getArtifactPanelHostAvailable = (): boolean =>
-  artifactOpenModeIsRelevant() && panelHostCount > 0;
-
-export const getEffectiveArtifactOpenMode = (): ArtifactOpenMode =>
-  getArtifactPanelHostAvailable() ? readStoredMode() : 'dialog';
-
-const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"]';
-
-const modalIsOpen = (): boolean =>
-  document.body.style.pointerEvents === 'none' || document.querySelector(MODAL_SELECTOR) !== null;
-
-export const artifactPanelCanOpen = (): boolean =>
-  getEffectiveArtifactOpenMode() === 'side-panel' && !modalIsOpen();
-
-type ArtifactLinkOpener = (url: string) => void;
-
-let artifactLinkOpener: ArtifactLinkOpener | null = null;
-
-export const setArtifactLinkOpener = (opener: ArtifactLinkOpener | null): void => {
-  artifactLinkOpener = opener;
-};
-
 export const artifactPanelCanTakeLinks = (): boolean =>
-  artifactLinkOpener !== null && getArtifactPanelHostAvailable() && !modalIsOpen();
-
-export const artifactPanelTakesLinks = (): boolean =>
-  artifactPanelCanTakeLinks() && getEffectiveArtifactOpenMode() === 'side-panel';
+  getArtifactPanelHostAvailable() && !modalIsOpen();
 
 export const openUrlInArtifactPanel = (url: string): boolean => {
-  const opener = artifactLinkOpener;
-  if (!opener || !artifactPanelCanTakeLinks()) return false;
-  opener(url);
-  return true;
+  if (isScriptUrl(url)) return true;
+  if (!artifactPanelCanTakeLinks()) return false;
+  const source = recentLinkSource();
+  for (let index = artifactLinkOpeners.length - 1; index >= 0; index -= 1) {
+    if (artifactLinkOpeners[index]?.(url, source)) return true;
+  }
+  return false;
 };
 
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
-  const onStorage = (event: StorageEvent): void => {
-    if (event.key === ARTIFACT_OPEN_MODE_KEY) listener();
-  };
-  window.addEventListener('storage', onStorage);
   return (): void => {
     listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
   };
 };
-
-export const useArtifactOpenMode = (): ArtifactOpenMode =>
-  useSyncExternalStore(subscribe, getArtifactOpenMode);
 
 export const useArtifactPanelHostAvailable = (): boolean =>
   useSyncExternalStore(subscribe, getArtifactPanelHostAvailable);

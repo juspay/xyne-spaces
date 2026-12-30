@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { getYoutubeEmbedUrl, getYoutubeVideoId, isYoutubeUrl } from './youtubeUtils';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { YouTubeThumbnail } from './YouTubeThumbnail';
+import { siteIconUrl } from '../../../utils/siteIcon';
 import type { TicketPreviewSnapshot } from '@xyne/shared';
 
 // Feature toggle: suppress the OG image card under external link previews.
@@ -120,6 +121,7 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
   const { isMobile } = usePlatform();
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
+  const [failedFavicon, setFailedFavicon] = useState<string | null>(null);
 
   // Safe hostname extraction
   const hostname = getHostnameSafely(url);
@@ -147,12 +149,8 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
     );
   }
 
-  // Default favicon if none provided - only use Google service for proper domains
-  const faviconUrl =
-    favicon ??
-    (hostname.includes('.')
-      ? `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`
-      : undefined);
+  const faviconUrl = favicon ?? siteIconUrl(hostname);
+  const showFavicon = faviconUrl !== undefined && failedFavicon !== faviconUrl;
 
   const displayTitle = title
     ? title.length > 80
@@ -176,13 +174,13 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
 
   return (
     <div
-      className='link-preview relative flex flex-col gap-0.5 w-full max-w-[380px] rounded-lg border border-border overflow-hidden bg-card py-1.5 pr-14 pl-2'
+      className='link-preview group/link-preview relative flex w-full max-w-chat-card flex-col gap-0.5 overflow-hidden rounded-[10px] border border-border bg-background py-2 pr-14 pl-3'
       aria-label={`Link preview: ${displayTitle}`}
     >
-      <div className='absolute top-1 right-1 z-10 flex items-center gap-1'>
+      <div className='absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover/link-preview:opacity-100 md:focus-within:opacity-100'>
         <button
           type='button'
-          className='link-preview__copy-button p-0.5 rounded-full bg-muted hover:bg-accent focus:outline-hidden focus:ring-2 focus:ring-ring'
+          className='link-preview__copy-button rounded-md p-1 hover:bg-foreground/4 focus:outline-hidden focus:ring-2 focus:ring-ring'
           onClick={handleCopy}
           aria-label='Copy link'
           title='Copy link'
@@ -195,7 +193,7 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
         {onClose && (
           <button
             type='button'
-            className='link-preview__close-button p-0.5 rounded-full bg-muted hover:bg-accent focus:outline-hidden focus:ring-2 focus:ring-ring'
+            className='link-preview__close-button rounded-md p-1 hover:bg-foreground/4 focus:outline-hidden focus:ring-2 focus:ring-ring'
             onClick={handleClose}
             aria-label='Close link preview'
             data-track-category='MESSAGE'
@@ -214,26 +212,19 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
         rel='noopener noreferrer'
         className='flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground hover:underline min-w-0 w-fit'
       >
-        <span className='shrink-0 w-3.5 h-3.5 rounded overflow-hidden flex items-center justify-center'>
-          {faviconUrl ? (
+        {showFavicon ? (
+          <span className='flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white p-px'>
             <img
               src={faviconUrl}
               alt=''
               className='w-full h-full object-contain'
               loading='lazy'
-              onError={e => {
-                e.currentTarget.style.display = 'none';
-                const next = e.currentTarget.nextElementSibling as HTMLElement;
-                if (next) next.style.display = 'block';
-              }}
+              onError={() => setFailedFavicon(faviconUrl ?? null)}
             />
-          ) : null}
-          <ExternalLink
-            size={10}
-            className='text-muted-foreground'
-            style={{ display: faviconUrl ? 'none' : 'block' }}
-          />
-        </span>
+          </span>
+        ) : (
+          <ExternalLink size={12} className='shrink-0 text-muted-foreground' aria-hidden='true' />
+        )}
         <span className='truncate'>{hostname}</span>
       </a>
 
@@ -242,7 +233,7 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
         href={url}
         target='_blank'
         rel='noopener noreferrer'
-        className='text-sm font-medium text-primary hover:underline truncate block'
+        className='block truncate text-sm font-medium text-foreground hover:underline'
         title={title}
       >
         {displayTitle}
@@ -260,7 +251,7 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
       {SHOW_PREVIEW_IMAGES && image && !imageError && !isBitbucketUrl(url) && (
         // Fixed 2:1 aspect ratio (OG image standard is 1200×630 ≈ 2:1).
         // Skeleton and image share the same box — no layout shift or flicker.
-        <div className='relative w-full mt-1 rounded-xl overflow-hidden aspect-2/1'>
+        <div className='relative mt-1 aspect-2/1 w-full overflow-hidden rounded-lg'>
           {!imageLoaded && <div className='absolute inset-0 animate-pulse bg-muted' />}
           {/* Always in DOM with eager loading — opacity hides until ready.
               display:none + loading='lazy' prevents the browser fetching the image. */}

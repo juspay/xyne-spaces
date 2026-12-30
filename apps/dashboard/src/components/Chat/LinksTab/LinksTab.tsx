@@ -16,6 +16,7 @@ import { useAuthContextValues } from '../../../hooks/useAuth';
 import { isElectronApp } from '../../../utils/electronApp';
 import { artifactPanelCanTakeLinks, openUrlInArtifactPanel } from '../../../utils/artifactOpenMode';
 import { openLink, getLinkOpenExternalDefault } from '../../../utils/openLink';
+import { isWebUrl } from '../../../utils/safeUrl';
 
 interface LinksTabProps {
   channelId: string;
@@ -42,7 +43,7 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
   useEffect(() => {
     const shouldOpenAll = searchParams.get('openAllLinks') === 'true';
     if (shouldOpenAll && links && links.length > 0) {
-      const urls = links.map(link => link.url);
+      const urls = links.map(link => link.url).filter(isWebUrl);
 
       if (artifactPanelCanTakeLinks()) {
         urls.forEach(url => openUrlInArtifactPanel(url));
@@ -67,6 +68,7 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
   const handleAddOrUpdateLink = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.url || !formData.title) return;
+    if (!linkToEdit && !isWebUrl(formData.url)) return;
 
     const now = Date.now();
 
@@ -270,6 +272,8 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
                   value={formData.url}
                   onChange={e => setFormData({ ...formData, url: e.target.value })}
                   placeholder='https://example.com'
+                  pattern='[Hh][Tt][Tt][Pp][Ss]?://.+'
+                  title='Use a link that starts with http:// or https://'
                   required
                   disabled={!!linkToEdit}
                   className='w-full px-3 py-2 bg-background border border-border rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm text-foreground disabled:bg-muted disabled:cursor-not-allowed'

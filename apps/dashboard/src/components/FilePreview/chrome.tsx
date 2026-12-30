@@ -159,7 +159,7 @@ export function PreviewMessage(props: {
     <div className='flex h-full min-h-[280px] flex-col items-center justify-center px-6 pb-10 text-center'>
       {props.icon && <div className='mb-4'>{props.icon}</div>}
       <h3 className='text-[15px] font-semibold text-foreground'>{props.title}</h3>
-      <p className='mt-1 max-w-[420px] text-[13px] leading-relaxed text-muted-foreground'>
+      <p className='mt-1 max-w-[420px] text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]'>
         {props.body}
       </p>
       <div className='mt-5 flex items-center gap-2'>

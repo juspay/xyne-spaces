@@ -1,10 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Spinner } from '@xyne/icons';
+import { Bot, Spinner } from '@xyne/icons';
 import type { AgentChange, AgentUpdateProps, FlowComponent } from '@xyne/shared';
 import { useFlow } from '../../FlowContext';
 import { cn } from '../../../../utils/classNames';
 import { computeLineDiff, lineDiffStats } from '../../../../utils/lineDiff';
-import { CardShell, StatusChip } from '../cardPrimitives';
+import {
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardActions,
+  CardFooter,
+  CardHeader,
+  CardShell,
+  StatusChip,
+} from '../cardPrimitives';
 
 export const PromptDiff: React.FC<{ before: string; after: string }> = ({ before, after }) => {
   const rows = useMemo(() => computeLineDiff(before, after), [before, after]);
@@ -105,48 +113,31 @@ export const UpdateAgentCard: React.FC<{ node: FlowComponent; props: AgentUpdate
     }
   };
 
-  const ghostButton = cn(
-    'inline-flex h-7 items-center gap-1.5 rounded-[10px] px-2.5',
-    'text-sm font-semibold leading-5 text-foreground',
-    'hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
-  );
-  const primaryButton = cn(
-    'inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5',
-    'text-sm font-semibold leading-5 text-foreground',
-    'hover:bg-foreground/4 disabled:cursor-not-allowed disabled:opacity-60',
-  );
-
   return (
     <CardShell style={node.style}>
-      <div className='flex flex-col gap-4 rounded-b-[11px] border-b border-border bg-card/80 p-3'>
-        <div className='flex h-6 items-center gap-1.5 pl-1'>
-          <div className='flex min-w-0 flex-1 items-center gap-1.5'>
-            <span className='text-sm font-semibold leading-5 tracking-[-0.5px] text-muted-foreground'>
-              Agent
-            </span>
+      <CardHeader
+        className='px-4 py-2.5'
+        icon={<Bot size={16} />}
+        title={props.agent.name}
+        meta={
+          <>
             <StatusChip label='Update' tone='muted' />
-          </div>
-        </div>
+            <span className='truncate'>@{props.agent.slug}</span>
+          </>
+        }
+      />
 
+      <div className='flex flex-col gap-3 px-4 pb-3'>
         <div className='flex flex-col gap-3'>
-          <div className='flex min-w-0 flex-col gap-1 pl-1'>
-            <p className='wrap-break-word text-sm font-semibold leading-5 text-foreground'>
-              {props.agent.name}
-            </p>
-            <span className='block truncate text-sm font-normal leading-5 tracking-[-0.07px] text-foreground'>
-              @{props.agent.slug}
-            </span>
-          </div>
-
           {props.summary && (
-            <span className='block wrap-break-word px-1 text-sm leading-5 text-foreground'>
+            <span className='block wrap-break-word text-xs leading-4 text-muted-foreground'>
               {props.summary}
             </span>
           )}
 
           {props.changes.map(change => (
-            <div key={change.field} className='flex min-w-0 flex-col gap-1 px-1'>
-              <span className='text-sm font-semibold leading-5 text-foreground'>
+            <div key={change.field} className='flex min-w-0 flex-col gap-1'>
+              <span className='text-[13px] font-medium leading-5 text-foreground'>
                 {change.label}
               </span>
               <ChangeValue change={change} />
@@ -154,39 +145,41 @@ export const UpdateAgentCard: React.FC<{ node: FlowComponent; props: AgentUpdate
           ))}
 
           {props.note && (
-            <span className='block wrap-break-word px-1 text-xs leading-4 text-muted-foreground'>
+            <span className='block wrap-break-word text-xs leading-4 text-muted-foreground'>
               {props.note}
             </span>
           )}
         </div>
       </div>
 
-      <div className='flex min-h-[44px] items-center justify-end gap-2 px-3 py-2'>
-        <button
-          type='button'
-          onClick={() => void submit('decline-write')}
-          disabled={locked}
-          className={ghostButton}
-          data-track-category='AGENT_ARTIFACT'
-          data-track-name='CLICK_DECLINE_UPDATE'
-          data-ph-capture-attribute-track-id='agent_update_decline'
-        >
-          {pending === 'decline' && <Spinner size={14} className='animate-spin' />}
-          {pending === 'decline' ? 'Declining…' : 'Decline'}
-        </button>
-        <button
-          type='button'
-          onClick={() => void submit('approve-write')}
-          disabled={locked}
-          className={primaryButton}
-          data-track-category='AGENT_ARTIFACT'
-          data-track-name='CLICK_APPROVE_UPDATE'
-          data-ph-capture-attribute-track-id='agent_update_approve'
-        >
-          {pending === 'approve' && <Spinner size={14} className='animate-spin' />}
-          {pending === 'approve' ? 'Applying…' : 'Apply changes'}
-        </button>
-      </div>
+      <CardFooter className='min-h-[45px]'>
+        <CardActions>
+          <button
+            type='button'
+            onClick={() => void submit('decline-write')}
+            disabled={locked}
+            className={CARD_SECONDARY_BUTTON}
+            data-track-category='AGENT_ARTIFACT'
+            data-track-name='CLICK_DECLINE_UPDATE'
+            data-ph-capture-attribute-track-id='agent_update_decline'
+          >
+            {pending === 'decline' && <Spinner size={14} className='animate-spin' />}
+            {pending === 'decline' ? 'Declining…' : 'Decline'}
+          </button>
+          <button
+            type='button'
+            onClick={() => void submit('approve-write')}
+            disabled={locked}
+            className={CARD_PRIMARY_BUTTON}
+            data-track-category='AGENT_ARTIFACT'
+            data-track-name='CLICK_APPROVE_UPDATE'
+            data-ph-capture-attribute-track-id='agent_update_approve'
+          >
+            {pending === 'approve' && <Spinner size={14} className='animate-spin' />}
+            {pending === 'approve' ? 'Applying…' : 'Apply changes'}
+          </button>
+        </CardActions>
+      </CardFooter>
     </CardShell>
   );
 };

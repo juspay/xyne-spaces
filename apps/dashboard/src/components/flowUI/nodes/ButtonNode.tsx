@@ -1,7 +1,13 @@
 import React from 'react';
+import { Spinner } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
-import { Button } from '../../ui/Button/Button';
 import { toast } from 'sonner';
+import { cn } from '../../../utils/classNames';
+import {
+  CARD_DESTRUCTIVE_BUTTON,
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+} from './cardPrimitives';
 import type { FlowComponent } from '@xyne/shared';
 
 interface ButtonNodeProps {
@@ -21,7 +27,7 @@ export const ButtonNode: React.FC<ButtonNodeProps> = ({ node }) => {
       }
     | undefined;
 
-  const { executeAction, validateAllFields, isSubmitting, state, compact } = useFlow();
+  const { executeAction, validateAllFields, isSubmitting, state } = useFlow();
 
   const url = props?.url;
   const isLinkButton = !!url && /^https?:\/\//i.test(url);
@@ -59,50 +65,31 @@ export const ButtonNode: React.FC<ButtonNodeProps> = ({ node }) => {
     return false;
   };
 
-  // Map flow variant/size to project Button props
-  const getVariant = () => {
-    switch (props?.variant) {
-      case 'primary':
-        return 'default';
-      case 'secondary':
-        return 'secondary';
-      case 'destructive':
-        return 'destructive';
-      case 'ghost':
-        return 'ghost';
-      case 'outline':
-        return 'outline';
-      default:
-        // App-originated flows use a lighter outline button by default
-        return 'outline';
-    }
-  };
-
-  const getSize = () => {
-    if (compact) return 'sm';
-    switch (props?.size) {
-      case 'sm':
-        return 'sm';
-      case 'lg':
-        return 'default';
-      default:
-        return 'sm';
-    }
-  };
+  const className =
+    props?.variant === 'primary'
+      ? CARD_PRIMARY_BUTTON
+      : props?.variant === 'destructive'
+        ? CARD_DESTRUCTIVE_BUTTON
+        : CARD_SECONDARY_BUTTON;
 
   return (
-    <div className='pt-2'>
-      <Button
-        onClick={handleClick}
-        data-track-category='flowUI'
-        data-track-name='CLICK_FLOW_BUTTON'
-        disabled={isDisabled()}
-        variant={getVariant()}
-        size={getSize()}
-        loading={isSubmitting}
-      >
-        {props?.label || 'Button'}
-      </Button>
-    </div>
+    <button
+      type='button'
+      onClick={handleClick}
+      data-track-category='flowUI'
+      data-track-name='CLICK_FLOW_BUTTON'
+      disabled={isDisabled()}
+      className={cn(className, 'self-start')}
+    >
+      {isSubmitting && <Spinner size={14} className='animate-spin' />}
+      {buttonLabel(props?.label)}
+    </button>
   );
 };
+
+const LEADING_SYMBOLS = /^[\u2190-\u21FF\u2700-\u27BF\p{Extended_Pictographic}\uFE0F\s]+/u;
+
+function buttonLabel(label: string | undefined): string {
+  if (!label) return 'Button';
+  return label.replace(LEADING_SYMBOLS, '') || label;
+}

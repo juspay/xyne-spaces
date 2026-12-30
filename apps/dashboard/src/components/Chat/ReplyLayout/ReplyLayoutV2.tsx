@@ -77,7 +77,7 @@ const ReplyLayoutV2: React.FC<{
 
   return (
     <div
-      className={`flex items-center gap-2 max-w-md pt-2 ${
+      className={`flex items-center gap-2 max-w-md max-[500px]:pt-2 min-[500px]:pb-1 ${
         isMe
           ? 'min-[500px]:ml-14 max-[500px]:ml-auto max-[500px]:-mt-3'
           : 'min-[500px]:ml-14 max-[500px]:ml-12'

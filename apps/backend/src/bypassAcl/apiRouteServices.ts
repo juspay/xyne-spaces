@@ -13,6 +13,7 @@ import { AppIncomingWebhookType, WorkflowEventType } from '@xyne/shared';
 import type { resolveSdlcAgentRepositorySchema } from '@xyne/shared';
 import type { RouteDefinition, RouteRequest, RouteResponse } from '@xyne/workflow-sdk';
 import { asService, inWorkspace, type TableName } from '@/bypassAcl/base';
+import { canAccessConversation } from '@/bypassAcl/conversationAccessRule';
 import { findWorkspacesWhere, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { createAutomationExecutionForWebhook } from '@/bypassAcl/automationServices';
 import {
@@ -2322,18 +2323,16 @@ export function checkConversationAccessForNamedUser(conversationId: string, user
       where: { channelId_userId: { channelId: conv.channelId, userId } },
       select: { id: true },
     });
-    let canAccess = participant !== null;
-    if (!canAccess) {
-      const channel = await prisma.channel.findUnique({
-        where: { id: conv.channelId },
-        select: { visibility: true, workspaceId: true },
-      });
-      if (channel?.visibility === 'PUBLIC') {
-        const user = await prisma.user.findUnique({ where: { id: userId }, select: { workspaceId: true } });
-        canAccess = !!user?.workspaceId && user.workspaceId === channel.workspaceId;
-      }
-    }
-    return { exists: true, canAccess };
+    if (participant !== null) return { exists: true, canAccess: true };
+    const channel = await prisma.channel.findUnique({
+      where: { id: conv.channelId },
+      select: { visibility: true, workspaceId: true },
+    });
+    const user =
+      channel?.visibility === 'PUBLIC'
+        ? await prisma.user.findUnique({ where: { id: userId }, select: { workspaceId: true, role: true } })
+        : null;
+    return { exists: true, canAccess: canAccessConversation({ isParticipant: false, channel, user }) };
   });
 }
 
