@@ -58,7 +58,7 @@ describe('POST /transcription-agent/:callId/session', () => {
     openTranscriptionSession.mockResolvedValue(split);
   });
 
-  it('relays what the other services open, with a token for the call's workspace and no key of the agent', async () => {
+  it("relays what the other services open, with a token for the call's workspace and no key of the agent", async () => {
     const res = await session(ask);
     expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sessionToken: expect.any(String), ...split, scopeToken: 'scope:ws-1' } });
     expect(isAgentSessionFor(res.body.sessionToken, 'room-1')).toBe(true);
