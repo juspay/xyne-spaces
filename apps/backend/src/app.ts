@@ -493,12 +493,6 @@ export class App {
     //   await slackMigrationWorker.start();
     // }
 
-    // Jobs queued before jobs carried scope tokens get theirs, in the background (remove one release after deploy).
-    if (scopeSigningKey()) {
-      const { backfillJobScopes } = await import('@/queues/scopeBackfill');
-      void backfillJobScopes();
-    }
-
     this.httpServer.listen(config.port, config.host, () => {
       logger.info(`Server is running on ${config.host}:${config.port} in ${config.env} mode`);
       logger.info('WebSocket server ready for connections');

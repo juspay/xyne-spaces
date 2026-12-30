@@ -1,14 +1,13 @@
 import { isAccessToken, verifyScopeToken } from '@/services/encryption/scopeToken';
 import { jwtService } from '@/services/jwtService';
-import { parseParent, type Parent } from '@/services/scopeParent';
 
-/** What a checked `x-scope-token` says: the workspace (or org) the work is in, and the record it is for. */
-export type ForwardedClaims = { wid?: string; oid?: string; parent?: Parent };
+/** What a checked `x-scope-token` says: the workspace (or org) the work is in. */
+export type ForwardedClaims = { wid?: string; oid?: string };
 
 /**
  * The claims of a token sent in `x-scope-token`, once it checks out; null otherwise. Either a scope token this
- * backend signed (signature and `typ`, naming a well-formed parent), or a user's unexpired access token signed with
- * the token key (HS256 access tokens are not taken here). Where neither key is set, nothing checks out.
+ * backend signed (signature and `typ`), or a user's unexpired access token signed with the token key (HS256 access
+ * tokens are not taken here). Where neither key is set, nothing checks out.
  */
 export function verifyForwardedToken(token: string): ForwardedClaims | null {
   if (isAccessToken(token)) {
@@ -21,7 +20,5 @@ export function verifyForwardedToken(token: string): ForwardedClaims | null {
     }
   }
   const claims = verifyScopeToken(token);
-  const parent = claims && parseParent(claims.parent);
-  if (!claims || !parent) return null;
-  return { wid: claims.wid, oid: claims.oid, parent };
+  return claims ? { wid: claims.wid, oid: claims.oid } : null;
 }

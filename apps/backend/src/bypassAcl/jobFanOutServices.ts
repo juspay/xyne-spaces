@@ -5,7 +5,7 @@ import { forEachWorkspace } from './tenantUtils';
 
 /**
  * Scopes for system sweeps (repeatable jobs that run in no workspace) to queue their per-row work
- * from. A job queued for a row must be queued from that row's workspace, so a sweep opens the
+ * from. A job's scope token is signed for the workspace it is queued from, so a sweep opens the
  * workspace's scope (as a service actor: workspace filter only, no table's per-user ACL) around
  * each add. The work itself runs in the queued job, not in the sweep.
  */

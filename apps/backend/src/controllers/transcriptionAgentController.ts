@@ -198,8 +198,7 @@ class TranscriptionAgentController {
         callId,
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       });
-      // Names the call by its room name, as every request body for it does.
-      const scopeToken = callScopeToken(call.workspaceId, callId);
+      const scopeToken = callScopeToken(call.workspaceId);
       logger.info(`[${callId}] agent_call_session_issued | recipient=media, dispatch_id=${dispatchId}`);
       return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session, scopeToken } };
     } catch (error) {

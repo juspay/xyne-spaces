@@ -37,21 +37,6 @@ import {
   containsServerCiphertext,
   type TransitCaller,
 } from '@/services/encryption';
-import type { Parent } from '@/services/scopeParent';
-
-/**
- * The record a pushed payload is about, which the internal calls made for its recipients name (their scope token's
- * parent): the message it carries (`messageId`), else its conversation. Either may sit on a nested `message`
- * (apps/core/ephemeralDelivery.ts). Undefined when it names neither.
- */
-function pushedRecord(data: unknown): Parent | undefined {
-  if (typeof data !== 'object' || data === null) return undefined;
-  const { messageId, conversationId, message } = data as { messageId?: unknown; conversationId?: unknown; message?: unknown };
-  const nested = (typeof message === 'object' && message !== null ? message : {}) as { messageId?: unknown; conversationId?: unknown };
-  for (const id of [messageId, nested.messageId]) if (typeof id === 'string' && id) return { kind: 'message', id };
-  for (const id of [conversationId, nested.conversationId]) if (typeof id === 'string' && id) return { kind: 'conversation', id };
-  return undefined;
-}
 
 /**
  * The socket exit, as unwrapForWrite (zero/unreadableTransaction.ts) is the database write's:
@@ -1599,7 +1584,7 @@ class WebSocketService {
       // for that tab's transit key, as broadcastToSession does; a socket without one gets nothing.
       if (this.io && this.requiresRecipientTransform(payload)) {
         const socketIds = Array.from(this.io.sockets.adapter.rooms.get(roomName) ?? []);
-        await this.emitPerRecipient(socketIds, workspaceId, event.type, payload, (recipientPayload) => recipientPayload, pushedRecord(payload));
+        await this.emitPerRecipient(socketIds, workspaceId, event.type, payload, (recipientPayload) => recipientPayload);
         logger.info(`✅ [USER-EVENT] Broadcasted ${event.type} per recipient to room ${roomName}`);
         return;
       }
@@ -1636,7 +1621,7 @@ class WebSocketService {
 
       // For Web/Electron, create a specific notification entry at the edge
       
-      const preview = await notificationPreviewForSocket({ userId, workspaceId }, { kind: 'notification', id: event.data.id }, event.data.preview, workspaceLoginId, { channel: 'socket', notificationId: event.data.id });
+      const preview = await notificationPreviewForSocket({ userId, workspaceId }, event.data.preview, workspaceLoginId, { channel: 'socket', notificationId: event.data.id });
       const notification = { ...event.data, preview };
       const notificationData: NotificationData = {
         title: notification.title,
@@ -1762,7 +1747,7 @@ class WebSocketService {
             message: recipientMessage,
             type: 'new_message',
             timestamp: new Date()
-          }), pushedRecord(message));
+          }));
           return;
         }
 
@@ -1798,7 +1783,7 @@ class WebSocketService {
     if (this.requiresRecipientTransform(data)) {
       // Room membership is this pod's in-memory adapter, the same sockets io.to(room) reaches.
       const socketIds = Array.from(this.io.sockets.adapter.rooms.get(roomName) ?? []);
-      await this.emitPerRecipient(socketIds, workspaceId, event, data, (recipientData) => recipientData, pushedRecord(data));
+      await this.emitPerRecipient(socketIds, workspaceId, event, data, (recipientData) => recipientData);
       return;
     }
 
@@ -1823,21 +1808,14 @@ class WebSocketService {
    * workspace login registered (the socket's auth session in the socket's workspace, read once per
    * event as for notifications). One encryption-service call per recipient, run concurrently, so a
    * busy room costs N calls per message. A socket with no login, or whose transform fails, gets
-   * nothing: sending the payload as-is would leak storage ciphertext it cannot (and must not) decrypt.
-   * `parent` is the record pushed, which each call names; a payload that names none is sent to nobody.
-   */
+   * nothing: sending the payload as-is would leak storage ciphertext it cannot (and must not) decrypt.   */
   private async emitPerRecipient<T>(
     socketIds: string[],
     workspaceId: string | null | undefined,
     event: string,
     data: T,
     wrap: (recipientData: T) => unknown,
-    parent: Parent | undefined,
   ): Promise<void> {
-    if (!parent) {
-      logger.warn(`[WS-ENC] ${event} names no record; not sending it with storage ciphertext`);
-      return;
-    }
     const sockets = socketIds.flatMap((socketId) => {
       const socket = this.io?.sockets.sockets.get(socketId) as TransitKeyedSocket | undefined;
       // Not connected to this pod any more; a plain emit would be a no-op too.
@@ -1863,7 +1841,7 @@ class WebSocketService {
             return;
           }
           const caller: TransitCaller = { recipient: { workspaceAccessId } };
-          const { body } = await transformPushForSocket({ userId: socket.userId ?? socketId, workspaceId: socket.workspaceId }, parent, data, caller);
+          const { body } = await transformPushForSocket({ userId: socket.userId ?? socketId, workspaceId: socket.workspaceId }, data, caller);
           this.gate.sendToSocket(socket, workspaceId, event, wrap(body));
         } catch (error) {
           logger.warn(`[WS-ENC] DEK to transit transform failed for socket ${socketId}; not sending ${event}`, {
@@ -2017,7 +1995,7 @@ class WebSocketService {
       // Either way only sockets of the ticket's own workspace get it, whoever joined the room.
       if (this.requiresRecipientTransform(event)) {
         const socketIds = Array.from(io.sockets.adapter.rooms.get(room) ?? []);
-        void this.emitPerRecipient(socketIds, event.ticket.workspaceId, 'ticket_counts_room_updated', event, (recipientEvent) => recipientEvent, { kind: 'ticket', id: event.ticket.id });
+        void this.emitPerRecipient(socketIds, event.ticket.workspaceId, 'ticket_counts_room_updated', event, (recipientEvent) => recipientEvent);
       } else {
         this.gate.sendToRoom(room, event.ticket.workspaceId, 'ticket_counts_room_updated', event);
       }

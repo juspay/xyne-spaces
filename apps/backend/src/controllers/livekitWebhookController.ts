@@ -11,7 +11,6 @@ import { v4 as uuidv4 } from 'uuid';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { callActivationService } from '@/services/callActivationService';
 import { gatewayVerifiesWebhook } from '@/services/livekitGateway';
-import { runWithScopeParent } from '@/services/scopeContext';
 import { livekitWebhookACL } from './livekitWebhookACL';
 import { transcriptService } from '@/services/transcriptService';
 import {
@@ -132,8 +131,7 @@ export class LiveKitWebhookController {
       return WEBHOOK_REFUSED;
     }
 
-    // Everything done for the event (its check, and the handling's writes and calls) is for this call.
-    return runWithScopeParent({ kind: 'call', id: roomName }, () => this.checkAndHandle(body, contentType, authorization, roomName, workspaceId));
+    return this.checkAndHandle(body, contentType, authorization, roomName, workspaceId);
   };
 
   /** Checks a webhook's signature for the call its room names, then handles it in that call's workspace. */
@@ -148,7 +146,7 @@ export class LiveKitWebhookController {
     // forged, and never handled.
     let signed: boolean;
     try {
-      signed = await gatewayVerifiesWebhook(body, authorization, { room: roomName, workspaceId });
+      signed = await gatewayVerifiesWebhook(body, authorization, { workspaceId });
     } catch (error) {
       logger.error('[LiveKit Webhook] webhook_check_unavailable', { error });
       return { status: 503, body: { error: 'Webhook signature could not be checked' } };

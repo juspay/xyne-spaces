@@ -21,7 +21,6 @@ import { config } from '@/config/env';
 import { isKmsEnabled } from '@/config/kmsSecrets';
 import { livekitDirect, livekitOrigin, type LivekitPair } from '@/services/encryption/livekitDirect';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import { runWithScopeParent } from '@/services/scopeContext';
 import type { LivekitOperation, SealEventInput, SealEventTarget } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
@@ -251,36 +250,18 @@ export async function sendLivekit(
       body: externalBody(body ?? {}),
       ...(workspaceId ? { workspaceId } : {}),
     };
-    // The call (room) the operation is for is the record its scope token names. A webhook's check names
-    // none: the webhook handler opens the call's scope itself.
-    const room = livekitRoomOf(operation, body);
-    const inCallScope = <T>(fn: () => Promise<T>): Promise<T> => (room ? runWithScopeParent({ kind: 'call', id: room }, fn) : fn());
     if (operation.type !== 'api') {
-      const answer = await inCallScope(() => getEncryptionProvider().answerLivekit(event));
+      const answer = await getEncryptionProvider().answerLivekit(event);
       ok = true;
       return { status: 200, body: answer, viaGateway: false };
     }
-    const { sealed } = await inCallScope(() => getEncryptionProvider().sealEvent(event));
+    const { sealed } = await getEncryptionProvider().sealEvent(event);
     const response = await deliver(sealed, name, 'livekit', signal);
     ok = response.status < 400;
     return response;
   } finally {
     recordApiEgress({ operation: name, via: viaGateway ? 'gateway' : 'direct', status: ok ? 'ok' : 'error' });
   }
-}
-
-/**
- * The room a LiveKit operation is for: a join token's, or an API call's `room` (CreateRoom's `name`, or the one
- * room it lists). A room's name is its call's Call.externalId.
- */
-export function livekitRoomOf(operation: LivekitOperation, body: unknown): string | undefined {
-  if (operation.type === 'join-token') return operation.room;
-  if (operation.type !== 'api' || body === null || typeof body !== 'object') return undefined;
-  const { room, name, names } = body as { room?: unknown; name?: unknown; names?: unknown };
-  if (typeof room === 'string' && room) return room;
-  if (operation.service === 'RoomService' && operation.method === 'CreateRoom' && typeof name === 'string' && name) return name;
-  if (Array.isArray(names) && names.length === 1 && typeof names[0] === 'string' && names[0]) return names[0];
-  return undefined;
 }
 
 /** What `/deliver` answers: the target's status, body and headers, as the gateway reports them. */

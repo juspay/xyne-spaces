@@ -99,7 +99,6 @@ import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
 import { syncReactionCopy } from '@/services/reactionService';
 import { createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
-import { runWithScopeParent } from '@/services/scopeContext';
 import { buildRouteRequest, packageRoute, routeFailure, sendRouteResponse } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
 
@@ -138,8 +137,7 @@ export type AppIncomingWebhookKind = 'sentinel' | 'sns' | 'pingdom' | 'gcp' | 'h
  */
 export function answerAppIncomingWebhook(kind: AppIncomingWebhookKind, label: string, res: Response, context: WebhookContext): Promise<void> {
   const { workspaceId } = context;
-  // No user token: what the webhook posts is for the webhook's channel.
-  return runWithScopeParent({ kind: 'channel', id: context.channelId }, () => asService(APP_WEBHOOK_TABLES, `app webhook (${label}): runs in the workspace named in the webhook URL`, 'app-webhook', workspaceId, async () => {
+  return asService(APP_WEBHOOK_TABLES, `app webhook (${label}): runs in the workspace named in the webhook URL`, 'app-webhook', workspaceId, async () => {
     switch (kind) {
       case 'sentinel':
         return await processSentinelIncoming(context, res);
@@ -188,7 +186,7 @@ export function answerAppIncomingWebhook(kind: AppIncomingWebhookKind, label: st
         await processSlackIncoming(context, res);
         return;
     }
-  }));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -306,19 +304,16 @@ export function triggerAutomationWebhookInWorkspace(params: {
       // Unauthenticated webhook — no HTTP session to derive the tenant from, so open
       // a tenant scope explicitly off the workflow's workspaceId. This stamps
       // workspaceId onto the execution rows (and the downstream job's step writes).
-      // No user token: the run and its queued job are for this automation.
-      const execution = await runWithScopeParent({ kind: 'workflow', id: workflow.id }, async () => {
-        const created = await createAutomationExecutionForWebhook({
-          workspaceId: workflow.workspaceId,
-          workflowId: workflow.id,
-          initialContext,
-        });
-        await automationQueue.enqueueRun(
-          { executionId: created.id },
-          metadata.priority ? { priority: 1 } : {}
-        );
-        return created;
+      const execution = await createAutomationExecutionForWebhook({
+        workspaceId: workflow.workspaceId,
+        workflowId: workflow.id,
+        initialContext,
       });
+
+      await automationQueue.enqueueRun(
+        { executionId: execution.id },
+        metadata.priority ? { priority: 1 } : {}
+      );
       logger.info(`[webhook-trigger] automation=${workflow.id} execution=${execution.id} accepted`);
 
       return { executionId: execution.id };
@@ -2133,8 +2128,7 @@ export async function answerWorkflowWebhookInWorkflowWorkspace(
 ): Promise<StreamAnswer> {
   const workspaceId = await resolveWorkspaceIdFromModel(db, 'workflow', { id: workflowId }).catch(() => null);
   if (!workspaceId) throw new ContractError(404, { error: 'Webhook not found' });
-  // No user token: what the webhook starts is for the workflow it names.
-  return await runWithScopeParent({ kind: 'workflow', id: workflowId }, () => asService(WORKFLOW_WEBHOOK_TABLES, 'workflow webhook: in the workspace of the workflow named in the URL', 'workflow-webhook', workspaceId, async () => {
+  return await asService(WORKFLOW_WEBHOOK_TABLES, 'workflow webhook: in the workspace of the workflow named in the URL', 'workflow-webhook', workspaceId, async () => {
     const route: RouteDefinition<XyneCtx> = packageRoute(key);
     let response: RouteResponse;
     try {
@@ -2148,7 +2142,7 @@ export async function answerWorkflowWebhookInWorkflowWorkspace(
       throw new ContractError(failure.status, failure.body);
     }
     return stream((res) => sendRouteResponse(res, response, route.path, 'download'));
-  }));
+  });
 }
 
 // ---------------------------------------------------------------------------

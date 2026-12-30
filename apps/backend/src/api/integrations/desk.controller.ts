@@ -171,7 +171,7 @@ export const disconnectDesk = controller(api.integrations.desk.disconnect, async
         if (source.sourceType === ExternalSourcePlatform.GOOGLE) {
           const tokenToRevoke = source.refreshToken ?? source.accessToken;
           if (tokenToRevoke) {
-            await revokeGoogleToken(tokenToRevoke, source);
+            await revokeGoogleToken(tokenToRevoke, source.workspaceId);
           }
         }
         // Microsoft delegated tokens: no provider revoke endpoint. Document

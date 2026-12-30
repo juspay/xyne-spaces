@@ -3,7 +3,7 @@ import { type AnyRouteContract, api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
 import { clawWorkflowCaller } from '@/api/workflows-v2/claw.access';
-import { type GroupDefaults, type RoutesTree, group, implement } from '@/framework/api';
+import { type RoutesTree, group, implement } from '@/framework/api';
 import { analyticsWorkspace, resourceAccess, routeAcl, workspaceAdmin } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
@@ -936,12 +936,6 @@ function clawTwins<T extends object>(contracts: T, controllers: TwinControllers<
 }
 
 /**
- * The Claw app routes (`claw` under each area, an `app` login) name no one record, until a route
- * names one in its controller.
- */
-const clawApp: GroupDefaults = { parent: 'none' };
-
-/**
  * Every typed route's controller, in the API's shape (packages/shared/src/api). Names only: each
  * controller is made for its route (controller(api.…, fn)) and carries its own checks; paths are
  * in the API and logins in the API's auth map. Groups set what all their routes share: the Slack
@@ -1189,10 +1183,10 @@ export const routes = implement(api, {
     delete: labelDelete,
   },
   channels: {
-    claw: group(clawApp, {
+    claw: {
       list: clawListChannels,
       info: clawChannelInfo,
-    }),
+    },
     create: channelController.create,
     shareAgentConversation: shareAgentConversationController.share,
     checkDuplicate,
@@ -1262,7 +1256,7 @@ export const routes = implement(api, {
     get: lotusConfig,
   },
   activity: {
-    claw: group(clawApp, { list: clawMyActivity }),
+    claw: { list: clawMyActivity },
     log: logActivity,
   },
   bots: {
@@ -1279,11 +1273,11 @@ export const routes = implement(api, {
     fallbackConfigSet: setFallbackConfig,
   },
   boards: {
-    claw: group(clawApp, { list: clawListBoards }),
+    claw: { list: clawListBoards },
     create: createBoard,
   },
   projects: {
-    claw: group(clawApp, { list: clawListProjects, members: clawProjectMembers }),
+    claw: { list: clawListProjects, members: clawProjectMembers },
     create: createProject,
   },
   userActivation: group({ checks: { admin: workspaceAdmin('Only workspace admins and owners can activate or deactivate users') } }, {
@@ -1306,10 +1300,10 @@ export const routes = implement(api, {
     update: updateForm,
   },
   deskMetrics: {
-    claw: group(clawApp, {
+    claw: {
       desks: listClawDesks,
       query: queryDeskMetrics,
-    }),
+    },
     desks: listDeskMetricsDesks,
     aggregate: aggregateMetrics,
   },
@@ -1326,14 +1320,14 @@ export const routes = implement(api, {
     emailThread: summarizeEmailThread,
   },
   users: {
-    claw: group(clawApp, {
+    claw: {
       list: clawListUsers,
       myBookmarks: clawMyBookmarks,
       myScheduledMessages: clawMyScheduledMessages,
       myDrafts: clawMyDrafts,
       myEmailDrafts: clawMyEmailDrafts,
       mySavedViews: clawMySavedViews,
-    }),
+    },
     list: userManagementController.listUsers,
     dms: channelController.getUserDMs,
     createDm: channelController.createNewDM,
@@ -1419,10 +1413,10 @@ export const routes = implement(api, {
     submit: searchFeedbackController.submit,
   },
   email: {
-    claw: group(clawApp, {
+    claw: {
       meta: clawEmailMeta,
       byConversation: clawConversationEmails,
-    }),
+    },
     reply: sendEmailReply,
     composeEmail: email.composeEmail,
     contacts: email.contacts,
@@ -1457,10 +1451,10 @@ export const routes = implement(api, {
     deskEmailRemove: deskTags.removeDeskEmailTag,
   },
   automations: {
-    claw: group(clawApp, {
+    claw: {
       workflows: clawWorkflows,
       workflowStats: clawWorkflowStats,
-    }),
+    },
     schemaOperators,
     releaseAttachment,
     uploadAttachment,
@@ -1741,11 +1735,11 @@ export const routes = implement(api, {
   },
   collections: {
     accessible: collectionController.listAccessibleCollections,
-    claw: group(clawApp, {
+    claw: {
       accessible: clawAccessibleCollections,
       download: clawDownloadCollectionItem,
       items: clawCollectionItems,
-    }),
+    },
     items: {
       download: collectionController.downloadFile,
       chunk: collectionController.getFileChunk,
@@ -1765,7 +1759,7 @@ export const routes = implement(api, {
     driveImportStatus: collectionController.getDriveImportStatus,
   },
   calls: {
-    claw: group(clawApp, {
+    claw: {
       list: clawCalls,
       initiate: clawInitiateCall,
       join: clawJoinCall,
@@ -1776,7 +1770,7 @@ export const routes = implement(api, {
       downloadCallRecording: clawDownloadCallRecording,
       saveWhiteboard: clawSaveWhiteboard,
       leave: clawLeaveCall,
-    }),
+    },
     admin: group({ workspaceScoped: true }, {
       listCalls: callAdminController.listCalls,
       listSeries: callAdminController.listSeries,
@@ -1862,11 +1856,11 @@ export const routes = implement(api, {
     saveWhiteboard: callController.saveWhiteboardAttachment,
   },
   attachments: {
-    claw: group(clawApp, {
+    claw: {
       list: clawAttachments,
       get: clawAttachment,
       download: clawDownloadAttachment,
-    }),
+    },
     upload: attachmentController.upload,
     stream: attachmentController.streamAttachment,
     download: attachmentController.downloadAttachment,
@@ -1966,7 +1960,7 @@ export const routes = implement(api, {
   },
   tickets: {
     // As on the Express Claw mount: no route ACL; each route's own grant is in its controller.
-    claw: group(clawApp, {
+    claw: {
       create: clawCreateTicket,
       list: clawListTickets,
       refs: clawTicketRefs,
@@ -1987,7 +1981,7 @@ export const routes = implement(api, {
       canvasFromThread: clawCanvasFromThread,
       get: clawGetTicket,
       update: clawUpdateTicket,
-    }),
+    },
     // The route ACL (aclMiddleware.checkAccess, and the TICKETS write grant where authorize was) is
     // in each of these controllers, not a group (a group and a controller cannot set the same check).
     kanban: { counts: kanbanCounts, trackCounts: kanbanTrackCounts },
@@ -2019,7 +2013,7 @@ export const routes = implement(api, {
     canvas: { fromThread: canvasFromThread },
   },
   conversations: {
-    claw: group(clawApp, {
+    claw: {
       threads: clawUserThreads,
       recentVisited: clawRecentVisited,
       declineReplyDraft: clawDeclineReplyDraft,
@@ -2030,7 +2024,7 @@ export const routes = implement(api, {
       message: clawConversationMessage,
       agentProgress: clawAgentProgress,
       agentCancel: clawAgentCancel,
-    }),
+    },
     threads: conversationController.getUserThreads,
     approveReplyDraft: conversationController.approveReplyDraft,
     declineReplyDraft: conversationController.declineReplyDraft,
@@ -2041,10 +2035,10 @@ export const routes = implement(api, {
     agentCancel: conversationController.cancelAgentRun,
   },
   memory: {
-    claw: group(clawApp, {
+    claw: {
       search: clawMemorySearch,
       index: clawMemoryIndex,
-    }),
+    },
     search: memorySearch,
     index: memoryIndex,
     replaceSession: memoryReplaceSession,
@@ -2055,7 +2049,7 @@ export const routes = implement(api, {
     delete: memoryDelete,
   },
   vespaSearch: {
-    claw: group(clawApp, {
+    claw: {
       search: clawSearch,
       intent: clawQueryIntent,
       schema: clawVespaSchema,
@@ -2084,7 +2078,7 @@ export const routes = implement(api, {
       brainTaskWrite: clawBrainTaskWrite,
       brainTaskId: clawBrainTaskId,
       brainTaskVersions: clawBrainTaskVersions,
-    }),
+    },
     brainLink: vespaBrainLink,
     search: vespaSearch,
     intent: vespaSearchIntent,
@@ -2151,7 +2145,7 @@ export const routes = implement(api, {
     deleteLink: sdlcDeleteLink,
   },
   canvas: {
-    claw: group(clawApp, {
+    claw: {
       list: clawCanvases,
       count: clawCanvasCount,
       create: clawCreateCanvas,
@@ -2163,7 +2157,7 @@ export const routes = implement(api, {
       content: clawCanvasContent,
       write: clawCanvasWrite,
       mentions: clawCanvasMentions,
-    }),
+    },
     open: canvasOpen,
     key: canvasContentKey,
     labelSuggestions: canvasLabelSuggestions,
@@ -2258,7 +2252,7 @@ export const routes = implement(api, {
     shareCollections: clawAgentShareCollections,
   },
   workflowsV2: {
-    claw: group<typeof api.workflowsV2.claw>({ ...clawApp, checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
+    claw: group<typeof api.workflowsV2.claw>({ checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
       workflows: {
         list: listWorkflows,
         counts: workflowCounts,

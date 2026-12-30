@@ -179,7 +179,6 @@ const envSchema = Joi.object({
   XYNE_CLAW_AUTH_INTERNAL_URL: Joi.string().uri().allow('').default(''),
   AI_PROVISIONING_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1000).default(30000),
   BACKEND_URL: Joi.string().default('http://localhost:3001'),
-  INTERNAL_BACKEND_URL: Joi.string().uri().allow('').default(''),
   SLACK_BOT_TOKEN: Joi.string().allow('').default(''),
   SLACK_FRONTEND_URL: Joi.string().allow('').default('http://localhost:5173'),
   FRONTEND_URL: Joi.string().default('http://localhost:5173'),
@@ -642,8 +641,7 @@ const envSchema = Joi.object({
   ENCRYPTION_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   // 64 hex Ed25519 seed, the backend's one token key: signs scope tokens on internal service calls, users'
   // access tokens and Claw user tokens (EdDSA); the backend verifies the last two with its public half. Set on
-  // the backend (API) deployment only: workers carry the token their job was queued with, or one the backend
-  // derives from it (/internal/scope-token/derive), and never get it.
+  // the backend (API) deployment only: workers carry the token their job was queued with, and never get it.
   TOKEN_SIGNING_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
   // The public half of TOKEN_SIGNING_KEY (64 hex, the raw 32-byte Ed25519 public key), for workers: they verify
   // each job's scope token with it before trusting the workspace it names, and refuse a job whose token fails.
@@ -1229,7 +1227,6 @@ export const config = {
     requestTimeoutMs: envVars.AI_PROVISIONING_REQUEST_TIMEOUT_MS as number,
   },
   backendUrl: envVars.BACKEND_URL,
-  internalBackendUrl: (envVars.INTERNAL_BACKEND_URL || envVars.BACKEND_URL) as string,
   slackBotToken: envVars.SLACK_BOT_TOKEN,
   slackFrontendUrl: envVars.SLACK_FRONTEND_URL,
   frontendUrl: envVars.FRONTEND_URL,

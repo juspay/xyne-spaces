@@ -10,7 +10,7 @@ import type Bull from 'bull';
 import type { SchedulerAdapter } from '@xyne/workflow-sdk';
 import { logger } from '@/utils/logger';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { childScopeToken } from '@/queues/jobScopeHooks';
+import { jobScopeToken } from '@/queues/jobScopeHooks';
 import {
   WORKFLOWS_CRON_JOB_NAME,
   workflowsCronQueue,
@@ -47,7 +47,7 @@ export class BullSchedulerAdapter implements SchedulerAdapter {
     const identical = existing.filter(isNew);
     if (identical.length > 0) {
       // Throws, before anything is removed, when the tick's token cannot be signed here.
-      await childScopeToken(queue.name, { kind: 'workflow', id: workflowId });
+      jobScopeToken(queue.name);
       for (const job of identical) {
         await queue.removeRepeatableByKey(job.key);
       }

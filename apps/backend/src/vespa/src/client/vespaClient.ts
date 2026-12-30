@@ -8,9 +8,8 @@ import { config as appConfig } from '@/config/env';
 import { gatewayTwinsToDek, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { isCanvasChunk } from '@xyne/crypto/canvasBlob';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { scopeHeadersForAsync, scopeTokenForAsync } from '@/services/scopeHeaders';
+import { scopeHeadersFor, scopeTokenFor } from '@/services/scopeHeaders';
 import { SCOPE_TOKEN_HEADER } from '@/services/encryption/scopeToken';
-import type { Parent } from '@/services/scopeParent';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
 function dropCanvasChunks(v: unknown): void {
@@ -26,11 +25,6 @@ type VespaConfigValues = {
   schema?: VespaSchema;
   cluster?: string;
   userId?: string;
-  /**
-   * The record the document is for, when the caller knows it: a write outside a job sends a token signed for it
-   * rather than the request's user token. In a job the job's own record is used.
-   */
-  parent?: Parent;
 };
 
 const documentPathSegment = (name: string, value: string | undefined): string => {
@@ -265,9 +259,9 @@ class VespaClient {
     // One workspace for both steps: the gateway seals the twins under it, and they are converted under it.
     const workspaceId = options.workspaceId ?? workspaceInFields(fields);
     // The gateway forwards the workspace scope to the service that seals the twins. A write never sends the request's
-    // user token: the job's token, or one signed for the document's record (the caller's, else the job's).
+    // user token: the job's token, or one signed for the workspace.
     const write = operation !== 'get';
-    const scope = await scopeHeadersForAsync({ workspaceId, parent: options.parent, noUserToken: write });
+    const scope = scopeHeadersFor({ workspaceId, noUserToken: write });
     const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, workspaceId, scope);
     // The gateway seals the `_enc` twins to the encryption service; they are stored under the workspace's key.
     if (built.fields) {
@@ -401,8 +395,8 @@ class VespaClient {
       headers['X-Workspace-Id'] = workspaceId;
     }
     // The orchestrator runs the search with this token: the calls it makes for it (sealing the query for the
-    // gateway) carry it. A search names no one record: the request's user token, or the running job's.
-    const scope = await scopeTokenForAsync({ workspaceId });
+    // gateway) carry it: the request's user token, or the running job's.
+    const scope = scopeTokenFor({ workspaceId });
     if (scope) {
       headers[SCOPE_TOKEN_HEADER] = scope;
     }
@@ -611,9 +605,9 @@ class VespaClient {
     schema: string,
     id: string,
     fields: Record<string, unknown>,
-    options: { namespace: string; workspaceId?: string; parent?: Parent },
+    options: { namespace: string; workspaceId?: string },
   ): Promise<void> {
-    const target = { namespace: options.namespace, schema: schema as VespaSchema, docId: id, workspaceId: options.workspaceId, parent: options.parent };
+    const target = { namespace: options.namespace, schema: schema as VespaSchema, docId: id, workspaceId: options.workspaceId };
     const built = await this.builtByGateway('put', target, fields);
     const url = built?.url ?? `${this.feedEndpoint}${documentPath(options.namespace, schema, id)}`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -632,8 +626,8 @@ class VespaClient {
   }
 
   /** Delete a document by its explicit id (through the gateway like deleteDocument); a missing document isn't an error. */
-  async removeDocument(schema: string, id: string, options: { namespace: string; workspaceId?: string; parent?: Parent }): Promise<void> {
-    const target = { namespace: options.namespace, schema: schema as VespaSchema, docId: id, workspaceId: options.workspaceId, parent: options.parent };
+  async removeDocument(schema: string, id: string, options: { namespace: string; workspaceId?: string }): Promise<void> {
+    const target = { namespace: options.namespace, schema: schema as VespaSchema, docId: id, workspaceId: options.workspaceId };
     const built = await this.builtByGateway('remove', target);
     const url = built?.url ?? `${this.feedEndpoint}${documentPath(options.namespace, schema, id)}`;
     const response = await this.fetchWithRetry(url, { method: 'DELETE' });
