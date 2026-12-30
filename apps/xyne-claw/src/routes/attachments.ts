@@ -32,7 +32,7 @@ import { withReaderCall } from "xyne-claw-shared/reader";
 const log = createLogger("attachments-ingest");
 const URL_ATTACHMENT_DOWNLOAD_TIMEOUT_MS = Number(process.env["ATTACHMENT_URL_DOWNLOAD_TIMEOUT_MS"] ?? 120_000);
 const URL_ATTACHMENT_MAX_BYTES = Number(process.env["ATTACHMENT_URL_MAX_BYTES"]) || 50 * 1024 * 1024;
-/** As many files as claw-auth's upload route takes at once, and their size together. */
+/** Files in one call, and their size together. */
 const MAX_ATTACHMENTS = 20;
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 

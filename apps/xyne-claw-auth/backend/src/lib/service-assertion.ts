@@ -231,7 +231,7 @@ export function claimAssertionJti(jti: string, waitMs?: number): Promise<Claim> 
 }
 
 /** The request's query string as received, without its `?`. */
-function requestQuery(req: Request): string {
+export function requestQuery(req: Request): string {
   const url = req.originalUrl || req.url || "";
   const at = url.indexOf("?");
   return at === -1 ? "" : url.slice(at + 1);

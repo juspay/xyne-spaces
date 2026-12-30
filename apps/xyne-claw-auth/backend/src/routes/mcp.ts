@@ -1,4 +1,3 @@
-import { parseIntParam } from "../lib/metrics-core.js";
 import { requestPath } from "../lib/request-path.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { EXTRA_CONNECTORS } from "../mcp/extra-connectors.js";
@@ -2149,7 +2148,7 @@ router.get("/:sessionId/mcp/tools/search", guard({ who: ["run"] }), async (req: 
       : [];
     const rawRisk = typeof req.query["maxRisk"] === "string" ? req.query["maxRisk"] : "";
     const maxRisk = (["read", "write", "destructive"] as const).find((r) => r === rawRisk);
-    const limit = parseIntParam(req.query["limit"], 10, 1, 50);
+    const limit = Number(req.query["limit"]) || 10;
 
     const opts = {
       ...(integrations.length ? { integrations } : {}),

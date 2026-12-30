@@ -5,11 +5,11 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("send-stored-file");
 
-/** Sends a stored file. The caller has set the status and headers; stops reading when the client leaves. */
+/** Sends a stored file. The caller has set the status and headers; nothing is sent once the client leaves. */
 export function sendStoredFile(res: Response, path: string, range?: { start: number; end: number }): void {
   if (res.destroyed) return;
   // Scripts in a stored document stay off when it is opened from our own origin.
-  if (/html|svg|xml/i.test(String(res.getHeader("Content-Type") ?? ""))) {
+  if (!res.hasHeader("Content-Security-Policy") && /html|svg|xml/i.test(String(res.getHeader("Content-Type") ?? ""))) {
     res.setHeader("Content-Security-Policy", "sandbox allow-same-origin");
   }
   res.setHeader("X-Content-Type-Options", "nosniff");

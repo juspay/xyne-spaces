@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { cancelChatRun, sendChatMessage } from "../../lib/api";
+import { cancelChatRun, MessageRefusedError, sendChatMessage } from "../../lib/api";
 import { resolveEffectiveParents } from "../../lib/branching";
 import { replyOutcome, sendFailureText } from "../../lib/chatFailure";
 import type { AttachedContextRef, ChatMsg, DebugEventRecord, PendingAction, PlanTodo, StreamCallbacks, ToolInvocation } from "../../lib/api";
@@ -296,8 +296,8 @@ interface ChatContextValue {
   debugArtifactsReadyVersion: number;
   activeAgentSlug: string | null;
   setActiveAgentSlug: (slug: string | null) => void;
-  /** False when the message failed or was stopped. */
-  send: (agentSlug: string, userId: string, text: string, opts?: SendOptions) => Promise<boolean>;
+  /** "refused": the server didn't take the message, so no run started. "failed": the run failed or was stopped. */
+  send: (agentSlug: string, userId: string, text: string, opts?: SendOptions) => Promise<"ok" | "failed" | "refused">;
   /** Branching: produce a sibling assistant under the same user parent.
    *  When assistantMessageId is provided, regenerates THAT assistant's reply;
    *  otherwise regenerates the latest visible assistant. */
@@ -640,7 +640,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         });
 
         abortRefs.current.delete(liveKey);
-        return replyOutcome(result.reply, "").status !== "error";
+        return result.reply.status !== "cancelled" && replyOutcome(result.reply, "").status !== "error" ? "ok" : "failed";
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
           updateSession(liveKey, (s) => {
@@ -669,7 +669,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               })(),
             };
           });
-          return false;
+          return "failed";
         }
         updateSession(liveKey, (s) => ({
           ...s,
@@ -690,7 +690,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           })(),
         }));
         abortRefs.current.delete(liveKey);
-        return false;
+        return err instanceof MessageRefusedError ? "refused" : "failed";
       }
     },
     [activeKey, sessions, updateSession],

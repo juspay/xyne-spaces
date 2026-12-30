@@ -1,6 +1,7 @@
 import type { Request } from "express";
 import { SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
-import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "./service-assertion.js";
+import { requestPath } from "./request-path.js";
+import { requestQuery, SERVICE_ASSERTION_HEADER, verifyServiceAssertion, type CallerService } from "./service-assertion.js";
 import { DELEGATION_HEADER, DELEGATION_TYP, EVENT_HEADER, isSpacesEvent, SESSION_TYP, signedBySpaces } from "./spaces-delegation.js";
 import { verifySpacesHostToken } from "./spaces-request-auth.js";
 import { clawSessionToken } from "./spaces-session.js";
@@ -29,10 +30,7 @@ export function signedCaller(req: Request): SignedCaller | undefined {
 function callingService(req: Request): SignedCaller["service"] {
   const raw = req.headers[SERVICE_ASSERTION_HEADER];
   if (raw) {
-    const url = req.originalUrl || req.url || "";
-    const at = url.indexOf("?");
-    const [path, query] = at === -1 ? [url, ""] : [url.slice(0, at), url.slice(at + 1)];
-    const found = verifyServiceAssertion(raw, { allow: ["xyne-claw", "xyne-claw-data-plane", "xyne-spaces"], method: req.method, path, query });
+    const found = verifyServiceAssertion(raw, { allow: ["xyne-claw", "xyne-claw-data-plane", "xyne-spaces"], method: req.method, path: requestPath(req), query: requestQuery(req) });
     if (typeof found !== "string") return found.iss;
   }
   return verifySpacesHostToken(req.headers[SPACES_HOST_TOKEN_HEADER], "attachments-ingest") ? "mcp" : undefined;

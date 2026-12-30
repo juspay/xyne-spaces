@@ -22,9 +22,9 @@ vi.mock("../logger.js", async (original) => ({
 const { CONFIG } = await import("../config.js");
 const { mountRoutes } = await import("./routes.js");
 
-const keys = Object.fromEntries(["xyne-spaces", "xyne-claw"].map((iss) => [iss, generateKeyPairSync("ec", { namedCurve: "prime256v1" })]));
+const keys = Object.fromEntries(["xyne-spaces", "xyne-claw", "xyne-claw-data-plane"].map((iss) => [iss, generateKeyPairSync("ec", { namedCurve: "prime256v1" })]));
 const pem = (iss: string) => ({ k1: keys[iss]!.publicKey.export({ type: "spki", format: "pem" }).toString() });
-Object.assign(CONFIG, { spacesDelegationPublicKeys: pem("xyne-spaces"), clawRuntimePublicKeys: pem("xyne-claw") });
+Object.assign(CONFIG, { spacesDelegationPublicKeys: pem("xyne-spaces"), clawRuntimePublicKeys: pem("xyne-claw"), clawDataPlanePublicKeys: pem("xyne-claw-data-plane") });
 
 const BASE = "/claw/api/v1";
 let origin = "";
@@ -115,11 +115,11 @@ describe("a request's body", () => {
     expect([res.status, await res.json()]).toEqual([400, { success: false, error: "Invalid request body" }]);
   });
 
-  it("may be 1 MB, and up to 50 MB from a signed caller", async () => {
+  it("may be 2 MB from a signed caller, and asks any other to sign in", async () => {
     const path = `${BASE}/probe`;
     const large = JSON.stringify({ a: "x".repeat(2 * 1024 * 1024) });
     const refused = await post(path, {}, large);
-    expect([refused.status, await refused.json()]).toEqual([413, { success: false, error: "Request body too large" }]);
+    expect([refused.status, await refused.json()]).toEqual([401, { success: false, error: "Authentication required" }]);
     const session = { cookie: `xyne_last_workspace=ws-1; xyne_claw_ws-1_token=${token("xyne-spaces", "xyne-claw-session+jwt", { sub: "user-a", ws: "ws-1", sid: "s-1" })}` };
     const delegation = { "x-spaces-delegation": token("xyne-spaces", "xyne-spaces-delegation+jwt", { sub: "user-a" }) };
     for (const headers of [session, delegation, service("xyne-spaces", path), service("xyne-claw", path)] as Record<string, string>[]) {
@@ -129,9 +129,21 @@ describe("a request's body", () => {
 });
 
 describe("the API limit", () => {
-  it("counts another service's calls apart from everyone at its address, up to 6000 a minute", async () => {
+  it("counts another service's calls apart from everyone at its address", async () => {
     const path = `${BASE}/probe`;
     expect((await statuses(610, () => post(path, service("xyne-spaces", path), "{}")))[429]).toBeUndefined();
     expect((await post(path, {}, "{}")).status).toBe(200);
+  });
+
+  it("counts a call signed for another path by its address", async () => {
+    const path = `${BASE}/probe`;
+    expect(await statuses(601, () => post(path, service("xyne-spaces", `${BASE}/other`), "{}"))).toEqual({ 200: 600, 429: 1 });
+  });
+
+  it("never holds back the calls of the runtime and the data plane", async () => {
+    const path = `${BASE}/probe`;
+    for (const iss of ["xyne-claw", "xyne-claw-data-plane"]) {
+      expect(await statuses(610, () => post(path, service(iss, path), "{}")), iss).toEqual({ 200: 610 });
+    }
   });
 });

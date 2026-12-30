@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Bug, ChevronLeft, Send, Square, Loader2, Plus, MessageSquare, ImagePlus, X, AtSign, Hash, Ticket, FileText, Phone, RefreshCw, GitBranch } from "lucide-react";
 import {
   sendChatMessage,
+  MessageRefusedError,
   pollChatMessages,
   listChatConversations,
   listRuns,
@@ -1126,7 +1127,7 @@ export function AgentChat({ userId }: Props) {
 
       setMessages((prev) => [
         ...prev,
-        { id: `err-${Date.now()}`, conversationId: convId ?? "", role: "assistant", content: "Failed to get response", status: "failed", createdAt: new Date().toISOString() },
+        { id: `err-${Date.now()}`, conversationId: convId ?? "", role: "assistant", content: err instanceof MessageRefusedError ? err.message : "Failed to get response", status: "failed", createdAt: new Date().toISOString() },
       ]);
     });
   }, [input, pendingFiles, selectedContext, slug, userId, convId, waiting, latestAssistantMsgId, refreshConversations, refreshRuns, isAbortError]);

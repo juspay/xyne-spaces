@@ -28,23 +28,24 @@ function requesterKey(req: Request): string {
   return verifiedUserKey(req) ?? signedCaller(req)?.person ?? clientIpKey(req);
 }
 
-/** The runtime's calls: many runs at once, all from its few addresses. */
-function isRuntimeCall(req: Request): boolean {
-  return signedCaller(req)?.service === "xyne-claw";
+/** Calls the runtime and the data plane make for runs: many at once, all from their few addresses. */
+export function isRunCall(req: Request): boolean {
+  const service = signedCaller(req)?.service;
+  return service === "xyne-claw" || service === "xyne-claw-data-plane";
 }
 
 export function createRequesterLimiter(options: {
   windowMs: number;
   max: number;
   keyGenerator?: (req: Request) => string;
-  /** Whose calls aren't counted; by default the runtime's. */
+  /** Whose calls aren't counted; by default a run's. */
   skip?: (req: Request) => boolean;
 }): RateLimitRequestHandler {
   return rateLimit({
     windowMs: options.windowMs,
     max: options.max,
     keyGenerator: options.keyGenerator ?? requesterKey,
-    skip: options.skip ?? isRuntimeCall,
+    skip: options.skip ?? isRunCall,
     message: {
       success: false,
       error: "Too many requests. Please slow down and try again shortly.",

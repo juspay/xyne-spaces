@@ -48,7 +48,7 @@ export function isImageAttachment(a: OutgoingAttachment): boolean {
 }
 
 /** Of one gallery's images that pdfkit decodes, held together while it does. */
-const GALLERY_DECODED_BYTES = 200 * 1024 * 1024;
+const GALLERY_DECODED_BYTES = 100 * 1024 * 1024;
 
 /** Whether the PDF gallery can show this image (a JPEG, or a PNG it can read); one it can't goes into the .zip. */
 async function isDrawable(a: OutgoingAttachment, room: { bytes: number }): Promise<boolean> {

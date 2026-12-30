@@ -90,7 +90,7 @@ import { searchEvalsRouter } from "../routes/search-evals/index.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 import { requireAgentRun, requireAuth, requireSpacesUser, requireUserAuth } from "../middleware/require-auth.js";
 import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
-import { apiLimiter, oauthLimiter, sampleClientIp, serviceCallLimiter } from "../middleware/rate-limiters.js";
+import { apiLimiter, isRunCall, oauthLimiter, sampleClientIp, serviceCallLimiter } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 import { guard } from "../acl/guard.js";
 import { readSignedCaller } from "../lib/signed-caller.js";
@@ -131,7 +131,7 @@ async function limitApi(req: Request, res: Response, next: NextFunction): Promis
     return;
   }
   sampleClientIp(req);
-  if (!webhook && caller?.service && caller.service !== "xyne-claw" && !caller.person) {
+  if (!webhook && caller?.service && !isRunCall(req) && !caller.person) {
     serviceCallLimiter(req, res, next);
     return;
   }

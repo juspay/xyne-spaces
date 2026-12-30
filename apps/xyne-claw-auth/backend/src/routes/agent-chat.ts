@@ -646,11 +646,19 @@ const uploadMiddleware = multer({
   limits: { fileSize: 25 * 1024 * 1024, files: 20 }, // 25MB/file, 10 files + 10 thumbnails
 });
 
+/** Ten files of 25 MB, their thumbnails and the form around them. */
+const MAX_UPLOAD_BODY_BYTES = 255 * 1024 * 1024;
+
 // POST /agents/:slug/chat/attachments/upload — upload files to GCS, return IDs
 router.post(
   "/:slug/chat/attachments/upload",
   guard({ who: ["user"], params: { slug: agentAcl.see } }),
   atOnceLimiter(3, "Three of your uploads are still running. Try again when one has finished."),
+  (req, res, next) => {
+    // Multer limits each file, not the whole body.
+    if (Number(req.headers["content-length"] ?? 0) <= MAX_UPLOAD_BODY_BYTES) next();
+    else res.status(413).json({ success: false, error: "The files are too large together. One upload can be up to 250 MB" });
+  },
   uploadMiddleware.fields([
     { name: "files", maxCount: 10 },
     { name: "thumbnails", maxCount: 10 },
@@ -694,7 +702,7 @@ router.post(
         }
       }
 
-      const results = await uploadChatAttachments(files, thumbnails, fileMetadata, userId);
+      const results = await uploadChatAttachments(files, thumbnails, fileMetadata, userId, () => res.destroyed);
       // Hide internal GCS path from client
       const safe = results.map(({ url: _url, thumbnailUrl: _tu, ...rest }) => rest);
       res.json({ success: true, data: safe });

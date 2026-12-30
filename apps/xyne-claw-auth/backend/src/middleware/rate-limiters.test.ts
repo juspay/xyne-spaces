@@ -41,8 +41,8 @@ function assertion(iss: string, method: string, path: string, opts: { key?: KeyO
 }
 
 /** A Claw session token as Spaces signs it. */
-function sessionToken(sid: string, key: KeyObject = keys.spaces.privateKey): string {
-  const now = Math.floor(Date.now() / 1000);
+function sessionToken(sid: string, key: KeyObject = keys.spaces.privateKey, ageSeconds = 0): string {
+  const now = Math.floor(Date.now() / 1000) - ageSeconds;
   const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const input = `${b64({ alg: "ES256", typ: "xyne-claw-session+jwt", kid: "spaces-1" })}.${b64({ iss: "xyne-spaces", aud: "xyne-claw-auth", sub: "u", ws: "ws-1", sid, iat: now, exp: now + 60, jti: randomUUID() })}`;
   return `${input}.${cryptoSign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
@@ -158,8 +158,9 @@ describe("createRequesterLimiter", () => {
       fetch(`${baseUrl}/ping`, { headers: { cookie: `xyne_last_workspace=ws-1; xyne_claw_ws-1_token=${token}` } }).then((r) => r.status);
     const alice = sessionToken("alice");
     expect([await hit(alice), await hit(alice), await hit(alice)]).toEqual([200, 200, 429]);
-    // The same session with a renewed token.
+    // The same session with a renewed token, or one that has run out.
     expect(await hit(sessionToken("alice"))).toBe(429);
+    expect(await hit(sessionToken("alice", keys.spaces.privateKey, 3600))).toBe(429);
     expect(await hit(sessionToken("bob"))).toBe(200);
     expect([await hit("a"), await hit("b"), await hit(sessionToken("eve", keys.stranger.privateKey))]).toEqual([200, 200, 429]);
   });
@@ -267,7 +268,7 @@ describe("runCallLimiter", () => {
 });
 
 describe("personLimiter", () => {
-  it("counts each person on their own, wherever they call from", async () => {
+  it("counts each person on their own", async () => {
     const { personLimiter } = await import("./rate-limiters.js");
     const { runAs } = await import("../acl/principal.js");
     const app = express();
@@ -281,5 +282,38 @@ describe("personLimiter", () => {
     const ask = async (person: string) =>
       (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`, { headers: { "x-person": person } })).status;
     expect([await ask("a"), await ask("a"), await ask("a"), await ask("b")]).toEqual([200, 200, 429, 200]);
+  });
+});
+
+describe("atOnceLimiter", () => {
+  it("takes so many of a person's requests at a time, and the next once one has ended", async () => {
+    const { atOnceLimiter } = await import("./rate-limiters.js");
+    const { runAs } = await import("../acl/principal.js");
+    const open: express.Response[] = [];
+    const app = express();
+    app.use((req, _res, next) => {
+      const userId = req.headers["x-person"] as string;
+      runAs({ kind: "user", userId, ids: [userId], orgId: "o" }, next);
+    });
+    app.get("/ping", atOnceLimiter(2, "wait"), (_req, res) => void open.push(res));
+    server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`;
+    const ask = (person: string, signal?: AbortSignal) => fetch(url, { headers: { "x-person": person }, ...(signal ? { signal } : {}) });
+    const client = new AbortController();
+    const waiting = [ask("a"), ask("a", client.signal).catch(() => undefined)];
+    await vi.waitFor(() => expect(open).toHaveLength(2));
+    const refused = await ask("a");
+    expect([refused.status, await refused.json()]).toEqual([429, { success: false, error: "wait" }]);
+    waiting.push(ask("b"));
+    await vi.waitFor(() => expect(open).toHaveLength(3));
+    // One ends because its client left, one with its answer.
+    client.abort();
+    open[0]!.json({ ok: true });
+    await vi.waitFor(() => expect(open[1]!.destroyed).toBe(true));
+    waiting.push(ask("a"));
+    await vi.waitFor(() => expect(open).toHaveLength(4));
+    for (const res of open.slice(2)) res.json({ ok: true });
+    await Promise.all(waiting);
   });
 });

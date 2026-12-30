@@ -64,13 +64,14 @@ class GCSService {
       .createReadStream(gcsPath, opts)
       .then((stream) => {
         stream.on("error", (err: Error) => out.destroy(err));
+        // Nothing was read yet, so no request is running.
+        if (out.destroyed) { (stream as Readable).destroy(); return; }
         let ended = false;
         stream.on("end", () => { ended = true; });
         stream.on("close", () => { if (!ended) out.destroy(new Error("the read stopped early")); });
         // Once `out` is closed the rest is read and dropped: destroying a GCS read also closes the
         // connections of every other one (its library shares them).
         const drain = (): void => { stream.unpipe(out); stream.resume(); };
-        if (out.destroyed) return drain();
         out.on("close", drain);
         stream.pipe(out);
       })

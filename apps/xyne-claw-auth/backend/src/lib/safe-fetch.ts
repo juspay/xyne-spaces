@@ -69,12 +69,6 @@ export function configOrigins(): string[] {
   ];
 }
 
-/** Exact-origin match against the configured internal services. */
-export function isConfigOrigin(rawUrl: string): boolean {
-  const candidate = toOrigin(rawUrl);
-  return candidate !== null && configOrigins().includes(candidate);
-}
-
 /**
  * Fetch a config-derived internal URL. Refuses anything not on a config origin.
  * Callers add their own service assertion (lib/service-assertion.ts).

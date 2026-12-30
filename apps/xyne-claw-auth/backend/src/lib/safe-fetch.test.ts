@@ -7,7 +7,6 @@ import {
   configOrigins,
   callbackFetch,
   internalFetch,
-  isConfigOrigin,
   safeFetch,
 } from "./safe-fetch.js";
 
@@ -380,19 +379,13 @@ describe("safeFetch", () => {
 
 describe("config-origin policy", () => {
   it("recognises the configured internal origins", () => {
-    const origins = configOrigins();
-    expect(origins.length).toBeGreaterThan(0);
-    for (const origin of origins) {
-      expect(isConfigOrigin(`${origin}/claw/api/v1/webhook/result`)).toBe(true);
-    }
+    expect(configOrigins().length).toBeGreaterThan(0);
   });
 
-  it("rejects look-alike and private-but-unconfigured origins", () => {
-    expect(isConfigOrigin("http://169.254.169.254/")).toBe(false);
-    expect(isConfigOrigin("http://10.1.2.3:6379/")).toBe(false);
-    expect(isConfigOrigin("http://evil.example.com/")).toBe(false);
-    expect(isConfigOrigin("http://xyne-backend.default.svc.cluster.local/")).toBe(false);
-    expect(isConfigOrigin("not a url")).toBe(false);
+  it("rejects look-alike and private-but-unconfigured origins", async () => {
+    for (const url of ["http://169.254.169.254/", "http://10.1.2.3:6379/", "http://evil.example.com/", "http://xyne-backend.default.svc.cluster.local/", "not a url"]) {
+      await expect(internalFetch(url), url).rejects.toBeInstanceOf(SafeFetchError);
+    }
   });
 
   it("internalFetch refuses a non-config origin", async () => {

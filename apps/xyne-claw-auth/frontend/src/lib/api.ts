@@ -3272,6 +3272,9 @@ export async function approvedScheduledJobIds(): Promise<Set<string>> {
   return new Set(list.delegations.filter((d) => d.until > renewBy).map((d) => d.job));
 }
 
+/** A chat message the server didn't take, with its reason: no run started. */
+export class MessageRefusedError extends Error {}
+
 export async function sendChatMessage(
   slug: string,
   message: string,
@@ -3394,7 +3397,8 @@ export async function sendChatMessage(
     forgetTaskIntake();
     // An out-of-date page (xyne-claw-auth transit.ts REFRESH_REQUIRED).
     if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new Error(error.slice("refresh-required: ".length));
-    throw new Error((res.status === 400 || res.status === 429) && typeof error === "string" ? error : `HTTP ${res.status}`);
+    if ((res.status === 400 || res.status === 429) && typeof error === "string") throw new MessageRefusedError(error);
+    throw new Error(`HTTP ${res.status}`);
   }
 
   const reader = res.body?.getReader();

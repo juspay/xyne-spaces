@@ -85,7 +85,7 @@ const keyCache = new Map<string, Promise<CryptoKey>>();
 
 /** kid -> PEM (SPKI). Parsed once; rotation means adding a kid, then removing the old one. */
 function publicKeyPem(kid: string): string | undefined {
-  return CONFIG.spacesDelegationPublicKeys[kid];
+  return Object.hasOwn(CONFIG.spacesDelegationPublicKeys, kid) ? CONFIG.spacesDelegationPublicKeys[kid] : undefined;
 }
 
 function publicKey(kid: string): Promise<CryptoKey> | undefined {
@@ -223,8 +223,8 @@ export async function signedBySpaces(raw: unknown, typ: string): Promise<JWTPayl
   if (!token) return undefined;
   try {
     const header = decodeProtectedHeader(token);
-    const key = header.kid ? publicKey(header.kid) : undefined;
-    if (!key || header.typ !== typ) return undefined;
+    const key = header.typ === typ && header.kid ? publicKey(header.kid) : undefined;
+    if (!key) return undefined;
     const { payload } = await compactVerify(token, await key, { algorithms: ["ES256"] });
     const claims = JSON.parse(Buffer.from(payload).toString("utf8")) as JWTPayload | null;
     return claims?.iss === DELEGATION_ISSUER && claims.aud === DELEGATION_AUDIENCE ? claims : undefined;

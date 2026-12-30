@@ -17,7 +17,7 @@ export type { AttachmentInput, ContextFile, IngestedAttachments, ResolvedAttachm
 /** Where claw-auth puts a run's attachments (run-attachment-store.ts runAttachmentObjectPath). */
 const RUN_ATTACHMENT_REF = /^run-attachments(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_.-]{1,160}){2}$/;
 
-/** Once a run's attachments from storage hold this much together, no further one is fetched. */
+/** Of a run's attachments from storage together; one whose size isn't known is the last that may go past it. */
 const MAX_HYDRATED_BYTES = 200 * 1024 * 1024;
 
 /**
@@ -25,8 +25,8 @@ const MAX_HYDRATED_BYTES = 200 * 1024 * 1024;
  * carry `data` pass through untouched, so a recovery-replayed payload built
  * before the ref path existed keeps working. A ref whose bytes can't be fetched
  * is DROPPED with a log rather than failing the run — same tolerance the
- * download path in claw-auth applies. So is every ref after the ones that together reach
- * MAX_HYDRATED_BYTES. The names of all dropped ones go to `leftOut`.
+ * download path in claw-auth applies. So is one that doesn't fit
+ * in MAX_HYDRATED_BYTES with those before it. The names of all dropped ones go to `leftOut`.
  */
 export async function hydrateAttachmentRefs(
   attachments: AttachmentInput[],
@@ -45,7 +45,7 @@ export async function hydrateAttachmentRefs(
       leftOut.push(a.fileName);
       continue;
     }
-    if (hydratedBytes >= MAX_HYDRATED_BYTES) {
+    if (hydratedBytes + (a.sizeBytes ?? 0) >= MAX_HYDRATED_BYTES) {
       log(`Attachment ${i + 1} (${mimeForLog(a.mimeType)}) is past the ${MAX_HYDRATED_BYTES / 1024 / 1024} MB a run's attachments may have together — dropped.`);
       leftOut.push(a.fileName);
       continue;

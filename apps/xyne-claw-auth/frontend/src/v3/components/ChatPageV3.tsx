@@ -5279,6 +5279,7 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
   }, [pendingCount]);
 
   const handleRemoveFile = useCallback((idx: number) => {
+    setUploadError(null);
     setPendingFiles((prev) => {
       const removed = prev[idx];
       if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
@@ -5925,6 +5926,14 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     if (!text && !hasFiles && !hasContext) return;
     if (mode === "design" && manualEdits.length > 0 && !editedDesignHtml) return;
 
+    // Images and videos travel to the agent in one request (the server's UploadBudget).
+    const mediaBytes = pendingFiles
+      .filter(({ file }) => /^(image\/(jpeg|png|gif|webp)|video\/)/.test(file.type))
+      .reduce((sum, { file }) => sum + file.size, 0);
+    if (mediaBytes > 35 * 1024 * 1024) {
+      setUploadError("The files are too large together. Images and videos can be up to 35 MB in one message. Remove some, or send them in two messages.");
+      return;
+    }
     setUploadError(null);
     // Snapshot composer state and clear immediately for snappy UX.
     const filesSnapshot = pendingFiles.map((p) => p.file);
@@ -5980,6 +5989,16 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     setMentionOpen(false);
     if (mode === "design" && manualEditsSnapshot.length === 0) setActiveVersionIndex(null);
 
+    // So the user can retry / edit without losing work.
+    const restoreComposer = () => {
+      setPendingFiles((prev) => [
+        ...filesSnapshot.map((f) => ({ file: f, previewUrl: f.type.startsWith("image/") ? URL.createObjectURL(f) : null })),
+        ...prev,
+      ]);
+      setSelectedContext((prev) => [...selectedSnapshot, ...prev]);
+      setInputValue((prev) => prev || text);
+    };
+
     const dispatch = async () => {
       let uploadedIds: string[] = [];
       const filesToUpload = editedBaseFile ? [...filesSnapshot, editedBaseFile] : filesSnapshot;
@@ -5989,16 +6008,8 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
           uploadedIds = uploaded.map((a) => a.id);
         } catch (err) {
           console.error("[chat] upload failed:", err);
-          // Restore composer state so the user can retry / edit without losing work.
-          setPendingFiles((prev) => [
-            ...filesSnapshot.map((f, i) => ({
-              file: f,
-              previewUrl: previewsToRevoke[i] ?? (f.type.startsWith("image/") ? URL.createObjectURL(f) : null),
-            })),
-            ...prev,
-          ]);
-          setSelectedContext((prev) => [...selectedSnapshot, ...prev]);
-          setInputValue(text);
+          restoreComposer();
+          previewsToRevoke.forEach((u) => { if (u) URL.revokeObjectURL(u); });
           setUploadError(err instanceof Error ? err.message : String(err));
           return;
         }
@@ -6023,9 +6034,10 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
           // Per-chat thinking level (composer model menu).
           ...(thinkingOverride ? { thinkingLevel: thinkingOverride } : {}),
         });
+        if (sent === "refused") restoreComposer();
         // A failed or stopped turn keeps the edits, for the next try.
-        if (sent && designSelectionSnapshot) setDesignSelection(null);
-        if (sent && manualEditsSnapshot.length > 0) {
+        if (sent === "ok" && designSelectionSnapshot) setDesignSelection(null);
+        if (sent === "ok" && manualEditsSnapshot.length > 0) {
           setManualEdits([]);
           setActiveVersionIndex(null);
         }

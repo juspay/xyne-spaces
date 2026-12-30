@@ -95,7 +95,7 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, next:
   // An upload over its route's multer limits.
   if (err instanceof Error && err.name === "MulterError") {
     const tooLarge = (err as Error & { code?: string }).code === "LIMIT_FILE_SIZE";
-    res.status(tooLarge ? 413 : 400).json({ success: false, error: tooLarge ? "A file is too large" : "The files can't be uploaded together" });
+    res.status(tooLarge ? 413 : 400).json({ success: false, error: tooLarge ? "A file is too large" : "Too many files" });
     return;
   }
   const bodyStatus = refusedBodyStatus(err);
