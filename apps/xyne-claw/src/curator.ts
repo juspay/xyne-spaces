@@ -20,11 +20,10 @@
  * Failures (LLM timeout, bad JSON, missing env) absorbed → return [].
  */
 
-import { getMemoryProvider } from "xyne-claw-shared";
+import { errorForLog, getMemoryProvider, replyForLog } from "xyne-claw-shared";
 import type { SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
 import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
 import { chunkTranscript } from "./claude-session-parse.js";
-import { errorName } from "./error-name.js";
 
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
@@ -84,7 +83,7 @@ async function getKnownSubsystems(agentSlug: string, bankId: string): Promise<Kn
     }
     return out;
   } catch (err) {
-    log.warn(`[curator] Failed to list known subsystems — treating bank as empty agentSlug=${agentSlug}: ${errorName(err)}`);
+    log.warn(`[curator] Failed to list known subsystems — treating bank as empty agentSlug=${agentSlug}: ${errorForLog(err)}`);
     return [];
   }
 }
@@ -403,7 +402,7 @@ async function llmCall(
     }, { timeoutMs: CURATOR_TIMEOUT_MS, label: `curator:${sessionId}` });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      log.warn(`[curator] LiteLLM non-OK sessionId=${sessionId} status=${res.status} chars=${text.length}`);
+      log.warn(`[curator] LiteLLM non-OK sessionId=${sessionId} status=${res.status} error=${replyForLog(text)}`);
       return null;
     }
     const data = (await res.json()) as {
@@ -463,7 +462,7 @@ async function llmCall(
       return null;
     }
   } catch (err) {
-    log.error(`[curator] LLM call failed sessionId=${sessionId} err=${errorName(err)}`);
+    log.error(`[curator] LLM call failed sessionId=${sessionId} err=${errorForLog(err)}`);
     return null;
   }
 }

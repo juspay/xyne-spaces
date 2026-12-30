@@ -22,6 +22,7 @@ import type {
   UserMemoryRecord,
 } from "xyne-claw-shared";
 
+import { errorForLog } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 const log = createLogger("user-memory");
 
@@ -91,7 +92,7 @@ userMemoryRouter.post("/internal/user-memory/distill", requireClawAuthService, a
     const trace = summary ? applyClassifierToTrace(distilled.trace, summary) : distilled.trace;
     res.json({ success: true, candidates, ...(includeTrace ? { trace } : {}) });
   } catch (err) {
-    log.error(`[user-memory-route] distill failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.error(`[user-memory-route] distill failed: ${errorForLog(err)}`);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Internal error" });
   }
 });
@@ -138,7 +139,7 @@ userMemoryRouter.post("/internal/user-memory/synthesize-file", requireClawAuthSe
       ...(check ? { check } : {}),
     });
   } catch (err) {
-    log.error(`[user-memory-route] synthesize-file failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.error(`[user-memory-route] synthesize-file failed: ${errorForLog(err)}`);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Internal error" });
   }
 });
@@ -171,7 +172,7 @@ userMemoryRouter.post("/internal/user-memory/should-respond", requireClawAuthSer
     });
     res.json(result);
   } catch (err) {
-    log.error(`[user-memory-route] should-respond failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.error(`[user-memory-route] should-respond failed: ${errorForLog(err)}`);
     // Fail-closed on any error — stay silent rather than post as the user.
     res.json({ respond: false, confidence: 0, reason: "gate error — stay silent", source: "fail-closed" });
   }

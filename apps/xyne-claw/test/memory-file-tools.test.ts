@@ -4,6 +4,7 @@ const m = vi.hoisted(() => ({ run: { runId: "run_1" } as object | undefined, sea
 vi.mock("../src/data-plane.js", () => ({ currentDataPlaneRun: () => m.run, sealArgsFor: m.sealArgsFor, writeMemoryText: m.writeMemoryText }));
 vi.mock("../src/run-credentials.js", () => ({ clawAuthHeaders: () => ({ "x-session-token": "tok" }) }));
 
+const { logger } = await import("../src/logger.js");
 const { buildMemoryFileTools } = await import("../src/memory-file-tools.js");
 
 const TEXT = "⟦text:t_0123456789abcdef01234567⟧";
@@ -39,6 +40,17 @@ describe("write-memory-file", () => {
       { agentSlug: "digital-twin", userId: "u1", name: "people.md", ref: TEXT, chars: 120 },
     ]);
     expect(JSON.stringify(bodies)).not.toContain(REF);
+  });
+
+  it("logs an unreadable reply as a parse error", async () => {
+    const write = vi.spyOn(logger, "write").mockReturnValue(true);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("zebra")));
+    m.writeMemoryText.mockResolvedValue({ marker: TEXT, facts: { chars: 1 } });
+    await run({ name: "people.md", content: REF });
+    const lines = JSON.stringify(write.mock.calls);
+    write.mockRestore();
+    expect(lines).toContain("[write-memory-file] failed agent=digital-twin: SyntaxError");
+    expect(lines).not.toContain("zebra");
   });
 
   it.each([

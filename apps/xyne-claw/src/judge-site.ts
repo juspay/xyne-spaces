@@ -14,6 +14,7 @@
 
 import { xor, type XorAnswer, type XorAsk, type XorQuestion } from "./xor.js";
 import { recordJudgeOutcome } from "./judge-trace.js";
+import { errorForLog } from "xyne-claw-shared";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
 
@@ -32,8 +33,10 @@ export interface JudgeSiteSpec<D> {
   decide: (answers: Record<string, XorAnswer>) => D | null;
   /** Today's path. Used whenever Jev does not decide. Omit for advisory sites. */
   fallback?: () => Promise<D>;
-  /** One short phrase for the log line (e.g. "respond", "keep 3/12"). */
+  /** One short phrase for the debug trace and the log line (e.g. "respond", "keep 3/12"). */
   describe?: (decision: D) => string;
+  /** The same for the log line, where `describe` holds a model's words or a file's name. */
+  logged?: (decision: D) => string;
   signal?: AbortSignal;
   /** Test seam. */
   ask?: XorAsk | undefined;
@@ -78,7 +81,7 @@ export async function runJudgeSite<D>(spec: JudgeSiteSpec<D>): Promise<JudgeSite
     const action = decision === null ? "none" : spec.describe ? spec.describe(decision) : String(decision);
     const scores = summarise(answers);
     log.info(
-      `[judge] site=${spec.site} outcome=${outcome} source=${outcome === "decided" ? "jev" : "fallback"} ms=${ms} action=${action}` +
+      `[judge] site=${spec.site} outcome=${outcome} source=${outcome === "decided" ? "jev" : "fallback"} ms=${ms} action=${decision !== null && spec.logged ? spec.logged(decision) : action}` +
         (Object.keys(scores).length ? ` scores=${JSON.stringify(scores)}` : ""),
     );
     metric.count("judge_site", { site: spec.site, outcome });
@@ -96,7 +99,7 @@ export async function runJudgeSite<D>(spec: JudgeSiteSpec<D>): Promise<JudgeSite
   try {
     decided = spec.decide(answers);
   } catch (err) {
-    log.warn(`[judge] site=${spec.site} decide threw — using fallback:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[judge] site=${spec.site} decide threw — using fallback:`, errorForLog(err));
   }
   return finish(decided === null ? "unsure" : "decided", answers, decided);
 }

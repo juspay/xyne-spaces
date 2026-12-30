@@ -29,7 +29,7 @@ import { isFencedSession } from "./run-ownership.js";
 import { compactionExtension, fitTask, setCompactionSubmitTool } from "./compaction-extension.js";
 import { takeCitations, takeDebug } from "./citations.js";
 import { applyAutoCitations } from "./auto-citations.js";
-import { extractSessionClfTokens } from "xyne-claw-shared";
+import { errorForLog, extractSessionClfTokens } from "xyne-claw-shared";
 import type {
   ClawAttachmentPayload,
   ClawStreamMeta,
@@ -1285,7 +1285,7 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
     if (!url && !number) {
       log.warn(
         `[pr-card] ${toolName}: could not extract url/number from result — skipping. ` +
-          `payloadKeys=[${payload ? Object.keys(payload).join(",") : "<unparsed>"}] preview=${text.slice(0, 300)}`,
+          `payloadKeys=${payload ? Object.keys(payload).length : "unparsed"} resultChars=${text.length}`,
       );
       return;
     }
@@ -1349,7 +1349,7 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
       try {
         progressUrl.pr(sessionId, pr);
       } catch (err) {
-        log.warn(`[pr-card] emitter.pr failed: ${err instanceof Error ? err.message : String(err)}`);
+        log.warn(`[pr-card] emitter.pr failed: ${errorForLog(err)}`);
       }
       return;
     }
@@ -1372,11 +1372,11 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
         else log.warn(`[pr-card] webhook responded ${r.status} for kind:pr sessionId=${sessionId}`);
       })
       .catch((err) => {
-        log.warn(`[pr-card] push failed: ${err instanceof Error ? err.message : String(err)}`);
+        log.warn(`[pr-card] push failed: ${errorForLog(err)}`);
       });
   } catch (err) {
     // Fire-and-forget: PR-card rendering must never affect tool execution.
-    log.warn(`[pr-card] unexpected error: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[pr-card] unexpected error: ${errorForLog(err)}`);
   }
 }
 
@@ -1389,7 +1389,7 @@ export function pushInvocation(progressUrl: ProgressDest, sessionId: string, inv
   maybeEmitPrCard(progressUrl, sessionId, invocation);
   if (isEmitter(progressUrl)) {
     try { progressUrl.invocation(sessionId, invocation); } catch (err) {
-      log.warn(`[agent] Tool invocation emit failed: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[agent] Tool invocation emit failed: ${errorForLog(err)}`);
     }
     return;
   }
@@ -1423,7 +1423,7 @@ export function pushAttachment(
   if (!progressUrl) return;
   if (isEmitter(progressUrl)) {
     try { progressUrl.attachment(sessionId, attachment); } catch (err) {
-      log.warn(`[agent] Attachment emit failed: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[agent] Attachment emit failed: ${errorForLog(err)}`);
     }
     return;
   }
@@ -1436,7 +1436,7 @@ export function pushAttachment(
     body: JSON.stringify({ sessionId, attachment }),
     signal: AbortSignal.timeout(15_000),
   }).catch((err) => {
-    log.warn(`[agent] Attachment push failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[agent] Attachment push failed: ${errorForLog(err)}`);
   });
 }
 
@@ -1499,11 +1499,11 @@ function createProgressReporter(
       if (progressMeta?.conversationId !== undefined) meta.conversationId = progressMeta.conversationId;
       if (progressMeta?.agentSlug !== undefined) meta.agentSlug = progressMeta.agentSlug;
       try { dest.progressLabel(sessionId, toolLabel, meta); } catch (err) {
-        log.warn(`[agent] Progress label emit failed: ${err instanceof Error ? err.message : String(err)}`);
+        log.warn(`[agent] Progress label emit failed: ${errorForLog(err)}`);
       }
       return;
     }
-    log.info(`[agent] Progress send: "${toolLabel}" → ${dest}`);
+    log.info(`[agent] Progress send: labelChars=${toolLabel.length} → ${dest}`);
     callbackFetch(dest, {
       method: "POST",
       headers: {
@@ -1520,7 +1520,7 @@ function createProgressReporter(
     }).then((res) => {
       log.info(`[agent] Progress response: ${res.status}`);
     }).catch((err) => {
-      log.warn(`[agent] Progress update failed: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[agent] Progress update failed: ${errorForLog(err)}`);
     });
   }
 
@@ -1921,7 +1921,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     sessionReadyForFinalArchive = true;
   }
   const isResume = conversationId && hasSession(conversationId);
-  log.info(`[agent] ${isResume ? "Resuming" : "Starting"} task for user ${userId} (${userName ?? "unknown"}): ${task.slice(0, 100)}`);
+  log.info(`[agent] ${isResume ? "Resuming" : "Starting"} task for user ${userId} taskChars=${task.length}`);
   const workingDir = cwd ?? PATHS.dataDir;
 
   const authStorage = AuthStorage.create();
@@ -1955,7 +1955,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       // The transcript exists but can't be opened for this run (another scope, or the
       // encryption service is down). Never start a new file over it, and never write
       // plaintext: this turn runs without history and persists nothing.
-      log.error(`[agent] Sealed session could not be opened; running in memory without history: ${err instanceof Error ? err.message : String(err)}`);
+      log.error(`[agent] Sealed session could not be opened; running in memory without history: ${errorForLog(err)}`);
       metric.count("sealed_session_open_failed", {});
       sessionManager = SessionManager.inMemory(workingDir);
     }
@@ -2302,7 +2302,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         log.info(`[agent] Graceful interrupt summary steer queued (session=${sessionId ?? conversationId ?? "unknown"})`);
         return true;
       } catch (err) {
-        log.warn(`[agent] Graceful interrupt summary steer failed: ${err instanceof Error ? err.message : String(err)}`);
+        log.warn(`[agent] Graceful interrupt summary steer failed: ${errorForLog(err)}`);
         return false;
       }
     });
@@ -2531,7 +2531,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         optimizations: effectiveOptimizations(),
       });
     } catch (err) {
-      log.warn(`[agent] debug finish failed: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[agent] debug finish failed: ${errorForLog(err)}`);
     }
     if (!debugRunStore || !debugStoreKey) return;
     // Upload off-pod. The v1 snapshot keeps every existing reader working; the
@@ -2557,7 +2557,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         }
       }
     } catch (err) {
-      log.warn(`[agent] debug run upload failed: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[agent] debug run upload failed: ${errorForLog(err)}`);
     }
   };
 
@@ -2671,7 +2671,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       runId: debugRunId,
       captureLevel: debugCaptureLevel,
     }).catch((err: unknown) => {
-      log.warn(`[agent] debug store open failed: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[agent] debug store open failed: ${errorForLog(err)}`);
       return null;
     });
   }
@@ -3022,7 +3022,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
           // Sent once sealed; if the seal fails, with no result rather than the plain one.
           void sealCardlessEnd(event.toolName, event.toolCallId, started.args, event.result, event.isError)
             .then((sealed) => Object.assign(inv, { args: sealed.args, result: coerceResult(sealed.result), facts: sealed.facts }))
-            .catch((err: unknown) => log.warn(`[agent] card-less tool result not sealed (${event.toolName}): ${err instanceof Error ? err.message : String(err)}`))
+            .catch((err: unknown) => log.warn(`[agent] card-less tool result not sealed (${event.toolName}): ${errorForLog(err)}`))
             .finally(publish);
         }
       }
@@ -3204,7 +3204,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         // when the compaction was a no-op/aborted/failed (result never produced).
         result?: { summary?: string; tokensBefore?: number; firstKeptEntryId?: string };
       };
-      log.info(`[agent] Auto-compaction ended: aborted=${e.aborted} willRetry=${e.willRetry}${e.errorMessage ? ` error=${e.errorMessage}` : ""}`);
+      log.info(`[agent] Auto-compaction ended: aborted=${e.aborted} willRetry=${e.willRetry}${e.errorMessage ? ` error=${errorForLog(e.errorMessage)}` : ""}`);
       // Surface the compacted summary (the "response") so the debugger renders it
       // instead of "(empty)". Carried verbatim — it's the condensed-context
       // checkpoint the next LLM call actually sees as the compactionSummary message.
@@ -3234,7 +3234,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       }
       turnStartedAt = Date.now();
       firstDeltaAt = null;
-      log.info(`[agent] Auto-retry: attempt=${e.attempt}/${e.maxAttempts} error=${e.errorMessage?.slice(0, 200)}`);
+      log.info(`[agent] Auto-retry: attempt=${e.attempt}/${e.maxAttempts} error=${e.errorMessage ? errorForLog(e.errorMessage) : "unknown"}`);
       pushDebugEvent("auto_retry_start", {
         attempt: e.attempt,
         maxAttempts: e.maxAttempts,
@@ -4007,7 +4007,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     .find((m) => m.role === "assistant");
   if (lastMsg?.stopReason === "error" || lastMsg?.errorMessage) {
     metric.count("agent_stop_error", { provider: provider ?? "spaces", stopReason: lastMsg.stopReason });
-    log.error(`[agent] Session ended with error: ${lastMsg.errorMessage ?? "unknown"} (stopReason: ${lastMsg.stopReason})`);
+    log.error(`[agent] Session ended with error: ${lastMsg.errorMessage ? errorForLog(lastMsg.errorMessage) : "unknown"} (stopReason: ${lastMsg.stopReason})`);
   }
   if (lastMsg && !text) {
     // Empty text at the source (before run.ts's fallback decision) — labelled
@@ -4035,7 +4035,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     `tools=${toolMs}ms turns=${latency.llmTurns} retries=${latency.llmRetries}` +
     (latencyMetrics.firstTurnTtftMs != null ? ` ttft=${latencyMetrics.firstTurnTtftMs}ms` : "") +
     (tokensPerSec != null ? ` tps=${tokensPerSec}` : "") +
-    (latency.lastRetryReason ? ` lastRetry="${latency.lastRetryReason}"` : ""),
+    (latency.lastRetryReason ? ` lastRetry="${errorForLog(latency.lastRetryReason)}"` : ""),
   );
 
   // Session-wide valid citation tokens (all turns' tool outputs in the resumed
@@ -4101,7 +4101,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     if (conversationId) {
       // Sealed writes are queued; the archive below must see them all.
       await sealedTranscript?.flush().catch((err: unknown) =>
-        log.error(`[agent] Sealed transcript incomplete for ${conversationId}: ${err instanceof Error ? err.message : String(err)}`),
+        log.error(`[agent] Sealed transcript incomplete for ${conversationId}: ${errorForLog(err)}`),
       );
       if (handoff?.isCapAborted() === true) {
         await waitForCapAbortIdle?.();

@@ -61,7 +61,9 @@ export async function connectionTarget(
 }
 
 /** No connection for the write: none resolved, or a row nothing may use. */
-export class NoConnectionError extends Error {}
+export class NoConnectionError extends Error {
+  override name = "NoConnectionError";
+}
 
 /** The write now resolves to another connection than the one it was queued on. */
 export class ConnectionChangedError extends NoConnectionError {}
