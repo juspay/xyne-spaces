@@ -3208,8 +3208,8 @@ export async function accessRequests(userId: string): Promise<AccessRequests> {
     requests: requests.filter((r) => one(r.agentId)),
     shared: shared.map((s) => ({ ...s, agents: s.agents.filter(one) })),
     names: Object.fromEntries(Object.entries(names).filter(([id]) => one(id))),
-  };
     subagents,
+  };
 }
 
 /** Grant (or remove) `grants` for an agent with the user's passkey: an org admin's (Touch ID). */
@@ -4784,6 +4784,12 @@ export interface SubagentInputBody {
 /** A subagent's Json columns: their stored text is JSON. */
 const SUBAGENT_JSON = ["samples", "evalReport"];
 
+/** A subagent with its prompt, samples and report opened; its other fields are plain text and stay as they came. */
+async function openSubagent(row: SubagentDef): Promise<SubagentDef> {
+  const { systemPrompt, samples, evalReport } = row;
+  return { ...row, ...(await openStoredTexts({ systemPrompt, samples, evalReport }, SUBAGENT_JSON)) };
+}
+
 /** A subagent save with its prompt and samples (as JSON text) sealed; a create's for the new row, with its id. */
 async function sealedSubagent(name: string | null, payload: SubagentInputBody): Promise<SubagentInputBody | Record<string, unknown>> {
   const target = name ? { subagentName: name } : {};
@@ -4795,12 +4801,6 @@ async function sealedSubagent(name: string | null, payload: SubagentInputBody): 
 
 export async function listSubagents(): Promise<SubagentDef[]> {
   const data = await request<{ success: boolean; data: SubagentDef[] }>(
-/** A subagent with its prompt, samples and report opened; its other fields are plain text and stay as they came. */
-async function openSubagent(row: SubagentDef): Promise<SubagentDef> {
-  const { systemPrompt, samples, evalReport } = row;
-  return { ...row, ...(await openStoredTexts({ systemPrompt, samples, evalReport }, SUBAGENT_JSON)) };
-}
-
     `${AUTH_API_URL}/api/v1/subagents`,
   );
   return data.data;
