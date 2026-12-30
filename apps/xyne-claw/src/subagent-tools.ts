@@ -25,7 +25,7 @@ import { runWithSubagentMcpId } from "./subagent-mcp-context.js";
 import { ensureSessionDebugDir, lastClearOf, sessionDir } from "./session-store.js";
 import { currentRunSessionId } from "./run-context.js";
 import { currentTranscript, openSealedSession, type SealedTranscript } from "./sealed-session.js";
-import { SUBAGENT_DEFINITIONS, findSubagentDefinitionForServer, isPresentationToolSource, type SubagentDefinition } from "xyne-claw-shared";
+import { SUBAGENT_DEFINITIONS, errorForLog, findSubagentDefinitionForServer, isPresentationToolSource, type SubagentDefinition } from "xyne-claw-shared";
 import { acquireFollowUpLock, isValidFollowUpHandle } from "./subagent-followup.js";
 import { matchesDirectPick } from "./tool-resolution.js";
 import { optEnabled } from "./optimizations.js";
@@ -393,7 +393,7 @@ function pushChildLabel(progressUrl: ProgressDest, sessionId: string, toolLabel:
   if (!progressUrl) return;
   if (typeof progressUrl !== "string") {
     try { progressUrl.progressLabel(sessionId, toolLabel, {} as ClawStreamMeta); } catch (err) {
-      log.warn(`[child-progress] label emit failed: ${err instanceof Error ? err.message : String(err)}`);
+      log.warn(`[child-progress] label emit failed: ${errorForLog(err)}`);
     }
     return;
   }
@@ -406,7 +406,7 @@ function pushChildLabel(progressUrl: ProgressDest, sessionId: string, toolLabel:
     body: JSON.stringify({ sessionId, toolLabel }),
     signal: AbortSignal.timeout(5_000),
   }).catch((err) => {
-    log.warn(`[child-progress] label push failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[child-progress] label push failed: ${errorForLog(err)}`);
   });
 }
 
@@ -619,7 +619,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
       const parentAbortSignal = progressCtx?.abortSignal;
       if (parentAbortSignal?.aborted) callAbort.abort();
       else parentAbortSignal?.addEventListener("abort", () => callAbort.abort(), { once: true });
-      log.info(`[${def.name}] Subagent start t=${execStartedAt} call=${_toolCallId.slice(0,8)}: ${question.slice(0, 100)}`);
+      log.info(`[${def.name}] Subagent start t=${execStartedAt} call=${_toolCallId.slice(0,8)} questionChars=${question.length}`);
 
       // ── Background (non-blocking) spawn. If the parent asked for
       // run_in_background AND this run has a background registry (top-level
@@ -746,7 +746,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             runId: childRunId,
             captureLevel: childCaptureLevel,
           }).catch((err: unknown) => {
-            log.warn(`[${def.name}] child debug store open failed: ${err instanceof Error ? err.message : String(err)}`);
+            log.warn(`[${def.name}] child debug store open failed: ${errorForLog(err)}`);
             return null;
           })
         : null;
@@ -875,7 +875,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         } catch (err) {
           // Never let a trace failure change what the subagent returns.
           metric.count("debug_artifact_write", { result: "fail", stage: "subagent_finish" });
-          log.warn(`[${def.name}] child debug finish failed: ${err instanceof Error ? err.message : String(err)}`);
+          log.warn(`[${def.name}] child debug finish failed: ${errorForLog(err)}`);
         }
       };
       /**
@@ -953,7 +953,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // A silently lost artifact is indistinguishable from a run that never
           // happened — the ambiguity that made child traces untrustworthy.
           metric.count("debug_artifact_write", { result: "fail", stage });
-          log.warn(`[${def.name}] child debug artifact write failed: ${err instanceof Error ? err.message : String(err)}`);
+          log.warn(`[${def.name}] child debug artifact write failed: ${errorForLog(err)}`);
         }
       };
       const flushStreamRate = (active: boolean): void => {
@@ -1307,7 +1307,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
                   publish(sealed);
                 },
                 (err: unknown) => {
-                  log.warn(`[${def.name}] card-less tool result not sealed (${toolName}): ${err instanceof Error ? err.message : String(err)}`);
+                  log.warn(`[${def.name}] card-less tool result not sealed (${toolName}): ${errorForLog(err)}`);
                   publish();
                 },
               );
@@ -1507,7 +1507,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           const raw: string = providerError;
           const match = /"message"\s*:\s*"([^"]+)"/.exec(raw);
           const human: string = match && match[1] ? match[1] : raw;
-          log.error(`[${def.name}] Provider error: ${human}`);
+          log.error(`[${def.name}] Provider error: ${errorForLog(raw)}`);
           text = `${def.name} subagent failed before producing any output. Provider error: ${human}`;
         } else {
           // Genuinely empty session (no tool calls, no text, no error) —
@@ -1605,7 +1605,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         if (stickyTimer) clearInterval(stickyTimer);
         stopStreamRateTimer();
         const msg = err instanceof Error ? err.message : String(err);
-        log.error(`[${def.name}] Failed:`, msg);
+        log.error(`[${def.name}] Failed:`, errorForLog(err));
         const failedDurationMs = Date.now() - execStartedAt;
         // A parent-cancelled child is not a failure — it stopped on purpose,
         // and a trace that calls it an error sends readers hunting a bug.
@@ -1653,7 +1653,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         // didn't, leaking the session's listeners/extension context on every
         // failed subagent. Best-effort.
         await childTranscript?.flush().catch((err: unknown) =>
-          log.error(`[${def.name}] sealed follow-up transcript incomplete: ${err instanceof Error ? err.message : String(err)}`),
+          log.error(`[${def.name}] sealed follow-up transcript incomplete: ${errorForLog(err)}`),
         );
         try { releaseFollowUpLock?.(); } catch { /* ignore */ }
         try { (sessionRef as { dispose?: () => void } | null)?.dispose?.(); } catch { /* ignore */ }

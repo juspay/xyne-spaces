@@ -24,6 +24,7 @@ import { estimateContextTokens } from "@earendil-works/pi-agent-core";
 import { refTokenAdjustment } from "./data-plane.js";
 import { metric } from "./metrics.js";
 
+import { errorForLog } from "xyne-claw-shared";
 import { createLogger } from "./logger.js";
 const log = createLogger("mid-turn-compaction");
 
@@ -242,7 +243,7 @@ export async function forceCompaction(session: object, reason: string): Promise<
     metric.count("agent_compaction", { kind: "pre_fallback", ran });
     return ran;
   } catch (err) {
-    log.warn(`[mid-turn-compaction] forceCompaction failed:`, err instanceof Error ? err.message : err);
+    log.warn(`[mid-turn-compaction] forceCompaction failed:`, errorForLog(err));
     return false;
   }
 }

@@ -8,7 +8,7 @@
 
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { getAllCustomTools, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type SealedJson, type ToolExecutionContext, type PendingQuestion, type PendingResponse, type UserQuestion } from "xyne-claw-shared";
+import { errorForLog, getAllCustomTools, mimeForLog, parseToolsConfig, openPaletteModeFromTools, PLATFORM_ONLY_CONFIG_KEYS, type SealedJson, type ToolExecutionContext, type PendingQuestion, type PendingResponse, type UserQuestion } from "xyne-claw-shared";
 import { SERVER } from "./config.js";
 import { sessionSkillsDir } from "./session-skills.js";
 
@@ -377,13 +377,13 @@ export function loadCustomTools(
             if (ct.slug === CREATE_AGENT_TOOL) {
               const check = await checkCreateAgent(sessionToken, params as Record<string, unknown>);
               if (check.refusal) {
-                log.info(`[custom-tool] ${ct.slug} refused before queueing: ${check.refusal}`);
+                log.info(`[custom-tool] ${ct.slug} refused before queueing: refusalChars=${check.refusal.length}`);
                 return { content: [{ type: "text" as const, text: createAgentRefusedText(check.refusal) }], details: {} };
               }
               if (check.notGranted.length > 0) {
                 if (!createAgentToolsSentBack) {
                   createAgentToolsSentBack = true;
-                  log.info(`[custom-tool] ${ct.slug} sent back for unknown tools: ${check.notGranted.join(", ")}`);
+                  log.info(`[custom-tool] ${ct.slug} sent back for unknown tools: ${check.notGranted.length}`);
                   return { content: [{ type: "text" as const, text: createAgentUnknownToolsText(check.notGranted) }], details: {} };
                 }
                 droppedToolsNote = createAgentDroppedToolsNote(check.notGranted);
@@ -413,7 +413,7 @@ export function loadCustomTools(
           result = await ct.execute(params as Record<string, unknown>, { ...toolContext, sealedFiles });
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err);
-          log.error(`[custom-tool] ${ct.slug} threw:`, errMsg);
+          log.error(`[custom-tool] ${ct.slug} threw:`, errorForLog(err));
           result = `Error: ${errMsg}`;
         }
 
@@ -438,7 +438,7 @@ export function loadCustomTools(
           for (const attachment of sealedFiles.attachments) {
             allAttachments.push(attachment);
             try { onAttachment?.(attachment); } catch (err) {
-              log.warn(`[custom-tool] ${ct.slug} onAttachment callback threw:`, err instanceof Error ? err.message : err);
+              log.warn(`[custom-tool] ${ct.slug} onAttachment callback threw:`, errorForLog(err));
             }
           }
           if (sealedFiles.attachments.length > 0) {
@@ -462,7 +462,7 @@ export function loadCustomTools(
           const data = inspectMatch[3]!;
           const inspectionSummary = inspectMatch[4]?.trim();
           const isImage = mimeType.startsWith("image/");
-          log.info(`[inspect] ${ct.slug} fileName=${fileName} mime=${mimeType} bytes=${data.length} (NOT delivered to user)`);
+          log.info(`[inspect] ${ct.slug} mime=${mimeForLog(mimeType)} bytes=${data.length} (NOT delivered to user)`);
           if (isImage) {
             return {
               content: [
@@ -510,7 +510,7 @@ export function loadCustomTools(
               try {
                 metadata["slideJson"] = JSON.parse(slideMatch[1]);
               } catch (err) {
-                log.warn(`[custom-tool] ${ct.slug} slide JSON parse failed:`, err instanceof Error ? err.message : err);
+                log.warn(`[custom-tool] ${ct.slug} slide JSON parse failed:`, errorForLog(err));
               }
             }
             const artifactMatch = trailingText.match(REACT_ARTIFACT_RE);
@@ -518,7 +518,7 @@ export function loadCustomTools(
               try {
                 metadata["reactArtifact"] = JSON.parse(artifactMatch[1]);
               } catch (err) {
-                log.warn(`[custom-tool] ${ct.slug} react artifact manifest parse failed:`, err instanceof Error ? err.message : err);
+                log.warn(`[custom-tool] ${ct.slug} react artifact manifest parse failed:`, errorForLog(err));
               }
             }
           }
@@ -531,11 +531,11 @@ export function loadCustomTools(
           };
           allAttachments.push(attachment);
           log.info(
-            `[attachment] +1 ${ct.slug} fileName=${attachment.fileName} mime=${attachment.mimeType} ` +
+            `[attachment] +1 ${ct.slug} mime=${mimeForLog(attachment.mimeType)} ` +
               `bytes=${attachment.data.length} total=${allAttachments.length}`,
           );
           try { onAttachment?.(attachment); } catch (err) {
-            log.warn(`[custom-tool] ${ct.slug} onAttachment callback threw:`, err instanceof Error ? err.message : err);
+            log.warn(`[custom-tool] ${ct.slug} onAttachment callback threw:`, errorForLog(err));
           }
           // Capture the user-provided summary (trailing text). Stripped of
           // any SLIDE_JSON block so the fallback text doesn't include
@@ -588,11 +588,11 @@ export function loadCustomTools(
             allAttachments.push(attachment);
             fileNames.push(fileName);
             log.info(
-              `[attachment] +1 ${ct.slug} fileName=${fileName} mime=${mimeType} ` +
+              `[attachment] +1 ${ct.slug} mime=${mimeForLog(mimeType)} ` +
                 `bytes=${data.length} total=${allAttachments.length}`,
             );
             try { onAttachment?.(attachment); } catch (err) {
-              log.warn(`[custom-tool] ${ct.slug} onAttachment callback threw:`, err instanceof Error ? err.message : err);
+              log.warn(`[custom-tool] ${ct.slug} onAttachment callback threw:`, errorForLog(err));
             }
             if (mimeType.startsWith("image/")) {
               imageContent.push({ type: "image" as const, data, mimeType });

@@ -5,6 +5,7 @@ import { chatCompletionsEndpoint } from "./data-plane.js";
 import { hasMarker } from "./markers.js";
 import { parseArgMarkup } from "./leaked-tool-call.js";
 import { createLogger } from "./logger.js";
+import { errorForLog, replyForLog } from "xyne-claw-shared";
 import type { PendingQuestion } from "xyne-claw-shared";
 import { internalFetch } from "./safe-fetch.js";
 
@@ -523,7 +524,7 @@ Call record_follow_up_suggestions exactly once with exactly three strings.`,
 
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      log.warn(`[follow-up-generator] LiteLLM ${response.status}: ${body.slice(0, 160)}; using fallback`);
+      log.warn(`[follow-up-generator] LiteLLM ${response.status}: ${replyForLog(body)}; using fallback`);
       return fallbackResult(task, agentContext, conversationHistory, {
         failureCode: "http_error",
         failureMessage: `LiteLLM returned HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
@@ -553,21 +554,15 @@ Call record_follow_up_suggestions exactly once with exactly three strings.`,
       undefined,
     );
     if (!suggestions || !areUserVoiceFollowUps(suggestions)) {
-      const contentPreview = typeof message?.content === "string"
-        ? message.content.replace(/\s+/g, " ").trim().slice(0, 160)
-        : "";
       const firstArguments = message?.tool_calls?.[0]?.function?.arguments;
-      const argumentsPreview = typeof firstArguments === "string"
-        ? firstArguments.replace(/\s+/g, " ").trim().slice(0, 160)
-        : "";
       const responseShape = [
         `toolCalls=${message?.tool_calls?.length ?? 0}`,
         `argumentsType=${Array.isArray(firstArguments) ? "array" : typeof firstArguments}`,
         `finishReason=${finishReason ?? "unknown"}`,
         `legacyFunctionCall=${message?.function_call ? "yes" : "no"}`,
         `contentType=${Array.isArray(message?.content) ? "array" : typeof message?.content}`,
-        ...(argumentsPreview ? [`argumentsPreview=${JSON.stringify(argumentsPreview)}`] : []),
-        ...(contentPreview ? [`contentPreview=${JSON.stringify(contentPreview)}`] : []),
+        ...(typeof firstArguments === "string" ? [`argumentsChars=${firstArguments.length}`] : []),
+        ...(typeof message?.content === "string" ? [`contentChars=${message.content.length}`] : []),
       ].join(", ");
       return fallbackResult(task, agentContext, conversationHistory, {
         failureCode: "invalid_payload",
@@ -579,7 +574,7 @@ Call record_follow_up_suggestions exactly once with exactly three strings.`,
     return { suggestions, source: "model", model: LITELLM.fastModel };
   } catch (err) {
     const failureMessage = describeRequestError(err);
-    log.warn(`[follow-up-generator] generation failed: ${failureMessage}; using fallback`);
+    log.warn(`[follow-up-generator] generation failed: ${err instanceof SyntaxError ? err.name : errorForLog(failureMessage)}; using fallback`);
     return fallbackResult(task, agentContext, conversationHistory, { failureCode: "request_error", failureMessage });
   }
 }
