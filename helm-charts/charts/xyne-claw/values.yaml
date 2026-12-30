@@ -57,7 +57,10 @@ env:
   XYNE_PGM_DATA_PATH: /repo/apps/xyne-claw/data/pgm
   LITELLM_URL: http://litellm:4000
   LITELLM_MODEL: claude-sonnet-4-20250514
+  # Sessions live in this bucket: the same provider and bucket as xyne-claw-auth. Without access to
+  # it, new chats do not start.
   STORAGE_PROVIDER: s3
+  S3_BUCKET_NAME: xyne-claw-chat-attachments
   KATA_ROUTER_URL: ""
   KATA_NAMESPACE: "{{ .Release.Namespace }}"
   KATA_TEMPLATE: kata-workspace-template
