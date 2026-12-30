@@ -1,9 +1,6 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
-import { currentWorkspaceId } from '@/database/tenant/context';
-import { currentJobParent } from '@/services/scopeContext';
-import { formatParent } from '@/services/scopeParent';
 import type {
   ComparedAnswer,
   DecisionAnswer,
@@ -19,12 +16,6 @@ export const EVALUATE_JOB = 'evaluate-task';
 
 /** A job not run within this long is dropped: its content must not linger in Redis. */
 export const JOB_TTL_MS = 60 * 60 * 1000;
-
-/**
- * A job as queued: a compare or evaluate job, with the workspace it was queued in and the record (`parent`, kind:id)
- * the work queuing it was for, if any. A job is for its email (`input.emailId`), else that record (queues/registry.ts).
- */
-export type DecisionEvaluationJobData = (CompareJob | EvaluateJob) & { workspaceId?: string; parent?: string };
 
 /** A decision on typed questions, to put to the engines that did not answer it. */
 export interface CompareJob {
@@ -75,11 +66,7 @@ class DecisionEvaluationQueue {
   add(name: typeof COMPARE_JOB, data: CompareJob): void;
   add(name: typeof EVALUATE_JOB, data: EvaluateJob): void;
   add(name: string, data: CompareJob | EvaluateJob): void {
-    // The job carries the workspace it was queued in: the decision's own; and the record it was decided for.
-    const workspaceId = currentWorkspaceId() ?? undefined;
-    const record = currentJobParent();
-    const parent = record ? formatParent(record) : undefined;
-    this.queue?.add(name, { ...data, workspaceId, parent } satisfies DecisionEvaluationJobData).catch((error: unknown) => {
+    this.queue?.add(name, data).catch((error: unknown) => {
       logger.warn('[DECISION-EVALUATION] Enqueue failed', {
         job: name,
         feature: data.feature,

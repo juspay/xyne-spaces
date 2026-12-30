@@ -89,8 +89,8 @@ import { internal } from './internal/index.js';
 import { webhooks } from './webhooks/index.js';
 import { livekit } from './livekit/index.js';
 import { automationWebhooks } from './automation-webhooks/index.js';
-import { joinRequests } from './join-requests/index.js';
-import { community } from './community/index.js';
+// import { joinRequests } from './join-requests/index.js';
+// import { community } from './community/index.js';
 import { ysweet } from './ysweet/index.js';
 import { formFieldValues } from './form-field-values/index.js';
 import { officeConversion } from './office-conversion/index.js';
@@ -189,8 +189,8 @@ export const api = route('', {
   webhooks,
   livekit,
   automationWebhooks,
-  joinRequests,
-  community,
+  // joinRequests,
+  // community,
   ysweet,
   formFieldValues,
   officeConversion,
@@ -499,7 +499,7 @@ export const auth = defineAuth(api, {
     v2Mutate: 'public',
   },
   auth: {
-    createOrg: 'public',
+    // createOrg: 'public',
     createWorkspace: 'session',
     exchange: 'public',
     exchangeElectron: 'public',
@@ -638,17 +638,18 @@ export const auth = defineAuth(api, {
   automationWebhooks: {
     trigger: 'public',
   },
-  // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
-  joinRequests: {
-    list: 'session',
-    request: 'public',
-    review: 'session',
-  },
-  community: {
-    joinRequests: 'session',
-    join: 'public',
-    review: 'session',
-  },
+  // Disabled: invitation is the only way to join an organisation and a workspace.
+  // // Joining: the requester is found by the handler (pending-login or workspace JWT cookie), 401 without one.
+  // joinRequests: {
+    // list: 'session',
+    // request: 'public',
+    // review: 'session',
+  // },
+  // community: {
+    // joinRequests: 'session',
+    // join: 'public',
+    // review: 'session',
+  // },
   ysweet: {
     validate: 'ysweet-token',
   },

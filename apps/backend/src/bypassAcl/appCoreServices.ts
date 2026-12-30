@@ -12,7 +12,6 @@ import { recordCsatRating, getExistingCsatRating } from '@/services/csatFields';
 import { unifiedBotUserService } from '@/bots/unified/index.js';
 import { pubSubWatchService } from '@/pubsub/index';
 import { WORKFLOWS_SCOPE } from '@/workflowsV2/constants';
-import { restoreWorkspaceCronSchedules } from '@/workflowsV2/cronRecovery';
 import { toWorkflowRecord } from '@/workflowsV2/utils';
 import { automationWorker } from '@/automations/queue/automation.worker';
 import type { AutomationJobData } from '@/automations/queue/automation.queue';
@@ -299,20 +298,27 @@ export async function processMobilePushJobInRecipientWorkspaceData(job: Bull.Job
 // ─── pubsub/queues/WatchRenewalQueue.ts ────────────────────────────────────────
 
 /**
- * One workspace's watch renewal for `providerType`, queued per workspace by the provider's sweep: finds its
- * expiring watches, renews them and deactivates failures, all in that workspace's scope.
+ * Relocated from pubsub/queues/WatchRenewalQueue.ts. Renews expiring watches one workspace at a
+ * time, each in its own scope (finding them, renewing them and deactivating failures all stay
+ * inside that workspace), and sums the results.
  */
-export function renewExpiringWatchesInWorkspace(
+export async function renewExpiringWatchesInEveryWorkspaceData(
   providerType: string,
   withinMs: number,
-  workspaceId: string,
 ): Promise<{ renewed: number; failed: number; deactivated: number }> {
-  return asService(
+  const perWorkspace = await forEachWorkspace(
     ['ExternalSource'],
-    `watch renewal (${providerType}): renew this workspace's expiring watches`,
+    `calendar watch renewal (${providerType}): renew expiring watches, one workspace at a time`,
     'watch-renewal',
-    workspaceId,
     async () => await pubSubWatchService.renewAllExpiring(providerType, withinMs),
+  );
+  return perWorkspace.reduce(
+    (total, r) => ({
+      renewed: total.renewed + r.renewed,
+      failed: total.failed + r.failed,
+      deactivated: total.deactivated + r.deactivated,
+    }),
+    { renewed: 0, failed: 0, deactivated: 0 },
   );
 }
 
@@ -334,31 +340,15 @@ export async function generateTagsJobInWorkspaceData(job: Bull.Job<TagGeneration
 // ─── workflowsV2/adapters/persistence.ts ───────────────────────────────────────
 
 /**
- * Relocated from workers/workflowsWorker.ts recoverCronSchedules (its read was persistence.ts
- * listAllActiveWorkflows). Cold-start cron recovery, run by the worker on boot: each workspace's ACTIVE SDK
- * workflows are read, and their cron schedules re-registered, inside that workspace's scope. Queuing a tick
- * needs a scope token the worker cannot sign outside a job (queues/jobScopeHooks.ts), so those are refused.
- * A workspace that fails is logged and skipped; this never throws.
+ * Relocated from workflowsV2/adapters/persistence.ts listAllActiveWorkflows. Cold-start cron
+ * recovery: every ACTIVE SDK workflow, one workspace at a time, each read inside that workspace's scope.
  */
-export async function restoreCronSchedulesInEveryWorkspaceData(): Promise<void> {
-  try {
-    const perWorkspace = await forEachWorkspace(
-      ['Workflow'],
-      'cold-start cron recovery: ACTIVE workflows and their schedules, one workspace at a time',
-      'workflows-cron-recovery',
-      async (workspaceId) => {
-        const rows = await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } });
-        return await restoreWorkspaceCronSchedules(rows.map(toWorkflowRecord), workspaceId);
-      },
-    );
-    const restored = perWorkspace.reduce((sum, n) => sum + n, 0);
-    if (restored > 0) {
-      logger.info(`[WORKFLOWS-CRON] Cold-start: restored ${String(restored)} cron schedule(s)`);
-    }
-  } catch (err) {
-    logger.error(
-      '[WORKFLOWS-CRON] Cold-start cron recovery failed — cron workflows may not fire until the next restart',
-      err,
-    );
-  }
+export async function listAllActiveWorkflowsData() {
+  const perWorkspace = await forEachWorkspace(
+    ['Workflow'],
+    'cold-start cron recovery: ACTIVE workflows, one workspace at a time',
+    'workflows-worker',
+    async () => await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } }),
+  );
+  return perWorkspace.flat().map(toWorkflowRecord);
 }

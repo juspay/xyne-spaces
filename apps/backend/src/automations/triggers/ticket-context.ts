@@ -1,3 +1,4 @@
+import { escapeLike } from '@/utils/sameEmail';
 import { z } from 'zod';
 import { ChannelType, EmailType, TicketPriority, TicketStatusV2 } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -413,7 +414,7 @@ async function loadLastEmails(ticket: TicketLike): Promise<{
         where: {
           conversationId,
           type: { in: [EmailType.REPLY, EmailType.REPLY_ALL] },
-          from: { contains: normalisedChannel, mode: 'insensitive' },
+          from: { contains: escapeLike(normalisedChannel), mode: 'insensitive' },
         },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
@@ -424,7 +425,7 @@ async function loadLastEmails(ticket: TicketLike): Promise<{
         where: {
           conversationId,
           type: { in: [EmailType.REPLY, EmailType.REPLY_ALL] },
-          NOT: { from: { contains: normalisedChannel, mode: 'insensitive' } },
+          NOT: { from: { contains: escapeLike(normalisedChannel), mode: 'insensitive' } },
         },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },

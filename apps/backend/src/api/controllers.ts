@@ -77,7 +77,7 @@ export { lotusConfig, lotusConfigs } from '@/api/lotus-config/lotus-config.contr
 export { addReaction, getMessageReactions, getMessagesReactions, removeReaction, toggleReaction } from '@/api/messages/reactions.controller';
 export { clawMessage, clawMessageCount, clawMessages } from '@/api/messages/claw/claw.controller';
 export { dismiss, getPreferences, listNotifications, markAllRead, markRead, queueStats, registerMobilePushToken, sendTest, subscribe, unreadCount, unregisterMobilePushToken, unsubscribe, updatePreferences } from '@/api/notifications/notifications.controller';
-export { addMember, getOrganization, listOrganizations, removeMember, updateMemberRole } from '@/api/organizations/organizations.controller';
+export { getOrganization, listOrganizations, removeMember, updateMemberRole } from '@/api/organizations/organizations.controller';
 export { decisionDrafts, listWorkspaceDecisions, trace, why, xorTry } from '@/api/proactivity/proactivity.controller';
 export { createProject } from '@/api/projects/projects.controller';
 export { clawListProjects, clawProjectMembers } from '@/api/projects/claw/claw.controller';
@@ -256,7 +256,8 @@ export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api
 export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';
 export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-webhooks.controller';
-export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
+// Disabled: join requests.
+// export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';

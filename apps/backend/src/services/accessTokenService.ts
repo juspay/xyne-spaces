@@ -121,12 +121,12 @@ export function mintAccessToken({ user, sessionId, workspaceAccessId, refreshTok
   return { token, lifetimeSeconds, expiresAt: Date.now() + lifetimeSeconds * 1000, clawToken };
 }
 
-/** Set only the JWT cookie for `workspaceId` (no Claw cookie, `xyne_last_workspace` left as it is). */
-export function setWorkspaceTokenCookie(
+/** Set the JWT cookie for `workspaceId` and point `xyne_last_workspace` at it. */
+export function setAccessCookies(
   req: CookieRequest,
   res: CookieWriter,
   workspaceId: string,
-  minted: Pick<MintedAccessToken, 'token' | 'lifetimeSeconds'>,
+  minted: MintedAccessToken,
   overrides?: AccessCookieOverrides,
 ): void {
   const options = accessCookieOptions(overrides);
@@ -137,18 +137,6 @@ export function setWorkspaceTokenCookie(
       maxAge: minted.lifetimeSeconds * 1000,
     });
   }
-}
-
-/** Set the JWT cookie for `workspaceId` and point `xyne_last_workspace` at it. */
-export function setAccessCookies(
-  req: CookieRequest,
-  res: CookieWriter,
-  workspaceId: string,
-  minted: MintedAccessToken,
-  overrides?: AccessCookieOverrides,
-): void {
-  const options = accessCookieOptions(overrides);
-  setWorkspaceTokenCookie(req, res, workspaceId, minted, overrides);
   if (minted.clawToken) {
     res.cookie(clawTokenCookieName(workspaceId), minted.clawToken, {
       ...options,
@@ -244,7 +232,16 @@ export function clawSessionHeaderFor(headers: Record<string, string | string[] |
   const asked = headers?.['x-workspace-id'];
   const workspaceId = (typeof asked === 'string' && asked) || cookieValue(cookie, LAST_WORKSPACE_COOKIE);
   const jwt = workspaceId ? cookieValue(cookie, workspaceTokenCookieName(workspaceId)) : undefined;
-  if (!jwt) return {};
+  return jwt && workspaceId ? clawSessionHeaderForToken(jwt, workspaceId) : {};
+}
+
+/**
+ * `{ 'x-xyne-claw-session': <token> }` for the session JWT `jwt`, which must be a live session of
+ * `workspaceId` with an auth session (`sid`) and a workspace login (`wsa`): a Claw session token
+ * for it, lasting as long as the JWT has left. `{}` otherwise (an expired JWT, another workspace's,
+ * or one approved without a refresh session, which has neither `sid` nor `wsa`).
+ */
+export function clawSessionHeaderForToken(jwt: string, workspaceId: string): Record<string, string> {
   try {
     const { sub, workspaceId: ws, memberId, sid, wsa, exp } = jwtService.verifyToken(jwt);
     const left = exp ? exp - Math.floor(Date.now() / 1000) : 0;

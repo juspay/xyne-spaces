@@ -39,8 +39,7 @@ export const internal = route('/internal', {
   /**
    * The encryption service's check before it uses or deletes registered transit keys: which of these
    * workspace logins (`auth_session_workspace_access` ids, the JWT `wsa`) are gone or expired. Only the
-   * ids answered may lose their key; the rest are live logins. With `workspaceId`, an id whose row is of
-   * another workspace is never answered. Only the encryption service's signed
+   * ids answered may lose their key; the rest are live logins. Only the encryption service's signed
    * service assertion for this body is accepted (the controller's check).
    */
   deadTransitKeyOwners: {
@@ -48,7 +47,6 @@ export const internal = route('/internal', {
     path: '/transit-key-owners/dead',
     body: z.object({
       workspaceAccessIds: z.array(z.string().min(1)).max(1000),
-      workspaceId: z.string().min(1).optional(),
     }),
     response: z.object({ workspaceAccessIds: z.array(z.string()) }),
   },

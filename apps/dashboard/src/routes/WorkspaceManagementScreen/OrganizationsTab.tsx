@@ -150,6 +150,7 @@ export const OrganizationsTab = (): ReactElement => {
       <div className='space-y-4'>
         <div className='flex gap-3 items-center'>
           <h3 className='text-sm font-medium text-foreground flex-1'>Link New Organization</h3>
+          {/* Disabled: organisation creation.
           <Button
             onClick={() => setShowCreateDialog(true)}
             data-track-category='workspace-management'
@@ -160,6 +161,7 @@ export const OrganizationsTab = (): ReactElement => {
             <Plus className='w-4 h-4' />
             Create New
           </Button>
+          */}
         </div>
 
         {/* Create Organization Dialog */}

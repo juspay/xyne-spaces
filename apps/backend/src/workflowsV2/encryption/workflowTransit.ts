@@ -72,7 +72,7 @@ function parseLane(clientKey: string, serverKeys: string): Lane {
   const version = Number(v);
   if (!Number.isInteger(version) || version < 1 || !hex || !/^[0-9a-f]{64}$/i.test(hex)) {
     throw new WorkflowTransitError(
-      'SERVICE_ENCRYPTION_KEY must be "<version>:<64 hex P-256 private key>"'
+      'WORKFLOW_TRANSIT_CLIENT_KEY must be "<version>:<64 hex P-256 private key>"'
     );
   }
   const serverPoints = new Map<number, Buffer>();
@@ -106,7 +106,7 @@ export function assertWorkflowTransitConfigured(): void {
   if (!workflowTransitRequired()) return;
   if (!config.workflows.transitClientKey || !config.workflows.proxyServerKeys) {
     throw new WorkflowTransitError(
-      'SERVICE_ENCRYPTION_KEY and WORKFLOW_PROXY_SERVER_KEYS are required when DB encryption is on'
+      'WORKFLOW_TRANSIT_CLIENT_KEY and WORKFLOW_PROXY_SERVER_KEYS are required when DB encryption is on'
     );
   }
   for (const version of getLane().serverPoints.keys()) transitKey(version);

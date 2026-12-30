@@ -2,7 +2,6 @@ import { internalApi } from '@xyne/spec';
 import { implement } from '@/framework/api';
 import { emailLogin } from './internal-api/auth/auth.controller';
 import { orgMemberCheck, orgMembersDeactivated, orgMembersList } from './internal-api/org-members/org-members.controller';
-import { deriveScopeToken } from './internal-api/scope-token/scope-token.controller';
 import { session, transcriptReady, workerToken } from './internal-api/transcription-agent/transcription-agent.controller';
 import { ysweetValidate } from './internal-api/ysweet/ysweet.controller';
 import { clawClientManifest } from './internal/transitProxy.controller';
@@ -27,8 +26,5 @@ export const internalRoutes = implement(internalApi, {
   },
   claw: {
     clientManifest: clawClientManifest,
-  },
-  scopeToken: {
-    derive: deriveScopeToken,
   },
 });

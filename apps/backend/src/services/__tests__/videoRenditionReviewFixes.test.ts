@@ -82,12 +82,12 @@ describe('videoRenditionQueue', () => {
 
   it('returns true when the job is queued', async () => {
     mockAdd.mockResolvedValue({ id: 'j', timestamp: Date.now(), getState: async () => 'waiting' });
-    await expect(videoRenditionQueue.enqueue({ storagePath: PATH, attachmentId: 'att-1' })).resolves.toBe(true);
+    await expect(videoRenditionQueue.enqueue({ storagePath: PATH })).resolves.toBe(true);
   });
 
   it('returns false when Redis rejects the add', async () => {
     mockAdd.mockRejectedValue(new Error('ECONNREFUSED'));
-    await expect(videoRenditionQueue.enqueue({ storagePath: PATH, attachmentId: 'att-1' })).resolves.toBe(false);
+    await expect(videoRenditionQueue.enqueue({ storagePath: PATH })).resolves.toBe(false);
   });
 
   it('returns false when the existing job has been waiting too long (no worker)', async () => {
@@ -96,7 +96,7 @@ describe('videoRenditionQueue', () => {
       timestamp: Date.now() - STALE_WAITING_MS - 1000,
       getState: async () => 'waiting',
     });
-    await expect(videoRenditionQueue.enqueue({ storagePath: PATH, attachmentId: 'att-1' })).resolves.toBe(false);
+    await expect(videoRenditionQueue.enqueue({ storagePath: PATH })).resolves.toBe(false);
   });
 
   it('returns true for an old job that is actively processing', async () => {
@@ -105,6 +105,6 @@ describe('videoRenditionQueue', () => {
       timestamp: Date.now() - STALE_WAITING_MS - 1000,
       getState: async () => 'active',
     });
-    await expect(videoRenditionQueue.enqueue({ storagePath: PATH, attachmentId: 'att-1' })).resolves.toBe(true);
+    await expect(videoRenditionQueue.enqueue({ storagePath: PATH })).resolves.toBe(true);
   });
 });
