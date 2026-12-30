@@ -6,8 +6,9 @@ import { getEncryptionProvider } from '@/services/encryption';
 // import { coerceTwinReplyDraft } from '@/services/twinReplyDraftService'; (disabled callback)
 import { logger } from '@/utils/logger';
 // import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback'; (disabled callback)
-import { clawService, clawSignedBody } from './clawService';
+import { clawForUser, clawSignedBody } from './clawService';
 import {
+  canNamedUserViewCanvas,
   checkConversationAccessForNamedUser,
   // The disabled callbacks' (fa30d7-10): handleAutoDraftClawCallbackInChannelWorkspace, handleAutomationClawCallbackInExecutionWorkspace,
   // handleDeskCanvasClawCallbackInCanvasWorkspace, handleDeskReportClawCallbackInChannelWorkspace, storeTwinReplyDraftInOwnerWorkspace.
@@ -19,7 +20,7 @@ import { endBuildRunInWorkspace, retryGivenUpInWorkspace } from '@/bypassAcl/bra
 // ─── Claw run callbacks), with the same answers. claw-auth alone calls them, and signs each call. ─
 // ─── The bodies can carry message plaintext: never log them. ────────────────────────────────────
 
-const clawOptions = { checks: { clawService } };
+// The disabled callbacks' (fa30d7-10): const clawOptions = { checks: { clawService } };
 
 // DISABLED (go-live fa30d7-10): the body reaches the backend as plain text. Re-enable once its content fields are unreadableString() and the sender encrypts them.
 // /** POST /internal/twin-reply-draft: stores a twin reply draft, with its destination's name. */
@@ -43,10 +44,13 @@ const clawOptions = { checks: { clawService } };
 /**
  * POST /internal/claw-canvas-key: a canvas's key for claw-auth. The backend asks the encryption service (its own
  * signed call) for a grant sealed to claw-auth's pinned key and relays it: the backend can't open it, and claw-auth
- * never reaches the encryption service. The encryption service answers only for a canvas keyed under `workspaceId`.
+ * never reaches the encryption service. For the person the Claw user token names, in its workspace: 403 when they
+ * can't open the canvas.
  */
-export const internalClawCanvasKey = controller(api.internal.clawCanvasKey, clawOptions, async ({ body }) => {
-  const grant = await getEncryptionProvider().grantCanvasKey({ workspaceId: body.workspaceId, canvasId: body.canvasId, role: 'claw-auth' });
+export const internalClawCanvasKey = controller(api.internal.clawCanvasKey, clawForUser, async ({ body, access }) => {
+  const { sub: userId, workspaceId } = access.clawUser;
+  if (!(await canNamedUserViewCanvas(body.canvasId, userId, workspaceId))) throw new ContractError(403, { error: 'Permission denied' });
+  const grant = await getEncryptionProvider().grantCanvasKey({ workspaceId, canvasId: body.canvasId, role: 'claw-auth' });
   if (!grant) throw new ContractError(404, { error: 'Canvas has no key', code: 'CANVAS_KEY_NOT_FOUND' });
   return { grant: grant.grant, keyVersion: grant.keyVersion };
 });
@@ -57,7 +61,7 @@ export const internalClawCanvasKey = controller(api.internal.clawCanvasKey, claw
  * before binding its session. Answers whether the conversation exists and whether the user is a
  * member of its channel (or it is a PUBLIC channel in the user's workspace). Spaces owns this ACL.
  */
-export const internalConversationAccess = controller(api.internal.conversationAccess, clawOptions, async ({ body }) => {
+export const internalConversationAccess = controller(api.internal.conversationAccess, clawSignedBody, async ({ body }) => {
   try {
     const { conversationId, userId } = (body ?? {}) as { conversationId?: string; userId?: string };
     if (!conversationId || !userId) {
@@ -118,16 +122,16 @@ export const internalBrainBuildEnded = controller(api.internal.brainBuildEnded, 
   return { success: true as const, ...ended };
 });
 
-/** POST /internal/claw/brain-retry-given-up { userId, workspaceId }: the sources given up on wait for the next Build all again. */
-export const internalBrainRetryGivenUp = controller(api.internal.brainRetryGivenUp, clawSignedBody, async ({ body }) => {
+/** POST /internal/claw/brain-retry-given-up: the sources the clicking person (their Claw user token) gave up on wait for the next Build all again. */
+export const internalBrainRetryGivenUp = controller(api.internal.brainRetryGivenUp, clawForUser, async ({ access }) => {
   if (!config.vespa.brainIngestEnabled) throw new ContractError(404, { error: 'Not found' });
-  const retried = await retryGivenUpInWorkspace(body.userId, body.workspaceId);
+  const retried = await retryGivenUpInWorkspace(access.clawUser.sub, access.clawUser.workspaceId);
   if (retried === null) throw new ContractError(404, { error: 'User not found in this workspace' });
   return { success: true as const, retried };
 });
 
 /** POST /internal/claw/user-profile { userId }: the Spaces profile claw-auth creates its own user row from. */
-export const internalClawUserProfile = controller(api.internal.clawUserProfile, clawOptions, async ({ body }) => {
+export const internalClawUserProfile = controller(api.internal.clawUserProfile, clawSignedBody, async ({ body }) => {
   try {
     const { userId } = (body ?? {}) as { userId?: unknown };
     if (typeof userId !== 'string' || !userId.trim()) {

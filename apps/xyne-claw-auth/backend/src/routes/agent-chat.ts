@@ -4516,7 +4516,8 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
       // The session's own Spaces id names the right workspace for a user who is in two.
       const spacesCallerId = req.headers["x-spaces-user-id"];
       const linkUserId = typeof spacesCallerId === "string" && spacesCallerId ? spacesCallerId : callerUserId;
-      void linkSdlcHubSkill(hubChannelId, linkUserId, result.createdSkillId).catch((err: unknown) =>
+      const { clawUserTokenFromRequest } = await import("../lib/spaces-request-auth.js");
+      void linkSdlcHubSkill(hubChannelId, linkUserId, result.createdSkillId, clawUserTokenFromRequest(req)).catch((err: unknown) =>
         log.warn(`[agent-chat] create-skill hub link failed: ${errMsg(err)}`),
       );
     }

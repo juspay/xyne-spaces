@@ -2088,7 +2088,7 @@ export class ClawActionRefusedError extends Error {
 }
 
 export async function approveClawAction(
-  req: { headers?: { cookie?: string }; userId: string; workspaceId: string },
+  req: { headers?: { cookie?: string }; userId: string; workspaceId: string; user: Parameters<typeof clawUserTokenHeader>[0] },
   payload: {
     sessionId?: string;
     actionId?: string;
@@ -2126,6 +2126,8 @@ export async function approveClawAction(
       'Content-Type': 'application/json',
       ...extractUserIdHeader(req.userId),
       ...extractCookieHeader(req),
+      // What the approval does in Spaces (linking a new skill to its hub) is done as this user.
+      ...clawUserTokenHeader(req.user),
       ...note,
     },
     body: JSON.stringify({

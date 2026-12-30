@@ -357,10 +357,10 @@ import {
   internalClawUserProfile,
   internalDeadTransitKeyOwners,
   internalTransitKeyOwnerInWorkspace,
-  internalSdlcAgentRegistered,
+  // internalSdlcAgentRegistered, (disabled)
   internalSdlcHubKnowledge,
   internalSdlcHubSkill,
-  internalSdlcRepositoryContext,
+  // internalSdlcRepositoryContext, (disabled)
   internalTransitProxyClientManifest,
   internalTransitProxyVerifyToken,
   invitationController,
@@ -2218,10 +2218,10 @@ export const routes = implement(api, {
   internal: {
     sdlc: {
       agent: {
-        repositoryContext: internalSdlcRepositoryContext,
+        // repositoryContext: internalSdlcRepositoryContext, (disabled)
         hubKnowledge: internalSdlcHubKnowledge,
         hubSkill: internalSdlcHubSkill,
-        registered: internalSdlcAgentRegistered,
+        // registered: internalSdlcAgentRegistered, (disabled)
       },
     },
     transitProxy: {

@@ -77,17 +77,28 @@ export async function rememberRunClawUserToken(runId: string, token: string | un
   }
 }
 
-/** Run `runId`'s Claw user token when it is for `spacesUserId` in `workspaceId`; undefined otherwise. */
-export async function runClawUserToken(runId: string, spacesUserId: string, workspaceId: string): Promise<string | undefined> {
-  let token: string | null = null;
+async function storedRunToken(runId: string): Promise<string | undefined> {
   try {
-    token = readNote<string>(runTokenKey(runId), await redisService.getConnection().get(runTokenKey(runId)));
+    return readNote<string>(runTokenKey(runId), await redisService.getConnection().get(runTokenKey(runId))) ?? undefined;
   } catch {
     log.warn(`[spaces-request-auth] could not read run ${runId}'s Claw user token (Redis)`);
     return undefined;
   }
+}
+
+/**
+ * Run `runId`'s Claw user token when it is for `spacesUserId` in `workspaceId`; undefined otherwise.
+ * Without a `workspaceId` the user decides: a Spaces user id is one workspace's.
+ */
+export async function runClawUserToken(runId: string, spacesUserId: string, workspaceId: string | undefined): Promise<string | undefined> {
+  const token = await storedRunToken(runId);
   const claims = clawUserClaims(token);
-  return claims && claims.sub === spacesUserId && claims.workspaceId === workspaceId ? (token as string) : undefined;
+  return claims && claims.sub === spacesUserId && (!workspaceId || claims.workspaceId === workspaceId) ? token : undefined;
+}
+
+/** A retry has its own run id: it keeps the token of the run it retries (`fromRunId`), if that had one. */
+export async function copyRunClawUserToken(fromRunId: string, runId: string): Promise<void> {
+  await rememberRunClawUserToken(runId, await storedRunToken(fromRunId));
 }
 
 const HOST_TOKEN_TTL_SECONDS = 900;
