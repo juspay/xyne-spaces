@@ -18,7 +18,8 @@
  *   sent. A code that is never entered leaves the sign-in saved, to verify later.
  * - `getSpacesMcpStatus` reads the store and asks Spaces who the session is
  *   (`users.me`, over API v3 with transit encryption). It never has a code sent.
- * - `signOutSpacesMcp` ends the sign-in on Spaces and removes it from the store.
+ * - `signOutSpacesMcp` ends the sign-in on Spaces and removes it from the store; when Spaces
+ *   cannot be told, it is removed from the store anyway and the result says so.
  * - Once the sign-in works, this computer is approved for Xyne Claw (`approveSpacesMcpClaw`,
  *   also started by sign-in): Claw's tools need a device key that a person approves in a
  *   browser with their passkey. The SDK makes the key and saves it with the sign-in, and this
@@ -26,9 +27,10 @@
  *   there until it is approved. The page can also stop waiting (`cancelSpacesMcpClaw`).
  *
  * `~/.xyne/agent/spaces.json` keeps only settings: a sign-in here saves this deployment's
- * address there (`baseUrl`, for MCP clients that set none), and a session an earlier desktop
- * build or MCP left there is moved into the store and removed from the file, as the MCP
- * itself does.
+ * address there (`baseUrl`, for MCP clients that set none). A session an earlier desktop build
+ * or MCP left there is never used, as the MCP itself never uses one: anything that can write
+ * the file could choose the account the MCP acts as. It is ended on its deployment (best
+ * effort) and removed from the file.
  *
  * The page passes in only the emailed code — no path, no address, no token — and gets back
  * only an outcome, never the session: the address is worked out here, so a page cannot have
@@ -274,12 +276,6 @@ function isSsoSession(value: unknown): value is SsoSession {
   );
 }
 
-/** Whether a session can still be used: its cookie is live, or it can be renewed. */
-function isUsable(session: SsoSession): boolean {
-  const now = Date.now();
-  return session.expiresAt > now || (!!session.refreshToken && (session.refreshExpiresAt ?? 0) > now);
-}
-
 /** End a sign-in on Spaces by its refresh token. Bounded and best effort. */
 async function endSignIn(baseUrl: string, refreshToken: string): Promise<void> {
   const ended = request('POST', `${baseUrl}/api/sdk/auth/sso/logout`, { body: { refreshToken } }).catch(
@@ -319,26 +315,45 @@ async function saveBaseUrl(baseUrl: string): Promise<void> {
 }
 
 /**
- * Move a session left as plaintext in `spaces.json` (by an earlier desktop build or MCP)
- * into the credential store, for the deployment the file names, and remove it from the
- * file. A session that can no longer be used is only removed. If the store refuses it,
- * the file is left as it is and the error is thrown.
+ * End and remove a session left as plaintext in `spaces.json` (by an earlier desktop build or
+ * MCP). It is never moved into the credential store: anything that can write the file could
+ * otherwise choose the account the MCP acts as. It is ended on the deployment the file names
+ * (best effort, `https` or this machine only), and removed from the file whether or not that
+ * worked: a copy left there is the risk.
  */
-async function moveLegacySession(): Promise<void> {
+async function discardLegacySession(): Promise<void> {
   const stored = await readStoredConfig();
   if (!stored) return;
   const { session, ...rest } = stored;
   if (!isSsoSession(session)) return;
 
-  if (isUsable(session)) {
-    const baseUrl =
-      typeof rest.baseUrl === 'string' && /^https?:\/\//.test(rest.baseUrl)
-        ? rest.baseUrl.replace(/\/+$/, '')
-        : spacesMcpBaseUrl();
-    await mcpClient(baseUrl, session).credentials.isSignedIn();
+  try {
+    const named = typeof rest.baseUrl === 'string' ? withoutTrailingSlashes(rest.baseUrl.trim()) : '';
+    const baseUrl = isSecureUrl(named) ? named : spacesMcpBaseUrl();
+    if (session.refreshToken) await endSignIn(baseUrl, session.refreshToken);
+  } finally {
+    await writeStoredConfig(rest);
   }
+}
 
-  await writeStoredConfig(rest);
+/** `url` without its trailing slashes. A loop, not a regex: linear however many slashes it holds. */
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url.charCodeAt(end - 1) === 47 /* "/" */) end--;
+  return url.slice(0, end);
+}
+
+/** Whether `url` may carry a session: `https`, or plain `http` to this machine. */
+function isSecureUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === 'https:') return true;
+  const host = parsed.hostname.toLowerCase();
+  return parsed.protocol === 'http:' && (host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host));
 }
 
 /**
@@ -609,7 +624,7 @@ export async function signInSpacesMcp(): Promise<SpacesMcpSignInResult> {
   const client = mcpClient(baseUrl);
   let replaced: string | undefined;
   try {
-    await moveLegacySession();
+    await discardLegacySession();
     if (await client.credentials.isSignedIn()) replaced = client.getSession()?.refreshToken;
   } catch (error) {
     return { ok: false, message: `This computer's credential store could not be used: ${errorText(error)}` };
@@ -649,7 +664,7 @@ export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
   const client = mcpClient(baseUrl);
   let storedIn: string | undefined;
   try {
-    await moveLegacySession();
+    await discardLegacySession();
     if (!(await client.credentials.isSignedIn())) return { state: 'signed_out' };
     const store = (await client.credentials.describe()).store;
     storedIn = STORE_NAMES[store] ?? store;
@@ -701,18 +716,33 @@ export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
 }
 
 /**
- * Sign the Spaces MCP out on this computer: end the sign-in on Spaces (best effort) and
- * remove it from the credential store. A cookie already issued stays valid on Spaces until
- * it expires; nothing here holds it any more, and running MCP servers keep theirs only
- * until Spaces refuses it.
+ * Sign the Spaces MCP out on this computer: end the sign-in on Spaces and remove it from the
+ * credential store. When Spaces cannot be told (offline, or an error), the sign-in is removed
+ * from the store anyway (`force`): the person asked to sign out here, and a sign-in kept
+ * against that wish is worse. The session then lasts on Spaces until it expires, and the
+ * result says so. A cookie already issued stays valid on Spaces until it expires either way;
+ * nothing here holds it any more, and running MCP servers keep theirs only until Spaces
+ * refuses it.
  */
 export async function signOutSpacesMcp(): Promise<SpacesMcpSignOutResult> {
   cancelVerification();
   forgetClaw();
   try {
-    await moveLegacySession();
-    await mcpClient(spacesMcpBaseUrl()).credentials.logout();
-    return { ok: true, status: { state: 'signed_out' } };
+    await discardLegacySession();
+    const client = mcpClient(spacesMcpBaseUrl());
+    try {
+      await client.credentials.logout();
+      return { ok: true, status: { state: 'signed_out' } };
+    } catch (error) {
+      errorLogger.warn('[spaces-mcp] Spaces could not end the sign-in; removing it from this computer', { error: errorText(error) });
+      await client.credentials.logout({ force: true });
+      return {
+        ok: true,
+        status: { state: 'signed_out' },
+        notice:
+          'Signed out on this computer. Xyne Spaces could not be reached to end the session, so it stays valid there until it expires.',
+      };
+    }
   } catch (error) {
     errorLogger.warn('[spaces-mcp] Sign-out failed', { error: errorText(error) });
     return { ok: false, message: `Could not sign out: ${errorText(error)}` };
