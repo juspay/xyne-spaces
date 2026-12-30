@@ -32,7 +32,7 @@ vi.mock('../clawRequest', async original => ({
   clawApiRequest: mocks.request,
 }));
 
-const { HttpError, listTarget } =
+const { contentTarget, HttpError, listTarget } =
   await import('../../../../../../packages/xyne-claw-shared/browser/device');
 const { ClawApiError, clawErrorText, isPasskeyCancelled } = await import('../clawRequest');
 const { approveAgentRequest, promoteAgent } = await import('../clawAdminService');
@@ -40,6 +40,7 @@ const { addClawOrganizationMembers, updateClawOrganizationMemberRole } =
   await import('../clawOrgService');
 const { approveCloneRequest, deleteClawAgent, transferClawAgentOwnership } =
   await import('../clawAuthAgentsService');
+const { updateSkill } = await import('../clawSkillsService');
 const { disableClawSubagent } = await import('../clawSubagentsService');
 
 const needsPasskey = (): Error => new ClawApiError(403, 'admin-passkey-required');
@@ -229,6 +230,12 @@ it.each<[string, () => Promise<unknown>, string, string]>([
       ),
     'clone-approve',
     'helper user-2',
+  ],
+  [
+    'to turn off a skill',
+    () => updateSkill('report', { enabled: false }, 'admin-1'),
+    'skill-edit',
+    `report ${await contentTarget({ enabled: false })}`,
   ],
   ['to delete an agent', () => deleteClawAgent('helper', 'admin-1'), 'agent-delete', 'helper'],
   [

@@ -22,6 +22,7 @@ import {
   removedFileTexts,
   clawOrg,
   forgetClawOrg,
+  contentTarget,
   listTarget,
   type ListResult,
   aimAtRow,
@@ -203,11 +204,13 @@ async function askAdmin<T>(words: string, prompt: () => Promise<T>): Promise<T> 
 /**
  * An admin's change. claw-auth checks it first and says when it needs the passkey; then the admin
  * approves exactly `change`, as this page knows it, and it is sent again. Call from a click.
+ * `init` as a function is made for each send: a device signature in it is short-lived.
  */
-async function adminRequest<T>(userId: string, change: AdminAction, url: string, init: RequestInit): Promise<T> {
-  const headers = { "x-user-id": userId };
+async function adminRequest<T>(userId: string, change: AdminAction, url: string, init: RequestInit | (() => Promise<RequestInit>)): Promise<T> {
+  const send = async (approval?: string) =>
+    request<T>(url, { ...(typeof init === "function" ? await init() : init), headers: { "x-user-id": userId, ...(approval ? { "x-claw-admin-passkey": approval } : {}) } });
   try {
-    return await request<T>(url, { ...init, headers });
+    return await send();
   } catch (err) {
     if (!(err instanceof ApiError && err.code === "admin-passkey-required")) throw err;
   }
@@ -218,7 +221,7 @@ async function adminRequest<T>(userId: string, change: AdminAction, url: string,
       ? devices.agentAdminPasskey(account, (await clawOrg(`${AUTH_API_URL}/api/v1`)) ?? "", change.action, change.target)
       : devices.adminPasskey(account, change.action, change.target);
   });
-  return request<T>(url, { ...init, headers: { ...headers, "x-claw-admin-passkey": approval } });
+  return send(approval);
 }
 
 export type AdminOrgScope = "org" | "all";
@@ -4137,10 +4140,17 @@ export async function createSkill(payload: { slug: string; name?: string; descri
   return data.data;
 }
 
-export async function updateSkill(slug: string, payload: { name?: string; description?: string; content?: string; enabled?: boolean }): Promise<Skill> {
-  const data = await request<{ success: boolean; data: Skill }>(
+/** An agent admin changing another person's skill that everyone uses approves it with their passkey. */
+export async function updateSkill(slug: string, payload: { name?: string; description?: string; content?: string; enabled?: boolean }, userId: string): Promise<Skill> {
+  const { name, description, content, enabled } = await withSealed(payload, { content: ["skill-body", { skillSlug: slug }] });
+  const body = { name, description, content, enabled }; // in the order claw-auth reads them, for the target
+  const only = Object.keys(payload).length === 1 && payload.enabled !== undefined;
+  const words = only ? `turn ${payload.enabled ? "on" : "off"} the skill ${slug}, which everyone can use` : `change the skill ${slug}, which everyone can use`;
+  const data = await adminRequest<{ success: boolean; data: Skill }>(
+    userId,
+    { role: "agent-admin", action: "skill-edit", target: `${slug} ${await contentTarget(body)}`, words },
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}`,
-    { method: "PUT", body: JSON.stringify(await withSealed(payload, { content: ["skill-body", { skillSlug: slug }] })) },
+    { method: "PUT", body: JSON.stringify(body) },
   );
   return data.data;
 }
@@ -4188,16 +4198,21 @@ export async function getSkillFile(slug: string, fileId: string): Promise<SkillF
 export async function replaceSkillFiles(
   slug: string,
   files: Array<{ relativePath: string; content: string; contentType?: string }>,
+  userId: string,
 ): Promise<SkillFileMeta[]> {
   // Every file is a stored text, sealed here: a binary one as its base64.
   const sealed = await Promise.all(
     files.map((f) => withSealed(f, { content: ["skill-file", { skillFile: { skillSlug: slug, relativePath: f.relativePath } }] })),
   );
   const removed = removedFileTexts(await listSkillFiles(slug), files);
-  const deleteSignature = removed.length ? await signForOrg((org) => textDeleteSignature(org, removed)) : undefined;
-  const data = await request<{ success: boolean; data: SkillFileMeta[] }>(
+  const data = await adminRequest<{ success: boolean; data: SkillFileMeta[] }>(
+    userId,
+    { role: "agent-admin", action: "skill-files", target: `${slug} ${await contentTarget(sealed)}`, words: `replace the files of the skill ${slug}, which everyone can use` },
     `${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}/files`,
-    { method: "PUT", body: JSON.stringify({ files: sealed, deleteSignature }) },
+    async () => {
+      const deleteSignature = removed.length ? await signForOrg((org) => textDeleteSignature(org, removed)) : undefined;
+      return { method: "PUT", body: JSON.stringify({ files: sealed, deleteSignature }) };
+    },
   );
   return data.data;
 }

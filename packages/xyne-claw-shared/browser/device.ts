@@ -75,6 +75,9 @@ export const PASSKEY_SETUP_FAILURES = {
  */
 export type AdminAction = { role: "org-admin" | "agent-admin"; action: string; target: string; words: string };
 
+/** One approval of exactly what a request sends: the SHA-256 of its JSON. */
+export const contentTarget = (content: unknown): Promise<string> => sha256Hex(JSON.stringify(content));
+
 /** One approval of an admin's change to several people or things: how many, and the SHA-256 of their sorted ids, one per line. */
 export async function listTarget(ids: readonly string[]): Promise<string> {
   return `${ids.length} ${await sha256Hex([...ids].sort().join("\n"))}`;

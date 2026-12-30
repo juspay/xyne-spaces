@@ -139,7 +139,7 @@ export function SkillSlideOver({
       await updateSkill(skill.slug, {
         name: editName,
         description: editDescription,
-      });
+      }, userId);
       setEditingMeta(false);
       showSnackbar({ variant: "success", title: "Skill updated" });
       onUpdated();
@@ -149,20 +149,21 @@ export function SkillSlideOver({
       showSnackbar({
         variant: "error",
         title:
-          status === 403 || status === 404
+          status === 404
             ? "Only the owner can modify this skill"
             : "Failed to update skill",
+        description: status !== 404 && err instanceof Error ? err.message : undefined,
       });
     } finally {
       setSaving(false);
     }
-  }, [skill, saving, editName, editDescription, onUpdated, showSnackbar]);
+  }, [skill, userId, saving, editName, editDescription, onUpdated, showSnackbar]);
 
   const handleSaveContent = useCallback(async () => {
     if (!skill || saving) return;
     setSaving(true);
     try {
-      await updateSkill(skill.slug, { content: editContent });
+      await updateSkill(skill.slug, { content: editContent }, userId);
       setEditingContent(false);
       showSnackbar({ variant: "success", title: "Content saved" });
       onUpdated();
@@ -172,14 +173,15 @@ export function SkillSlideOver({
       showSnackbar({
         variant: "error",
         title:
-          status === 403 || status === 404
+          status === 404
             ? "Only the owner can modify this skill"
             : "Failed to update skill",
+        description: status !== 404 && err instanceof Error ? err.message : undefined,
       });
     } finally {
       setSaving(false);
     }
-  }, [skill, saving, editContent, onUpdated, showSnackbar]);
+  }, [skill, userId, saving, editContent, onUpdated, showSnackbar]);
 
   // Upload a markdown file to populate the skill's content (SKILL.md body).
   // Loads it into the editor so the user can review/tweak before saving.
@@ -209,17 +211,17 @@ export function SkillSlideOver({
         const pending = await readSkillFilesFromFileList(browserFiles);
         await replaceSkillFiles(skill.slug, pending.map(({ relativePath, content, contentType }) => ({
           relativePath, content, ...(contentType ? { contentType } : {}),
-        })));
+        })), userId);
         setFiles(await listSkillFiles(skill.slug));
         showSnackbar({ variant: "success", title: "Files uploaded" });
-      } catch {
-        showSnackbar({ variant: "error", title: "Failed to upload files" });
+      } catch (err) {
+        showSnackbar({ variant: "error", title: "Failed to upload files", description: err instanceof Error ? err.message : undefined });
       } finally {
         setFilesLoading(false);
         if (inputEl) inputEl.value = "";
       }
     },
-    [skill, showSnackbar],
+    [skill, userId, showSnackbar],
   );
 
   const canPublish =
