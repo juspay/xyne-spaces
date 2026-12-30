@@ -89,10 +89,10 @@ function usePendingCommunity(): { hasPending: boolean; name: string | null } {
         const match = flattenCommunityWorkspaces(organizations).find(
           workspace => workspace.id === pending.id,
         );
-        if (cancelled || !match) {
+        if (cancelled || !match || getPendingCommunityWorkspace()?.id !== match.id) {
           return;
         }
-        setPendingCommunityWorkspace(match.id, match.name);
+        setPendingCommunityWorkspace(match.id, match.name, pending.isFromLink);
         setName(match.name);
       } catch {
         // Best effort — the banner falls back to generic copy.

@@ -43,6 +43,7 @@ import type {
 import { CommunityJoinResultStatus } from '../services/CommunityServices';
 import {
   clearPendingCommunityWorkspace,
+  confirmPendingCommunityWorkspace,
   getPendingCommunityWorkspace,
   setCommunityLandingChannelId,
 } from '../services/communityIntent';
@@ -1255,7 +1256,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     // A community was picked before signing in, so complete that join instead of dropping the user
     // into workspace selection. Mirrors the dashboard's `hasPendingCommunityWorkspace` guard, which
     // also runs ahead of auto-login. Identity is already in the cookie jar at this point.
-    const pendingCommunity = getPendingCommunityWorkspace();
+    const pendingCommunity = await confirmPendingCommunityWorkspace();
+    if (operation !== undefined && !isAuthOperationCurrent(operation)) {
+      return false;
+    }
     if (pendingCommunity) {
       try {
         const result = await joinCommunityWorkspace(pendingCommunity.id);

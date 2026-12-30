@@ -91,7 +91,7 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const intent = require('@/src/services/communityIntent') as CommunityIntentModule;
     intent.clearEnterpriseLoginIntent();
-    intent.setPendingCommunityWorkspace(workspaceId);
+    intent.setPendingCommunityWorkspace(workspaceId, null, true);
     return `/community?workspaceId=${encodeURIComponent(workspaceId)}`;
   }
 

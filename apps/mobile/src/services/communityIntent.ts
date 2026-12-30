@@ -7,10 +7,13 @@
  * cookie exists.
  */
 
+import { Alert, AppState } from 'react-native';
+
 import { deleteKeys, getString, setString } from './localStorage';
 
 const PENDING_COMMUNITY_WORKSPACE_ID_KEY = 'pending_community_workspace_id';
 const PENDING_COMMUNITY_WORKSPACE_NAME_KEY = 'pending_community_workspace_name';
+const PENDING_COMMUNITY_FROM_LINK_KEY = 'pending_community_from_link';
 const ENTERPRISE_WORKSPACE_LOGIN_INTENT_KEY = 'enterprise_workspace_login_intent';
 
 /** One-shot handoff of the joined workspace's landing channel to `(protected)/index.tsx`. */
@@ -19,6 +22,8 @@ const COMMUNITY_LANDING_CHANNEL_ID_KEY = 'community_landing_channel_id';
 export interface PendingCommunityWorkspace {
   id: string;
   name: string | null;
+  /** It came from an invite link, so the user did not choose it in the app. */
+  isFromLink: boolean;
 }
 
 export function hasEnterpriseLoginIntent(): boolean {
@@ -26,7 +31,11 @@ export function hasEnterpriseLoginIntent(): boolean {
 }
 
 export function clearPendingCommunityWorkspace(): void {
-  deleteKeys([PENDING_COMMUNITY_WORKSPACE_ID_KEY, PENDING_COMMUNITY_WORKSPACE_NAME_KEY]);
+  deleteKeys([
+    PENDING_COMMUNITY_WORKSPACE_ID_KEY,
+    PENDING_COMMUNITY_WORKSPACE_NAME_KEY,
+    PENDING_COMMUNITY_FROM_LINK_KEY,
+  ]);
 }
 
 /**
@@ -47,11 +56,69 @@ export function getPendingCommunityWorkspace(): PendingCommunityWorkspace | null
     return null;
   }
 
-  return { id, name: getString(PENDING_COMMUNITY_WORKSPACE_NAME_KEY) };
+  return {
+    id,
+    name: getString(PENDING_COMMUNITY_WORKSPACE_NAME_KEY),
+    // Older versions did not note where it came from, so those are asked about too.
+    isFromLink: getString(PENDING_COMMUNITY_FROM_LINK_KEY) !== 'false',
+  };
 }
 
-export function setPendingCommunityWorkspace(workspaceId: string, workspaceName?: string): void {
+/** Android loses an alert that is shown while the app is in the background. */
+function waitUntilAppIsActive(): Promise<void> {
+  if (AppState.currentState === 'active') {
+    return Promise.resolve();
+  }
+  return new Promise(resolve => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active') return;
+      subscription.remove();
+      resolve();
+    });
+  });
+}
+
+/**
+ * The pending community the user agreed to join. One from an invite link is asked about first, and
+ * dropped on "Not now".
+ */
+export async function confirmPendingCommunityWorkspace(): Promise<PendingCommunityWorkspace | null> {
+  const pending = getPendingCommunityWorkspace();
+  if (!pending?.isFromLink) {
+    return pending;
+  }
+
+  await waitUntilAppIsActive();
+  const isConfirmed = await new Promise<boolean>(resolve => {
+    Alert.alert(
+      pending.name ? `Join ${pending.name}?` : 'Join this community?',
+      'You opened an invite link. Nothing is sent until you tap Join.',
+      [
+        { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Join', onPress: () => resolve(true) },
+      ],
+      { onDismiss: () => resolve(false) },
+    );
+  });
+  if (getPendingCommunityWorkspace()?.id !== pending.id) {
+    // Another invite was opened meanwhile; the answer was not about that one.
+    return confirmPendingCommunityWorkspace();
+  }
+  if (!isConfirmed) {
+    clearPendingCommunityWorkspace();
+    return null;
+  }
+  setPendingCommunityWorkspace(pending.id, pending.name);
+  return pending;
+}
+
+export function setPendingCommunityWorkspace(
+  workspaceId: string,
+  workspaceName?: string | null,
+  isFromLink = false,
+): void {
   setString(PENDING_COMMUNITY_WORKSPACE_ID_KEY, workspaceId);
+  setString(PENDING_COMMUNITY_FROM_LINK_KEY, String(isFromLink));
   if (workspaceName) {
     setString(PENDING_COMMUNITY_WORKSPACE_NAME_KEY, workspaceName);
     return;
