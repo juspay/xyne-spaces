@@ -32,16 +32,37 @@ export function holdsUnreadable(value: unknown): boolean {
 export const agentTextRefused = (setting: string, ref: string): string =>
   `"${setting}" can't be filled with {{${ref}}}: an agent's text answer is encrypted, so an automation can only put it in the text of a message, an email or a webhook. Choose a fixed value here.`;
 
+/** The same for a whole answer as a text setting's only content. */
+export const wholeAnswerRefused = (setting: string, ref: string): string =>
+  `"${setting}" can't be only {{${ref}}}: that is an agent's whole answer, not a text. Pick one of its fields, or write text around it.`;
+
+/** Why a later step can't read what a step with an agent's text doesn't keep. */
+export const agentTextNotKept = (ref: string): string =>
+  `{{${ref}}} isn't kept, because that step used an agent's text answer, which is encrypted. Use the agent step's own output.`;
+
+/** Throws for a path that reads what isn't kept of a step with an agent's text: that setting, or a webhook's reply to it. */
+export function assertKept(context: AutomationContext, segments: readonly string[]): void {
+  const [stepId = '', part, field = ''] = segments;
+  const step = context.steps[stepId];
+  if (!step?.agentTextIn?.length) return;
+  const noReply = part === 'output' && step.type === 'TRIGGER_WEBHOOK' && step.agentTextIn.includes('body') && ['responseBody', 'responseJson'].includes(field);
+  if (noReply || (part === 'input' && step.agentTextIn.includes(field))) throw new Error(agentTextNotKept(segments.join('.')));
+}
+
 /** Whether a step's field at `location` (`title`, `headers.X`) takes an agent's text: its `agentTextFields` (else its `unreadableTextFields`) name it. */
 export const takesAgentText = (location: string, unreadableTextFields: readonly string[] | undefined): boolean =>
   !!unreadableTextFields?.includes(location);
 
-/** Throws when `config` puts an agent's text in a setting that can't take it: a run never goes on with it empty. */
+/**
+ * The settings of `config` that hold an agent's text. Throws when one of them can't take it: a run never
+ * goes on with it empty.
+ */
 export function assertAgentTextAllowed(
   config: Record<string, unknown>,
   resolve: (path: string) => unknown,
   unreadableTextFields: readonly string[],
-): void {
+): string[] {
+  const holding = new Set<string>();
   for (const { refPath, location } of collectRefs(config, 'config')) {
     if (refPath.startsWith('trigger.')) continue;
     const value = resolve(refPath);
@@ -50,6 +71,9 @@ export function assertAgentTextAllowed(
     const raw = config[setting];
     // A whole object is no text: only its JSON inside longer text is.
     const wholeObject = !(value instanceof UnreadableString) && typeof raw === 'string' && isPureRef(raw) && extractRefPath(raw) === refPath;
-    if (!takesAgentText(setting, unreadableTextFields) || wholeObject) throw new Error(agentTextRefused(setting, refPath));
+    if (!takesAgentText(setting, unreadableTextFields)) throw new Error(agentTextRefused(setting, refPath));
+    if (wholeObject) throw new Error(wholeAnswerRefused(setting, refPath));
+    holding.add(setting);
   }
+  return [...holding];
 }

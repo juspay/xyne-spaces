@@ -74,6 +74,7 @@ export async function handleWorkflowClawCallback(
     }
 
     const outcome = await resumeWorkflowClawCallback(execution, executionId, nodePath, attempt, turn, payload);
+    if (outcome.kind === 'early') throw new ContractError(503, { success: false, error: 'the step is not waiting yet' });
     if (outcome.kind === 'ignored') return { success: true, ignored: outcome.reason };
     // The gate is closed by now, so a run that can't be taken off the record is harmless.
     await workflowAgentRuns.claim(runId, executionId, nodePath).catch((err: unknown) =>

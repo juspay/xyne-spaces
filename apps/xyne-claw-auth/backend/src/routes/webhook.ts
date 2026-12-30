@@ -141,7 +141,8 @@ import {
   clearPlanLastTodos,
 } from "../lib/session-context.js";
 import { emitAgentWorkingSignal } from "../surfaces/spaces/client.js";
-import { deliverSpacesResult, spacesResultRoute } from "../lib/spaces-result.js";
+import { spacesResultRoute } from "../lib/spaces-result.js";
+import { deliverSpacesResult } from "../queue/spaces-result-queue.js";
 import { emitAgentProgressDone, emitAgentProgressWorking } from "../surfaces/spaces/agent-progress.js";
 import { isProactivityRun } from "../agent-proactivity/tool-policy.js";
 import { systemNote } from "../lib/notice-format.js";
@@ -2459,6 +2460,12 @@ async function handleAutomationWebhookAs(
   // direct-callback behavior (no interposition, no mention resolution).
   const automationBot: BotRef = { clawAgentId: agent.id, workspaceId: payload.workspaceId ?? null };
   const automationBotUserId = callbackUrl ? await botUserIdFor(automationBot) : "";
+  // Only claw-auth can have the data plane seal an answer for Spaces: such a run can't call back directly.
+  if (callbackUrl && !automationBotUserId && spacesResultRoute(callbackUrl)) {
+    clog.error(`[webhook/automation-run] no bot for agent=${agentSlug} session=${sessionId}: its answer could not be delivered`);
+    res.status(503).json({ success: false, error: "the agent's bot is not available" });
+    return;
+  }
   const interpose = Boolean(callbackUrl && automationBotUserId);
   let automationSlotToken: string | null = null;
   const releaseAutomationSlot = async (): Promise<void> => {
@@ -2908,8 +2915,8 @@ export async function forwardResult(
   const encryptedRoute = spacesResultRoute(url);
   if (encryptedRoute) {
     const { sessionId, status, error, toolsUsed, attachments } = payload;
-    const why = await deliverSpacesResult(encryptedRoute, { sessionId, status, error, toolsUsed, result: stored ?? result, files: attachments?.length ?? 0 }, agent);
-    if (why) forwardFailure("not_sent", why);
+    await deliverSpacesResult(encryptedRoute, { sessionId, status, error, toolsUsed, result: stored ?? result, files: attachments?.length ?? 0 }, agent)
+      .catch((err) => forwardFailure("not_sent", errMsg(err)));
     return;
   }
   const files = await openFiles(payload.attachments, forwardToInternal && !isOwnUrl(url) ? MAX_CALLBACK_BYTES : MAX_OPENED_BYTES);
@@ -3557,6 +3564,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
           error: "session_locked",
         });
         await deleteSession(sessionId);
+      }
+      if (ctx?.resultForwardUrl && spacesResultRoute(ctx.resultForwardUrl)) {
+        await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", error: "The agent was busy in this conversation." }, "", ctx.agentSlug && ctx.agentOrgId ? { agent: { slug: ctx.agentSlug, orgId: ctx.agentOrgId } } : {});
       }
     }
     // Release OUR busy marker so it doesn't leak for BUSY_TTL_MS (20m) and

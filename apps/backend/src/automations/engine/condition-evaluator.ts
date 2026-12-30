@@ -1,5 +1,5 @@
 import type { Condition, LeafCondition } from '../types/automation-config';
-import { holdsUnreadable, isAgentStep, openAgentAnswer } from './agent-text';
+import { assertKept, holdsUnreadable, isAgentStep, openAgentAnswer } from './agent-text';
 import type { AutomationContext } from '../types/context';
 import { ConditionOperator } from '../types/operators';
 import { extractRefPath, isPureRef } from '../util/variable-ref';
@@ -17,6 +17,7 @@ function resolveVariable(variable: string, context: AutomationContext): unknown 
   const segments = path.split('.');
   if (segments.length === 0) return undefined;
   if (segments.some(s => FORBIDDEN_KEYS.has(s))) return undefined;
+  assertKept(context, segments);
 
   const head = segments[0];
   if (head === undefined) return undefined;
@@ -268,7 +269,8 @@ export async function answerUnreadableTextConditions(
           return;
         }
         const list = Array.isArray(value) && condition.operator === ConditionOperator.CONTAINS;
-        const texts = (list ? value : [value]).filter((text): text is UnreadableString => text instanceof UnreadableString);
+        // A list holds a text, never the number or true/false that is asked for.
+        const texts = (list ? (typeof needle === 'string' ? value : []) : [value]).filter((text): text is UnreadableString => text instanceof UnreadableString);
         if (!match || (!list && texts.length === 0)) {
           throw new Error(`The condition "${condition.operator}" on {{${path}}} can't be checked: an agent's text answer is encrypted. Use contains, equals, not equals or starts with, or have the agent answer a number or true/false.`);
         }

@@ -97,7 +97,16 @@ describe("an agent's encrypted answer", () => {
     expect(check({ channelId: '{{context.a1.output.score}}' })).not.toThrow();
     expect(check({ channelId: ref }, ['content'])).toThrow('"channelId" can\'t be filled with');
     expect(check({ headers: { 'X-Note': ref } }, ['body'])).toThrow('"headers.X-Note" can\'t be filled with');
-    expect(check({ content: '{{context.a1.output}}' }, ['content'])).toThrow('"content" can\'t be filled with');
+    expect(check({ content: '{{context.a1.output}}' }, ['content'])).toThrow('"content" can\'t be only');
+  });
+
+  it('is not read back from a step that used it', () => {
+    const later = { ...(context as object), steps: { m1: { type: 'SEND_MESSAGE', input: { content: null, channelId: 'c-1' }, output: {}, agentTextIn: ['content'] }, w1: { type: 'TRIGGER_WEBHOOK', output: { status: 200, responseBody: '' }, agentTextIn: ['body'] } } } as never;
+    for (const path of ['m1.input.content', 'w1.output.responseBody', 'w1.output.responseJson.id']) {
+      expect(() => resolveAutomationPath(later, path)).toThrow(`{{${path}}} isn't kept`);
+    }
+    expect(resolveAutomationPath(later, 'm1.input.channelId')).toBe('c-1');
+    expect(resolveAutomationPath(later, 'w1.output.status')).toBe(200);
   });
 
   it('is checked when the automation is saved', () => {
@@ -116,6 +125,10 @@ describe("an agent's encrypted answer", () => {
     expect(problems(when('score', 'eq', ref))).toEqual(['steps[1].config.condition.value']);
     expect(problems({ ...agent, id: 'a2', config: { ...agent.config, prompt: ref } })).toEqual(['steps[1].config.prompt']);
     expect(problems(send, { id: 'm2', type: 'SEND_MESSAGE', config: { content: '{{context.m1.input.content}}' } })).toEqual(['steps[2].config.content']);
+    expect(problems(send, { ...when('summary', 'exists'), config: { condition: { variable: '{{context.m1.input.content}}', operator: 'exists' }, if_true: [], if_false: [] } })).toEqual(['steps[2].config.condition.variable']);
+    expect(problems({ id: 'm1', type: 'SEND_MESSAGE', config: { content: '{{context.a1.output}}' } })).toEqual(['steps[1].config.content']);
+    expect(problems({ id: 'm1', type: 'SEND_MESSAGE', config: { content: 'All: {{context.a1.output}}' } })).toEqual([]);
+    expect(problems({ id: 'w1', type: 'TRIGGER_WEBHOOK', config: { method: 'GET', body: ref, encoding: 'FORM' } }, { id: 'm1', type: 'SEND_MESSAGE', config: { content: '{{context.w1.output.responseBody}}' } })).toEqual([]);
     expect(problems({ id: 'w1', type: 'TRIGGER_WEBHOOK', config: { body: ref, encoding: 'FORM' } })).toEqual(['steps[1].config.encoding']);
     expect(problems({ id: 'w1', type: 'TRIGGER_WEBHOOK', config: { body: ref } }, { id: 'm1', type: 'SEND_MESSAGE', config: { content: '{{context.w1.output.responseBody}}' } })).toEqual(['steps[2].config.content']);
   });

@@ -23,11 +23,11 @@ jest.mock('@/services/redisService', () => ({
 }));
 jest.mock('@/database/client', () => ({
   db: {
-    workflowStep: { findUnique: async () => ({ data: '{"agentRetryCount":1}' }), updateMany: (args: unknown) => mockUpdate(args) },
+    workflowStep: { findUnique: async () => ({ data: '{"agentRetryCount":1}', updatedAt: new Date(7) }), updateMany: (args: unknown) => mockUpdate(args) },
     workflowExecution: { findUniqueOrThrow: async () => ({ workspaceId: 'ws-1' }) },
   },
 }));
-jest.mock('../queue/automation.queue', () => ({ automationQueue: { enqueueRun: (args: unknown) => mockEnqueue(args) } }));
+jest.mock('../queue/automation.queue', () => ({ automationQueue: { enqueueRun: (...args: unknown[]) => mockEnqueue(...args) } }));
 jest.mock('@/framework/api', () => ({
   ContractError: class ContractError extends Error {
     constructor(readonly status: number, readonly body: unknown) {
@@ -60,9 +60,11 @@ beforeEach(() => {
 it('stores the result of a dispatched run and resumes the automation', async () => {
   const runId = await dispatch();
   await expect(handleClawCallback({ ...step, runId }, result)).resolves.toEqual({ success: true });
-  const { data } = mockUpdate.mock.calls[0][0] as { data: { data: string } };
+  const { data, where } = mockUpdate.mock.calls[0][0] as { data: { data: string }; where: unknown };
+  // Not on a step that changed since it was read.
+  expect(where).toMatchObject({ status: 'EXTERNAL_WAIT', updatedAt: new Date(7) });
   expect(JSON.parse(data.data)).toEqual({ agentRetryCount: 1, agentRawResult: saved });
-  expect(mockEnqueue).toHaveBeenCalledWith({ executionId: 'exec-1' });
+  expect(mockEnqueue).toHaveBeenCalledWith({ executionId: 'exec-1' }, { jobId: `claw-result-${runId}` });
 });
 
 it.each([
@@ -117,7 +119,7 @@ it('changes nothing on a step that no longer waits', async () => {
   mockUpdate.mockResolvedValue({ count: 0 });
   await expect(handleClawCallback({ ...step, runId }, result)).resolves.toEqual({ success: true });
   expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    where: { workflowExecutionId: 'exec-1', stepName: 'step_0', status: 'EXTERNAL_WAIT', workflowExecution: { status: 'EXTERNAL_WAIT' } },
+    where: { workflowExecutionId: 'exec-1', stepName: 'step_0', status: 'EXTERNAL_WAIT', updatedAt: new Date(7), workflowExecution: { status: 'EXTERNAL_WAIT' } },
   }));
   expect(mockEnqueue).not.toHaveBeenCalled();
 });

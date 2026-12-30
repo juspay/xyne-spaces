@@ -26,8 +26,11 @@ const CLAW_CALLBACK_SERVICE_ACTOR = 'workflows-claw-callback';
 const WORKFLOWS_WORKER_SERVICE_ACTOR = 'workflows-worker';
 /** The step statuses that represent an open gate, matching the SDK's own check. */
 const PARKED = new Set(['EXTERNAL_WAIT', 'REVIEW_WAIT']);
+const STARTING = new Set(['PENDING', 'RUNNING']);
 export type ClawCallbackOutcome =
   | { kind: 'ignored'; reason: string }
+  /** The run answered before its step was parked: its result is to be sent again. */
+  | { kind: 'early' }
   | { kind: 'resumed' };
 
 /**
@@ -55,9 +58,11 @@ export function resumeWorkflowClawCallback(
       // One indexed read on (executionId, stepName) — the node path addresses the gate directly.
       const gate = await persistence.getStep(executionId, nodePath);
 
+      if (!gate || STARTING.has(gate.status)) return { kind: 'early' };
+
       // Not parked means the run already reported and moved on: claw's recovery
       // worker re-delivering, or a duplicate POST.
-      if (!gate || !PARKED.has(gate.status)) {
+      if (!PARKED.has(gate.status)) {
         logger.info(
           `[workflows] claw-callback: no open gate at ${nodePath} on execution ${executionId} `
           + '— already resumed or completed, ignoring',
@@ -78,6 +83,7 @@ export function resumeWorkflowClawCallback(
       }
       // Same for a step that waits for replies: each turn re-parks the same
       // node, so an answer to an earlier turn must not land on a later one.
+      if (parked.conversation && turn !== undefined && turn > parked.conversation.turn) return { kind: 'early' };
       if (parked.conversation && turn !== undefined && parked.conversation.turn !== turn) {
         logger.info(
           `[workflows] claw-callback: ${nodePath} on execution ${executionId} is on turn `
@@ -85,6 +91,7 @@ export function resumeWorkflowClawCallback(
         );
         return { kind: 'ignored', reason: 'superseded turn' };
       }
+      if (attempt > parked.attempt) return { kind: 'early' };
       if (parked.attempt !== attempt) {
         logger.info(
           `[workflows] claw-callback: ${nodePath} on execution ${executionId} is on attempt `

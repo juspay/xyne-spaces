@@ -131,7 +131,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       (agentRawResult as { attachments?: unknown }).attachments,
     );
     logger.info(
-      `[RUN_AGENT] callback result — status=${String(envelopeStatus ?? '∅')} rawType=${typeof rawResult} attachments=${attachments.length} keys=${rawResult && typeof rawResult === 'object' ? Object.keys(rawResult).join(',') : ''}`,
+      `[RUN_AGENT] callback result — status=${String(envelopeStatus ?? '∅')} rawType=${typeof rawResult} attachments=${attachments.length} keys=${rawResult && typeof rawResult === 'object' ? Object.keys(rawResult).length : 0}`,
     );
 
     try {

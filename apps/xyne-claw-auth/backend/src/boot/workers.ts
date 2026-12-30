@@ -10,6 +10,7 @@ import { initDailyBriefCron } from "../services/dailyBriefCron.js";
 import { initRunRecoveryWorker, closeRunRecoveryWorker } from "../queue/run-recovery-worker.js";
 import { initAgentRunQueue, closeAgentRunQueue } from "../lib/agent-run-queue.js";
 import { initProviderRetryWorker, closeProviderRetryWorker } from "../queue/provider-retry-worker.js";
+import { initSpacesResultWorker, closeSpacesResultWorker } from "../queue/spaces-result-queue.js";
 import { closeExperimentSupervisor } from "../queue/experiment-supervisor.js";
 // Disabled: shared agent memory is off.
 // import { initAgentBackfillWorker, closeAgentBackfillWorker } from "../queue/agent-backfill-worker.js";
@@ -58,6 +59,7 @@ const WORKERS: WorkerEntry[] = [
   { name: "run-recovery-worker", init: initRunRecoveryWorker, close: closeRunRecoveryWorker },
   { name: "agent-run-queue", init: initAgentRunQueue, closeSync: closeAgentRunQueue },
   { name: "provider-retry-worker", init: initProviderRetryWorker, close: closeProviderRetryWorker },
+  { name: "spaces-result-worker", init: initSpacesResultWorker, close: closeSpacesResultWorker },
   { name: "experiment-supervisor", /* off: Spaces thread mentions only (2026-11-12) */ // init: initExperimentSupervisor,
     closeSync: closeExperimentSupervisor },
   { name: "digital-twin-backfill-worker", /* off: G4 step 1, curators paused (2026-12) */ // init: initDigitalTwinBackfillWorker,
@@ -102,6 +104,7 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "scheduled-jobs-worker",
   "run-recovery-worker",
   "provider-retry-worker",
+  "spaces-result-worker",
   "experiment-supervisor",
   "search-eval-run-worker",
   "entity-extraction-worker",

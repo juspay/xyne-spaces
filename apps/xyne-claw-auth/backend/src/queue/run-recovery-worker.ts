@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { DelayedError, Queue, Worker, type Job } from "bullmq";
+import { spacesResultRoute } from "../lib/spaces-result.js";
+import { deliverSpacesResult } from "./spaces-result-queue.js";
 import { errMsg } from "../lib/errors.js";
 import { OWN_RUN_NOTE_REFUSED } from "../lib/approval-retry.js";
 import { CONFIG } from "../config.js";
@@ -522,6 +524,7 @@ export async function cancelRunRecovery(sessionId: string): Promise<boolean> {
     log.warn(`[run-recovery] cancel cleanup partial for root=${rootSessionId}: ${errMsg(err)}`),
   );
 
+  await tellWaitingStep(state, "The run was stopped.");
   log.info(`[run-recovery] cancelled recovery root=${rootSessionId} via /stop (dropped watchdog + dispatch)`);
   return true;
 }
@@ -603,6 +606,15 @@ async function endRows(state: RunRecoveryState, reason: string, except?: string)
   }
 }
 
+/** The Spaces step that waits for the run hears that no answer comes; dropped when an answer is on its way or was taken. */
+async function tellWaitingStep(state: RunRecoveryState, error: string): Promise<void> {
+  const { resultForwardUrl, agentSlug, agentOrgId } = state.sessionContext;
+  const target = resultForwardUrl ? spacesResultRoute(resultForwardUrl) : undefined;
+  if (!target) return;
+  await deliverSpacesResult(target, { sessionId: state.activeSessionId, status: "failed", result: "", error, files: 0 }, agentSlug && agentOrgId ? { slug: agentSlug, orgId: agentOrgId } : undefined)
+    .catch((err) => log.error(`[run-recovery] root=${state.rootSessionId} the waiting step wasn't told: ${errMsg(err)}`));
+}
+
 async function markExhausted(state: RunRecoveryState, reason: string): Promise<void> {
   state.status = "exhausted";
   state.lastError = reason;
@@ -610,6 +622,7 @@ async function markExhausted(state: RunRecoveryState, reason: string): Promise<v
   await saveState(state);
   await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
   await endRows(state, reason);
+  await tellWaitingStep(state, "The run ended without an answer.");
 
   // Recovery gave up, so no result will come: a Brain build run ends here (R17), and Spaces stops
   // the batch it left unfinished (brain-card.ts checks it is the conversation's current build run).

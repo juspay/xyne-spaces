@@ -62,6 +62,8 @@ export interface StepContextEntry {
   type: StepType;
   input?: Record<string, unknown>;
   output: Record<string, unknown>;
+  /** The settings that held an agent's encrypted text: not kept in `input`. */
+  agentTextIn?: string[];
 }
 
 export interface AutomationContext {

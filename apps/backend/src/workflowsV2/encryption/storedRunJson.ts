@@ -30,7 +30,7 @@ import {
   markSealed,
   urlPieceCiphertext,
 } from './embeddedSealed';
-import { encryptWorkspaceTexts, workflowTransitRequired } from './workflowTransit';
+import { encryptWorkspaceTexts, withoutCiphertext, workflowTransitRequired } from './workflowTransit';
 
 /** Where the rule is in the client manifests: tag and RUN_JSON rule name. */
 const RULE_TAG = 'default';
@@ -431,7 +431,11 @@ export function sealStepOutputs(steps: ReadonlyArray<object>): void {
         const runtime = (args[args.length - 1] as StepContext | undefined)?.runtime;
         const executionId = typeof runtime?.executionId === 'string' ? runtime.executionId : null;
         if (executionId && unsealedRuns.has(executionId)) throw new Error(UNSEALED_RUN_REASON);
-        const output: unknown = await original.apply(this, args);
+        const output: unknown = await (original.apply(this, args) as Promise<unknown>).catch((err: unknown) => {
+          // An answer that didn't fit is quoted in the reason.
+          if (err instanceof Error) err.message = withoutCiphertext(err.message);
+          throw err;
+        });
         if (!output || typeof output !== 'object') return output;
         const attributes = runtime?.attributes as { workspaceId?: unknown } | undefined;
         if (typeof attributes?.workspaceId !== 'string' || !attributes.workspaceId) {

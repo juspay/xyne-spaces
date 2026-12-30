@@ -55,8 +55,15 @@ vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.
 vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: mocks.getAgentBotAuth, spacesBotUrl: vi.fn() }));
 vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: mocks.spacesBot }));
 vi.mock("../lib/card-signing.js", () => ({ sealCard: (flow: unknown) => flow }));
-vi.mock("../lib/spaces-result.js", () => ({ deliverSpacesResult: mocks.deliver, spacesResultRoute: (url: string) => (url.startsWith("http://spaces/") ? new URL(url) : undefined) }));
-vi.mock("../lib/session-context.js", () => ({ answersAsBefore: mocks.answersAsBefore }));
+vi.mock("./spaces-result-queue.js", () => ({ deliverSpacesResult: mocks.deliver }));
+vi.mock("../lib/spaces-result.js", () => ({ spacesResultRoute: (url: string) => (url.startsWith("http://spaces/") ? new URL(url) : undefined) }));
+const contexts = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("../lib/session-context.js", () => ({
+  answersAsBefore: mocks.answersAsBefore,
+  getSession: async (id: string) => contexts.get(id) ?? null,
+  contextFromRow: async () => null,
+  keepContext: async (id: string, ctx: unknown) => void contexts.set(id, ctx),
+}));
 vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor, cancelRun: mocks.cancelRun }));
 vi.mock("./run-recovery-worker.js", () => ({ cancelRunRecovery: mocks.cancelRunRecovery }));
 vi.mock("../lib/safe-fetch.js", () => ({ internalFetch: async () => Response.json({ data: { state: mocks.providerState } }) }));
@@ -256,6 +263,18 @@ describe("a step that waits for the run's result", () => {
     await giveUp({}, "https://example.org/cb");
     expect(mocks.deliver).not.toHaveBeenCalled();
   });
+});
+
+it("a retry forwards its result where the first run's went", async () => {
+  contexts.clear();
+  contexts.set("sess-failed", { agentSlug: "a", agentOrgId: "o" });
+  mocks.runFor.mockReset().mockImplementation(async ({ sessionId }: { sessionId: string }) => {
+    expect(contexts.get(sessionId)).toEqual({ agentSlug: "a", agentOrgId: "o", resultForwardUrl: "http://spaces/cb", isAutomation: true });
+    return { ok: true, sessionId };
+  });
+  expect(await rerun({ ...redispatch, fromSessionId: "sess-failed", resultForwardUrl: "http://spaces/cb" })).toMatchObject({ ok: true });
+  // Nothing says where it goes: it isn't started.
+  await expect(rerun({ ...redispatch, fromSessionId: "sess-gone", resultForwardUrl: "http://spaces/cb" })).rejects.toThrow("no context for the retry");
 });
 
 it("a message that is in the conversation already isn't stored again", async () => {

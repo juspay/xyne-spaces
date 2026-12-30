@@ -45,7 +45,7 @@ export async function handleClawCallback(
     const [row, workflowExecution] = await Promise.all([
       db.workflowStep.findUnique({
         where: { workflowExecutionId_stepName: { workflowExecutionId: executionId, stepName } },
-        select: { data: true },
+        select: { data: true, updatedAt: true },
       }),
       db.workflowExecution.findUniqueOrThrow({
         where: { id: executionId },
@@ -54,17 +54,20 @@ export async function handleClawCallback(
     ]);
     if (workflowExecution.workspaceId !== workspaceId) throw new Error('the run is not of its recorded workspace');
 
-    // Only on a step that still waits: one that failed or was cancelled meanwhile keeps its own record.
+    // Only on a step that still waits, as it was read: one that failed, was cancelled, took this answer or
+    // was asked again meanwhile keeps its own record.
     const { count } = await db.workflowStep.updateMany({
       where: {
         workflowExecutionId: executionId,
         stepName,
         status: 'EXTERNAL_WAIT',
+        updatedAt: row?.updatedAt,
         workflowExecution: { status: 'EXTERNAL_WAIT' },
       },
       data: { data: JSON.stringify({ ...parseRowData(row?.data), agentRawResult: payload }) },
     });
-    if (count > 0) await automationQueue.enqueueRun({ executionId });
+    // One resume per dispatched run, however often its result comes.
+    if (count > 0) await automationQueue.enqueueRun({ executionId }, { jobId: `claw-result-${runId}` });
 
     // Last: until the result is stored and the run resumes, the same result may be sent again.
     await agentRuns.claim(runId, executionId, stepName).catch((err: unknown) =>

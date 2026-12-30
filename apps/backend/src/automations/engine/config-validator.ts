@@ -22,7 +22,7 @@ import { collectRefs, extractRefPath, isPureRef } from '../util/variable-ref';
 import { WEBHOOK_EVENT } from '../triggers/webhook.trigger';
 import { buildAskJevOutputSchema } from '../steps/ask-jev.step';
 import { workflowTransitRequired } from '@/workflowsV2/encryption/workflowTransit';
-import { agentTextRefused, takesAgentText } from './agent-text';
+import { agentTextNotKept, agentTextRefused, takesAgentText, wholeAnswerRefused } from './agent-text';
 import { ConditionOperator } from '../types/operators';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
@@ -380,6 +380,8 @@ export class ConfigValidator {
       const sealedInputs = workflowTransitRequired()
         ? new Set(collectRefs(step.config, 'config').filter(ref => this.isAgentText(ref.refPath, outputSchemas)).map(ref => ref.location.split(/[.[]/)[1] ?? ''))
         : new Set<string>();
+      // A GET sends no body, and reads the reply as usual.
+      if (step.type === 'TRIGGER_WEBHOOK' && (step.config as { method?: unknown }).method === 'GET') sealedInputs.delete('body');
       if (step.type === 'TRIGGER_WEBHOOK' && sealedInputs.has('body') && (step.config as { encoding?: unknown }).encoding === 'FORM') {
         issues.push({
           path: `${stepPath}.config.encoding`,
@@ -520,7 +522,9 @@ export class ConfigValidator {
     if (!workflowTransitRequired()) return;
     const isAgentRef = (ref: unknown): boolean =>
       typeof ref === 'string' && isPureRef(ref) && this.isAgentText(extractRefPath(ref) ?? '', outputSchemas);
-    if (isAgentRef(condition.variable) && !AGENT_TEXT_OPERATORS.includes(condition.operator)) {
+    const whole = isPureRef(condition.variable) && this.agentPart(extractRefPath(condition.variable) ?? '', outputSchemas) instanceof z.ZodObject;
+    const allowed = whole ? [ConditionOperator.EXISTS] : AGENT_TEXT_OPERATORS;
+    if (isAgentRef(condition.variable) && !allowed.includes(condition.operator)) {
       issues.push({
         path: `${path}.operator`,
         code: ValidationIssueCode.TYPE_MISMATCH,
@@ -551,25 +555,26 @@ export class ConfigValidator {
       if (workflowTransitRequired() && !takesAgentText(setting, unreadableTextFields) && this.isAgentText(refPath, outputSchemas)) {
         issues.push({ path: location, code: ValidationIssueCode.TYPE_MISMATCH, message: agentTextRefused(setting, refPath) });
       }
-      const [source = '', part, field = ''] = refPath.replace(/^context\./, '').split('.');
-      if (part === 'input' && outputSchemas.has(sealedInputKey(source, field))) {
-        issues.push({
-          path: location,
-          code: ValidationIssueCode.TYPE_MISMATCH,
-          message: `{{${refPath}}} holds an agent's text answer, which isn't kept with that step. Use the agent step's own output.`,
-        });
+      const raw = config[setting];
+      if (workflowTransitRequired() && takesAgentText(setting, unreadableTextFields) && typeof raw === 'string' && isPureRef(raw) && this.agentPart(refPath, outputSchemas) instanceof z.ZodObject && this.isAgentText(refPath, outputSchemas)) {
+        issues.push({ path: location, code: ValidationIssueCode.TYPE_MISMATCH, message: wholeAnswerRefused(setting, refPath) });
       }
     }
   }
 
   /** Whether a ref names a text of an agent's answer, as the agent step declares it. */
   private isAgentText(refPath: string, outputSchemas: Map<string, z.ZodSchema>): boolean {
+    const part = this.agentPart(refPath, outputSchemas);
+    return !!part && declaresText(part);
+  }
+
+  /** The part of an agent's declared answer that a ref names; null for any other ref. */
+  private agentPart(refPath: string, outputSchemas: Map<string, z.ZodSchema>): z.ZodTypeAny | null {
     const [step = '', ...rest] = refPath.replace(/^context\./, '').split('.');
-    if (rest[0] === 'input') return false;
+    if (rest[0] === 'input') return null;
     const answer = outputSchemas.get(`${step}.output`) as z.ZodTypeAny | undefined;
-    if (!answer || !agentAnswers.has(answer)) return false;
-    const leaf = walkSchemaPath(answer, rest[0] === 'output' ? rest.slice(1) : rest);
-    return !!leaf && declaresText(leaf);
+    if (!answer || !agentAnswers.has(answer)) return null;
+    return walkSchemaPath(answer, rest[0] === 'output' ? rest.slice(1) : rest);
   }
 
   private checkRef(
@@ -623,6 +628,11 @@ export class ConfigValidator {
         code: ValidationIssueCode.UNKNOWN_REFERENCE,
         message: `"${refString}" — path "${pathSegments.join('.')}" does not exist in the schema of "${resolverKey}".`,
       });
+      return;
+    }
+
+    if (resolverKey.endsWith('.input') && outputSchemas.has(sealedInputKey(sourceKey, pathSegments[0] ?? ''))) {
+      issues.push({ path: location, code: ValidationIssueCode.TYPE_MISMATCH, message: agentTextNotKept(refPath) });
       return;
     }
 

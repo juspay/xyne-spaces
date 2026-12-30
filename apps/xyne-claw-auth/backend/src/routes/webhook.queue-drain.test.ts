@@ -124,6 +124,11 @@ vi.mock("../lib/queue-notice.js", async (importOriginal) => ({
   queueNoticeTargetFor: vi.fn(async () => null),
 }));
 vi.mock("../queue/run-recovery-worker.js", async (importOriginal) => ({ ...(await importOriginal<object>()), registerRunRecovery: vi.fn(async () => undefined) }));
+// A delivery is one job: done at once here.
+vi.mock("../queue/spaces-result-queue.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../queue/spaces-result-queue.js")>();
+  return { ...real, deliverSpacesResult: async (target: URL, result: never, agent = { slug: "helper", orgId: "org-1" }) => real.processDelivery({ id: "result-r-1", attemptsMade: 0 }, { url: target.toString(), result, agent }) };
+});
 vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), hasPasskey: vi.fn(async () => true),
   // Stands in for the data plane: what it was given comes back marked as encrypted.
   sealSpacesResult: vi.fn(async ({ body, workspace, path, agent }: { body: Record<string, unknown>; workspace: string; path: string; agent: { orgId: string } }) => {

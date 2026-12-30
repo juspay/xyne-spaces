@@ -4,7 +4,7 @@ import type { AutomationContext } from '../types/context';
 import { tokenize, isPureRef, extractRefPath } from '../util/variable-ref';
 import { UnreadableString } from '@xyne/spec';
 import { JsonPart, UnreadableTemplate } from './unreadable-template';
-import { holdsUnreadable, isAgentStep, openAgentAnswer } from './agent-text';
+import { assertKept, holdsUnreadable, isAgentStep, openAgentAnswer } from './agent-text';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -13,6 +13,7 @@ export function resolveAutomationPath(context: AutomationContext, path: string):
   if (segments.length === 0) return undefined;
   if (segments.some(s => FORBIDDEN_KEYS.has(s))) return undefined;
 
+  assertKept(context, segments);
   const head = segments[0];
   if (head === undefined) return undefined;
   let current: unknown;

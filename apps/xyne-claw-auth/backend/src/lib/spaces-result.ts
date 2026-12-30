@@ -3,18 +3,18 @@
  * data plane: claw-auth hands over markers and posts what comes back, which it can't read.
  */
 
-import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import { collectRefMarkers } from "xyne-claw-shared/text-refs";
 import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
+import { runAs } from "../acl/principal.js";
+import { agentPrincipal } from "../acl/identity.js";
 import { withClawManifest } from "../surfaces/spaces/client.js";
 import { isInternalCallbackOrigin } from "../surfaces/external-api/delivery.js";
 import { callbackFetch } from "./safe-fetch.js";
 import { DataPlaneError, dataPlaneRunFor, sealSpacesResult } from "./data-plane.js";
 import { prisma } from "../db.js";
 import { internalServiceHeaders } from "./internal-service-auth.js";
-import { errMsg } from "./errors.js";
 
 const log = createLogger("spaces-result");
 
@@ -39,23 +39,29 @@ export interface SpacesResult {
   files: number;
 }
 
-/** The run's agent: by its session, else as the caller names it (a run that never started has no row). */
-async function agentOf(sessionId: string | undefined, named: { slug: string; orgId: string } | undefined): Promise<{ id: string; orgId: string }> {
-  const run = sessionId ? await prisma.agentRun.findUnique({ where: { sessionId }, select: { agentSlug: true, orgId: true } }) : null;
-  const by = run?.orgId ? { slug: run.agentSlug, orgId: run.orgId } : named;
-  const agent = by ? await prisma.agent.findFirst({ where: by, select: { id: true, orgId: true } }) : null;
-  if (!agent) throw new DataPlaneError(404, "the result's agent was not found");
-  return agent;
+/** A result names its agent by slug and org: a run that never started has no row. */
+export interface ResultAgent {
+  slug: string;
+  orgId: string;
 }
 
-/** Between the tries of one delivery. */
-const WAITS_MS = [2_000, 10_000, 30_000];
-const NOT_DELIVERED = "The agent's answer could not be delivered.";
+/** The agent of a run that has a row. */
+export async function agentOfRun(sessionId: string | undefined): Promise<ResultAgent> {
+  const run = sessionId ? await prisma.agentRun.findUnique({ where: { sessionId }, select: { agentSlug: true, orgId: true } }) : null;
+  if (!run?.orgId) throw new DataPlaneError(404, "the result's run was not found");
+  return { slug: run.agentSlug, orgId: run.orgId };
+}
 
 /** Posts `result` to `target`; the answer's status. Throws when it could not be encrypted or sent. */
-export async function postSpacesResult(target: URL, result: SpacesResult, named?: { slug: string; orgId: string }): Promise<Response> {
+export function postSpacesResult(target: URL, result: SpacesResult, agent: ResultAgent): Promise<Response> {
+  // As the agent itself: a worker has no principal, and a timer has another run's.
+  return runAs(agentPrincipal(agent.orgId, agent.slug), () => post(target, result, agent));
+}
+
+async function post(target: URL, result: SpacesResult, named: ResultAgent): Promise<Response> {
   const workspace = z.string().min(1).parse(target.searchParams.get("workspaceId"));
-  const agent = await agentOf(result.sessionId, named);
+  const agent = await prisma.agent.findFirst({ where: { slug: named.slug, orgId: named.orgId }, select: { id: true, orgId: true } });
+  if (!agent) throw new DataPlaneError(404, "the result's agent was not found");
   const run = z.string().min(1).parse(target.searchParams.get("runId"));
   if (result.files > 0) log.warn(`[spaces-result] ${result.files} file(s) not sent session=${result.sessionId ?? "?"}`);
   // The data plane adds it to an answer that stays text; a JSON answer has the count beside it.
@@ -88,39 +94,4 @@ export async function postSpacesResult(target: URL, result: SpacesResult, named?
     return res;
   };
   return withClawManifest(send);
-}
-
-/** Tries until Spaces has it, or says no; undefined when it was taken, else why not. */
-async function sendUntilTaken(target: URL, result: SpacesResult, named: { slug: string; orgId: string } | undefined): Promise<string | undefined> {
-  let unanswered = false;
-  for (let tries = 0; ; tries++) {
-    let why: string;
-    try {
-      const res = await postSpacesResult(target, result, named);
-      // 410 after a try without an answer: that try was taken.
-      if (res.ok || (res.status === 410 && unanswered)) return undefined;
-      why = `http_${res.status}`;
-      if (res.status < 500 && res.status !== 429) return why;
-    } catch (err) {
-      why = errMsg(err);
-      if (err instanceof DataPlaneError && err.status < 500 && err.status !== 429) return why;
-    }
-    unanswered = true;
-    const pause = WAITS_MS[tries];
-    if (pause === undefined) return why;
-    log.warn(`[spaces-result] not taken yet session=${result.sessionId ?? "?"}: ${why}`);
-    await wait(pause);
-  }
-}
-
-/**
- * Delivers `result` to the step that waits for it. When it can't be delivered the step is told that
- * the run failed, so it doesn't wait on. Undefined when Spaces took the result, else what happened.
- */
-export async function deliverSpacesResult(target: URL, result: SpacesResult, named?: { slug: string; orgId: string }): Promise<string | undefined> {
-  const why = await sendUntilTaken(target, result, named);
-  // 404, 410: nothing waits for it.
-  if (!why || why === "http_404" || why === "http_410") return why;
-  const untold = await sendUntilTaken(target, { sessionId: result.sessionId, status: "failed", result: "", error: NOT_DELIVERED, files: 0 }, named);
-  return `${why}; ${untold ? `its failure wasn't either: ${untold}` : "the step was told it failed"}`;
 }

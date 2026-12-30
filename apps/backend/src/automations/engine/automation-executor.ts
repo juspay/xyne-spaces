@@ -768,7 +768,7 @@ export class AutomationExecutor {
 
     // UnreadableString trigger text (an email's subject / body) only for the fields that can send it.
     const unreadableTextFields = (stepImpl as { unreadableTextFields?: readonly string[] }).unreadableTextFields ?? [];
-    assertAgentTextAllowed(step.config as Record<string, unknown>, path => resolveAutomationPath(context, path), (stepImpl as { agentTextFields?: readonly string[] }).agentTextFields ?? unreadableTextFields);
+    const agentTextIn = assertAgentTextAllowed(step.config as Record<string, unknown>, path => resolveAutomationPath(context, path), (stepImpl as { agentTextFields?: readonly string[] }).agentTextFields ?? unreadableTextFields);
     const { config: settledConfig, unreadable } = await finishUnreadableConfig(
       this.resolver.resolve(
         step.config,
@@ -804,7 +804,7 @@ export class AutomationExecutor {
     const redactedInput = stepImpl.redactInput ? stepImpl.redactInput(resolvedInput) : resolvedInput;
     // The run's stored state holds no UnreadableString text.
     const persistedInput = { ...redactedInput, ...Object.fromEntries(Object.keys(unreadable).map(key => [key, null])) };
-    context.steps[step.id] = { type: step.type, input: persistedInput, output: {} };
+    context.steps[step.id] = { type: step.type, input: persistedInput, output: {}, ...(agentTextIn.length ? { agentTextIn } : {}) };
     const execInput =
       step.type === 'TRIGGER_WEBHOOK'
         ? {
@@ -831,7 +831,7 @@ export class AutomationExecutor {
             ? this.invokeResume(actionImpl, callCtx.runId, callCtx.stepName, execInput, context)
             : actionImpl.execute(execInput, context),
       );
-      context.steps[step.id] = { type: step.type, input: persistedInput, output };
+      context.steps[step.id] = { type: step.type, input: persistedInput, output, ...(agentTextIn.length ? { agentTextIn } : {}) };
       logger.info(
         `[automations] step OK    id=${step.id} type=${step.type} elapsedMs=${Date.now() - t0}`,
       );

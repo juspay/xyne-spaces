@@ -162,6 +162,9 @@ export function sealTransitValue(text: string): string {
 }
 
 /** Storage ciphertext under a workspace DEK, whole and well-formed (@xyne/shared isCiphertextValue); transit ciphertext (`tk-…`) is not. */
+/** `text` (an error's) with any ciphertext in it replaced by a word. */
+export const withoutCiphertext = (text: string): string => text.replace(/ENC:v[^\s"',}\]]+/g, '(encrypted)');
+
 export function isStorageCiphertext(value: unknown): value is string {
   return isCiphertextValue(value) && !isTransitCiphertextValue(value);
 }

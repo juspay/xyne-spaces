@@ -23,7 +23,7 @@ import {
 } from '@/automations/services/agent-attachment.service';
 import { workflowAgentRuns } from './agent-runs';
 import { listDispatchableClawAgents, resolveClawRunIdentity } from './identity';
-import { isStorageCiphertext, workflowTransitRequired } from '../encryption/workflowTransit';
+import { isStorageCiphertext, withoutCiphertext, workflowTransitRequired } from '../encryption/workflowTransit';
 import { listClawAgentTools, toClawAllowedTools } from './allowed-tools';
 import type { XyneCtx, XyneResourceAttrs } from '../types';
 
@@ -223,7 +223,7 @@ export async function collectClawResult(
 
   const raw = typeof envelope.result === 'string'
     ? envelope.result
-    : JSON.stringify(envelope.result ?? '');
+    : envelope.result === undefined ? '' : JSON.stringify(envelope.result);
   // The SDK passes the whole step config, outputType included.
   const expectJson = 'outputType' in stepConfig && stepConfig.outputType === 'json';
   const text = expectJson ? (jsonAtEnd(raw) ?? raw) : raw;
@@ -363,7 +363,7 @@ export function buildTask(input: AgentRunInput): string {
       '---',
       '',
       'Your previous response could not be accepted. Reason: '
-      + `${input.repair.reason}${input.repair.error ? ` — ${input.repair.error.replace(/ENC:v[^\s"',}\]]+/g, '(encrypted)')}` : ''}`,
+      + `${input.repair.reason}${input.repair.error ? ` — ${withoutCiphertext(input.repair.error)}` : ''}`,
     );
   }
 
