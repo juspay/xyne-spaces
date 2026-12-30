@@ -237,3 +237,5 @@ Container-Optimized OS (COS) nodes. The sandbox pods must run on Ubuntu nodes.
 
 The `SandboxTemplate` has a node affinity for `kata-sandbox-ng` — a GKE node pool that must be
 created with `imageType: UBUNTU_CONTAINERD` before deploying.
+
+See `xyne-claw/infra/kata/` for the node pool creation scripts.
