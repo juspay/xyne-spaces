@@ -35,6 +35,7 @@ import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
 import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../lib/new-agent-tool-defaults.js";
 import { grantRequests } from "../lib/agent-grants.js";
+import { isReviewedVersion, SkillReviewed } from "../lib/skill-review.js";
 import { CONFIG } from "../config.js";
 import { encrypt, decrypt } from "../crypto.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
@@ -1937,7 +1938,7 @@ async function requestInOrg(
   return false;
 }
 
-// POST /agents/requests/:requestId/approve — admin approves
+// POST /agents/requests/:requestId/approve { reviewed? } — admin approves
 router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { requestId: orgRequest }, check: agentAdmin }), async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
@@ -1949,12 +1950,27 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
 
     // Execute the action based on target type
     if (request.targetType === "skill" && request.skillId) {
+      // A proposed text is applied by its own route (skill-update-requests), with the admin's signature.
+      if (request.requestType !== "push_to_global") {
+        res.status(400).json({ success: false, error: "Review this skill change on the Claw admin page in Spaces" });
+        return;
+      }
       const skill = await skillRepository.findById(request.skillId);
       if (!skill) { res.status(404).json({ success: false, error: "Skill not found" }); return; }
 
-      if (request.requestType === "push_to_global") {
-        await skillRepository.update(skill.slug, skill.orgId, { scope: "global", promotedBy: reviewerId, promotedAt: new Date() });
+      // The version the admin looked at, when the page sends it.
+      const sent = (req.body as { reviewed?: unknown } | undefined)?.reviewed;
+      if (sent !== undefined) {
+        const reviewed = SkillReviewed.safeParse(sent);
+        if (!reviewed.success) { res.status(400).json({ success: false, error: "reviewed must be { updatedAt, fileIds }" }); return; }
+        const files = await skillRepository.listFiles(skill.id);
+        if (!isReviewedVersion(reviewed.data, skill, files.map((f) => f.id))) {
+          res.status(409).json({ success: false, error: "The skill changed since you opened it. Review it again." });
+          return;
+        }
       }
+
+      await skillRepository.update(skill.slug, skill.orgId, { scope: "global", promotedBy: reviewerId, promotedAt: new Date() });
 
       await agentRequestRepository.updateStatus(request.id, "approved", reviewerId);
       await writeAuditLog({

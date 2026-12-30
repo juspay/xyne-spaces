@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { currentPasskeyAccount } from "./identity";
-import { checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
+import { checkCitations, checkedAnswers, LiveDeltaChunks, openRows, openStoredFields, openStoredTexts, TransitAnswer, TransitReader, transitHeaders, type RunTextRow } from "./transit";
 import {
   checkPlace,
   connectionSignatureHeaders,
@@ -2172,10 +2172,11 @@ export async function listPendingRequests(userId: string, orgScope?: AdminOrgSco
   return data.data;
 }
 
-export async function approveRequest(requestId: string, userId: string): Promise<void> {
+/** Approve a request; `reviewed` is the skill version the admin looked at. */
+export async function approveRequest(requestId: string, userId: string, reviewed?: { updatedAt: string; fileIds: string[] }): Promise<void> {
   await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/requests/${requestId}/approve`,
-    { method: "POST", headers: { "x-user-id": userId } },
+    `${AUTH_API_URL}/api/v1/agents/requests/${encodeURIComponent(requestId)}/approve`,
+    { method: "POST", headers: { "x-user-id": userId }, ...(reviewed ? { body: JSON.stringify({ reviewed }) } : {}) },
   );
 }
 
@@ -3974,6 +3975,15 @@ export async function listSkills(userId?: string): Promise<Skill[]> {
     `${AUTH_API_URL}/api/v1/skills${qs}`,
   );
   return data.data;
+}
+
+/** A skill as an admin reviews it: its row, then its files, with their texts opened. */
+export async function getSkillForReview(slug: string): Promise<{ skill: Skill; files: SkillFileFull[] }> {
+  const { data: row } = await request<{ success: boolean; data: Skill }>(`${AUTH_API_URL}/api/v1/skills/${encodeURIComponent(slug)}`);
+  const metas = await listSkillFiles(slug);
+  const files = await Promise.all(metas.map((f) => getSkillFile(slug, f.id)));
+  const [[skill], opened] = await Promise.all([openStoredFields([row], ["content"]), openStoredFields(files, ["content"])]);
+  return { skill: skill!, files: opened };
 }
 
 export async function createSkill(payload: { slug: string; name?: string; description?: string; content: string; source?: string }): Promise<Skill> {

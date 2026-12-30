@@ -19,6 +19,8 @@ import {
 } from "../lib/api";
 import { runTaskText, type Agent, type AgentLight, type McpServer, type CredentialField } from "../lib/types";
 import { isCurrentUser } from "../lib/identity";
+import { reviewOf } from "../lib/agentReview";
+import { SealedText } from "../v3/components/DevicesCard";
 
 interface Props {
   userId: string;
@@ -442,6 +444,8 @@ export function AdminPage({ userId }: Props) {
   const globalAgents = agents.filter((a) => a.scope === "global");
   const personalAgents = agents.filter((a) => a.scope !== "global");
 
+  const review = reviewOf(viewingAgent?.config);
+
   return (
     <div>
       <button onClick={() => navigate("/v1")} className="mb-4 flex items-center gap-1 text-sm text-zinc-400 hover:text-zinc-200">
@@ -520,9 +524,10 @@ export function AdminPage({ userId }: Props) {
                       </button>
                     )}
                     {r.targetType === "skill" ? (
-                      <button onClick={async () => { try { await approveRequest(r.id, userId); load(); } catch (err) { console.error("[admin] approve error:", err); } }}
-                        className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-green-400 transition hover:bg-green-950" title="Approve">
-                        <CheckCircle size={16} /> Approve
+                      // The v3 admin page shows a skill's whole text before it is approved.
+                      <button onClick={() => navigate("/v3/admin")}
+                        className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800" title="Review this skill on the admin page">
+                        <Eye size={16} /> Review
                       </button>
                     ) : (
                       // Unified approval flow for agents: always run the Spaces app
@@ -1326,25 +1331,28 @@ export function AdminPage({ userId }: Props) {
                     <div>
                       <p className="text-xs uppercase tracking-wide text-zinc-500">System Prompt</p>
                       <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300">
-                        {viewingAgent.systemPrompt}
+                        <SealedText value={viewingAgent.systemPrompt}>{viewingAgent.systemPrompt}</SealedText>
                       </pre>
                     </div>
                   ) : null}
-                  {(() => {
-                    // Subagents are stored under config.tools.subagents (array of subagent names).
-                    const cfgTools = (viewingAgent.config as { tools?: { subagents?: string[]; direct?: string[]; custom?: string[] } } | undefined)?.tools;
-                    const subagents = cfgTools?.subagents ?? [];
-                    return subagents.length > 0 ? (
-                      <div>
-                        <p className="text-xs uppercase tracking-wide text-zinc-500">Subagents ({subagents.length})</p>
+                  {([["Subagents", review.subagents], ["Agents it can call", review.callableAgents], ["Direct tools", review.direct], ["Custom tools", review.custom]] as const).map(([label, names]) =>
+                    names.length > 0 && (
+                      <div key={label}>
+                        <p className="text-xs uppercase tracking-wide text-zinc-500">{label} ({names.length})</p>
                         <div className="mt-1 flex flex-wrap gap-1">
-                          {subagents.map((s) => (
+                          {names.map((s) => (
                             <span key={s} className="rounded bg-purple-950 px-1.5 py-0.5 font-mono text-[11px] text-purple-300">{s}</span>
                           ))}
                         </div>
                       </div>
-                    ) : null;
-                  })()}
+                    ),
+                  )}
+                  {review.rest && (
+                    <div>
+                      <p className="text-xs uppercase tracking-wide text-zinc-500">Other settings</p>
+                      <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-300"><SealedText value={review.rest}>{review.rest}</SealedText></pre>
+                    </div>
+                  )}
                   {viewingAgent.tools && viewingAgent.tools.length > 0 ? (
                     <div>
                       <p className="text-xs uppercase tracking-wide text-zinc-500">Tools ({viewingAgent.tools.length})</p>
