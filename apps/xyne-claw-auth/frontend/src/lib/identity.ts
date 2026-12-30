@@ -29,6 +29,11 @@ export function isCurrentUser(id: string | null | undefined): boolean {
   return !!id && currentUserIds.has(id);
 }
 
+/** May the logged-in user change this skill? An admin for one the whole org uses, its owner for a personal one. */
+export function canEditSkill(skill: { scope: string; ownerUserId?: string | null }, isAgentAdmin: boolean | undefined): boolean {
+  return skill.scope === "global" ? !!isAgentAdmin : isCurrentUser(skill.ownerUserId);
+}
+
 /** Who a passkey made in this browser is for, as the passkey manager lists it (set by useAuth). */
 let passkeyAccount: { name: string; displayName: string } | undefined;
 

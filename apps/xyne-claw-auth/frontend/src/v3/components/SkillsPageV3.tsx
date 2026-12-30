@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { isCurrentUser } from "../../lib/identity";
+import { canEditSkill, isCurrentUser } from "../../lib/identity";
 import {
   PlusIcon,
   MagnifyingGlassIcon,
@@ -75,11 +75,7 @@ function SkillsSkeleton() {
 /* ── Main component ──────────────────────────────────────────────────── */
 
 interface SkillsPageV3Props {
-  /**
-   * When true, admin users can manage (toggle/edit/delete) any
-   * **global-scope** skill they don't own — matches V1 DashboardPage's
-   * `canManage = isOwner || isAgentAdmin` on global skill cards.
-   */
+  /** An admin manages (toggle/edit/delete) the global skills. */
   isAgentAdmin?: boolean;
 }
 
@@ -219,13 +215,6 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
     const bCount = agentsBySkill[b.id]?.length ?? 0;
     return bCount - aCount;
   };
-
-  /**
-   * Whether the current user can manage (toggle/edit/delete) this skill.
-   * An admin for a **global** skill, its owner for a personal one.
-   */
-  const canManage = (skill: Skill): boolean =>
-    skill.scope === "global" ? isAgentAdmin : isCurrentUser(skill.ownerUserId);
 
   const mySkills = skills
     .filter(
@@ -394,7 +383,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
                             showScopeBadge={
                               activeScope === "all"
                             }
-                            isOwner={canManage(skill)}
+                            isOwner={canEditSkill(skill, isAgentAdmin)}
                             onSelect={(s) => setSelectedSlug(s.slug)}
                             onToggleEnabled={handleToggle}
                             toggling={
@@ -435,7 +424,7 @@ export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
                             showScopeBadge={
                               activeScope === "all"
                             }
-                            isOwner={canManage(skill)}
+                            isOwner={canEditSkill(skill, isAgentAdmin)}
                             onSelect={(s) => setSelectedSlug(s.slug)}
                             onToggleEnabled={handleToggle}
                             toggling={

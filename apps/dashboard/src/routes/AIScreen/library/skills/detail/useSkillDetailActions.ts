@@ -15,7 +15,7 @@ import { ClawApiError, clawErrorText } from '@/services/claw/clawRequest';
 import type { Skill } from '@/services/claw/clawSkillsTypes';
 
 export interface SkillDetailActions {
-  /** Owner, or an admin on a global skill — matches the backend's guard. */
+  /** The owner of a personal skill, or an admin on a global one. */
   canEdit: boolean;
   isAgentAdmin: boolean;
   /** The viewer owns this personal skill, so they can ask an admin to make it global. */
@@ -35,6 +35,12 @@ export interface SkillDetailActions {
   ) => Promise<void>;
   remove: () => Promise<void>;
 }
+
+/** Why the viewer can't change this skill. */
+export const skillLockNote = (skill: Skill): string =>
+  skill.scope === 'global'
+    ? 'Only an admin can change a skill the whole org uses. Its owner can ask an agent to propose a change.'
+    : 'Only the person who created this skill, or an admin, can change it.';
 
 export function useSkillDetailActions(
   skill: Skill | undefined,

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { isCurrentUser } from "../../lib/identity";
+import { canEditSkill, isCurrentUser } from "../../lib/identity";
 import {
   listSkills,
   createSkill,
@@ -269,7 +269,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
                   <SkillCard
                     key={skill.id}
                     skill={skill}
-                    canDelete={skill.scope !== "global" || !!isAgentAdmin}
+                    canDelete={canEditSkill(skill, isAgentAdmin)}
                     canRequestGlobal={skill.scope !== "global"}
                     deletingSkill={deletingSkill}
                     onDelete={() => handleDelete(skill)}
@@ -289,7 +289,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
                   <SkillCard
                     key={skill.id}
                     skill={skill}
-                    canDelete={!!isAgentAdmin}
+                    canDelete={canEditSkill(skill, isAgentAdmin)}
                     canRequestGlobal={false}
                     deletingSkill={deletingSkill}
                     onDelete={() => handleDelete(skill)}

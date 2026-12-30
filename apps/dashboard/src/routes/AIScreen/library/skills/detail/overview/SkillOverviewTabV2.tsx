@@ -12,12 +12,10 @@ import {
   DetailSection,
   ReadOnlyBadge,
 } from '../../../shared/primitives/DetailPrimitives';
-import type { SkillDetailActions } from '../useSkillDetailActions';
+import { skillLockNote, type SkillDetailActions } from '../useSkillDetailActions';
 
 const FIELD =
   'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-ring';
-const LOCK_NOTE =
-  'Only an admin can change a skill the whole org uses. A personal skill is changed by its owner.';
 
 export function SkillOverviewTabV2({
   skill,
@@ -52,7 +50,7 @@ export function SkillOverviewTabV2({
         {...(canEdit ? {} : { trailing: <ReadOnlyBadge />, trailingAlign: 'end' as const })}
       >
         <DetailCard>
-          {!canEdit && <DetailLockedNote>{LOCK_NOTE}</DetailLockedNote>}
+          {!canEdit && <DetailLockedNote>{skillLockNote(skill)}</DetailLockedNote>}
           {editing ? (
             <div className='flex w-full flex-col gap-3 p-4'>
               <input
