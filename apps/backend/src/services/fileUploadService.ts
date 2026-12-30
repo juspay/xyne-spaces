@@ -45,6 +45,24 @@ function getExistingStoragePath(file: Express.Multer.File): string | undefined {
 }
 
 /**
+ * Queues the renditions of attachment rows just saved (call it once the row is written: a rendition job is for its
+ * attachment's row, and one queued before the row exists is refused). HEIC images get their WebP renditions; videos
+ * their compatible rendition when VIDEO_RENDITION_ON_UPLOAD is on, else on the first /stream?variant=compat request.
+ * A row with no id is left to its first read, which makes the rendition then.
+ */
+export function enqueueRenditions(attachments: ReadonlyArray<{ id?: string; url: string; mimetype: string }>): void {
+  for (const { id, url, mimetype } of attachments) {
+    if (!id) continue;
+    if (mimetype === 'image/heic') {
+      void heicRenditionQueue.enqueueRenditions({ storagePath: url, attachmentId: id });
+    }
+    if (config.videoRenditionOnUpload && mimetype.startsWith('video/')) {
+      void videoRenditionQueue.enqueue({ storagePath: url, attachmentId: id });
+    }
+  }
+}
+
+/**
  * Upload files to GCS without creating database records
  * This function only handles file upload and returns file information
  * @param files - Array of files to upload
@@ -114,16 +132,6 @@ export async function uploadFiles(
 
       if (!filePath) {
         throw new Error(`Storage path missing after upload for attachment ${attachmentId}`);
-      }
-
-      if (effectiveMimeType === 'image/heic') {
-        void heicRenditionQueue.enqueueRenditions({ storagePath: filePath });
-      }
-
-      // Eager compatible-video rendition (opt-in). Without it the rendition is
-      // generated on the first /stream?variant=compat request instead.
-      if (config.videoRenditionOnUpload && effectiveMimeType.startsWith('video/')) {
-        void videoRenditionQueue.enqueue({ storagePath: filePath });
       }
 
       // Handle thumbnail for video and document files (frontend-generated)

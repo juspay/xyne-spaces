@@ -19,7 +19,7 @@ import type { AuthenticatedUser } from '@/types/express';
 import { getGroupMembersForNotification } from '@/utils/mentionUtils';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { cleanupProxiedFile } from '@/utils/attachmentUtils';
-import { uploadFiles } from '@/services/fileUploadService';
+import { enqueueRenditions, uploadFiles } from '@/services/fileUploadService';
 import { config } from '@/config/env';
 import { keyNewCanvas, readCanvasContent, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
@@ -1051,6 +1051,8 @@ export async function uploadCanvasFile(
         type: 'canvas_attachment',
       },
     });
+
+    enqueueRenditions([attachment]);
 
     logger.info(`[CANVAS-UPLOAD] File uploaded successfully:`, {
       attachmentId: attachment.id,

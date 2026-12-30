@@ -1,6 +1,7 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import type {
   ComparedAnswer,
   DecisionAnswer,
@@ -16,6 +17,9 @@ export const EVALUATE_JOB = 'evaluate-task';
 
 /** A job not run within this long is dropped: its content must not linger in Redis. */
 export const JOB_TTL_MS = 60 * 60 * 1000;
+
+/** A job as queued: a compare or evaluate job, with the workspace it was queued in. */
+export type DecisionEvaluationJobData = (CompareJob | EvaluateJob) & { workspaceId?: string };
 
 /** A decision on typed questions, to put to the engines that did not answer it. */
 export interface CompareJob {
@@ -66,7 +70,9 @@ class DecisionEvaluationQueue {
   add(name: typeof COMPARE_JOB, data: CompareJob): void;
   add(name: typeof EVALUATE_JOB, data: EvaluateJob): void;
   add(name: string, data: CompareJob | EvaluateJob): void {
-    this.queue?.add(name, data).catch((error: unknown) => {
+    // The job carries the workspace it was queued in: the decision's own.
+    const workspaceId = currentWorkspaceId() ?? undefined;
+    this.queue?.add(name, { ...data, workspaceId } satisfies DecisionEvaluationJobData).catch((error: unknown) => {
       logger.warn('[DECISION-EVALUATION] Enqueue failed', {
         job: name,
         feature: data.feature,
