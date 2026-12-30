@@ -1154,15 +1154,17 @@ router.post("/:id/reschedule", guard({ who: ["run"], params: { id: job.own } }),
 
   const to = newTime(row.type, req.body as { cronExpression?: unknown; runAt?: unknown });
   const from = timeOf(row);
-  if (to === from) throw badRequest("The job already runs at that time");
+  const [fromWords, toWords] = [timeInWords(row.type, from), timeInWords(row.type, to)];
+  // As the card would show them.
+  if (toWords === fromWords) throw badRequest("The job already runs at that time");
 
-  // In the Spaces thread the agent was asked in. A twin speaks for its person there, so its card goes
-  // to them alone, as does one asked for anywhere else.
+  // In the Spaces thread the agent was asked in, in the job's workspace (its bot posts the card). A twin
+  // speaks for its person there, so its card goes to them alone, as does one asked for anywhere else.
   const p = principalOf(req);
   const run = p?.kind === "run"
-    ? await prisma.agentRun.findUnique({ where: { sessionId: p.sessionId }, select: { triggerSource: true, channelId: true, conversationId: true } })
+    ? await prisma.agentRun.findUnique({ where: { sessionId: p.sessionId }, select: { triggerSource: true, workspaceId: true, channelId: true, conversationId: true } })
     : null;
-  const thread = run?.triggerSource === "spaces" && row.agentSlug !== "digital-twin" && run.channelId && run.conversationId
+  const thread = run?.triggerSource === "spaces" && run.workspaceId === row.workspaceId && row.agentSlug !== "digital-twin" && run.channelId && run.conversationId
     ? { channelId: run.channelId, conversationId: run.conversationId }
     : null;
   try {
@@ -1173,8 +1175,8 @@ router.post("/:id/reschedule", guard({ who: ["run"], params: { id: job.own } }),
       agentName: agent.name,
       from,
       to,
-      fromWords: timeInWords(row.type, from),
-      toWords: timeInWords(row.type, to),
+      fromWords,
+      toWords,
       paused: row.status === "paused",
     }));
   } catch (err) {

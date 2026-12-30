@@ -1584,7 +1584,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         finish((await moveJob(scheduledJobId!, from!, to!)) ?? "✓ Approved. The job has its new time.");
       } catch (err) {
         log.error(`[flow-action] job-reschedule of ${sanitizeForLog(scheduledJobId)} failed: ${errMsg(err)}`);
-        res.json({ type: "error", message: "The new time couldn't be set. Try again." } satisfies AppActionResponse);
+        res.json({ type: "error", message: "Changing the time didn't finish. Approve it again." } satisfies AppActionResponse);
       }
       return;
     }
