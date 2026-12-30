@@ -70,12 +70,11 @@ export const persistActivitySnapshot = <TActivity extends ActivityLike = Activit
     return;
   }
 
-  // Rows past the first page are not checked with the server on each save, so each one expires on
-  // its own: saving the list again must not keep it for another week.
-  const oldestKept = Date.now() - ACTIVITY_SNAPSHOT_MAX_AGE_MS;
+  // Only the first page is checked with the server on each save. Rows past it can have been deleted
+  // since they loaded, and scrolling loads them again, so they are not saved.
   const workspaceActivities = selectActivitiesForWorkspace(activities, workspaceId).filter(
-    ({ updatedAt }) =>
-      !nextCursor || !updatedAt || updatedAt >= Math.min(oldestKept, nextCursor.updatedAt),
+    ({ updatedAt, createdAt }) =>
+      !nextCursor || (updatedAt ?? createdAt ?? Infinity) >= nextCursor.updatedAt,
   );
   if (workspaceActivities.length === 0 && options.allowEmptyOverwrite !== true) {
     return;
