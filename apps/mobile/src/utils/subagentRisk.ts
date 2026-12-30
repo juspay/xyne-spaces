@@ -21,7 +21,9 @@ const normalize = (value: string): string => value.trim().toLowerCase().replace(
 export const riskForIntegration = (integration: Integration | undefined): SubagentRiskLevel => {
   if (!integration) return 'unknown';
   const tools = [...(integration.readTools ?? []), ...(integration.writeTools ?? [])];
-  let highest: SubagentRiskLevel = integration.writeTools.length > 0 ? 'write' : 'read';
+  // No tools listed says nothing about what it can do: never "Readable".
+  if (tools.length === 0) return 'unknown';
+  let highest: SubagentRiskLevel = (integration.writeTools ?? []).length > 0 ? 'write' : 'read';
   for (const tool of tools) {
     if (RISK_RANK[tool.riskLevel] > RISK_RANK[highest]) {
       highest = tool.riskLevel;
@@ -36,14 +38,9 @@ export const findIntegrationForServerType = (
 ): Integration | undefined => {
   if (!serverType || !integrations?.length) return undefined;
   const needle = normalize(serverType);
-  return (
-    integrations.find(
-      ({ slug, label }) => normalize(slug) === needle || normalize(label) === needle,
-    ) ??
-    integrations.find(integration => {
-      const slug = normalize(integration.slug);
-      return slug.includes(needle) || needle.includes(slug);
-    })
+  // Exact names only: a server whose name merely contains another's must not take its access level.
+  return integrations.find(
+    ({ slug, label }) => normalize(slug) === needle || normalize(label) === needle,
   );
 };
 
