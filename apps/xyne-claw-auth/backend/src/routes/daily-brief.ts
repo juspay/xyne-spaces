@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
-import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, publicError, unauthorized } from "../lib/http.js";
 import { withGlobalLlmSlot } from "../lib/llm-slot.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
@@ -310,7 +310,7 @@ router.post("/regenerate", guard({ who: ["user"], check: member }), async (req: 
   } catch (err) {
     log.error("[daily-brief] regenerate", err);
     send("error", {
-      message: !started ? "Your brief is already being generated. Try again when it is done." : err instanceof Error ? err.message : "Regeneration failed",
+      message: !started ? "Your brief is already being generated. Try again when it is done." : publicError(err, "Regeneration failed"),
     });
   } finally {
     if (keepalive) { clearInterval(keepalive); keepalive = null; }

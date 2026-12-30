@@ -34,6 +34,12 @@ function requireLocalDatabase(rawUrl: string | undefined): void {
   if (!new Set(["localhost", "127.0.0.1", "::1"]).has(url.hostname)) {
     throw new Error(`Refusing cleanup: Claw DATABASE_URL host ${url.hostname} is not local`);
   }
+  if (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test") {
+    throw new Error("Refusing cleanup: NODE_ENV must be development or test");
+  }
+  if (decodeURIComponent(url.username).includes("@")) {
+    throw new Error("Refusing cleanup: DATABASE_URL names a cloud database user");
+  }
 }
 
 async function main(): Promise<void> {

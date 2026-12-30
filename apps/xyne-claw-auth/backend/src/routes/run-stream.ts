@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { publicError } from "../lib/http.js";
 import { errKind, errMsg } from "../lib/errors.js";
 import { randomUUID } from "node:crypto";
 import { CONFIG } from "../config.js";
@@ -2082,7 +2083,7 @@ publicRouter.post(
     if (!res.headersSent) {
       res.status(500).json({ success: false, error: "Internal server error" });
     } else if (!res.writableEnded) {
-      res.write(`event: error\ndata: ${JSON.stringify({ error: err instanceof Error ? err.message : "Internal error" })}\n\n`);
+      res.write(`event: error\ndata: ${JSON.stringify({ error: publicError(err, "Internal error") })}\n\n`);
       res.end();
     }
   } finally {

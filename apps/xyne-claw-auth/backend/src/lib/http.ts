@@ -64,6 +64,17 @@ export function refusalStatus(err: unknown): number | undefined {
   return plane?.name === "DataPlaneError" && typeof plane.status === "number" && plane.status >= 400 && plane.status < 500 ? plane.status : undefined;
 }
 
+/**
+ * What a failed request answers with: a refusal's own text (an HttpError's message, or the data
+ * plane's reason), else `fallback`. The full error goes to the log.
+ */
+export function publicError(err: unknown, fallback = "Internal server error"): string {
+  if (err instanceof HttpError) return err.message;
+  if (!refusalStatus(err)) return fallback;
+  const { reason } = err as { reason?: unknown };
+  return typeof reason === "string" ? reason : "refused";
+}
+
 export function errorMiddleware(err: unknown, req: Request, res: Response, next: NextFunction): void {
   if (res.headersSent) {
     next(err);
