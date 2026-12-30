@@ -1,9 +1,11 @@
 import { CollectionRole, IngestionStatus } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import type { Db, DbCollection } from '@/database/db';
-import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
+import { vespaQueue } from '@/queues/vespaQueue';
+import { recordAccessRefreshFailure } from '@/services/otel/vespaMetrics';
 import { logger } from '@/utils/logger';
-import { fileSchema } from '@/vespa/src/types';
+import { fileSchema, SubApp } from '@/vespa/src/types';
+import { ACCESS_FIELDS } from '@/zero/vespa-injection/core/accessUpdate';
 
 /**
  * Centralised collection-permission logic.
@@ -313,34 +315,50 @@ export async function expandCollectionTrees(
     return roots.map(r => nodeById.get(r.id)!);
 }
 
-/** Write a collection's sharing and visibility onto its files' Vespa documents, after either changed. */
+/** Most refresh jobs queued at once, so a large collection does not flood the queue in one burst. */
+const ACCESS_ENQUEUE_CONCURRENCY = 25;
+
+/**
+ * Brings a root collection's sharing and visibility onto its files' Vespa documents, after either changed. Each file
+ * carries its own copy, so a field-scoped update is queued per file; the file worker reads both from the root
+ * collection's rows and writes only those fields, without the file's content. Search follows once the jobs have run.
+ */
 export async function syncCollectionAccessToVespa(collectionId: string, label: string): Promise<void> {
     const db = DatabaseClient.getInstance();
     try {
         const collection = await db.collection.findUnique({
             where: { id: collectionId },
-            select: { isPrivate: true, permissions: { select: { userId: true } } },
+            select: { workspaceId: true },
         });
         if (!collection) return;
-        const fields = {
-            isPrivate: collection.isPrivate,
-            permissions: collection.permissions.map(p => p.userId).filter((id): id is string => id !== null),
-        };
         const files = await db.collectionItem.findMany({
             where: { rootCollectionId: collectionId, isLatest: true, deletedAt: null },
             select: { fileId: true },
         });
-        await Promise.all(
-            files.map(file =>
-                orchestratorWrites.update([{ docId: file.fileId, fields }], fileSchema).catch(err => {
-                    logger.warn(`[${label}] Vespa update failed for ${file.fileId}`, {
-                        error: err instanceof Error ? err.message : String(err),
-                    });
-                }),
-            ),
-        );
-        logger.info(`[${label}] Synced Vespa access for ${files.length} files in collection ${collectionId}`);
+        let failed = 0;
+        for (let i = 0; i < files.length; i += ACCESS_ENQUEUE_CONCURRENCY) {
+            const chunk = files.slice(i, i + ACCESS_ENQUEUE_CONCURRENCY);
+            const queued = await Promise.allSettled(
+                chunk.map(file =>
+                    vespaQueue.addJob({
+                        schema: fileSchema,
+                        jobType: 'update',
+                        docId: file.fileId,
+                        app: SubApp.COLLECTIONS,
+                        fields: [...ACCESS_FIELDS],
+                        workspaceId: collection.workspaceId,
+                    }),
+                ),
+            );
+            failed += queued.filter(result => result.status === 'rejected').length;
+        }
+        if (failed > 0) {
+            recordAccessRefreshFailure('enqueue', failed);
+            logger.error(`[${label}] Could not queue the Vespa access refresh of ${failed} of ${files.length} files in collection ${collectionId}: search keeps their old access`);
+        }
+        logger.info(`[${label}] Queued the Vespa access refresh of ${files.length - failed} files in collection ${collectionId}`);
     } catch (error) {
-        logger.error(`[${label}] Failed to sync Vespa access for collection ${collectionId}:`, error);
+        recordAccessRefreshFailure('enqueue');
+        logger.error(`[${label}] Failed to queue the Vespa access refresh for collection ${collectionId}:`, error);
     }
 }

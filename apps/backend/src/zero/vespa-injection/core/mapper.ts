@@ -879,6 +879,24 @@ export const mapCollectionParts = async (
 }
 
 /**
+ * Who may find a knowledge-base file besides its owner (matched by ownerId): the visibility of its root collection and
+ * the users with a permission on it. Null when the root collection is gone.
+ */
+export const computeCollectionFileAccess = async (
+  item: { rootCollectionId: string },
+): Promise<{ isPrivate: boolean; permissions: string[] } | null> => {
+  const root = await db.collection.findUnique({
+    where: { id: item.rootCollectionId },
+    select: { isPrivate: true, permissions: { select: { userId: true } } },
+  });
+  if (!root) return null;
+  return {
+    isPrivate: root.isPrivate,
+    permissions: root.permissions.map(p => p.userId).filter((id): id is string => id !== null),
+  };
+};
+
+/**
  * Compute the flattened `permissions` (user IDs) for a canvas: the direct-user shares
  * plus the expanded members of every channel and user-group the canvas is shared to.
  *

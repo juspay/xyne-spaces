@@ -79,8 +79,9 @@ import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-han
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentEntityCleanup';
 import { deliverDelayedMessage } from '@/zero/utils/delayedMessageDelivery';
+import { isAccessUpdate } from '@/zero/vespa-injection/core/accessUpdate';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
-import { computeCanvasPermissions, fetchAndMapBySchema, fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapper';
+import { computeCanvasPermissions, computeCollectionFileAccess, fetchAndMapBySchema, fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapper';
 import type { VespaJob, VespaJobType } from '@/zero/vespa-injection/core/types';
 import { vespaPostIngestHooks } from '@/workers/vespaPostIngestHooks';
 
@@ -2896,6 +2897,18 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 				}
 				updateWorkspaceId = vespaWorkspaceOf(canvas);
 				mappedData = { permissions: await computeCanvasPermissions(docId) } as Partial<InsertDocument>;
+			} else if (app === SubApp.COLLECTIONS && isAccessUpdate(job.data)) {
+				// A collection's sharing or visibility changed: read both from the root collection, without the file's content.
+				const item = await fetchDataBySchema(schema, docId, app);
+				if (!item) {
+					throw new Error(`Data not found for ${schema}/${docId}`);
+				}
+				const access = await computeCollectionFileAccess(item as { rootCollectionId: string });
+				if (!access) {
+					throw new Error(`Root collection not found for ${schema}/${docId}`);
+				}
+				updateWorkspaceId = vespaWorkspaceOf(item);
+				mappedData = access as Partial<InsertDocument>;
 			} else {
 				const rawData = await fetchDataBySchema(schema, docId, app);
 				if (!rawData) {

@@ -1,5 +1,5 @@
 import { metrics } from '@opentelemetry/api';
-import type { Meter } from '@opentelemetry/api';
+import type { Counter, Meter } from '@opentelemetry/api';
 import { config } from '@/config/env';
 
 function getMeter(): Meter {
@@ -28,4 +28,17 @@ export function registerVespaBackfillQueueMetrics(
       result.observe(stats[state], { queue: queueName });
     });
   }
+}
+
+let _accessRefreshFailures: Counter | null = null;
+/**
+ * Access refreshes (sharing, visibility) that never reached a document: search keeps the old access, which a revoked
+ * user still has, until the next change. `stage`: not queued, or failed on its last attempt.
+ */
+export function recordAccessRefreshFailure(stage: 'enqueue' | 'job', count = 1): void {
+  _accessRefreshFailures ??= getMeter().createCounter('vespa_access_refresh_failures_total', {
+    description: 'Vespa access refreshes that were not queued or failed on their last attempt',
+    unit: '1',
+  });
+  _accessRefreshFailures.add(count, { stage });
 }

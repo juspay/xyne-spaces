@@ -12,6 +12,7 @@ import { config } from '@/config/env';
 import vespaClient from '@/vespa/client';
 import { fileSchema, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
 import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { orchestratorSigner } from './orchestratorSigner';
 import { scopeTokenFor } from '@/services/scopeHeaders';
 import { encodeRow } from './wireRow';
 
@@ -50,11 +51,12 @@ function orchestratorClient(schema: string, use: Use = 'write'): OrchestratorCli
   const key = `${use}:${isFile ? 'file' : 'normal'}`;
   let client = clients.get(key);
   if (!client) {
-    const token = config.vespa.orchestratorToken;
+    const signer = orchestratorSigner();
+    const access = { ...(config.vespa.orchestratorToken ? { token: config.vespa.orchestratorToken } : {}), ...(signer ? { signer } : {}) };
     if (isFile) {
-      client = createOrchestratorClient({ url, token, window: config.vespa.orchestratorFilePushWindow, path: FILE_INDEX_PATH, timeoutMs: FILE_TIMEOUT_MS });
+      client = createOrchestratorClient({ url, ...access, window: config.vespa.orchestratorFilePushWindow, path: FILE_INDEX_PATH, timeoutMs: FILE_TIMEOUT_MS });
     } else {
-      client = createOrchestratorClient({ url, token, window: config.vespa.orchestratorPushWindow, path: INDEX_PATH });
+      client = createOrchestratorClient({ url, ...access, window: config.vespa.orchestratorPushWindow, path: INDEX_PATH });
     }
     clients.set(key, client);
   }

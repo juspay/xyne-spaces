@@ -9,6 +9,8 @@ import {
 	processVespaFileJobInWorkspace,
 	updateVespaFileCollectionItemStatus,
 } from '@/bypassAcl/workerServices';
+import { recordAccessRefreshFailure } from '@/services/otel/vespaMetrics';
+import { isAccessUpdate } from '@/zero/vespa-injection/core/accessUpdate';
 
 export class VespaFileWorker {
 	private queue: Bull.Queue<VespaJob> | null = null;
@@ -114,9 +116,14 @@ export class VespaFileWorker {
 			}
 
 			// After max retries the job stays in Bull's failed set (bounded by removeOnFail);
-			// the collection item is marked FAILED so the UI stops showing it as processing.
+			// a feed's collection item is marked FAILED so the UI stops showing it as processing.
+			// An update or a delete leaves the status as it is: the file's content is still indexed.
 			if (job.attemptsMade >= (job.opts.attempts || 3)) {
-				await updateVespaFileCollectionItemStatus(job.data.docId, job.data.app, IngestionStatus.FAILED);
+				if (job.data.jobType === 'feed') {
+					await updateVespaFileCollectionItemStatus(job.data.docId, job.data.app, IngestionStatus.FAILED);
+				} else if (isAccessUpdate(job.data)) {
+					recordAccessRefreshFailure('job');
+				}
 				logger.warn(
 					`[VESPA_FILE_WORKER] Job ${job.id} (${job.data.schema}/${job.data.docId}) failed after ${job.attemptsMade} attempts: ${err.message}`
 				);
