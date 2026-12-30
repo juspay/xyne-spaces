@@ -1,4 +1,4 @@
-import { KataClient } from "@xyne/kata-sdk";
+import { KataClient, TooManySandboxesError } from "@xyne/kata-sdk";
 import type { CreateSessionOptions, GitScopeClaim, SandboxCallSigner, Session } from "@xyne/kata-sdk";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { SDLC_META_KEYS } from "../../sdlc/meta.js";
@@ -34,6 +34,9 @@ const sandboxLog = createLogger("sandbox-tools");
 // catch blocks interpolate err.message straight into tool output, which can
 // echo secrets surfaced by the failing command. Route them through this.
 function sandboxErr(err: unknown): string {
+  if (err instanceof TooManySandboxesError) {
+    return `Error: This workspace has ${err.max} open sandboxes, the most it can have. One that isn't used closes by itself. Tell the user, and try again later; don't retry now.`;
+  }
   return `Error: ${redactSecrets(err instanceof Error ? err.message : String(err))}`;
 }
 
@@ -572,12 +575,17 @@ function claimOwner(context: Pick<SandboxRun, "meta">): string | undefined {
   return createHash("sha256").update(JSON.stringify([owner.conversationId, owner.agentSlug, person])).digest("hex").slice(0, 40);
 }
 
-/** createSession options for a conversation's sandbox: the lifetime it gets, and the owner it is found again by. */
-function conversationSandbox(context: ToolExecutionContext, askedMs: number | undefined, scope?: SandboxScope): Pick<CreateSessionOptions, "timeoutMs" | "owner" | "labels"> {
+/** Open sandboxes of conversations a workspace can have, of the cluster's 40. */
+const MAX_WORKSPACE_SANDBOXES = 20;
+
+/** createSession options for a conversation's sandbox: the lifetime it gets, the owner it is found again by, and the workspace it counts for. */
+function conversationSandbox(context: ToolExecutionContext, askedMs: number | undefined, scope?: SandboxScope): Pick<CreateSessionOptions, "timeoutMs" | "owner" | "labels" | "group"> {
   const owner = claimOwner(context);
   return {
     timeoutMs: Math.min(Math.max(askedMs ?? 0, CONVERSATION_SANDBOX_MS), LONGEST_SANDBOX_MS),
     ...(owner ? { owner, labels: (): Record<string, string> => (scope?.limited ? { [LIMITED_LABEL]: "true" } : {}) } : {}),
+    // runs that name no org count together
+    group: { id: createHash("sha256").update(context.meta?.["orgId"] ?? "").digest("hex").slice(0, 40), max: MAX_WORKSPACE_SANDBOXES },
   };
 }
 

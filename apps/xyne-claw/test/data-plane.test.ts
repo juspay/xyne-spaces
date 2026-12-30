@@ -176,14 +176,14 @@ describe("a run waiting on something other than the data plane", () => {
   });
 });
 
-/** A kubeconfig whose only cluster refuses connections. */
-function kubeconfigToNowhere(): string {
+/** A kubeconfig for a local stand-in of a cluster, over plain http. */
+function kubeconfigFor(server: string): string {
   const file = join(mkdtempSync(join(tmpdir(), "kube-")), "config");
   writeFileSync(file, JSON.stringify({
     apiVersion: "v1",
     kind: "Config",
     "current-context": "none",
-    clusters: [{ name: "none", cluster: { server: "https://127.0.0.1:1" } }],
+    clusters: [{ name: "none", cluster: { server, "insecure-skip-tls-verify": true } }],
     users: [{ name: "none", user: {} }],
     contexts: [{ name: "none", context: { cluster: "none", user: "none" } }],
   }));
@@ -246,8 +246,14 @@ describe("a sandbox's git list", () => {
     const { loadCustomTools } = await import("../src/custom-tools.js");
     const { withRunSessionToken } = await import("../src/run-credentials.js");
     vi.stubEnv("KATA_ROUTER_URL", "http://127.0.0.1:1");
-    // Never this machine's own cluster login.
-    vi.stubEnv("KUBECONFIG", kubeconfigToNowhere());
+    // Never this machine's own cluster login: a cluster with no sandboxes, that makes none.
+    const asks: string[] = [];
+    const cluster = createServer((req, res) => {
+      asks.push(req.method!);
+      res.writeHead(req.method === "GET" ? 200 : 500, { "content-type": "application/json" }).end(JSON.stringify({ items: [] }));
+    });
+    await new Promise<void>((done) => cluster.listen(0, "127.0.0.1", done));
+    vi.stubEnv("KUBECONFIG", kubeconfigFor(`http://127.0.0.1:${(cluster.address() as AddressInfo).port}`));
     try {
       await dp.withDataPlaneRun("sess-sbx", "tok", () =>
         withRunSessionToken("callee-token", async () => {
@@ -262,7 +268,9 @@ describe("a sandbox's git list", () => {
       );
     } finally {
       vi.unstubAllEnvs();
+      cluster.close();
     }
+    expect(new Set(asks)).toEqual(new Set(["GET"]));
     const asked = seen.filter((s) => s.path === "/v1/sandbox/seal-for-claim").map((s) => JSON.parse(s.body));
     expect(asked).toEqual([expect.objectContaining({ profileKey: "browser" })]);
     expect(asked[0]).not.toHaveProperty("repos");

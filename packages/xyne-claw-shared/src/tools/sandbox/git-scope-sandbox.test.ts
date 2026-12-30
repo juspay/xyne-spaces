@@ -88,7 +88,7 @@ function chat(meta: Record<string, string> = {}, noRun = false): ToolExecutionCo
   return {
     signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
-    meta: { userId: "user-1", orgId: "org-a", conversationId: `conv-${conversation}`, agentSlug: "test-agent", ...meta },
+    meta: { userId: "user-1", orgId: `org-${conversation}`, conversationId: `conv-${conversation}`, agentSlug: "test-agent", ...meta },
     sessionId: `run-${conversation}`,
     ...(noRun ? {} : signer.forRun(`run-${conversation}`)),
   };

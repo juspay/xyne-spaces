@@ -71,7 +71,7 @@ function run(name: string, onList: boolean, profile = "app"): ToolExecutionConte
   return {
     signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
-    meta: { userId: name, conversationId: `push-conv-${n}`, agentSlug: "test-agent", sandboxRepo: profile, workspaceId: "ws-1" },
+    meta: { userId: name, orgId: `org-${n}`, conversationId: `push-conv-${n}`, agentSlug: "test-agent", sandboxRepo: profile, workspaceId: "ws-1" },
     sessionId,
     ...signer.forRun(sessionId),
   };

@@ -59,7 +59,7 @@ async function newProcess() {
 const chat = (meta: Record<string, string> = {}): ToolExecutionContext => ({
   signSandboxCall: () => ({}),
   config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns" },
-  meta: { userId: "user-1", conversationId: `conv-${conversation}`, agentSlug: "agent-1", sandboxRepo: "app", ...meta },
+  meta: { userId: "user-1", orgId: `org-${conversation}`, conversationId: `conv-${conversation}`, agentSlug: "agent-1", sandboxRepo: "app", ...meta },
   sessionId: "run-1",
   ...signer.forRun("run-1"),
 });
@@ -304,3 +304,17 @@ it("a setup whose state can't be read is not taken for a finished one", async ()
   expect(await tools.sandboxRepoSetup.execute({ write: true, branchName: "feature" }, chat())).toContain("how far its setup got is unknown");
   expect(router.jobs.length).toBe(jobs);
 }, 30_000);
+
+it("a workspace has 20 open sandboxes at most; another workspace still gets one", async () => {
+  const org = { orgId: "org-full" };
+  const { sandboxCreate, sandboxRun } = await newProcess();
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) ids.push(JSON.parse(await sandboxCreate.execute({}, chat({ ...org, conversationId: `full-${i}` }))).sessionId);
+  const made = k8s.claimBodies.length;
+  const refused = await (await newProcess()).sandboxCreate.execute({}, chat({ ...org, conversationId: "one-more", userId: "user-2" }));
+  expect(refused).toContain("This workspace has 20 open sandboxes");
+  expect(k8s.claimBodies.length).toBe(made);
+  // a conversation that has one goes on
+  expect(await sandboxRun.execute({ sessionId: ids[0], cmd: "ls" }, chat({ ...org, conversationId: "full-0" }))).toContain('"exitCode":0');
+  expect(JSON.parse(await sandboxCreate.execute({}, chat({ orgId: "org-other", conversationId: "other" }))).status).toBe("ready");
+});

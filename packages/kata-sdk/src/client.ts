@@ -42,6 +42,13 @@ interface CreateQueue {
 /** By namespace and template. */
 const createQueues = new Map<string, CreateQueue>();
 
+/** As many sandboxes of the group are open as there can be. */
+export class TooManySandboxesError extends Error {
+  constructor(readonly max: number) {
+    super(`${max} sandboxes are open, the most there can be.`);
+  }
+}
+
 function tooManyStarting(): Error {
   return new Error("Too many sandboxes are starting right now. Try again in a few minutes.");
 }
@@ -50,6 +57,10 @@ export const GIT_SCOPE_ANNOTATION = "xyne.ai/git-scope";
 /** Labels on the claim of a sandbox made for an owner (CreateSessionOptions.owner). */
 const OWNER_LABEL = "xyne.ai/sandbox-owner";
 const IDLE_LABEL = "xyne.ai/sandbox-idle-ms";
+/** Label on the claim of a sandbox that counts for a limit (CreateSessionOptions.group). */
+const GROUP_LABEL = "xyne.ai/sandbox-group";
+/** By group: the claims this process is making, which a list may not show yet. */
+const beingMade = new Map<string, Set<string>>();
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -179,7 +190,7 @@ export class KataClient {
 
     const kept = options.owner !== undefined && options.owner !== "";
 
-    const { createdAt, endTime } = await this.inTurn(namespace, template, async () => {
+    const { createdAt, endTime } = await this.inGroup(options.group, claimName, namespace, () => this.inTurn(namespace, template, async () => {
       // The claim's end time is worked out the same way with or without a list.
       // A claim without a list keeps exactly the body it always had.
       const createdAt = Date.now();
@@ -196,12 +207,13 @@ export class KataClient {
       // same create call, so the claim never exists without it
       return { createdAt, endTime, annotations: { [GIT_SCOPE_ANNOTATION]: token } };
     }, async (claim) => {
-      const labels = kept
-        ? { ...options.labels?.(), [OWNER_LABEL]: options.owner!, [IDLE_LABEL]: String(idleTimeoutMs) }
-        : undefined;
-      await this.createClaim(claimName, namespace, template, claim.endTime, claim.annotations, labels);
+      const labels = {
+        ...(kept ? { ...options.labels?.(), [OWNER_LABEL]: options.owner!, [IDLE_LABEL]: String(idleTimeoutMs) } : {}),
+        ...(options.group ? { [GROUP_LABEL]: options.group.id } : {}),
+      };
+      await this.createClaim(claimName, namespace, template, claim.endTime, claim.annotations, labels, kept);
       return claim;
-    });
+    }));
 
     let sandboxName: string;
     try {
@@ -226,15 +238,41 @@ export class KataClient {
     });
   }
 
+  /** `make` the claim, unless `group.max` sandboxes of its group are open. Another process making one at the same moment isn't seen. */
+  private async inGroup<T>(group: CreateSessionOptions["group"], claimName: string, namespace: string, make: () => Promise<T>): Promise<T> {
+    if (!group) return make();
+    // those in the making before the list and after it: one may be made in between
+    const open = new Set(beingMade.get(group.id));
+    const list: unknown = await answered("Counting the sandboxes", (limit) => this.k8sClient.listNamespacedCustomObject({
+      group: GROUP, version: VERSION, namespace, plural: SANDBOX_CLAIMS_PLURAL, labelSelector: `${GROUP_LABEL}=${group.id}`,
+    }, limit));
+    if (!isRecord(list) || !Array.isArray(list["items"])) throw new Error("The open sandboxes couldn't be counted. Try again.");
+    const making = beingMade.get(group.id) ?? new Set<string>();
+    // nothing is awaited from here until this one is in `making`
+    for (const name of making) open.add(name);
+    for (const claim of list["items"] as unknown[]) {
+      const ended = getNestedString(claim, ["metadata", "deletionTimestamp"]) !== undefined || Date.parse(getNestedString(claim, ["spec", "lifecycle", "shutdownTime"]) ?? "") <= Date.now();
+      if (!ended) open.add(getNestedString(claim, ["metadata", "name"]) ?? "");
+    }
+    if (open.size >= group.max) throw new TooManySandboxesError(group.max);
+    beingMade.set(group.id, making.add(claimName));
+    try {
+      return await make();
+    } finally {
+      making.delete(claimName);
+      if (making.size === 0 && beingMade.get(group.id) === making) beingMade.delete(group.id);
+    }
+  }
+
   private async createClaim(
     claimName: string,
     namespace: string,
     template: string,
     endTime: Date,
     annotations: Record<string, string> | undefined,
-    labels: Record<string, string> | undefined,
+    labels: Record<string, string>,
+    kept: boolean,
   ): Promise<void> {
-    const kept = labels !== undefined;
     if (kept) ownedClaims.add(claimName);
 
     await answered(`Making SandboxClaim ${claimName}`, (limit) => this.k8sClient.createNamespacedCustomObject({
@@ -250,7 +288,7 @@ export class KataClient {
           namespace,
           // only a claim with a list gets the annotation
           ...(annotations ? { annotations } : {}),
-          ...(labels ? { labels } : {}),
+          ...(Object.keys(labels).length > 0 ? { labels } : {}),
         },
         spec: {
           sandboxTemplateRef: {

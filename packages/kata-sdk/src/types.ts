@@ -53,6 +53,8 @@ export interface CreateSessionOptions {
   owner?: string;
   /** More labels for the claim of a sandbox with an `owner`, asked for after `gitScope`. */
   labels?: () => Record<string, string>;
+  /** The sandboxes that share a limit: none is made while `max` of them are open. `id` is a label value. */
+  group?: { id: string; max: number };
 }
 
 /** A sandbox another process may have made, found by its owner. */

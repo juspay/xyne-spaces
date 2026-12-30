@@ -1,5 +1,5 @@
 // GIT_SCOPE_ANNOTATION: the annotation name that holds a claim's signed repo list
-export { KataClient, GIT_SCOPE_ANNOTATION } from "./client.js";
+export { KataClient, GIT_SCOPE_ANNOTATION, TooManySandboxesError } from "./client.js";
 export { Session } from "./session.js";
 export { CommandsModule } from "./commands.js";
 export { FilesystemModule } from "./filesystem.js";

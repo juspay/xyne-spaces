@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
 import { readySandbox } from "./__tests__/ready-sandbox.js";
 import { deleteClaim, ownedClaims } from "./claims.js";
-import { KataClient } from "./client.js";
+import { KataClient, TooManySandboxesError } from "./client.js";
 import { runOnce } from "./run-once.js";
 
 type CreateArgs = [{ body: { metadata: { name: string } } }];
@@ -423,4 +423,39 @@ it("a sandbox made with a longer idle timeout keeps it", async () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe("a group's limit", () => {
+  type Made = [{ body: { metadata: { name: string; labels: Record<string, string> } } }];
+  const open = (name: string, more: object = {}, end = 60_000) => ({
+    metadata: { name, ...more }, spec: { lifecycle: { shutdownTime: new Date(Date.now() + end).toISOString() } },
+  });
+  const group = { id: "org", max: 2 };
+
+  it("counts the open sandboxes of the group, not those that ended", async () => {
+    let items: unknown[] = [open("a"), open("over", {}, -1), open("going", { deletionTimestamp: new Date().toISOString() })];
+    const listNamespacedCustomObject = vi.fn(async () => ({ items }));
+    const { client, createNamespacedCustomObject } = makeClient({ ...readySandbox, listNamespacedCustomObject });
+    await client.createSession({ group });
+    expect(listNamespacedCustomObject).toHaveBeenCalledWith(expect.objectContaining({ labelSelector: "xyne.ai/sandbox-group=org" }), expect.anything());
+    expect((createNamespacedCustomObject.mock.calls[0] as Made)[0].body.metadata.labels).toEqual({ "xyne.ai/sandbox-group": "org" });
+    items = [open("a"), open("b")];
+    await expect(client.createSession({ group })).rejects.toThrow(TooManySandboxesError);
+    expect(createNamespacedCustomObject).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds for sandboxes asked for at the same moment", async () => {
+    const { client, createNamespacedCustomObject } = makeClient({ ...readySandbox, listNamespacedCustomObject: async () => ({ items: [] }) });
+    const all = await Promise.allSettled(Array.from({ length: 5 }, () => client.createSession({ group })));
+    expect(all.filter((one) => one.status === "fulfilled")).toHaveLength(2);
+    expect(createNamespacedCustomObject).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes none when they can't be counted, and gives a failed one's place back", async () => {
+    const { client, createNamespacedCustomObject } = makeClient({ ...readySandbox, listNamespacedCustomObject: async () => ({}) });
+    await expect(client.createSession({ group })).rejects.toThrow("couldn't be counted");
+    expect(createNamespacedCustomObject).not.toHaveBeenCalled();
+    const failing = makeClient({ ...readySandbox, listNamespacedCustomObject: async () => ({ items: [] }), createNamespacedCustomObject: vi.fn().mockRejectedValue(new Error("no")) });
+    for (let i = 0; i < 4; i++) await expect(failing.client.createSession({ group })).rejects.not.toThrow(TooManySandboxesError);
+  });
 });
