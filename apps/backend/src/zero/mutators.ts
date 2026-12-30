@@ -190,6 +190,7 @@ import { notificationService } from '@/services/notificationService';
 import { sendAddAndRemoveParticipantsSystemMessage, sendCallSystemMessage, updateCallSystemMessageOnEnd } from '@/zero/utils/systemMessagesUtils';
 import { keepRunApproval } from '@/claw/runApproval';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
+import { assertOwnCanvas } from '@/zero/utils/canvasOwnership';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -5330,6 +5331,8 @@ export function createMutators(
           if (call.createdByUserId !== authData.sub) {
             throw new Error('Access denied');
           }
+          // Sharing the recording also shares this canvas, so it must be the caller's own.
+          await assertOwnCanvas(tx, notesCanvasId, authData);
           const currentMetadata =
             call.metadata && typeof call.metadata === 'object' && !Array.isArray(call.metadata)
               ? (call.metadata as Record<string, unknown>)
