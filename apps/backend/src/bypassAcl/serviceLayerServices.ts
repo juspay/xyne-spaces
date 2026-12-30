@@ -266,7 +266,7 @@ export async function findLiveWorkspaceLogin(
  */
 export async function processBookmarkReminderInWorkspace(data: BookmarkReminderJobData): Promise<void> {
   await inWorkspace(
-    ['Bookmark', 'Notification', 'Message', 'Ticket'],
+    ['Bookmark', 'Notification', 'Message', 'Ticket', 'User', 'ChannelParticipant', 'GuestAccess'],
     'bookmark reminder: deliver one user\'s reminder in its workspace',
     { userId: data.userId, workspaceId: data.workspaceId },
     async () => await bookmarkReminderService.processReminderJob(data),
