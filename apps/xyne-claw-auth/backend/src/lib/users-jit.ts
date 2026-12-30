@@ -423,7 +423,7 @@ async function mirrorUser(
     });
     log.info(
       `[users-jit] linked Spaces user ${spacesUser.id} to existing local user ${canonicalUserId} ` +
-        `(${email}) org=${orgId} caller=${caller}`,
+        `org=${orgId} caller=${caller}`,
     );
   } else {
     try {
@@ -437,7 +437,7 @@ async function mirrorUser(
         select: { id: true },
       });
       canonicalUserId = created.id;
-      log.info(`[users-jit] created local user ${email} (id=${canonicalUserId}) org=${orgId} caller=${caller}`);
+      log.info(`[users-jit] created local user ${canonicalUserId} org=${orgId} caller=${caller}`);
     } catch (err) {
       // Two concurrent first-contact JITs race on User's @@unique([email,
       // orgId]): the loser hits P2002. Re-resolve to the winner's row and
@@ -455,7 +455,7 @@ async function mirrorUser(
       }
       canonicalUserId = winner.id;
       log.info(
-        `[users-jit] concurrent JIT create for ${email} raced another request; ` +
+        `[users-jit] concurrent JIT create for Spaces user ${spacesUser.id} raced another request; ` +
           `linking to winner ${canonicalUserId} org=${orgId} caller=${caller}`,
       );
     }

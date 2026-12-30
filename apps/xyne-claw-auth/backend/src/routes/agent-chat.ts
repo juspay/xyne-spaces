@@ -1,3 +1,4 @@
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
 import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
 import { isBotSend } from "../lib/bot-send.js";
@@ -902,7 +903,7 @@ async function listPlatformModels(): Promise<{
     });
     if (!upstream.ok) {
       const text = await upstream.text().catch(() => "");
-      log.error(`[agent-chat] platform models via claw failed: ${upstream.status} ${text.slice(0, 200)}`);
+      log.error(`[agent-chat] platform models via claw failed: ${upstream.status} ${replyForLog(text)}`);
       return empty;
     }
     const payload = (await upstream.json()) as { data?: Array<{ id?: string; name?: string }>; defaultModel?: string | null };
@@ -4735,7 +4736,7 @@ async function runAgentChatViaSse(
           try {
             const cb = await replay(doneSid, callbackBody);
             if (cb.status !== 200) {
-              log.warn(`[agent-chat/sse] /callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
+              log.warn(`[agent-chat/sse] /callback returned ${cb.status}: ${replyForLog(JSON.stringify(cb.body))}`);
             }
           } catch (err) {
             log.error(`[agent-chat/sse] /callback POST failed (callbackId=${callbackId}): ${errMsg(err)}`);

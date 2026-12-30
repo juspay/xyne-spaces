@@ -122,7 +122,7 @@ async function resolveSuggestedConnectors(args: {
 
   if (connectors.length === 0) {
     log.info(
-      `[mcp-suggest] skipped — ${suggestions.serverTypes.join(", ")}: unknown, hidden, or already connected`,
+      `[mcp-suggest] skipped — ${suggestions.serverTypes.length} type(s): unknown, hidden, or already connected`,
     );
     return null;
   }
@@ -200,7 +200,7 @@ export async function renderProviderSuggestCard(args: {
       ];
 
   if (named.length === 0 && !listAll) {
-    log.info(`[provider-suggest] skipped — no known provider in [${suggestions.providers.join(", ")}]`);
+    log.info(`[provider-suggest] skipped — no known provider in ${suggestions.providers.length} name(s)`);
     return null;
   }
 

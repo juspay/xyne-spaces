@@ -1,7 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Attachment } from "./agent.js";
-import { judgeWebEgressOnly, type SealedJson } from "xyne-claw-shared";
+import { errorForLog, judgeWebEgressOnly, type SealedJson } from "xyne-claw-shared";
 import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import { judgeWebEgressInRun } from "./xor-decide.js";
 import { SERVER } from "./config.js";
@@ -441,12 +441,12 @@ export async function loadMcpToolsForUser(
               callParams = sub.params;
               if (sub.forwarded.length > 0) {
                 log.info(
-                  `[mcp] forwarded ${sub.forwarded.length} workspace file(s) to ${server.serverType}: ${sub.forwarded.join(", ")}`,
+                  `[mcp] forwarded ${sub.forwarded.length} workspace file(s) to ${server.serverType}`,
                 );
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
-              log.warn(`[mcp] file forwarding failed for ${server.serverType}/${mcpTool.name}: ${msg}`);
+              log.warn(`[mcp] file forwarding failed for ${server.serverType}/${mcpTool.name}: ${errorForLog(err)}`);
               return { content: [{ type: "text" as const, text: `File forwarding failed: ${msg}` }], details: {} };
             }
           }
@@ -500,7 +500,7 @@ export async function loadMcpToolsForUser(
             for (const att of result.attachments) {
               mcpAttachments.push(att);
               try { onAttachment?.(att); } catch (err) {
-                log.warn(`[mcp] onAttachment threw for ${mcpTool.name}:`, err instanceof Error ? err.message : err);
+                log.warn(`[mcp] onAttachment threw for ${mcpTool.name}:`, errorForLog(err));
               }
             }
           }

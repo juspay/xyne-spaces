@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "../../logger.js";
 import { webSearchTool } from "./tools.js";
 
 type FetchArgs = [string, RequestInit];
@@ -90,6 +91,17 @@ describe("webSearchTool (Parallel)", () => {
     const out = await webSearchTool.execute({ query: "x" }, ctx);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(out).toContain("PARALLEL_API_KEY");
+  });
+
+  it("answers a 422 with its text and logs its code", async () => {
+    const write = vi.spyOn(logger, "write").mockReturnValue(true);
+    fetchMock.mockResolvedValueOnce(jsonResponse(422, { error: { code: "bad_objective", message: "zebra" } }));
+    const out = await webSearchTool.execute({ query: "x" }, ctx);
+    const lines = JSON.stringify(write.mock.calls);
+    write.mockRestore();
+    expect(out).toContain("zebra");
+    expect(lines).toContain("status=422 error=bad_objective");
+    expect(lines).not.toContain("zebra");
   });
 
   it("errors without a key and never calls the API", async () => {

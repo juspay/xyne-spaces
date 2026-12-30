@@ -952,7 +952,7 @@ describe("distill S2S call", () => {
       [
         "warn",
         "[user-memory-curator-client] malformed response",
-        { error: "llm exploded", userId: "u1", recordsCount: 3 },
+        { error: "12 chars", userId: "u1", recordsCount: 3 },
       ],
     ]);
     expect(finishCalls()[0]).toStrictEqual(["evt1", finishInput({ status: "empty" })]);

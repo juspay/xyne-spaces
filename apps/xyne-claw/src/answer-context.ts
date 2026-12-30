@@ -25,6 +25,7 @@ import { recordCitations, takeCitations } from "./citations.js";
 import { requireRun, sealToolEnd } from "./data-plane.js";
 import { createLogger } from "./logger.js";
 import { markOutside } from "./outside-text.js";
+import { errorForLog } from "xyne-claw-shared";
 
 const log = createLogger("answer-context");
 
@@ -137,7 +138,7 @@ async function runSource(
       },
     };
   } catch (err) {
-    log.warn(`[answer-context] ${heading} failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[answer-context] ${heading} failed: ${errorForLog(err)}`);
     return { heading, body: null };
   }
 }
@@ -302,7 +303,7 @@ export async function readRepliedMessage(tools: ReadonlyArray<ExecutableTool>, m
   try {
     return toolResultText(await tool.execute(toolCallId, { messageId })) || undefined;
   } catch (err) {
-    log.warn(`[answer-context] reading replied-to message ${messageId} failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`[answer-context] reading replied-to message ${messageId} failed: ${errorForLog(err)}`);
     return undefined;
   } finally {
     // No invocation is recorded for this read: drop its citations.
