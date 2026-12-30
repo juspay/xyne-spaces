@@ -35,13 +35,8 @@ import type {
 
 import { createLogger } from "../../logger.js";
 import { serviceFetch } from "../../mcp/outbound.js";
+import { BANK_ID, MEMORY_ID } from "../types.js";
 const log = createLogger("hindsight");
-
-/** An id as one part of an address. */
-function idSegment(id: string): string {
-  if (!id || id === "." || id === "..") throw new Error("Hindsight: invalid id");
-  return encodeURIComponent(id);
-}
 
 export interface HindsightProviderConfig {
   url: string;
@@ -162,7 +157,13 @@ export class HindsightProvider implements MemoryProvider {
   }
 
   private bankPath(bankId: string, resource: string): string {
-    return `${this.baseUrl}/v1/${this.tenant}/banks/${idSegment(bankId)}${resource}`;
+    if (!BANK_ID.test(bankId)) throw new Error("Hindsight: invalid bank id");
+    return `${this.baseUrl}/v1/${this.tenant}/banks/${bankId}${resource}`;
+  }
+
+  private memoryPath(bankId: string, memoryId: string): string {
+    if (!MEMORY_ID.test(memoryId)) throw new Error("Hindsight: invalid memory id");
+    return this.bankPath(bankId, `/memories/${memoryId}`);
   }
 
   async ensureBank(bankId: string, opts: EnsureBankOpts = {}): Promise<void> {
@@ -477,7 +478,7 @@ export class HindsightProvider implements MemoryProvider {
 
   async getMemory(bankId: string, memoryId: string): Promise<Memory | null> {
     if (!this.enabled) return null;
-    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/memories/${idSegment(memoryId)}`), {
+    const res = await serviceFetch(this.baseUrl, this.memoryPath(bankId, memoryId), {
       method: "GET",
       headers: this.headers,
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list),
@@ -499,7 +500,7 @@ export class HindsightProvider implements MemoryProvider {
     // memory to state=invalidated, which soft-retires it (excluded from recall).
     // We also filter invalidated out of listMemories, so from the app's POV it
     // is gone. 404 → already gone (idempotent).
-    const res = await serviceFetch(this.baseUrl, this.bankPath(bankId, `/memories/${idSegment(memoryId)}`), {
+    const res = await serviceFetch(this.baseUrl, this.memoryPath(bankId, memoryId), {
       method: "PATCH",
       headers: this.headers,
       body: JSON.stringify({ state: "invalidated", reason: "Deleted by user" }),
@@ -672,7 +673,7 @@ export class HindsightProvider implements MemoryProvider {
     if (!this.enabled) return [];
     const res = await serviceFetch(
       this.baseUrl,
-      this.bankPath(bankId, `/memories/${idSegment(memoryId)}/history`),
+      `${this.memoryPath(bankId, memoryId)}/history`,
       { method: "GET", headers: this.headers, signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS.list) },
     );
     // A memory with no history and a memory that vanished are both "nothing to

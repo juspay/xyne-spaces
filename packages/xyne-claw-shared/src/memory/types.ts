@@ -395,3 +395,9 @@ export function bankIdForAgentOrg(agentSlug: string, orgId: string): string {
   const org = createHash("sha256").update(orgId, "utf8").digest("hex").slice(0, 12);
   return `xyne-${org}-${sanitized}`;
 }
+
+/** A bank id, as bankIdForAgent and bankIdForAgentOrg make it. */
+export const BANK_ID = /^xyne-[a-z0-9-]{1,57}$/;
+
+/** A memory's id: the UUID Hindsight gives a fact or an observation. */
+export const MEMORY_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
