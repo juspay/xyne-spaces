@@ -34,17 +34,15 @@ export async function handleClawCallback(
   const { executionId, stepName, runId, workspaceId } = params;
   const payload = savedClawResult(body);
 
-  let claimed = false;
   try {
-    claimed = !!runId && (await agentRuns.claim(runId, executionId, stepName));
-    if (!claimed) {
+    if (!runId || !(await agentRuns.isPending(runId, executionId, stepName))) {
       logger.warn(
         `[automations] claw-callback dropped: not a run waiting for execution=${executionId} step=${stepName} hasRunId=${!!runId}`,
       );
       return { success: true };
     }
 
-    const [existingRow, workflowExecution] = await Promise.all([
+    const [row, workflowExecution] = await Promise.all([
       db.workflowStep.findUnique({
         where: { workflowExecutionId_stepName: { workflowExecutionId: executionId, stepName } },
         select: { data: true },
@@ -55,34 +53,28 @@ export async function handleClawCallback(
       }),
     ]);
     if (workflowExecution.workspaceId !== workspaceId) throw new Error('the run is not of its recorded workspace');
-    if (!existingRow) {
-      logger.warn(
-        `[automations] claw-callback: no workflow_step row for execution=${executionId} step=${stepName} — proceeding with empty existing data`,
-      );
-    }
 
-    const existing = parseRowData(existingRow?.data);
-    const merged = { ...existing, agentRawResult: payload };
-
-    await db.workflowStep.upsert({
-      where: { workflowExecutionId_stepName: { workflowExecutionId: executionId, stepName } },
-      create: {
+    // Only on a step that still waits: one that failed or was cancelled meanwhile keeps its own record.
+    const { count } = await db.workflowStep.updateMany({
+      where: {
         workflowExecutionId: executionId,
         stepName,
-        stepExecutorType: 'RUN_AGENT',
         status: 'EXTERNAL_WAIT',
-        data: JSON.stringify(merged),
-        workspaceId: workflowExecution.workspaceId,
+        workflowExecution: { status: 'EXTERNAL_WAIT' },
       },
-      update: {
-        data: JSON.stringify(merged),
-      },
+      data: { data: JSON.stringify({ ...parseRowData(row?.data), agentRawResult: payload }) },
     });
+    if (count > 0) await automationQueue.enqueueRun({ executionId });
 
-    await automationQueue.enqueueRun({ executionId });
+    // Last: until the result is stored and the run resumes, the same result may be sent again.
+    await agentRuns.claim(runId, executionId, stepName).catch((err: unknown) =>
+      logger.warn(`[automations] claw-callback: run not cleared execution=${executionId} step=${stepName}:`, { error: err }),
+    );
 
     logger.info(
-      `[automations] claw-callback stored payload + enqueued resume execution=${executionId} step=${stepName}`,
+      count > 0
+        ? `[automations] claw-callback stored payload + enqueued resume execution=${executionId} step=${stepName}`
+        : `[automations] claw-callback dropped: the step no longer waits execution=${executionId} step=${stepName}`,
     );
     return { success: true };
   } catch (err) {
@@ -90,11 +82,6 @@ export async function handleClawCallback(
       `[automations] claw-callback failed execution=${executionId} step=${stepName}:`,
       { error: err },
     );
-    if (claimed && runId) {
-      await agentRuns.release(runId, executionId, stepName).catch((releaseErr: unknown) =>
-        logger.error(`[automations] claw-callback: run not released execution=${executionId} step=${stepName}:`, { error: releaseErr }),
-      );
-    }
     throw new ContractError(500, { success: false, error: 'failed to persist callback' });
   }
 }

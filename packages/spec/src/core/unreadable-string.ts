@@ -206,6 +206,30 @@ export function unreadableJson<T extends z.ZodType>(schema: T) {
   return marked;
 }
 
+const encryptedTextsSchemas = new WeakSet<object>();
+
+/**
+ * Marks a structured contract field whose texts are each encrypted on their own, whatever its keys
+ * are: `encryptedTexts(z.record(z.string(), z.unknown()))`. The handler gets the object, with
+ * ciphertext for each text; its keys, numbers and booleans are readable. Chain `.optional()` /
+ * `.nullable()` after it.
+ */
+export function encryptedTexts<T extends z.ZodType>(schema: T): T {
+  const marked = schema.clone();
+  encryptedTextsSchemas.add(marked);
+  return marked;
+}
+
+/** Whether a field schema is `encryptedTexts()`, looking through the same wrappers as isUnreadableSchema. */
+export function isEncryptedTextsSchema(schema: unknown): boolean {
+  let current = schema;
+  while (current && typeof current === 'object') {
+    if (encryptedTextsSchemas.has(current)) return true;
+    current = (current as { def?: { innerType?: unknown } }).def?.innerType;
+  }
+  return false;
+}
+
 /** Whether a field schema is `unreadableString()`, looking through `.optional()`, `.nullable()` and `.default()`. */
 export function isUnreadableSchema(schema: unknown): boolean {
   let current = schema;

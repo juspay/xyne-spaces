@@ -5,8 +5,10 @@ import { z } from 'zod';
 // Imports the BUILT output on purpose, like the other tests here.
 import {
   UnreadableString,
+  api,
   copyAtPath,
   defineRequestContract,
+  encryptedTexts,
   makeUnreadable,
   mutatorContracts,
   parseRequestPath,
@@ -22,7 +24,7 @@ test('a field with no unreadableString() under it is listed whole; one with one 
     a: z.object({ b: z.object({ c: unreadableString(), d: z.string(), e: z.string() }) }),
     f: z.object({ g: z.string(), h: z.string() }),
   });
-  assert.deepEqual(requestPathsOf(schema), { unreadable: ['a.b.c'], plaintext: ['a.b.d', 'a.b.e', 'f'], problems: [] });
+  assert.deepEqual(requestPathsOf(schema), { unreadable: ['a.b.c'], encryptedTexts: [], plaintext: ['a.b.d', 'a.b.e', 'f'], problems: [] });
 });
 
 test('arrays are named with [], through optional and nullable', () => {
@@ -31,7 +33,7 @@ test('arrays are named with [], through optional and nullable', () => {
     tags: z.array(unreadableString()).nullable(),
     plain: z.array(z.string()),
   });
-  assert.deepEqual(requestPathsOf(schema), { unreadable: ['items[].text', 'tags[]'], plaintext: ['items[].id', 'plain'], problems: [] });
+  assert.deepEqual(requestPathsOf(schema), { unreadable: ['items[].text', 'tags[]'], encryptedTexts: [], plaintext: ['items[].id', 'plain'], problems: [] });
 });
 
 test('top-level fields are listed one by one, as before', () => {
@@ -60,7 +62,7 @@ test('a field the list must name refuses a key that is not a name; keys under a 
   assert.match(requestPathsOf(nested).problems[0], /^a: field "x-y"/);
   assert.throws(() => defineRequestContract({ schema: dotted }), /a\.b/);
   assert.ok(routeSpecProblems({ method: 'POST', path: '/x', body: z.object({ 'x-y': z.string() }), sourceToDerived: {} }).some((problem) => problem.includes('x-y')));
-  assert.deepEqual(requestPathsOf(z.object({ m: z.object({ 'a.b': z.string() }), c: unreadableString() })), { unreadable: ['c'], plaintext: ['m'], problems: [] });
+  assert.deepEqual(requestPathsOf(z.object({ m: z.object({ 'a.b': z.string() }), c: unreadableString() })), { unreadable: ['c'], encryptedTexts: [], plaintext: ['m'], problems: [] });
 });
 
 test('paths: names joined with ".", [] per array level, no *', () => {
@@ -98,7 +100,7 @@ test('a union of objects is named field by field; a field unreadable in one opti
       z.object({ op: z.literal('update'), valueId: z.string(), textValue: unreadableString().optional() }),
     ])),
   });
-  assert.deepEqual(requestPathsOf(ok), { unreadable: ['values[].textValue'], plaintext: ['values[].id', 'values[].op', 'values[].valueId'], problems: [] });
+  assert.deepEqual(requestPathsOf(ok), { unreadable: ['values[].textValue'], encryptedTexts: [], plaintext: ['values[].id', 'values[].op', 'values[].valueId'], problems: [] });
   const clash = z.object({ v: z.union([z.object({ t: unreadableString() }), z.object({ t: z.string() })]) });
   assert.equal(requestPathsOf(clash).problems.length, 1);
 });
@@ -112,4 +114,19 @@ test('a nested unreadable field may have facts, filed per element under its inde
   assert.equal(indexedPath('values[].textValue', [2]), 'values[2].textValue');
   assert.equal(indexedPath('a[].b[].c', [1, 0]), 'a[1].b[0].c');
   assert.throws(() => defineRequestContract({ schema: z.object({ x: z.string() }), sourceToDerived: { x: {} } }), /not unreadableString/);
+});
+
+test('a field whose texts are each encrypted is neither listed as plaintext nor one unreadable value', () => {
+  const answer = encryptedTexts(z.record(z.string(), z.unknown()));
+  const schema = z.object({ answer: answer.optional(), a: z.object({ b: answer, c: z.number() }) });
+  assert.deepEqual(requestPathsOf(schema), { unreadable: [], encryptedTexts: ['answer', 'a.b'], plaintext: ['a.c'], problems: [] });
+  assert.equal(requestPathsOf(z.object({ m: z.record(z.string(), answer) })).problems.length, 1);
+  for (const callback of [api.internal.workflowClawCallback, api.internal.automationClawCallback]) {
+    assert.deepEqual(requestPathsOf(callback.body), {
+      unreadable: ['result', 'error'],
+      encryptedTexts: ['resultJson'],
+      plaintext: ['filesNotSent', 'sessionId', 'status', 'toolsUsed'],
+      problems: [],
+    });
+  }
 });

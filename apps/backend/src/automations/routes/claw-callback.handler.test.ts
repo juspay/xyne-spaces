@@ -4,26 +4,26 @@ import { registerAgentRun } from '../services/agent-run-store';
 import { redactSensitiveUrl } from '@/utils/redact';
 
 const mockStore = new Map<string, string>();
-const mockUpsert = jest.fn();
+const mockUpdate = jest.fn();
 const mockRedisDown = jest.fn();
 const mockEnqueue = jest.fn();
 
 jest.mock('@/services/redisService', () => ({
   redisService: {
     set: async (key: string, value: string) => void mockStore.set(key, value),
-    get: async (key: string) => mockStore.get(key) ?? null,
+    get: async (key: string) => {
+      mockRedisDown();
+      return mockStore.get(key) ?? null;
+    },
     // Stands in for the store's compare-and-delete script.
     getClient: () => ({
-      eval: async (_script: string, _keys: number, key: string, value: string) => {
-        mockRedisDown();
-        return mockStore.get(key) === value && mockStore.delete(key) ? 1 : 0;
-      },
+      eval: async (_script: string, _keys: number, key: string, value: string) => (mockStore.get(key) === value && mockStore.delete(key) ? 1 : 0),
     }),
   },
 }));
 jest.mock('@/database/client', () => ({
   db: {
-    workflowStep: { findUnique: async () => ({ data: '{"agentRetryCount":1}' }), upsert: (args: unknown) => mockUpsert(args) },
+    workflowStep: { findUnique: async () => ({ data: '{"agentRetryCount":1}' }), updateMany: (args: unknown) => mockUpdate(args) },
     workflowExecution: { findUniqueOrThrow: async () => ({ workspaceId: 'ws-1' }) },
   },
 }));
@@ -51,7 +51,7 @@ async function dispatch(): Promise<string> {
 
 beforeEach(() => {
   mockStore.clear();
-  mockUpsert.mockReset();
+  mockUpdate.mockReset().mockResolvedValue({ count: 1 });
   mockRedisDown.mockReset();
   mockEnqueue.mockReset();
 });
@@ -59,8 +59,8 @@ beforeEach(() => {
 it('stores the result of a dispatched run and resumes the automation', async () => {
   const runId = await dispatch();
   await expect(handleClawCallback({ ...step, runId }, result)).resolves.toEqual({ success: true });
-  const { update } = mockUpsert.mock.calls[0][0] as { update: { data: string } };
-  expect(JSON.parse(update.data)).toEqual({ agentRetryCount: 1, agentRawResult: saved });
+  const { data } = mockUpdate.mock.calls[0][0] as { data: { data: string } };
+  expect(JSON.parse(data.data)).toEqual({ agentRetryCount: 1, agentRawResult: saved });
   expect(mockEnqueue).toHaveBeenCalledWith({ executionId: 'exec-1' });
 });
 
@@ -70,7 +70,7 @@ it.each([
 ])('stores nothing when %s', async (_name, other) => {
   await dispatch();
   await expect(handleClawCallback({ ...step, ...other }, result)).resolves.toEqual({ success: true });
-  expect(mockUpsert).not.toHaveBeenCalled();
+  expect(mockUpdate).not.toHaveBeenCalled();
   expect(mockEnqueue).not.toHaveBeenCalled();
 });
 
@@ -80,9 +80,9 @@ it.each([
 ])('stores nothing on another %s, and leaves the run waiting', async (_name, other) => {
   const runId = await dispatch();
   await handleClawCallback({ ...step, runId, ...other }, result);
-  expect(mockUpsert).not.toHaveBeenCalled();
+  expect(mockUpdate).not.toHaveBeenCalled();
   await handleClawCallback({ ...step, runId }, result);
-  expect(mockUpsert).toHaveBeenCalledTimes(1);
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
 });
 
 it('names the workspace of a waiting run, and refuses any other', async () => {
@@ -98,7 +98,7 @@ it('names the workspace of a waiting run, and refuses any other', async () => {
 it('stores nothing for an execution of another workspace', async () => {
   const runId = await dispatch();
   await expect(handleClawCallback({ ...step, runId, workspaceId: 'ws-2' }, result)).rejects.toMatchObject({ status: 500 });
-  expect(mockUpsert).not.toHaveBeenCalled();
+  expect(mockUpdate).not.toHaveBeenCalled();
 });
 
 it('takes one result per run, while a retry of the step has its own', async () => {
@@ -106,14 +106,34 @@ it('takes one result per run, while a retry of the step has its own', async () =
   await handleClawCallback({ ...step, runId: first }, result);
   const retry = await dispatch();
   await handleClawCallback({ ...step, runId: first }, result);
-  expect(mockUpsert).toHaveBeenCalledTimes(1);
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
   await handleClawCallback({ ...step, runId: retry }, result);
-  expect(mockUpsert).toHaveBeenCalledTimes(2);
+  expect(mockUpdate).toHaveBeenCalledTimes(2);
+});
+
+it('changes nothing on a step that no longer waits', async () => {
+  const runId = await dispatch();
+  mockUpdate.mockResolvedValue({ count: 0 });
+  await expect(handleClawCallback({ ...step, runId }, result)).resolves.toEqual({ success: true });
+  expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({
+    where: { workflowExecutionId: 'exec-1', stepName: 'step_0', status: 'EXTERNAL_WAIT', workflowExecution: { status: 'EXTERNAL_WAIT' } },
+  }));
+  expect(mockEnqueue).not.toHaveBeenCalled();
+});
+
+it('takes the result again when the resume could not be queued', async () => {
+  const runId = await dispatch();
+  mockEnqueue.mockRejectedValueOnce(new Error('queue down'));
+  await expect(handleClawCallback({ ...step, runId }, result)).rejects.toMatchObject({ status: 500 });
+  await handleClawCallback({ ...step, runId }, result);
+  expect(mockEnqueue).toHaveBeenCalledTimes(2);
+  await handleClawCallback({ ...step, runId }, result);
+  expect(mockEnqueue).toHaveBeenCalledTimes(2);
 });
 
 it('answers 500 and takes the result again when it could not be stored', async () => {
   const runId = await dispatch();
-  mockUpsert.mockRejectedValueOnce(new Error('db down'));
+  mockUpdate.mockRejectedValueOnce(new Error('db down'));
   await expect(handleClawCallback({ ...step, runId }, result)).rejects.toMatchObject({ status: 500 });
   await handleClawCallback({ ...step, runId }, result);
   expect(mockEnqueue).toHaveBeenCalledTimes(1);
@@ -123,7 +143,7 @@ it('answers 500 and records nothing when the run cannot be checked', async () =>
   mockRedisDown.mockImplementationOnce(() => { throw new Error('redis down'); });
   await expect(handleClawCallback({ ...step, runId: 'unknown' }, result)).rejects.toMatchObject({ status: 500 });
   expect(mockStore.size).toBe(0);
-  expect(mockUpsert).not.toHaveBeenCalled();
+  expect(mockUpdate).not.toHaveBeenCalled();
 });
 
 it('keeps the run id out of logged URLs', async () => {

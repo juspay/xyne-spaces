@@ -13,6 +13,7 @@ import {
   forEachLeaf,
   formatRequestPath,
   makeUnreadable,
+  requestPathsOf,
   mapAtPath,
   parseRequestPath,
   requestContractOf,
@@ -887,7 +888,7 @@ function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
  *   validate's checked copy already. An answer that does not fit is the service's doing: a server
  *   error, logged with the issues.
  * - Form: a field the contract keeps plain must not hold ciphertext, at any depth; an
- *   `unreadableString()` field must be ciphertext once the encryption service transformed the
+ *   `unreadableString()` field, and each text under an `encryptedTexts()` one, must be ciphertext once the encryption service transformed the
  *   body. Without the transform (client encryption off, a bot without the proxy) everything is
  *   plaintext and is encrypted at rest on write.
  * - Facts: only from encrypted fields. When the encryption service extracted none (it did not
@@ -897,7 +898,7 @@ function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
 function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestContract): RequestHandler {
   const factNames = derivedNames(encryption);
   const encrypted = encryption.unreadableFields.length > 0;
-  const unreadablePaths = encryption.unreadableFields.map((field) => parseRequestPath(field) ?? [field]);
+  const unreadablePaths = [...encryption.unreadableFields, ...requestPathsOf(encryption.schema).encryptedTexts].map((field) => parseRequestPath(field) ?? [field]);
   return function contractFieldsAndFactsMiddleware(req, res, next) {
     let body: Record<string, unknown>;
     if (encrypted) {
@@ -914,7 +915,7 @@ function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestC
       body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     }
     const transformed = res.locals.encTransformRequest !== undefined;
-    // Every leaf, at any depth, against the contract: a leaf under an unreadableString() path is encrypted, every other one plaintext.
+    // Every leaf, at any depth, against the contract: a leaf under an unreadableString() or encryptedTexts() path is encrypted, every other one plaintext.
     let mismatch: { field: string; unreadable: boolean; problem: string } | undefined;
     forEachLeaf(body, (path, value) => {
       if (mismatch) return;

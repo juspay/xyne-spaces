@@ -1,6 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../core/unreadable-string.js';
+import { encryptedTexts, unreadableString } from '../../../core/unreadable-string.js';
 import { sdlc } from './sdlc/index.js';
 import { transitProxy } from './transit-proxy/index.js';
 
@@ -19,7 +19,7 @@ const clawRunResult = z.object({
   sessionId: z.string().optional(),
   status: z.string().optional(),
   result: unreadableString().optional(),
-  resultJson: z.record(z.string(), z.unknown()).optional(),
+  resultJson: encryptedTexts(z.record(z.string(), z.unknown())).optional(),
   error: unreadableString().optional(),
   toolsUsed: z.array(z.string()).optional(),
   /** Files of the answer that were not sent. */

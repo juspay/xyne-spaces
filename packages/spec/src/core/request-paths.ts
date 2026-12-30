@@ -6,7 +6,8 @@
 // The plaintext list of a contract has one exact form (requestPathsOf):
 //   - a field with no unreadableString() anywhere under it is listed whole ("f" covers f.g, f.h);
 //   - a field with one is not listed; its children are, by the same rule, down to the
-//     unreadableString() leaves, which are never listed.
+//     unreadableString() leaves, which are never listed. A field that is encryptedTexts() is a
+//     leaf too: every text under it is encrypted.
 // So `{ a: { b: { c: unreadableString(), d, e } }, f: { g, h } }` is ["a.b.d", "a.b.e", "f"]. The
 // body's own top-level fields are always listed one by one (a body has no name to list).
 //
@@ -16,7 +17,7 @@
 // union, lazy or other type the list cannot name without "*" is a contract problem
 // (requestPathsOf's `problems`), as is a field the list must name whose key is not a name
 // (letters, digits, _), such as "a.b" or "x-y". Keys under a field listed whole are never named.
-import { isUnreadableSchema } from './unreadable-string.js';
+import { isEncryptedTextsSchema, isUnreadableSchema } from './unreadable-string.js';
 
 /** A path as segments: names, and `[]` for every element of an array. */
 export type RequestFieldPath = readonly string[];
@@ -72,15 +73,15 @@ const WRAPPERS = new Set(['optional', 'nullable', 'default', 'prefault', 'readon
 
 function unwrap(schema: unknown): unknown {
   let current = schema;
-  while (!isUnreadableSchema(current) && WRAPPERS.has(defOf(current)?.type ?? '')) current = defOf(current)!.innerType;
+  while (!isUnreadableSchema(current) && !isEncryptedTextsSchema(current) && WRAPPERS.has(defOf(current)?.type ?? '')) current = defOf(current)!.innerType;
   return current;
 }
 
-/** Whether `schema` is unreadableString() or holds one anywhere inside, whatever the type. */
+/** Whether `schema` is unreadableString() or encryptedTexts(), or holds one anywhere inside, whatever the type. */
 function holdsUnreadable(schema: unknown, seen: Set<unknown> = new Set()): boolean {
   if (!schema || typeof schema !== 'object' || seen.has(schema)) return false;
   seen.add(schema);
-  if (isUnreadableSchema(schema)) return true;
+  if (isUnreadableSchema(schema) || isEncryptedTextsSchema(schema)) return true;
   const def = defOf(schema);
   if (!def) return false;
   const children = [
@@ -105,6 +106,8 @@ function holdsUnreadable(schema: unknown, seen: Set<unknown> = new Set()): boole
 export type RequestPaths = {
   /** The unreadableString() fields, at any depth: `content`, `a.b.c`, `items[].text`. */
   unreadable: string[];
+  /** The encryptedTexts() fields: every text under them is encrypted on its own. */
+  encryptedTexts: string[];
   /** The plaintext list a manifest rule for this schema holds, sorted. */
   plaintext: string[];
   /** unreadableString() fields the list cannot name (inside a record, union, lazy, ...). */
@@ -120,6 +123,10 @@ function walk(schema: unknown, path: string[], out: RequestPaths): void {
   }
   if (isUnreadableSchema(schema)) {
     out.unreadable.push(formatRequestPath(path));
+    return;
+  }
+  if (isEncryptedTextsSchema(schema)) {
+    out.encryptedTexts.push(formatRequestPath(path));
     return;
   }
   const node = unwrap(schema);
@@ -146,18 +153,20 @@ function walk(schema: unknown, path: string[], out: RequestPaths): void {
 
 /** The options of a union of objects, each walked as an object at `path`, merged into `out`. */
 function walkObjectOptions(options: readonly unknown[], path: string[], out: RequestPaths): void {
-  const merged: RequestPaths = { unreadable: [], plaintext: [], problems: [] };
+  const merged: RequestPaths = { unreadable: [], encryptedTexts: [], plaintext: [], problems: [] };
   for (const option of options) {
     for (const [key, field] of Object.entries(defOf(option)?.shape ?? {})) walk(field, [...path, key], merged);
   }
   const unreadable = [...new Set(merged.unreadable)];
+  const encryptedTexts = [...new Set(merged.encryptedTexts)];
   const plaintext = [...new Set(merged.plaintext)];
-  for (const field of unreadable) {
+  for (const field of [...unreadable, ...encryptedTexts]) {
     const at = parseRequestPath(field) ?? [];
     const clash = plaintext.find((listed) => coversPath(parseRequestPath(listed) ?? [], at));
-    if (clash) out.problems.push(`${field}: unreadableString() in one option of a union, plaintext (${clash}) in another`);
+    if (clash) out.problems.push(`${field}: encrypted in one option of a union, plaintext (${clash}) in another`);
   }
   out.unreadable.push(...unreadable);
+  out.encryptedTexts.push(...encryptedTexts);
   out.plaintext.push(...plaintext);
   out.problems.push(...merged.problems);
 }
@@ -178,7 +187,7 @@ export function requestPathsOf(schema: unknown): RequestPaths {
   const key = schema as object;
   const cached = key && typeof key === 'object' ? cache.get(key) : undefined;
   if (cached) return cached;
-  const out: RequestPaths = { unreadable: [], plaintext: [], problems: [] };
+  const out: RequestPaths = { unreadable: [], encryptedTexts: [], plaintext: [], problems: [] };
   const root = unwrap(schema);
   const def = defOf(root);
   if (def?.type === 'object') {

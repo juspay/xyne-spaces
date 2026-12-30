@@ -141,7 +141,7 @@ import {
   clearPlanLastTodos,
 } from "../lib/session-context.js";
 import { emitAgentWorkingSignal } from "../surfaces/spaces/client.js";
-import { postSpacesResult, spacesResultRoute } from "../lib/spaces-result.js";
+import { deliverSpacesResult, spacesResultRoute } from "../lib/spaces-result.js";
 import { emitAgentProgressDone, emitAgentProgressWorking } from "../surfaces/spaces/agent-progress.js";
 import { isProactivityRun } from "../agent-proactivity/tool-policy.js";
 import { systemNote } from "../lib/notice-format.js";
@@ -2907,13 +2907,9 @@ export async function forwardResult(
   }
   const encryptedRoute = spacesResultRoute(url);
   if (encryptedRoute) {
-    try {
-      const { sessionId, status, error, toolsUsed, attachments } = payload;
-      const res = await postSpacesResult(encryptedRoute, { sessionId, status, error, toolsUsed, result: stored ?? result, files: attachments?.length ?? 0 }, agent);
-      if (!res.ok) forwardFailure(`http_${res.status}`, "delivery rejected by Spaces");
-    } catch (err) {
-      forwardFailure("not_sent", errMsg(err));
-    }
+    const { sessionId, status, error, toolsUsed, attachments } = payload;
+    const why = await deliverSpacesResult(encryptedRoute, { sessionId, status, error, toolsUsed, result: stored ?? result, files: attachments?.length ?? 0 }, agent);
+    if (why) forwardFailure("not_sent", why);
     return;
   }
   const files = await openFiles(payload.attachments, forwardToInternal && !isOwnUrl(url) ? MAX_CALLBACK_BYTES : MAX_OPENED_BYTES);
@@ -3716,7 +3712,9 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
       // forwarding, so an over-capacity model self-heals overnight instead of
       // the user finding it undone hours later. The retry is a fresh dispatch
       // carrying the same resultForwardUrl, so its eventual success forwards on.
-      await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      const retried = await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      // Spaces takes one result per run: the retry's, or its giving up (provider-retry-worker.ts).
+      if (retried && spacesResultRoute(ctx.resultForwardUrl)) return;
       await forwardResult(ctx.resultForwardUrl, { sessionId, status: "failed", ...(payload.error ? { error: payload.error } : {}) }, "");
       return;
     }
@@ -3959,7 +3957,11 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // silent retry as the failed path before forwarding, so the automation
     // self-heals instead of its caller receiving a blank and nobody retrying.
     if (payload.emptyReason === "provider_capacity" && !forwardText.trim()) {
-      await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      const retried = await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
+      if (spacesResultRoute(ctx.resultForwardUrl)) {
+        if (!retried) await forwardResult(ctx.resultForwardUrl, { ...(sessionId ? { sessionId } : {}), status: "failed", error: "The model provider is over capacity." }, "", ctx.agentSlug && ctx.agentOrgId ? { agent: { slug: ctx.agentSlug, orgId: ctx.agentOrgId } } : {});
+        return;
+      }
     }
     const storedText = stored.pendingResponses?.length
       ? stored.pendingResponses.map((pr) => pr.message).join("\n\n")

@@ -35,6 +35,7 @@ import { isAgentRunUser } from "../lib/agent-owned-run.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { sealCard } from "../lib/card-signing.js";
+import { deliverSpacesResult, spacesResultRoute } from "../lib/spaces-result.js";
 import { OWN_RUN_NOTE_REFUSED, RUN_APPROVAL_REQUIRED } from "../lib/approval-retry.js";
 import { readNote, signNote } from "../lib/session-note.js";
 
@@ -422,6 +423,17 @@ async function updateCard(job: ProviderRetryJob, phase: "retrying" | "exhausted"
   }
 }
 
+/** The retry is over and its run won't start again: the card says so, and a step that waits for the run's result is told. */
+async function giveUp(job: ProviderRetryJob, phase: "exhausted" | "cancelled"): Promise<void> {
+  await updateCard(job, phase);
+  const { resultForwardUrl, agentSlug, orgId, fromSessionId } = job.redispatch;
+  const target = resultForwardUrl ? spacesResultRoute(resultForwardUrl) : undefined;
+  if (!target) return;
+  const error = phase === "cancelled" ? "The run was stopped." : "The model provider is over capacity.";
+  const why = await deliverSpacesResult(target, { sessionId: fromSessionId, status: "failed", result: "", error, files: 0 }, { slug: agentSlug, orgId });
+  if (why) log.error(`[capacity-retry] token=${job.retryToken} the waiting step wasn't told: ${why}`);
+}
+
 async function processRetryJob(bullJob: Job<QueuedRetry>): Promise<void> {
   const job = readNote<ProviderRetryJob>(bullJob.id ?? "", bullJob.data.sealed);
   if (!job) {
@@ -430,13 +442,13 @@ async function processRetryJob(bullJob: Job<QueuedRetry>): Promise<void> {
   }
   if (await isCancelled(job.retryToken)) {
     log.info(`[capacity-retry] token=${job.retryToken} cancelled — dropping`);
-    if (await isStopped(job.retryToken)) await updateCard(job, "cancelled");
+    if (await isStopped(job.retryToken)) await giveUp(job, "cancelled");
     return;
   }
 
   const state = await probe(job);
   // Stopped during the probe.
-  if (await isStopped(job.retryToken)) return updateCard(job, "cancelled");
+  if (await isStopped(job.retryToken)) return giveUp(job, "cancelled");
 
   if (state === "available") {
     const outcome = await redispatch(job);
@@ -449,20 +461,21 @@ async function processRetryJob(bullJob: Job<QueuedRetry>): Promise<void> {
     // Its note is refused for good; a person's approval has its own window below.
     if (outcome === "ended" && job.automation) {
       log.warn(`[capacity-retry] token=${job.retryToken} can't be started again — stopping`);
+      await giveUp(job, "exhausted");
       return;
     }
     // Dispatch itself failed (not a capacity issue) — fall through to backoff.
   }
 
   if (!job.automation && Date.now() - job.startedAt >= APPROVAL_WINDOW_MS) {
-    await updateCard(job, "exhausted");
+    await giveUp(job, "exhausted");
     log.info(`[capacity-retry] token=${job.retryToken} the user's approval has expired — stopping`);
     return;
   }
 
   if (state === "permanent") {
     // A non-self-healing error (bad key, model not allowed). Waiting won't help.
-    await updateCard(job, "exhausted");
+    await giveUp(job, "exhausted");
     log.warn(`[capacity-retry] token=${job.retryToken} permanent probe error — stopping`);
     return;
   }
@@ -471,7 +484,7 @@ async function processRetryJob(bullJob: Job<QueuedRetry>): Promise<void> {
   // the give-up window.
   const elapsed = Date.now() - job.startedAt;
   if (elapsed >= MAX_WINDOW_MS) {
-    await updateCard(job, "exhausted");
+    await giveUp(job, "exhausted");
     log.info(`[capacity-retry] token=${job.retryToken} gave up after ${Math.round(elapsed / 60000)}m`);
     return;
   }

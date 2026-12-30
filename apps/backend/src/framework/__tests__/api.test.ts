@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import multer from 'multer';
 import request from 'supertest';
 import { z } from 'zod';
-import { defineRoute, unreadableString } from '@xyne/spec';
+import { defineRoute, encryptedTexts, unreadableString } from '@xyne/spec';
 
 const mockConfig = {
   env: 'test',
@@ -90,12 +90,15 @@ jest.mock('@/apps/platform-adapters/slack/middleware', () => ({
 // `serviceAnswer` to stand in for a service that changes the body.
 const encryptionRuns: string[] = [];
 const serviceSaw: unknown[] = [];
+/** Whether the stand-in says it transformed the body, as the real step does. */
+let serviceTransformed = false;
 let serviceAnswer: ((body: Record<string, unknown>) => Record<string, unknown>) | undefined;
 jest.mock('@/middleware/encryptedRoute', () => ({
   // Keeps the real rule: no steps for proxy routes where the proxy is not deployed.
   encryptedRoute: (_contract: unknown, options: { transitProxyIngress?: boolean; afterTransform?: (req: Request, res: Response, next: NextFunction) => void }) =>
     options.transitProxyIngress && !mockConfig.internal.transitProxyIngressEnabled ? [] : [
-    (req: Request, _res: Response, next: NextFunction) => {
+    (req: Request, res: Response, next: NextFunction) => {
+      if (serviceTransformed) res.locals.encTransformRequest = 'test';
       encryptionRuns.push(req.path);
       serviceSaw.push(req.body);
       if (serviceAnswer) req.body = serviceAnswer({ ...(req.body as Record<string, unknown>) });
@@ -203,6 +206,16 @@ mountRoute(
   controller(sessionEncryptedPlain, async ({ body }) => ({ title: body.title, keys: Object.keys(body).sort() })),
   'session',
 );
+
+/** An object whose texts are each encrypted: the handler echoes it as it got it. */
+const sessionEncryptedTexts = defineRoute({
+  method: 'POST',
+  path: '/test/session/answer',
+  body: z.object({ note: unreadableString().optional(), answer: encryptedTexts(z.record(z.string(), z.unknown())).optional() }),
+  sourceToDerived: { note: {} },
+  response: z.object({ answer: z.unknown() }),
+});
+mountRoute(controller(sessionEncryptedTexts, async ({ body }) => ({ answer: body.answer })), 'session');
 
 mountRoute(
   controller(defineRoute({ method: 'GET', path: '/test/boom', response: z.object({}) }), async () => {
@@ -344,6 +357,7 @@ beforeEach(() => {
   encryptionRuns.length = 0;
   serviceSaw.length = 0;
   serviceAnswer = undefined;
+  serviceTransformed = false;
   seen.length = 0;
   mockConfig.internal.transitProxyIngressEnabled = false;
 });
@@ -481,6 +495,21 @@ describe('encryption pipeline', () => {
     const res = await request(makeApp()).post('/api/test/session/titled').set('x-test-user', 'u-1').send({ note: 'secret', title: 'Ada' });
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ code: 'ENC_CONTRACT_VIOLATION', field: 'meta' });
+  });
+
+  it('hands over an object whose texts are ciphertext, and refuses a readable text in it', async () => {
+    const cipher = `ENC:v1|tk-abc|${'A'.repeat(44)}`;
+    serviceTransformed = true;
+    const send = () => request(makeApp()).post('/api/test/session/answer').set('x-test-user', 'u-1').send({ answer: { a: 'x' } });
+    const answer = { summary: cipher, score: 7, ok: true, empty: '', nested: { list: [cipher, 1] } };
+    serviceAnswer = () => ({ answer });
+    const taken = await send();
+    expect(taken.status).toBe(200);
+    expect(taken.body).toEqual({ answer });
+    serviceAnswer = () => ({ answer: { ...answer, nested: { list: ['readable'] } } });
+    const refused = await send();
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({ code: 'ENC_CONTRACT_VIOLATION' });
   });
 
   it('still refuses a client body that breaks the contract before calling the service', async () => {
