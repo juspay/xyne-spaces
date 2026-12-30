@@ -14,6 +14,7 @@
  *   step_records     -> workflow.workflow_steps       (node-paths in `stepName`)
  *   folders          -> workflow.workflow_folders
  *   credentials      -> workflow.workflow_credentials
+ *   versions         -> workflow.workflow_versions  (a run's own is on its execution_states row)
  *   trigger_drafts   -> workflow.workflow_trigger_drafts (owner-scoped by XyneFilter.userId)
  *
  * Tenant scoping is belt-and-braces. `db` already ANDs `{ workspaceId }` onto every
@@ -57,6 +58,8 @@ import type {
   WorkflowConfig,
   WorkflowContext,
   WorkflowRecord,
+  WorkflowVersionRecord,
+  WorkflowVersionSummary,
 } from '@xyne/workflow-sdk';
 import { ExecutionStatus, GateCategory } from '@xyne/workflow-sdk';
 import { validateCredentialAuth, validateCredentialValues, WorkflowStatus } from '@xyne/workflow-sdk';
@@ -101,6 +104,7 @@ import {
   toAuditEntry,
   toStepRecord,
   toTriggerDraftRecord,
+  toVersionSummary,
   toWorkflowRecord,
 } from '../utils';
 import {
@@ -108,6 +112,7 @@ import {
   createExecutionTx,
   createFolderWithOwnerTx,
   createWorkflowWithOwnerTx,
+  publishWorkflowVersionTx,
   updateWorkflowWithAssigneesTx,
   replaceCredentialAccessTx,
 } from '@/bypassAcl/transactions/adaptersPersistence';
@@ -141,6 +146,14 @@ const TEMPLATE_WITHOUT_CONFIG = {
   layout: true,
   createdBy: true,
 } as const satisfies Prisma.WorkflowTemplateSelect;
+
+/** All of a version but its config, which can be large. */
+const VERSION_WITHOUT_CONFIG = {
+  workflowId: true,
+  version: true,
+  title: true,
+  publishedAt: true,
+} as const satisfies Prisma.WorkflowVersionSelect;
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
 
@@ -749,6 +762,78 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     await db.workflow.updateMany({ where: { id, ...WORKFLOWS_SCOPE }, data: patch });
   }
 
+  // ── Versions ───────────────────────────────────────────────────────────────
+
+  async listWorkflowVersions(workflowId: string, page: CursorPage): Promise<Paged<WorkflowVersionSummary>> {
+    const before = page.cursor !== undefined ? Number(decodeSeek(page.cursor)?.[0]) : undefined;
+    // A cursor that names no version is a caller's mistake: page one again would hide it.
+    if (before !== undefined && !Number.isInteger(before)) return { items: [] };
+    const rows = await db.workflowVersion.findMany({
+      where: { workflowId, publishedAt: { not: null }, ...(before !== undefined ? { version: { lt: before } } : {}) },
+      select: VERSION_WITHOUT_CONFIG,
+      orderBy: { version: 'desc' },
+      take: page.limit + 1,
+    });
+
+    const hasMore = rows.length > page.limit;
+    const items = (hasMore ? rows.slice(0, page.limit) : rows).map(toVersionSummary);
+    const last = hasMore ? items.at(-1) : undefined;
+    return last ? { items, nextCursor: encodeSeek([String(last.version)]) } : { items };
+  }
+
+  async getWorkflowVersion(workflowId: string, version: number): Promise<WorkflowVersionRecord | null> {
+    const row = await db.workflowVersion.findUnique({ where: { workflowId_version: { workflowId, version } } });
+    return row ? { ...toVersionSummary(row), config: row.config } : null;
+  }
+
+  /**
+   * Overwrite the unpublished row, else insert it. The table's key decides a race: an insert that
+   * lost to another save overwrites that one, unless it was published meanwhile.
+   */
+  async putWorkflowVersion(data: WorkflowVersionRecord): Promise<boolean> {
+    const { workflowId, version, title, config } = data;
+    const publishedAt = data.publishedAt === null ? null : new Date(data.publishedAt);
+    const overwrite = async () =>
+      (
+        await db.workflowVersion.updateMany({
+          where: { workflowId, version, publishedAt: null },
+          data: { title, config, publishedAt },
+        })
+      ).count === 1;
+    if (await overwrite()) return true;
+
+    const workflow = await db.workflow.findFirst({
+      where: { id: workflowId, ...WORKFLOWS_SCOPE },
+      select: { workspaceId: true },
+    });
+    if (!workflow) throw new Error(`workflows persistence: putWorkflowVersion found no workflow ${workflowId}`);
+    const { count } = await db.workflowVersion.createMany({
+      data: [{ workspaceId: workflow.workspaceId, workflowId, version, title, config, publishedAt }],
+      skipDuplicates: true,
+    });
+    return count === 1 || overwrite();
+  }
+
+  async publishWorkflowVersion(data: {
+    workflowId: string;
+    version: number;
+    title: string | null;
+    config: string;
+    eventType: string;
+    status?: string;
+  }): Promise<boolean> {
+    return publishWorkflowVersionTx(
+      WORKFLOWS_SCOPE,
+      data,
+      {
+        context: data.config,
+        eventType: triggerTypeToEventType(data.eventType),
+        ...(data.status !== undefined ? { status: data.status } : {}),
+      },
+      collectStepAssignees(data.config),
+    );
+  }
+
   // ── Folders ────────────────────────────────────────────────────────────────
 
   async getFolder(id: string): Promise<FolderRecord | null> {
@@ -891,6 +976,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     sourceExecutionId?: string;
     fireAt?: Date;
     origin?: ExecutionOrigin;
+    workflowVersion?: number | null;
     attributes: ResourceAttributes<'workflow'>;
   }): Promise<string> {
     const workspaceId = requireWorkspaceId(data.attributes, 'createExecution');
@@ -945,7 +1031,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: { id: executionId, ...WORKFLOWS_SCOPE },
       include: {
         workflow: { select: { metadata: true } },
-        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true } },
+        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true, workflowVersion: true } },
       },
     });
     if (!row) return null;
@@ -986,7 +1072,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       },
       include: {
         workflow: { select: { metadata: true } },
-        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true } },
+        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true, workflowVersion: true } },
       },
       orderBy: { createdAt: 'desc' },
       // One extra row is the cheapest way to answer "is there another page?".
@@ -1029,6 +1115,8 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       pausePath?: string;
       pauseType?: ExecutionPauseType;
       attributes: ResourceAttributes<'workflow'>;
+      /** Given once, when a scheduled run starts; absent leaves the stored one. */
+      workflowVersion?: number;
     },
   ): Promise<void> {
     const workspaceId = requireWorkspaceId(data.attributes, 'persistState');
@@ -1037,6 +1125,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       pausePath: data.pausePath ?? null,
       pauseType: data.pauseType ?? null,
       ...(data.currentStepIndex !== undefined ? { currentStepIndex: data.currentStepIndex } : {}),
+      ...(data.workflowVersion !== undefined ? { workflowVersion: data.workflowVersion } : {}),
     };
     await db.workflowExecutionState.upsert({
       where: { workflowExecutionId: executionId },

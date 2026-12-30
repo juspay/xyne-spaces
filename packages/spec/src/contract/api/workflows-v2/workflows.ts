@@ -83,10 +83,31 @@ export const workflowRecord = z.object({
   /** What the caller may do with it; set on reads (list rows and the single read). */
   permittedActions: z.array(workflowAction).optional(),
   attributes: resourceAttributes.optional(),
+  /**
+   * Set on the single read and on a save: the published version's number (`config` is that one; null
+   * before the workflow is first turned on) and the draft holding the edits made since.
+   */
+  versions: z
+    .object({
+      published: z.number().nullable(),
+      draft: z.object({ version: z.number(), config: z.string() }).nullable(),
+    })
+    .optional(),
 });
 
 /** One workflow, with what the caller may do with it. */
 export const workflowWithActions = workflowRecord.extend({ permittedActions: z.array(workflowAction) });
+
+/** One version of a workflow, without its definition (the package's `WorkflowVersionSummary`). */
+const workflowVersionSummary = z.object({
+  workflowId: z.string(),
+  /** 1, 2, 3, ... */
+  version: z.number(),
+  /** What its author called it when publishing. */
+  title: z.string().nullable(),
+  /** Epoch milliseconds, unlike the dates here; null while it is still being edited. */
+  publishedAt: z.number().nullable(),
+});
 
 /** A folder (the package's `FolderRecord`). */
 export const folderRecord = z.object({
@@ -172,8 +193,11 @@ export const workflowConfig = z.looseObject({
 const metadata = workflowDefined;
 
 const page = { limit: z.string().optional(), cursor: z.string().optional() };
+/** `draft=1` on a call that starts a run: the workflow's draft version, not the published one. */
+export const draftRun = { draft: z.string().optional() };
 const workflowParams = z.object({ id: z.string() });
 const folderParams = z.object({ id: z.string() });
+const versionParams = z.object({ id: z.string(), version: z.string() });
 const triggerDraftParams = z.object({ id: z.string(), draftId: z.string() });
 
 /** A manual run's form saved half-filled (the package's `TriggerDraftRecord`); only its owner sees it. */
@@ -295,8 +319,8 @@ export const workflows = route('', {
   },
   /**
    * Change a workflow: its name, definition, metadata (merged), summary (null clears it), or folder
-   * (a move). Null or absent leaves a field as it is (but `summary`). 404, 400 (e.g. editing an
-   * active workflow whose new definition needs review).
+   * (a move). Null or absent leaves a field as it is (but `summary`). A definition goes into the
+   * draft version once the workflow has been turned on; `publish` makes it live. 404, 400.
    */
   update: {
     method: 'PUT',
@@ -344,13 +368,15 @@ export const workflows = route('', {
     response: z.object({ rejected: z.literal(true) }),
   },
   /**
-   * Run a workflow by hand with the payload (`input`; none is `{}`). 201 `{ executionId }`; 404,
+   * Run a workflow by hand with the payload (`input`; none is `{}`): its published version, or with
+   * `draft=1` its draft, for someone who may edit it. 201 `{ executionId }`; 404,
    * 409 (a run name someone typed is taken), 400.
    */
   trigger: {
     method: 'POST',
     path: '/workflows/:id/trigger',
     params: workflowParams,
+    query: z.object(draftRun),
     /**
      * The run's input: its shape is the workflow's trigger form, known only at runtime, so the
      * browser seals it whole as `input`, and the backend has it split before the package runs it
@@ -366,6 +392,32 @@ export const workflows = route('', {
     path: '/workflows/:id',
     params: workflowParams,
     response: z.object({ deleted: z.literal(true) }),
+  },
+  /**
+   * Make the draft version the live one, under an optional title. 404; 400 when there is no draft,
+   * or it fails what a live workflow's definition must pass (e.g. it needs review).
+   */
+  publish: {
+    method: 'POST',
+    path: '/workflows/:id/publish',
+    params: workflowParams,
+    body: z.object({ title: z.string().max(200).nullish() }),
+    response: workflowRecord,
+  },
+  /** A workflow's published versions, newest first, a page at a time, without their definitions. 404. */
+  listVersions: {
+    method: 'GET',
+    path: '/workflows/:id/versions',
+    params: workflowParams,
+    query: z.object(page),
+    response: z.object({ versions: z.array(workflowVersionSummary), nextCursor: z.string().optional() }),
+  },
+  /** One version, with its definition (`config`, JSON text). 404; 400 when `version` is not a positive whole number. */
+  getVersion: {
+    method: 'GET',
+    path: '/workflows/:id/versions/:version',
+    params: versionParams,
+    response: workflowVersionSummary.extend({ config: z.string() }),
   },
   /** Every draft the caller owns, across workflows they may still run, newest first (Home's Drafts list). */
   listMyTriggerDrafts: {
@@ -413,6 +465,7 @@ export const workflows = route('', {
     method: 'POST',
     path: '/workflows/:id/trigger-drafts/:draftId/run',
     params: triggerDraftParams,
+    query: z.object(draftRun),
     response: z.object({ executionId: z.string() }),
   },
   /** The folders the caller may see, a page at a time. */

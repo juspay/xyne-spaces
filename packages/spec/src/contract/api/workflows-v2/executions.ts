@@ -2,7 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { unreadableJson, unreadableString } from '../../../core/unreadable-string.js';
 import { workflows as appWorkflows } from '../apps/workflows/index.js';
-import { workflowAction } from './workflows.js';
+import { draftRun, workflowAction } from './workflows.js';
 
 // ─── Workflow runs, files, live events and conversations (/workflows-v2/...), session ───────────
 // The dashboard's side of the workflow engine (@xyne/workflow-sdk): upload a file and read it back,
@@ -92,6 +92,8 @@ export const executionRecord = z.object({
   workflowName: z.string().optional(),
   /** How far it has got, for a list row; absent when the store does not work it out. */
   progress: runProgress.optional(),
+  /** The workflow version it is on; absent before it starts, and on a run begun before any was stored. */
+  workflowVersion: z.number().nullable().optional(),
 });
 
 /** One step of a run. */
@@ -531,6 +533,8 @@ export const executions = route('', {
   converse: {
     method: 'POST',
     path: '/conversations',
+    /** `draft=1` starts it on the workflow's draft version, for someone who may edit it. */
+    query: z.object(draftRun),
     /** As a bot's (apps' converse), from the browser: the typed answer encrypted, the form's `values` and the page's `context` each sealed whole. */
     body: appWorkflows.converse.body,
     sourceToDerived: appWorkflows.converse.sourceToDerived,

@@ -11,6 +11,7 @@ import type {
   TemplateVariable,
   TriggerDraftRecord,
   WorkflowRecord,
+  WorkflowVersionSummary,
 } from '@xyne/workflow-sdk';
 import { GateCategory, parseAuditKindData } from '@xyne/workflow-sdk';
 import type {
@@ -19,6 +20,7 @@ import type {
   WorkflowFolder,
   WorkflowTemplate,
   WorkflowTriggerDraft,
+  WorkflowVersion,
 } from '@prisma/client';
 import { DEFAULT_FOLDER_ID } from './constants';
 import type { XyneResourceAttrs } from './types';
@@ -165,6 +167,13 @@ export const toWorkflowRecord = (row: Workflow): WorkflowRecord => ({
   } satisfies XyneResourceAttrs,
 });
 
+export const toVersionSummary = (row: Omit<WorkflowVersion, 'workspaceId' | 'config'>): WorkflowVersionSummary => ({
+  workflowId: row.workflowId,
+  version: row.version,
+  title: row.title,
+  publishedAt: row.publishedAt?.getTime() ?? null,
+});
+
 export const toFolderRecord = (row: WorkflowFolder): FolderRecord => ({
   id: row.id,
   name: row.name,
@@ -214,8 +223,8 @@ export const toExecutionRecord = (
     tag: string;
   },
   workflowMetadata: string | null,
-  /** The scheduling columns from the run's state row, for a run that waited. */
-  scheduling?: SchedulingColumns | null
+  /** What the run's state row adds: its workflow version, and the scheduling of a run that waited. */
+  state?: StateColumns | null
 ): ExecutionRecord => ({
   id: row.id,
   workflowId: row.workflowId,
@@ -225,9 +234,14 @@ export const toExecutionRecord = (
   ...(row.tag === 'rerun' && row.parentWorkflowExecutionId
     ? { sourceExecutionId: row.parentWorkflowExecutionId }
     : {}),
-  ...schedulingFacts(scheduling),
+  ...schedulingFacts(state),
+  ...(state && state.workflowVersion !== null ? { workflowVersion: state.workflowVersion } : {}),
   workflowName: readNameFromMetadata(workflowMetadata) ?? row.workflowId,
 });
+
+interface StateColumns extends SchedulingColumns {
+  workflowVersion: number | null;
+}
 
 interface SchedulingColumns {
   fireAt: Date | null;

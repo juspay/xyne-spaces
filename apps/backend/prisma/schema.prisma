@@ -10,7 +10,7 @@ generator client {
 
 generator zero {
   provider      = "prisma-generator-zero"
-  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowTemplate", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "WorkflowAttachment", "WorkflowAttachmentLink", "AgentConversationShare", "OrgMemberCredential"]
+  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowTemplate", "WorkflowVersion", "WorkflowAuditEntry", "WorkflowResourcePermission", "WorkflowCredentialAccess", "WorkflowAttachment", "WorkflowAttachmentLink", "AgentConversationShare", "OrgMemberCredential"]
 }
 
 datasource db {
@@ -478,6 +478,7 @@ model Workflow {
   triggerDrafts      WorkflowTriggerDraft[]
   credentialAccess   WorkflowCredentialAccess[]
   attachmentLinks    WorkflowAttachmentLink[]
+  versions           WorkflowVersion[]
 
   @@index([ticketId])
   @@index([ticketId, createdAt, id])
@@ -547,6 +548,7 @@ model WorkflowExecutionState {
   fireAt              DateTime?
   origin              String?
   endReason           String?
+  workflowVersion     Int? // SDK runs: the WorkflowVersion it is on; null before it starts, or when it began before any was stored (read as 1)
 
   workflowExecution WorkflowExecution @relation(fields: [workflowExecutionId], references: [id], onDelete: Cascade)
 
@@ -799,6 +801,24 @@ model WorkflowTriggerDraft {
   @@index([workspaceId, userId, modifiedAt(sort: Desc)])
   @@index([workflowId, userId, modifiedAt(sort: Desc)])
   @@map("workflow_trigger_drafts")
+  @@schema("workflow")
+}
+
+/// One version of a workflow's definition (@xyne/workflow-sdk WorkflowVersion). `workflows.context` is the published
+/// one; at most one row, the newest, is unpublished: the draft every edit overwrites until it is published.
+model WorkflowVersion {
+  workspaceId String // denormalized tenant key (the workflow's)
+  workflowId  String
+  version     Int // 1, 2, 3, ... per workflow
+  title       String? // what its author called it when publishing
+  config      String // JSON: the definition
+  publishedAt DateTime? // null while it is still being edited
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([workflowId, version])
+  @@index([workspaceId])
+  @@map("workflow_versions")
   @@schema("workflow")
 }
 

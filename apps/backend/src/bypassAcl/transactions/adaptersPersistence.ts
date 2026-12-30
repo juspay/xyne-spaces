@@ -10,7 +10,7 @@ import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
 import type { ExecutionOrigin, ResourceAttributes } from '@xyne/workflow-sdk';
 
 
-export function createExecutionTx(workspaceId: string, data: { workflowId: string; status: string; context: string; sourceExecutionId?: string; fireAt?: Date; origin?: ExecutionOrigin; attributes: ResourceAttributes<"workflow">; }) {
+export function createExecutionTx(workspaceId: string, data: { workflowId: string; status: string; context: string; sourceExecutionId?: string; fireAt?: Date; origin?: ExecutionOrigin; workflowVersion?: number | null; attributes: ResourceAttributes<"workflow">; }) {
   return transaction(['WorkflowExecution', 'WorkflowExecutionState'], 'createExecution: workflow execution row and its initial execution state must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const created = await tx.workflowExecution.create({
       data: {
@@ -33,6 +33,7 @@ export function createExecutionTx(workspaceId: string, data: { workflowId: strin
         currentStepIndex: 0,
         ...(data.fireAt !== undefined ? { fireAt: data.fireAt } : {}),
         ...(data.origin !== undefined ? { origin: JSON.stringify(data.origin) } : {}),
+        ...(data.workflowVersion != null ? { workflowVersion: data.workflowVersion } : {}),
       },
     });
 
@@ -87,8 +88,46 @@ export function updateWorkflowWithAssigneesTx(
 }
 
 /**
+ * Publish a workflow's draft version: the version row, the workflow's own definition and its step
+ * approvers change together. False, with nothing changed, when it is already published or was
+ * edited after it was read (its config is not `version.config` any more).
+ */
+export function publishWorkflowVersionTx(
+  where: Prisma.WorkflowWhereInput,
+  version: { workflowId: string; version: number; title: string | null; config: string },
+  patch: Prisma.WorkflowUpdateManyMutationInput,
+  assignees: StepAssigneeMap | null,
+): Promise<boolean> {
+  const { workflowId, version: number, title, config } = version;
+  return transaction(['Workflow', 'WorkflowVersion', 'WorkflowResourcePermission', 'User'], 'publishWorkflowVersion: the version, the live definition and its step approvers must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+    const row = await tx.workflow.findFirst({ where: { ...where, id: workflowId }, select: { workspaceId: true } });
+    if (!row) return false;
+    const { workspaceId } = row;
+    const { count } = await tx.workflowVersion.updateMany({
+      where: { workspaceId, workflowId, version: number, publishedAt: null, config },
+      data: { title, publishedAt: new Date() },
+    });
+    if (count === 0) return false;
+    await tx.workflow.updateMany({ where: { ...where, id: workflowId, workspaceId }, data: patch });
+    await syncStepAssigneesTx(tx, workspaceId, workflowId, assignees, idsIn(config));
+    return true;
+  });
+}
+
+/** Every `id` in a definition, its steps' among them. */
+const idsIn = (config: string): Set<string> => {
+  const ids = new Set<string>();
+  JSON.parse(config, (key, value: unknown) => {
+    if (key === 'id' && typeof value === 'string') ids.add(value);
+    return value;
+  });
+  return ids;
+};
+
+/**
  * Make a workflow's approver rows match what its definition names, exactly: replace-all, so a
- * cleared or deleted step loses its rows. An email that is not a person in this workspace is
+ * cleared or deleted step loses its rows. With `only`, the rows of steps not in it stay: a run
+ * waiting on an earlier version still needs the approvers of a step the new one dropped. An email that is not a person in this workspace is
  * skipped and logged, never fatal. As xyne-search's syncAssigneesFromConfig.
  */
 async function syncStepAssigneesTx(
@@ -96,11 +135,18 @@ async function syncStepAssigneesTx(
   workspaceId: string,
   workflowId: string,
   assignees: StepAssigneeMap | null,
+  only?: ReadonlySet<string>,
 ): Promise<void> {
   if (assignees === null) return;
 
   await tx.workflowResourcePermission.deleteMany({
-    where: { workspaceId, resourceType: APPROVAL_STEP, resourceId: { startsWith: `${workflowId}:` } },
+    where: {
+      workspaceId,
+      resourceType: APPROVAL_STEP,
+      resourceId: only
+        ? { in: [...only].map((stepId) => gateKey(workflowId, stepId)) }
+        : { startsWith: `${workflowId}:` },
+    },
   });
   if (assignees.size === 0) return;
 
