@@ -21,7 +21,7 @@ export type AIControlMachineEvent =
     }
   | { type: 'AI_CONTROLLER_CHANGED'; controller: string | null; controllerName: string | null }
   | { type: 'AI_CONTROL_REQUEST'; requesterId: string; requesterName: string }
-  | { type: 'AI_CONTROL_REQUEST_DENIED' };
+  | { type: 'AI_CONTROL_REQUEST_DENIED'; senderId: string; fromAgent: boolean };
 
 /** Who LiveKit says sent a data message; the message's own fields can say anything. */
 export interface DataSender {
@@ -36,6 +36,8 @@ export interface DataSender {
  *   `ai_voice_toggle` and `ai_control_transfer` are commands to the agent, which announces
  *   the outcome itself;
  * - a control request counts only from the person it names, shown under their call name;
+ * - a denial carries who sent it: the room machine takes it only from whoever can decide on the
+ *   request, the AI's controller or the agent;
  * - invite and ticket actions come only from the agent.
  */
 export function aiControlEventFromData(
@@ -50,7 +52,9 @@ export function aiControlEventFromData(
     case 'ai_voice_toggle':
       return null;
     case 'ai_control_request_denied':
-      return { type: 'AI_CONTROL_REQUEST_DENIED' };
+      return sender?.identity
+        ? { type: 'AI_CONTROL_REQUEST_DENIED', senderId: sender.identity, fromAgent }
+        : null;
   }
 
   const event = parseAIDataMessage(data);
@@ -90,4 +94,12 @@ export function aiControlEventFromData(
     default:
       return null;
   }
+}
+
+/** A denial counts only from the AI's controller, who decides on requests, or the agent. */
+export function canDenyControlRequest(
+  event: { senderId: string; fromAgent: boolean },
+  aiController: { id: string } | null,
+): boolean {
+  return event.fromAgent || (aiController !== null && event.senderId === aiController.id);
 }

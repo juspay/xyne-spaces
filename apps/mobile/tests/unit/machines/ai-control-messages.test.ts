@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { AI_DATA_TOPIC } from '@xyne/shared';
 
-import { aiControlEventFromData } from '@/src/machines/aiControlMessages';
+import { aiControlEventFromData, canDenyControlRequest } from '@/src/machines/aiControlMessages';
 
 const agent = { identity: 'agent-123', name: 'Xyne' };
 const ana = { identity: 'user-ana', name: 'Ana' };
@@ -54,5 +54,60 @@ describe('aiControlEventFromData', () => {
     assert.equal(event?.type, 'AI_INVITE_ACTION');
     assert.equal(aiControlEventFromData(invite, mallory, AI_DATA_TOPIC), null);
     assert.equal(aiControlEventFromData(invite, agent, 'other'), null);
+  });
+
+  it('marks who sent a denial, and drops one with no sender', () => {
+    const denied = { type: 'ai_control_request_denied', requester_id: 'user-bob' } as never;
+    assert.deepEqual(aiControlEventFromData(denied, ana, AI_DATA_TOPIC), {
+      type: 'AI_CONTROL_REQUEST_DENIED',
+      senderId: 'user-ana',
+      fromAgent: false,
+    });
+    assert.equal(
+      aiControlEventFromData(denied, agent, AI_DATA_TOPIC)?.type,
+      'AI_CONTROL_REQUEST_DENIED',
+    );
+    assert.equal(aiControlEventFromData(denied, undefined, AI_DATA_TOPIC), null);
+  });
+});
+
+describe('canDenyControlRequest', () => {
+  const controller = { id: 'user-ana' };
+
+  it('takes a denial from the AI controller, who decides on requests', () => {
+    assert.equal(
+      canDenyControlRequest({ senderId: 'user-ana', fromAgent: false }, controller),
+      true,
+    );
+  });
+
+  it('takes a denial from the agent', () => {
+    assert.equal(
+      canDenyControlRequest({ senderId: 'agent-123', fromAgent: true }, controller),
+      true,
+    );
+    assert.equal(canDenyControlRequest({ senderId: 'agent-123', fromAgent: true }, null), true);
+  });
+
+  it('ignores anyone else, so a false denial cannot clear your request', () => {
+    assert.equal(
+      canDenyControlRequest({ senderId: 'user-mallory', fromAgent: false }, controller),
+      false,
+    );
+    assert.equal(
+      canDenyControlRequest({ senderId: 'user-mallory', fromAgent: false }, null),
+      false,
+    );
+  });
+});
+
+describe('room machine', () => {
+  it('applies a denial only when canDenyControlRequest allows it', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync('src/machines/roomMachine.ts', 'utf8');
+    assert.match(
+      source,
+      /AI_CONTROL_REQUEST_DENIED: \{\n[^\n]*\n\s*guard: \(\{ context, event \}\): boolean =>\s*canDenyControlRequest\(event, context\.aiController\),/,
+    );
   });
 });

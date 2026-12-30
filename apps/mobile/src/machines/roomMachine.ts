@@ -32,7 +32,7 @@ import {
 import { callService } from '../services/Call/callService';
 import { callRuntimeNativeService } from '../services/CallRuntimeNativeService';
 import { logCallAction } from '../services/Call/callActionLog';
-import { aiControlEventFromData } from './aiControlMessages';
+import { aiControlEventFromData, canDenyControlRequest } from './aiControlMessages';
 import { CallType } from '@xyne/shared';
 // import { playAudio, AUDIO_PATHS } from '../utils/audioPlayer'; // Sounds handled natively by CallKeep
 import { Alert } from 'react-native';
@@ -258,7 +258,7 @@ export type RoomMachineEvent =
   | { type: 'AI_CONTROL_REQUEST'; requesterId: string; requesterName: string }
   | { type: 'AI_CONTROL_REQUEST_PENDING'; requesterId: string; requesterName: string }
   | { type: 'AI_CONTROL_REQUEST_SENT' } // Local user sent a control request
-  | { type: 'AI_CONTROL_REQUEST_DENIED' } // Local user's request was denied
+  | { type: 'AI_CONTROL_REQUEST_DENIED'; senderId: string; fromAgent: boolean } // Local user's request was denied
   | { type: 'APPROVE_CONTROL_REQUEST' }
   | { type: 'DENY_CONTROL_REQUEST' }
   | { type: 'SET_CONVERSATION_ID'; conversationId: string }
@@ -1901,6 +1901,9 @@ export const roomMachine = setup({
           ],
         },
         AI_CONTROL_REQUEST_DENIED: {
+          // Anyone in the call can publish data: only the controller or the agent can deny.
+          guard: ({ context, event }): boolean =>
+            canDenyControlRequest(event, context.aiController),
           actions: assign({
             isAiControlRequested: () => false,
             pendingControlRequest: null,
