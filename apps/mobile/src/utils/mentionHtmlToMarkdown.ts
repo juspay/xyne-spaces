@@ -77,7 +77,7 @@ export function replaceMentionLinks(
     const label = link.slice(1, -token.length);
     parts.push(replace(link, label, target.replace(/\\([\s\S])/g, '$1')));
     // A link can't hold another one, so the brackets around this one are text.
-    for (const index of openBrackets.splice(0)) parts[index] = '\\[';
+    openBrackets.length = 0;
   }
   return parts.join('') + text.slice(cursor);
 }

@@ -151,6 +151,8 @@ const parseLinkAt = (s: string, start: number): { node: InlineNode; end: number 
       i += 2;
       continue;
     }
+    // The link starts at the last open bracket; the ones before it are text.
+    if (s[i] === '[') return null;
     label += s[i];
     i += 1;
   }
