@@ -16,6 +16,7 @@ import {
   ChatCircleDotsIcon,
   HeartbeatIcon,
 } from "@phosphor-icons/react";
+import { isCurrentUser } from "../../../lib/identity";
 import type { Agent } from "../../../lib/types";
 import type { ScheduledJob } from "../../../lib/types";
 import type { DashboardAgentRow, CloneRequestItem, AgentDelegationRequest } from "../../../lib/api";
@@ -390,6 +391,7 @@ export function AgentDetailRightColumn({
               activeDelegations={activeDelegations}
               delegationBusyId={delegationBusyId}
               delegationLoading={delegationLoading}
+              canApproveDelegation={!agent.ownerUserId || isCurrentUser(agent.ownerUserId)}
               onResolveDelegation={resolveDelegationRequest}
               onRevokeDelegation={revokeActiveDelegation}
             />

@@ -371,7 +371,7 @@ describe("a schedule's minimum interval", () => {
   const patch = (cronExpression: string) => call(A, "PATCH", "/job-a", { cronExpression });
 
   it("refuses runs closer together than it, on create and on reschedule", async () => {
-    for (const cron of ["* * * * *", "*/20 * * * *", "0-59 * * * *", "0,5,10 * * * *", "0/20 * * * *", "0,20 9 * * *", "0,45 0,23 * * 1,2", "*/45 * * * *", "*/30 * * * * *"]) {
+    for (const cron of ["* * * * *", "*/20 * * * *", "0-59 * * * *", "0,5,10 * * * *", "0/20 * * * *", "0,20 9 * * *", "0,45 0,23 * * 1,2", "0,45 0,23 1,31 * *", "0,59 0,23 1-29/2 * *", "0,45 0,23 1,L * *", "0,45 0,23 1 * 0-6", "0,45 0,23 * * 7L,1L", "*/45 * * * *", "*/30 * * * * *"]) {
       expect((await post(cron)).status, cron).toBe(400);
       expect((await patch(cron)).status, cron).toBe(400);
     }
@@ -380,7 +380,7 @@ describe("a schedule's minimum interval", () => {
   });
 
   it("takes uneven schedules whose runs are far enough apart", async () => {
-    for (const cron of ["*/30 * * * *", "0,45 9 * * *", "0,0 9 * * *", "15,45 9-17 * * 1-5", "0 9,17 * * 1", "50 23 * * *", "@daily"]) {
+    for (const cron of ["*/30 * * * *", "0,45 9 * * *", "0,0 9 * * *", "15,45 9-17 * * 1-5", "0 9,17 * * 1", "0,45 0,23 * * 1", "0,45 0,23 1 * *", "0,45 0,23 29 FEB *", "0,45 0,23 * FEB MON#5", "0,45 0,23 * * 5L", "50 23 * * *", "@daily"]) {
       expect((await patch(cron)).status, cron).toBe(200);
       expect(jobs()[0]!["cronExpression"], cron).toBe(cron);
     }

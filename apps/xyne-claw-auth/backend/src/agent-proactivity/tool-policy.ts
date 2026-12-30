@@ -162,7 +162,7 @@ export async function checkProactivityCall(input: {
       const entityId = tool === "spaces-thread-attachments" ? (params["entityId"] ?? "") : "";
       if (typeof entityId !== "string") return outOfRoom;
       if (entityId.trim()) refs.push({ kind: "ticket", id: entityId.trim() });
-      return (await inRoom(input.bot, refs, roomChannelId)) ? { allow: true, params } : outOfRoom;
+      return (await inRoom(input.bot, refs, roomChannelId)) ? { allow: true, params: { ...params, conversationId } } : outOfRoom;
     }
     case "spaces-message-detail": {
       const messageId = str(params["messageId"]);

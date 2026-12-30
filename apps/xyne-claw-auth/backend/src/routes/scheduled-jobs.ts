@@ -107,14 +107,38 @@ function readWorkspaceCookie(req: Request): string | undefined {
 
 const DAY_SECONDS = 24 * 60 * 60;
 
-/** Whether `cron` has two runs less than `minutes` apart, taking each day as followed by another. Throws when it isn't a cron. */
+/** Whether a cron's dates include two in a row. 28 years hold every mix of weekdays and leap days. */
+function runsOnNeighbouringDays({ month, dayOfMonth, dayOfWeek }: ReturnType<typeof parseExpression>["fields"]): boolean {
+  const months: readonly number[] = month;
+  const dates: readonly (number | string)[] = dayOfMonth;
+  const weekdays = (dayOfWeek as readonly (number | string)[]).map((d) => (d === "7L" ? "0L" : d));
+  const anyDate = dates.length >= Math.max(...months.map((m) => new Date(Date.UTC(2004, m, 0)).getUTCDate()));
+  // cron-parser reads only `*` (0 to 7) as any weekday; 0-6 lists each of them.
+  const anyWeekday = weekdays.length === 8;
+  let ranBefore = false;
+  for (let i = 0; i < 28 * 366; i++) {
+    const day = new Date(Date.UTC(2001, 0, 1 + i));
+    const inThisMonth = (daysLater: number) => new Date(Date.UTC(2001, 0, 1 + i + daysLater)).getUTCMonth() === day.getUTCMonth();
+    const onDate = anyDate || dates.includes(day.getUTCDate()) || (dates.includes("L") && !inThisMonth(1));
+    const onWeekday = anyWeekday || weekdays.includes(day.getUTCDay()) || (weekdays.includes(`${day.getUTCDay()}L`) && !inThisMonth(7));
+    // As cron reads them: a date and a weekday both given means either.
+    const runs = months.includes(day.getUTCMonth() + 1) && (anyDate || anyWeekday ? onDate && onWeekday : onDate || onWeekday);
+    if (runs && ranBefore) return true;
+    ranBefore = runs;
+  }
+  return false;
+}
+
+/** Whether `cron` has two runs less than `minutes` apart. Throws when it isn't a cron. */
 function firesCloserThan(cron: string, minutes: number): boolean {
   const parsed = parseExpression(cron, { tz: "Asia/Kolkata" });
   parsed.next();
   const { hour, minute, second } = parsed.fields;
   const all = hour.flatMap((h) => minute.flatMap((m) => second.map((s) => h * 3600 + m * 60 + s)));
   const times = [...new Set(all)].sort((a, b) => a - b);
-  return times.some((t, i) => (times[i + 1] ?? times[0]! + DAY_SECONDS) - t < minutes * 60);
+  const min = minutes * 60;
+  if (times.some((t, i) => i > 0 && t - times[i - 1]! < min)) return true;
+  return times[0]! + DAY_SECONDS - times.at(-1)! < min && runsOnNeighbouringDays(parsed.fields);
 }
 
 function validateCronExpression(
