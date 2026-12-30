@@ -15,7 +15,7 @@
  */
 
 import { CONFIG } from "../config.js";
-import { errKind, errMsg } from "../lib/errors.js";
+import { errKind } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
 import type { MemoryProvider, SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
@@ -68,7 +68,7 @@ export async function classifySessionSubsystem({ uploadedBy, ...args }: Classify
   } catch (err) {
     logger.warn("[curator-client] subsystem classification failed open", {
       sessionId: args.sessionId,
-      err: errMsg(err),
+      err: errKind(err),
     });
     return null;
   }
@@ -156,7 +156,7 @@ export async function distillSession(t: SessionTranscriptForCurator, bankId: str
       logger.warn("[curator-client] claw returned non-OK", {
         sessionId: t.sessionId,
         status: res.status,
-        body: body.slice(0, 300),
+        chars: body.length,
       });
       return [];
     }
@@ -180,7 +180,7 @@ export async function distillSession(t: SessionTranscriptForCurator, bankId: str
   } catch (err) {
     logger.error("[curator-client] curator call failed", {
       sessionId: t.sessionId,
-      err: errMsg(err),
+      err: errKind(err),
     });
     return [];
   }
@@ -232,7 +232,7 @@ export async function parseSessionFile(
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      logger.warn("[curator-client] claw parse-only returned non-OK", { sessionId: args.sessionId, status: res.status, body: body.slice(0, 300) });
+      logger.warn("[curator-client] claw parse-only returned non-OK", { sessionId: args.sessionId, status: res.status, chars: body.length });
       return null;
     }
     const data = (await res.json()) as { success?: boolean; transcript?: unknown; meta?: Record<string, unknown> };
@@ -242,7 +242,7 @@ export async function parseSessionFile(
     }
     return { transcript: data.transcript, meta: (data.meta ?? {}) as { format?: string; turnCount?: number; conversationCount?: number; toolsUsed?: string[]; task?: string } };
   } catch (err) {
-    logger.error("[curator-client] parse-only call failed", { sessionId: args.sessionId, err: errMsg(err) });
+    logger.error("[curator-client] parse-only call failed", { sessionId: args.sessionId, err: errKind(err) });
     return null;
   }
 }
@@ -275,7 +275,7 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
       logger.warn("[curator-client] claw distill-session returned non-OK", {
         sessionId: args.sessionId,
         status: res.status,
-        body: body.slice(0, 300),
+        chars: body.length,
       });
       return [];
     }
@@ -299,7 +299,7 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
   } catch (err) {
     logger.error("[curator-client] distill-session call failed", {
       sessionId: args.sessionId,
-      err: errMsg(err),
+      err: errKind(err),
     });
     return [];
   }
