@@ -1,4 +1,4 @@
-jest.mock('@/config/env', () => ({ config: { backendUrl: 'http://backend/', internalS2sKey: 's2s' } }));
+jest.mock('@/config/env', () => ({ config: { backendUrl: 'https://public.example', internalBackendUrl: 'http://backend/', internalS2sKey: 's2s' } }));
 
 import { cachedDerivedScopeToken, clearDerivedScopeTokens, deriveScopeToken } from './deriveScopeToken';
 
